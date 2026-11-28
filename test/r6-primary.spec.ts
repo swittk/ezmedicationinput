@@ -162,7 +162,7 @@ describe("EZMED extended R5 dosage and R6 projection", () => {
 
   it("preserves and best-effort schedules an R6 whole-course repeat cycle", () => {
     const base = parseSig("1 tab daily").fhirNext;
-    const course = { ...base, repeatCycle: { value: 28, unit: "d" } };
+    const course = { ...base, repeatCycle: { value: 28, unit: "d", system: "http://unitsofmeasure.org", code: "d" } };
     expect(toDosageDetails(toFhirR5Dosages(course))).toEqual(course);
     expect(nextDueDoses(course, {
       from: "2026-10-19T08:00:00+07:00",
@@ -2388,7 +2388,7 @@ describe("compact course metadata ownership and editing", () => {
 
   it("stores course-wide metadata once and requires its owner for numeric execution", () => {
     const source: FhirR6DosageInstruction = {
-      repeatCycle: { value: 14, unit: "d", code: "d" },
+      repeatCycle: { value: 14, unit: "d", system: "http://unitsofmeasure.org", code: "d" },
       step: [
         { start: day(0), end: day(3), component: [component()] },
         { start: day(7), end: day(10), component: [component(2)] }
@@ -2944,7 +2944,7 @@ describe("cross-pass preservation and execution family audit", () => {
       code: { text: "Pressure", extension: [note("code")] }, operation: "gt",
       valueQuantity: { value: 160 }, text: "above 160", extension: [note("condition")]
     }] }] }] }],
-    ["approximate cycle and interlaced active window", { repeatCycle: { value: 28, unit: "d", code: "d", comparator: "~" },
+    ["approximate cycle and interlaced active window", { repeatCycle: { value: 28, unit: "d", system: "http://unitsofmeasure.org", code: "d", comparator: "~" },
       step: [{ component: [{ ...ordinary, timing: { repeat: { frequency: 21, period: 28, periodUnit: FhirPeriodUnit.Day,
         startOffset: { value: 2, unit: "d", code: "d" }, endOffset: { value: 5, unit: "d", code: "d" }
       } } }] }] }],
@@ -3188,7 +3188,7 @@ describe("adversarial DST calendar-cycle and clockless active-window oracles", (
   const repeated = (
     amount: number, unit: string
   ): FhirR6DosageInstruction => ({
-    repeatCycle: { value: amount, unit, code: unit },
+    repeatCycle: { value: amount, unit, system: "http://unitsofmeasure.org", code: unit },
     step: [{ start: relative(0), end: relative(amount, unit),
       component: [daily] }]
   });
@@ -3390,7 +3390,7 @@ describe("review 17: course history, imported rate ranges and civil-clock caps",
     (label, n, unit, anchor, boundary) => {
       const component = daily("03:00:00", { value: n, unit, code: unit });
       const source: FhirR6DosageInstruction = {
-        repeatCycle: { value: n, unit, code: unit },
+        repeatCycle: { value: n, unit, system: "http://unitsofmeasure.org", code: unit },
         step: [{ component: [component] }]
       };
       const opts = { orderedAt: anchor, from: anchor,
@@ -3880,7 +3880,7 @@ describe("review 20: typed expression identity and normalized calendar equivalen
   ] as const)(
     "normalizes calendar %s %s to %s %s for cycle clock ownership",
     (value, unit, equivalent, unitB) => {
-      const original: FhirR6DosageInstruction = { repeatCycle: { value, unit, code: unit },
+      const original: FhirR6DosageInstruction = { repeatCycle: { value, unit, system: "http://unitsofmeasure.org", code: unit },
         step: [{ component: [{
           timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
             timeOfDay: ["03:00:00"], boundsDuration: {
@@ -3889,7 +3889,7 @@ describe("review 20: typed expression identity and normalized calendar equivalen
           doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
         }] }] };
       const alternate: FhirR6DosageInstruction = {
-        ...original, repeatCycle: { value: equivalent, unit: unitB, code: unitB }
+        ...original, repeatCycle: { value: equivalent, unit: unitB, system: "http://unitsofmeasure.org", code: unitB }
       };
       const opts = { from: "2026-12-14T02:30:00-05:00",
         orderedAt: "2026-12-14T02:30:00-05:00", timeZone: "America/New_York",

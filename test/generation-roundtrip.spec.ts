@@ -1853,7 +1853,7 @@ describe("round33 mixed clock carrier ownership", () => {
 describe("R5 edit ownership and quantity boundaries", () => {
   it("retains independent course and local step counts through both external boundaries", () => {
     const source = course();
-    source.repeatCycle = { value: 7, unit: "d" };
+    source.repeatCycle = { value: 7, unit: "d", system: "http://unitsofmeasure.org", code: "d" };
     source.modifierExtension = [{ url: COURSE_CYCLE_COUNT_EXTENSION_URL, valueInteger: 3,
       id: "course-count" }, { url: "urn:test:count-note", valueString: "retain" }];
     source.step![0].count = 2;

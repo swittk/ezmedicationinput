@@ -1893,7 +1893,7 @@ describe("round31 interchange owners and retained annotations", () => {
   });
 
   it.each([false, true])("carries an unambiguous historical course repeat beside a local compact row (reverse %s)", reverse => {
-    const repeatCycle = { value: 28, unit: "d", code: "d" };
+    const repeatCycle = { value: 28, unit: "d", system: "http://unitsofmeasure.org", code: "d" };
     const historical: FhirDosage = { sequence: 1, doseAndRate: [{ doseQuantity: q(1) }],
       modifierExtension: [historicalMarker({ repeatCycle, step: [{ component: [{ doseAndRate: [{ doseQuantity: q(1) }] }] }] })] };
     const rows = reverse ? [compactRow(), historical] : [historical, compactRow()];
@@ -1903,8 +1903,8 @@ describe("round31 interchange owners and retained annotations", () => {
       expect(actual.step![0].component.map(value => value.doseAndRate![0].doseQuantity!.value).sort()).toEqual([1, 2]);
       actual = toDosageDetails(persist(toFhirR5Dosages(actual)));
     }
-    expect(toDosageDetails(rows, undefined, { repeatCycle: { value: 14, unit: "d", code: "d" } }).repeatCycle)
-      .toEqual({ value: 14, unit: "d", code: "d" });
+    expect(toDosageDetails(rows, undefined, { repeatCycle: { value: 14, unit: "d", system: "http://unitsofmeasure.org", code: "d" } }).repeatCycle)
+      .toEqual({ value: 14, unit: "d", system: "http://unitsofmeasure.org", code: "d" });
   });
 
   it("marks incompatible historical and compact shared headers unresolved while retaining both", () => {
