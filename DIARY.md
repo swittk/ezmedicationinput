@@ -16713,3 +16713,14 @@ Instruction recovery reuses the enclosing selected material span instead of prom
 Fixed predicate and argument representation facts now compile with their existing advice templates. Runtime checks still use current frames and the selected locale, while identical argument text reuses its established normalization.
 
 Clause preview retains the same scoped action references and evaluates complete representation when a row can supply emitted wording. Largest-first selection, failed-candidate fallback, authored translations and actual action-plus-condition coverage retain their existing owners. The result belongs to one realization and does not mutate clinical values.
+
+
+## 2026-11-28 — Preserve selected targets, allowances and wire annotations
+
+Anatomical qualifiers inside medication-dose nouns retain their registered site identity. Coordinated targets are projected before selective conditions bind, preserving each target's amount, complete authored group and independent clocks. Numeric guards, decimal rate denominators, divided infusion periods and independent instruction delimiters retain their existing grammatical owners. Preparation materials, qualitative amounts, durations, clocks and conditions keep distinct argument spans.
+
+Calendar exclusions retain complete dotted weekday lists and coordinated negative events. Clinical eligibility precedes weekly allowance spending and is evaluated once for an admitted opportunity. Shared counts retain one committed history while each member applies its supplied period caps. Implicit clock partitions preserve their selected anatomical target's count identity. Predecessor-relative ends and standard morning and weekly timing codes keep their defined meaning.
+
+Current wire projection preserves quantity operators, primitive annotations and unknown fields. Recognized native cycle intervals gain the required Duration coding; spatial quantities use the destination's existing codec. Identifier-valued extensions are accepted by the declared R6 shape, and registered activity-per-weight aliases share the existing comparison identity without changing authored units.
+
+Preview retains selected header translations, maximum-only periods and complete object and accompaniment arguments. Shared warning display follows the original source occurrence while clinical ownership and complete custom formatter context remain intact. Clinical coverage checks per-target dates, supply, source, annotations and current native and FHIR forms.
