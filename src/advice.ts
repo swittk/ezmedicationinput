@@ -207,10 +207,8 @@ interface AdviceTerminologySource {
   grammar: AdviceGrammarSource;
 }
 
-interface AdviceFrameTemplateArgument {
-  role: AdviceArgumentRole;
-  text: string;
-  conceptId?: string;
+interface AdviceFrameTemplateArgument extends AdviceArgument {
+  normalized: string;
 }
 
 interface AdviceFrameTemplate {
@@ -609,19 +607,29 @@ function mapAdviceArgumentRole(value: string): AdviceArgumentRole {
 }
 
 function buildAdviceFrameTemplateArgument(
-  source: AdviceFrameTemplateArgumentSource
+  source: AdviceFrameTemplateArgumentSource, relation?: AdviceRelation
 ): AdviceFrameTemplateArgument {
+  const role = mapAdviceArgumentRole(source.role);
+  const concept = source.conceptId && getMedicationInstructionConcept(source.conceptId);
+  const codings = concept ? medicationInstructionConceptCodings(concept) : undefined;
+  // Fixed rule facts serve the existing representation proof. Materialization
+  // selects the original fields and does not copy this private enrichment.
   return {
-    role: mapAdviceArgumentRole(source.role),
+    role,
     text: source.text,
-    conceptId: source.conceptId
+    normalized: normalizeAdditionalInstructionKey(source.text),
+    conceptId: source.conceptId,
+    relation: role === AdviceArgumentRole.Free ? relation : undefined,
+    coding: codings?.[0], codings,
+    i18n: concept ? { en: concept.display, ...concept.i18n } : undefined
   };
 }
 
 function buildAdviceFrameTemplate(source: AdviceFrameTemplateSource): AdviceFrameTemplate {
+  const relation = mapAdviceRelation(source.relation);
   const args: AdviceFrameTemplateArgument[] = [];
   for (const arg of source.args) {
-    args.push(buildAdviceFrameTemplateArgument(arg));
+    args.push(buildAdviceFrameTemplateArgument(arg, relation));
   }
   return {
     force: mapAdviceForce(source.force),
@@ -631,7 +639,7 @@ function buildAdviceFrameTemplate(source: AdviceFrameTemplateSource): AdviceFram
       lemma: source.predicate.lemma,
       semanticClass: source.predicate.semanticClass
     },
-    relation: mapAdviceRelation(source.relation),
+    relation,
     args
   };
 }
@@ -1042,18 +1050,11 @@ export function adviceTemplateRepresentsActions(
       (frame.polarity ?? AdvicePolarity.Affirm) === (template.polarity ?? AdvicePolarity.Affirm) &&
       frame.modality === template.modality && frame.relation === template.relation &&
       correspondingAdviceArguments(template.args, frame.args, (expected, actual) => {
-        const literal = normalizeAdditionalInstructionKey(expected.text);
+        const literal = expected.normalized;
         if (normalizeAdditionalInstructionKey(actual.text) !== literal ||
             normalizeAdditionalInstructionKey(actual.normalized ?? actual.text) !== literal ||
             actual.conceptId !== expected.conceptId) return false;
-        const concept = expected.conceptId && getMedicationInstructionConcept(expected.conceptId);
-        const codings = concept ? medicationInstructionConceptCodings(concept) : undefined;
-        return preservesAdviceArgumentFacts(actual, {
-          ...expected,
-          relation: expected.role === AdviceArgumentRole.Free ? template.relation : undefined,
-          coding: codings?.[0], codings,
-          i18n: concept ? { en: concept.display, ...concept.i18n } : undefined
-        });
+        return preservesAdviceArgumentFacts(actual, expected);
       }));
     if (index < 0) return false;
     remaining.splice(index, 1);
