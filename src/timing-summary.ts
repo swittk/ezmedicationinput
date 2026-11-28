@@ -95,8 +95,11 @@ export function matchesDailyCodeCadence(
 
 /** Standard coding has its own clinical meaning; free SIG shorthand stays lexical. */
 export function timingCodeMeaning(coding: { system?: string; code?: string } | undefined): string | undefined {
-  return coding?.system === FHIR_GTS_TIMING_SYSTEM && coding.code === "PM"
-    ? EventTiming.Afternoon : coding?.code;
+  if (coding?.system === FHIR_GTS_TIMING_SYSTEM) {
+    if (coding.code === "AM") return EventTiming.Morning;
+    if (coding.code === "PM") return EventTiming.Afternoon;
+  }
+  return coding?.code;
 }
 
 /** Emit a standard identity only when its meaning matches the parsed shorthand. */
@@ -106,6 +109,10 @@ export function standardTimingCodingFromSig(code: string | undefined): { system:
   const coding = { system: FHIR_GTS_TIMING_SYSTEM, code: normalized };
   return timingCodeMeaning(coding) === normalized ? coding : undefined;
 }
+
+const MORNING_TIMING_PREVIEW: typeof TIMING_ABBREVIATIONS[string] = {
+  code: TIMING_ABBREVIATIONS.qd.code, when: [EventTiming.Morning]
+};
 
 const AFTERNOON_TIMING_PREVIEW: typeof TIMING_ABBREVIATIONS[string] = {
   // Standard PM combines the existing daily cadence with its afternoon anchor.
@@ -118,6 +125,7 @@ const BEDTIME_TIMING_PREVIEW: typeof TIMING_ABBREVIATIONS[string] = {
 
 /** Standard BED supplies an event anchor independently of the repeat cadence. */
 export function timingPreviewDescriptor(code: string) {
+  if (code === EventTiming.Morning) return MORNING_TIMING_PREVIEW;
   if (code === EventTiming.Afternoon) return AFTERNOON_TIMING_PREVIEW;
   const lower = code.toLowerCase();
   return lower === "bed" ? BEDTIME_TIMING_PREVIEW : TIMING_ABBREVIATIONS[lower];

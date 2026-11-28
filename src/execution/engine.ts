@@ -553,7 +553,7 @@ function prepareTimingCodeCadence(dosage: CanonicalAdministration): CanonicalAdm
   if (!timing?.code || timing.explicitEvents?.length || repeat && (
       repeat.frequencyMax !== undefined || repeat.periodMax !== undefined ||
       repeat.frequency !== undefined && repeat.period !== undefined && repeat.periodUnit !== undefined ||
-      repeat.clocks?.length || repeat.anchors?.length)) return dosage;
+      repeat.anchors?.length)) return dosage;
   const coding = executionTimingCoding(timing);
   const hours = isStandardTimingCoding(coding) && coding?.code
     ? TIMING_CODE_HOURLY_PERIODS[coding.code.toUpperCase()] : undefined;
@@ -585,6 +585,9 @@ function prepareTimingCodeCadence(dosage: CanonicalAdministration): CanonicalAdm
       periodUnit = descriptor.periodUnit;
     }
   }
+  // Authored clocks retain their times. Only a known calendar code supplies
+  // the missing grid beside them; other positioned cadences keep their owner.
+  if (repeat?.clocks?.length && periodUnit !== DurationUnit.Week && periodUnit !== DurationUnit.Month) return dosage;
   let daily: number | undefined;
   if (repeat && (repeat.frequency !== undefined || repeat.period !== undefined || repeat.periodUnit !== undefined)) {
     if (periodUnit === DurationUnit.Week || periodUnit === DurationUnit.Month) {
@@ -3203,7 +3206,9 @@ function treatmentStepWindow(
           "The same-track predecessor is missing; retain that phase before executing its dependent dosage.");
   }
   let end = repetitionWindow?.end ??
-    (stage.end ? treatmentRelativeInstant(stage.end, anchor, timeZone, sourceClock) : undefined);
+    (stage.end ? isPreviousPhaseAnchor(stage.end.anchor)
+      ? previousPhaseInstant(stage.end, index > 0 ? previousEnd : undefined, timeZone)
+      : treatmentRelativeInstant(stage.end, anchor, timeZone, sourceClock) : undefined);
   let completionPoint: Date | undefined;
   let emptyAtKnownOrigin = false;
   if (!end && allFinite && latest) {
@@ -3988,6 +3993,8 @@ interface ChronologicalCapLedger {
   caps: ExecutableQuantityCap[];
   times: number[];
   heads: number[];
+  /** Member period policies share the committed history and group count. */
+  memberCaps?: Map<string, { caps: ExecutableQuantityCap[]; heads: number[] }>;
   range?: ExecutableDoseRange;
   rangePlan?: TimedRangeLedger;
   quantityPrefix?: number[];
@@ -4270,12 +4277,26 @@ function chronologicalCapAcceptor(
         occurrenceUsed: 0,
         priorByBucket,
       };
+      if (event.quota.shared && !range)
+        state.memberCaps = new Map([[event.key, { caps, heads: state.heads }]]);
       ledgers.set(key, state);
     }
     return state;
   };
   const accept = (event: UncommittedCycleEvent): boolean => {
     const state = ensureState(event), allowance = cycleCountAllowance(event.quota);
+    let caps = state.caps, heads = state.heads;
+    if (state.memberCaps) {
+      let policy = state.memberCaps.get(event.key);
+      if (!policy) {
+        const quantityCaps = executableQuantityCaps(event.member, context, false, requireExactPeriod);
+        const caps = elapsedOccurrencePeriod(state.occurrence) ? [...quantityCaps, state.occurrence!] : quantityCaps;
+        policy = { caps, heads: new Array(caps.length).fill(0) };
+        state.memberCaps.set(event.key, policy);
+      }
+      caps = policy.caps;
+      heads = policy.heads;
+    }
     if (state.rangePlan) {
       state.rangePlan.candidates.push(event);
       if (!state.rangePlan.quotas.has(allowance))
@@ -4329,11 +4350,11 @@ function chronologicalCapAcceptor(
         !rangeDoseFits(state.remainingQuantity, state.range)) return false;
     const occurrence = state.occurrence;
     const rollingOccurrence = elapsedOccurrencePeriod(occurrence);
-    const date = state.caps.length || occurrence ? new Date(at) : undefined;
-    for (let index = 0; index < state.caps.length; index++) {
-      const cap = state.caps[index],
+    const date = caps.length || occurrence ? new Date(at) : undefined;
+    for (let index = 0; index < caps.length; index++) {
+      const cap = caps[index],
         since = quantityCapWindowStart(date!, cap, zone);
-      let head = state.heads[index];
+      let head = heads[index];
       if (cap.periodUnit === DurationUnit.Month || cap.periodUnit === DurationUnit.Year) {
         // Clamping March 30/31 back into February can move this cutoff
         // backwards. Membership is reversible; elapsed-window heads remain
@@ -4342,7 +4363,7 @@ function chronologicalCapAcceptor(
       } else {
         while (head < state.times.length && state.times[head] <= since) head++;
       }
-      state.heads[index] = head;
+      heads[index] = head;
       const previously = prior.length
         ? upperBoundTimestamp(prior, at) - upperBoundTimestamp(prior, since)
         : 0;
@@ -4370,12 +4391,14 @@ function chronologicalCapAcceptor(
     if (allowance.remaining !== undefined) allowance.remaining--;
     state.rangePlan?.selected.push(event);
     if (state.remainingQuantity !== undefined && at >= from) state.remainingQuantity -= quantity!;
-    if (state.caps.length) {
+    if (state.caps.length || state.memberCaps) {
       state.times.push(at);
       if (state.quantityPrefix) {
         state.quantityPrefix.push(state.quantityPrefix[state.quantityPrefix.length - 1] + quantity!);
       }
-      if (state.times.length > 256) {
+      // A later shared member may own a longer period than the current one.
+      // Retain that finite group's one history for every supplied policy.
+      if (!state.memberCaps && state.times.length > 256) {
         let trim = state.heads[0];
         for (let index = 0; index < state.heads.length; index++) {
           const cap = state.caps[index];
@@ -4999,7 +5022,7 @@ type PhaseCountOptions = NextDueDoseOptions & {
   clockOrigin?: Date;
   /** Actual structural opening, independent of the nominal cadence anchor. */
   eligibleFrom?: Date;
-  /** Existing calendar exclusions, applied before a recurring allowance is spent. */
+  /** Existing calendar and clinical eligibility, checked before a recurring allowance is spent. */
   calendarEligibility?: (date: Date) => boolean;
   /** Original query floor for PRN and actual-history phase replay. */
   prnOpportunityFrom?: Date;
@@ -5300,16 +5323,27 @@ export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDos
       Math.max(16, Math.floor((maximumEligible ?? limit) * 2)));
     const recorded = (options as PhaseCountOptions).countedActualTimes;
     while (true) {
+      // The weekly admission owner may evaluate a condition before the query
+      // floor. Retain its accepted instants so the outer filter does not ask
+      // the clinician's evaluator for a second decision on the same dose.
+      let conditionEligibleTimes: Set<number> | undefined;
+      const allowanceEligibility = guard && options.evaluateCondition ? (date: Date): boolean => {
+        if (eligibleDate && !eligibleDate(date) ||
+            !conditionAllowsAdministration(guard, options, formatZonedIso(date, timeZone))) return false;
+        (conditionEligibleTimes ??= new Set()).add(date.getTime());
+        return true;
+      } : eligibleDate;
       const candidates = nextDueDoses(unconstrained, {
         ...options, from: eligibleFrom, priorCount: exactCount === undefined ? options.priorCount : undefined, limit: candidateLimit,
         ...(filteredEventStatus ? { explicitEventStatus: filteredEventStatus } : {}),
-        ...(eligibleDate ? { calendarEligibility: eligibleDate } : {}),
+        ...(allowanceEligibility ? { calendarEligibility: allowanceEligibility } : {}),
       } as PhaseCountOptions);
       const accepted: string[] = [];
       for (const at of candidates) {
         if (recorded?.has(Date.parse(at))) continue;
         if (eligibleDate && !eligibleDate(new Date(at))) continue;
-        if (!conditionAllowsAdministration(guard, options, at)) continue;
+        if (!conditionEligibleTimes?.has(Date.parse(at)) &&
+            !conditionAllowsAdministration(guard, options, at)) continue;
         accepted.push(at);
         if (!quantityCaps.length && !occurrenceCap &&
             accepted.length >= (maximumEligible ?? limit)) break;
@@ -6691,8 +6725,8 @@ function visitClockOccurrences(
     ? new ChronologicalQueue<{ at: number; date: Date; serial: number; allowance?: Set<number> }>() : undefined;
   const admit = (date: Date, at: number, allowance?: Set<number>): boolean => {
     if (allowance) {
-      if (calendarEligibility && !calendarEligibility(date)) return false;
       if (allowance.has(at) || allowance.size >= weeklyFrequency!) return false;
+      if (calendarEligibility && !calendarEligibility(date)) return false;
       allowance.add(at);
     }
     return at >= fromTime && emit(date);

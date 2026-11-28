@@ -8448,3 +8448,249 @@ describe("converted scalar container quantity reporting", () => {
     expect(retained.doseAndRate![0].doseQuantity!.extension).toContainEqual(note);
   });
 });
+
+
+describe("reviewed calendar, code and shared-allowance admission", () => {
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+  const forms = (input: Parameters<typeof importCanonicalCourse>[0]) => {
+    const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    return [input, native, fresh(projected.fhir), fresh(projected.fhirNext)];
+  };
+  const january = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+  const note = { url: "urn:clinic:schedule-review-note", valueString: "retain this current annotation" };
+
+  it.each(["Mon. Wed. Fri.", "Mon., Wed., and Fri."])("keeps the complete excluded weekday list %s", list => {
+    const source = `Take 1 tablet daily except ${list}`;
+    const parsed = parseSig(source), course = parsed.meta.canonical.course!;
+    for (const dosage of forms(course)) {
+      const before = JSON.stringify(dosage), current = importCanonicalCourse(dosage);
+      const member = current.stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.excludedWeekdays).toEqual(["mon", "wed", "fri"]);
+      expect(nextDueDoses(dosage, { ...january, limit: 4 })).toEqual([
+        "2026-01-06T09:00:00+00:00", "2026-01-08T09:00:00+00:00",
+        "2026-01-10T09:00:00+00:00", "2026-01-11T09:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...january, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
+  it("ends a dotted weekday exclusion before an independent administration", () => {
+    const source = "Take 1 tablet daily except Mon. Take 2 tablets at bedtime";
+    const parsed = parseSig(source), members = parsed.meta.canonical.course!.stages.flatMap(s => s.administrations);
+    expect(members.map(m => m.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+    expect(members[0].excludedWeekdays).toEqual(["mon"]);
+    expect(members[1].excludedWeekdays).toBeUndefined();
+    expect(members[1].schedule?.recurrence?.anchors).toEqual([EventTiming["Before Sleep"]]);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+  });
+
+  it.each(["breakfast or dinner", "breakfast and dinner", "breakfast or lunch or dinner"])(
+    "keeps WITHOUT over every declared event in %s", meals => {
+      const source = `Take 1 tablet daily without ${meals}`;
+      const parsed = parseSig(source);
+      for (const dosage of forms(parsed.meta.canonical.course!)) {
+        const before = JSON.stringify(dosage), current = importCanonicalCourse(dosage);
+        const member = current.stages[0].administrations[0];
+        expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+        expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain(`without ${meals}`);
+        expect(nextDueDoses(dosage, { ...january, limit: 2 })).toEqual([
+          "2026-01-05T09:00:00+00:00", "2026-01-06T09:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage, ...january, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+        expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
+        expect(JSON.stringify(dosage)).toBe(before);
+      }
+    });
+
+  it("keeps positive meal coordination separate from a preceding negative accompaniment", () => {
+    const source = "Take 1 tablet daily without breakfast. Take 2 tablets with dinner";
+    const parsed = parseSig(source), members = parsed.meta.canonical.course!.stages.flatMap(s => s.administrations);
+    expect(members.map(m => m.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+    expect(members[0].schedule?.recurrence?.anchors).toBeUndefined();
+    expect(members[1].schedule?.recurrence?.anchors).toEqual([EventTiming.Dinner]);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+  });
+
+  it.each(["then", "and"])("keeps the existing late-order NEXT event sequence with %s", connector => {
+    const source = `Take 1 tablet at 22:00, ${connector} take 2 tablets the next day at breakfast and dinner`;
+    const parsed = parseSig(source);
+    const options = { from: "2026-12-01T23:00:00Z", orderedAt: "2026-12-01T23:00:00Z", timeZone: "UTC" };
+    for (const dosage of forms(parsed.meta.canonical.course!)) {
+      const before = JSON.stringify(dosage), current = importCanonicalCourse(dosage);
+      expect(current.stages[1].start?.anchor).toBe("previous-phase-next-day");
+      expect(current.stages[1].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(nextDueDoses(dosage, { ...options, limit: 5 })).toEqual([
+        "2026-12-02T22:00:00+00:00", "2026-12-03T08:00:00+00:00", "2026-12-03T18:30:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 4, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(5);
+      expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
+  const phase = "urn:ezmedicationinput:CodeSystem:course-phase-event";
+  const boundary = (code: string, days: number) => ({ contextCode: { coding: [{ system: phase, code }] },
+    offsetDuration: { value: days, unit: "day", code: "d", system: "http://unitsofmeasure.org" }, extension: [note] });
+  it.each(["previous-phase-end", "treatment-day-start"])("resolves the supplied %s phase cutoff", endAnchor => {
+    const source = "One tablet for one day, then two tablets daily for three days.";
+    const component = (value: number) => ({ text: source, extension: [note], doseAndRate: [{ doseQuantity: { value, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } } });
+    const input: FhirR6DosageInstruction = { renderedInstruction: source, step: [
+      { end: boundary("treatment-day-start", 1), component: [component(1)] },
+      { start: boundary("previous-phase-end", 0), end: boundary(endAnchor, endAnchor === "previous-phase-end" ? 3 : 4), component: [component(2)] }
+    ] };
+    const options = { from: "2026-01-01T00:00:00Z", orderedAt: "2026-01-01T00:00:00Z", timeZone: "UTC" };
+    for (const dosage of forms(input)) {
+      const before = JSON.stringify(dosage), current = importCanonicalCourse(dosage), wire = projectCanonicalCourse(current).fhirNext;
+      expect(nextDueDoses(dosage, { ...options, limit: 8 })).toEqual([
+        "2026-01-01T08:00:00+00:00", "2026-01-02T08:00:00+00:00", "2026-01-03T08:00:00+00:00", "2026-01-04T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 6, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 7, unit: "tab" });
+      expect(calculateTotalUnits({ dosage, ...options, from: "2026-01-05T00:00:00Z", durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(0);
+      expect(wire.step?.[1]?.end).toMatchObject(input.step![1].end!);
+      expect(wire.step?.[1]?.component?.[0]?.extension).toContainEqual(note);
+      expect(wire.renderedInstruction).toBe(source);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
+  it.each([true, false])("admits a clinically eligible Thursday before weekly debit (explicit clock=%s)", clocked => {
+    const predicate = { kind: "measurement" as const, name: "systolicBloodPressure", operation: "gt" as const, value: 100,
+      unit: "mmHg", text: "SBP > 100" };
+    const source = "One tablet once weekly on Monday or Thursday if SBP > 100.";
+    const native: CanonicalCourse = { kind: "course", instruction: source, stages: [{ administrations: [{ kind: "administration",
+      text: source, amounts: [{ quantity: { value: 1, unit: "tab" } }], predicate,
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Week,
+        dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], ...(clocked ? { clocks: ["08:00:00"] } : {}),
+        calendarWindow: { end: "2026-01-11" } } } }] }] };
+    const onlyThursday = (_condition: unknown, at: string) => new Date(at).getUTCDay() === 4;
+    for (const dosage of forms(native)) {
+      const before = JSON.stringify(dosage), current = importCanonicalCourse(dosage);
+      const evaluated: string[] = [];
+      const options = { ...january, evaluateCondition: (condition: unknown, at: string) => {
+        evaluated.push(at);
+        return onlyThursday(condition, at);
+      }, limit: 3 };
+      expect(nextDueDoses(dosage, options)).toEqual([clocked ? "2026-01-08T08:00:00+00:00" : "2026-01-08T00:00:00+00:00"]);
+      expect(evaluated).toEqual(clocked ? ["2026-01-05T08:00:00+00:00", "2026-01-08T08:00:00+00:00"]
+        : ["2026-01-05T00:00:00+00:00", "2026-01-08T00:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
+      const late = { ...options, from: "2026-01-08T00:00:00Z" };
+      expect(nextDueDoses(dosage, late)).toEqual([clocked ? "2026-01-08T08:00:00+00:00" : "2026-01-08T00:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...late, durationValue: 4, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
+      expect(nextDueDoses(dosage, { ...late, evaluateCondition: () => true })).toEqual([]);
+      expect(calculateTotalUnits({ dosage, ...late, evaluateCondition: () => true, durationValue: 4, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(0);
+      expect(current.stages[0].administrations[0].predicate).toMatchObject(predicate);
+      expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
+  it("checks a clinical condition on the shifted actual date before source-week spending", () => {
+    const source = "One tablet weekly before breakfast on Monday or Thursday if SBP > 100.";
+    const native: CanonicalCourse = { kind: "course", instruction: source, stages: [{ administrations: [{ kind: "administration",
+      text: source, amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      predicate: { kind: "measurement", name: "systolicBloodPressure", operation: "gt", value: 100, unit: "mmHg", text: "SBP > 100" },
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Week,
+        dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], anchors: [EventTiming["Before Breakfast"]], offset: 60,
+        calendarWindow: { end: "2026-01-10" } } } }] }] };
+    const options = { from: "2026-01-04T00:00:00Z", orderedAt: "2026-01-04T00:00:00Z", timeZone: "UTC",
+      eventClock: { ACM: "00:30" }, evaluateCondition: (_condition: unknown, at: string) => new Date(at).getUTCDay() === 3, limit: 3 };
+    for (const dosage of forms(native)) {
+      const before = JSON.stringify(dosage);
+      expect(nextDueDoses(dosage, options)).toEqual(["2026-01-07T23:30:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
+      expect(nextDueDoses(dosage, { ...options, from: "2026-01-07T00:00:00Z" })).toEqual(["2026-01-07T23:30:00+00:00"]);
+      expect(nextDueDoses(dosage, { ...options, from: "2026-01-07T00:00:00Z", evaluateCondition: () => true })).toEqual([]);
+      expect(projectCanonicalCourse(importCanonicalCourse(dosage)).fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
+  it("retains standard AM daily meaning without adding authored recurrence or changing current coding", () => {
+    const code = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "AM", extension: [note] }] };
+    const source = "One tablet every morning at the institution time.";
+    const input: FhirR6DosageInstruction = { renderedInstruction: source, step: [{ component: [{ text: source, extension: [note],
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { code } }] }] };
+    const options = { ...january, frequencyDefaults: { byCode: { AM: ["07:15"] } }, limit: 2 };
+    for (const dosage of forms(input)) {
+      const before = JSON.stringify(dosage), current = importCanonicalCourse(dosage), member = current.stages[0].administrations[0];
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain("once daily in the morning");
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toContain("วันละครั้ง ตอนเช้า");
+      expect(nextDueDoses(dosage, options)).toEqual(["2026-01-05T07:15:00+00:00", "2026-01-06T07:15:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      expect(member.schedule?.recurrence).toBeUndefined();
+      const projected = projectCanonicalCourse(current);
+      expect(projected.fhir[0].timing?.code).toEqual(code);
+      expect(projected.fhirNext.step?.[0]?.component?.[0]?.timing?.code).toEqual(code);
+      expect(projected.fhirNext.step?.[0]?.component?.[0]?.extension).toContainEqual(note);
+      expect(projected.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
+  it("keeps authored WK clock positions on the weekly code grid without fabricating current fields", () => {
+    const code = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "WK", extension: [note] }] };
+    const source = "One tablet weekly at the authored 10:15 clock.";
+    const input: FhirR6DosageInstruction = { renderedInstruction: source, step: [{ component: [{ text: source, extension: [note],
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { code, repeat: { timeOfDay: ["10:15:00"] } } }] }] };
+    for (const dosage of forms(input)) {
+      const before = JSON.stringify(dosage), current = importCanonicalCourse(dosage), member = current.stages[0].administrations[0];
+      expect(nextDueDoses(dosage, { ...january, limit: 3 })).toEqual([
+        "2026-01-05T10:15:00+00:00", "2026-01-12T10:15:00+00:00", "2026-01-19T10:15:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...january, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(nextDueDoses(dosage, { ...january, from: "2026-01-06T00:00:00Z", limit: 1 })).toEqual(["2026-01-12T10:15:00+00:00"]);
+      expect(member.schedule?.recurrence?.clocks).toEqual(["10:15:00"]);
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(member.schedule?.recurrence?.period).toBeUndefined();
+      const wire = projectCanonicalCourse(current).fhirNext;
+      expect(wire.step?.[0]?.component?.[0]?.timing?.code).toEqual(code);
+      expect(wire.step?.[0]?.component?.[0]?.extension).toContainEqual(note);
+      expect(wire.renderedInstruction).toBe(source);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
+  it.each([{ hours: 24, strictFirst: false }, { hours: 8, strictFirst: false }, { hours: 24, strictFirst: true }])(
+    "enforces member caps over one history ($hours hours, stricter first=$strictFirst) in either source order", ({ hours, strictFirst }) => {
+    const shared = { url: "urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count", extension: [
+      { url: "groupId", valueString: "authored-four-dose-course" }, { url: "count", valueInteger: 4 }
+    ] };
+    const make = (clocks: string[], maximum: number, period: number): FhirDosage => ({ text: "One tablet with the supplied shared count and member cap.", extension: [note],
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { repeat: { timeOfDay: clocks, extension: [shared] } },
+      maxDosePerPeriod: [{ numerator: { value: maximum, unit: "tab" }, denominator: { value: period, unit: "h", code: "h", system: "http://unitsofmeasure.org" } }]
+    });
+    const rows = strictFirst ? [make(["08:00:00"], 1, hours), make(["12:00:00", "20:00:00"], 2, 24)]
+      : [make(["08:00:00"], 2, 24), make(["12:00:00", "20:00:00"], 1, hours)];
+    const expected = strictFirst ? ["2026-01-05T08:00:00+00:00", "2026-01-05T12:00:00+00:00",
+      "2026-01-06T12:00:00+00:00", "2026-01-06T20:00:00+00:00"] : hours === 24 ? ["2026-01-05T08:00:00+00:00", "2026-01-06T08:00:00+00:00",
+      "2026-01-07T08:00:00+00:00", "2026-01-08T08:00:00+00:00"] : ["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00",
+      "2026-01-06T08:00:00+00:00", "2026-01-06T20:00:00+00:00"];
+    for (const sourceRows of [rows, [...rows].reverse()]) for (const dosage of forms(sourceRows)) {
+      const before = JSON.stringify(dosage), current = importCanonicalCourse(dosage);
+      expect(nextDueDoses(dosage, { ...january, limit: 6 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage, ...january, durationValue: 4, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(4);
+      expect(calculateTotalUnits({ dosage, ...january, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(!strictFirst && hours === 24 ? 1 : 2);
+      const late = { ...january, from: "2026-01-06T00:00:00Z" };
+      expect(nextDueDoses(dosage, { ...late, limit: 6 })).toEqual(expected.filter(at => at >= "2026-01-06"));
+      const projected = projectCanonicalCourse(current);
+      for (const member of current.stages[0].administrations) {
+        expect(member.schedule?.recurrence?.sharedCount).toMatchObject({ groupId: "authored-four-dose-course", count: 4 });
+        expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.limits).toHaveLength(1);
+      }
+      expect(projected.fhir.map(row => row.maxDosePerPeriod)).toEqual(sourceRows.map(row => row.maxDosePerPeriod));
+      expect(projected.fhir.every(row => row.extension?.some(item => item.url === note.url && item.valueString === note.valueString))).toBe(true);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+});

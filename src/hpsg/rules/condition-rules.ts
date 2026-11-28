@@ -722,8 +722,8 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
           (token.kind !== LexKind.Punctuation && token.kind !== LexKind.Separator) ||
           !hasStrongBoundary(token.original)) return false;
       const previous = context.tokens[index - 1];
-      // A weekday period continues its list only when the following connectors
-      // lead to another registered weekday, rather than an independent action.
+      // A weekday period continues its list only when the next registered
+      // weekday is adjacent or reached through declared list connectors.
       if (token.original !== "." || previous?.sourceEnd !== token.sourceStart ||
           !hasDayOfWeekMeaning(previous)) return true;
       let next = index + 1;
@@ -731,7 +731,7 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
           (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[next])) ||
             coordinationConnectorKind(normalizeTokenLower(context.tokens[next])) !== "unknown")) next++;
       const weekday = context.tokens[next];
-      return next === index + 1 || !weekday || weekday.index >= context.limit ||
+      return !weekday || weekday.index >= context.limit ||
         !hasDayOfWeekMeaning(weekday);
     });
     const clauseEnd = clauseBoundary?.sourceStart ?? context.state.input.length;

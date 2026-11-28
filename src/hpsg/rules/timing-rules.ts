@@ -1607,12 +1607,13 @@ function mealRelationFromToken(lower: string): "before" | "after" | "with" | und
 function isNegatedEventComplement(context: HpsgClauseContext, index: number): boolean {
   const firstPossible = Math.max(0, index - MAX_EVENT_TIMING_EXPRESSION_PARTS + 1);
   for (let start = index; start >= firstPossible; start--) {
-    let relation = context.tokens[start - 1];
+    let relationIndex = start - 1;
+    let relation = context.tokens[relationIndex];
     if (!relation) continue;
     let lower = normalizeTokenLower(relation);
     if (EVENT_ARTICLE_TOKENS.has(lower) || DOSE_FRACTION_ARTICLES.has(lower) ||
         INSTRUCTION_NOMINAL_ARTICLES.has(lower)) {
-      relation = context.tokens[start - 2];
+      relation = context.tokens[--relationIndex];
       if (!relation) continue;
       lower = normalizeTokenLower(relation);
     }
@@ -1623,6 +1624,16 @@ function isNegatedEventComplement(context: HpsgClauseContext, index: number): bo
       const expression = eventExpressionPartsAt(context, start);
       const event = resolveEventTimingExpression(expression.parts);
       if (event && start + event.length > index) return true;
+    } else if (coordinationConnectorKind(lower) !== "unknown" || LIST_SEPARATORS.has(lower)) {
+      const event = resolveEventTimingExpression(eventExpressionPartsAt(context, start).parts);
+      if (!event || start + event.length <= index) continue;
+      // Each complete event daughter inherits the selected negative relation.
+      // Requiring an adjacent complete predecessor keeps unrelated clauses out.
+      const end = relationIndex;
+      for (let previous = Math.max(0, end - MAX_EVENT_TIMING_EXPRESSION_PARTS); previous < end; previous++) {
+        const prior = resolveEventTimingExpression(eventExpressionPartsAt(context, previous).parts);
+        if (prior && previous + prior.length === end && isNegatedEventComplement(context, previous)) return true;
+      }
     }
     // Ordinary non-event tokens keep the existing immediate relation lookup.
     if (start === index && !EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[index])]) return false;
