@@ -16724,3 +16724,10 @@ Calendar exclusions retain complete dotted weekday lists and coordinated negativ
 Current wire projection preserves quantity operators, primitive annotations and unknown fields. Recognized native cycle intervals gain the required Duration coding; spatial quantities use the destination's existing codec. Identifier-valued extensions are accepted by the declared R6 shape, and registered activity-per-weight aliases share the existing comparison identity without changing authored units.
 
 Preview retains selected header translations, maximum-only periods and complete object and accompaniment arguments. Shared warning display follows the original source occurrence while clinical ownership and complete custom formatter context remain intact. Clinical coverage checks per-target dates, supply, source, annotations and current native and FHIR forms.
+
+
+## 2026-11-28 — Retain dimensional factors and current timing identity
+
+Metric spoon quantities retain their established dimensional conversion factors, including patient-weight denominators. Registered compound activity units still share their comparison identity without rewriting authored quantity values, labels or codes. Explicit procedure-duration leads retain their duration and following event after a dotted unit; independent relative instructions keep their separate boundary.
+
+Selected calendar advice retains a more complete Time daughter for the same source occurrence when all existing structured facts are preserved. This lets preview associate the original instruction with its complete graph action. Current native timing coding remains authoritative when generated metadata is added. Registered morning shorthand keeps its compatible standard identity, while lexical evening and standard afternoon remain distinct. Numeric cycle fixtures carry conformant Duration coding and retain their existing clinical and annotation assertions.
