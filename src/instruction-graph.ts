@@ -1587,9 +1587,19 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     ));
   }
 
+  const secondaryIndex = configuredConceptIndex(
+    parts, argumentStart, materialEnd, definition.argumentParserConfig?.secondaryConcepts);
+  const secondaryPart = parts[secondaryIndex];
+  const secondary = secondaryPart
+    ? internalArgument(key(secondaryPart), secondaryPart.sourceText ?? secondaryPart.original, options) : undefined;
   const substanceStart = relIndex >= 0 && relIndex < absolutePrimary ? relIndex + 1 : absolutePrimary;
+  // A complete selected Amount suffix is a separate daughter, not also
+  // part of the material's wording. Other nominal qualifiers remain intact.
+  const substanceEnd = secondary?.role === AdviceArgumentRole.Amount && secondaryIndex > absolutePrimary &&
+    secondaryIndex + 1 === semanticArgumentBounds(parts, substanceStart, materialEnd).endExclusive
+    ? secondaryIndex : materialEnd;
   const substance = quantifiedEntityArgument(
-    parts, substanceStart, materialEnd, input, offset, AdviceArgumentRole.Substance, options);
+    parts, substanceStart, substanceEnd, input, offset, AdviceArgumentRole.Substance, options);
   if (substance && relIndex >= argumentStart) substance.relation = c.relation;
   if (substance?.conceptId === undefined) {
     const primary = argumentFromParts(
@@ -1609,12 +1619,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     } else pushArgument(args, substance);
   } else pushArgument(args, substance);
 
-  const secondaryIndex = configuredConceptIndex(
-    parts, argumentStart, materialEnd, definition.argumentParserConfig?.secondaryConcepts);
-  if (secondaryIndex >= 0) {
-    const part = parts[secondaryIndex];
-    pushArgument(args, internalArgument(key(part), part.sourceText ?? part.original, options));
-  }
+  pushArgument(args, secondary);
   return { args };
 };
 function medicationCourseTargetFromParts(

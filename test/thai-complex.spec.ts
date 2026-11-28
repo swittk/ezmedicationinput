@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, fromFhirDosage, lintSig, parseInstructionActions, realizeInstructionGraph } from "../src/index";
+import { formatSig, fromFhirDosage, importCanonicalCourse, lintSig, parseInstructionActions, parseSig as parsePublicSig, realizeInstructionGraph } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
 import { lexInput } from "../src/lexer/lex";
 import { scanSurfaceTokens } from "../src/lexer/surface";
@@ -486,4 +486,39 @@ describe("Thai clinician free-text parsing", () => {
     }
   });
 
+});
+
+describe("qualitative preparation amount ownership", () => {
+  it("keeps the selected small amount separate from its material in current native and wire forms", () => {
+    const source = "ผสมน้ำเล็กน้อย";
+    const parsed = parsePublicSig(source, { locale: "th" });
+    for (const input of [
+      parsed.meta.canonical.course,
+      JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))
+    ]) {
+      const original = structuredClone(input);
+      const course = importCanonicalCourse(input);
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      expect(course.instruction).toBe(source);
+      expect(graph?.actions).toHaveLength(1);
+      expect(graph?.actions[0].sourceText).toBe(source);
+      expect(graph?.actions[0].args).toEqual([
+        expect.objectContaining({
+          role: "substance", text: "น้ำ", normalized: "water", conceptId: "water",
+          coding: expect.objectContaining({ code: "11713004" })
+        }),
+        expect.objectContaining({
+          role: "amount", text: "เล็กน้อย", conceptId: "small_amount",
+          coding: expect.objectContaining({ code: "769398002" })
+        })
+      ]);
+      const [substance, amount] = graph!.actions[0].args;
+      expect(source.slice(substance.span!.start, substance.span!.end)).toBe("น้ำ");
+      expect(amount.quantity).toBeUndefined();
+      expect(realizeInstructionGraph(graph!, "en")).toBe("Mix with a small amount of water");
+      expect(realizeInstructionGraph(graph!, "th")).toBe(source);
+      expect(input).toEqual(original);
+    }
+  });
 });
