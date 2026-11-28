@@ -21,7 +21,7 @@ import { EVENT_TIMING_TOKENS } from "../../maps";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { countAndDurationRule, countFrequencyRule, timingLexicalRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum } from "./timing-rules";
 import { LexKind } from "../../lexer/token-types";
-import { hasPrnMeaning } from "../../lexer/meaning";
+import { hasDayOfWeekMeaning, hasPrnMeaning } from "../../lexer/meaning";
 import { normalizeUnit } from "../../unit-lexicon";
 import { mapIntervalUnit } from "../timing-lexicon";
 import {
@@ -717,9 +717,18 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
         !CALENDAR_EXCLUSION_CUE.test(lead.sourceText ?? lead.original)) {
       return [];
     }
-    const clauseBoundary = context.tokens.find(token => token.index < context.limit &&
-      token.sourceStart > lead.sourceStart &&
-      (token.kind === LexKind.Punctuation || token.kind === LexKind.Separator) && hasStrongBoundary(token.original));
+    const clauseBoundary = context.tokens.find((token, index) => {
+      if (token.index >= context.limit || token.sourceStart <= lead.sourceStart ||
+          (token.kind !== LexKind.Punctuation && token.kind !== LexKind.Separator) ||
+          !hasStrongBoundary(token.original)) return false;
+      const previous = context.tokens[index - 1], following = context.tokens[index + 1];
+      // A registered weekday abbreviation can continue its own list. The
+      // terminal period before an independent instruction remains a boundary.
+      return !(token.original === "." && previous?.sourceEnd === token.sourceStart &&
+        hasDayOfWeekMeaning(previous) && following &&
+        (LIST_SEPARATORS.has(normalizeTokenLower(following)) ||
+          coordinationConnectorKind(normalizeTokenLower(following)) !== "unknown"));
+    });
     const clauseEnd = clauseBoundary?.sourceStart ?? context.state.input.length;
     const durationBoundary = trailingCourseDurationBoundary(
       context, lead.sourceStart, clauseEnd

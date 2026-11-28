@@ -403,7 +403,7 @@ const calendarWeekdayPrefix = calendarAlternatives([source.calendarWeekdayPrefix
 export const CALENDAR_WEEKDAY_LEXEMES = source.calendarWeekdayLexemes.map(entry => ({
   day: entry.day as FhirDayOfWeek,
   patterns: [
-    new RegExp("\\b(?:" + calendarAlternatives(entry.en) + ")\\b", "giu"),
+    new RegExp("\\b(?:" + calendarAlternatives(entry.en) + ")\\b\\.?", "giu"),
     new RegExp("(?:" + calendarWeekdayPrefix + ")?(?:" + calendarAlternatives(entry.th) + ")", "gu")
   ]
 }));

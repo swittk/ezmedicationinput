@@ -171,3 +171,17 @@ export function convertQuantityValue(
     if (!fromUnit || !toUnit) return null;
     return convertValue(value, fromUnit, toUnit, strength);
 }
+
+/** Dimensional multiplication/division can perturb an equal converted value.
+ * Same-scale and exact coded identities retain exact numeric comparison. */
+export function sameConvertedQuantityValue(
+    value: number | null, expected: number,
+    from: QuantityUnit | undefined, to: QuantityUnit | undefined
+): boolean {
+    if (value === null) return false;
+    if (value === expected) return true;
+    if (!from || !to || !(Math.abs(value - expected) <=
+        2 * Number.EPSILON * Math.max(Math.abs(value), Math.abs(expected)))) return false;
+    const scale = convertQuantityValue(1, from, to);
+    return scale !== null && scale !== 1;
+}

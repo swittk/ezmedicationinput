@@ -5409,3 +5409,107 @@ describe("review b03 complete guard and consequent boundaries", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+
+describe("registered dotted weekday exclusion scope", () => {
+  it.each([
+    { tail: "Mon. and Wed.", excluded: ["mon", "wed"], dates: [3, 5, 6, 7, 8], total: 5 },
+    { tail: "Mon and Wed", excluded: ["mon", "wed"], dates: [3, 5, 6, 7, 8], total: 5 },
+    { tail: "Monday and Wednesday", excluded: ["mon", "wed"], dates: [3, 5, 6, 7, 8], total: 5 },
+    { tail: "Mon.", excluded: ["mon"], dates: [3, 4, 5, 6, 7], total: 6 },
+    { tail: "Mon., Wed. and Fri.", excluded: ["mon", "wed", "fri"], dates: [3, 5, 7, 8, 10], total: 4 },
+    { tail: "Mon. and Wed. Take with food.", excluded: ["mon", "wed"], dates: [3, 5, 6, 7, 8], total: 5 }
+  ])("retains the complete exclusion list in $tail", ({ tail, excluded, dates, total }) => {
+    const source = "Take 1 tablet daily except " + tail;
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const query = { orderedAt: "2026-03-02T00:00:00Z", from: "2026-03-02T00:00:00Z", timeZone: "UTC", limit: 5,
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"], "freq:1/per:1d": ["08:00"] } } };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].excludedWeekdays).toEqual(excluded);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(nextDueDoses(input, query)).toEqual(dates.map(day => "2026-03-" + (day < 10 ? "0" : "") + day + "T08:00:00+00:00"));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: total, unit: "tab", quantityKind: "scheduled" });
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (Array.isArray(input)) {
+        // Fresh R5 retains its supplied complete text in both locale previews.
+        expect(english).toBe(source);
+        expect(thai).toBe(source);
+      } else {
+        expect(english).toContain("except Monday");
+        expect(thai).toContain("ยกเว้นวันจันทร์");
+        if (excluded.indexOf("wed") >= 0) { expect(english).toContain("Wednesday"); expect(thai).toContain("วันพุธ"); }
+        if (tail.endsWith("Take with food.")) {
+          expect(english).toContain("with meals");
+          expect(thai).toContain("พร้อมอาหาร");
+        }
+      }
+      if (tail.endsWith("Take with food.")) expect(members[0].schedule?.recurrence?.anchors).toEqual([EventTiming.Meal]);
+      expect(course.instruction).toBe(source);
+      expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+describe("converted scalar withholding target identity", () => {
+  it.each([
+    { morning: 350, evening: 175, unit: "mcg", target: "0.35 mg", bound: true, total: 525, supplyUnit: "ug" },
+    { morning: 350, evening: 175, unit: "mcg", target: "350 mcg", bound: true, total: 525, supplyUnit: "ug" },
+    { morning: 0.35, evening: 0.175, unit: "mg", target: "350 mcg", bound: true, total: 0.525, supplyUnit: "mg" },
+    { morning: 350, evening: 175, unit: "mcg", target: "0.36 mg", bound: false, total: 525, supplyUnit: "ug" }
+  ])("binds only the equivalent morning amount for $target against $morning $unit", fixture => {
+    const source = "Take " + fixture.morning + " " + fixture.unit + " every morning and " + fixture.evening + " " + fixture.unit +
+      " every evening; do not take " + fixture.target + " if systolic blood pressure is below 100";
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const query = { orderedAt: "2026-03-02T00:00:00Z", from: "2026-03-02T00:00:00Z", timeZone: "UTC", limit: 2,
+      eventClock: { MORN: "08:00", EVE: "20:00" } };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+        { value: fixture.morning, unit: fixture.unit }, { value: fixture.evening, unit: fixture.unit }
+      ]);
+      expect(members[0].schedule?.recurrence?.anchors).toEqual(["MORN"]);
+      expect(members[1].schedule?.recurrence?.anchors).toEqual(["EVE"]);
+      if (fixture.bound) expect(members[0].predicate).toMatchObject({ kind: "not", condition: {
+        kind: "measurement", name: "systolic blood pressure", operation: "lt", value: 100
+      } });
+      else expect(members[0].predicate).toBeUndefined();
+      expect(members[1].predicate).toBeUndefined();
+      const graph = members[0].syntax?.instructionGraph;
+      const amount = graph?.actions[0].args.find(argument => argument.role === AdviceArgumentRole.Amount);
+      expect(amount?.text).toBe(fixture.target);
+      expect(source.slice(amount!.span!.start, amount!.span!.end)).toBe(fixture.target);
+      expect(graph?.relations?.[0]).toMatchObject({ kind: "if", toActionIndex: 0, text: "if systolic blood pressure is below 100" });
+      for (const sbp of [90, 120]) {
+        const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { "systolic blood pressure": sbp }) };
+        const withheld = fixture.bound && sbp === 90;
+        expect(nextDueDoses(input, options)).toEqual(withheld
+          ? ["2026-03-02T20:00:00+00:00", "2026-03-03T20:00:00+00:00"]
+          : ["2026-03-02T08:00:00+00:00", "2026-03-02T20:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: withheld ? fixture.evening : fixture.total, unit: fixture.supplyUnit });
+      }
+      const wire = projectCanonicalCourse(course);
+      expect(wire.fhir.map(row => row.doseAndRate?.[0]?.doseQuantity)).toMatchObject([
+        { value: fixture.morning, unit: fixture.unit }, { value: fixture.evening, unit: fixture.unit }
+      ]);
+      expect(course.instruction).toBe(source);
+      expect(wire.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

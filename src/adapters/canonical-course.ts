@@ -42,7 +42,7 @@ import type {
   FormatOptions,
 } from "../types";
 import { administrationHasAmountFacts, isPreviousPhaseAnchor } from "../canonical/course";
-import { convertQuantityValue, getQuantityComparisonUnit, getUnitComparisonCategory, quantityUnitIdentityCode, sameCodedQuantityUnit } from "../utils/units";
+import { convertQuantityValue, getQuantityComparisonUnit, getUnitComparisonCategory, quantityUnitIdentityCode, sameCodedQuantityUnit, sameConvertedQuantityValue } from "../utils/units";
 import type {
   CanonicalMeasure,
   CanonicalAmount,
@@ -1411,15 +1411,8 @@ function preferMaximum(
   previousValue: number, previousStrict: boolean, previousIndex: number | undefined,
   quantity?: CanonicalMeasure, previousQuantity?: CanonicalMeasure
 ): boolean {
-  if (value !== previousValue) {
-    // Multiplication/division at a dimensional boundary can perturb an equal
-    // bound. Same-scale and coded identities still compare their exact values.
-    const near = Math.abs(value - previousValue) <=
-      2 * Number.EPSILON * Math.max(Math.abs(value), Math.abs(previousValue));
-    const scale = near && quantity && previousQuantity
-      ? convertQuantityValue(1, quantity, previousQuantity) : null;
-    if (scale === null || scale === 1) return value < previousValue;
-  }
+  if (value !== previousValue &&
+      !sameConvertedQuantityValue(value, previousValue, quantity, previousQuantity)) return value < previousValue;
   if (strict !== previousStrict) return strict;
   return index === undefined || previousIndex === undefined || index >= previousIndex;
 }

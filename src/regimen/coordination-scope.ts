@@ -1,5 +1,5 @@
 import { equalStructuredValues, cloneStructuredValue } from '../stable-structure';
-import { convertQuantityValue } from '../utils/units';
+import { convertQuantityValue, sameConvertedQuantityValue } from '../utils/units';
 import { withMedicationSourceI18n } from '../locale-detection';
 import {
   selectHpsgCoordinationScopeConstruction,
@@ -1232,7 +1232,8 @@ function matchesConditionTarget(
   const matchingDose = !target.dose || sameDose(dose, target.dose) ||
     dose?.value !== undefined && target.dose.value !== undefined && !dose.range && !target.dose.range &&
       dose.comparator === target.dose.comparator &&
-      convertQuantityValue(dose.value, dose, target.dose) === target.dose.value;
+      sameConvertedQuantityValue(convertQuantityValue(dose.value, dose, target.dose),
+        target.dose.value, dose, target.dose);
   return matchingDose && (!target.site || sameSite(clause.site, target.site));
 }
 

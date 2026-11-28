@@ -20,7 +20,7 @@ import {
   toFhirR5Dosages
 } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
-import { EventTiming, FhirPeriodUnit, RouteCode, type FhirDosage, type FhirQuantity, type ParseOptions } from "../src/types";
+import { EventTiming, FhirPeriodUnit, RouteCode, type FhirDosage, type FhirDosageDetails, type FhirQuantity, type ParseOptions } from "../src/types";
 import { EMA_QUANTITY_COMPARATOR_EXTENSION_URL, getQuantityComparator } from "../src/fhir-quantity-operator";
 import { formatZonedIso } from "../src/execution/calendar";
 
@@ -5284,7 +5284,7 @@ describe("fixed amount and rate denominator ownership", () => {
     }
   );
 
-  it.each(["Infuse 5 mg per hour", "Infuse 5 mg per day", "Give 5 mg per hour"])(
+  it.each(["Infuse 5 mg per hour", "Infuse 5 mg per day", "Infuse 10 mg per 2 days", "Give 5 mg per hour"])(
     "does not turn a rate-owned phrase into a daily dose: %s", source => {
       const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
       for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
@@ -6125,8 +6125,9 @@ describe("weighted ranges with explicit period division", () => {
       });
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain("10");
-        expect(text).toContain("20");
+        expect(text).toMatch(locale === "en"
+          ? /(?:^|[^\d.])10 to 20 mg\/kg(?![A-Za-z/])/u
+          : /(?:^|[^\d.])10 ถึง 20 mg\/kg(?![A-Za-z/])/u);
         expect(text).not.toContain("30 to 60");
       }
       expect(JSON.stringify(input)).toBe(before);
@@ -6432,5 +6433,101 @@ describe("review b03 rate-range administration duration", () => {
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+
+describe("calendar-day denominator dose ownership", () => {
+  it.each([
+    { source: "Give 10 mg per 2 days", period: 2, unit: FhirPeriodUnit.Day,
+      dates: ["2026-03-02T00:00:00+00:00", "2026-03-04T00:00:00+00:00", "2026-03-06T00:00:00+00:00"], total: 30 },
+    { source: "Give 10 mg per 2 days at 08:00", period: 2, unit: FhirPeriodUnit.Day,
+      dates: ["2026-03-02T08:00:00+00:00", "2026-03-04T08:00:00+00:00", "2026-03-06T08:00:00+00:00"], total: 30 },
+    { source: "Give 10 mg per 3 days at 08:00", period: 3, unit: FhirPeriodUnit.Day,
+      dates: ["2026-03-02T08:00:00+00:00", "2026-03-05T08:00:00+00:00", "2026-03-08T08:00:00+00:00"], total: 20 },
+    { source: "Give 10 mg per day at 08:00", period: 1, unit: FhirPeriodUnit.Day,
+      dates: ["2026-03-02T08:00:00+00:00", "2026-03-03T08:00:00+00:00", "2026-03-04T08:00:00+00:00"], total: 60 },
+    { source: "Give 10 mg per 24 hours at 08:00", period: 24, unit: FhirPeriodUnit.Hour,
+      dates: ["2026-03-02T08:00:00+00:00", "2026-03-03T08:00:00+00:00", "2026-03-04T08:00:00+00:00"], total: 60 }
+  ])("keeps the amount and authored denominator in $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+    const query = { orderedAt: "2026-03-02T00:00:00Z", from: "2026-03-02T00:00:00Z", timeZone: "UTC", limit: 3 };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mg" });
+      expect(members[0].amounts?.[0].rate).toBeUndefined();
+      expect(members[0].amounts?.[0].rateRatio).toBeUndefined();
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: fixture.period, periodUnit: fixture.unit });
+      expect(members[0].schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+      expect(nextDueDoses(input, query)).toEqual(fixture.dates);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 6, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.total, unit: "mg", quantityKind: "scheduled" });
+      const wire = projectCanonicalCourse(course);
+      expect(wire.fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 10, unit: "mg" });
+      expect(wire.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: fixture.period, periodUnit: fixture.unit });
+      expect(wire.fhirNext.step?.[0]?.component?.[0]?.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 10, unit: "mg" });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(fixture.source);
+    expect(parsed.fhirNext.renderedInstruction).toBe(fixture.source);
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+describe("coded metric spoon ceilings", () => {
+  it.each([
+    { code: "5.ml", dose: 5 }, { code: "5.mL", dose: 5 },
+    { code: "5.ml{metric}", dose: 5 }, { code: "[tsp_m]", dose: 5 },
+    { code: "15.ml", dose: 10 }, { code: "15.mL", dose: 10 }
+  ])("uses the coded litre identity without rewriting $code", ({ code, dose }) => {
+    const system = "http://unitsofmeasure.org";
+    const note = { url: "urn:clinic:metric-spoon-note", valueString: "Retain the authored coded ceiling." };
+    const source = "Take " + dose + " mL as needed at 08:00 and 20:00; maximum 1 " + code + " per 24 hours.";
+    const quantity = { value: dose, unit: "mL", system, code: "mL", extension: [note] };
+    const ceiling = { value: 1, system, code, extension: [note] };
+    const period = { value: 24, system, code: "h" };
+    const original: FhirDosageDetails = {
+      renderedInstruction: source, extension: [note],
+      step: [{ component: [{ text: source, extension: [note], asNeeded: true,
+        timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00", "20:00:00"] } },
+        doseAndRate: [{ doseQuantity: quantity }],
+        safety: { doseLimit: [{ scope: "period", valueQuantity: ceiling, period }] }
+      }] }]
+    };
+    const originalBefore = JSON.stringify(original), native = importCanonicalCourse(original);
+    const initial = projectCanonicalCourse(native);
+    const query = { orderedAt: "2026-03-02T00:00:00Z", from: "2026-03-02T00:00:00Z", timeZone: "UTC", limit: 2 };
+    for (const input of [original, native, JSON.parse(JSON.stringify(initial.fhir)), JSON.parse(JSON.stringify(initial.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toEqual(quantity);
+      expect(members[0].limits).toHaveLength(1);
+      expect(members[0].limits?.[0]).toMatchObject({ scope: "period", amount: ceiling, period });
+      expect(members[0].asNeeded).toBe(true);
+      expect(members[0].schedule?.recurrence).toMatchObject({
+        frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, clocks: ["08:00:00", "20:00:00"]
+      });
+      expect(nextDueDoses(input, query)).toEqual(["2026-03-02T08:00:00+00:00", "2026-03-03T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: dose, unit: "mL", quantityKind: "maximum" });
+      const wire = projectCanonicalCourse(course);
+      expect(wire.fhir[0].doseAndRate?.[0]?.doseQuantity).toEqual(quantity);
+      expect(wire.fhir[0].maxDosePerPeriod?.[0]).toEqual({ numerator: ceiling, denominator: period });
+      const row = wire.fhirNext.step?.[0]?.component?.[0];
+      expect(row?.doseAndRate?.[0]?.doseQuantity).toEqual(quantity);
+      expect(row?.safety?.doseLimit?.[0]).toEqual({ scope: "period", valueQuantity: ceiling, period });
+      expect(row?.extension).toContainEqual(note);
+      expect(wire.fhir[0].extension).toContainEqual(note);
+      expect(course.instruction).toBe(source);
+      expect(wire.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(original)).toBe(originalBefore);
   });
 });

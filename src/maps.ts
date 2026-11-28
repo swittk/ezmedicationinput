@@ -2144,8 +2144,11 @@ export function getDoseQuantityUnit(
   }
   const recognizedUnit = (label: string | undefined, explicitUcum = false): string | undefined => {
     if (!label) return undefined;
-    if (label === "5.mL") return "tsp";
-    if (label === "15.mL") return "tbsp";
+    // The existing litre identity also applies before registered unit lookup.
+    const comparisonCode = explicitUcum && label.indexOf("l") >= 0
+      ? label.replace(/l(?=\/|$)/g, "L") : label;
+    if (comparisonCode === "5.mL") return "tsp";
+    if (comparisonCode === "15.mL") return "tbsp";
     const synonym = DEFAULT_UNIT_SYNONYMS[label.toLowerCase()];
     const canonical = synonym ?? label;
     // Recognized lexical units retain their canonical label even if no
@@ -2155,7 +2158,7 @@ export function getDoseQuantityUnit(
     // Clinical UCUM codes retain case-sensitive identity; display aliases
     // remain available for lexical labels without an explicit code system.
     if (explicitUcum && (standard.system !== "http://unitsofmeasure.org" ||
-        standard.code !== label && standard.code !== label.replace(/l(?=\/|$)/g, "L"))) return label;
+        standard.code !== label && standard.code !== comparisonCode)) return label;
     const measured = UCUM_DOSE_UNIT_CODES[canonical] ?? canonical;
     return measured === "5.mL" ? "tsp" :
       measured === "15.mL" ? "tbsp" : measured;

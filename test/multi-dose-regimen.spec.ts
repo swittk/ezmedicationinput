@@ -1131,7 +1131,9 @@ describe("typed conditional dosage alternatives", () => {
       }
       for (const locale of ["en", "th"] as const) {
         const preview = formatCanonicalCourse(course, "long", { locale, realizationMode: "normalized" });
-        expect(preview).toContain(locale === "en" ? "Choose one:" : "เลือกอย่างใดอย่างหนึ่ง");
+        expect(preview).toBe(locale === "en"
+          ? "From treatment start until 2 days after treatment start: Choose one: Take 2 tablets orally once daily for 2 days only if SBP > 160 or Take 1 tablet orally once daily for 2 days."
+          : "ตั้งแต่เริ่มการรักษาจนถึง2 วันหลังเริ่มการรักษา: เลือกอย่างใดอย่างหนึ่ง: รับประทานครั้งละ 2 เม็ด วันละครั้ง เป็นเวลา 2 วัน เฉพาะเมื่อ SBP > 160 หรือ รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 2 วัน.");
       }
       expect(dosage).toEqual(before);
     }
