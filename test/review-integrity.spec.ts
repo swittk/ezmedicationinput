@@ -4047,7 +4047,7 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
   it("imports R6-only period offsets and retains them through editable R5 without emitting R6 fields on R5", () => {
     const course: FhirR6DosageInstruction = {
       renderedInstruction: "One tablet daily starting day 3, for 21 days in each 28-day cycle.",
-      repeatCycle: { value: 28, unit: "d", code: "d" },
+      repeatCycle: { value: 28, unit: "d", code: "d", system: "http://unitsofmeasure.org" },
       step: [{ component: [{
         timing: { repeat: {
           frequency: 21, period: 28, periodUnit: FhirPeriodUnit.Day,
@@ -4139,7 +4139,7 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
 
     // Independently, R6's approximate cycle remains a typed R5 extension.
     const withCycle: FhirR6DosageInstruction = {
-      ...course, repeatCycle: { value: 28, comparator: "~", code: "d", unit: "d" }
+      ...course, repeatCycle: { value: 28, comparator: "~", code: "d", unit: "d", system: "http://unitsofmeasure.org" }
     };
     const projected = toFhirR5Dosages(withCycle);
     expect(JSON.stringify(projected)).not.toContain('"comparator":"~"');
@@ -5277,7 +5277,7 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
       offsetDuration: { value: days, unit: "d", code: "d" }
     });
     const original: FhirR6DosageInstruction = {
-      repeatCycle: { value: 28, code: "d", unit: "d", comparator: "~" },
+      repeatCycle: { value: 28, code: "d", unit: "d", comparator: "~", system: "http://unitsofmeasure.org" },
       step: [{ start: relative(0), end: relative(21), component: [{
         timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
           timeOfDay: ["08:00:00"] } },
@@ -5309,7 +5309,7 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
       offsetDuration: { value: days, unit: "d", code: "d" }
     });
     const original: FhirR6DosageInstruction = {
-      repeatCycle: { value: 28, code: "d", unit: "d", comparator: ">=" },
+      repeatCycle: { value: 28, code: "d", unit: "d", comparator: ">=", system: "http://unitsofmeasure.org" },
       step: [{ start: relative(0), end: relative(21), component: [{
         timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
           timeOfDay: ["08:00:00"] } },
@@ -5874,7 +5874,7 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
         clock: "23:30:00", expected: "2026-11-01T23:30:00-05:00" }
     ]) {
       const source: FhirR6DosageInstruction = {
-        repeatCycle: { value: 28, code: "d", unit: "d" },
+        repeatCycle: { value: 28, code: "d", unit: "d", system: "http://unitsofmeasure.org" },
         step: [{ component: [{ ...dose, timing: { repeat: {
           frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
           timeOfDay: [scenario.clock], ...bounds
@@ -6369,5 +6369,155 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
     }
     expect(fromFhir({ renderedInstruction: "Directions supplied as text only.", step: [] }).fhir[0].text)
       .toBe("Directions supplied as text only.");
+  });
+});
+
+
+describe("registered activity-per-weight cap identity", () => {
+  const ucum = "http://unitsofmeasure.org";
+  const options = { orderedAt: "2026-12-04T00:00:00Z", from: "2026-12-04T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    { unit: "IU/kg", code: "[iU]/kg", cap: "[iU]/kg", expected: 40 },
+    { unit: "U/kg", code: undefined, cap: "[iU]/kg", expected: 40 },
+    { unit: "IU/kg", code: undefined, cap: "[iU]/kg", expected: 40 },
+    { unit: "IU/kg", code: undefined, cap: "[iU]", expected: 80 }
+  ])("compares $unit with $cap without changing the prescribed quantity", ({ unit, code, cap, expected }) => {
+    const quantity = { value: 40, unit, ...(code ? { system: ucum, code } : {}) };
+    const input: FhirDosage = {
+      text: "Use the prescribed activity per kilogram at 08:00 and 20:00.",
+      doseAndRate: [{ doseQuantity: quantity }],
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
+        timeOfDay: ["08:00:00", "20:00:00"] } },
+      maxDosePerPeriod: [{ numerator: { value: 40, system: ucum, code: cap },
+        denominator: { value: 24, unit: "h", system: ucum, code: "h" } }],
+      extension: [{ url: "urn:clinic:prescription-note", valueString: "retain" }]
+    };
+    for (const current of [input, importCanonicalCourse(input), JSON.parse(JSON.stringify(toDosageDetails([input])))]) {
+      const before = structuredClone(current);
+      expect(nextDueDoses(current, { ...options, limit: 2 })).toEqual([
+        "2026-12-04T08:00:00+00:00",
+        expected === 40 ? "2026-12-05T08:00:00+00:00" : "2026-12-04T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: current, ...options, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(expected);
+      const projected = projectCanonicalCourse(importCanonicalCourse(current));
+      expect(projected.fhir[0].doseAndRate![0].doseQuantity).toEqual(quantity);
+      expect(projected.fhirNext.step![0].component[0].doseAndRate![0].doseQuantity).toEqual(quantity);
+      expect(projected.fhir[0].text).toBe(input.text);
+      expect(projected.fhir[0].extension).toContainEqual(input.extension![0]);
+      expect(current).toStrictEqual(before);
+    }
+  });
+});
+
+
+describe("destination-specific spatial quantity annotations", () => {
+  it("projects a new spatial target directly to native R6 and qualified R5", () => {
+    const note = { url: "urn:clinic:lesion-note", valueString: "retain" };
+    const width = { value: 2, unit: "cm", comparator: "~" as const,
+      system: "http://unitsofmeasure.org", code: "cm", extension: [note] };
+    const concept = { text: "lesion", extension: [{ url: "urn:clinic:lesion-width", valueQuantity: width }],
+      _text: { id: "authored-lesion" } };
+    const course = { kind: "course" as const, instruction: "Apply below the lesion.",
+      stages: [{ administrations: [{ siteSpatialRelation: {
+        relationText: "below", targetText: "lesion", targetConcept: concept,
+        targetSource: { url: "target", id: "authored-target", extension: [note] }
+      } }] }] };
+    const before = structuredClone(course), projected = projectCanonicalCourse(course);
+    const r6Spatial = projected.fhirNext.step![0].component[0].site!.extension!
+      .find(item => item.url === "urn:ezmedicationinput:body-site-spatial-relation")!;
+    const r6Target = r6Spatial.extension!.find(item => item.url === "target")!;
+    expect(r6Target.valueCodeableConcept).toEqual(concept);
+    expect(r6Target.id).toBe("authored-target");
+    expect(r6Target.extension).toEqual([note]);
+    const r5Spatial = projected.fhir[0].site!.extension!
+      .find(item => item.url === "urn:ezmedicationinput:body-site-spatial-relation")!;
+    const r5Target = r5Spatial.extension!.find(item => item.url === "target")!;
+    const r5Width = r5Target.valueCodeableConcept!.extension![0].valueQuantity!;
+    expect(r5Width).toMatchObject({ value: 2, unit: "cm", system: "http://unitsofmeasure.org", code: "cm" });
+    expect(r5Width.comparator).toBeUndefined();
+    expect(getQuantityComparator(r5Width)).toBe("~");
+    expect(r5Width.extension).toContainEqual(note);
+    expect(r5Target.id).toBe("authored-target");
+    expect(r5Target.extension).toEqual([note]);
+    expect(projected.fhirNext.renderedInstruction).toBe(course.instruction);
+    expect(course).toStrictEqual(before);
+  });
+});
+
+
+describe("cycle Duration projection", () => {
+  it.each([[28, "d"], [2, "wk"], [3, "mo"]] as const)(
+    "adds standard duration coding without rewriting %s %s", (value, unit) => {
+      const interval = { value, unit, _value: { id: "cycle-value" },
+        extension: [{ url: "urn:clinic:cycle-note", valueString: "retain" }] };
+      const course = { kind: "course" as const, stages: [], cycleInterval: interval };
+      const before = structuredClone(course);
+      expect(projectCanonicalCourse(course).fhirNext.repeatCycle).toEqual({
+        ...interval, system: "http://unitsofmeasure.org", code: unit
+      });
+      expect(course).toStrictEqual(before);
+    });
+
+  it("keeps a current conformant duration and its authored unit unchanged", () => {
+    const interval = { value: 28, unit: "days", code: "d", system: "http://unitsofmeasure.org",
+      _unit: { id: "authored-unit" }, extension: [{ url: "urn:clinic:cycle-note", valueString: "retain" }] };
+    const input = { repeatCycle: interval, renderedInstruction: "Repeat every 28 days." };
+    const before = structuredClone(input);
+    expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.repeatCycle).toEqual(interval);
+    expect(input).toStrictEqual(before);
+  });
+
+  it("preserves an unknown cycle unit without inventing a standard code", () => {
+    const interval = { value: 1, unit: "clinic cycle" };
+    expect(projectCanonicalCourse({ kind: "course", stages: [], cycleInterval: interval }).fhirNext.repeatCycle)
+      .toEqual(interval);
+  });
+});
+
+
+describe("site-qualified exclusions on coordinated administrations", () => {
+  it.each([
+    ["; skip the right-eye dose on Fridays", 0, 2],
+    ["; skip the left-eye dose on Fridays", 2, 0],
+    ["; skip the right eye dose on Fridays", 0, 2],
+    ["; skip the right-eye evening dose on Fridays", 1, 2],
+    ["; skip both doses on Fridays", 0, 0],
+    ["", 2, 2]
+  ] as const)("retains the other anatomical target and its dose: %s", (omission, right, left) => {
+    const source = "Instill 1 drop in the right eye and left eye at 08:00 and 20:00" + omission;
+    const parsed = parseSig(source);
+    const native = importCanonicalCourse(parsed);
+    const projected = projectCanonicalCourse(native);
+    const friday = { orderedAt: "2026-12-04T00:00:00Z", from: "2026-12-04T00:00:00Z", timeZone: "UTC" };
+    const saturday = { ...friday, from: "2026-12-05T00:00:00Z" };
+    for (const item of parsed.items) {
+      const clause = item.meta.canonical.clauses[0];
+      expect(clause.rawText).toBe(source);
+      expect(clause.dose).toEqual({ value: 1, unit: "drop" });
+      expect(clause.administrationTargetGroup?.targets.map(site => site.coding?.code))
+        .toEqual(["1290032005", "1290031003"]);
+    }
+    for (const [code, expected] of [["1290032005", right], ["1290031003", left]] as const) {
+      const rows = projected.fhir.filter(row => row.site?.coding?.some(coding => coding.code === code));
+      expect(rows.length).toBeGreaterThan(0);
+      const due = nextDueDoses(rows, { ...friday, limit: 8 }).filter(date => date.startsWith("2026-12-04"));
+      expect(due).toEqual(expected === 2
+        ? ["2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00"]
+        : expected === 1 ? ["2026-12-04T08:00:00+00:00"] : []);
+      expect(calculateTotalUnits({ dosage: rows, ...friday, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: expected, unit: "drop" });
+    }
+    for (const input of [native, projected.fhir, projected.fhirNext]) {
+      const before = structuredClone(input);
+      expect(nextDueDoses(input, { ...friday, limit: 8 }).filter(date => date.startsWith("2026-12-04")))
+        .toHaveLength(right + left);
+      expect(calculateTotalUnits({ dosage: input, ...friday, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: right + left, unit: "drop" });
+      expect(nextDueDoses(input, { ...saturday, limit: 4 })).toEqual([
+        "2026-12-05T08:00:00+00:00", "2026-12-05T08:00:00+00:00",
+        "2026-12-05T20:00:00+00:00", "2026-12-05T20:00:00+00:00"
+      ]);
+      expect(input).toEqual(before);
+    }
   });
 });

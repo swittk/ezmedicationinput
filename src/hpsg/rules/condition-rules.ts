@@ -1,6 +1,7 @@
 import { medicationGuardLeadLexeme, CIRCUMSTANTIAL_CONDITION_HEADS } from "../../medication-condition";
 import { registeredActivityDayAt, isProceduralInstructionFrame } from "./instruction-rules";
 import { frameActionDefinition } from "../../instruction-graph";
+import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, MedicationCondition, ParseOptions } from "../../types";
 import {
   findMedicationDateListSpans,
@@ -371,7 +372,7 @@ function withholdingDoseTarget(
   context: HpsgClauseContext, frame: AdviceFrame
 ): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
   const target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> = {};
-  const nominalSpans: AdviceFrame["span"][] = [];
+  const nominalSpans: Array<AdviceFrame["span"] & { allowsSite: boolean }> = [];
   for (const argument of frame.args) {
     if (argument.quantity && (argument.role === AdviceArgumentRole.Amount ||
         (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
@@ -388,7 +389,7 @@ function withholdingDoseTarget(
     if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Time) continue;
     // Resolve source ownership once, then reuse the grammatical tokens.
     const span = actionArgumentSpan(context, frame, argument);
-    if (span) nominalSpans.push(span);
+    if (span) nominalSpans.push({ ...span, allowsSite: argument.role === AdviceArgumentRole.Object });
   }
   // Wider, earlier nominals own their complete event phrase before overlapping
   // Time arguments can contribute a less-specific token from the same source.
@@ -400,6 +401,27 @@ function withholdingDoseTarget(
       const token = context.tokens[index];
       if (token.sourceStart < span.start || token.sourceEnd > span.end || eventTokens.has(index)) continue;
       const word = words[index];
+      if (!target.site && span.allowsSite) {
+        let end = index + 1;
+        while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
+        // The registered anatomy inside this medication-dose noun phrase
+        // qualifies its target just as the event/clock modifiers below do.
+        for (; end > index; end--) {
+          const site = resolveBodySiteLexeme(
+            context.state.input.slice(token.sourceStart, context.tokens[end - 1].sourceEnd),
+            context.options?.siteCodeMap,
+            { bodySiteContext: context.options?.context?.bodySiteContext }
+          );
+          if (!site?.definition && !site?.coding) continue;
+          target.site = {
+            text: site.displayText,
+            coding: site.coding?.code ? { ...site.coding, code: site.coding.code } : undefined,
+            administrationTargetCount: site.definition?.administrationTargetCount,
+            spatialRelation: site.spatialRelation
+          };
+          break;
+        }
+      }
       const next = context.tokens[index + 1];
       const clock = parseClockToken(token, next && next.sourceEnd <= span.end ? next : undefined);
       if (clock) {

@@ -11,6 +11,7 @@ import { findUnparsedTokenGroups } from '../parser';
 import { buildInstructionCoverage } from '../instruction-graph';
 import { relationHasGrammarFeature } from '../relation-terminology';
 import { ParserState } from '../parser-state';
+import { administrationTargetProjections, projectAdministrationTargetClauses } from '../hpsg/projection';
 import { AdviceArgumentRole, AdvicePolarity, FhirDayOfWeek, FhirPeriodUnit } from '../types';
 import { MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
 import { resolveEventTimingExpression } from '../event-timing-expression';
@@ -1400,12 +1401,36 @@ function selectedConditionAnchors(
  * @param target Existing dose-nominal selection supplied by the HPSG frame.
  * @param donorIndex Source state carrying the selective instruction.
  */
+function cloneConditionTargetState(state: ParserState): ParserState {
+  const selected = new ParserState(state.input, state.tokens, state.customSiteHints);
+  Object.assign(selected.primaryClause, cloneStructuredValue(state.primaryClause));
+  selected.consumed = new Set(state.consumed);
+  selected.methodVerb = state.methodVerb;
+  selected.productFormKey = state.productFormKey;
+  selected.warnings = [...state.warnings];
+  return selected;
+}
+
+function clearPartitionedConditionTarget(
+  state: ParserState,
+  target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
+): void {
+  const clinical = state.primaryClause.clinicalAdjuncts;
+  if (!clinical) return;
+  if (!target.excludedWeekdays?.length && !target.excludedDates?.length) {
+    delete clinical.condition;
+    delete clinical.calendarDayCondition;
+  }
+  delete clinical.conditionTarget;
+}
+
 function partitionConditionTargetStates(
   states: ParserState[], segments: HpsgSigSegment[], plan: BoundaryPlan,
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
   donorIndex: number
 ): number {
-  if (!target.when?.length && !target.timeOfDay?.length && !target.clockRange) return donorIndex;
+  const targetsAnchors = Boolean(target.when?.length || target.timeOfDay?.length || target.clockRange);
+  if (!target.site && !targetsAnchors) return donorIndex;
   const terminal = planSegmentIndex(plan, segments[donorIndex]);
   const paths = terminal === undefined ? undefined : relationPathsTo(plan, terminal);
   for (let index = 0; index <= donorIndex; index++) {
@@ -1413,18 +1438,35 @@ function partitionConditionTargetStates(
       const member = planSegmentIndex(plan, segments[index]);
       if (member === undefined || !paths?.has(member)) continue;
     }
+    if (target.site) {
+      const state = states[index];
+      const sites = administrationTargetProjections(state.clauses);
+      if (sites.length > 1 && sites.some(site =>
+        matchesConditionTarget({ ...state.primaryClause, site }, target))) {
+        const daughters: ParserState[] = [];
+        for (const site of sites) {
+          const daughter = cloneConditionTargetState(state);
+          Object.assign(daughter.primaryClause,
+            projectAdministrationTargetClauses(daughter.clauses, site)[0]);
+          daughter.primaryClause.sourceProjectionVerified = false;
+          if (index === donorIndex && daughters.length < sites.length - 1) {
+            clearPartitionedConditionTarget(daughter, target);
+          }
+          daughters.push(daughter);
+        }
+        states.splice(index, 1, ...daughters);
+        segments.splice(index, 1, ...daughters.map(() => segments[index]));
+        donorIndex += daughters.length - 1;
+      }
+    }
+    if (!targetsAnchors) continue;
     const state = states[index], schedule = state.primaryClause.schedule;
     if (!schedule || !matchesConditionTarget(state.primaryClause, target)) continue;
     const selected = selectedConditionAnchors(schedule, target);
     const total = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0);
     const count = selected.times.length + selected.events.length;
     if (!count || count === total) continue;
-    const selectedState = new ParserState(state.input, state.tokens, state.customSiteHints);
-    Object.assign(selectedState.primaryClause, cloneStructuredValue(state.primaryClause));
-    selectedState.consumed = new Set(state.consumed);
-    selectedState.methodVerb = state.methodVerb;
-    selectedState.productFormKey = state.productFormKey;
-    selectedState.warnings = [...state.warnings];
+    const selectedState = cloneConditionTargetState(state);
     const selectedSchedule = selectedState.primaryClause.schedule!;
     // Retained source describes the unpartitioned anchor set. Neither daughter
     // independently owns replay of that complete source as its current directions.
@@ -1455,15 +1497,7 @@ function partitionConditionTargetStates(
       delete schedule.timingCode;
       delete selectedSchedule.timingCode;
     }
-    if (index === donorIndex) {
-      const clinical = state.primaryClause.clinicalAdjuncts;
-      if (clinical) {
-        if (!target.excludedWeekdays?.length && !target.excludedDates?.length) {
-          delete clinical.condition; delete clinical.calendarDayCondition;
-        }
-        delete clinical.conditionTarget;
-      }
-    }
+    if (index === donorIndex) clearPartitionedConditionTarget(state, target);
     states.splice(index + 1, 0, selectedState);
     segments.splice(index + 1, 0, segments[index]);
     if (index <= donorIndex) donorIndex++;

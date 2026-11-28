@@ -1,6 +1,6 @@
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationExtension,
-  parseBodySiteSpatialRelationExtension } from "../body-site-spatial";
+  bodySiteSpatialRelationForWire, parseBodySiteSpatialRelationExtension } from "../body-site-spatial";
 import { projectR6ModifierWrapper, reconcileLiftedR5Safety, R5_EXPRESSION_SLOT_SOURCE_URL, getDosageSourceTextAgreement, sourceOwnership, isSourceAgreementMarker } from "../dosage-course";
 import { courseFromR5 } from "./r5-course";
 import { COURSE_CYCLE_COUNT_EXTENSION_URL, getCourseCycleCount, setCourseCycleCount } from "../dosage-course";
@@ -1871,7 +1871,7 @@ function administrationToWire(
     assign(site, "reference", a.siteReference);
     if (a.siteSpatialRelation && !elementSpatial &&
         !concept?.extension?.some(e => e.url === BODY_SITE_SPATIAL_RELATION_EXTENSION_URL)) {
-      const spatial = buildBodySiteSpatialRelationExtension(a.siteSpatialRelation);
+      const spatial = bodySiteSpatialRelationForWire(a.siteSpatialRelation, "r6");
       if (spatial) site.extension = [...(oldSite?.extension ?? []), spatial];
     }
     output.site = site;
@@ -2327,7 +2327,14 @@ export function courseMetadataToWire(
     Object.assign({}, course.provenance?.data);
   delete out.step;
   delete out.renderedInstruction;
-  assign(out, "repeatCycle", quantityForR6(course.cycleInterval));
+  const interval = course.cycleInterval, intervalCode = interval?.code ?? interval?.unit;
+  // A newly supplied native time measure projects as a FHIR Duration. Keep
+  // its authored value and unit while supplying only missing standard coding.
+  const repeatCycle = interval && interval.value !== undefined && isCalendarUnit(intervalCode) &&
+      (interval.system === undefined || interval.system === "http://unitsofmeasure.org") &&
+      (interval.system === undefined || interval.code === undefined)
+    ? { ...interval, system: "http://unitsofmeasure.org", code: intervalCode } : interval;
+  assign(out, "repeatCycle", quantityForR6(repeatCycle));
   const displaced = setCourseCycleCount(out, course.cycleCount);
   if (course.cycleCountUnresolved && course.cycleCount === undefined && getCourseCycleCount(out) === undefined)
     out.modifierExtension = [...(out.modifierExtension ?? []), {

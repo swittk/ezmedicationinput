@@ -298,6 +298,8 @@ it("checks current wire choices and strict version boundaries from the distribut
       // @ts-expect-error R5 Reference annotations retain strict R5 quantities
       const invalidReference: FhirReference = { extension: [annotation] };
       const nativeValues: FhirR6Extension[] = [
+        { url: "urn:clinic:identifier", valueIdentifier: { system: "urn:clinic:sig", value: "SIG-42",
+          _value: { id: "authored-identifier", extension: [annotation] } } },
         { url: "urn:clinic:concept", valueCodeableConcept: { extension: [annotation] } },
         { url: "urn:clinic:coding", valueCoding: { code: "dose", _code: { extension: [annotation] } } },
         { url: "urn:clinic:range", valueRange: { low: { value: 1, extension: [annotation] } } },

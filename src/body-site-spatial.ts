@@ -10,7 +10,7 @@ import {
 } from "./types";
 import { cloneStructuredValue } from "./stable-structure";
 import { mergeTranslationPrimitiveElement } from "./fhir-translations";
-import { quantityAnnotationExtensions, quantityPrimitiveForR5 } from "./fhir-quantity-operator";
+import { quantityAnnotationExtensions } from "./fhir-quantity-operator";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
@@ -55,41 +55,6 @@ function sharedCodingFields(
   // identity (including source annotations) rather than allocating a second
   // coding shell solely to protect a caller from mutating its result.
   return coding;
-}
-
-/** Convert known Quantity annotations at the R5 Coding boundary. Plain
- * codings and unrelated supplied fields retain their existing identities. */
-function spatialCodingForR5(coding: FhirR6Coding | undefined): FhirCoding | undefined {
-  if (!coding || !coding.extension?.length && !coding._system && !coding._version &&
-      !coding._code && !coding._display && !coding._userSelected) return coding as FhirCoding | undefined;
-  const extension = coding.extension?.length
-    ? quantityAnnotationExtensions(coding.extension, "r5") as FhirExtension[] : coding.extension;
-  let result = extension === coding.extension ? coding : { ...coding, extension };
-  for (const field of ["_system", "_version", "_code", "_display", "_userSelected"] as const) {
-    const primitive = quantityPrimitiveForR5(coding[field]);
-    if (primitive === coding[field]) continue;
-    if (result === coding) result = { ...coding };
-    result[field] = primitive;
-  }
-  return result as FhirCoding;
-}
-
-/** Preserve the complete supplied concept while projecting its known annotations. */
-function spatialConceptForR5(concept: FhirR6CodeableConcept): FhirCodeableConcept {
-  let coding: FhirR6Coding[] | undefined;
-  for (let index = 0; index < (concept.coding?.length ?? 0); index++) {
-    const current = spatialCodingForR5(concept.coding![index])!;
-    if (current !== concept.coding![index]) coding ??= concept.coding!.slice(0, index);
-    coding?.push(current);
-  }
-  const extension = concept.extension ? quantityAnnotationExtensions(concept.extension, "r5") : undefined;
-  const text = quantityPrimitiveForR5(concept._text);
-  return (!coding && extension === concept.extension && text === concept._text ? concept : {
-    ...concept,
-    ...(coding ? { coding } : {}),
-    ...(extension !== concept.extension ? { extension } : {}),
-    ...(text !== concept._text ? { _text: text } : {})
-  }) as FhirCodeableConcept;
 }
 
 function bodySiteCodingToFhir(coding: BodySiteCode | undefined): FhirCoding | undefined {
@@ -176,14 +141,15 @@ export function cloneBodySiteSpatialRelation(
   return cloned;
 }
 
-export function buildBodySiteSpatialRelationExtension(
-  relation: BodySiteSpatialRelation | undefined
-): FhirExtension | undefined {
+export function bodySiteSpatialRelationForWire(
+  relation: BodySiteSpatialRelation | undefined,
+  target: "r5" | "r6"
+): FhirR6Extension | undefined {
   if (!relation) {
     return undefined;
   }
-  const children: FhirExtension[] = [];
-  const relationCoding = spatialCodingForR5(sharedCodingFields(relation.relationCoding));
+  const children: FhirR6Extension[] = [];
+  const relationCoding = sharedCodingFields(relation.relationCoding);
   if (relationCoding) {
     children.push({ url: RELATION_URL, valueCoding: relationCoding });
   }
@@ -192,14 +158,11 @@ export function buildBodySiteSpatialRelationExtension(
   }
   if (relation.targetConcept) {
     children.push({ ...relation.targetSource, url: TARGET_URL,
-      valueCodeableConcept: spatialConceptForR5(relation.targetConcept),
-      ...(relation.targetSource?.extension ? {
-        extension: quantityAnnotationExtensions(relation.targetSource.extension, "r5")
-      } : {}) } as FhirExtension);
+      valueCodeableConcept: relation.targetConcept });
     if (relation.targetConcept.text === undefined && relation.targetText !== undefined)
       children.push({ url: TARGET_TEXT_URL, valueString: relation.targetText });
   } else {
-    const targetCoding = spatialCodingForR5(bodySiteCodingToFhir(relation.targetCoding));
+    const targetCoding = bodySiteCodingToFhir(relation.targetCoding);
     if (relation.targetText || targetCoding?.code) {
       const target: FhirCodeableConcept = {};
       if (relation.targetText) target.text = relation.targetText;
@@ -215,8 +178,14 @@ export function buildBodySiteSpatialRelationExtension(
   }
   return {
     url: BODY_SITE_SPATIAL_RELATION_EXTENSION_URL,
-    extension: children
+    extension: quantityAnnotationExtensions(children, target)
   };
+}
+
+export function buildBodySiteSpatialRelationExtension(
+  relation: BodySiteSpatialRelation | undefined
+): FhirExtension | undefined {
+  return bodySiteSpatialRelationForWire(relation, "r5") as FhirExtension | undefined;
 }
 
 export function buildBodySiteSpatialRelationExtensions(

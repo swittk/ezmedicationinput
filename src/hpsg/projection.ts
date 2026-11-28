@@ -775,9 +775,14 @@ function cloneAdministrationTargetGroup(
 export function administrationTargetProjections(
   clauses: readonly CanonicalSigClause[]
 ): Array<CanonicalSiteExpr | undefined> {
-  const group = clauses.find((clause) => clause.administrationTargetGroup)
-    ?.administrationTargetGroup;
+  const clause = clauses.find((candidate) => candidate.administrationTargetGroup);
+  const group = clause?.administrationTargetGroup;
   if (!group || group.coordination !== "conjunction" || group.targets.length < 2) {
+    return [undefined];
+  }
+  // A scoped daughter retains the complete authored group, but already owns
+  // one selected target. Later FHIR projection must not expand it again.
+  if (clause.site && group.targets.some(target => equalStructuredValues(clause.site, target))) {
     return [undefined];
   }
   return group.targets.map(cloneAdministrationTarget);

@@ -23,7 +23,7 @@ import { readFileSync } from "node:fs";
 import * as ts from "typescript";
 import { courseFromR6, courseToR6, courseToR5, inputToCanonical } from "../src/adapters/canonical-course";
 import { calculateTotalUnits as nativeSupply } from "../src/execution/engine";
-import { calculateTotalUnits, fromFhir, formatSigBatch, setDosageAlternativeChoice, projectCanonicalCourse, importCanonicalCourse } from "../src/index";
+import { calculateTotalUnits, fromFhir, formatSigBatch, setDosageAlternativeChoice } from "../src/index";
 import { formatCanonicalCourse, formatCanonicalAdministration, appendMedicationConditionText, appendMedicationExcludedWeekdaysText } from "../src/canonical/format-course";
 import { clauseForAdministration, courseFromAdministrations, administrationFromClause } from "../src/canonical/compile";
 import { TIMING_DAY_OF_MONTH_EXTENSION_URL, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, TIMING_WEEKDAY_ORDINAL_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL, TIMING_EVENT_WINDOW_EXTENSION_URL, ANCHORED_COURSE_DURATION_EXTENSION_URL, TIMING_OCCURRENCE_CAP_EXTENSION_URL, TIMING_OFFSET_EXACT_EXTENSION_URL, getAnchoredCourseDuration } from "../src/fhir";

@@ -112,6 +112,7 @@ export interface FhirR6Extension extends Omit<FhirExtension, "extension" | "valu
   valuePeriod?: FhirR6Period;
   valueTiming?: FhirR6Timing;
   valueReference?: FhirR6Reference;
+  valueIdentifier?: FhirR6Reference["identifier"];
   valueCodeableReference?: FhirR6CodeableReference;
   /** Retained ContactPoint content is opaque to medication semantics. */
   valueContactPoint?: Record<string, unknown>;
@@ -845,6 +846,7 @@ export interface FhirR6DosageStep extends FhirR6Element {
 export interface FhirR6DosageInstruction extends FhirR6BackboneElement {
   renderedInstruction?: string;
   _renderedInstruction?: FhirR6PrimitiveElement;
+  /** FHIR Duration: numeric values use UCUM time coding. */
   repeatCycle?: FhirR6Quantity;
   step?: FhirR6DosageStep[];
   safety?: FhirR6DosageSafety;

@@ -596,14 +596,14 @@ describe("round77 selected procedural definition", () => {
 describe("round78 configured spatial Coding", () => {
   it("keeps declared target identity with a default system", () => {
     const note = { url: "urn:clinic:target-note", valueString: "retain" };
-    const targetCoding = { id: "spatial-target", extension: [note], code: "181299001", display: "Entire nose" };
+    const targetCoding = { id: "spatial-target", extension: [note], code: "181195007", display: "Entire nose" };
     const marker = buildBodySiteSpatialRelationExtension({ relationText: "below", targetCoding })!;
     const target = marker.extension!.find(item => item.url === "target")!.valueCodeableConcept!;
     expect(target.coding).toEqual([{ id: "spatial-target", extension: [note],
-      system: "http://snomed.info/sct", code: "181299001", display: "Entire nose" }]);
+      system: "http://snomed.info/sct", code: "181195007", display: "Entire nose" }]);
     expect(parseBodySiteSpatialRelationExtension({ extension: [persist(marker)] })!.targetCoding)
       .toEqual(target.coding![0]);
-    expect(targetCoding.code).toBe("181299001");
+    expect(targetCoding.code).toBe("181195007");
     expect(targetCoding.extension).toEqual([note]);
   });
 });

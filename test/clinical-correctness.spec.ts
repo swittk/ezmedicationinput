@@ -805,7 +805,7 @@ describe("clinical SIG correctness and boundary promotion", () => {
 
   it("round trips and schedules retained R6 repeat-cycle metadata", () => {
     const course = parseSig("1 tab daily").dosageDetails!;
-    const enriched = { ...course, repeatCycle: { value: 28, unit: "d" } };
+    const enriched = { ...course, repeatCycle: { value: 28, unit: "d", system: "http://unitsofmeasure.org", code: "d" } };
     const flattened = toFhirR5Dosages(enriched);
     expect(toDosageDetails(flattened)).toEqual(enriched);
     expect(nextDueDoses(flattened, {

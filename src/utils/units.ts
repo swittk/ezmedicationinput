@@ -141,11 +141,12 @@ export function sameCodedQuantityUnit(left: QuantityUnit | undefined, right: Qua
 /** The calculation unit shared by numeric comparison and compatible-unit indexing. */
 export function getQuantityComparisonUnit(quantity: QuantityUnit | undefined): string {
     const unit = getDoseQuantityUnit(quantity, false);
+    const supported = quantity?.system === "http://unitsofmeasure.org" && quantity.code || unit.includes("/")
+        ? getStandardDoseUnitCoding(unit) : undefined;
     if (quantity?.system === "http://unitsofmeasure.org" && quantity.code) {
         // Explicit UCUM codes retain their identity. Lexical aliases such as U
         // are licensed for authored unit labels, not for coded quantities.
         const code = stripUcumAnnotations(quantity.code);
-        const supported = getStandardDoseUnitCoding(unit);
         // Annotation-only UCUM counts may use a registered presentation label.
         // A substantive UCUM expression still owns its case-sensitive identity.
         const presentation = !code && supported && supported.system !== quantity.system;
@@ -153,7 +154,7 @@ export function getQuantityComparisonUnit(quantity: QuantityUnit | undefined): s
         if (!presentation && (supported?.system !== quantity.system || supported.code !== code &&
             supported.code !== code.replace(/l(?=\/|$)/g, "L"))) return "";
     }
-    return normalizeQuantityCapUnit(unit);
+    return normalizeQuantityCapUnit(supported?.system === "http://unitsofmeasure.org" ? supported.code : unit);
 }
 
 /** Compare quantity identities before resolving their supported dimensional or
