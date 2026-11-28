@@ -107,7 +107,11 @@ export function standardTimingCodingFromSig(code: string | undefined): { system:
   const normalized = code?.toUpperCase();
   if (!normalized || !FHIR_GTS_TIMING_CODES.has(normalized)) return undefined;
   const coding = { system: FHIR_GTS_TIMING_SYSTEM, code: normalized };
-  return timingCodeMeaning(coding) === normalized ? coding : undefined;
+  const meaning = timingCodeMeaning(coding);
+  if (meaning === normalized) return coding;
+  // Compare an event shorthand through its registered event, not its label.
+  const events = TIMING_ABBREVIATIONS[normalized.toLowerCase()]?.when;
+  return events?.length === 1 && events[0] === meaning ? coding : undefined;
 }
 
 const MORNING_TIMING_PREVIEW: typeof TIMING_ABBREVIATIONS[string] = {

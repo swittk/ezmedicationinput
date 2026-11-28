@@ -1582,7 +1582,8 @@ function administrationToWire(
       };
     }
     if (annotations?._event) wireTiming._event = annotations._event;
-    if (annotations?.code) wireTiming.code = annotations.code;
+    // Current native coding owns identity; generated metadata only fills absence.
+    if (annotations?.code && !wireTiming.code) wireTiming.code = annotations.code;
     // Shared marker serialization includes explicit signed offsets and
     // absolute+duration constraints, never clinical interpretation.
     if (scheduleMetadata?.modifierExtension) output.modifierExtension = scheduleMetadata.modifierExtension;

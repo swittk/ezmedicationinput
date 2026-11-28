@@ -8694,3 +8694,91 @@ describe("reviewed calendar, code and shared-allowance admission", () => {
     }
   });
 });
+
+
+describe("registered AM projection and independent morning cadence", () => {
+  const system = "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation";
+  const note = { url: "https://example.org/current-timing-note", valueString: "retain-current-note" };
+  const options = {
+    from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 2,
+    eventClock: { MORN: "07:15", EVE: "19:45" },
+    frequencyDefaults: { byCode: { AM: ["10:15"], PM: ["15:30"] } }
+  };
+  const morning = ["2026-01-05T07:15:00+00:00", "2026-01-06T07:15:00+00:00"];
+  const persist = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+
+  it("retains matching AM coding on both parsed projections without inventing recurrence fields", () => {
+    const source = "1 po am";
+    const parsed = parseSig(source, { context: { dosageForm: "tab" } });
+    const code = { coding: [{ system, code: "AM" }], text: "AM" };
+    expect(parsed.items[0].fhir.timing?.code).toEqual(code);
+    expect(parsed.fhirNext.step?.[0]?.component?.[0]?.timing?.code).toEqual(code);
+    for (const input of [parsed, importCanonicalCourse(parsed),
+      persist(toFhirR5Dosages(parsed.fhirNext)), persist(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      const current = importCanonicalCourse(input), member = current.stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.amounts?.[0]?.range).toBeUndefined();
+      expect(member.amounts?.[0]?.rate).toBeUndefined();
+      expect(member.schedule?.recurrence?.anchors).toEqual([EventTiming.Morning]);
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(member.schedule?.recurrence?.period).toBeUndefined();
+      expect(nextDueDoses(input, options)).toEqual(morning);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      const wire = projectCanonicalCourse(current);
+      expect(wire.fhir[0].timing?.code).toEqual(code);
+      expect(wire.fhirNext.step?.[0]?.component?.[0]?.timing?.code).toEqual(code);
+      expect(wire.fhirNext.renderedInstruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+    expect(parsed.input).toBe(source);
+  });
+
+  it.each(["R5", "R6"] as const)("keeps source-less current %s AM coding and morning opportunities through fresh siblings", form => {
+    const code = { coding: [{ system, code: "AM", extension: [note] }], text: "AM" };
+    const component = {
+      extension: [note], doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { code, repeat: { when: [EventTiming.Morning] } }
+    };
+    const supplied: FhirDosage | FhirR6DosageInstruction = form === "R5"
+      ? component : { step: [{ component: [component] }] };
+    const native = importCanonicalCourse(supplied), fresh = projectCanonicalCourse(native);
+    for (const input of [supplied, native, persist(fresh.fhir), persist(fresh.fhirNext)]) {
+      const before = structuredClone(input);
+      const current = importCanonicalCourse(input), member = current.stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.amounts?.[0]?.range).toBeUndefined();
+      expect(member.amounts?.[0]?.rate).toBeUndefined();
+      expect(member.schedule?.recurrence?.anchors).toEqual([EventTiming.Morning]);
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(member.schedule?.recurrence?.period).toBeUndefined();
+      expect(nextDueDoses(input, options)).toEqual(morning);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      const wire = projectCanonicalCourse(current);
+      expect(wire.fhir[0].timing?.code).toEqual(code);
+      expect(wire.fhirNext.step?.[0]?.component?.[0]?.timing?.code).toEqual(code);
+      expect(wire.fhirNext.step?.[0]?.component?.[0]?.extension).toContainEqual(note);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("keeps bare PM's evening event separate from standard afternoon coding", () => {
+    const source = "1 po pm";
+    const parsed = parseSig(source, { context: { dosageForm: "tab" } });
+    for (const input of [parsed, persist(toFhirR5Dosages(parsed.fhirNext)), persist(parsed.fhirNext)]) {
+      const before = structuredClone(input), current = importCanonicalCourse(input);
+      expect(current.stages[0].administrations[0].schedule?.recurrence?.anchors).toEqual([EventTiming.Evening]);
+      const wire = projectCanonicalCourse(current);
+      expect(wire.fhir[0].timing?.code).toEqual({ text: "PM" });
+      expect(wire.fhirNext.step?.[0]?.component?.[0]?.timing?.code).toEqual({ text: "PM" });
+      expect(nextDueDoses(input, options)).toEqual([
+        "2026-01-05T19:45:00+00:00", "2026-01-06T19:45:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      expect(wire.fhirNext.renderedInstruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+});
