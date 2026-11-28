@@ -8244,3 +8244,107 @@ describe("complete modal directive boundaries", () => {
     }
   );
 });
+
+
+describe("registered preparation quantity heads", () => {
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([
+    ["1 tablet", 1], ["one tablet", 1], ["0.5 tablet", 0.5], ["1/2 tablet", 0.5],
+    ["half a tablet", 0.5], ["1.5 tablets", 1.5], ["one and a half tablets", 1.5],
+    ["0 tablets", 0], ["zero tablets", 0]
+  ] as const)("retains the complete measured preparation %s", (amountText, value) => {
+    const source = `Dissolve ${amountText} in water`;
+    const parsed = parsePublicSig(source), parsedBefore = structuredClone(parsed);
+    const frame = parseInstructionActions(source)[0];
+    expect(frame.predicate.lemma).toBe("dissolve");
+    expect(frame.sourceText).toBe(source);
+    const amounts = frame.args.filter(argument => argument.role === AdviceArgumentRole.Amount);
+    expect(amounts).toHaveLength(1);
+    expect(amounts[0]).toMatchObject({ text: amountText, quantity: { value, unit: "tab" },
+      span: { start: 9, end: 9 + amountText.length } });
+    expect(source.slice(amounts[0].span!.start, amounts[0].span!.end)).toBe(amountText);
+    expect(frame.args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Substance, conceptId: "water", relation: AdviceRelation.In
+    }));
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0], projected = projectCanonicalCourse(course);
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value, unit: "tab" });
+      expect(member.amounts?.[0]?.quantity?.comparator).toBeUndefined();
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(member.schedule?.recurrence?.period).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      for (const row of [projected.fhir[0], projected.fhirNext.step?.[0]?.component?.[0]]) {
+        expect(row?.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value, unit: "tab" });
+        expect(getQuantityComparator(row?.doseAndRate?.[0]?.doseQuantity)).toBeUndefined();
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe(`Dissolve ${value} ${value === 1 ? "tablet" : "tablets"} in water.`);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe(`ละลาย${value} เม็ดในน้ำ.`);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed.input).toBe(source);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(parsed).toStrictEqual(parsedBefore);
+  });
+
+  it("preserves the existing bare-article preparation admission", () => {
+    const source = "Dissolve a tablet in water", parsed = parsePublicSig(source);
+    const beforeParsed = structuredClone(parsed);
+    expect(parseInstructionActions(source)[0].args.some(argument => argument.role === AdviceArgumentRole.Amount)).toBe(false);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      for (const locale of ["en", "th"] as const)
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toBe(source + ".");
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(beforeParsed);
+  });
+
+  it.each([
+    ["at most two and a half tablets", 2.5, "<=", "at most 2.5 tablets", "ไม่เกิน 2.5 เม็ด"],
+    ["about half a tablet", 0.5, "~", "approximately 0.5 tablets", "ประมาณ 0.5 เม็ด"]
+  ] as const)("keeps the qualified preparation head %s", (amountText, value, comparator, english, thai) => {
+    const source = `Dissolve ${amountText} in water`, parsed = parsePublicSig(source);
+    const beforeParsed = structuredClone(parsed);
+    const amount = parseInstructionActions(source)[0].args.find(argument => argument.role === AdviceArgumentRole.Amount)!;
+    expect(amount).toMatchObject({ text: amountText, quantity: { value, unit: "tab", comparator },
+      span: { start: 9, end: 9 + amountText.length } });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value, unit: "tab", comparator });
+      expect(course.instruction).toBe(source);
+      for (const row of [projected.fhir[0], projected.fhirNext.step?.[0]?.component?.[0]]) {
+        expect(row?.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value, unit: "tab" });
+        expect(getQuantityComparator(row?.doseAndRate?.[0]?.doseQuantity)).toBe(comparator);
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(`Dissolve ${english} in water.`);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(`ละลาย${thai}ในน้ำ.`);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(beforeParsed);
+  });
+
+  it.each(["r5", "r6"] as const)("preserves an independently supplied current %s preparation", version => {
+    const source = "Dissolve 0.5 tablet in water";
+    const note = { url: "urn:clinic:preparation-note", valueString: "Keep current measured preparation." };
+    const row = { text: source, method: { text: "Dissolve" }, extension: [note],
+      doseAndRate: [{ doseQuantity: { value: 0.5, unit: "tab", system: "http://standardterms.edqm.eu",
+        code: "15054000", extension: [note] } }] };
+    const input = version === "r5" ? row : { renderedInstruction: source, step: [{ component: [row] }] };
+    const before = structuredClone(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+    expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 0.5, unit: "tab" });
+    for (const retained of [projected.fhir[0], projected.fhirNext.step?.[0]?.component?.[0]]) {
+      expect(retained?.extension).toContainEqual(note);
+      expect(retained?.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 0.5, unit: "tab", extension: [note] });
+    }
+    expect(projected.fhir[0].text).toBe(source);
+    expect(projected.fhirNext.renderedInstruction).toBe(source);
+    expect(input).toStrictEqual(before);
+  });
+});

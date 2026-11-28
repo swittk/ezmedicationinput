@@ -35,7 +35,7 @@ import { lexInput } from "./lexer/lex";
 import { normalizeUnit } from "./unit-lexicon";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import { resolveEventTimingExpression } from "./event-timing-expression";
-import { maximumDosePerPeriodAt, parseClockToken } from "./hpsg/rule-context";
+import { maximumDosePerPeriodAt, parseClockToken, plainClinicalNumberAt } from "./hpsg/rule-context";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, composeLocalizedRecords, localizedConfig, localizedValue, quantityComparatorText } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
@@ -830,10 +830,11 @@ function relationIndex(parts: Lexeme[], start: number, endExclusive: number): nu
   return -1;
 }
 
-const INSTRUCTION_NUMBER_WORDS: Readonly<Record<string, number>> = {
-  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
-  seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12
-};
+// Instructions retain their explicit-zero and bare-article admission while
+// sharing the registered cardinal meanings with ordinary HPSG quantities.
+const INSTRUCTION_NUMBER_WORDS = new Map(DOSE_NUMBER_WORDS);
+for (const article of INSTRUCTION_NOMINAL_ARTICLES) INSTRUCTION_NUMBER_WORDS.delete(article);
+INSTRUCTION_NUMBER_WORDS.set("zero", 0);
 
 interface InstructionQuantityUnitMatch { unit: string; endExclusive: number; }
 
@@ -927,6 +928,7 @@ function parseQuantityArgument(
   options?: ParseOptions,
   numberEndExclusive = endExclusive
 ): AdviceArgument | undefined {
+  const quantityContext = { tokens: parts, options, limit: numberEndExclusive };
   for (let index = start; index < numberEndExclusive; index += 1) {
     const valueToken = parts[index];
     if (!valueToken) continue;
@@ -934,13 +936,17 @@ function parseQuantityArgument(
     // The graph keeps the original source span, not an exact-dose rewrite.
     const qualified = valueToken.kind === "NUMBER" ? undefined :
       doseComparatorNumberAt(parts, index, numberEndExclusive, key(valueToken));
-    const numberIndex = qualified?.numericIndex ?? index;
+    const plain = !qualified && !INSTRUCTION_NOMINAL_ARTICLES.has(key(valueToken))
+      ? plainClinicalNumberAt(quantityContext, index, INSTRUCTION_NUMBER_WORDS.get(key(valueToken))) : undefined;
+    if (!qualified && !plain && valueToken.kind !== "NUMBER_RANGE") continue;
+    const numberIndex = qualified?.numericIndex ?? plain?.numericIndex ?? index;
     const modifier = parts[numberIndex + 1];
     let unitStart = modifier && SUPPLEMENTAL_DOSE_MODIFIERS.has(key(modifier))
       ? numberIndex + 2 : numberIndex + 1;
-    // Qualified fractions own their bounded partitive/article before the unit.
-    if (qualified) for (let count = 0; count < 2 && unitStart < numberEndExclusive &&
-        DOSE_UNIT_CONNECTORS.has(key(parts[unitStart])); count++) unitStart++;
+    // Complete fractions own their bounded partitive/article before the unit.
+    if (qualified || plain && (plain.fractional || plain.value > 0 && plain.value < 1))
+      for (let count = 0; count < 2 && unitStart < numberEndExclusive &&
+          DOSE_UNIT_CONNECTORS.has(key(parts[unitStart])); count++) unitStart++;
     const compactUnit = qualified?.rawUnit ? normalizeUnit(qualified.rawUnit, options) : undefined;
     const unitMatch = qualified?.rawUnit
       ? compactUnit ? { unit: compactUnit, endExclusive: numberIndex + 1 } : undefined
@@ -949,9 +955,8 @@ function parseQuantityArgument(
     const unitToken = parts[unitMatch.endExclusive - 1];
     if (!unitToken) continue;
     const unit = unitMatch.unit;
-    const wordValue = INSTRUCTION_NUMBER_WORDS[key(valueToken)];
-    if (qualified || (valueToken.kind === "NUMBER" && valueToken.value !== undefined) || wordValue !== undefined) {
-      const value = qualified?.value ?? (valueToken.kind === "NUMBER" ? valueToken.value : wordValue);
+    if (qualified || plain) {
+      const value = qualified?.value ?? plain?.value;
       return {
         role: AdviceArgumentRole.Amount,
         text: sourceFor(parts, index, unitMatch.endExclusive, input),
@@ -2303,7 +2308,7 @@ function actionCandidateBelongsToCurrentFrame(
   const value = parts[index + 1];
   const startsAmount = Boolean(
     value && (value.kind === "NUMBER" || value.kind === "NUMBER_RANGE" ||
-      INSTRUCTION_NUMBER_WORDS[key(value)] !== undefined) &&
+      INSTRUCTION_NUMBER_WORDS.has(key(value))) &&
     instructionQuantityUnitAt(parts, index + 2, parts.length, options) &&
     !durationArgumentAt(parts, index + 1, parts.length, input, 0)
   );
@@ -2512,7 +2517,7 @@ function actionTailIsRegimenModifier(
   const previous = parts[index - 1];
   const previousValue = previous
     ? previous.kind === "NUMBER" || previous.kind === "NUMBER_RANGE" ||
-      INSTRUCTION_NUMBER_WORDS[key(previous)] !== undefined
+      INSTRUCTION_NUMBER_WORDS.has(key(previous))
     : false;
   const localAmountUnit = definition?.acceptsAmount && previousValue
     ? instructionQuantityUnitAt(parts, index, parts.length, options)
