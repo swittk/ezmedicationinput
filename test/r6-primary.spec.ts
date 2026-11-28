@@ -8632,3 +8632,36 @@ it("retains a valid opaque ContactPoint extension on independent current wire", 
   expect(projected.fhirNext.step[0].component[0].timing?.repeat?.when).toEqual(["ACM"]);
   expect(JSON.stringify(input)).toBe(before);
 });
+
+
+it.each([false, true])("retains decoded and uninterpreted opaque siblings independently in either input order: %s", reverse => {
+  const span = (id: string, start: number, text?: string): FhirExtension => ({ id, url: "opaque", extension: [
+    { url: "start", valueInteger: start }, { url: "end", valueInteger: start + 4 },
+    { url: "text", ...(text ? { valueString: text } : {}), _valueString: { id: `${id}-text`, extension: [
+      { url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+        { url: "lang", valueCode: "th" }, { url: "content", valueString: `${id} หมายเหตุ` }
+      ] }
+    ] } }, { url: "urn:clinic:span-note", valueString: `${id} note` }
+  ] });
+  const known = span("decoded", 11, "note"), first = span("annotation-one", 21), second = span("annotation-two", 31);
+  const siblings = reverse ? [second, known, first] : [first, known, second];
+  const marker: FhirExtension = { url: MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, extension: [
+    { url: "action", extension: [{ url: "force", valueCode: AdviceForce.Instruction },
+      { url: "predicateLemma", valueString: "wash" }, { url: "spanStart", valueInteger: 0 },
+      { url: "spanEnd", valueInteger: 10 }, { url: "sourceText", valueString: "Wash hands" },
+      { url: "argument", extension: [{ url: "role", valueCode: AdviceArgumentRole.Site }, { url: "text", valueString: "hands" }] }
+    ] }, ...siblings
+  ] };
+  const before = JSON.stringify(marker), graph = parseInstructionGraphExtension([marker])!;
+  expect(graph.actions[0].predicate.lemma).toBe("wash");
+  expect(graph.opaqueSpans).toHaveLength(1);
+  let encoded = buildInstructionGraphExtension(graph)!;
+  for (let pass = 0; pass < 2; pass++) {
+    const opaque = encoded.extension!.filter(field => field.url === "opaque");
+    expect(opaque).toHaveLength(3);
+    for (const expected of siblings) expect(opaque.find(field => field.id === expected.id)).toEqual(expected);
+    expect(parseInstructionGraphExtension([encoded])!.actions).toEqual(graph.actions);
+    encoded = buildInstructionGraphExtension(parseInstructionGraphExtension([encoded])!)!;
+  }
+  expect(JSON.stringify(marker)).toBe(before);
+});

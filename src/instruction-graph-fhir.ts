@@ -459,9 +459,9 @@ export function buildInstructionGraphExtension(
       const current = { ...annotations, ...(graph.sourceText ? { valueString: graph.sourceText } : {}) };
       if (graph.sourceText) nested[0] = current;
       else nested.push(current);
-    } else if (field.url === "graphRelation") {
-      // An uninterpreted relation is a complete sibling, not annotations on
-      // the first recognized relation with the same repeated field name.
+    } else if (field.url === "graphRelation" || field.url === "opaque") {
+      // Uninterpreted repeated children are complete siblings, not annotations
+      // on the first recognized occurrence with the same field name.
       nested.push(field);
     } else (fieldSources ??= []).push(field);
   }
