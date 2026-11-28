@@ -437,6 +437,9 @@
       },
       "argumentParser": "site-relation",
       "realizer": "site-relation",
+      "argumentParserConfig": {
+        "secondaryConcepts": ["small_amount"]
+      },
       "administrationMethod": {
         "system": "http://snomed.info/sct",
         "code": "782155003",

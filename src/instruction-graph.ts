@@ -4140,10 +4140,25 @@ export function buildInstructionGraph(
     let selected: AdviceFrame | undefined;
     for (const candidate of fullInputFrames) {
       if (candidate.span.start > fragment.span.start || fragment.span.end > candidate.span.end) continue;
-      if (candidate.predicate.lemma !== fragment.predicate.lemma && !candidate.args.some(argument =>
-        (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
-        argument.span && argument.span.start <= fragment.span.start && fragment.span.end <= argument.span.end
-      )) continue;
+      if (candidate.predicate.lemma !== fragment.predicate.lemma && !candidate.args.some(argument => {
+        if ((argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.Material) ||
+            !argument.span || argument.span.start > fragment.span.start ||
+            fragment.span.start >= argument.span.end) return false;
+        const materialEnd = argument.span.end;
+        let end = fragment.span.end;
+        // Recovery may carry the selected material's separate adjuncts. Each
+        // suffix must be the same owned argument, with no unowned source gap.
+        while (end > materialEnd) {
+          if (!input.slice(materialEnd, end).trim()) return true;
+          const tail = fragment.args.find(part => part.span &&
+            part.span.start >= materialEnd && part.span.start < part.span.end &&
+            part.span.end <= end && !input.slice(part.span.end, end).trim() &&
+            candidate.args.some(owned => sameAdviceArgumentMeaning(part, owned)));
+          if (!tail?.span) return false;
+          end = tail.span.start;
+        }
+        return true;
+      })) continue;
       if (selected) return fragment;
       selected = candidate;
     }

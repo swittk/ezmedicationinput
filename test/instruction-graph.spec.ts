@@ -8930,3 +8930,122 @@ describe("qualitative Dissolve vehicles retain the medication amount", () => {
     expect(raw).toStrictEqual(saved);
   });
 });
+
+
+describe("Rinse qualitative material ownership", () => {
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+  it.each([
+    { source: "Rinse with a small amount of warm water.", nominal: "a small amount of warm water" },
+    { source: "Rinse the mouth with a little warm water for 30 seconds.", nominal: "a little warm water", duration: true, site: true },
+    { source: "Rinse with a small amount of warm water at 8 am.", nominal: "a small amount of warm water", clock: true },
+    { source: "Rinse off with a little warm water.", nominal: "a little warm water" }
+  ])("retains the whole qualitative nominal in $source", ({ source, nominal, duration, site, clock }) => {
+    expect(parseInstructionActions(source).map(action => action.predicate.lemma)).toEqual(["rinse"]);
+    const parsed = parsePublicSig(source), parsedBefore = structuredClone(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const graphs = members.map(member => member.syntax!.instructionGraph!);
+      const actions = graphs.flatMap(graph => graph.actions);
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["rinse"]);
+      const rinse = actions[0], material = rinse.args.find(arg => arg.role === AdviceArgumentRole.Substance)!;
+      expect(material).toMatchObject({ text: nominal, relation: AdviceRelation.With,
+        span: { start: source.indexOf(nominal), end: source.indexOf(nominal) + nominal.length } });
+      expect(source.slice(material.span!.start, material.span!.end)).toBe(nominal);
+      expect(material.quantity).toBeUndefined();
+      expect(rinse.args.some(arg => arg.role === AdviceArgumentRole.Amount)).toBe(false);
+      if (duration) {
+        const elapsed = rinse.args.find(arg => arg.role === AdviceArgumentRole.Duration)!;
+        expect(elapsed.quantity).toMatchObject({ value: 30, unit: "s" });
+        expect(source.slice(elapsed.span!.start, elapsed.span!.end)).toBe(elapsed.text);
+        expect(material.span!.end).toBeLessThan(elapsed.span!.start);
+      }
+      if (site) expect(rinse.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Site,
+        text: expect.stringMatching(/mouth/i) }));
+      if (clock) expect(rinse.args.filter(arg => arg.role === AdviceArgumentRole.Time))
+        .toEqual([expect.objectContaining({ normalized: expect.stringMatching(/^08:00(?::00)?$/), relation: AdviceRelation.On })]);
+      expect(members.every(member => !member.amounts?.length)).toBe(true);
+      expect(projectCanonicalCourse(course).fhir.every(row => !row.doseAndRate?.length)).toBe(true);
+      expect(course.instruction).toBe(source);
+      expect(graphs.every(graph => graph.sourceText === source)).toBe(true);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(nominal);
+      // This whole nominal has no registered Thai compound; keep its qualifiers.
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toContain("warm water");
+      expect(thai).toMatch(/small amount|little/);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(parsed).toStrictEqual(parsedBefore);
+  });
+
+  it.each([
+    ["Rinse with 15 mL of warm water for 30 seconds.", "15 mL of warm water", 15],
+    ["Rinse with water for 30 seconds.", "water", undefined]
+  ] as const)("preserves the existing material and elapsed duration in %s", (source, nominal, value) => {
+    const parsed = parsePublicSig(source), parsedBefore = structuredClone(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member => member.syntax!.instructionGraph!.actions));
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["rinse"]);
+      const material = actions[0].args.find(arg => arg.role === AdviceArgumentRole.Substance)!;
+      expect(material).toMatchObject({ text: nominal, relation: AdviceRelation.With });
+      expect(source.slice(material.span!.start, material.span!.end)).toBe(nominal);
+      if (value === undefined) expect(material.quantity).toBeUndefined();
+      else expect(material.quantity).toMatchObject({ value, unit: "mL" });
+      expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
+        .toMatchObject({ value: 30, unit: "s" });
+      expect(course.instruction).toBe(source);
+      expect(projectCanonicalCourse(course).fhir.every(row => !row.doseAndRate?.length)).toBe(true);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(parsedBefore);
+  });
+
+  it.each([
+    ["Rinse with water then warm the bottle.", ["rinse", "warm"], AdvicePolarity.Affirm],
+    ["Rinse with water then do not warm the bottle.", ["rinse", "warm"], AdvicePolarity.Negate],
+    ["Rinse with water for 30 seconds then warm the bottle for 30 seconds.", ["rinse", "warm"], AdvicePolarity.Affirm],
+    ["Rinse with water for 30 seconds then do not warm the bottle for 30 seconds.", ["rinse", "warm"], AdvicePolarity.Negate],
+    ["Warm the bottle.", ["warm"], AdvicePolarity.Affirm],
+    ["Do not warm the bottle.", ["warm"], AdvicePolarity.Negate]
+  ] as const)("keeps the actual directive boundary in %s", (source, expected, polarity) => {
+    expect(parseInstructionActions(source).map(action => action.predicate.lemma)).toEqual(expected);
+    const parsed = parsePublicSig(source), parsedBefore = structuredClone(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member => member.syntax!.instructionGraph!.actions));
+      expect(actions.map(action => action.predicate.lemma)).toEqual(expected);
+      expect(actions.find(action => action.predicate.lemma === "warm")?.polarity ?? AdvicePolarity.Affirm).toBe(polarity);
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(parsedBefore);
+  });
+
+  it.each(["r5", "r6"] as const)("retains an independent current %s whole nominal and unknown annotation", version => {
+    const source = "Rinse with a small amount of warm water.", nominal = "a small amount of warm water";
+    const note: FhirExtension = { url: "urn:clinic:rinse-note", valueString: "Retain current rinse directions." };
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+      force: AdviceForce.Instruction, predicate: { lemma: "rinse", semanticClass: "cleanse" },
+      args: [{ role: AdviceArgumentRole.Substance, text: nominal, normalized: nominal, relation: AdviceRelation.With,
+        span: { start: source.indexOf(nominal), end: source.indexOf(nominal) + nominal.length } }],
+      sourceText: source.slice(0, -1), span: { start: 0, end: source.length - 1 }, relation: AdviceRelation.With
+    }] };
+    const row = { text: source, method: { text: "Rinse" }, extension: [buildInstructionGraphExtension(graph)!, note] };
+    const input = version === "r5" ? [row] : { renderedInstruction: source, step: [{ component: [row] }] };
+    const before = structuredClone(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+    const selected = course.stages[0].administrations[0].syntax!.instructionGraph!;
+    expect(selected.sourceText).toBe(source);
+    expect(selected.actions.map(action => action.predicate.lemma)).toEqual(["rinse"]);
+    expect(selected.actions[0].args).toContainEqual(expect.objectContaining({ text: nominal, relation: AdviceRelation.With }));
+    for (const retained of [projected.fhir[0], projected.fhirNext.step?.[0]?.component?.[0]]) {
+      expect(retained?.extension).toContainEqual(note);
+      expect(retained?.doseAndRate).toBeUndefined();
+    }
+    expect(course.instruction).toBe(source);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(nominal);
+    expect(input).toStrictEqual(before);
+  });
+});
