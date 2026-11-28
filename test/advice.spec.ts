@@ -18,9 +18,10 @@ import {
   AdviceModality,
   AdvicePolarity,
   AdviceRelation,
-  type AdviceFrame, type CanonicalSigClause
+  type AdviceFrame, type CanonicalSigClause, type CanonicalInstructionGraph
 } from "../src/types";
 import type { CanonicalCourse } from "../src/canonical/course";
+import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
@@ -1378,5 +1379,138 @@ describe("scoped alcohol compound warning evidence", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+
+describe("generated warning preview coverage", () => {
+  const prefix = "Take 1 tablet daily. May cause drowsiness. If affected do not drive or operate machinery. ";
+  const query = { from: "2026-11-23T00:00:00Z", orderedAt: "2026-11-23T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const dates = ["2026-11-23T09:00:00+00:00", "2026-11-24T09:00:00+00:00"];
+
+  it.each([
+    { tail: "Avoid alcohol.", independentDrive: false, conditionalAlcohol: false },
+    { tail: "Avoid alcohol if dizzy.", independentDrive: false, conditionalAlcohol: true },
+    { tail: "Do not drive if dizzy. Avoid alcohol.", independentDrive: true, conditionalAlcohol: false }
+  ])("renders a stock summary only when its witness remains uncovered: $tail", fixture => {
+    const source = prefix + fixture.tail, parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      const member = course.stages[0].administrations[0], graph = member.syntax!.instructionGraph!;
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      expect(member.amounts![0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/may cause drowsiness/gi)).toHaveLength(1);
+      expect(th.match(/อาจทำให้ง่วงซึม/gu)).toHaveLength(1);
+      expect(en).toMatch(/if affected,? (?:do not|don't) drive or operate machinery/i);
+      expect(th).toMatch(/ห้าม[^.;]*(?:machinery|เครื่องจักร)/u);
+      expect(en.match(/alcohol/gi)).toHaveLength(1);
+      const affected = graph.relations!.find(relation => /if affected/i.test(relation.text ?? ""))!;
+      expect(affected.kind).toBe(AdviceRelation.If);
+      expect(graph.actions[affected.toActionIndex].predicate.lemma).toBe("drive");
+      if (fixture.independentDrive || fixture.conditionalAlcohol) {
+        const dizzy = graph.relations!.find(relation => /if dizzy/i.test(relation.text ?? ""))!;
+        expect(dizzy.kind).toBe(AdviceRelation.If);
+        expect(dizzy.toActionIndex).not.toBe(affected.toActionIndex);
+        expect(graph.actions[dizzy.toActionIndex].predicate.lemma).toBe(fixture.independentDrive ? "drive" : "avoid");
+        expect(en).toMatch(fixture.independentDrive ? /do not drive if dizzy/i : /avoid alcohol if dizzy/i);
+        expect(th).toContain("ถ้าเวียนศีรษะ");
+      }
+      for (const rows of [projected.fhir[0].additionalInstruction!, projected.fhirNext.step![0].component[0].additionalInstruction!]) {
+        const codes = rows.flatMap(row => row.coding?.map(coding => coding.code) ?? []);
+        expect(codes).toContain("418639000");
+        expect(codes).toContain("418954008");
+        expect(codes.includes("418914006")).toBe(!fixture.conditionalAlcohol);
+      }
+      expect(nextDueDoses(input, query)).toEqual(dates);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(projected.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(projectCanonicalCourse(course))).toBe(JSON.stringify(projected));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["r5", "r6"] as const)("preserves independently supplied %s warning wording and unknown notes", version => {
+    const text = "May cause drowsiness; if affected, do not drive or operate machinery; call the clinic if symptoms persist";
+    const source = "Take 1 tablet daily. " + text + ".";
+    const note = { url: "https://example.test/current-warning-note", valueString: "Retain the clinic instructions" };
+    const row = { text: source, timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], additionalInstruction: [{ text,
+        coding: [{ system: SNOMED_SYSTEM, code: "418954008" }], extension: [note] }] };
+    const current = version === "r5" ? [row] : { renderedInstruction: source, step: [{ component: [row] }] };
+    const saved = JSON.stringify(current), native = importCanonicalCourse(current), initial = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(initial.fhir)), JSON.parse(JSON.stringify(initial.fhirNext))]) {
+      const before = JSON.stringify(input), projected = projectCanonicalCourse(importCanonicalCourse(input));
+      for (const locale of ["en", "th"] as const)
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(text);
+      for (const rows of [projected.fhir[0].additionalInstruction!, projected.fhirNext.step![0].component[0].additionalInstruction!]) {
+        const retained = rows.find(item => item.coding?.some(code => code.code === "418954008"))!;
+        expect(retained.text).toBe(text);
+        expect(retained.extension).toContainEqual(note);
+      }
+      expect(nextDueDoses(input, query)).toEqual(dates);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(projected.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(current)).toBe(saved);
+  });
+
+  it.each(["r5", "r6"] as const)("keeps an authored %s translation beside a complete graph witness", version => {
+    const source = prefix + "Avoid alcohol.";
+    const span = (text: string) => ({ start: source.indexOf(text), end: source.indexOf(text) + text.length });
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+      primaryAdministrationSpan: span("Take 1 tablet daily"), actions: [
+        { force: AdviceForce.Warning, modality: AdviceModality.May,
+          predicate: { lemma: "cause", semanticClass: "effect" },
+          args: [{ role: AdviceArgumentRole.Object, text: "drowsiness", normalized: "drowsiness", conceptId: "drowsiness" }],
+          span: span("May cause drowsiness"), sourceText: "May cause drowsiness" },
+        { force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+          predicate: { lemma: "drive", semanticClass: "activity" },
+          args: [{ role: AdviceArgumentRole.Object, text: "or operate machinery", normalized: "or operate machinery" }],
+          span: span("do not drive or operate machinery"), sourceText: "do not drive or operate machinery" },
+        { force: AdviceForce.Warning, predicate: { lemma: "avoid", semanticClass: "restriction" },
+          args: [{ role: AdviceArgumentRole.Substance, text: "alcohol", normalized: "alcohol", conceptId: "alcohol" }],
+          span: span("Avoid alcohol"), sourceText: "Avoid alcohol" }
+      ], relations: [{ kind: AdviceRelation.If, toActionIndex: 1, text: "If affected", span: span("If affected") }] };
+    const text = "May cause drowsiness; if affected, do not drive or operate machinery; avoid alcohol";
+    const translated = "อาจทำให้ง่วงซึม หากมีอาการห้ามขับรถหรือใช้เครื่องจักร งดแอลกอฮอล์ และติดต่อคลินิกหากอาการไม่ดีขึ้น";
+    const translation = { url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+      { url: "lang", valueCode: "th" }, { url: "content", valueString: translated }
+    ] };
+    const note = { url: "https://example.test/current-translated-warning-note", valueString: "Keep this selected wording" };
+    const row = { text: source, timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      additionalInstruction: [{ text, _text: { extension: [translation] },
+        coding: [{ system: SNOMED_SYSTEM, code: "418914006" }], extension: [note] }],
+      extension: [buildInstructionGraphExtension(graph)!] };
+    const current = version === "r5" ? [row] : { renderedInstruction: source, step: [{ component: [row] }] };
+    const saved = JSON.stringify(current), native = importCanonicalCourse(current), initial = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(initial.fhir)), JSON.parse(JSON.stringify(initial.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      const retainedGraph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(retainedGraph.actions.map(action => action.predicate.lemma)).toEqual(["cause", "drive", "avoid"]);
+      expect(retainedGraph.relations).toContainEqual(expect.objectContaining({ kind: AdviceRelation.If, toActionIndex: 1, text: "If affected" }));
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(translated);
+      for (const rows of [projected.fhir[0].additionalInstruction!, projected.fhirNext.step![0].component[0].additionalInstruction!]) {
+        const retained = rows.find(item => item.coding?.some(code => code.code === "418914006"))!;
+        expect(retained.text).toBe(text);
+        expect(retained._text?.extension).toContainEqual(translation);
+        expect(retained.extension).toContainEqual(note);
+      }
+      expect(nextDueDoses(input, query)).toEqual(dates);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(projected.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(current)).toBe(saved);
   });
 });

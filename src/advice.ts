@@ -984,9 +984,17 @@ export function adviceCodingNeedsComposedScope(
   system: string,
   code: string
 ): boolean {
+  return Boolean(composedAdviceCodingDefinition(system, code));
+}
+
+/** Return the same composed-only declaration for preview lexical ownership. */
+export function composedAdviceCodingDefinition(
+  system: string,
+  code: string
+): AdditionalInstructionDefinition | undefined {
   const rule = findRuleByCoding(system, code);
-  return Boolean(rule && adviceMatcherRequiresComposedFrames(rule.matcher) &&
-    !adviceMatcherHasPositiveLexicalEvidence(rule.matcher));
+  return rule && adviceMatcherRequiresComposedFrames(rule.matcher) &&
+    !adviceMatcherHasPositiveLexicalEvidence(rule.matcher) ? rule.definition : undefined;
 }
 
 function findRuleByCoding(system: string, code: string): AdviceCodingRule | undefined {
@@ -2333,6 +2341,18 @@ export function parseAdditionalInstructions(
     });
   }
   return instructions;
+}
+
+/** Complete registered wording permits only the existing presentation variants.
+ * This proves stock lexical ownership, never equality of rendered instructions. */
+export function isStockAdditionalInstructionWording(
+  text: string | undefined,
+  definition: AdditionalInstructionDefinition
+): boolean {
+  const normalize = (value: string | undefined) => value?.trim().replace(/[.!?]+$/u, "")
+    .replace(/,/gu, ";").toLowerCase();
+  const wording = normalize(text);
+  return !wording || wording === normalize(definition.text) || wording === normalize(definition.coding?.display);
 }
 
 export function findAdditionalInstructionDefinitionByCoding(

@@ -22,7 +22,7 @@ import {
   stripTrailingZero,
   frequencyDisplay, registeredMethodManner
 } from "./format";
-import { findAdditionalInstructionDefinitionByCoding, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
+import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
 import { selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
@@ -2447,10 +2447,7 @@ function formatAdditionalInstructionThai(
   // wording may contain more instructions than that label or its template;
   // retain it whole unless the caller supplied its Thai realization. Comma
   // and semicolon presentation alone do not add meaning to full stock wording.
-  const wording = definition ? instruction.text?.trim().replace(/[.!?]+$/u, "").replace(/,/gu, ";").toLowerCase() : undefined;
-  const authoredWording = wording && definition &&
-    wording !== definition.text?.trim().replace(/[.!?]+$/u, "").replace(/,/gu, ";").toLowerCase() &&
-    wording !== definition.coding?.display?.trim().replace(/[.!?]+$/u, "").replace(/,/gu, ";").toLowerCase();
+  const authoredWording = definition && !isStockAdditionalInstructionWording(instruction.text, definition);
   let text = instruction.i18n?.th ?? (authoredWording ? instruction.text : undefined) ??
     (instruction.frames?.length ? realizeAdviceFramesThai(instruction.frames) : undefined) ??
     (instruction.text ? THAI_ADMINISTRATION_WINDOW_TRANSLATIONS.get(instruction.text.toLowerCase().trim()) : undefined) ??

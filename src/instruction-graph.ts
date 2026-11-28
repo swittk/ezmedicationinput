@@ -14,7 +14,9 @@ import {
   preservesAdviceArgumentFacts,
   preservesAdviceCodings,
   preservesAdviceComponents,
-  adviceCodingNeedsComposedScope
+  adviceCodingNeedsComposedScope,
+  composedAdviceCodingDefinition,
+  isStockAdditionalInstructionWording
 } from "./advice";
 import {
   formBodySiteRestriction,
@@ -5696,7 +5698,7 @@ export function attachInstructionGraphPrimaryConditions(
 
 /** Associate selected advice with current typed action occurrences; no display coverage is inferred. */
 export function instructionGraphAdviceAssociation(
-  graph: CanonicalInstructionGraph,
+  graph: { actions: readonly AdviceFrame[] },
   instruction: CanonicalAdditionalInstructionExpr,
   includeRepresentation = false
 ): { actionIndices: number[]; representedActionIndices: number[]; codingProved: boolean } {
@@ -5740,6 +5742,7 @@ interface InstructionAdviceBinding {
   completeRow: boolean;
   derivedQualifier: boolean;
   codingProved: boolean;
+  stockComposite: boolean;
   alreadyRendered: boolean;
 }
 
@@ -5748,10 +5751,24 @@ function collectGraphInstructionOwnership(
   graph: CanonicalInstructionGraph,
   instructions: readonly CanonicalAdditionalInstructionExpr[],
   rendered: readonly CanonicalAdditionalInstructionExpr[],
-  source: string
+  source: string,
+  locale: string
 ): InstructionAdviceBinding[] {
+  let codingGraph: { actions: readonly AdviceFrame[] } | undefined;
   return instructions.map((instruction, rowIndex) => {
-    let { actionIndices, codingProved } = instructionGraphAdviceAssociation(graph, instruction);
+    const coding = instruction.coding;
+    const definition = coding?.code
+      ? composedAdviceCodingDefinition(coding.system ?? SNOMED_SYSTEM, coding.code) : undefined;
+    const translation = definition ? localizedValue(instruction.i18n, locale) : undefined;
+    const stockWording = Boolean(definition &&
+      isStockAdditionalInstructionWording(instruction.text ?? coding?.display, definition) &&
+      (!translation || translation === localizedValue(definition.i18n, locale)));
+    // Preview alone uses the selected indexed qualifiers in the existing matcher.
+    // Parser promotion and wire materialization retain their original association.
+    if (stockWording && !codingGraph) codingGraph = { actions: scopeAdviceCodingFrames(graph.actions,
+      (graph.relations ?? []).filter(relation => relation.fromActionIndex === undefined)) };
+    let { actionIndices, codingProved } = instructionGraphAdviceAssociation(stockWording ? codingGraph! : graph, instruction);
+    const stockComposite = stockWording && codingProved && actionIndices.length > 1;
     const derivedQualifier = codingProved && actionIndices.every(index =>
       !isInstructionGraphDisplayWarning(graph.actions[index]));
     const completeFrames = instructionHasCompleteFrameEvidence(instruction);
@@ -5794,7 +5811,7 @@ function collectGraphInstructionOwnership(
         !trimOpaqueSpan(graph.sourceText, part.start, part.end));
     }
     return {
-      instruction, actionIndices, range, rowIndex, derivedQualifier, codingProved, completeRow,
+      instruction, actionIndices, range, rowIndex, derivedQualifier, codingProved, completeRow, stockComposite,
       // External qualifiers remain graph nodes; a row's frame evidence does
       // not license deletion of an IF/UNLESS relation or a temporal edge.
       graphOwnsWording: derivedQualifier || Boolean(actionIndices.length && completeRow &&
@@ -5844,7 +5861,7 @@ export function realizeClauseInstructions(
   const source = clause.instructionGraph.sourceText.toLocaleLowerCase("en");
   const context: ClauseInstructionContext = {
     clause, source,
-    bindings: collectGraphInstructionOwnership(clause.instructionGraph, instructions, alreadyRendered, source),
+    bindings: collectGraphInstructionOwnership(clause.instructionGraph, instructions, alreadyRendered, source, locale),
     render, presentGraphAction,
     result: {}
   };
@@ -5910,12 +5927,20 @@ function realizeInstructionGraphInternal(
   const coveredActions = preview ? new Set<number>() : undefined;
   const renderedRows = preview ? new Set<number>() : undefined;
   let rowByAction: Map<number, InstructionAdviceBinding[]> | undefined;
-  for (const binding of preview?.bindings ?? [])
+  let coveredConditions: Set<CanonicalInstructionRelation> | undefined;
+  for (const binding of preview?.bindings ?? []) {
+    // A generated composite is a coverage summary, not another wording owner
+    // for each action. Authored rows and selected translations keep their path.
+    if (binding.stockComposite) {
+      coveredConditions ??= new Set();
+      continue;
+    }
     for (const index of binding.actionIndices) {
       if (!rowByAction) rowByAction = new Map();
       const rows = rowByAction.get(index);
       if (rows) rows.push(binding); else rowByAction.set(index, [binding]);
     }
+  }
   const doseOwner = options?.omitCanonicalAdministration
     ? primaryDoseAmountOwner(graph, options.omitCanonicalAdministration, options) : undefined;
   const amountOwner = doseOwner?.action;
@@ -6174,6 +6199,7 @@ function realizeInstructionGraphInternal(
         !inRequestedPosition(relation.span.start, relation.span.end, relation.toActionIndex)) continue;
     if (rowByAction?.get(relation.toActionIndex)?.some(binding => directRowCoversRelation!(binding, relation))) {
       coveredRanges?.push(relation.span!);
+      coveredConditions?.add(relation);
       continue;
     }
     const mayReplayCondition = target.sourceText && (!relation.span ||
@@ -6183,7 +6209,10 @@ function realizeInstructionGraphInternal(
     const condition = instructionGraphCondition(relation, target, graph.sourceLocale ?? "en", locale,
       targetNode?.sourceReplayed);
     if (!condition) {
-      if (relation.span && targetNode?.sourceReplayed) coveredRanges?.push(relation.span);
+      if (targetNode?.sourceReplayed) {
+        if (relation.span) coveredRanges?.push(relation.span);
+        coveredConditions?.add(relation);
+      }
       continue;
     }
     const currentCondition = options?.omitCanonicalAdministration?.clinicalAdjuncts?.condition;
@@ -6193,6 +6222,7 @@ function realizeInstructionGraphInternal(
       if (sourceBody && primaryConditionOwnsSource(currentCondition,
           normalizedInstructionSurface(sourceBody), relation.kind === AdviceRelation.Unless)) {
         if (relation.span) coveredRanges?.push(relation.span);
+        coveredConditions?.add(relation);
         continue;
       }
     }
@@ -6200,6 +6230,7 @@ function realizeInstructionGraphInternal(
         relationHasGrammarFeature(relation.kind, "conditionScope")) {
       if (!relation.span && position === "pre") continue;
       if (relation.span) coveredRanges?.push(relation.span);
+      coveredConditions?.add(relation);
       options.primaryConditions.push({
         ...condition,
         position: relation.span && relation.span.end <= (primary?.start ?? target.span.start) ? "pre" : "post"
@@ -6207,9 +6238,13 @@ function realizeInstructionGraphInternal(
       continue;
     }
     if (!relation.span) {
-      if (targetNode) targetNode.text += localeAdapter.postposedCondition(condition.text, targetNode.text);
+      if (targetNode) {
+        targetNode.text += localeAdapter.postposedCondition(condition.text, targetNode.text);
+        coveredConditions?.add(relation);
+      }
       continue;
     }
+    coveredConditions?.add(relation);
     coveredRanges?.push(relation.span);
     nodes.push({
       start: relation.span.start,
@@ -6221,6 +6256,9 @@ function realizeInstructionGraphInternal(
   }
   if (preview) {
     for (const binding of preview.bindings) {
+      if (binding.stockComposite && binding.actionIndices.every(index => coveredActions!.has(index)) &&
+          (graph.relations ?? []).every(relation => relation.fromActionIndex !== undefined ||
+            binding.actionIndices.indexOf(relation.toActionIndex) < 0 || coveredConditions!.has(relation))) continue;
       if (binding.alreadyRendered || renderedRows!.has(binding.rowIndex) ||
           (binding.graphOwnsWording || binding.codingProved && binding.actionIndices.length > 1 &&
             coveredPrimaryAction !== undefined && binding.actionIndices.indexOf(coveredPrimaryAction) >= 0) &&
