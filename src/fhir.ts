@@ -13,9 +13,8 @@ import {
   additionalInstructionFallbackText,
   findAdditionalInstructionDefinitionByCoding
 } from "./advice";
-import { realizeInstructionAction, instructionGraphAdministrationTechnique, instructionGraphAdviceAssociation, sameTypedWarning, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
+import { realizeInstructionAction, generateInstructionAdviceTranslations, instructionGraphAdministrationTechnique, instructionGraphAdviceAssociation, sameTypedWarning, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
 import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
-import { localeKeys } from "./localization";
 import {
   buildBodySiteAdministrationTargetCountExtension,
   getBodySiteAdministrationTargetCount, resolveBodySiteTargetText
@@ -1662,6 +1661,7 @@ export function serializeCanonicalContext(
     };
   }
 
+  let generatedLabels: ReturnType<typeof generateInstructionAdviceTranslations> | undefined;
   const additionalInstructions: Array<{
     text: string;
     i18n?: Record<string, string>;
@@ -1675,15 +1675,8 @@ export function serializeCanonicalContext(
     if (!text) continue;
     let i18n = instruction.i18n;
     if (options?.includeTranslationExtensions && !i18n && !instruction.coding?.code && instruction.frames?.length === 1) {
-      const labels: Array<Record<string, string> | undefined> = [];
-      for (const frame of instruction.frames) {
-        labels.push(frame.predicate.i18n);
-        for (const arg of frame.args) labels.push(arg.i18n);
-      }
-      for (const locale of localeKeys(...labels)) {
-        const translated = realizeInstructionAction(instruction.frames[0], locale, clause.instructionGraph);
-        if (translated) (i18n ??= {})[locale] = translated;
-      }
+      generatedLabels ??= generateInstructionAdviceTranslations(clause);
+      i18n = generatedLabels.get(instruction);
     }
     // The selected row occurrence is independent of complete source coverage.
     // In particular, uncoded negative advice must retain its exact action frame.
