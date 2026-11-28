@@ -546,7 +546,8 @@
       "argumentParser": "mix-substance",
       "realizer": "mix-substance",
       "argumentParserConfig": {
-        "primaryConcepts": ["water", "clean-water"]
+        "primaryConcepts": ["water", "clean-water"],
+        "secondaryConcepts": ["small_amount"]
       },
       "externalCodings": [
         {

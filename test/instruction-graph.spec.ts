@@ -8823,3 +8823,110 @@ describe("qualitative material prefixes retain action ownership", () => {
     }
   });
 });
+
+
+describe("qualitative Dissolve vehicles retain the medication amount", () => {
+  type Case = { source: string; qualifier: string; material: string; actions: string[];
+    clock?: boolean; beforeUse?: boolean; negative?: boolean };
+  const check = (fixture: Case, actions: AdviceFrame[]) => {
+    expect(actions.map(action => action.predicate.lemma)).toEqual(fixture.actions);
+    const frame = actions[0];
+    const theme = frame.args.find(argument => argument.role === AdviceArgumentRole.Theme)!;
+    expect(theme).toMatchObject({ text: "half a tablet", quantity: { value: 0.5, unit: "tab" } });
+    expect(fixture.source.slice(theme.span!.start, theme.span!.end)).toBe("half a tablet");
+    const material = frame.args.find(argument => argument.role === AdviceArgumentRole.Substance)!;
+    expect(material).toMatchObject({ text: fixture.material, conceptId: "water", relation: AdviceRelation.In });
+    expect(material.quantity).toBeUndefined();
+    expect(fixture.source.slice(material.span!.start, material.span!.end)).toBe(fixture.material);
+    const qualitative = frame.args.find(argument => argument.role === AdviceArgumentRole.Amount &&
+      argument.conceptId === "small_amount")!;
+    expect(qualitative).toMatchObject({ text: fixture.qualifier, relation: AdviceRelation.In });
+    expect(qualitative.quantity).toBeUndefined();
+    expect(fixture.source.slice(qualitative.span!.start, qualitative.span!.end)).toBe(fixture.qualifier);
+    expect(frame.args.filter(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity))
+      .toEqual([expect.objectContaining({ text: "half a tablet", quantity: { value: 0.5, unit: "tab" } })]);
+    if (fixture.clock) expect(frame.args.find(argument => argument.role === AdviceArgumentRole.Time))
+      .toMatchObject({ text: "8 am", normalized: "08:00:00" });
+    if (fixture.beforeUse) expect(frame.args.find(argument => argument.role === AdviceArgumentRole.Activity))
+      .toMatchObject({ text: "use", conceptId: "use", relation: AdviceRelation.Before });
+    if (fixture.negative) expect(actions[actions.length - 1].polarity).toBe(AdvicePolarity.Negate);
+    for (const action of actions)
+      expect(fixture.source.slice(action.span.start, action.span.end)).toBe(action.sourceText);
+  };
+  const checkCurrentViews = (fixture: Case) => {
+    const parsed = parsePublicSig(fixture.source), saved = structuredClone(parsed);
+    check(fixture, parseInstructionActions(fixture.source));
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      check(fixture, members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []));
+      expect(members.flatMap(member => member.amounts ?? []))
+        .toEqual([expect.objectContaining({ quantity: expect.objectContaining({ value: 0.5, unit: "tab" }) })]);
+      const projected = projectCanonicalCourse(course);
+      for (const row of [projected.fhir[0], projected.fhirNext.step?.[0]?.component?.[0]]) {
+        expect(row?.doseAndRate).toHaveLength(1);
+        expect(row?.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 0.5, unit: "tab" });
+      }
+      if (fixture.actions.length === 1) {
+        const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(english).toContain("a small amount");
+        expect(english).toContain("0.5");
+        expect(thai).toContain("เล็กน้อย");
+        expect(thai).toContain("0.5");
+        expect(english).not.toMatch(/then warm/iu);
+        expect(thai).not.toMatch(/จากนั้น.*อุ่น/u);
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(projected.fhirNext.renderedInstruction).toBe(fixture.source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  };
+
+  it.each<Case>([
+    { source: "Dissolve half a tablet in a small amount of warm water at 8 am.", qualifier: "a small amount", material: "warm water", actions: ["dissolve"], clock: true },
+    { source: "Dissolve half a tablet in a little warm water.", qualifier: "a little", material: "warm water", actions: ["dissolve"] },
+    { source: "Dissolve half a tablet in a small amount of warm water before use.", qualifier: "a small amount", material: "warm water", actions: ["dissolve"], beforeUse: true },
+    { source: "Let dissolve half a tablet in a small amount of warm water.", qualifier: "a small amount", material: "warm water", actions: ["dissolve"] },
+    { source: "Dissolve half a tablet in a small amount of water then warm the water.", qualifier: "a small amount", material: "water", actions: ["dissolve", "warm"] },
+    { source: "Dissolve half a tablet in a little water; do not warm the water.", qualifier: "a little", material: "water", actions: ["dissolve", "warm"], negative: true }
+  ])("keeps medication, vehicle and actual directives separate in $source", checkCurrentViews);
+
+  it("uses the registered semantic Amount and action aliases without new spellings", () => {
+    const original = getMedicationLexerLocalePack("en");
+    const aliases: Record<string, string> = { clinicportion: "small_amount", kitchenwarm: "warm" };
+    registerMedicationLexerLocalePack({ locale: "en", apply(tokens, input) {
+      return (original?.apply(tokens, input) ?? tokens).map((token, index) =>
+        ({ ...token, index, canonical: aliases[token.lower] ?? token.canonical }));
+    } });
+    try {
+      checkCurrentViews({ source: "Dissolve half a tablet in clinicportion of kitchenwarm water.",
+        qualifier: "clinicportion", material: "kitchenwarm water", actions: ["dissolve"] });
+    } finally {
+      registerMedicationLexerLocalePack(original ?? { locale: "en", apply: tokens => tokens.map((token, index) => ({ ...token, index })) });
+    }
+  });
+
+  it("preserves independently supplied current dose, source and unknown annotations", () => {
+    const source = "Dissolve half a tablet in a small amount of warm water.";
+    const note = { url: "urn:example:dissolve-current-note", valueString: "Keep the supplied preparation and quantity" };
+    const raw = { renderedInstruction: source, extension: [note], step: [{ component: [{ text: source,
+      extension: [note], doseAndRate: [{ doseQuantity: { value: 0.5, unit: "tab", extension: [note] } }] }] }] };
+    const saved = structuredClone(raw), native = importCanonicalCourse(raw), initial = projectCanonicalCourse(native);
+    for (const input of [raw, native, JSON.parse(JSON.stringify(initial.fhir)), JSON.parse(JSON.stringify(initial.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      expect(course.instruction).toBe(source);
+      expect(projected.fhirNext.renderedInstruction).toBe(source);
+      for (const row of [projected.fhir[0], projected.fhirNext.step?.[0]?.component?.[0]]) {
+        expect(row?.extension).toContainEqual(note);
+        expect(row?.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 0.5, unit: "tab" });
+        expect(row?.doseAndRate?.[0]?.doseQuantity?.extension).toContainEqual(note);
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(initial.fhirNext.extension).toContainEqual(note);
+    expect(raw).toStrictEqual(saved);
+  });
+});
