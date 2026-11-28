@@ -16690,3 +16690,12 @@ Known treatment-relative boundaries accept an explicit zero offset without requi
 ## 2026-11-28 — Visit present primitive annotations
 
 The existing Extension and Coding annotation visitors now inspect present primitive companion fields using their declared field inventories. This avoids scanning absent companions on ordinary composite values. Nested Quantity roles, unknown choices, and inactive source data retain their existing conversion behavior. The annotation suites and complete conversion comparisons preserve authored values, input immutability, and the resulting FHIR structure.
+
+
+## 2026-11-28 — Preserve preparation, calendar and FHIR details
+
+Preparation actions share the existing complete numeric and measured nominal owners. Fractional amounts remain typed, structural connectors preserve the selected material, and full material qualifiers retain their authored wording alongside known terminology. Preview coverage requires complete action and condition meaning; supplied translations remain authoritative. Generated advice keeps its English base, and recurring weekdays retain their selected form.
+
+Calendar-day denominators retain their authored cadence. Dotted weekday lists preserve their scope before independent instructions. Calendar exclusions apply before weekly allowances are spent, and delayed or selected alternative successors close earlier phases at their actual opening. Weight and time denominators share the existing rate calculation without rewriting supplied units. Equivalent converted withholding amounts use the same comparison owner as dose limits.
+
+Compatible anatomical refinement and laterality remain available to preview and per-target supply. Current FHIR projection retains distinct opaque graph siblings, primitive annotations and supplied contact values. Literal event codes and invalid input types are checked through the distribution consumer. Container reporting exposes the quantity already calculated in the selected package basis. Clinical tests retain complete quantities, qualifiers, source and current native and wire facts.
