@@ -1598,13 +1598,45 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       parts, argumentStart, materialEnd, input, undefined, options)) };
   }
 
-  const materialRelation = relIndex >= argumentStart && relIndex < absolutePrimary ? c.relation : undefined;
+  let materialRelationIndex = relIndex;
+  let materialTargetEnd = c.relationTargetEnd;
+  let materialRelation = relIndex >= argumentStart && relIndex < absolutePrimary ? c.relation : undefined;
+  let precedingLocations: AdviceArgument[] | undefined;
+  // The relation enclosing the selected material owns its amount. Earlier
+  // locations remain separate constituents, not part of the vehicle nominal.
+  while (materialRelationIndex >= argumentStart && materialTargetEnd < absolutePrimary &&
+      relationHasSemanticClass(materialRelation, "locative")) {
+    const nextRelation = actionArgumentRelation(key(parts[materialTargetEnd]));
+    if (!relationHasGrammarFeature(nextRelation, "accompanimentComplement") &&
+        !relationHasSemanticClass(nextRelation, "accompaniment") &&
+        !relationHasSemanticClass(nextRelation, "locative")) break;
+    const times = relationHasGrammarFeature(materialRelation, "timeComplement")
+      ? timeArgumentsFromParts(parts, materialRelationIndex + 1, materialTargetEnd,
+          input, offset, materialRelation, materialTargetEnd, options) : undefined;
+    if (times) {
+      for (const time of times) pushArgument(precedingLocations ??= [], {
+        ...time, relation: time.relation ?? materialRelation,
+        span: time.span ?? rangeFor(parts, materialRelationIndex + 1, materialTargetEnd, offset)
+      });
+    } else {
+      const nominal = argumentFromParts(parts, materialRelationIndex + 1, materialTargetEnd, input, undefined, options);
+      const companion = nominal && quantifiedEntityArgument(parts, materialRelationIndex + 1, materialTargetEnd,
+        input, offset, nominal.role, options, nominal);
+      if (!companion) break;
+      companion.relation = materialRelation;
+      pushArgument(precedingLocations ??= [], companion);
+    }
+    materialRelationIndex = materialTargetEnd;
+    materialRelation = nextRelation;
+    const next = relationIndex(parts, materialRelationIndex + 1, segmentEnd);
+    materialTargetEnd = next >= 0 ? next : segmentEnd;
+  }
   const materialTailIndex = relIndex > absolutePrimary ? relIndex
-    : c.relationTargetEnd < segmentEnd ? c.relationTargetEnd : -1;
+    : materialTargetEnd < segmentEnd ? materialTargetEnd : -1;
   const materialTailRelation = materialTailIndex >= 0
     ? actionArgumentRelation(key(parts[materialTailIndex])) : undefined;
   const materialTailNextIndex = materialTailIndex === c.relationTargetEnd ? followingTailIndex
-    : c.relationTargetEnd < segmentEnd ? c.relationTargetEnd : -1;
+    : materialTailIndex >= 0 ? relationIndex(parts, materialTailIndex + 1, segmentEnd) : -1;
   const materialTailEnd = materialTailNextIndex >= 0 ? materialTailNextIndex : segmentEnd;
   const temporalTail = materialTailIndex === c.relationTargetEnd ? selectedTemporalTail
     : relationHasSemanticClass(materialTailRelation, "temporal") ||
@@ -1619,8 +1651,8 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const secondaryPart = parts[secondaryIndex];
   let secondary = secondaryPart
     ? internalArgument(key(secondaryPart), secondaryPart.sourceText ?? secondaryPart.original, options) : undefined;
-  const materialStart = materialRelation ? relIndex + 1 : argumentStart;
-  const originalSubstanceStart = materialRelation ? relIndex + 1 : absolutePrimary;
+  const materialStart = materialRelation ? materialRelationIndex + 1 : argumentStart;
+  const originalSubstanceStart = materialRelation ? materialRelationIndex + 1 : absolutePrimary;
   const completeSuffix = secondary?.role === AdviceArgumentRole.Amount && secondaryIndex > absolutePrimary &&
     secondaryIndex + 1 === semanticArgumentBounds(parts, originalSubstanceStart, materialEnd).endExclusive;
   const substanceEnd = completeSuffix ? secondaryIndex : materialEnd;
@@ -1650,7 +1682,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       parts, prefixNominalStart, substanceEnd, input, offset, AdviceArgumentRole.Substance, options);
   }
   if (substance && relIndex >= argumentStart && (materialRelation || !(locativeTail || temporalTail)))
-    substance.relation = c.relation;
+    substance.relation = materialRelation ?? c.relation;
   if (substance?.conceptId === undefined) {
     const primary = argumentFromParts(
       parts, absolutePrimary, absolutePrimary + 1, input, AdviceArgumentRole.Substance, options);
@@ -1670,16 +1702,62 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   } else pushArgument(args, substance);
 
   pushArgument(args, secondary);
+  if (precedingLocations) for (const location of precedingLocations) pushArgument(args, location);
   let tailRelationIndex = temporalTail ? materialTailIndex : undefined;
-  if (locativeTail) {
-    const next = materialTailNextIndex;
-    const end = materialTailEnd;
-    const nominal = argumentFromParts(parts, materialTailIndex + 1, end, input, undefined, options);
-    const companion = nominal && quantifiedEntityArgument(parts, materialTailIndex + 1, end,
-      input, offset, nominal.role, options, nominal);
-    if (companion) companion.relation = materialTailRelation;
-    pushArgument(args, companion);
-    tailRelationIndex = next;
+  let targetIndex = locativeTail || temporalTail ? materialTailIndex : -1;
+  let targetEnd = materialTailEnd;
+  let targetRelation = materialTailRelation;
+  while (targetIndex >= 0 && targetIndex + 1 < targetEnd) {
+    let alternativeTime = false;
+    // An overt relation after OR belongs to the same declared Time choice.
+    while (targetEnd < segmentEnd &&
+        coordinationConnectorKind(key(parts[targetEnd - 1])) === "disjunction" &&
+        relationHasGrammarFeature(actionArgumentRelation(key(parts[targetEnd])), "timeComplement")) {
+      alternativeTime = true;
+      const next = relationIndex(parts, targetEnd + 1, segmentEnd);
+      targetEnd = next >= 0 ? next : segmentEnd;
+    }
+    // A final temporal daughter retains the ordinary activity/event handoff.
+    // Earlier clocks stay bounded so a later location cannot alter their time.
+    if (targetEnd >= segmentEnd && (relationHasSemanticClass(targetRelation, "temporal") ||
+        targetIndex === materialTailIndex && temporalTail)) {
+      tailRelationIndex = targetIndex;
+      break;
+    }
+    const times = !alternativeTime && targetIndex === materialTailIndex && Array.isArray(temporalTail) ? temporalTail
+      : relationHasGrammarFeature(targetRelation, "timeComplement")
+        ? timeArgumentsFromParts(parts, targetIndex + 1, targetEnd,
+            input, offset, targetRelation, targetEnd, options) : undefined;
+    if (times) {
+      for (const time of times) pushArgument(args, {
+        ...time, relation: time.relation ?? targetRelation,
+        span: time.span ?? rangeFor(parts, targetIndex + 1, targetEnd, offset)
+      });
+    } else if (relationHasSemanticClass(targetRelation, "locative")) {
+      const nominal = argumentFromParts(parts, targetIndex + 1, targetEnd, input, undefined, options);
+      const companion = nominal && quantifiedEntityArgument(parts, targetIndex + 1, targetEnd,
+        input, offset, nominal.role, options, nominal);
+      if (companion) companion.relation = targetRelation;
+      pushArgument(args, companion);
+    } else {
+      const companion = nominalAccompanimentArgument(parts, targetIndex + 1, targetEnd,
+        input, offset, targetRelation, options);
+      if (!companion) {
+        tailRelationIndex = targetIndex;
+        break;
+      }
+      pushArgument(args, companion);
+    }
+    tailRelationIndex = -1;
+    if (targetEnd >= segmentEnd) break;
+    targetIndex = targetEnd;
+    targetRelation = actionArgumentRelation(key(parts[targetIndex]));
+    if (!targetRelation || relationHasGrammarFeature(targetRelation, "conditionalTail")) {
+      tailRelationIndex = targetIndex;
+      break;
+    }
+    const next = relationIndex(parts, targetIndex + 1, segmentEnd);
+    targetEnd = next >= 0 ? next : segmentEnd;
   }
   return { args, tailRelationIndex };
 };
