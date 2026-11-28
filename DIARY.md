@@ -16699,3 +16699,10 @@ Preparation actions share the existing complete numeric and measured nominal own
 Calendar-day denominators retain their authored cadence. Dotted weekday lists preserve their scope before independent instructions. Calendar exclusions apply before weekly allowances are spent, and delayed or selected alternative successors close earlier phases at their actual opening. Weight and time denominators share the existing rate calculation without rewriting supplied units. Equivalent converted withholding amounts use the same comparison owner as dose limits.
 
 Compatible anatomical refinement and laterality remain available to preview and per-target supply. Current FHIR projection retains distinct opaque graph siblings, primitive annotations and supplied contact values. Literal event codes and invalid input types are checked through the distribution consumer. Container reporting exposes the quantity already calculated in the selected package basis. Clinical tests retain complete quantities, qualifiers, source and current native and wire facts.
+
+
+## 2026-11-28 — Keep preparation daughters and rendered advice distinct
+
+Complete registered qualitative amounts retain their own source spans alongside the selected material, without acquiring a scalar dose. Measured materials retain their quantities and full nominal qualifiers. Packet themes, locations and temporal adjuncts keep their existing typed owners; a following location or clock does not become part of the material wording. Both language realizers consume the same selected vehicle and amount relationship.
+
+Instruction recovery reuses the enclosing selected material span instead of promoting its nominal qualifier to an independent action. Preview tracks the actions already represented by the rendered primary instruction and uncoded advice, while coded rows retain their existing localization proof. Current native and fresh R5/R6 coverage checks complete wording, exact clocks, source spans, authored quantities and input preservation.
