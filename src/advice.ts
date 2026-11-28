@@ -18,8 +18,8 @@ import {
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { equalStructuredValues } from "./stable-structure";
 import { resolveSymptomDefinition } from "./symptom-terminology";
-import { resolveMedicationInstructionAction } from "./instruction-action-terminology";
-import { resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { getMedicationInstructionAction, medicationInstructionActionCodings, resolveMedicationInstructionAction } from "./instruction-action-terminology";
+import { getMedicationInstructionConcept, medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { composeLocalizedRecords, localizedValue } from "./localization";
 import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
 import { joinLocalizedTokens } from "./locale-realization";
@@ -101,6 +101,27 @@ export function preservesAdviceArgumentFacts(selected: AdviceArgument, actual: A
     (quantity.comparator === undefined || quantity.comparator === candidate.comparator) &&
     (quantity.range?.low === undefined || quantity.range.low === candidate.range?.low) &&
     (quantity.range?.high === undefined || quantity.range.high === candidate.range?.high));
+}
+
+/** Argument roles are independent slots; the order within a role is retained. */
+export function correspondingAdviceArguments(
+  selected: readonly AdviceArgument[], actual: readonly AdviceArgument[],
+  matches: (left: AdviceArgument, right: AdviceArgument) => boolean,
+  complete = true
+): boolean {
+  if (complete && selected.length !== actual.length) return false;
+  for (let index = 0; index < selected.length; index++) {
+    const expected = selected[index];
+    let ordinal = 0;
+    for (let prior = 0; prior < index; prior++) if (selected[prior].role === expected.role) ordinal++;
+    let found: AdviceArgument | undefined;
+    for (const candidate of actual) {
+      if (candidate.role !== expected.role) continue;
+      if (ordinal-- === 0) { found = candidate; break; }
+    }
+    if (!found || !matches(expected, found)) return false;
+  }
+  return true;
 }
 
 /**
@@ -995,6 +1016,49 @@ export function composedAdviceCodingDefinition(
   const rule = findRuleByCoding(system, code);
   return rule && adviceMatcherRequiresComposedFrames(rule.matcher) &&
     !adviceMatcherHasPositiveLexicalEvidence(rule.matcher) ? rule.definition : undefined;
+}
+
+/** The existing matcher has already selected these occurrences. A stock wording
+ * may replace them only when its complete template represents every qualifier;
+ * source locations and registered lexical enrichment are not additional meaning. */
+export function adviceTemplateRepresentsActions(
+  frames: readonly AdviceFrame[], coding: Pick<FhirCoding, "system" | "code">, locale: string
+): boolean {
+  const rule = coding.code && findRuleByCoding(coding.system ?? SNOMED_SYSTEM, coding.code);
+  if (!rule || frames.length !== rule.frames.length) return false;
+  const remaining = rule.frames.slice();
+  for (const frame of frames) {
+    const definition = getMedicationInstructionAction(frame.predicate.lemma);
+    if (frame.predicate.semanticComponents?.length ||
+        frame.predicate.display !== undefined && frame.predicate.display !== definition?.display ||
+        frame.predicate.realizer !== undefined && frame.predicate.realizer !== definition?.realizer ||
+        frame.predicate.realizerConfig !== undefined && !equalStructuredValues(frame.predicate.realizerConfig, definition?.realizerConfig) ||
+        !preservesAdviceCodings(frame.predicate.codings, definition && medicationInstructionActionCodings(definition)) ||
+        localizedValue(frame.predicate.i18n, locale) !== undefined &&
+          localizedValue(frame.predicate.i18n, locale) !== localizedValue(definition?.i18n, locale)) return false;
+    const index = remaining.findIndex(template =>
+      frame.predicate.lemma === template.predicate.lemma &&
+      frame.predicate.semanticClass === template.predicate.semanticClass &&
+      (frame.polarity ?? AdvicePolarity.Affirm) === (template.polarity ?? AdvicePolarity.Affirm) &&
+      frame.modality === template.modality && frame.relation === template.relation &&
+      correspondingAdviceArguments(template.args, frame.args, (expected, actual) => {
+        const literal = normalizeAdditionalInstructionKey(expected.text);
+        if (normalizeAdditionalInstructionKey(actual.text) !== literal ||
+            normalizeAdditionalInstructionKey(actual.normalized ?? actual.text) !== literal ||
+            actual.conceptId !== expected.conceptId) return false;
+        const concept = expected.conceptId && getMedicationInstructionConcept(expected.conceptId);
+        const codings = concept ? medicationInstructionConceptCodings(concept) : undefined;
+        return preservesAdviceArgumentFacts(actual, {
+          ...expected,
+          relation: expected.role === AdviceArgumentRole.Free ? template.relation : undefined,
+          coding: codings?.[0], codings,
+          i18n: concept ? { en: concept.display, ...concept.i18n } : undefined
+        });
+      }));
+    if (index < 0) return false;
+    remaining.splice(index, 1);
+  }
+  return true;
 }
 
 function findRuleByCoding(system: string, code: string): AdviceCodingRule | undefined {
