@@ -8709,3 +8709,107 @@ describe("fragment recovery respects selected material nominals", () => {
     expect(raw).toStrictEqual(baseline);
   });
 });
+
+
+describe("qualitative material prefixes retain action ownership", () => {
+  type Case = { source: string; actions: string[]; material?: string; value?: number;
+    qualitative?: string; packet?: boolean; negative?: boolean };
+  const cases: Case[] = [
+    { source: "Mix with a small amount of warm water.", actions: ["mix"], material: "warm water", qualitative: "a small amount" },
+    { source: "Mix one packet with a small amount of warm water.", actions: ["mix"], material: "warm water", qualitative: "a small amount", packet: true },
+    { source: "Mix one packet with a little warm water.", actions: ["mix"], material: "warm water", qualitative: "a little", packet: true },
+    { source: "Mix one packet with a small amount of water.", actions: ["mix"], material: "water", qualitative: "a small amount", packet: true },
+    { source: "Mix one packet with 120 mL of warm water.", actions: ["mix"], material: "120 mL of warm water", value: 120, packet: true },
+    { source: "Mix one packet with 10 mL of rinse solution", actions: ["mix"], material: "10 mL of rinse solution", value: 10, packet: true },
+    { source: "Warm water", actions: ["warm"] },
+    { source: "Mix one packet with a small amount of water then warm the water.", actions: ["mix", "warm"], material: "water", qualitative: "a small amount", packet: true },
+    { source: "Mix one packet with a small amount of water; do not warm the water.", actions: ["mix", "warm"], material: "water", qualitative: "a small amount", packet: true, negative: true }
+  ];
+  const expectFrames = (fixture: Case, actions: AdviceFrame[]) => {
+    expect(actions.map(action => action.predicate.lemma)).toEqual(fixture.actions);
+    if (fixture.material) {
+      const material = actions[0].args.find(argument => argument.role === AdviceArgumentRole.Substance ||
+        argument.role === AdviceArgumentRole.Material)!;
+      expect(material.text).toBe(fixture.material);
+      expect(material.relation).toBe(AdviceRelation.With);
+      expect(fixture.source.slice(material.span!.start, material.span!.end)).toBe(fixture.material);
+      if (fixture.value === undefined) {
+        expect(material.conceptId).toBe("water");
+        expect(material.quantity).toBeUndefined();
+      } else expect(material.quantity).toMatchObject({ value: fixture.value, unit: "mL" });
+    }
+    if (fixture.qualitative) {
+      const amount = actions[0].args.find(argument => argument.role === AdviceArgumentRole.Amount)!;
+      expect(amount).toMatchObject({ conceptId: "small_amount", text: fixture.qualitative, relation: AdviceRelation.With });
+      expect(amount.quantity).toBeUndefined();
+      expect(fixture.source.slice(amount.span!.start, amount.span!.end)).toBe(fixture.qualitative);
+    }
+    const theme = actions[0].args.find(argument => argument.role === AdviceArgumentRole.Theme);
+    if (fixture.packet) expect(theme?.quantity).toMatchObject({ value: 1, unit: "packet" });
+    else expect(theme).toBeUndefined();
+    if (fixture.actions[fixture.actions.length - 1] === "warm")
+      expect(actions[actions.length - 1].polarity ?? AdvicePolarity.Affirm)
+        .toBe(fixture.negative ? AdvicePolarity.Negate : AdvicePolarity.Affirm);
+    for (const frame of actions)
+      expect(fixture.source.slice(frame.span.start, frame.span.end)).toBe(frame.sourceText);
+  };
+
+  it.each(cases)("keeps typed material and genuine directives in $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = structuredClone(parsed);
+    expectFrames(fixture, parseInstructionActions(fixture.source));
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), current = importCanonicalCourse(input);
+      const members = current.stages.flatMap(stage => stage.administrations);
+      expectFrames(fixture, members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []));
+      expect(members.flatMap(member => member.amounts ?? [])).toEqual([]);
+      const projected = projectCanonicalCourse(current);
+      expect(projected.fhir[0].doseAndRate).toBeUndefined();
+      expect(projected.fhirNext.step?.[0]?.component?.[0]?.doseAndRate).toBeUndefined();
+      if (fixture.actions.length === 1 && fixture.qualitative) {
+        const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(english).toContain("a small amount");
+        expect(english).not.toMatch(/then warm/iu);
+        if (fixture.material === "warm water") expect(thai).toContain("warm water");
+        expect(thai).not.toContain("อุ่นน้ำ");
+      }
+      expect(current.instruction).toBe(fixture.source);
+      expect(projected.fhirNext.renderedInstruction).toBe(fixture.source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it("uses registered aliases without absorbing a separate directive", () => {
+    const prior = getMedicationLexerLocalePack("en");
+    const aliases: Record<string, string> = { measurewith: "with", measureof: "of", kitchenwarm: "warm" };
+    registerMedicationLexerLocalePack({ locale: "en", apply(tokens, input) {
+      return (prior?.apply(tokens, input) ?? tokens).map((token, index) =>
+        ({ ...token, index, canonical: aliases[token.lower] ?? token.canonical }));
+    } });
+    try {
+      const fixtures: Case[] = [
+        { source: "Mix one packet measurewith a small amount measureof kitchenwarm water", actions: ["mix"], material: "kitchenwarm water", qualitative: "a small amount", packet: true },
+        { source: "Mix one packet with a small amount of water then kitchenwarm water", actions: ["mix", "warm"], material: "water", qualitative: "a small amount", packet: true }
+      ];
+      for (const fixture of fixtures) {
+        const parsed = parsePublicSig(fixture.source, { locale: "en" }), saved = structuredClone(parsed);
+        expectFrames(fixture, parseInstructionActions(fixture.source, 0, { locale: "en" }));
+        for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+          JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+          const before = structuredClone(input), current = importCanonicalCourse(input);
+          const members = current.stages.flatMap(stage => stage.administrations);
+          expectFrames(fixture, members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []));
+          expect(members.flatMap(member => member.amounts ?? [])).toEqual([]);
+          expect(current.instruction).toBe(fixture.source);
+          expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(fixture.source);
+          expect(input).toStrictEqual(before);
+        }
+        expect(parsed).toStrictEqual(saved);
+      }
+    } finally {
+      registerMedicationLexerLocalePack(prior ?? { locale: "en", apply: tokens => tokens.map((token, index) => ({ ...token, index })) });
+    }
+  });
+});

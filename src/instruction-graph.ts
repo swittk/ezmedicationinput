@@ -1532,6 +1532,26 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   ) };
 };
 
+/** A complete registered Amount prefix selects the following nominal. */
+function qualitativeAmountPrefix(
+  parts: Lexeme[], start: number, prefixEnd: number, end: number,
+  input: string, offset: number, definition: ActionDefinition, options?: ParseOptions
+): { amount: AdviceArgument; nominalStart: number } | undefined {
+  const concepts = definition.argumentParserConfig?.secondaryConcepts;
+  if (!concepts?.length) return undefined;
+  for (let limit = prefixEnd; limit > start; limit -= 1) {
+    const text = sourceFor(parts, start, limit, input);
+    const declared = internalArgument(parts.slice(start, limit).map(key).join(" "), text, options);
+    if (declared?.role !== AdviceArgumentRole.Amount || !declared.conceptId ||
+        concepts.indexOf(declared.conceptId) < 0) continue;
+    return {
+      amount: { ...declared, span: rangeFor(parts, start, limit, offset) },
+      nominalStart: instructionQuantityNominalStart(parts, limit, end)
+    };
+  }
+  return undefined;
+}
+
 const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { definition, parts, argumentStart, segmentEnd, input, offset, options, relIndex } = c;
   const tailRelation = c.relationTargetEnd < segmentEnd
@@ -1606,19 +1626,11 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const substanceEnd = completeSuffix ? secondaryIndex : materialEnd;
   let substance = quantifiedEntityArgument(
     parts, originalSubstanceStart, substanceEnd, input, offset, AdviceArgumentRole.Substance, options);
-  let prefixNominalStart: number | undefined;
-  // A complete registered qualitative Amount owns its prefix. The existing
-  // structural connector owner leaves every following nominal qualifier intact.
   // A selected measured nominal already owns its quantity and needs no lookup.
-  for (let end = substance?.quantity ? materialStart : absolutePrimary; end > materialStart; end -= 1) {
-    const text = sourceFor(parts, materialStart, end, input);
-    const declared = internalArgument(parts.slice(materialStart, end).map(key).join(" "), text, options);
-    if (declared?.role !== AdviceArgumentRole.Amount || !declared.conceptId ||
-        (definition.argumentParserConfig?.secondaryConcepts?.indexOf(declared.conceptId) ?? -1) < 0) continue;
-    prefixNominalStart = instructionQuantityNominalStart(parts, end, materialEnd);
-    secondary = { ...declared, span: rangeFor(parts, materialStart, end, offset) };
-    break;
-  }
+  const prefix = substance?.quantity ? undefined : qualitativeAmountPrefix(
+    parts, materialStart, absolutePrimary, materialEnd, input, offset, definition, options);
+  const prefixNominalStart = prefix?.nominalStart;
+  if (prefix) secondary = prefix.amount;
   const args: AdviceArgument[] = [];
   const split = materialRelation ? relIndex : prefixNominalStart !== undefined ? argumentStart : absolutePrimary;
   if (split > argumentStart) {
@@ -2360,6 +2372,9 @@ function actionCandidateBelongsToCurrentFrame(
         if (quantityEnd !== undefined && quantityEnd < index &&
             instructionQuantityNominalStart(parts, quantityEnd, index) === index) return true;
       }
+      const prefix = qualitativeAmountPrefix(parts, cursor + 1, index, index,
+        input, 0, current, options);
+      if (prefix?.nominalStart === index) return true;
     }
     if (!relationHasGrammarFeature(relation, "timeComplement")) continue;
     const complement = parts.slice(cursor + 1, index + 1).map(key).join(" ");
