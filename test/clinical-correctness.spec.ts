@@ -3827,8 +3827,7 @@ describe("independent coded timing previews", () => {
     for (const timing of [parsed.fhir[0].timing, parsed.fhirNext.step?.[0]?.component[0].timing,
       parsed.items[0].fhir.timing]) {
       expect(timing?.repeat).toEqual(repeat);
-      expect(timing?.code).toEqual(code === "AM" ? { text: code }
-        : code ? { coding: [{ system: gts, code }], text: code } : undefined);
+      expect(timing?.code).toEqual(code ? { coding: [{ system: gts, code }], text: code } : undefined);
     }
     expect(parsed.longText).toBe(`Take 1 tablet orally ${preview}.`);
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
