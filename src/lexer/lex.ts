@@ -555,8 +555,8 @@ function mergeDottedDoseUnitContinuations(tokens: LexToken[], input: string): Le
       const canonical = DOTTED_DOSE_UNIT_ABBREVIATIONS[token.canonical ?? token.lower];
       const quantity = tokens[cursor - 1];
       const lead = tokens[cursor + 2];
-      const durationIndex = lead && DURATION_LEAD_TOKENS.has(lead.canonical ?? lead.lower)
-        ? cursor + 3 : cursor + 2;
+      const durationLead = lead && DURATION_LEAD_TOKENS.has(lead.canonical ?? lead.lower);
+      const durationIndex = durationLead ? cursor + 3 : cursor + 2;
       const duration = tokens[durationIndex];
       const durationUnit = tokens[durationIndex + 1];
       const relativeEnd = tokens[durationIndex + 2];
@@ -570,7 +570,7 @@ function mergeDottedDoseUnitContinuations(tokens: LexToken[], input: string): Le
           duration && (duration.kind === LexKind.Number || duration.kind === LexKind.NumberRange) &&
           durationUnit && INSTRUCTION_DURATION_UNITS.has(durationUnit.canonical ?? durationUnit.lower) &&
           !(relativeKey && RELATIVE_INTERVAL_TRAILING_RELATIONS.has(relativeKey)) &&
-          eventRelation !== "before" && eventRelation !== "after") {
+          (durationLead || eventRelation !== "before" && eventRelation !== "after")) {
         const original = input.slice(token.sourceStart, dot.sourceEnd);
         token = { ...token, original, lower: original.toLowerCase(), canonical,
           sourceEnd: dot.sourceEnd, sourceText: original,

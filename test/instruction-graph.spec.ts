@@ -7825,6 +7825,33 @@ describe("independent instruction sentence boundaries", () => {
     }
   });
 
+  it.each([["before", AdviceRelation.Before], ["after", AdviceRelation.After]] as const)(
+    "retains an explicit procedure duration before its %s-meal event after a dotted unit", (surface, relation) => {
+      const source = `Rinse mouth 15 mL. for 30 seconds ${surface} meals`;
+      const parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const graphs = graphsFrom(input);
+        expect(graphs).toHaveLength(1);
+        expect(graphs[0].actions).toHaveLength(1);
+        expect(graphs[0].actions[0]).toMatchObject({ predicate: { lemma: "rinse_mouth" },
+          sourceText: source, span: { start: 0, end: source.length } });
+        expect(graphs[0].actions[0].args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 15, unit: "mL" } }),
+          expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" } }),
+          expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "C", relation })
+        ]));
+        expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 15, unit: "mL" });
+        expect(course.stages[0].administrations[0].schedule?.recurrence?.courseLength).toBeUndefined();
+        expect(course.instruction).toBe(source);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toContain(`15 mL for 30 seconds ${surface} food`);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("30 วินาที");
+        expect(input).toStrictEqual(before);
+      }
+    });
+
   it("preserves a decimal quantity and a separate semicolon procedure", () => {
     const source = "Rinse mouth with 1.5 mL water for 30 seconds; then spit";
     const parsed = parsePublicSig(source);
