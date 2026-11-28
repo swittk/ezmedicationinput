@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdviceModality, AdviceRelation, EventTiming, formatSig, fromFhirDosage,
-  getDosageCondition, getDosageExcludedWeekdays, nextDueDoses, toDosageDetails, toFhirR5Dosages,
+  getDosageCondition, getDosageExcludedWeekdays, importCanonicalCourse, projectCanonicalCourse,
+  nextDueDoses, toDosageDetails, toFhirR5Dosages,
   parseSig as parseProductionSig
 } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
@@ -1737,8 +1738,65 @@ describe("clinical polarity and whole-manner composition in bilingual SIGs", () 
       expect(th).not.toMatch(/\b(?:whole|chewing)\b/iu);
       const reopened=fromFhirDosage(parsed.fhir,{locale:"th"});
       expect(reopened.meta.canonical.clauses[0].dose?.value).toBe(count);
+
+      const production = parseProductionSig(source, { locale: "en" });
+      const native = production.meta.canonical.course;
+      expect(native).toBeDefined();
+      if (!native) throw new Error("Expected the parsed native course");
+      for (const input of [
+        native,
+        JSON.parse(JSON.stringify(production.fhir)) as typeof production.fhir,
+        JSON.parse(JSON.stringify(production.fhirNext)) as typeof production.fhirNext
+      ]) {
+        const before = JSON.stringify(input);
+        const current = importCanonicalCourse(input);
+        expect(current.instruction).toBe(source);
+        expect(current.stages[0]?.administrations[0]?.amounts?.[0]?.quantity?.value).toBe(count);
+        expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
+        const currentActions = current.stages[0]?.administrations[0]?.syntax?.instructionGraph?.actions ?? [];
+        expect(currentActions.map(frame => [frame.predicate.lemma, frame.polarity])).toEqual([
+          ["swallow", undefined], ["chew", "negate"]
+        ]);
+        const currentEn = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const currentTh = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect((currentEn.match(/swallow\b/gi) ?? []).length).toBe(1);
+        expect(currentEn).toMatch(/do not chew/i);
+        expect((currentTh.match(/กลืน/gu) ?? []).length).toBe(1);
+        expect(currentTh).toMatch(/ห้ามเคี้ยว/u);
+        expect(JSON.stringify(input)).toBe(before);
+      }
     }
   );
+
+  it.each([
+    "Take 1 tablet daily. May cause drowsiness. If affected do not drive or operate machinery. Avoid alcohol.",
+    "Take 1 tablet daily. May cause drowsiness. Do not drive or operate machinery if affected."
+  ])("retains the complete Thai coded warning beside selected current frames: %s", source => {
+    const parsed = parseProductionSig(source, { locale: "en" });
+    const native = parsed.meta.canonical.course;
+    expect(native).toBeDefined();
+    if (!native) throw new Error("Expected the parsed native course");
+    for (const input of [
+      native,
+      JSON.parse(JSON.stringify(parsed.fhir)) as typeof parsed.fhir,
+      JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext
+    ]) {
+      const before = JSON.stringify(input);
+      const current = importCanonicalCourse(input);
+      expect(current.instruction).toBe(source);
+      expect(current.stages[0]?.administrations[0]?.amounts?.[0]?.quantity?.value).toBe(1);
+      const graph = current.stages[0]?.administrations[0]?.syntax?.instructionGraph;
+      const drive = graph?.actions.findIndex(frame => frame.predicate.lemma === "drive");
+      expect(drive).toBeGreaterThanOrEqual(0);
+      expect(graph?.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: AdviceRelation.If, toActionIndex: drive })
+      ]));
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักรหากมีอาการ");
+      expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
 
   it("keeps independent positive commands positive across a genuine sequence", () => {
     const p=parseSig("Do not crush; chew one tablet and then swallow",{locale:"en"});

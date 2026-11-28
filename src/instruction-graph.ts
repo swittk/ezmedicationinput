@@ -6007,6 +6007,8 @@ function realizeInstructionGraphInternal(
     if (sourceFrame === options?.omitRenderedAction) {
       coveredRanges?.push(sourceFrame.span);
       coveredActions?.add(actionIndex);
+      // This selected primary was already realized with its complete arguments.
+      representedActions?.add(actionIndex);
       if (!options?.onlyWarnings) {
         conditionTargets.set(actionIndex, sourceFrame);
         coveredPrimaryAction = actionIndex;
@@ -6242,6 +6244,7 @@ function realizeInstructionGraphInternal(
       coveredActions?.add(actionIndex);
       if (sourceFaithful || !direct && targetLanguage === sourceLanguage && sourceTextCoversFrameMeaning(frame) ||
           direct && (binding?.stockRepresentation ||
+          binding && !binding.instruction.coding?.code && binding.instruction.frames?.some(selected => sameTypedWarning(selected, frame)) ||
           targetLanguage === sourceLanguage && binding?.range &&
           binding.range.start <= frame.span.start && frame.span.end <= binding.range.end &&
           sourceTextCoversFrameMeaning(frame))) representedActions?.add(actionIndex);
