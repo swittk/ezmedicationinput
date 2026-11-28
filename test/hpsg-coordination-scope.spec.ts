@@ -5663,3 +5663,75 @@ describe("review 2cb complete observation before a later comma action", () => {
     expect(parsed).toStrictEqual(saved);
   });
 });
+
+
+describe("independent anatomical counts after selective clock partition", () => {
+  const base = "Instill 1 drop in the right eye and left eye at 08:00 and 20:00";
+  const omitRight = "; skip the right-eye evening dose on Fridays";
+  const omitLeft = "; skip the left-eye morning dose on Fridays";
+  const ordinary = ["2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00", "2026-12-05T08:00:00+00:00"];
+  const rightSelected = ["2026-12-04T08:00:00+00:00", "2026-12-05T08:00:00+00:00", "2026-12-05T20:00:00+00:00"];
+  const leftSelected = ["2026-12-04T20:00:00+00:00", "2026-12-05T08:00:00+00:00", "2026-12-05T20:00:00+00:00"];
+  const civil = ["2026-12-04T08:00:00+00:00", "2026-12-05T08:00:00+00:00", "2026-12-06T08:00:00+00:00"];
+  const civilLeft = ["2026-12-04T20:00:00+00:00", "2026-12-05T08:00:00+00:00", "2026-12-06T08:00:00+00:00"];
+  const query = { orderedAt: "2026-12-04T00:00:00Z", from: "2026-12-04T00:00:00Z", timeZone: "UTC", limit: 12 };
+  it.each([
+    { name: "exact count without exclusion", suffix: " for 3 doses", right: ordinary, left: ordinary, upper: false, capped: false, both: false },
+    { name: "one selected anatomical exclusion", suffix: " for 3 doses" + omitRight, right: rightSelected, left: ordinary, upper: false, capped: false, both: false },
+    { name: "two independent anatomical exclusions", suffix: " for 3 doses" + omitRight + omitLeft, right: rightSelected, left: leftSelected, upper: false, capped: false, both: true },
+    { name: "upper count with two exclusions", suffix: " up to 3 doses" + omitRight + omitLeft, right: rightSelected, left: leftSelected, upper: true, capped: false, both: true },
+    { name: "civil cap without exclusion", suffix: " for 3 doses, maximum 1 dose per day", right: civil, left: civil, upper: false, capped: true, both: false },
+    { name: "civil cap with two exclusions", suffix: " for 3 doses, maximum 1 dose per day" + omitRight + omitLeft, right: civil, left: civilLeft, upper: false, capped: true, both: true }
+  ])("preserves each eye's allowance: $name", ({ suffix, right, left, upper, capped, both }) => {
+    const source = base + suffix, parsed = parsePublicSig(source), saved = structuredClone(parsed);
+    const native = importCanonicalCourse(parsed), projected = projectCanonicalCourse(native);
+    const expected = [...right, ...left].sort();
+    const late = { ...query, from: "2026-12-05T00:00:00Z" };
+    const expectedLate = expected.filter(at => Date.parse(at) >= Date.parse(late.from));
+    for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const current = projectCanonicalCourse(course), members = course.stages.flatMap(stage => stage.administrations);
+      const siteGroups: string[] = [];
+      for (const [code, dates] of [["1290032005", right], ["1290031003", left]] as const) {
+        const targetRows = current.fhir.filter(row => row.site?.coding?.some(coding => coding.code === code));
+        expect(targetRows.length).toBeGreaterThan(0);
+        expect(nextDueDoses(targetRows, query)).toEqual(dates);
+        expect(calculateTotalUnits({ dosage: targetRows, ...query, durationValue: 7, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 3, unit: "drop" });
+        const selected = members.filter(member => member.target?.coding?.some(coding => coding.code === code));
+        expect(selected.length).toBeGreaterThan(0);
+        for (const member of selected) {
+          expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+          const recurrence = member.schedule?.recurrence;
+          expect(upper ? recurrence?.countMax ?? recurrence?.sharedCount?.countMax
+            : recurrence?.count ?? recurrence?.sharedCount?.count).toBe(3);
+          if (capped) expect(recurrence?.occurrenceCap).toEqual({ max: 1, period: 1, periodUnit: "d" });
+        }
+        if (both) {
+          const groups = selected.map(member => member.schedule?.recurrence?.sharedCount?.groupId);
+          expect(groups.every(Boolean)).toBe(true);
+          expect(new Set(groups).size).toBe(1);
+          siteGroups.push(groups[0]!);
+        }
+      }
+      expect(nextDueDoses(input, query)).toEqual(expected);
+      if (both) expect(new Set(siteGroups).size).toBe(2);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 6, unit: "drop" });
+      expect(nextDueDoses(input, late)).toEqual(expectedLate);
+      expect(calculateTotalUnits({ dosage: input, ...late, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: expectedLate.length, unit: "drop" });
+      expect(current.fhirNext.renderedInstruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed.input).toBe(source);
+    for (const item of parsed.items) {
+      const clause = item.meta.canonical.clauses[0];
+      expect(clause.rawText).toBe(source);
+      expect(clause.dose).toEqual({ value: 1, unit: "drop" });
+      expect(clause.administrationTargetGroup?.targets.map(site => site.coding?.code))
+        .toEqual(["1290032005", "1290031003"]);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});

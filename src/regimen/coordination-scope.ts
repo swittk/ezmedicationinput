@@ -11,7 +11,7 @@ import { findUnparsedTokenGroups } from '../parser';
 import { buildInstructionCoverage } from '../instruction-graph';
 import { relationHasGrammarFeature } from '../relation-terminology';
 import { ParserState } from '../parser-state';
-import { administrationTargetProjections, projectAdministrationTargetClauses } from '../hpsg/projection';
+import { administrationTargetProjections, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
 import { AdviceArgumentRole, AdvicePolarity, FhirDayOfWeek, FhirPeriodUnit } from '../types';
 import { MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
 import { resolveEventTimingExpression } from '../event-timing-expression';
@@ -1476,10 +1476,17 @@ function partitionConditionTargetStates(
         schedule.occurrenceCap || schedule.maxDosePerPeriod?.length) {
       // This split changes which anchors an adjunct selects, not the authored
       // total or period ceilings. Subsequent splits retain this group identity.
-      const shared = schedule.sharedCount ?? {
-        groupId: `partition-count:${segments[index].start}:${segments[index].end}`,
-        count: schedule.count, countMax: schedule.countMax
-      };
+      let shared = schedule.sharedCount;
+      if (!shared) {
+        const targetIndex = selectedAdministrationTargetIndex(state.primaryClause);
+        const sourceId = `partition-count:${segments[index].start}:${segments[index].end}`;
+        // Each anatomical administration owned its count before clock splitting.
+        // Its clock daughters share that count, not another target's allowance.
+        shared = {
+          groupId: targetIndex === undefined ? sourceId : `${sourceId}:target:${targetIndex}`,
+          count: schedule.count, countMax: schedule.countMax
+        };
+      }
       schedule.sharedCount = selectedSchedule.sharedCount = shared;
       delete schedule.count; delete schedule.countMax;
       delete selectedSchedule.count; delete selectedSchedule.countMax;

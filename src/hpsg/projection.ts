@@ -767,6 +767,15 @@ function cloneAdministrationTargetGroup(
   };
 }
 
+/** The selected member of a retained source conjunction, without inferring a
+ * new target from coding, text, or a later rendering. */
+export function selectedAdministrationTargetIndex(clause: CanonicalSigClause): number | undefined {
+  const group = clause.administrationTargetGroup;
+  if (!clause.site || !group || group.coordination !== "conjunction") return undefined;
+  const index = group.targets.findIndex(target => equalStructuredValues(clause.site, target));
+  return index < 0 ? undefined : index;
+}
+
 /**
  * Return the FHIR projection alternatives licensed by the typed HPSG site
  * coordination. A disjunction is deliberately one retained canonical clause;
@@ -782,7 +791,7 @@ export function administrationTargetProjections(
   }
   // A scoped daughter retains the complete authored group, but already owns
   // one selected target. Later FHIR projection must not expand it again.
-  if (clause.site && group.targets.some(target => equalStructuredValues(clause.site, target))) {
+  if (selectedAdministrationTargetIndex(clause) !== undefined) {
     return [undefined];
   }
   return group.targets.map(cloneAdministrationTarget);
