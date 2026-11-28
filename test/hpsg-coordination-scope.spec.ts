@@ -5513,3 +5513,44 @@ describe("converted scalar withholding target identity", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+
+describe("weekday exclusion sentence continuation boundary", () => {
+  it.each([
+    { tail: "Monday. And take with food.", excluded: ["mon"], dates: [3, 4, 5, 6, 7, 8, 10], total: 0 },
+    { tail: "Mon. And take with food.", excluded: ["mon"], dates: [3, 4, 5, 6, 7, 8, 10], total: 0 },
+    { tail: "Monday. Take with food.", excluded: ["mon"], dates: [3, 4, 5, 6, 7, 8, 10], total: 0 },
+    { tail: "Tue. and Fri. Take with food.", excluded: ["tue", "fri"], dates: [2, 4, 5, 7, 8, 9, 11], total: 1 },
+    { tail: "Mon., Wed., and Fri. Take with food.", excluded: ["mon", "wed", "fri"], dates: [3, 5, 7, 8, 10, 12, 14], total: 0 }
+  ])("retains the selected weekdays before $tail", ({ tail, excluded, dates, total }) => {
+    const source = "Take 1 tablet daily except " + tail;
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const query = { orderedAt: "2026-03-02T00:00:00Z", from: "2026-03-02T00:00:00Z", timeZone: "UTC", limit: 7,
+      eventClock: { C: "08:00" } };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].excludedWeekdays).toEqual(excluded);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d",
+        anchors: [EventTiming.Meal] });
+      expect(nextDueDoses(input, query)).toEqual(dates.map(day => "2026-03-" + (day < 10 ? "0" : "") + day + "T08:00:00+00:00"));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: total, unit: "tab", quantityKind: "scheduled" });
+      if (Array.isArray(input)) {
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(source);
+      } else {
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("with meals");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("พร้อมอาหาร");
+      }
+      expect(course.instruction).toBe(source);
+      expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
