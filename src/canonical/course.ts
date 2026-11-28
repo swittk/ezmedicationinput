@@ -345,8 +345,8 @@ export function administrationHasDatedSelectedStart(a: CanonicalAdministration, 
     administrationHasCalendarOpening(a, resolvedStart));
 }
 
-/** The earliest successor date owns any calendar-only cutoff. Selected clocks
- * or weekdays leave the exact cut to execution; an unselected date-only member
+/** The earliest successor date owns any calendar-only cutoff. Selected clocks,
+ * weekdays or elapsed displacement leave the exact cut to execution; an unselected date-only member
  * on the same day opens first, at midnight. */
 export function earliestCalendarOpening(administrations: readonly CanonicalAdministration[]):
   { start: string; deferred: boolean } | undefined {
@@ -361,7 +361,7 @@ export function earliestCalendarOpening(administrations: readonly CanonicalAdmin
       if (start === undefined || event < start) start = event;
     }
     if (!start) continue;
-    const deferred = administrationHasDatedSelectedStart(administration);
+    const deferred = Boolean(administration.delayMinutes) || administrationHasDatedSelectedStart(administration);
     if (!opening || start < opening.start) opening = { start, deferred };
     else if (start === opening.start && !deferred) opening.deferred = false;
   }

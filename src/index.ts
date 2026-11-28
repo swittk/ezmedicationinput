@@ -801,13 +801,15 @@ function prepareCanonicalParallel(
   states: readonly ParserState[],
   segments: ReturnType<typeof parseSigSegments>,
   plan: BoundaryPlan,
-  graph: ReturnType<typeof buildRegimenGraph>
+  graph: ReturnType<typeof buildRegimenGraph>,
+  choices?: readonly CanonicalAdministration["choice"][]
 ) {
   if (!graph.sequences.length || !plan.relations.some(edge => edge.kind === 'independent')) {
     return { kind: 'not-parallel' as const };
   }
   const clauses: CanonicalSigClause[] = [];
   const projectedSegments: ReturnType<typeof parseSigSegments> = [];
+  const projectedChoices: Array<CanonicalAdministration["choice"]> | undefined = choices && [];
   const counts: number[] = [];
   for (let index = 0; index < states.length; index++) {
     const state = states[index];
@@ -818,10 +820,11 @@ function prepareCanonicalParallel(
         projectAdministrationTargetClauses(state.clauses, target), state.input
       ));
       projectedSegments.push(segments[index]);
+      projectedChoices?.push(choices![index]);
     }
   }
   return buildCanonicalParallelRegimen(
-    clauses, projectedSegments, plan, expandRegimenGraphMembers(graph, counts)
+    clauses, projectedSegments, plan, expandRegimenGraphMembers(graph, counts), projectedChoices
   );
 }
 
@@ -919,10 +922,10 @@ function finishParsedBatch(
 ): ParseBatchResult {
   const { regimenGraph, outputStates, outputSegments, outputRegimenGraph, phaseSequences } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
-  const canonicalParallel = prepareCanonicalParallel(outputStates, outputSegments, boundaryPlan, outputRegimenGraph);
+  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments);
+  const canonicalParallel = prepareCanonicalParallel(outputStates, outputSegments, boundaryPlan, outputRegimenGraph, alternativeChoices);
   const hasParallel = canonicalParallel.kind === "resolved" ||
     canonicalParallel.kind === "unresolved" && Boolean(canonicalParallel.tracks);
-  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments);
   const rawResults: ParseResult[] = [];
   const projectedBatches: ParseResult[][] = [];
 

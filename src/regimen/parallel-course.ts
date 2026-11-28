@@ -1,5 +1,5 @@
 import { precedingCalendarDay, orderedCalendarBounds } from '../canonical/compile';
-import { earliestCalendarOpening, compareRegimenPositions, isPreviousPhaseAnchor, type CanonicalBoundary, type RegimenPosition } from '../canonical/course';
+import { earliestCalendarOpening, compareRegimenPositions, isPreviousPhaseAnchor, type CanonicalBoundary, type CanonicalChoice, type RegimenPosition } from '../canonical/course';
 import type { HpsgSigSegment } from '../hpsg/segmenter';
 import type { BoundaryPlan } from '../hpsg/signature';
 import { anchoredScheduleDurationEnd, hasExactScheduleDuration, type RegimenGraph } from './regimen';
@@ -105,10 +105,12 @@ function calendarPhaseStart(clause: CanonicalSigClause): string | undefined {
  * Both complete and partial parallel courses retain these same known cuts. */
 function calendarPhaseMembers(
   members: readonly CanonicalParallelComponent[],
-  nextClauses: readonly CanonicalSigClause[] | undefined
+  nextMembers: readonly CanonicalParallelComponent[] | undefined,
+  choices?: readonly (CanonicalChoice | undefined)[]
 ): CanonicalParallelComponent[] | string {
-  const opening = earliestCalendarOpening((nextClauses ?? []).map(clause => ({
+  const opening = earliestCalendarOpening((nextMembers ?? []).map(({ member, clause }) => ({
     kind: "administration", asNeeded: clause.prn?.enabled,
+    choice: choices?.[member], delayMinutes: clause.schedule?.administrationOffsetMinutes,
     predicate: clause.clinicalAdjuncts?.condition,
     calendarPredicate: clause.clinicalAdjuncts?.calendarDayCondition,
     schedule: {
@@ -118,7 +120,9 @@ function calendarPhaseMembers(
     },
   })));
   const nextStart = opening?.start;
-  if (nextClauses?.length && !nextStart) return 'parallel-regimen-next-calendar-start-required';
+  if (nextMembers?.length && !nextStart &&
+      (!choices || nextMembers.some(item => !choices[item.member])))
+    return 'parallel-regimen-next-calendar-start-required';
   const inferredEnd = opening && !opening.deferred ? precedingCalendarDay(opening.start) : undefined;
   const normalized: CanonicalParallelComponent[] = [];
   for (const item of members) {
@@ -174,6 +178,7 @@ function authoredPhaseStart(members: readonly CanonicalParallelComponent[]): Reg
 function partialParallelRegimen(
   sourceTracks: readonly RegimenGraph["phases"][],
   clauses: readonly CanonicalSigClause[],
+  choices: readonly (CanonicalChoice | undefined)[] | undefined,
   reason: string
 ): Extract<CanonicalParallelRegimen, { kind: "unresolved" }> {
   const tracks: CanonicalParallelTrack[] = [];
@@ -196,7 +201,8 @@ function partialParallelRegimen(
       const calendar = members.some(item => item.clause.schedule?.boundsStart || item.clause.schedule?.boundsEnd ||
         item.clause.schedule?.calendarEvents?.length);
       if (calendar) {
-        const normalized = calendarPhaseMembers(members, source[index + 1]?.members.map(member => clauses[member]));
+        const normalized = calendarPhaseMembers(members,
+          source[index + 1]?.members.map(member => ({ member, clause: clauses[member] })), choices);
         if (typeof normalized !== "string") members = normalized;
       }
       // A dated successor also closes an undated predecessor on this track.
@@ -204,7 +210,7 @@ function partialParallelRegimen(
       // end is inferred, using the same calendar cutoff as dated predecessors.
       if (calendar && index > 0 && phases[index - 1].kind === "relative") {
         const previous = phases[index - 1];
-        const normalized = calendarPhaseMembers(previous.members, members.map(item => item.clause));
+        const normalized = calendarPhaseMembers(previous.members, members, choices);
         if (typeof normalized !== "string") previous.members = normalized;
       }
       const first = members[0] && durationPosition(members[0].clause);
@@ -257,7 +263,8 @@ export function buildCanonicalParallelRegimen(
   clauses: readonly CanonicalSigClause[],
   segments: readonly HpsgSigSegment[],
   plan: BoundaryPlan,
-  graph: RegimenGraph
+  graph: RegimenGraph,
+  choices?: readonly (CanonicalChoice | undefined)[]
 ): CanonicalParallelRegimen {
   const independentEdges = plan.relations.filter(edge => edge.kind === 'independent');
   if (!independentEdges.length || !graph.sequences.length) return { kind: 'not-parallel' };
@@ -303,7 +310,7 @@ export function buildCanonicalParallelRegimen(
         // Civil days and predecessor-dependent onsets cannot share elapsed
         // global cuts. Keep each member's typed origin in its own track.
         if (item.clause.schedule?.phaseStartReference)
-          return partialParallelRegimen(trackPhases, clauses, "parallel-regimen-local-day-origin");
+          return partialParallelRegimen(trackPhases, clauses, choices, "parallel-regimen-local-day-origin");
         allMembers.push(item);
         calendarBounded ||= Boolean(item.clause.schedule?.boundsStart || item.clause.schedule?.boundsEnd ||
           item.clause.schedule?.calendarEvents?.length);
@@ -315,7 +322,7 @@ export function buildCanonicalParallelRegimen(
         !item.clause.schedule ||
         !(item.clause.schedule.boundsStart || item.clause.schedule.boundsEnd) ||
         item.clause.schedule.duration !== undefined && !item.clause.schedule.boundsEnd)) {
-        return partialParallelRegimen(trackPhases, clauses, 'parallel-regimen-mixed-track-bounds');
+        return partialParallelRegimen(trackPhases, clauses, choices, 'parallel-regimen-mixed-track-bounds');
       }
       const phases: CanonicalParallelPhase[] = sourcePhases.map(members => ({
         kind: 'calendar',
@@ -323,8 +330,8 @@ export function buildCanonicalParallelRegimen(
       }));
       for (let index = 0; index < phases.length; index++) {
         const normalized = calendarPhaseMembers(phases[index].members,
-          phases[index + 1]?.members.map(item => item.clause));
-        if (typeof normalized === "string") return partialParallelRegimen(trackPhases, clauses, normalized);
+          phases[index + 1]?.members, choices);
+        if (typeof normalized === "string") return partialParallelRegimen(trackPhases, clauses, choices, normalized);
         phases[index] = { ...phases[index], members: normalized };
       }
       tracks.push({ phases });
@@ -343,14 +350,14 @@ export function buildCanonicalParallelRegimen(
     for (let index = 0; index < sourcePhases.length; index++) {
       const members = sourcePhases[index];
       if (!members.length || members.some(item => !hasRepeatSchedule(item.clause))) {
-        return partialParallelRegimen(trackPhases, clauses, 'parallel-regimen-incomplete-dose');
+        return partialParallelRegimen(trackPhases, clauses, choices, 'parallel-regimen-incomplete-dose');
       }
       const authoredStart = authoredPhaseStart(members);
       if (authoredStart === null)
-        return partialParallelRegimen(trackPhases, clauses, 'parallel-regimen-conflicting-onsets');
+        return partialParallelRegimen(trackPhases, clauses, choices, 'parallel-regimen-conflicting-onsets');
       if (authoredStart) {
         if (phases.length && compareRegimenPositions(phases[phases.length - 1].start!, authoredStart) !== -1)
-          return partialParallelRegimen(trackPhases, clauses, 'parallel-regimen-non-increasing-onsets');
+          return partialParallelRegimen(trackPhases, clauses, choices, 'parallel-regimen-non-increasing-onsets');
         at = authoredStart;
         boundaries.push(at);
       }
@@ -362,15 +369,15 @@ export function buildCanonicalParallelRegimen(
       if (concrete.length) {
         if (concrete.length !== members.length ||
             concrete.some(value => compareRegimenPositions(value, concrete[0]) !== 0)) {
-          return partialParallelRegimen(trackPhases, clauses, 'parallel-regimen-conflicting-duration');
+          return partialParallelRegimen(trackPhases, clauses, choices, 'parallel-regimen-conflicting-duration');
         }
         end = advance(at, concrete[0]);
         if (!end) {
-          return partialParallelRegimen(trackPhases, clauses, 'parallel-regimen-mixed-relative-duration');
+          return partialParallelRegimen(trackPhases, clauses, choices, 'parallel-regimen-mixed-relative-duration');
         }
         boundaries.push(end);
       } else if (index + 1 < sourcePhases.length) {
-        return partialParallelRegimen(trackPhases, clauses, 'parallel-regimen-missing-transition-duration');
+        return partialParallelRegimen(trackPhases, clauses, choices, 'parallel-regimen-missing-transition-duration');
       }
       phases.push({ kind: 'relative', members, start: at, ...(end ? { end } : {}) });
       if (end) at = end;
@@ -386,7 +393,7 @@ export function buildCanonicalParallelRegimen(
     for (let index = 0; index < ordered.length; index++) {
       const comparison = compareRegimenPositions(position, ordered[index]);
       if (comparison === undefined) {
-        return partialParallelRegimen(trackPhases, clauses, 'parallel-regimen-calendar-order-ambiguous');
+        return partialParallelRegimen(trackPhases, clauses, choices, 'parallel-regimen-calendar-order-ambiguous');
       }
       if (comparison < 0) {
         before = index;
@@ -396,7 +403,7 @@ export function buildCanonicalParallelRegimen(
     ordered.splice(before, 0, position);
   }
   if (ordered.length < 2 && !calendarComponents.length) {
-    return partialParallelRegimen(trackPhases, clauses, 'parallel-regimen-no-phase-cut');
+    return partialParallelRegimen(trackPhases, clauses, choices, 'parallel-regimen-no-phase-cut');
   }
 
   const stages: CanonicalParallelStage[] = [];
@@ -426,7 +433,7 @@ export function buildCanonicalParallelRegimen(
     for (const calendarTrack of calendarComponents) components.push(...calendarTrack);
     if (!components.length) {
       if (index === ordered.length - 1) break;
-      return partialParallelRegimen(trackPhases, clauses, 'parallel-regimen-empty-step');
+      return partialParallelRegimen(trackPhases, clauses, choices, 'parallel-regimen-empty-step');
     }
     stages.push({ sequence: index + 1, start, ...(end ? { end } : {}), components });
   }

@@ -8209,9 +8209,9 @@ describe("shifted weekly queue admission", () => {
     { name: "unshifted quota", frequency: 2, offset: 0, dinner: "23:45", total: 2, lateTotal: 1,
       expected: ["2026-11-30T00:30:00+00:00", "2026-11-30T23:45:00+00:00", "2026-12-07T00:30:00+00:00", "2026-12-07T23:45:00+00:00"],
       late: ["2026-11-30T23:45:00+00:00", "2026-12-07T00:30:00+00:00"] },
-    { name: "convergent shifted clocks", frequency: 2, offset: 60, dinner: "22:30", total: 2, lateTotal: 1,
-      expected: ["2026-11-29T23:30:00+00:00", "2026-11-30T23:30:00+00:00", "2026-12-06T23:30:00+00:00", "2026-12-07T23:30:00+00:00"],
-      late: ["2026-11-30T23:30:00+00:00", "2026-12-06T23:30:00+00:00"] },
+    { name: "convergent shifted clocks", frequency: 3, offset: 60, dinner: "22:30", total: 3, lateTotal: 1,
+      expected: ["2026-11-29T23:30:00+00:00", "2026-11-30T23:30:00+00:00", "2026-12-01T23:30:00+00:00", "2026-12-06T23:30:00+00:00"],
+      late: ["2026-11-30T23:30:00+00:00", "2026-12-01T23:30:00+00:00"] },
   ];
 
   it.each(cases)("keeps full, clipped and later queries consistent for $name", ({ frequency, offset, dinner, total, lateTotal, expected, late }) => {
@@ -8262,6 +8262,140 @@ describe("shifted weekly queue admission", () => {
       retained(input, source);
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+});
+
+
+describe("weekly exclusions before allowance admission", () => {
+  const note = { url: "https://example.org/current-calendar-note", valueString: "Keep current weekly prescription" };
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 3 };
+  const excluded = (date: string) => ({ url: "urn:ezmedicationinput:StructureDefinition:medication-excluded-calendar-dates",
+    extension: [{ url: "date", valueDate: date }] });
+  const offset = (minutes: number) => ({ url: "urn:ezmedicationinput:StructureDefinition:medication-administration-offset",
+    valueQuantity: { value: minutes, unit: "min", code: "min", system: "http://unitsofmeasure.org" } });
+  const fixture = (): FhirR6DosageInstruction => ({
+    renderedInstruction: "Take one tablet once weekly on Monday or Thursday at 09:00, except the stated actual dates.",
+    extension: [note], step: [{ component: [{ extension: [note],
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab", extension: [note] } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Week,
+        dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], timeOfDay: ["09:00:00"] } } }] }],
+  });
+  const views = (source: FhirR6DosageInstruction) => {
+    const native = importCanonicalCourse(source), projected = projectCanonicalCourse(native);
+    return [source, native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))];
+  };
+  const retained = (input: Parameters<typeof importCanonicalCourse>[0], source: FhirR6DosageInstruction) => {
+    const course = importCanonicalCourse(input), projected = projectCanonicalCourse(course).fhirNext;
+    expect(course.instruction).toBe(source.renderedInstruction);
+    expect(projected.extension).toContainEqual(note);
+    expect(projected.step?.[0]?.component?.[0]?.extension).toContainEqual(note);
+    expect(projected.step?.[0]?.component?.[0]?.doseAndRate?.[0]?.doseQuantity)
+      .toMatchObject({ value: 1, unit: "tab", extension: [note] });
+    expect(projected.step?.[0]?.component?.[0]?.timing?.repeat)
+      .toMatchObject(source.step![0].component![0].timing!.repeat!);
+  };
+  it.each(["none", "date", "weekday"] as const)("spends only eligible weekly opportunities: %s", exclusion => {
+    const source = fixture(), row = source.step![0].component![0];
+    if (exclusion === "date") row.modifierExtension = [excluded("2026-01-05")];
+    if (exclusion === "weekday") row.extension!.push({
+      url: "urn:ezmedicationinput:StructureDefinition:medication-excluded-weekdays",
+      extension: [{ url: "day", valueCode: "mon" }],
+    });
+    const dates = exclusion === "none" ? ["2026-01-05", "2026-01-12", "2026-01-19"]
+      : exclusion === "date" ? ["2026-01-08", "2026-01-12", "2026-01-19"] : ["2026-01-08", "2026-01-15", "2026-01-22"];
+    const later = exclusion === "none" ? ["2026-01-12", "2026-01-19"]
+      : exclusion === "date" ? ["2026-01-08", "2026-01-12"] : ["2026-01-08", "2026-01-15"];
+    const original = JSON.stringify(source);
+    for (const input of views(source)) {
+      const before = JSON.stringify(input);
+      expect(nextDueDoses(input, query)).toEqual(dates.map(day => day + "T09:00:00+00:00"));
+      expect(nextDueDoses(input, { ...query, from: "2026-01-08T00:00:00Z", limit: 2 }))
+        .toEqual(later.map(day => day + "T09:00:00+00:00"));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 5, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(calculateTotalUnits({ dosage: input, ...query, from: "2026-01-08T00:00:00Z",
+        durationValue: 2, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: exclusion === "none" ? 0 : 1 });
+      retained(input, source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(source)).toBe(original);
+  });
+  it.each([120, -120])("checks the actual excluded date before a signed weekly allowance (%s)", minutes => {
+    const source = fixture(), row = source.step![0].component![0], positive = minutes > 0;
+    row.timing!.repeat!.timeOfDay = [positive ? "23:00:00" : "01:00:00"];
+    row.modifierExtension = [offset(minutes), excluded(positive ? "2026-01-06" : "2026-01-04")];
+    const begin = positive ? "2026-01-05" : "2026-01-04";
+    const options = { ...query, orderedAt: begin + "T00:00:00Z", from: begin + "T00:00:00Z" };
+    const expected = positive ? ["2026-01-09T01:00:00+00:00", "2026-01-13T01:00:00+00:00", "2026-01-20T01:00:00+00:00"]
+      : ["2026-01-07T23:00:00+00:00", "2026-01-11T23:00:00+00:00", "2026-01-18T23:00:00+00:00"];
+    for (const input of views(source)) {
+      const before = JSON.stringify(input);
+      expect(nextDueDoses(input, options)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: positive ? 5 : 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(importCanonicalCourse(input).stages[0].administrations[0].delayMinutes).toBe(minutes);
+      retained(input, source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("keeps clockless finite history and later-query weekly spending consistent", () => {
+    const source = fixture(), row = source.step![0].component![0];
+    delete row.timing!.repeat!.timeOfDay; row.timing!.repeat!.count = 2;
+    row.modifierExtension = [excluded("2026-01-05")];
+    const options = { ...query, orderedAt: "2026-01-05T09:00:00Z", from: "2026-01-05T09:00:00Z" };
+    for (const input of views(source)) {
+      const before = JSON.stringify(input);
+      expect(nextDueDoses(input, options)).toEqual(["2026-01-08T09:00:00+00:00", "2026-01-12T09:00:00+00:00"]);
+      expect(nextDueDoses(input, { ...options, from: "2026-01-09T00:00:00Z" })).toEqual(["2026-01-12T09:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...options, from: "2026-01-09T00:00:00Z",
+        durationValue: 14, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 1, unit: "tab" });
+      retained(input, source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("keeps an excluded shifted source-day event from spending its queued week", () => {
+    const source = fixture(), row = source.step![0].component![0];
+    row.timing!.repeat = { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Week,
+      dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday],
+      when: [EventTiming["Before Breakfast"], EventTiming["After Dinner"]], offset: 60 };
+    row.modifierExtension = [excluded("2026-11-29")];
+    const options = { orderedAt: "2026-11-29T00:00:00Z", from: "2026-11-29T00:00:00Z", timeZone: "UTC",
+      eventClock: { ACM: "00:30", PCV: "23:45" }, limit: 4 };
+    const expected = ["2026-11-30T23:30:00+00:00", "2026-12-01T00:45:00+00:00",
+      "2026-12-06T23:30:00+00:00", "2026-12-07T23:30:00+00:00"];
+    for (const input of views(source)) {
+      const before = JSON.stringify(input);
+      expect(nextDueDoses(input, options)).toEqual(expected);
+      expect(nextDueDoses(input, { ...options, from: "2026-11-30T23:00:00Z", limit: 2 })).toEqual(expected.slice(0, 2));
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      retained(input, source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+describe("weight-last infusion rate dimensions", () => {
+  it.each(["ug/kg/min", "ug/min/kg", "ug/(kg.min)", "ug/(min.kg)"])("measures a 30-minute infusion without rewriting %s", code => {
+    const note = { url: "https://example.org/current-rate-note", valueString: "Retain the supplied rate" };
+    const rate = { value: 2, unit: code, code, system: "http://unitsofmeasure.org", extension: [note] };
+    const source: FhirR6DosageInstruction = { renderedInstruction: "Infuse 2 " + code + " for 30 minutes once.", step: [{
+      component: [{ extension: [note], doseAndRate: [{ rateQuantity: rate }],
+        timing: { repeat: { count: 1, duration: 30, durationUnit: FhirPeriodUnit.Minute } } }],
+    }] };
+    const native = importCanonicalCourse(source), projected = projectCanonicalCourse(native);
+    const options = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 2 };
+    const original = JSON.stringify(source);
+    for (const input of [source, native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(input), current = importCanonicalCourse(input);
+      expect(nextDueDoses(input, options)).toEqual(["2026-01-05T00:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day, patientWeightKg: 70 }))
+        .toMatchObject({ totalUnits: 4200, unit: "ug" });
+      expect(current.instruction).toBe(source.renderedInstruction);
+      expect(current.stages[0].administrations[0].amounts?.[0]?.rate).toMatchObject({ value: 2, unit: code, code, system: rate.system });
+      const wire = projectCanonicalCourse(current).fhirNext.step?.[0]?.component?.[0];
+      expect(wire?.doseAndRate?.[0]?.rateQuantity).toEqual(rate);
+      expect(wire?.extension).toContainEqual(note);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(source)).toBe(original);
   });
 });
 

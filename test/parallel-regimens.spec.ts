@@ -5,7 +5,7 @@ import {
   toDosageDetails, toFhirR5Dosages, fromFhir, fromFhirDosage, getDosageCondition, importCanonicalCourse, FhirPeriodUnit
 } from "../src";
 import { createBoundaryPlan } from "../src/regimen/planner";
-import { PARALLEL_COMPONENT_PHASE_ORIGIN_URL } from "../src/dosage-course";
+import { getDosageAlternativeChoice, PARALLEL_COMPONENT_PHASE_ORIGIN_URL } from "../src/dosage-course";
 import { shiftCanonicalSigClauses } from "../src/ir";
 import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel } from "../src/canonical/compile";
 import { parseClauseState } from "../src/parser";
@@ -6211,5 +6211,65 @@ describe("review867 pauses after exact elapsed phases", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(parsedBefore);
+  });
+});
+
+
+describe("selected dated successor cutoff ownership", () => {
+  it.each([false, true])("retains the preceding q6h dose until a dated successor actually opens (delayed %s)", delayed => {
+    const source = "Take 1 tablet every 6 hours, then starting 2026-12-05 take 2 tablets " +
+      (delayed ? "in 2 hours " : "") + "every 24 hours for 2 days.";
+    const parsed = parseSig(source), native = parsed.meta.canonical.course!, projected = projectCanonicalCourse(native);
+    const query = { orderedAt: "2026-12-04T19:00:00Z", from: "2026-12-04T19:00:00Z", timeZone: "UTC", limit: 8 };
+    const expected = delayed ? ["2026-12-04T19:00:00+00:00", "2026-12-05T01:00:00+00:00",
+      "2026-12-05T02:00:00+00:00", "2026-12-06T02:00:00+00:00"]
+      : ["2026-12-04T19:00:00+00:00", "2026-12-05T00:00:00+00:00", "2026-12-06T00:00:00+00:00"];
+    for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(input), current = importCanonicalCourse(input);
+      expect(nextDueDoses(input, query)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: delayed ? 6 : 5, unit: "tab" });
+      expect(calculateTotalUnits({ dosage: input, ...query, from: "2026-12-05T01:00:00Z", durationValue: 1, durationUnit: Unit.Hour }))
+        .toMatchObject({ totalUnits: delayed ? 1 : 0 });
+      expect(current.stages[1].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(current.stages[1].administrations[0].delayMinutes).toBe(delayed ? 120 : undefined);
+      expect(current.instruction).toBe(source);
+      expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(source);
+  });
+  it.each([false, true])("lets the selected dated OD alternative own its cutoff (independent OS %s)", independent => {
+    const source = "Instill 1 drop OD QID, then instill 2 drops OD daily starting December 5, 2026 " +
+      "or instill 3 drops OD daily starting December 8, 2026" + (independent ? "; instill 1 drop OS BID." : ".");
+    const parsed = parseSig(source), native = parsed.meta.canonical.course!, projected = projectCanonicalCourse(native);
+    const options = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-05T00:00:00Z", timeZone: "UTC" };
+    const choices = native.stages.flatMap(stage => stage.administrations).filter(member => member.choice);
+    expect(choices).toHaveLength(2);
+    for (const later of [false, true]) {
+      const selected = choices.find(member => member.schedule?.recurrence?.calendarWindow?.start === (later ? "2026-12-08" : "2026-12-05"))!;
+      expect(selected.amounts?.[0]?.quantity).toMatchObject({ value: later ? 3 : 2, unit: "drop" });
+      const clocks = later ? independent ? ["08:00", "08:00", "12:00", "16:00", "20:00", "20:00"] : ["08:00", "12:00", "16:00", "20:00"]
+        : independent ? ["08:00", "09:00", "20:00"] : ["09:00"];
+      const expected = ["2026-12-05", "2026-12-06", "2026-12-07"]
+        .flatMap(day => clocks.map(clock => day + "T" + clock + ":00+00:00"));
+      const query = { ...options, limit: expected.length,
+        alternativeChoices: { [selected.choice!.groupId]: selected.choice!.branchId } };
+      for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+        const before = JSON.stringify(input), current = importCanonicalCourse(input);
+        expect(nextDueDoses(input, query)).toEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: Unit.Day }))
+          .toMatchObject({ totalUnits: (later ? 12 : 6) + (independent ? 6 : 0), unit: "drop" });
+        expect(current.stages.flatMap(stage => stage.administrations).filter(member => member.choice).map(member => member.choice))
+          .toMatchObject(choices.map(member => member.choice));
+        const roundtrip = projectCanonicalCourse(current);
+        expect(roundtrip.fhir.map(getDosageAlternativeChoice).filter(Boolean))
+          .toEqual(choices.map(member => ({ ...member.choice, selectionBehavior: "exactly-one" })));
+        expect(current.instruction).toBe(source);
+        expect(roundtrip.fhirNext.renderedInstruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+    expect(parsed.input).toBe(source);
   });
 });

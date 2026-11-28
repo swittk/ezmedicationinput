@@ -2170,10 +2170,11 @@ function getRateQuantityUnit(rate: CanonicalMeasure): string | undefined {
     : rate.unit ?? (getDoseQuantityUnit(rate, false) || undefined);
   // UCUM groups the same weight and elapsed-time denominator with a dot.
   // Both weight resolution and infusion measurement consume this one meaning.
-  const grouped = unit?.match(/^(.+?)\/\(([^.()]+)\.([^.()]+)\)$/);
-  const elapsed = grouped?.[2] === "kg" ? grouped[3] : grouped?.[3] === "kg" ? grouped[2] : undefined;
-  return grouped && elapsed && INFUSION_TIME_SECONDS[elapsed]
-    ? grouped[1] + "/kg/" + elapsed : unit;
+  const dimensions = unit?.match(/^(.+?)\/(?:\(([^.()]+)\.([^.()]+)\)|([^/()]+)\/([^/()]+))$/);
+  const first = dimensions?.[2] ?? dimensions?.[4], second = dimensions?.[3] ?? dimensions?.[5];
+  const elapsed = first === "kg" ? second : second === "kg" ? first : undefined;
+  return dimensions && elapsed && INFUSION_TIME_SECONDS[elapsed]
+    ? dimensions[1] + "/kg/" + elapsed : unit;
 }
 function measuredRateQuantity(
   amount: CanonicalAmount,
@@ -4998,6 +4999,8 @@ type PhaseCountOptions = NextDueDoseOptions & {
   clockOrigin?: Date;
   /** Actual structural opening, independent of the nominal cadence anchor. */
   eligibleFrom?: Date;
+  /** Existing calendar exclusions, applied before a recurring allowance is spent. */
+  calendarEligibility?: (date: Date) => boolean;
   /** Original query floor for PRN and actual-history phase replay. */
   prnOpportunityFrom?: Date;
   /** Actual doses already owned by history, excluded before nominal replay admission. */
@@ -5300,6 +5303,7 @@ export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDos
       const candidates = nextDueDoses(unconstrained, {
         ...options, from: eligibleFrom, priorCount: exactCount === undefined ? options.priorCount : undefined, limit: candidateLimit,
         ...(filteredEventStatus ? { explicitEventStatus: filteredEventStatus } : {}),
+        ...(eligibleDate ? { calendarEligibility: eligibleDate } : {}),
       } as PhaseCountOptions);
       const accepted: string[] = [];
       for (const at of candidates) {
@@ -5615,6 +5619,7 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
       for (const at of recorded) countedActualTimes.add(at - delta);
     }
     const eventStatus = (options as PhaseCountOptions).explicitEventStatus;
+    const calendarEligibility = (options as PhaseCountOptions).calendarEligibility;
     const nominalStatus: ExplicitEventStatus | undefined = eventStatus ? {
       possible: eventStatus.possible,
       from: eventStatus.from && new Date(eventStatus.from.getTime() - delta),
@@ -5625,6 +5630,8 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
     const result = nextDueDoses(base, {
       ...options,
       explicitEventStatus: nominalStatus,
+      calendarEligibility: calendarEligibility
+        ? date => calendarEligibility(new Date(date.getTime() + delta)) : undefined,
       from: shifted(options.from, -delta),
       eligibleFrom: (options as PhaseCountOptions).eligibleFrom &&
         new Date((options as PhaseCountOptions).eligibleFrom!.getTime() - delta),
@@ -5641,6 +5648,7 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
   const timing: CanonicalTiming | undefined = dosage.schedule;
   const repeat = executionRecurrence(timing, config);
   const clockOrigin = (options as PhaseCountOptions).clockOrigin;
+  const calendarEligibility = (options as PhaseCountOptions).calendarEligibility;
   const boundsPeriod = validateRepeatBoundsPeriod(repeat, timeZone);
   const boundsStart = boundsPeriod.start;
   if (boundsStart && boundsStart > from) {
@@ -5693,7 +5701,8 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
       effectiveOrderedAt,
       from,
       timeZone,
-      clockOrigin
+      clockOrigin,
+      calendarEligibility
     );
   }
   if (!timing || !repeat) {
@@ -5813,7 +5822,7 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
             results.push(iso);
           }
           return results.length >= effectiveLimit;
-        }, structuralOpening, clockOrigin);
+        }, structuralOpening, clockOrigin, calendarEligibility);
       return results.slice(0, effectiveLimit);
     }
   }
@@ -5846,6 +5855,7 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
       to: courseEnd ?? undefined,
       orderedAt: effectiveOrderedAt,
       eligibleFrom: structuralOpening,
+      calendarEligibility,
       limit: effectiveLimit,
       defaultClock: inferredLocalClock(baseTime, timeZone),
       calendarDays,
@@ -5938,7 +5948,8 @@ function derivePriorCountFromHistory(
   orderedAt: Date,
   from: Date,
   timeZone: string,
-  clockOrigin?: Date
+  clockOrigin?: Date,
+  calendarEligibility?: (date: Date) => boolean
 ): number {
   if (from <= orderedAt) {
     return 0;
@@ -6029,7 +6040,7 @@ function derivePriorCountFromHistory(
         timeZone, normalizedCount ?? 1, dayFilter, enforceDayFilter, calendarDays, at => {
           recordCandidate(at);
           return normalizedCount !== undefined && seen.size >= normalizedCount;
-        }, undefined, clockOrigin);
+        }, undefined, clockOrigin, calendarEligibility);
       return count;
     }
   }
@@ -6067,6 +6078,7 @@ function derivePriorCountFromHistory(
       from: orderedAt,
       to: from,
       orderedAt,
+      calendarEligibility,
       limit: normalizedCount ?? 31 * 365,
       defaultClock: inferredLocalClock(orderedAt, timeZone),
       calendarDays,
@@ -6580,6 +6592,7 @@ type DayFilteredPeriodSeriesOptions = {
   to?: Date;
   orderedAt?: Date | null;
   eligibleFrom?: Date;
+  calendarEligibility?: (date: Date) => boolean;
   limit: number;
   defaultClock?: string;
   calendarDays?: CalendarDaySelection;
@@ -6601,7 +6614,7 @@ type DayFilteredPeriodSeriesOptions = {
  */
 function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions): string[] {
   const { recurrence: repeat, timeZone, dayFilter, anchorDay, from, to,
-    orderedAt, eligibleFrom, limit, defaultClock, calendarDays } = options;
+    orderedAt, eligibleFrom, calendarEligibility, limit, defaultClock, calendarDays } = options;
   if (limit <= 0) return [];
   const results: string[] = [];
   const seen = new Set<string>();
@@ -6611,7 +6624,7 @@ function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions
       const iso = formatZonedIso(at, timeZone);
       if (!seen.has(iso)) { seen.add(iso); results.push(iso); }
       return results.length >= limit;
-    }, eligibleFrom);
+    }, eligibleFrom, undefined, calendarEligibility);
   return results;
 }
 /** Resolved clock entries are sorted by dayShift. The last entry determines
@@ -6645,7 +6658,7 @@ function visitClockOccurrences(
   from: Date, orderedAt: Date | null, courseEnd: Date | null | undefined,
   timeZone: string, effectiveLimit: number, dayFilter: Set<string>, enforceDayFilter: boolean,
   calendarDays: CalendarDaySelection | undefined, emit: (at: Date) => boolean,
-  eligibleFrom?: Date, clockOrigin?: Date
+  eligibleFrom?: Date, clockOrigin?: Date, calendarEligibility?: (date: Date) => boolean
 ): void {
   const fromTime = from.getTime();
   const orderedTime = orderedAt?.getTime();
@@ -6678,6 +6691,7 @@ function visitClockOccurrences(
     ? new ChronologicalQueue<{ at: number; date: Date; serial: number; allowance?: Set<number> }>() : undefined;
   const admit = (date: Date, at: number, allowance?: Set<number>): boolean => {
     if (allowance) {
+      if (calendarEligibility && !calendarEligibility(date)) return false;
       if (allowance.has(at) || allowance.size >= weeklyFrequency!) return false;
       allowance.add(at);
     }
