@@ -154,7 +154,10 @@ export function getQuantityComparisonUnit(quantity: QuantityUnit | undefined): s
         if (!presentation && (supported?.system !== quantity.system || supported.code !== code &&
             supported.code !== code.replace(/l(?=\/|$)/g, "L"))) return "";
     }
-    return normalizeQuantityCapUnit(supported?.system === "http://unitsofmeasure.org" ? supported.code : unit);
+    // Registered dimensional units already carry their conversion factor.
+    // Canonical coding only reconciles the remaining composite identities.
+    return normalizeQuantityCapUnit(unit.includes("/") && supported?.system === "http://unitsofmeasure.org" &&
+        getUnitComparisonCategory(unit) === "other" ? supported.code : unit);
 }
 
 /** Compare quantity identities before resolving their supported dimensional or

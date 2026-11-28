@@ -5676,6 +5676,8 @@ describe("fresh structured quantity and annotation ownership", () => {
     expect(convertQuantityValue(1, { system: ucum, code: "5.mL" }, { system: ucum, code: "mL" })).toBe(5);
     expect(convertQuantityValue(1, { system: ucum, code: "[tsp_m]" }, { system: ucum, code: "mL" })).toBe(5);
     expect(convertQuantityValue(1, { system: ucum, code: "[tbs_m]" }, { system: ucum, code: "mL" })).toBe(15);
+    expect(convertQuantityValue(1, { unit: "tsp/kg" }, { system: ucum, code: "mL/kg" })).toBe(5);
+    expect(convertQuantityValue(1, { unit: "tbsp/kg" }, { system: ucum, code: "mL/kg" })).toBe(15);
     expect(convertQuantityValue(1, { system: ucum, code: "[tsp_us]", unit: "teaspoon" }, { system: ucum, code: "mL" })).toBeNull();
     const limits = [{ scope: "administration" as const, valueQuantity: { ...enzyme, value: 20 } },
       { scope: "administration" as const, valueQuantity: { ...international, value: 1 } }];
