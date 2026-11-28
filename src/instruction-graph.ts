@@ -2043,13 +2043,18 @@ function buildActionFrame(
       )
     : undefined;
   const relationTargetEnd = nextRelationIndex >= 0 ? nextRelationIndex : segmentEnd;
-  const secondaryConditionalTail = relationHasGrammarFeature(nextRelation, "conditionalTail");
-  // A clock after a material complement ends before its conditional daughter.
-  // Reuse the existing relation grammar, only on this time-complement path.
-  const clockTailIndex = nextRelationIndex >= 0 && relationHasGrammarFeature(nextRelation, "timeComplement")
-    ? relationIndex(parts, nextRelationIndex + 1, segmentEnd) : -1;
-  const clockConditionalTail = clockTailIndex >= 0 && relationHasGrammarFeature(
-    actionArgumentRelation(key(parts[clockTailIndex])), "conditionalTail");
+  // A condition starts its own daughter after any number of complements.
+  // Select that boundary before a quantity or temporal argument can absorb it.
+  let semanticEnd = segmentEnd;
+  for (let index = relIndex; index >= 0;
+      index = index === relIndex ? nextRelationIndex : relationIndex(parts, index + 1, segmentEnd)) {
+    const candidate = index === relIndex ? rawRelation : index === nextRelationIndex ? nextRelation
+      : actionArgumentRelation(key(parts[index]), definition.preferredRelationSemanticClasses);
+    if (relationHasGrammarFeature(candidate, "conditionalTail")) {
+      semanticEnd = index;
+      break;
+    }
+  }
   const relation = conditionalTail ? undefined : rawRelation;
   const secondaryActivityTarget = nextRelationIndex >= 0
     ? resolveMedicationInstructionAction(key(parts[nextRelationIndex + 1]), options)
@@ -2059,11 +2064,6 @@ function buildActionFrame(
     relationHasGrammarFeature(nextRelation, "activityFallback")
       ? nextRelation
       : undefined;
-  let semanticEnd = conditionalTail && relIndex >= 0
-    ? relIndex
-    : secondaryConditionalTail && nextRelationIndex >= 0
-      ? nextRelationIndex
-      : clockConditionalTail ? clockTailIndex : segmentEnd;
   // A conditional daughter owns its own measurements and observation window.
   // They are not the preceding administration's amount or course duration.
   // Material/destination complements own their quantities independently of
@@ -2151,7 +2151,19 @@ function buildActionFrame(
   // activity that can duplicate medication dose and schedule realization.
   const courseTemporalIndex = definition.semanticClass === "course" && duration?.span && relIndex >= 0 &&
     duration.span.end <= offset + parts[relIndex].sourceStart ? relIndex : nextRelationIndex;
-  const temporalIndex = parsed.tailRelationIndex ?? courseTemporalIndex;
+  let temporalIndex = parsed.tailRelationIndex ?? courseTemporalIndex;
+  const durationSpan = temporalIndex >= 0
+    ? args.find(arg => arg.role === AdviceArgumentRole.Duration)?.span : undefined;
+  const durationStart = durationSpan
+    ? partIndexForAbsoluteSourceStart(parts, durationSpan.start, offset) : undefined;
+  const durationEnd = durationSpan
+    ? partIndexAfterAbsoluteSourceEnd(parts, durationSpan.end, offset) : undefined;
+  // A selected Duration is a complete daughter. A following relation starts
+  // its own complement; a preceding clock ends before that same Duration.
+  if (temporalIndex >= 0 && durationStart !== undefined && durationEnd !== undefined &&
+      durationStart <= temporalIndex && temporalIndex < durationEnd && durationEnd < semanticEnd &&
+      actionArgumentRelation(key(parts[durationEnd]), definition.preferredRelationSemanticClasses))
+    temporalIndex = durationEnd;
   const temporalRelation = temporalIndex === nextRelationIndex ? nextRelation
     : actionArgumentRelation(key(parts[temporalIndex]), definition.preferredRelationSemanticClasses);
   // A multi-complement valence can discover a condition after its second
@@ -2165,9 +2177,11 @@ function buildActionFrame(
       ? temporalRelation : undefined;
   // The shared time grammar licenses clock and event daughters after an
   // earlier complement, including a material amount or procedure duration.
+  const temporalEnd = temporalIndex >= 0 && durationStart !== undefined && temporalIndex < durationStart
+    ? Math.min(semanticEnd, durationStart) : semanticEnd;
   const nextTimes = relationTimes && relationTimes.length > 1 ? relationTimes
     : temporalIndex >= 0 && relationHasGrammarFeature(temporalRelation, "timeComplement")
-      ? timeArgumentsFromParts(parts, temporalIndex + 1, semanticEnd, input, offset, temporalRelation, semanticEnd, options,
+      ? timeArgumentsFromParts(parts, temporalIndex + 1, temporalEnd, input, offset, temporalRelation, temporalEnd, options,
           false, definition.semanticClass === "course") : undefined;
   const courseCompanion = !nextTimes && definition.semanticClass === "course" && temporalIndex >= 0
     ? nominalAccompanimentArgument(parts, temporalIndex + 1, semanticEnd,
@@ -2176,7 +2190,7 @@ function buildActionFrame(
         temporalRelation === AdviceRelation.Until ? AdviceArgumentRole.Result
           : nextTemporal ? AdviceArgumentRole.Activity : undefined, options) : undefined;
   if (nextTimes) {
-    const bounds = semanticArgumentBounds(parts, temporalIndex + 1, semanticEnd);
+    const bounds = semanticArgumentBounds(parts, temporalIndex + 1, temporalEnd);
     const first = parts[bounds.start], last = parts[bounds.endExclusive - 1];
     for (const time of nextTimes) pushArgument(args, { ...time, relation: time.relation ?? temporalRelation,
       span: time.span ?? (first && last ? { start: offset + first.sourceStart, end: offset + last.sourceEnd } : undefined)
@@ -2188,7 +2202,7 @@ function buildActionFrame(
     pushArgument(args, { ...courseCompanion, relation: temporalRelation,
       span: rangeFor(parts, temporalIndex + 1, semanticEnd, offset) });
   } else if (temporalIndex >= 0 && temporalRelation === AdviceRelation.Until) {
-    const result = courseCompanion ?? argumentFromParts(parts, temporalIndex + 1, segmentEnd, input, AdviceArgumentRole.Result, options);
+    const result = courseCompanion ?? argumentFromParts(parts, temporalIndex + 1, semanticEnd, input, AdviceArgumentRole.Result, options);
     if (result) {
       result.relation = temporalRelation;
       if (definition.semanticClass === "course" && duration?.quantity)
@@ -2197,9 +2211,9 @@ function buildActionFrame(
     }
   } else if (nextTemporal && temporalIndex >= 0) {
     const eventStart = temporalIndex + 1;
-    const sourceEvent = trimSemanticText(sourceFor(parts, eventStart, segmentEnd, input));
+    const sourceEvent = trimSemanticText(sourceFor(parts, eventStart, semanticEnd, input));
     let event = courseCompanion ?? argumentFromParts(
-      parts, eventStart, segmentEnd, input, AdviceArgumentRole.Activity, options
+      parts, eventStart, semanticEnd, input, AdviceArgumentRole.Activity, options
     );
     if ((event?.role !== AdviceArgumentRole.Activity && event?.role !== AdviceArgumentRole.Time) ||
         !event.conceptId) {
@@ -2219,7 +2233,7 @@ function buildActionFrame(
     }
     if (event) {
       const first = parts[eventStart];
-      const last = parts[segmentEnd - 1];
+      const last = parts[semanticEnd - 1];
       pushArgument(args, {
         ...event,
         relation: nextTemporal,

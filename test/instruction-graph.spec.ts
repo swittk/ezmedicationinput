@@ -9049,3 +9049,206 @@ describe("Rinse qualitative material ownership", () => {
     expect(input).toStrictEqual(before);
   });
 });
+
+
+describe("registered qualitative material continuations", () => {
+  it.each([
+    { source: "Rinse mouth with a small amount of warm water at 8am.", lemma: "rinse_mouth", role: AdviceArgumentRole.Substance, material: "a small amount of warm water" },
+    { source: "Rinse your mouth with a little warm water at 8am.", lemma: "rinse_mouth", role: AdviceArgumentRole.Substance, material: "a little warm water" },
+    { source: "Dilute 10 mL with a small amount of warm water at 8am.", lemma: "dilute", role: AdviceArgumentRole.Destination, material: "a small amount of warm water" },
+    { source: "Wash the wound with a small amount of warm water at 8am.", lemma: "wash", role: AdviceArgumentRole.Substance, material: "a small amount of warm water" },
+    { source: "Rinse mouth at 8am with a little warm water.", lemma: "rinse_mouth", role: AdviceArgumentRole.Substance, material: "a little warm water" },
+    { source: "Dilute 10 mL at 8am with a little warm water.", lemma: "dilute", role: AdviceArgumentRole.Destination, material: "a little warm water" },
+    { source: "Wash the wound at 8am with a little warm water.", lemma: "wash", role: AdviceArgumentRole.Substance, material: "a little warm water" }
+  ])("retains the complete selected material and its clock: $source", ({ source, lemma, role, material }) => {
+    const actions = parseInstructionActions(source);
+    expect(actions.map(action => action.predicate.lemma)).toEqual([lemma]);
+    const action = actions[0];
+    expect(action.sourceText).toBe(source.slice(0, -1));
+    const companion = action.args.find(argument => argument.role === role && argument.relation === AdviceRelation.With);
+    expect(companion).toMatchObject({ text: material });
+    expect(companion?.quantity).toBeUndefined();
+    expect(action.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "08:00:00" }));
+    if (lemma === "dilute") {
+      expect(action.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 10, unit: "mL" } }));
+    } else {
+      expect(action.args.filter(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)).toEqual([]);
+    }
+    if (lemma === "wash") expect(action.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Site, conceptId: "wound" }));
+    const parsed = parsePublicSig(source, { locale: "en" });
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(parsed.meta.canonical.clauses.every(clause => clause.dose === undefined)).toBe(true);
+    expect(parsed.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? [])
+      .some(frame => frame.predicate.lemma === "warm")).toBe(false);
+    const inputs = [importCanonicalCourse(parsed), JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+    for (const input of inputs) {
+      const before = structuredClone(input);
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview).toContain(material);
+        expect(preview).not.toMatch(/then warm|จากนั้นอุ่น/u);
+      }
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each([
+    { source: "Rinse mouth with a little warm water for 30 seconds at 8am.", material: "a little warm water" },
+    { source: "Rinse mouth with warm water for 30 seconds at 8am.", material: "warm water" },
+    { source: "Rinse mouth with a little warm water at 8am for 30 seconds.", material: "a little warm water" }
+  ])("keeps the complete material, duration and exact clock: $source", ({ source, material }) => {
+    const actions = parseInstructionActions(source);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["rinse_mouth"]);
+    expect(actions[0].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: AdviceArgumentRole.Substance, text: material, relation: AdviceRelation.With }),
+      expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" } }),
+      expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "08:00:00" })
+    ]));
+    expect(actions[0].args.filter(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)).toEqual([]);
+    const parsed = parsePublicSig(source, { locale: "en" });
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    for (const input of [importCanonicalCourse(parsed), JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input);
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview).toContain(material);
+        expect(preview).toContain("08:00");
+        expect(preview).toContain("30");
+        expect(preview).not.toMatch(/then warm|in the morning|จากนั้นอุ่น/u);
+      }
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each([
+    "Rinse mouth with warm water for 30 seconds at 8am if instructed.",
+    "Rinse mouth with warm water at 8am for 30 seconds if instructed.",
+    "Rinse mouth with warm water for 30 seconds at 8am if pain persists for 2 hours.",
+    "Rinse mouth with warm water at 8am for 30 seconds if pain persists for 2 hours."
+  ])("keeps a later condition outside the duration and exact clock: %s", source => {
+    const parsed = parsePublicSig(source, { locale: "en" });
+    for (const input of [importCanonicalCourse(parsed), JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), current = importCanonicalCourse(input);
+      const graphs = current.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph ? [member.syntax.instructionGraph] : []);
+      expect(graphs).toHaveLength(1);
+      const graph = graphs[0], frame = graph.actions[0];
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["rinse_mouth"]);
+      expect(frame.sourceText).toBe(source.slice(0, source.indexOf(" if ")));
+      expect(frame.args.filter(argument => argument.role === AdviceArgumentRole.Duration)).toEqual([
+        expect.objectContaining({ text: "for 30 seconds", quantity: { value: 30, unit: "s" } })
+      ]);
+      expect(frame.args.filter(argument => argument.role === AdviceArgumentRole.Time)).toEqual([
+        expect.objectContaining({ text: "8am", normalized: "08:00:00", relation: AdviceRelation.On })
+      ]);
+      const conditions = graph.relations?.filter(relation => relation.kind === AdviceRelation.If);
+      expect(conditions).toEqual([expect.objectContaining({
+        text: source.slice(source.indexOf("if "), -1), toActionIndex: 0
+      })]);
+      expect(conditions?.[0].fromActionIndex).toBeUndefined();
+      for (const argument of frame.args) {
+        if (argument.span) expect(argument.span.end).toBeLessThanOrEqual(frame.span!.end);
+      }
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview).toContain("08:00");
+        expect(preview).toContain("30");
+        expect(preview.match(/if instructed|if pain persists for 2 hours/gu)).toHaveLength(1);
+      }
+      expect(current.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each([
+    "Rinse mouth with warm water for 30 seconds at 8am or at 10am.",
+    "Rinse mouth with warm water at 8am or at 10am for 30 seconds.",
+    "Rinse mouth with warm water for 30 seconds at 8am and at 10am.",
+    "Rinse mouth with warm water at 8am and at 10am for 30 seconds."
+  ])("retains the complete temporal coordination beside its duration: %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [importCanonicalCourse(parsed), JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const current = importCanonicalCourse(input);
+      const frames = current.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(frames.map(frame => frame.predicate.lemma)).toEqual(["rinse_mouth"]);
+      const times = frames[0].args.filter(argument => argument.role === AdviceArgumentRole.Time);
+      if (source.includes(" or ")) expect(times).toEqual([
+        expect.objectContaining({ text: "8am or at 10am", relation: AdviceRelation.On })
+      ]);
+      else expect(times.map(argument => argument.normalized)).toEqual(["08:00:00", "10:00:00"]);
+      expect(frames[0].args.filter(argument => argument.role === AdviceArgumentRole.Duration)).toEqual([
+        expect.objectContaining({ quantity: { value: 30, unit: "s" } })
+      ]);
+    }
+  });
+
+  it("retains the licensed activity after a complete selected duration", () => {
+    const source = "Rinse mouth with warm water for 30 seconds before taking medication.";
+    const frame = parseInstructionActions(source)[0];
+    expect(frame.args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Activity, conceptId: "medication-administration", relation: AdviceRelation.Before
+    }));
+    expect(frame.args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" }
+    }));
+  });
+
+  it.each([
+    ["Rinse mouth with a little water; then warm water at 9am.", "rinse_mouth", AdvicePolarity.Affirm],
+    ["Dilute 10 mL with a small amount of water; do not warm water.", "dilute", AdvicePolarity.Negate],
+    ["Wash the wound with a little water. Warm water at 9am.", "wash", AdvicePolarity.Affirm]
+  ])("retains a separate complete heating directive: %s", (source, lemma, polarity) => {
+    const actions = parseInstructionActions(source);
+    expect(actions.map(action => action.predicate.lemma)).toEqual([lemma, "warm"]);
+    expect(actions[1].polarity ?? AdvicePolarity.Affirm).toBe(polarity);
+    expect(actions[1].args).toContainEqual(expect.objectContaining({ conceptId: "water" }));
+  });
+});
+
+
+describe("selected temporal activity and result condition boundaries", () => {
+  it.each([
+    { source: "Rinse mouth with warm water for 30 seconds before taking medication if instructed.", lemma: "rinse_mouth", role: AdviceArgumentRole.Activity, text: "taking medication", relation: AdviceRelation.Before, concept: "medication-administration", duration: true, conditional: true },
+    { source: "Rinse mouth with warm water for 30 seconds before taking medication.", lemma: "rinse_mouth", role: AdviceArgumentRole.Activity, text: "taking medication", relation: AdviceRelation.Before, concept: "medication-administration", duration: true },
+    { source: "Rinse mouth with warm water until clear if instructed.", lemma: "rinse_mouth", role: AdviceArgumentRole.Result, text: "clear", relation: AdviceRelation.Until, conditional: true },
+    { source: "Rinse mouth with warm water until clear.", lemma: "rinse_mouth", role: AdviceArgumentRole.Result, text: "clear", relation: AdviceRelation.Until },
+    { source: "Dilute with water to 10 mL until clear if instructed.", lemma: "dilute", role: AdviceArgumentRole.Result, text: "clear", relation: AdviceRelation.Until, conditional: true },
+    { source: "Dilute with water to 10 mL until clear.", lemma: "dilute", role: AdviceArgumentRole.Result, text: "clear", relation: AdviceRelation.Until }
+  ])("keeps the selected complement separate from a condition: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = structuredClone(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const graphs = course.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph ? [member.syntax.instructionGraph] : []);
+      expect(graphs).toHaveLength(1);
+      const graph = graphs[0], frame = graph.actions[0];
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual([fixture.lemma]);
+      const argumentsOfRole = frame.args.filter(argument => argument.role === fixture.role && argument.relation === fixture.relation);
+      expect(argumentsOfRole).toHaveLength(1);
+      expect(argumentsOfRole[0].text).toBe(fixture.text);
+      if (fixture.concept) {
+        expect(argumentsOfRole[0].conceptId).toBe(fixture.concept);
+        expect(argumentsOfRole[0].span).toEqual({ start: fixture.source.indexOf(fixture.text),
+          end: fixture.source.indexOf(fixture.text) + fixture.text.length });
+      }
+      if (fixture.duration) expect(frame.args.filter(argument => argument.role === AdviceArgumentRole.Duration))
+        .toEqual([expect.objectContaining({ text: "for 30 seconds", quantity: { value: 30, unit: "s" } })]);
+      expect(frame.sourceText).toBe(fixture.conditional
+        ? fixture.source.slice(0, fixture.source.indexOf(" if ")) : fixture.source.slice(0, -1));
+      const conditions = graph.relations?.filter(relation => relation.kind === AdviceRelation.If) ?? [];
+      if (fixture.conditional) {
+        expect(conditions).toEqual([expect.objectContaining({ text: "if instructed", toActionIndex: 0 })]);
+        expect(conditions[0].fromActionIndex).toBeUndefined();
+      } else expect(conditions).toEqual([]);
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview.match(/if instructed/gu) ?? []).toHaveLength(fixture.conditional ? 1 : 0);
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(fixture.source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+});

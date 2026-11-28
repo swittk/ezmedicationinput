@@ -475,6 +475,11 @@
         }
       ],
       "argumentParser": "site-relation",
+      "argumentParserConfig": {
+        "secondaryConcepts": [
+          "small_amount"
+        ]
+      },
       "realizer": "site-relation",
       "realizerConfig": {
         "locales": {
@@ -565,6 +570,11 @@
       "semanticClass": "prepare",
       "acceptsAmount": true,
       "argumentParser": "amount-material-destination",
+      "argumentParserConfig": {
+        "secondaryConcepts": [
+          "small_amount"
+        ]
+      },
       "realizer": "amount-material-destination",
       "display": "Dilute",
       "i18n": {
@@ -973,6 +983,11 @@
       "acceptsAmount": true,
       "definesDose": true,
       "argumentParser": "amount-duration",
+      "argumentParserConfig": {
+        "secondaryConcepts": [
+          "small_amount"
+        ]
+      },
       "realizer": "amount-duration"
     },
     {
