@@ -5693,7 +5693,8 @@ describe("reviewed whole-clause callback punctuation", () => {
           i18n: style === "long" ? { formatLong: override } : { formatShort: override } });
         expect(calls).toEqual(withChoice ? ["08:00:00", "20:00:00", "18:00:00"] : ["08:00:00", "20:00:00"]);
         expect(text).toContain("(Take 1 tablet at 8 a.m.; Take 1 tablet at 8 p.m.)");
-        if (withChoice) expect(text).toContain(texts["18:00:00"]);
+        if (withChoice) expect(text).toBe(
+          "Choose one: ((Take 1 tablet at 8 a.m.; Take 1 tablet at 8 p.m.)) or Clinic: take 1 tablet at 6 p.m.!");
         else expect(text).toBe("(Take 1 tablet at 8 a.m.; Take 1 tablet at 8 p.m.)");
         expect(JSON.stringify(input)).toBe(before);
       }

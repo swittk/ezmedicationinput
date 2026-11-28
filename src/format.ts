@@ -434,8 +434,6 @@ export function frequencyDisplay(
   const periodMax = schedule?.periodMax;
   const periodUnit = schedule?.periodUnit;
   let timingCode = uppercaseTimingCode ? schedule?.timingCode?.toUpperCase() : schedule?.timingCode;
-  if (timingCode?.toUpperCase() === "QOD" && timingCodeMatchesRecurrence(schedule!))
-    return { mode: "alternate-days", countPrefix: "none" };
   const hours = timingCode ? TIMING_CODE_HOURLY_PERIODS[timingCode.toUpperCase()] : undefined;
   if (hours && !schedule?.when?.length && !schedule?.timeOfDay?.length &&
       frequencyMax === undefined && periodMax === undefined &&
@@ -453,6 +451,8 @@ export function frequencyDisplay(
 
   if (period === undefined && periodMax !== undefined && periodUnit) {
     mode = "period-maximum";
+  } else if (timingCode?.toUpperCase() === "QOD" && timingCodeMatchesRecurrence(schedule!)) {
+    return { mode: "alternate-days", countPrefix: "none" };
   } else if (frequency !== undefined && frequencyMax !== undefined &&
       periodUnit === FhirPeriodUnit.Day && (period === undefined || period === 1) && !rangedPeriod) {
     mode = frequency === 1 && frequencyMax === 1 ? "daily-count" : "daily-range";

@@ -1519,8 +1519,14 @@ describe("generated warning preview coverage", () => {
       expect(retained.relations).toContainEqual(expect.objectContaining({ kind: AdviceRelation.If, toActionIndex: 1, text: "If affected" }));
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain(tail);
-      expect(th).toContain(extra === "duration" ? "2 ชั่วโมง" : tail);
+      const enCurrent = en.split("; original directions:")[0];
+      const thCurrent = th.split("; ข้อความเดิม:")[0];
+      expect(enCurrent).toContain("If affected, do not drive or operate machinery " + tail);
+      expect(thCurrent).toContain(extra === "duration"
+        ? "If affectedห้ามขับรถor operate machineryเป็นเวลา 2 ชั่วโมง"
+        : "If affectedห้ามขับรถor operate machinery or use other equipment");
+      expect(en).toContain("; original directions: " + source);
+      expect(th).toContain("; ข้อความเดิม: " + source);
       expect(th.match(/เครื่องจักร\s*หากมีอาการ/gu)).toHaveLength(1);
       for (const rows of [projected.fhir[0].additionalInstruction!, projected.fhirNext.step![0].component[0].additionalInstruction!])
         expect(rows.find(item => item.coding?.some(code => code.code === "418954008"))?.extension).toContainEqual(note);
@@ -1739,5 +1745,90 @@ describe("prospective warning row translations", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(current)).toBe(saved);
+  });
+});
+
+
+describe("selected instruction object and scope presentation", () => {
+  const query = { from: "2026-12-07T00:00:00Z", orderedAt: "2026-12-07T00:00:00Z",
+    timeZone: "UTC", limit: 2 };
+  const note = { url: "urn:clinic:current-chew-note", valueString: "Keep the independently supplied annotation" };
+
+  it.each([true, false])("keeps a selected Chew Theme's related=%s ownership", related => {
+    const source = related ? "Chew 1 tablet with applesauce daily." : "Chew 1 antacid tablet daily.";
+    const noun = related ? "applesauce" : "antacid tablet", thai = related ? "แอปเปิลบด" : "ยาเม็ดลดกรด";
+    const frame: AdviceFrame = { force: AdviceForce.Instruction,
+      predicate: { lemma: "chew", semanticClass: "manipulate", realizer: "relation-duration", i18n: { th: "เคี้ยว" } },
+      args: [
+        { role: AdviceArgumentRole.Amount, text: "1 tablet", normalized: "1 tablet", quantity: { value: 1, unit: "tab" } },
+        { role: AdviceArgumentRole.Theme, text: noun, normalized: noun, i18n: { th: thai },
+          ...(related ? { relation: AdviceRelation.With } : {}) }
+      ], span: { start: 0, end: source.length - 1 }, sourceText: source.slice(0, -1) };
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [frame],
+      primaryAdministrationSpan: frame.span, primaryOwnership: {
+        administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 0 }
+      } };
+    const current = { renderedInstruction: source, step: [{ component: [{
+      text: source, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      method: { coding: [{ system: SNOMED_SYSTEM, code: "738992009", display: "Chew" }] },
+      extension: [buildInstructionGraphExtension(graph)!, note]
+    }] }] };
+    const initial = JSON.stringify(current), native = importCanonicalCourse(current), fresh = projectCanonicalCourse(native);
+    for (const input of [current, native, JSON.parse(JSON.stringify(fresh.fhir)), JSON.parse(JSON.stringify(fresh.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      const administration = course.stages[0].administrations[0];
+      expect(administration.syntax?.instructionGraph?.actions[0].args).toMatchObject(frame.args);
+      expect(administration.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      for (const locale of ["en", "th"]) for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const preview = formatSig(input, "long", { locale, realizationMode });
+        const body = preview.split(locale === "en" ? "; original directions:" : "; ข้อความเดิม:")[0];
+        expect(body).toContain(locale === "en" ? "Chew 1 tablet" : "เคี้ยว 1 เม็ด");
+        expect(body.split(locale === "en" ? noun : thai)).toHaveLength(2);
+        if (related) expect(body).toContain(locale === "en" ? "with applesauce" : "ด้วยแอปเปิลบด");
+        else expect(body).not.toContain(locale === "en" ? "with antacid" : "ด้วยยาเม็ดลดกรด");
+        expect(preview).toContain(source);
+      }
+      expect(nextDueDoses(input, query)).toEqual(["2026-12-07T09:00:00+00:00", "2026-12-08T09:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(projected.fhirNext.step![0].component[0].extension).toContainEqual(note);
+      expect(projected.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(current)).toBe(initial);
+  });
+
+  it.each([
+    "Take 1 tablet daily. May cover with an occlusive dressing if the skin is irritated.",
+    "Take 1 tablet daily. If the skin is irritated, may cover with an occlusive dressing.",
+    "Take 1 tablet daily. May cover with an occlusive dressing."
+  ])("retains actual promoted warning scope: %s", source => {
+    const parsed = parsePublicSig(source, { locale: "en" }), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      const conditional = source.toLowerCase().indexOf("if the skin is irritated") >= 0;
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions.some(action => action.modality === AdviceModality.May && action.predicate.lemma === "cover")).toBe(true);
+      if (conditional) expect(graph.relations?.some(edge =>
+        edge.kind === AdviceRelation.If && /skin is irritated/iu.test(edge.text ?? ""))).toBe(true);
+      for (const rows of [projected.fhir[0].additionalInstruction, projected.fhirNext.step![0].component[0].additionalInstruction]) {
+        const warning = rows?.find(row => /may cover/iu.test(row.text ?? ""));
+        expect(warning?.text).toMatch(/may cover with an occlusive dressing/iu);
+        if (conditional) expect(warning?.text).toMatch(/if the skin is irritated/iu);
+        else expect(warning?.text).not.toMatch(/\bif\b/iu);
+      }
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toMatch(locale === "en" ? /(?:May|may) cover/ : /อาจ.*ปิด/);
+        if (conditional) expect(text).toContain(locale === "en" ? "skin is irritated" : "irritated");
+      }
+      expect(course.stages[0].administrations[0].amounts?.[0]?.quantity?.value).toBe(1);
+      expect(course.instruction).toBe(source);
+      expect(projected.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 });

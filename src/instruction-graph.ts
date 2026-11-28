@@ -4531,6 +4531,7 @@ function defaultActionArguments(frame: AdviceFrame) {
     }
   }
   let objectArg: AdviceArgument | undefined;
+  let additionalObjects: AdviceArgument[] | undefined;
   let relationTargetArg = explicitAccompaniment;
   let amountArg: AdviceArgument | undefined;
   for (const arg of frame.args) {
@@ -4553,10 +4554,13 @@ function defaultActionArguments(frame: AdviceFrame) {
       else if (!objectArg || objectArg.role === AdviceArgumentRole.Site &&
           relationHasSemanticClass(objectArg.relation ?? frame.relation, "locative") &&
           (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object)) objectArg = arg;
+      else if (objectArg.role === AdviceArgumentRole.Object && !objectArg.relation &&
+          arg.role === AdviceArgumentRole.Object && !arg.relation)
+        (additionalObjects ??= []).push(arg);
       else relationTargetArg ??= arg;
     }
   }
-  return { objectArg, relationTargetArg, amountArg, additionalAccompaniments };
+  return { objectArg, additionalObjects, relationTargetArg, amountArg, additionalAccompaniments };
 }
 
 function defaultActionAccompaniment(c: ActionRealizationContext, arg: AdviceArgument | undefined): string | undefined {
@@ -4823,9 +4827,9 @@ function realizeAction(
   const label = actionLabel(frame, locale, definition, roundtripSafe);
   let amount = first(AdviceArgumentRole.Amount);
   const realizerKey = frame.predicate.realizer ?? definition?.realizer ?? "default";
-  const defaultArguments = realizerKey === "default" ? defaultActionArguments(frame) : undefined;
-  const objectArg = defaultArguments?.objectArg ?? (realizerKey === "relation-duration"
-    ? firstArguments[AdviceArgumentRole.Theme] ?? firstArguments[AdviceArgumentRole.Object] : undefined);
+  const defaultArguments = realizerKey === "default" || realizerKey === "relation-duration"
+    ? defaultActionArguments(frame) : undefined;
+  const objectArg = defaultArguments?.objectArg;
   if (objectArg) {
     const amountArg = defaultArguments?.amountArg ?? firstArguments[AdviceArgumentRole.Amount];
     const objectSource = normalizedInstructionSurface(objectArg.text);
@@ -4837,9 +4841,12 @@ function realizeAction(
     if (containsAmount) amount = undefined;
   }
   const themeArg = objectArg && (objectArg.role === AdviceArgumentRole.Theme || objectArg.role === AdviceArgumentRole.Object)
-    ? objectArg : firstArguments[AdviceArgumentRole.Theme] ?? firstArguments[AdviceArgumentRole.Object];
-  const theme = themeArg && !(realizerKey === "site-relation" && relationHasSemanticClass(themeArg.relation, "accompaniment"))
+    ? objectArg : realizerKey === "relation-duration" ? undefined
+      : firstArguments[AdviceArgumentRole.Theme] ?? firstArguments[AdviceArgumentRole.Object];
+  let theme = themeArg && !(realizerKey === "site-relation" && relationHasSemanticClass(themeArg.relation, "accompaniment"))
     ? translatedArgument(themeArg, locale) : undefined;
+  if (theme && defaultArguments?.additionalObjects?.length)
+    theme = [theme, ...defaultArguments.additionalObjects.map(arg => translatedArgument(arg, locale))].join(" ");
   const container = first(AdviceArgumentRole.Container);
   const destination = first(AdviceArgumentRole.Destination);
   const site = objectArg?.role === AdviceArgumentRole.Site ? translatedArgument(objectArg, locale) : first(AdviceArgumentRole.Site);

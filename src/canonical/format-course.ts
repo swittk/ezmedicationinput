@@ -18,7 +18,10 @@ import type {
 import { measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, administrationHasAmountFacts, administrationHasDatedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor } from "./course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
-import { canonicalClauseHasAdministrationSemantics } from "../ir";
+import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
+import { AdviceForce } from "../types";
+import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
+import { instructionGraphAdviceAssociation } from "../instruction-graph";
 import { getDoseQuantityUnit } from "../maps";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, composeNativePrimaryDirections, appendClinicalCalendarText, formatDoseEnglish, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
@@ -689,6 +692,35 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   return source ? words.amountRoleLabel(kind, undefined, source) : ordinary;
 }
 
+/** Compare a selected warning occurrence in the full course's source coordinates.
+ * The detached view uses the same span rebasing as inherited regimen instructions.
+ * Only exact typed/wording equality can share display; clinical ownership stays intact. */
+function sharedInstructionDisplayView(clause: CanonicalSigClause, source: string) {
+  const graph = clause.instructionGraph;
+  if (!graph?.actions.length || !graph.coverage?.complete || graph.opaqueSpans?.length ||
+      graph.primaryAdministrationSpan || !graph.primaryOwnership ||
+      graph.primaryOwnership.administrationActionIndex !== undefined || graph.primaryOwnership.dose ||
+      clause.patientInstruction || !graph.sourceText ||
+      graph.actions.some(action => action.force !== AdviceForce.Warning)) return undefined;
+  const origin = source.indexOf(graph.sourceText);
+  if (origin < 0 || source.lastIndexOf(graph.sourceText) !== origin) return undefined;
+  for (const row of clause.additionalInstructions ?? []) {
+    if (!row.frames?.length) return undefined;
+    const selected = instructionGraphAdviceAssociation(graph, row, true);
+    if (selected.representedActionIndices.length !== row.frames.length) return undefined;
+  }
+  const selected: CanonicalSigClause = cloneStructuredValue({
+    kind: "administration", rawText: graph.sourceText,
+    raw: { start: 0, end: graph.sourceText.length, text: graph.sourceText },
+    instructionGraph: graph,
+    additionalInstructions: clause.additionalInstructions?.map(({ evidence: _evidence, ...row }) => row),
+    evidence: [], leftovers: [], confidence: 1
+  });
+  shiftCanonicalSigClauses([selected], origin);
+  selected.instructionGraph!.sourceText = source;
+  return { graph: selected.instructionGraph, instructions: selected.additionalInstructions };
+}
+
 /** Transient renderer result for callers retaining independently authored text. */
 interface AuthoredDirectionsState {
   text: string;
@@ -725,7 +757,8 @@ function formatCanonicalBaseNative(
   source: CanonicalAdministration = a,
   authored?: AuthoredDirectionsState,
   deferredDirections?: { text?: string; current?: string },
-  sharedCountAlreadyDisplayed = false
+  sharedCountAlreadyDisplayed = false,
+  sharedInstructions?: { alreadyRendered: boolean; rendered: boolean }
 ): string {
   // Member bounds and safety limits qualify the directions; they cannot
   // replace the only authored dose, manner and cadence.
@@ -776,11 +809,13 @@ function formatCanonicalBaseNative(
     (sourceOwnsPrimary || source.provenance?.sourceTextVerified === false &&
       source.provenance.sourceTextAgreed !== true && !graphOwnsDirections);
   if ((authoredQualifiers || partialAuthoredDirections) && authored && authored.text === a.text) authored.rendered = true;
-  const displayClause = authoredQualifiers
+  let displayClause = authoredQualifiers
     ? Object.assign({}, clause, { clinicalAdjuncts: Object.assign({}, clause.clinicalAdjuncts, {
       condition: undefined, excludedDates: undefined, excludedWeekdays: undefined
     }) })
     : clause;
+  if (sharedInstructions?.alreadyRendered)
+    displayClause = { ...displayClause, instructionGraph: undefined, additionalInstructions: undefined };
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
     ? a.text : undefined;
   const ranges: string[] = [];
@@ -831,6 +866,9 @@ function formatCanonicalBaseNative(
   };
   let rendered = formatNativeCanonicalClause(displayClause, style, env.localization, options,
     style === "long" ? authoredPrimary : undefined, primaryDirections, sharedCountAlreadyDisplayed);
+  // Earlier source-only returns do not claim that the selected graph was shown.
+  if (sharedInstructions && !sharedInstructions.alreadyRendered)
+    sharedInstructions.rendered = true;
   if (authoredQualifiers) {
     const directions = composeNativePrimaryDirections("", a.text!, a.predicate, words, undefined, clause);
     rendered = a.additionalInstructions?.length || a.patientInstruction
@@ -925,7 +963,7 @@ export function formatCanonicalCourse(
   }
   if (oneOrCourse.stages.length === 0 && !oneOrCourse.safety?.limits?.length &&
       !oneOrCourse.safety?.ifExceeded && !oneOrCourse.cycleInterval &&
-      oneOrCourse.cycleCount === undefined && !oneOrCourse.cycleCountUnresolved) return "";
+      oneOrCourse.cycleCount === undefined && !oneOrCourse.cycleCountUnresolved) return headerInstruction ?? "";
   const environment = courseEnvironment(options);
   const customFormatter = hasClauseFormatOverride(environment.localization, style);
   // Treatment-start offsets restart with the repeating course. Use that
@@ -1002,6 +1040,11 @@ export function formatCanonicalCourse(
     const step = oneOrCourse.stages[index];
     const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = windows[index];
     const displayEnd = datedEnd ? undefined : step.end;
+    // Each standalone/default callback view stays complete. Only this ordinary
+    // parallel course display can share one already selected warning occurrence.
+    const sharedInstructions = style === "long" && !customFormatter && oneOrCourse.instruction &&
+      step.administrations.length > 1 && !step.administrations.some(member => member.choice)
+      ? [] as Array<NonNullable<ReturnType<typeof sharedInstructionDisplayView>>> : undefined;
     let rendered = formatCourseChoices(
       step.administrations,
       (component, sharedCountAlreadyDisplayed) => {
@@ -1208,6 +1251,12 @@ export function formatCanonicalCourse(
             (deferredDirections ??= {}).current = joinGeneratedClauses(expressions);
             expressions.length = 0;
           }
+          const instructionView = sharedInstructions && administrationHasAmountFacts(component)
+            ? sharedInstructionDisplayView(clause, oneOrCourse.instruction!) : undefined;
+          const instructionDisplay = instructionView ? {
+            alreadyRendered: sharedInstructions!.some(previous => equalStructuredValues(previous, instructionView)),
+            rendered: false
+          } : undefined;
           const recognized = formatCanonicalBaseNative(
             display,
             style,
@@ -1217,8 +1266,10 @@ export function formatCanonicalCourse(
             component,
             authored,
             deferredDirections,
-            sharedCountAlreadyDisplayed && !customFormatter
+            sharedCountAlreadyDisplayed && !customFormatter,
+            instructionDisplay
           );
+          if (instructionView && instructionDisplay?.rendered) sharedInstructions!.push(instructionView);
           let body = joinGeneratedClauses([recognized, ...expressions].filter(Boolean));
           if (deferredDirections?.text)
             body = words.withAuthoredDirections(body.replace(/\.\s*$/u, ""), deferredDirections.text);

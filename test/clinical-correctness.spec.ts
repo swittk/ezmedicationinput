@@ -3551,9 +3551,9 @@ describe("round52 live site and partial-direction previews", () => {
           expect(current).not.toContain("1 tablet");
           expect(current).not.toContain("1 เม็ด");
         } else {
-          expect(preview).toContain(authored);
-          if (current !== preview)
-            expect(current).not.toMatch(/\d+(?:\.\d+)?\s*(?:tablets?\b|tab\b|เม็ด)/u);
+          expect(current).toBe(authored + (locale === "en"
+            ? " only if SBP > 160." : " เฉพาะเมื่อ SBP > 160."));
+          expect(preview).toBe(current);
         }
       }
       expect(input).toEqual(before);
@@ -4323,6 +4323,116 @@ describe("reviewed current preview timing and header ownership", () => {
       expect(output.fhir[0].timing?.code).toEqual(current.step![0].component![0].timing!.code);
       expect(output.fhirNext.step![0].component![0].extension).toContainEqual(note);
       expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("current preview bounds and authored headers", () => {
+  const note = { url: "urn:clinic:current-preview-note", valueString: "Keep the supplied annotation" };
+  const query = { from: "2026-12-07T00:00:00Z", orderedAt: "2026-12-07T00:00:00Z",
+    timeZone: "UTC", limit: 4 };
+  function currentViews(current: FhirR6DosageInstruction) {
+    const native = importCanonicalCourse(current), projected = projectCanonicalCourse(native);
+    return [current, native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))];
+  }
+
+  it.each([
+    { name: "maximum-only QOD", maximum: true, code: true },
+    { name: "maximum-only uncoded", maximum: true, code: false },
+    { name: "exact QOD", maximum: false, code: true },
+    { name: "code-only QOD", maximum: false, code: true, codeOnly: true }
+  ])("retains $name period meaning without replacing the authored bound", fixture => {
+    const source = fixture.maximum ? "Take 1 tablet at an interval of up to 2 days." : "Take 1 tablet every other day.";
+    const current: FhirR6DosageInstruction = { renderedInstruction: source, step: [{ component: [{
+      text: source, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], extension: [note],
+      timing: {
+        ...(fixture.code ? { code: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QOD" }] } } : {}),
+        ...(!fixture.codeOnly ? { repeat: { frequency: 1, periodUnit: FhirPeriodUnit.Day,
+          ...(fixture.maximum ? { periodMax: 2 } : { period: 2 }) } } : {})
+      }
+    }] }] };
+    const initial = JSON.stringify(current);
+    for (const input of currentViews(current)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      const administration = course.stages[0].administrations[0], recurrence = administration.schedule?.recurrence;
+      expect(administration.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      if (fixture.maximum) {
+        expect(recurrence).toMatchObject({ frequency: 1, periodMax: 2, periodUnit: FhirPeriodUnit.Day });
+        expect(recurrence?.period).toBeUndefined();
+      } else if (fixture.codeOnly) expect(recurrence).toBeUndefined();
+      else expect(recurrence).toMatchObject({ frequency: 1, period: 2, periodUnit: FhirPeriodUnit.Day });
+      for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const)
+        for (const realizationMode of ["normalized", "roundtrip"] as const) {
+          const preview = formatSig(input, style, { locale, realizationMode });
+          const body = preview.split(locale === "en" ? "; original directions:" : "; ข้อความเดิม:")[0];
+          if (fixture.maximum) {
+            expect(body).toContain(locale === "en" ? "once every up to 2 days" : "1 ครั้ง ทุกไม่เกิน 2 วัน");
+            expect(body).not.toMatch(/every other day|วันเว้นวัน|QOD/u);
+          } else expect(body).toContain(locale === "th" ? "วันเว้นวัน" : style === "short" ? "QOD" : "every other day");
+          expect(preview).toContain(source);
+        }
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab", quantityKind: fixture.maximum ? "maximum" : "scheduled" });
+      if (fixture.code) expect(nextDueDoses(input, query)).toEqual([
+        "2026-12-07T09:00:00+00:00", "2026-12-09T09:00:00+00:00",
+        "2026-12-11T09:00:00+00:00", "2026-12-13T09:00:00+00:00"
+      ]);
+      const suppliedRepeat = current.step![0].component[0].timing?.repeat;
+      const projectedRepeat = projected.fhirNext.step![0].component[0].timing?.repeat;
+      if (suppliedRepeat) expect(projectedRepeat).toMatchObject(suppliedRepeat);
+      else expect(projectedRepeat).toBeUndefined();
+      if (fixture.maximum) {
+        expect(projectedRepeat?.period).toBeUndefined();
+        expect(projectedRepeat?._period?.extension).toContainEqual({
+          url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+        });
+      }
+      expect(projected.fhirNext.step![0].component[0].extension).toContainEqual(note);
+      expect(course.instruction).toBe(source);
+      expect(projected.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(current)).toBe(initial);
+  });
+
+  it.each([false, true])("selects zero-step primitive wording with a base value=%s", base => {
+    const thai = "กลืนทั้งเม็ดพร้อมน้ำ", source = "Swallow whole with water";
+    const primitive = { id: "authored-header", extension: [
+      { url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+        { url: "lang", valueCode: "th" }, { url: "content", valueString: thai }
+      ] }, note
+    ] };
+    for (const capped of [false, true]) {
+      const current: FhirR6DosageInstruction = {
+        ...(base ? { renderedInstruction: source } : {}), _renderedInstruction: primitive, step: [],
+        ...(capped ? { safety: { doseLimit: [{ scope: "period", valueQuantity: { value: 2, unit: "tab" },
+          period: { value: 1, unit: "d" } }] } } : {})
+      };
+      const initial = JSON.stringify(current);
+      for (const input of currentViews(current)) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+        expect(course.stages).toHaveLength(0);
+        expect(course.instruction).toBe(base ? source : undefined);
+        for (const style of ["short", "long"] as const) for (const realizationMode of ["normalized", "roundtrip"] as const) {
+          for (const locale of ["th", "th-TH"]) {
+            const text = formatSig(input, style, { locale, realizationMode });
+            expect(text).toContain(thai);
+            if (capped && (realizationMode === "normalized" || !base))
+              expect(text).toMatch(/2.*(?:เม็ด|tab)/u);
+            if (!capped) expect(text).toBe(thai);
+            expect(text).not.toContain(source);
+          }
+          const english = formatSig(input, style, { locale: "en", realizationMode });
+          if (base) expect(english).toContain(source);
+          else expect(english).not.toContain(thai);
+        }
+        expect(projected.fhirNext.renderedInstruction).toBe(base ? source : undefined);
+        expect(projected.fhirNext._renderedInstruction).toEqual(primitive);
+        if (capped) expect(projected.fhirNext.safety?.doseLimit).toEqual(current.safety!.doseLimit);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(current)).toBe(initial);
     }
   });
 });

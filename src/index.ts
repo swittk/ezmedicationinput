@@ -75,6 +75,11 @@ export type { CanonicalCourse, CanonicalStage, CanonicalAdministration,
   CanonicalScheduleInput, CanonicalSupplyOptions } from "./canonical/course";
 export { importCanonicalCourse } from "./adapters/canonical-course";
 export { formatCanonicalAdministration } from "./canonical/format-course";
+/** Select current header wording at the same public boundary for native and raw R6 inputs. */
+function selectedCourseHeaderTranslation(primitive: FhirR6PrimitiveElement | undefined, options?: FormatOptions): string | undefined {
+  return getPrimitiveTranslation(primitive,
+    resolveSigLocalization(options?.locale, options?.i18n)?.locale ?? options?.locale);
+}
 /** Decode interchange annotations at the public boundary; native composition
  * receives only the selected authored display text and retains the source. */
 export function formatCanonicalCourse(
@@ -84,11 +89,11 @@ export function formatCanonicalCourse(
   compiled?: ReadonlyMap<CanonicalAdministration, CanonicalSigClause>,
   authored?: Parameters<typeof formatNativeCourse>[4]
 ): string {
-  if (!course.stages.length && course.instruction) {
-    const translated = getPrimitiveTranslation(course.provenance?.data._renderedInstruction as
-      FhirR6PrimitiveElement | undefined, resolveSigLocalization(options?.locale, options?.i18n)?.locale ?? options?.locale);
+  if (!course.stages.length) {
+    const translated = selectedCourseHeaderTranslation(
+      course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined, options);
     if (translated) {
-      authored ??= { text: course.instruction, rendered: false };
+      authored ??= { text: course.instruction ?? "", rendered: false };
       authored.displayText = translated;
     }
   }
@@ -1197,7 +1202,7 @@ export function formatSig(
   const oneOrCourse = input as FhirDosage | FhirR6DosageInstructionInput;
   if (isR6DosageInstruction(oneOrCourse)) {
     const source = unchangedR6SourceDisplay(oneOrCourse, options);
-    if (source !== undefined) return source;
+    if (source !== undefined) return selectedCourseHeaderTranslation(oneOrCourse._renderedInstruction, options) ?? source;
     return formatCanonicalCourse(courseFromR6(oneOrCourse, true), style, options);
   }
   const dosage = oneOrCourse as EzDosage;

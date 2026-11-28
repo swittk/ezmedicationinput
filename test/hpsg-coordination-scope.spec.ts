@@ -3194,7 +3194,8 @@ describe("quantified withholding target ownership", () => {
           expect(inheritedGraph?.primaryOwnership?.administrationActionIndex).toBeUndefined();
         }
         const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-        expect(thai.match(/ถ้าเวียนศีรษะห้ามรับประทาน 5 มิลลิลิตร/gu)).toHaveLength(2);
+        expect(thai.match(/ถ้าเวียนศีรษะห้ามรับประทาน 5 มิลลิลิตร/gu)).toHaveLength(1);
+        expect(english.match(/If dizzy, do not take 5 mL/gu)).toHaveLength(1);
         expect(thai).not.toContain("ห้ามรับประทาน 5 mL และ 5 mL");
         const first = { kind: "course" as const, stages: [{ administrations: [members[0]] }] };
         for (const locale of ["en", "th"]) for (const realizationMode of ["roundtrip", "normalized"] as const) {
@@ -3210,6 +3211,88 @@ describe("quantified withholding target ownership", () => {
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
+  });
+
+  it.each([
+    "Take 5 mL at 08:00 daily for 2 days. If dizzy, do not take 5 mL. " +
+      "Take 10 mL at 20:00 daily for 2 days. If dizzy, do not take 5 mL.",
+    standing + ". If dizzy, do not take 5 mL. If dizzy, do not take 5 mL."
+  ])("retains two separately authored identical warning occurrences: %s", source => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const expectedStarts = [...source.matchAll(/do not take 5 mL/gu)].map(match => match.index);
+    expect(expectedStarts).toHaveLength(2);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const projected = projectCanonicalCourse(course);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity)).toEqual([
+        expect.objectContaining({ value: 5, unit: "mL" }),
+        expect.objectContaining({ value: 10, unit: "mL" })
+      ]);
+      const occurrenceStarts = new Set<number>();
+      for (const member of members) {
+        const graph = member.syntax?.instructionGraph;
+        if (!graph) continue;
+        const offset = source.indexOf(graph.sourceText!);
+        expect(offset).toBeGreaterThanOrEqual(0);
+        for (let index = 0; index < graph.actions.length; index++) {
+          const action = graph.actions[index];
+          expect(action).toMatchObject({ polarity: "negate", predicate: { lemma: "take" } });
+          expect(action.args).toContainEqual(expect.objectContaining({
+            role: "amount", quantity: { value: 5, unit: "mL" }
+          }));
+          expect(action.span).toBeDefined();
+          const start = offset + action.span!.start;
+          occurrenceStarts.add(start);
+          expect(source.slice(start, offset + action.span!.end)).toBe("do not take 5 mL");
+          expect(graph.relations).toContainEqual(expect.objectContaining({
+            kind: AdviceRelation.If, toActionIndex: index, text: "If dizzy,"
+          }));
+        }
+      }
+      expect([...occurrenceStarts].sort((a, b) => a - b)).toEqual(expectedStarts);
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(english.match(/If dizzy, do not take 5 mL/giu)).toHaveLength(2);
+      expect(thai.match(/ถ้าเวียนศีรษะ\s*ห้ามรับประทาน 5 มิลลิลิตร/gu)).toHaveLength(2);
+      expect(nextDueDoses(input, { ...query, evaluateCondition: () => true })).toEqual(allTimes);
+      expect(calculateTotalUnits({ dosage: input, ...query, evaluateCondition: () => true,
+        durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: 30, unit: "mL" });
+      expect(course.instruction).toBe(source);
+      expect(projected.fhirNext.renderedInstruction).toBe(source);
+      expect(projectCanonicalCourse(importCanonicalCourse(input))).toEqual(projected);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps shared-warning callback defaults complete for each selected member", () => {
+    const source = standing + "; if dizzy, do not take 5 mL.";
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), projected = projectCanonicalCourse(importCanonicalCourse(input));
+      const calls: string[] = [];
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized", i18n: {
+        formatLong(context) {
+          const clock = context.clause.schedule!.timeOfDay![0]; calls.push(clock);
+          expect(context.clause.instructionGraph?.actions).toHaveLength(1);
+          expect(context.clause.instructionGraph?.relations).toContainEqual(expect.objectContaining({
+            kind: AdviceRelation.If, toActionIndex: 0, text: "if dizzy,"
+          }));
+          expect(context.defaultText).toContain("If dizzy, do not take 5 mL");
+          expect(context.formatDefault("long")).toBe(context.defaultText);
+          return clock === "08:00:00" ? "Clinic morning instruction!" : "Clinic evening instruction?";
+        }
+      } });
+      expect(calls).toEqual(["08:00:00", "20:00:00"]);
+      expect(text).toContain("Clinic morning instruction!; Clinic evening instruction?");
+      expect(projectCanonicalCourse(importCanonicalCourse(input))).toEqual(projected);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 
   it("keeps a shared conditional warning without replaying a sibling's dose", () => {
