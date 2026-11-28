@@ -417,10 +417,13 @@ interface FrequencyDisplay {
   codePeriod?: { period: number; periodUnit: FhirPeriodUnit };
 }
 
-/** A composed code supplies its cadence label only in the absence of selected positions. */
-function timingPreviewCadenceCode(code: string, schedule: CanonicalScheduleExpr): string {
+/** Select the independent cadence label; a selected event owns its own identity. */
+export function timingPreviewCadenceCode(code: string, schedule: CanonicalScheduleExpr): string | undefined {
+  const descriptor = timingPreviewDescriptor(code);
+  if (schedule.when?.length === 1 && schedule.when[0] === code &&
+      descriptor?.when?.length === 1 && descriptor.when[0] === code) return undefined;
   return !schedule.when?.length && !schedule.timeOfDay?.length
-    ? timingPreviewDescriptor(code)?.code ?? code : code;
+    ? descriptor?.code ?? code : code;
 }
 
 /** Select clinical display meaning once; each locale retains its wording. */
@@ -490,12 +493,12 @@ export function frequencyDisplay(
     }
   } else if (timingCode && timingCodeMatchesRecurrence(schedule!)) {
     timingCode = timingPreviewCadenceCode(timingCode, schedule!);
-    switch (timingCode.toUpperCase()) {
+    switch (timingCode?.toUpperCase()) {
       case "BID": case "TID": case "QID": case "QD": case "QOD": case "WK": case "MO":
         mode = "code";
         break;
       default:
-        const interval = intervalTimingPreviewDescriptor(timingCode);
+        const interval = timingCode ? intervalTimingPreviewDescriptor(timingCode) : undefined;
         if (interval?.periodMax !== undefined)
           return { mode: "period", countPrefix, period: interval.period, periodMax: interval.periodMax,
             periodUnit: interval.periodUnit, rangeEnd: interval.periodMax !== interval.period ? interval.periodMax : undefined };
@@ -1332,6 +1335,7 @@ export function timingEventPreviewSchedule(
 
 function formatShort(clause: CanonicalSigClause, words: CourseLanguage, resolvedMethod?: SigLongContext["resolvedMethod"]): string {
   const schedule = scheduleOf(clause);
+  const previewCode = schedule.timingCode && timingPreviewCadenceCode(schedule.timingCode, schedule);
   const codeText = independentTimingText(schedule.timingCode, schedule);
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : schedule.timingText === undefined ? codeText : independentTimingText(schedule.timingText, schedule);
@@ -1361,9 +1365,8 @@ function formatShort(clause: CanonicalSigClause, words: CourseLanguage, resolved
     parts.push(describeFrequency(schedule, words)!);
   } else if (hasDailyRecurrenceAcrossClocks(schedule)) {
     parts.push("daily");
-  } else if (schedule.timingCode && (!codeText || isCompactIntervalTimingCode(schedule.timingCode)) &&
+  } else if (schedule.timingCode && previewCode && (!codeText || isCompactIntervalTimingCode(schedule.timingCode)) &&
       timingCodeMatchesRecurrence(schedule)) {
-    const previewCode = timingPreviewCadenceCode(schedule.timingCode, schedule);
     parts.push(previewCode);
     // A composed descriptor still owns its independently selected event anchor.
     codeEmitted = previewCode === schedule.timingCode;

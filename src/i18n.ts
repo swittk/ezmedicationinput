@@ -6,7 +6,7 @@ import { THAI_COURSE, THAI_CLAUSE_TIMING, THAI_DAY_NAMES } from "./locales/cours
 export type { CourseLanguage } from "./localization";
 import { localizedValue, quantityComparatorText } from "./localization";
 import {
-  formatDoseEnglish, timingCodeMatchesRecurrence,
+  formatDoseEnglish, timingCodeMatchesRecurrence, timingPreviewCadenceCode,
   timingEventPreviewSchedule, independentTimingText, doseUnitUsesTargetScope,
   formatDurationShort as formatDurationShortThai, alternateDayEvent, standaloneOccurrenceCount,
   describeDuration, describeAdministrationDuration, type DurationWording,
@@ -1967,13 +1967,14 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
     if (site) parts.push(site);
   }
   const timing = describeFrequencyThai(schedule, words);
+  const previewCode = schedule.timingCode && timingPreviewCadenceCode(schedule.timingCode, schedule);
   const codeText = independentTimingText(schedule.timingCode, schedule);
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : schedule.timingText === undefined ? codeText : independentTimingText(schedule.timingText, schedule);
   if (timing) {
     parts.push(timing);
-  } else if (schedule.timingCode && !codeText && timingCodeMatchesRecurrence(schedule)) {
-    parts.push(schedule.timingCode);
+  } else if (previewCode && !codeText && timingCodeMatchesRecurrence(schedule)) {
+    parts.push(previewCode);
   } else if (schedule.period && schedule.periodUnit &&
       !(schedule.periodUnit === FhirPeriodUnit.Month && schedule.period === 1 &&
         (schedule.periodMax === undefined || schedule.periodMax === 1) && schedule.frequency === undefined &&

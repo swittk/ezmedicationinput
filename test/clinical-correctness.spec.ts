@@ -4435,3 +4435,144 @@ describe("current preview bounds and authored headers", () => {
     }
   });
 });
+
+
+describe("short timing labels retain selected event ownership", () => {
+  const system = "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation";
+  const note = { url: "https://example.test/current-event-note", valueString: "Keep current timing annotation" };
+  const options = {
+    orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 2,
+    eventClock: { MORN: "07:15", AFT: "14:45", EVE: "19:45" },
+    frequencyDefaults: { byCode: { AM: ["10:15"], PM: ["15:30"] } }
+  };
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  const cases: Array<{
+    name: string; code?: string; textOnly?: boolean;
+    repeat?: NonNullable<import("../src").FhirDosage["timing"]>["repeat"];
+    clock: string; period?: number; en: string; th: string;
+  }> = [
+    { name: "AM with explicit morning", code: "AM", repeat: { when: [EventTiming.Morning] },
+      clock: "07:15", en: "1 tab MORN", th: "1 เม็ด ตอนเช้า" },
+    { name: "PM with explicit afternoon", code: "PM", repeat: { when: [EventTiming.Afternoon] },
+      clock: "14:45", en: "1 tab AFT", th: "1 เม็ด ตอนบ่าย" },
+    { name: "authored daily morning", code: "AM",
+      repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [EventTiming.Morning] },
+      clock: "07:15", en: "1 tab 1x/d MORN", th: "1 เม็ด วันละครั้ง ตอนเช้า" },
+    { name: "offset morning", code: "AM", repeat: { when: [EventTiming.Morning], offset: 30 },
+      clock: "07:45", en: "1 tab 30 minutes in the morning", th: "1 เม็ด ตอนเช้า 30 นาที" },
+    { name: "code-only AM", code: "AM", clock: "10:15", en: "1 tab QD MORN", th: "1 เม็ด วันละครั้ง ตอนเช้า" },
+    { name: "code-only PM", code: "PM", clock: "15:30", en: "1 tab QD AFT", th: "1 เม็ด วันละครั้ง ตอนบ่าย" },
+    { name: "PM with independent evening", code: "PM", repeat: { when: [EventTiming.Evening] },
+      clock: "19:45", en: "1 tab EVE", th: "1 เม็ด ตอนเย็น" },
+    { name: "morning event alone", repeat: { when: [EventTiming.Morning] },
+      clock: "07:15", en: "1 tab MORN", th: "1 เม็ด ตอนเช้า" },
+    { name: "explicit clock", code: "AM", repeat: { timeOfDay: ["09:20:00"] },
+      clock: "09:20", en: "1 tab 09:20", th: "1 เม็ด 09:20" },
+    { name: "authored QAM daily", code: "QAM", textOnly: true,
+      repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [EventTiming.Morning] },
+      clock: "07:15", en: "1 tab QAM MORN", th: "1 เม็ด วันละครั้ง ตอนเช้า" },
+    { name: "authored QAM every two days", code: "QAM", textOnly: true,
+      repeat: { frequency: 1, period: 2, periodUnit: FhirPeriodUnit.Day, when: [EventTiming.Morning] },
+      clock: "07:15", period: 2, en: "1 tab Q2D MORN", th: "1 เม็ด วันเว้นวัน ตอนเช้า" },
+    { name: "offset event alone", repeat: { when: [EventTiming.Morning], offset: 30 },
+      clock: "07:45", en: "1 tab 30 minutes in the morning", th: "1 เม็ด ตอนเช้า 30 นาที" }
+  ];
+
+  it.each(cases)("keeps the complete timing and event for $name", fixture => {
+    const code = fixture.code
+      ? fixture.textOnly ? { text: fixture.code } : { coding: [{ system, code: fixture.code, extension: [note] }] }
+      : undefined;
+    const timing = { ...(code ? { code } : {}), ...(fixture.repeat ? { repeat: fixture.repeat } : {}), extension: [note] };
+    const quantity = { value: 1, unit: "tab", extension: [note] };
+    const row = { timing, doseAndRate: [{ doseQuantity: quantity }], extension: [note] };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [row] }] };
+    const initial = structuredClone({ row, r6 }), native = importCanonicalCourse(row), wire = projectCanonicalCourse(native);
+    const dates = [5, 5 + (fixture.period ?? 1)].map(day =>
+      "2026-01-" + String(day).padStart(2, "0") + "T" + fixture.clock + ":00+00:00");
+    for (const input of [row, r6, native, fresh(wire.fhir), fresh(wire.fhirNext)]) {
+      const before = structuredClone(input), current = importCanonicalCourse(input);
+      const member = current.stages[0].administrations[0], projected = projectCanonicalCourse(current);
+      expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" })).toBe(fixture.en);
+      expect(formatSig(input, "short", { locale: "th", realizationMode: "normalized" })).toBe(fixture.th);
+      expect(member.amounts?.[0].quantity).toEqual(quantity);
+      expect(member.schedule?.code).toEqual(code);
+      expect(member.schedule?.recurrence?.anchors ?? []).toEqual(fixture.repeat?.when ?? []);
+      expect(member.schedule?.recurrence?.clocks ?? []).toEqual(fixture.repeat?.timeOfDay ?? []);
+      expect(member.schedule?.recurrence?.frequency).toBe(fixture.repeat?.frequency);
+      expect(member.schedule?.recurrence?.period).toBe(fixture.repeat?.period);
+      expect(member.schedule?.recurrence?.periodUnit).toBe(fixture.repeat?.periodUnit);
+      expect(member.schedule?.recurrence?.offset).toBe(fixture.repeat?.offset);
+      expect(projected.fhir[0].timing).toEqual(timing);
+      expect(projected.fhirNext.step![0].component[0].timing).toEqual(timing);
+      expect(projected.fhir[0].doseAndRate?.[0].doseQuantity).toEqual(quantity);
+      expect(projected.fhir[0].extension).toContainEqual(note);
+      expect(nextDueDoses(input, options)).toEqual(dates);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: fixture.period === 2 ? 2 : 4, unit: "tab" });
+      expect(input).toStrictEqual(before);
+    }
+    expect({ row, r6 }).toStrictEqual(initial);
+  });
+
+
+  it.each([
+    { source: "1 po am", event: EventTiming.Morning, clock: "07:15",
+      batch: "1 tab PO AM MORN", en: "1 tab PO MORN", th: "1 เม็ด PO ตอนเช้า", code: { coding: [{ system, code: "AM" }], text: "AM" } },
+    { source: "1 po pm", event: EventTiming.Evening, clock: "19:45",
+      batch: "1 tab PO PM EVE", en: "1 tab PO PM EVE", th: "1 เม็ด PO PM ตอนเย็น", code: { text: "PM" } }
+  ])("keeps parsed $source source and event meaning through fresh views", fixture => {
+    const parsed = parseBatch(fixture.source, { context: { dosageForm: "tab" } }), saved = structuredClone(parsed);
+    expect(formatParseBatch(parsed, "short")).toBe(fixture.batch);
+    const native = importCanonicalCourse(parsed), wire = projectCanonicalCourse(native);
+    for (const input of [native, fresh(wire.fhir), fresh(wire.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      for (const [locale, expected] of [["en", fixture.en], ["th", fixture.th]] as const) {
+        const text = formatSig(input, "short", { locale, realizationMode: "normalized" });
+        const header = locale === "en" ? "Current: " : "ปัจจุบัน: ";
+        const sourceLead = locale === "en" ? "; original directions:" : "; ข้อความเดิม:";
+        const current = text.startsWith(header) ? text.slice(header.length).split(sourceLead)[0] : text;
+        expect(current).toBe(expected);
+      }
+      const member = course.stages[0].administrations[0];
+      expect(member.schedule?.recurrence?.anchors).toEqual([fixture.event]);
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(member.schedule?.recurrence?.period).toBeUndefined();
+      expect(projected.fhir[0].timing?.code).toEqual(fixture.code);
+      expect(projected.fhirNext.step![0].component[0].timing?.code).toEqual(fixture.code);
+      expect(course.instruction).toBe(fixture.source);
+      expect(projected.fhirNext.renderedInstruction).toBe(fixture.source);
+      expect(nextDueDoses(input, options)).toEqual([5, 6].map(day => "2026-01-0" + day + "T" + fixture.clock + ":00+00:00"));
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed.input).toBe(fixture.source);
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it.each(["en", "th"] as const)("keeps the complete %s short override and current defaults", locale => {
+    const row = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { code: { coding: [{ system, code: "AM" }] }, repeat: { when: [EventTiming.Morning] } } };
+    const native = importCanonicalCourse(row), projected = projectCanonicalCourse(native);
+    for (const input of [row, native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = structuredClone(input);
+      let calls = 0;
+      const expected = locale === "en" ? "1 tab MORN" : "1 เม็ด ตอนเช้า";
+      const text = formatSig(input, "short", { locale, realizationMode: "normalized", i18n: {
+        formatShort: context => {
+          calls++;
+          expect(context.clause.schedule?.when).toEqual([EventTiming.Morning]);
+          expect(context.defaultText).toBe(expected);
+          expect(context.formatDefault("short")).toBe(expected);
+          expect(context.formatDefault("short")).toBe(expected);
+          expect(context.formatDefault("long")).toBe(locale === "en"
+            ? "Use 1 tablet in the morning." : "ใช้ครั้งละ 1 เม็ด ตอนเช้า.");
+          return "Clinic owns this complete short text?!";
+        }
+      } });
+      expect(text).toBe("Clinic owns this complete short text?!");
+      expect(calls).toBe(1);
+      expect(input).toStrictEqual(before);
+    }
+  });
+});
