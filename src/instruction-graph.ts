@@ -2292,12 +2292,20 @@ function actionCandidateBelongsToCurrentFrame(
   const previousKind = parts[index - 1]?.kind;
   const next = key(parts[index + 1]);
 
-  // A declared temporal noun phrase remains the complement of its relation
-  // even when its event noun is homographic with a command (e.g. "each use").
+  // A relation keeps its complete typed nominal complement even when a word
+  // inside it can also head a command (e.g. "each use" or measured material).
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
     const token = key(parts[cursor]);
     if (/^[,;:.]$/u.test(token) || ACTION_SEQUENCE_MARKERS.has(token)) break;
     const relation = resolveActionRelationSurface(token);
+    if (relationHasSemanticClass(relation, "accompaniment") || relationHasSemanticClass(relation, "locative")) {
+      const quantity = parseQuantityArgument(parts, cursor + 1, index, input, 0, options);
+      if (quantity?.span && quantity.span.start === parts[cursor + 1].sourceStart) {
+        const quantityEnd = partIndexAfterAbsoluteSourceEnd(parts, quantity.span.end, 0);
+        if (quantityEnd !== undefined && quantityEnd < index &&
+            instructionQuantityNominalStart(parts, quantityEnd, index) === index) return true;
+      }
+    }
     if (!relationHasGrammarFeature(relation, "timeComplement")) continue;
     const complement = parts.slice(cursor + 1, index + 1).map(key).join(" ");
     if (resolveMedicationInstructionConcept(complement, options)?.role === AdviceArgumentRole.Time) {

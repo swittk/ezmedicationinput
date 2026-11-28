@@ -8485,3 +8485,81 @@ describe("measured preparation partitives", () => {
     expect(JSON.stringify(parsed)).toBe(before);
   });
 });
+
+
+describe("measured nominal modifiers retain action ownership", () => {
+  it.each(["10 mL of warm water", "10 mL of the warm water", "10 mL of warm water at 8 am"])(
+    "retains one preparation with its complete %s", material => {
+      const source = `Dissolve half a tablet in ${material}`;
+      const parsed = parsePublicSig(source), saved = structuredClone(parsed);
+      expect(parseInstructionActions(source).map(action => action.predicate.lemma)).toEqual(["dissolve"]);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = structuredClone(input), current = importCanonicalCourse(input);
+        const members = current.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts).toHaveLength(1);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 0.5, unit: "tab" });
+        const graph = members[0].syntax!.instructionGraph!;
+        expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["dissolve"]);
+        const action = graph.actions[0], substance = action.args.find(arg => arg.role === AdviceArgumentRole.Substance)!;
+        const expectedMaterial = material.replace(/ at 8 am$/, "");
+        expect(substance).toMatchObject({ text: expectedMaterial, normalized: "warm water", conceptId: "water",
+          relation: AdviceRelation.In, coding: { system: "http://snomed.info/sct", code: "11713004" },
+          quantity: { value: 10, unit: "mL" } });
+        expect(source.slice(substance.span!.start, substance.span!.end)).toBe(expectedMaterial);
+        expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Amount).map(arg => arg.quantity))
+          .toEqual([{ value: 0.5, unit: "tab" }]);
+        expect(action.sourceText).toBe(source);
+        expect(source.slice(action.span.start, action.span.end)).toBe(source);
+        if (material.endsWith("8 am")) expect(action.args.find(arg => arg.role === AdviceArgumentRole.Time))
+          .toMatchObject({ text: "8 am", normalized: "08:00:00" });
+        const projected = projectCanonicalCourse(current);
+        for (const row of [projected.fhir[0], projected.fhirNext.step?.[0]?.component?.[0]]) {
+          expect(row?.doseAndRate).toHaveLength(1);
+          expect(row?.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 0.5, unit: "tab" });
+        }
+        for (const locale of ["en", "th"] as const) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(text.split("warm water")).toHaveLength(2);
+          expect(text).toContain(locale === "en" ? "10 mL" : "10 มิลลิลิตร");
+          expect(text).not.toContain(locale === "en" ? "; then" : "จากนั้น");
+          if (material.endsWith("8 am")) expect(text).toContain("08:00:00");
+        }
+        expect(current.instruction).toBe(source);
+        expect(projected.fhirNext.renderedInstruction).toBe(source);
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed.input).toBe(source);
+      expect(parsed).toStrictEqual(saved);
+    }
+  );
+  it.each([
+    { source: "Warm water", actions: ["warm"], polarities: [AdvicePolarity.Affirm] },
+    { source: "Do not warm water", actions: ["warm"], polarities: [AdvicePolarity.Negate] },
+    { source: "Dissolve half a tablet in 10 mL of water then warm water",
+      actions: ["dissolve", "warm"], polarities: [AdvicePolarity.Affirm, AdvicePolarity.Affirm] },
+    { source: "Dissolve half a tablet in 10 mL of water then do not warm water",
+      actions: ["dissolve", "warm"], polarities: [AdvicePolarity.Affirm, AdvicePolarity.Negate] }
+  ])("preserves the actual directive in $source", ({ source, actions, polarities }) => {
+    const parsed = parsePublicSig(source), saved = structuredClone(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), current = importCanonicalCourse(input);
+      const member = current.stages[0].administrations[0], graph = member.syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(actions);
+      expect(graph.actions.map(action => action.polarity ?? AdvicePolarity.Affirm)).toEqual(polarities);
+      const warm = graph.actions[graph.actions.length - 1];
+      expect(warm.args.find(arg => arg.role === AdviceArgumentRole.Substance))
+        .toMatchObject({ text: "water", conceptId: "water" });
+      for (const action of graph.actions)
+        expect(source.slice(action.span.start, action.span.end)).toBe(action.sourceText);
+      if (actions.length === 1) expect(member.amounts).toBeUndefined();
+      else expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 0.5, unit: "tab" });
+      expect(current.instruction).toBe(source);
+      expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});
