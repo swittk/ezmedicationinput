@@ -637,7 +637,6 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
   };
   for (const frame of getProceduralFrames(context)) {
     if (!withholdsMedicationAdministration(context, frame)) continue;
-    const target = withholdingDoseTarget(context, frame);
     if (frame.span.start === lead.sourceStart) {
       // The very same registered activity-day constituent can modify a
       // withholding head. Its inverse belongs to administration, with the
@@ -653,12 +652,11 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
         const range = { start: frame.span.start, end: frame.span.end };
         const members = overlappingAvailableTokens(context, range.start, range.end);
         return clinicalAdjunctSign("hpsg.cx.medication-withholding-activity-day", context, members, {
-          condition, calendarDayCondition: condition, conditionTarget: target, localRanges: [range],
+          condition, calendarDayCondition: condition, conditionTarget: withholdingDoseTarget(context, frame), localRanges: [range],
           evidence: [{ rule: "hpsg.cx.medication-withholding-activity-day", kind: "condition", ranges: [range] }]
         });
       }
     }
-    if (!target.dose && !target.site && !target.when?.length && !target.timeOfDay?.length && !target.clockRange && !target.quantifier) continue;
     let rangeStart = frame.span.start, rangeEnd = frame.span.end;
     let calendarSpan: { start: number; end: number } | undefined;
     let calendarArgument: AdviceFrame["args"][number] | undefined;
@@ -706,6 +704,8 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
       calendarSpan = rangeFromTokens(days.tokens);
       rangeEnd = days.tokens[days.tokens.length - 1].sourceEnd;
     }
+    const target = withholdingDoseTarget(context, frame);
+    if (!target.dose && !target.site && !target.when?.length && !target.timeOfDay?.length && !target.clockRange && !target.quantifier) continue;
     const range = { start: rangeStart, end: rangeEnd };
     const members = overlappingAvailableTokens(context, range.start, range.end);
     const selectedFrame = calendarSpan ? {
