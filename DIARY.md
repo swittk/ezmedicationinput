@@ -16706,3 +16706,10 @@ Compatible anatomical refinement and laterality remain available to preview and 
 Complete registered qualitative amounts retain their own source spans alongside the selected material, without acquiring a scalar dose. Measured materials retain their quantities and full nominal qualifiers. Packet themes, locations and temporal adjuncts keep their existing typed owners; a following location or clock does not become part of the material wording. Both language realizers consume the same selected vehicle and amount relationship.
 
 Instruction recovery reuses the enclosing selected material span instead of promoting its nominal qualifier to an independent action. Preview tracks the actions already represented by the rendered primary instruction and uncoded advice, while coded rows retain their existing localization proof. Current native and fresh R5/R6 coverage checks complete wording, exact clocks, source spans, authored quantities and input preservation.
+
+
+## 2026-11-28 — Evaluate advice representation when wording is selected
+
+Fixed predicate and argument representation facts now compile with their existing advice templates. Runtime checks still use current frames and the selected locale, while identical argument text reuses its established normalization.
+
+Clause preview retains the same scoped action references and evaluates complete representation when a row can supply emitted wording. Largest-first selection, failed-candidate fallback, authored translations and actual action-plus-condition coverage retain their existing owners. The result belongs to one realization and does not mutate clinical values.
