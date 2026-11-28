@@ -8358,6 +8358,7 @@ describe("complete preparation nominals beside fractional amounts", () => {
     ["0.5 tablet", 0.5, "10 mL sterile water", "sterile water"],
     ["half a tablet", 0.5, "water for two minutes", "for two minutes"],
     ["0.5 tablet", 0.5, "water for two minutes", "for two minutes"],
+    ["half a tablet", 0.5, "10 mL of sterile water", "sterile water"],
   ] as const)("retains the selected nominal for %s (%s tablets) in %s", (amountText, value, material, qualifier) => {
     const source = `Dissolve ${amountText} in ${material}`;
     const parsed = parsePublicSig(source), graph = parsed.meta.canonical.clauses[0].instructionGraph!;
@@ -8395,5 +8396,47 @@ describe("complete preparation nominals beside fractional amounts", () => {
     expect(substance.i18n).toEqual({ en: "water", th: "น้ำ" });
     expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "th", realizationMode: "normalized" }))
       .toBe(material === "water" ? "ละลาย0.5 เม็ดในน้ำ." : "ละลาย0.5 เม็ดในน้ำ 10 มิลลิลิตร.");
+  });
+});
+
+
+describe("measured preparation partitives", () => {
+  it.each([
+    ["Dissolve", "in", "1 tablet", 1, "10 mL of water"],
+    ["Mix", "with", "1 tablet", 1, "10 mL of water"],
+    ["Dissolve", "in", "half a tablet", 0.5, "10 mL of the water"],
+    ["Mix", "with", "half a tablet", 0.5, "10 mL of the water"],
+  ] as const)("keeps the known nominal in %s %s %s (%s) %s", (verb, relation, amount, value, material) => {
+    const source = `${verb} ${amount} ${relation} ${material}`;
+    const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
+    const substance = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0].args
+      .find(argument => argument.role === AdviceArgumentRole.Substance)!;
+    expect(substance).toMatchObject({ text: material, normalized: "water", conceptId: "water",
+      coding: { system: "http://snomed.info/sct", code: "11713004" },
+      quantity: { value: 10, unit: "mL" }, i18n: { en: "water", th: "น้ำ" } });
+    expect(source.slice(substance.span!.start, substance.span!.end)).toBe(material);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input);
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai.split("น้ำ")).toHaveLength(2);
+      expect(thai).toContain("10 มิลลิลิตร");
+      expect(thai).not.toContain("of");
+      expect(thai).toContain(`${value} เม็ด`);
+      const current = importCanonicalCourse(input), wire = projectCanonicalCourse(current);
+      expect(current.instruction).toBe(source);
+      expect(wire.fhirNext.renderedInstruction).toBe(source);
+      expect(current.stages[0].administrations[0].syntax?.instructionGraph?.actions[0].args
+        .find(argument => argument.role === AdviceArgumentRole.Theme)?.quantity).toEqual({ value, unit: "tab" });
+      if (verb === "Dissolve") {
+        expect(wire.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value, unit: "tab" });
+        expect(wire.fhirNext.step[0].component[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value, unit: "tab" });
+      } else {
+        // A measured mixing theme does not independently prescribe administration.
+        expect(wire.fhir[0].doseAndRate).toBeUndefined();
+        expect(wire.fhirNext.step[0].component[0].doseAndRate).toBeUndefined();
+      }
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(before);
   });
 });

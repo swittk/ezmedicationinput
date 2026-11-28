@@ -74,7 +74,7 @@ import {
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   AS_NEEDED_LEAD_PHRASES,
   COMPOUND_DOSE_UNITS,
-  DOSE_NUMBER_WORDS, DOSE_UNIT_CONNECTORS,
+  CONNECTORS, DOSE_NUMBER_WORDS, DOSE_UNIT_CONNECTORS,
   DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
   SUPPLEMENTAL_DOSE_MODIFIERS,
   DURATION_LEAD_TOKENS,
@@ -838,22 +838,24 @@ INSTRUCTION_NUMBER_WORDS.set("zero", 0);
 
 interface InstructionQuantityUnitMatch { unit: string; endExclusive: number; }
 
+/** Structural quantity connectors introduce the measured nominal. Quantity
+ * modifiers remain part of the nominal's complete authored meaning. */
+function instructionQuantityNominalStart(parts: Lexeme[], start: number, end: number): number {
+  while (start < end) {
+    const current = key(parts[start]);
+    if (!DOSE_UNIT_CONNECTORS.has(current) || !CONNECTORS.has(current)) break;
+    start++;
+  }
+  return start;
+}
+
 function instructionQuantityHasProductContext(
   parts: Lexeme[],
   start: number,
   endExclusive: number
 ): boolean {
-  let cursor = start;
-  while (cursor < endExclusive) {
-    const current = key(parts[cursor]);
-    if (!current) return false;
-    if (current === "of" || current === "a" || current === "an" || current === "the") {
-      cursor += 1;
-      continue;
-    }
-    return Boolean(PRODUCT_FORM_HINTS[current]);
-  }
-  return false;
+  const cursor = instructionQuantityNominalStart(parts, start, endExclusive);
+  return cursor < endExclusive && Boolean(PRODUCT_FORM_HINTS[key(parts[cursor])]);
 }
 
 function instructionQuantityHasResolvedSiteContext(
@@ -1320,12 +1322,7 @@ const AMOUNT_MATERIAL_DESTINATION_ARGUMENT_PARSER: ActionArgumentParser = (c) =>
   const amountEnd = amount?.span
     ? partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, offset)
     : undefined;
-  let materialStart = amountEnd ?? argumentStart;
-  while (materialStart < segmentEnd) {
-    const lower = key(parts[materialStart]);
-    if (lower === "of" || lower === "a" || lower === "an" || lower === "the") materialStart += 1;
-    else break;
-  }
+  const materialStart = instructionQuantityNominalStart(parts, amountEnd ?? argumentStart, segmentEnd);
   const materialEnd = relIndex >= materialStart ? relIndex : segmentEnd;
   if (materialStart < materialEnd) pushArgument(args, argumentFromParts(
     parts, materialStart, materialEnd, input, AdviceArgumentRole.Material, options
@@ -1452,7 +1449,8 @@ function quantifiedEntityArgument(
       if (!determinerOnly) entity = argumentFromParts(parts, start, quantityStart, input, role, options);
     }
     if (!entity && quantityEnd !== undefined && quantityEnd < end) {
-      entity = argumentFromParts(parts, quantityEnd, end, input, role, options);
+      const nominalStart = instructionQuantityNominalStart(parts, quantityEnd, end);
+      entity = argumentFromParts(parts, nominalStart, end, input, role, options);
     }
   } else {
     entity = selectedNominal ?? argumentFromParts(parts, start, end, input, role, options);
