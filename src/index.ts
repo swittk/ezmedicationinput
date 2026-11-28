@@ -86,7 +86,7 @@ export function formatCanonicalCourse(
 ): string {
   if (!course.stages.length && course.instruction) {
     const translated = getPrimitiveTranslation(course.provenance?.data._renderedInstruction as
-      FhirR6PrimitiveElement | undefined, options?.locale);
+      FhirR6PrimitiveElement | undefined, resolveSigLocalization(options?.locale, options?.i18n)?.locale ?? options?.locale);
     if (translated) {
       authored ??= { text: course.instruction, rendered: false };
       authored.displayText = translated;

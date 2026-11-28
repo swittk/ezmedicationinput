@@ -96,20 +96,22 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding, "system" 
   if (!textCode?.code || !coding?.code || textCode.code === coding.code ||
       (textCode.system ?? SNOMED_SYSTEM) !== (coding.system ?? SNOMED_SYSTEM)) return text;
   const codedCode = bodySiteCodeForComparison(coding)!;
-  if (textCode.code === codedCode) return text;
-  const combined = combinedBodySiteRefinement(textCode.code, codedCode);
-  if (combined) return getBodySiteText({ code: combined, system: coding.system }) ?? text;
   const canonical = definition.text ?? key;
   const textLaterality = splitBodySiteLaterality(canonical);
+  const codedText = getBodySiteText(coding as BodySiteCode);
+  const codedLaterality = codedText ? splitBodySiteLaterality(codedText) : undefined;
+  if (textLaterality && codedLaterality &&
+      textLaterality.lateralityCode !== codedLaterality.lateralityCode) return undefined;
+  if (textCode.code === codedCode) return codedLaterality && !textLaterality ? codedText : text;
+  const combined = combinedBodySiteRefinement(textCode.code, codedCode);
+  if (combined) return getBodySiteText({ code: combined, system: coding.system }) ?? text;
   const textRefinement = BODY_SITE_REFINEMENTS[textCode.code];
   const codedRefinement = BODY_SITE_REFINEMENTS[codedCode];
   if (refinesBodySite(textCode.code, codedCode)) return text;
   if (textRefinement && !textRefinement.lateralized && !textLaterality) {
-    const codedText = getBodySiteText(coding as BodySiteCode);
-    const lateralized = codedText ? splitBodySiteLaterality(codedText) : undefined;
-    const parent = lateralized ? DEFAULT_BODY_SITE_SNOMED[lateralized.baseText]?.coding : undefined;
+    const parent = codedLaterality ? DEFAULT_BODY_SITE_SNOMED[codedLaterality.baseText]?.coding : undefined;
     if (parent?.code && refinesBodySite(textCode.code, parent.code)) {
-      const refined = bodySiteTextWithLaterality(definition.text ?? text, lateralized!.lateralityCode);
+      const refined = bodySiteTextWithLaterality(definition.text ?? text, codedLaterality!.lateralityCode);
       if (refined) return refined;
     }
   }
@@ -130,9 +132,12 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding, "system" 
   const unqualified = textLaterality?.baseText;
   if (unqualified && unqualified !== canonical) {
     const baseCode = DEFAULT_BODY_SITE_SNOMED[unqualified]?.coding;
-    if (baseCode?.code && (baseCode.code === codedCode || refinesBodySite(baseCode.code, codedCode) ||
-        !codedRefinement?.lateralized && baseCode.code === codedRefinement?.broader) &&
-        (baseCode.system ?? SNOMED_SYSTEM) === (coding.system ?? SNOMED_SYSTEM)) return text;
+    if (baseCode?.code && (baseCode.system ?? SNOMED_SYSTEM) === (coding.system ?? SNOMED_SYSTEM)) {
+      if (!codedRefinement?.lateralized && refinesBodySite(codedCode, baseCode.code) && codedText) {
+        return codedLaterality ? codedText : bodySiteTextWithLaterality(codedText, textLaterality.lateralityCode);
+      }
+      if (baseCode.code === codedCode || refinesBodySite(baseCode.code, codedCode)) return text;
+    }
   }
   return undefined;
 }

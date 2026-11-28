@@ -7088,9 +7088,6 @@ describe("round 25 live rate and wire boundary regressions", () => {
         repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
     expect(toFhirR5Dosages(toDosageDetails([row]))[0].timing?.modifierExtension)
       .toEqual([{ url: "urn:test:timing-modifier", valueBoolean: true }]);
-    // @ts-expect-error R6 period offsets do not belong to an R5 Timing.repeat.
-    const r6OnlyOffset: FhirDosage = { timing: { repeat: { startOffset: { value: 1, unit: "h" } } } };
-    void r6OnlyOffset;
   });
 
   it.each([
@@ -7951,12 +7948,6 @@ describe("round60 interoperability ownership", () => {
     const opaque: FhirR6DosageInstruction = { extension: [{ url: "urn:clinic:r6-quantity", extension: [
       { url: "duration", valueQuantity: { value: 30, unit: "min", comparator: "~", _value: { id: "duration-value" } } },
     ] }], step: [{ component: [{ doseAndRate: [{ doseQuantity: q(1) }], timing: { repeat: daily } }] }] };
-    const invalidR5: FhirExtension = {
-      url: "urn:clinic:r5-quantity",
-      // @ts-expect-error R5 general Quantity has no approximate comparator.
-      valueQuantity: { value: 30, unit: "min", comparator: "~" },
-    };
-    void invalidR5;
     const before = persist(opaque), actual = r6Save(opaque);
     expect(actual.extension).toEqual(opaque.extension);
     expect(opaque).toEqual(before);
@@ -8157,9 +8148,6 @@ describe("round61 supported interchange ownership", () => {
       extension: [extension], modifierExtension: [{ ...extension, url: "urn:clinic:modifier-quantity" }],
       doseAndRate: [{ doseQuantity: q(1) }],
     };
-    // @ts-expect-error R5 Quantity does not accept the native R6 approximate comparator.
-    const r5Only: FhirExtension = { url: "urn:clinic:quantity", valueQuantity: { value: 5, comparator: "~" } };
-    void r5Only;
     const actual = r6Save({ step: [{ component: [component] }] });
     expect(actual.step![0].component[0].extension).toEqual(component.extension);
     expect(actual.step![0].component[0].modifierExtension).toEqual(component.modifierExtension);
@@ -8546,15 +8534,6 @@ describe("round62 reviewed interchange ownership", () => {
       valueRatio: { numerator: { value: 2, unit: "mg", comparator: "~" }, denominator: { value: 1, unit: "mL" } } };
     const timing: FhirR6Extension = { url: "urn:clinic:timing",
       valueTiming: { repeat: { ...daily, startOffset: { value: 2, unit: "h" }, endOffset: { value: 4, unit: "h" } } } };
-    // @ts-expect-error R5 Extension Ratio numerator does not accept the R6 approximate comparator.
-    const strictRatio: FhirExtension = { url: "urn:clinic:ratio", valueRatio: { numerator: { value: 2, comparator: "~" } } };
-    // @ts-expect-error R5 Timing repeat does not expose native R6 period offsets.
-    const strictTiming: FhirExtension = { url: "urn:clinic:timing", valueTiming: { repeat: { startOffset: { value: 2, unit: "h" } } } };
-    void strictRatio; void strictTiming;
-    const nativeSite: FhirR6Dosage = { site: { extension: [{ url: "urn:clinic:site-quantity", valueQuantity: { value: 2, comparator: "~" } }] } };
-    // @ts-expect-error R5 site extensions retain strict R5 Quantity comparators.
-    const strictSite: FhirDosage = { site: { extension: [{ url: "urn:clinic:site-quantity", valueQuantity: { value: 2, comparator: "~" } }] } };
-    void nativeSite; void strictSite;
     const source: FhirR6DosageInstruction = { step: [{ component: [{
       doseAndRate: [{ doseQuantity: q(1) }], extension: [ratio, timing]
     }] }] };
@@ -8742,9 +8721,6 @@ describe("round66 interchange review corrections", () => {
     const extension: FhirR6Extension = { url: "urn:clinic:threshold", valueQuantity: { value: 90, comparator: "~", unit: "mg/dL" } };
     const condition: FhirR6DosageCondition = { code: { text: "glucose" }, extension: [extension],
       valueQuantity: { value: 90, comparator: "~", unit: "mg/dL" } };
-    // @ts-expect-error R5 Element extensions retain strict R5 Quantity comparators.
-    const strict: FhirElement = { extension: [{ url: "urn:clinic:threshold", valueQuantity: { value: 90, comparator: "~" } }] };
-    void strict;
     const source = course({ condition: [condition] });
     expect(r6Save(source).step![0].component[0].condition).toEqual([condition]);
     expect(toDosageDetails(persist(toFhirR5Dosages(source))).step![0].component[0].condition).toEqual([condition]);
@@ -8828,9 +8804,6 @@ describe("round68 current interchange ownership", () => {
     const extension: FhirR6Extension = { url: "urn:clinic:site-size", valueQuantity: { value: 2, comparator: "~", unit: "cm2" } };
     const input: FhirR6Dosage = { ...member(), site: { reference: { reference: "BodyStructure/left-arm", display: "left arm",
       extension: [extension] } } };
-    // @ts-expect-error R5 Reference extensions retain strict R5 Quantity comparators.
-    const strict: FhirReference = { extension: [extension] };
-    void strict;
     const source = course(input), before = persist(source);
     const wire = r6Save(source);
     expect(wire.step![0].component[0].site).toEqual(input.site);
@@ -8970,10 +8943,6 @@ describe("round72 reviewed interchange source families", () => {
   it("accepts native Reference Quantity annotations on a boundary without loosening R5", () => {
     const annotation: FhirR6Extension = { url: "urn:clinic:reference-note", valueQuantity: { value: 2, comparator: "~" } };
     const start: FhirR6RelativeTime = { contextReference: { reference: "Observation/anchor", extension: [annotation] } };
-    const ordinary: FhirR6RelativeTime = { contextReference: { reference: "Observation/ordinary" } };
-    // @ts-expect-error The R5 Reference annotation still uses the R5 Quantity comparator set.
-    const r5: FhirReference = { extension: [annotation] };
-    void r5; void ordinary;
     const source: FhirR6DosageInstruction = { step: [{ start, component: [{ doseAndRate: [{ doseQuantity: q(1) }] }] }] };
     const before = persist(source), projected = projectCanonicalCourse(importCanonicalCourse(source));
     expect(projected.fhirNext.step![0].start!.contextReference).toEqual(start.contextReference);

@@ -993,7 +993,12 @@ export function parseInstructionGraphExtension<T extends Pick<FhirExtension,"url
       else (sourceExtensions ??= []).push(field);
       break;
     }
-    case "opaque":{const span=parseOpaqueSpan(field);if(span)opaque.push(span);break;}
+    case "opaque": {
+      const span = parseOpaqueSpan(field);
+      if (span) opaque.push(span);
+      else (sourceExtensions ??= []).push(field);
+      break;
+    }
     case "coverage":if(!coverage)coverage=field;break;
     case "primaryAdministrationStart":
       if (!start) {

@@ -231,13 +231,14 @@ describe("published package entrypoints", () => {
 });
 
 
-it("accepts typed current duration annotations and literal weekday codes from the distribution", () => {
+it("checks current wire choices and strict version boundaries from the distribution", () => {
   const directory = mkdtempSync(join(ROOT_DIR, ".declaration-consumer-"));
   try {
     const entry = join(directory, "consumer.ts");
     writeFileSync(entry, `
-      import { FhirDayOfWeek, type FhirDosage, type FhirR6DosageInstruction, type FhirExtension,
-        type FhirR6Extension, type FhirTimingRepeat } from "ezmedicationinput";
+      import { FhirDayOfWeek, EventTiming, type FhirDosage, type FhirR6DosageInstruction, type FhirExtension,
+        type FhirR6Extension, type FhirTimingRepeat, type FhirR6TimingRepeat, type FhirR6Dosage,
+        type FhirElement, type FhirReference, type FhirR6RelativeTime } from "ezmedicationinput";
       const annotation: FhirR6Extension = { url: "urn:clinic:duration", valueDuration: {
         value: 30, comparator: "~", system: "http://unitsofmeasure.org", code: "min"
       } };
@@ -274,7 +275,42 @@ it("accepts typed current duration annotations and literal weekday codes from th
         { url: "urn:clinic:PositiveInt", valuePositiveInt: 2, _valuePositiveInt: r6Date._valueDate },
         { url: "urn:clinic:UnsignedInt", valueUnsignedInt: 0, _valueUnsignedInt: r6Date._valueDate },
       ];
-      void [current, r5, invalidWeekday, invalidR5, r5Date, r6Date, r5PrimitiveAnnotations, r6PrimitiveAnnotations];
+      const contact: FhirR6Extension = { url: "urn:clinic:telephone", valueContactPoint: {
+        system: "phone", value: "+1-555-0100", use: "work", _value: { id: "authored-phone" }
+      } };
+      const literalEvents: FhirR6TimingRepeat = { when: ["ACM", EventTiming.Morning, null],
+        _when: [null, null, { id: "unspecified-event" }] };
+      const r5Events: FhirTimingRepeat = { when: ["ACM", EventTiming.Morning] };
+      // @ts-expect-error event codes remain a bounded vocabulary
+      const invalidEvent: FhirR6TimingRepeat = { when: ["invented-event"] };
+      // @ts-expect-error R6 offsets do not belong to R5 Timing.repeat
+      const invalidOffset: FhirDosage = { timing: { repeat: { startOffset: { value: 1, unit: "h" } } } };
+      // @ts-expect-error R5 general Quantity has no approximate comparator
+      const invalidQuantity: FhirExtension = { url: "urn:clinic:quantity", valueQuantity: { value: 5, comparator: "~" } };
+      // @ts-expect-error R5 Ratio numerator retains the R5 comparator set
+      const invalidRatio: FhirExtension = { url: "urn:clinic:ratio", valueRatio: { numerator: { value: 2, comparator: "~" } } };
+      // @ts-expect-error R5 extension Timing has no R6 period offsets
+      const invalidTiming: FhirExtension = { url: "urn:clinic:timing", valueTiming: { repeat: { startOffset: { value: 2, unit: "h" } } } };
+      // @ts-expect-error R5 site annotations retain strict R5 quantities
+      const invalidSite: FhirDosage = { site: { extension: [annotation] } };
+      // @ts-expect-error R5 Element annotations retain strict R5 quantities
+      const invalidElement: FhirElement = { extension: [annotation] };
+      // @ts-expect-error R5 Reference annotations retain strict R5 quantities
+      const invalidReference: FhirReference = { extension: [annotation] };
+      const nativeValues: FhirR6Extension[] = [
+        { url: "urn:clinic:concept", valueCodeableConcept: { extension: [annotation] } },
+        { url: "urn:clinic:coding", valueCoding: { code: "dose", _code: { extension: [annotation] } } },
+        { url: "urn:clinic:range", valueRange: { low: { value: 1, extension: [annotation] } } },
+        { url: "urn:clinic:expression", valueExpression: { expression: "%weight", extension: [annotation] } },
+        { url: "urn:clinic:ratio", valueRatio: { numerator: { value: 2, comparator: "~" } } },
+        { url: "urn:clinic:timing", valueTiming: { repeat: { startOffset: { value: 2, unit: "h" } } } }
+      ];
+      const nativeSite: FhirR6Dosage = { site: { extension: [annotation],
+        reference: { reference: "BodyStructure/left-arm", extension: [annotation] } } };
+      const nativeBoundary: FhirR6RelativeTime = { contextReference: { reference: "Observation/anchor", extension: [annotation] } };
+      void [current, r5, invalidWeekday, invalidR5, r5Date, r6Date, r5PrimitiveAnnotations, r6PrimitiveAnnotations,
+        contact, literalEvents, r5Events, invalidEvent, invalidOffset, invalidQuantity, invalidRatio, invalidTiming,
+        invalidSite, invalidElement, invalidReference, nativeValues, nativeSite, nativeBoundary];
     `);
     execFileSync(process.execPath, [join(ROOT_DIR, "node_modules/typescript/bin/tsc"), "--noEmit", "--strict",
       "--skipLibCheck", "false", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "Bundler", entry],

@@ -1711,8 +1711,10 @@ describe("round34 positional clock primitive annotations", () => {
     for (const mixed of [false, true]) {
       const timing = { repeat: {
         frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
-        ...(mixed ? { when: [EventTiming.Morning] } : {}),
-        timeOfDay: clocks, _timeOfDay: notes,
+        ...(mixed ? { when: [EventTiming.Morning], extension: clocks.map((clock, index) => ({
+          url: TIMING_ADDITIONAL_CLOCK_EXTENSION_URL,
+          ...(clock !== null ? { valueTime: clock } : {}), _valueTime: notes[index]
+        })) } : { timeOfDay: clocks, _timeOfDay: notes }),
       } };
       // JSON is the public wire boundary, including legal primitive null slots.
       const source = persist(boundary === "R5"
@@ -1980,6 +1982,7 @@ describe("quantity windows and infusion minute aliases", () => {
         denominator: { value: 24, code: "h" }
       });
       expect(rows[0].asNeeded).toBe(true);
+      expect(rows[0].asNeededFor).toEqual([{ text: "pain", coding: [{ system: "http://snomed.info/sct", code: "22253000", display: "Pain" }] }]);
     }
   });
 

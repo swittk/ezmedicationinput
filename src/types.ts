@@ -113,6 +113,8 @@ export interface FhirR6Extension extends Omit<FhirExtension, "extension" | "valu
   valueTiming?: FhirR6Timing;
   valueReference?: FhirR6Reference;
   valueCodeableReference?: FhirR6CodeableReference;
+  /** Retained ContactPoint content is opaque to medication semantics. */
+  valueContactPoint?: Record<string, unknown>;
 }
 
 export interface FhirR6Element extends Omit<FhirElement, "extension"> {
@@ -514,7 +516,7 @@ export interface FhirTimingRepeat extends FhirElement {
   timeOfDay?: Array<string | null>;
   /** Primitive metadata corresponding positionally to timeOfDay. */
   _timeOfDay?: Array<FhirPrimitiveElement | null>;
-  when?: Array<EventTiming | null>;
+  when?: Array<`${EventTiming}` | null>;
   /** Primitive metadata corresponding positionally to when. */
   _when?: Array<FhirPrimitiveElement | null>;
   /** Exact event offset in minutes. */

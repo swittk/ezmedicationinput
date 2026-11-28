@@ -8528,3 +8528,107 @@ describe("fresh extension field ownership", () => {
     expect(JSON.stringify(marker)).toBe(before);
   });
 });
+
+
+describe("compatible anatomical features at independent wire boundaries", () => {
+  const cases = [
+    { text: "ear canal", code: "181178004:272741003=51440002", en: /both ear canals/u, th: /ช่องหูทั้งสองข้าง/u, drops: 2 },
+    { text: "both ear canals", code: "181178004", en: /both ear canals/u, th: /ช่องหูทั้งสองข้าง/u, drops: 2 },
+    { text: "ear canal", code: "181178004", en: /ear canal/u, th: /ช่องหู/u, drops: 1 },
+    { text: "left foot", code: "731075006", en: /left.*sole|sole.*left foot/u, th: /ฝ่าเท้าซ้าย/u },
+    { text: "sole of foot", code: "22335008", en: /left.*sole|sole.*left foot/u, th: /ฝ่าเท้าซ้าย/u },
+    { text: "right foot", code: "731075006", en: /right.*sole|sole.*right foot/u, th: /ฝ่าเท้าขวา/u },
+    { text: "left foot", code: "56459004", en: /left foot/u, th: /เท้าซ้าย/u },
+    { text: "left foot", code: "731075006:272741003=24028007", en: /right.*sole|sole.*right foot/u, th: /ฝ่าเท้าขวา/u },
+  ];
+  for (const value of cases) it.each(["R5", "R6"] as const)(`${value.text} and ${value.code} preserve compatible features through %s`, boundary => {
+    const site = { text: value.text, coding: [{ system: "http://snomed.info/sct", code: value.code,
+      _code: { id: "authored-site-code" } }], extension: [{ url: "urn:clinic:site-note", valueString: "Keep original anatomy" }] };
+    const doseAndRate = [{ doseQuantity: { value: 1, unit: value.drops ? "drop" : "g" } }];
+    const timing = { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["09:00:00"] } };
+    const r5: FhirDosage[] = [{ site, doseAndRate, timing }];
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{ site: { concept: site }, doseAndRate, timing }] }] };
+    const input = boundary === "R5" ? r5 : r6, before = JSON.stringify(input);
+    const native = importCanonicalCourse(input);
+    for (const source of [input, native]) {
+      const en = formatSig(source, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(source, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(value.en); expect(th).toMatch(value.th);
+      if (value.drops === 1) { expect(en).not.toContain("both"); expect(th).not.toContain("ทั้งสอง"); }
+      const projected = projectCanonicalCourse(importCanonicalCourse(source));
+      expect(projected.fhir[0].site).toEqual(site);
+      expect(projected.fhirNext.step[0].component[0].site?.concept).toEqual(site);
+      expect(projected.fhir[0].doseAndRate).toEqual(doseAndRate);
+      expect(projected.fhirNext.step[0].component[0].doseAndRate).toEqual(doseAndRate);
+      if (value.drops) {
+        const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+        expect(nextDueDoses(source, { ...query, limit: 1 })).toEqual(["2026-12-01T09:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: source, ...query, durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: value.drops, unit: "drop" });
+      }
+    }
+    expect(JSON.stringify(input)).toBe(before);
+  });
+});
+
+describe("retained header locale selection", () => {
+  const translated = "ใช้ยาตามคำแนะนำของแพทย์";
+  const input: FhirR6DosageInstruction = { renderedInstruction: "Use as directed by the clinician.",
+    _renderedInstruction: { id: "authored-header", extension: [{ url: "http://hl7.org/fhir/StructureDefinition/translation",
+      extension: [{ url: "lang", valueCode: "th" }, { url: "content", valueString: translated }] }] }, step: [] };
+  it.each([
+    { locale: "th" }, { i18n: { locale: "th" } }, { locale: "en", i18n: { locale: "th" } },
+    { i18n: { inherit: "th" } }
+  ])("uses the existing resolved locale for an independent text-only header: %j", options => {
+    const before = JSON.stringify(input), native = importCanonicalCourse(input);
+    expect(fromFhir(input, options).longText).toContain(translated);
+    expect(formatCanonicalCourse(native, "long", options)).toContain(translated);
+    expect(projectCanonicalCourse(native).fhirNext._renderedInstruction).toEqual(input._renderedInstruction);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+  it("retains base wording when no selected translation exists", () => {
+    expect(fromFhir(input, { locale: "en" }).longText).toContain(input.renderedInstruction);
+    expect(formatCanonicalCourse(importCanonicalCourse(input), "long").length).toBeGreaterThan(0);
+  });
+});
+
+it.each([false, true])("retains an independent opaque graph span with annotation-only text: %s", baseText => {
+  const opaque: FhirExtension = { id: "opaque-span", url: "opaque", extension: [
+    { url: "start", valueInteger: 11 }, { url: "end", valueInteger: 22 },
+    { url: "text", ...(baseText ? { valueString: "clinic note" } : {}), _valueString: { id: "opaque-text", extension: [
+      { url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+        { url: "lang", valueCode: "th" }, { url: "content", valueString: "หมายเหตุคลินิก" }
+      ] }
+    ] } }, { url: "urn:clinic:opaque-note", valueString: "Preserve this sibling" }
+  ] };
+  const marker: FhirExtension = { url: MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, extension: [
+    { url: "action", extension: [{ url: "force", valueCode: AdviceForce.Instruction },
+      { url: "predicateLemma", valueString: "wash" }, { url: "spanStart", valueInteger: 0 },
+      { url: "spanEnd", valueInteger: 10 }, { url: "sourceText", valueString: "Wash hands" },
+      { url: "argument", extension: [{ url: "role", valueCode: AdviceArgumentRole.Site }, { url: "text", valueString: "hands" }] }
+    ] }, opaque
+  ] };
+  const before = JSON.stringify(marker), graph = parseInstructionGraphExtension([marker])!;
+  expect(graph.actions).toHaveLength(1);
+  expect(graph.actions[0].predicate.lemma).toBe("wash");
+  const saved = buildInstructionGraphExtension(graph)!;
+  expect(saved.extension?.filter(value => value.url === "opaque")).toEqual([opaque]);
+  expect(JSON.stringify(marker)).toBe(before);
+});
+
+
+it("retains a valid opaque ContactPoint extension on independent current wire", () => {
+  const contact: FhirR6Extension = { url: "urn:clinic:telephone", valueContactPoint: {
+    system: "phone", value: "+1-555-0100", use: "work", _value: { id: "authored-phone" },
+    period: { start: "2026-01-01" }, extension: [{ url: "urn:clinic:phone-note", valueString: "Direct clinic line" }]
+  } };
+  const input: FhirR6DosageInstruction = { extension: [contact], step: [{ component: [{ extension: [contact],
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: ["ACM"] } }
+  }] }] };
+  const before = JSON.stringify(input), projected = projectCanonicalCourse(importCanonicalCourse(input));
+  expect(projected.fhirNext.extension).toContainEqual(contact);
+  expect(projected.fhirNext.step[0].component[0].extension).toContainEqual(contact);
+  expect(projected.fhir[0].extension).toContainEqual(contact);
+  expect(projected.fhirNext.step[0].component[0].timing?.repeat?.when).toEqual(["ACM"]);
+  expect(JSON.stringify(input)).toBe(before);
+});

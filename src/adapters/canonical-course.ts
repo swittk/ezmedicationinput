@@ -18,6 +18,7 @@ import { projectNativeR5Course } from "./r5-course";
 import type {
   FhirDosage,
   FhirDayOfWeek,
+  EventTiming,
   EzDosage,
   FhirR6Dosage,
   FhirR6DosageInstruction,
@@ -399,7 +400,7 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
       courseLengthRange: rangeFromFhir(r.boundsRange),
       calendarWindow: r.boundsPeriod,
       clocks: r.timeOfDay !== undefined ? getTimingClocks(r) : annotations?.clocks,
-      anchors: timingPrimitiveValues(r.when),
+      anchors: timingPrimitiveValues(r.when) as EventTiming[] | undefined,
       dayOfWeek: timingPrimitiveValues(r.dayOfWeek) as FhirDayOfWeek[] | undefined,
       offset: annotations?.offset ?? r.offset,
       offsetMin: annotations?.offsetMin,
