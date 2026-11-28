@@ -140,7 +140,7 @@ import type { BoundaryPlan } from "./hpsg/signature";
 import { createBoundaryPlan, takeBoundaryParsedState } from "./regimen/planner";
 import {
   buildRegimenGraph, regimenMemberSequences,
-  scopeSequentialPhaseSemantics, expandRegimenAdjustmentPhases, type RegimenGraph
+  scopeDelayedTargetAdministrations, scopeSequentialPhaseSemantics, expandRegimenAdjustmentPhases, type RegimenGraph
 } from "./regimen/regimen";
 import {
   administrationTargetProjections,
@@ -537,7 +537,8 @@ function expandMealDashSegments(
   options?: ParseOptions
 ): ReturnType<typeof parseSigSegments> {
   if (!options?.enableMealDashSyntax) {
-    return segments;
+    // Current members can split; source-plan relation indices stay unchanged.
+    return [...segments];
   }
   const expanded: ReturnType<typeof parseSigSegments> = [];
   for (const segment of segments) {
@@ -849,8 +850,14 @@ function composeParsedStates(
   scopeCoordinatedSegmentStates(states, boundaryPlan, segments, input);
   scopeTrailingSharedDuration(states, segments);
   scopeTrailingSharedNegativeInstructions(states, boundaryPlan, segments, input);
+  let regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
+  // Delayed targets inherit the complete source donor before its anchors split.
+  if (regimenGraph.administrationDependencies)
+    scopeDelayedTargetAdministrations(states, segments, regimenGraph);
+  const memberCount = states.length;
   scopeMedicationConditionTargets(states, boundaryPlan, segments);
-  const regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
+  if (states.length !== memberCount)
+    regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
   scopeSequentialPhaseSemantics(states, segments, regimenGraph, input, options);
   const timingComposition = states.length > 1
     ? composeCoordinatedTimingAnchors(states, boundaryPlan, segments, input)

@@ -6273,3 +6273,57 @@ describe("selected dated successor cutoff ownership", () => {
     expect(parsed.input).toBe(source);
   });
 });
+
+
+describe("source relationships after selective clock expansion", () => {
+  const base = "Instill 1 drop right eye at 08:00 and 20:00 for 4 doses, wait 5 minutes, then 2 drops left eye";
+  const query = { orderedAt: "2026-12-04T00:00:00Z", from: "2026-12-04T00:00:00Z", timeZone: "UTC", limit: 12 };
+  const ordinaryRight = ["2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00",
+    "2026-12-05T08:00:00+00:00", "2026-12-05T20:00:00+00:00"];
+  const heldRight = ["2026-12-04T08:00:00+00:00", "2026-12-05T08:00:00+00:00",
+    "2026-12-05T20:00:00+00:00", "2026-12-06T08:00:00+00:00"];
+  const leftDates = ["2026-12-04T08:05:00+00:00", "2026-12-04T20:05:00+00:00",
+    "2026-12-05T08:05:00+00:00", "2026-12-05T20:05:00+00:00"];
+  it.each([false, true])("keeps the delayed eye's original schedule when Friday hold=%s", held => {
+    const source = base + (held ? "; skip the right-eye evening dose on Fridays" : "");
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    const native = importCanonicalCourse(parsed), projected = projectCanonicalCourse(native);
+    const expected = [...(held ? heldRight : ordinaryRight), ...leftDates].sort();
+    for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = structuredClone(input), current = importCanonicalCourse(input);
+      const members = current.stages.flatMap(stage => stage.administrations);
+      const right = members.filter(member => member.target?.coding?.some(code => code.code === "1290032005"));
+      const left = members.filter(member => member.target?.coding?.some(code => code.code === "1290031003"));
+      expect(right).toHaveLength(held ? 2 : 1);
+      expect(left).toHaveLength(1);
+      for (const member of right) expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(left[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "drop" });
+      expect(left[0].delayMinutes).toBe(5);
+      expect(left[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+      expect(left[0].schedule?.recurrence?.count).toBe(4);
+      expect(left[0].schedule?.recurrence?.sharedCount).toBeUndefined();
+      expect(left[0].excludedWeekdays).toBeUndefined();
+      if (held) {
+        const evening = right.find(member => member.schedule?.recurrence?.clocks?.[0] === "20:00:00")!;
+        const morning = right.find(member => member.schedule?.recurrence?.clocks?.[0] === "08:00:00")!;
+        expect(evening.excludedWeekdays).toEqual([FhirDayOfWeek.Friday]);
+        expect(morning.excludedWeekdays).toBeUndefined();
+        expect(morning.schedule?.recurrence?.sharedCount?.count).toBe(4);
+        expect(evening.schedule?.recurrence?.sharedCount).toEqual(morning.schedule?.recurrence?.sharedCount);
+      } else expect(right[0].schedule?.recurrence?.count).toBe(4);
+      expect(nextDueDoses(input, query)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 12, unit: "drop" });
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(held ? 5 : 6);
+      const late = { ...query, from: "2026-12-05T00:00:00Z" };
+      expect(nextDueDoses(input, late)).toEqual(expected.filter(at => at >= late.from));
+      expect(calculateTotalUnits({ dosage: input, ...late, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(held ? 7 : 6);
+      expect(current.instruction).toBe(source);
+      expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});

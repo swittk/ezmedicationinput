@@ -297,6 +297,30 @@ function isAdministrationRate(quantity: CanonicalSigClause["clinicalQuantity"]):
       quantity.denominators.some(term => term.dimension === "time"));
 }
 
+/** Inherit a source administration before selective target/clock partitioning. */
+export function scopeDelayedTargetAdministrations(
+  states: readonly ParserState[], segments: readonly HpsgSigSegment[], graph: RegimenGraph
+): void {
+  for (const dependency of graph.administrationDependencies ?? []) {
+    const donor = states[dependency.from]?.primaryClause;
+    const recipient = states[dependency.to]?.primaryClause;
+    if (!donor?.dose || !donor.schedule || !recipient) continue;
+    const donorStart = segments[dependency.from]?.start ?? 0;
+    const recipientStart = segments[dependency.to]?.start ?? 0;
+    recipient.dose = recipient.dose ?? cloneInheritedValue(donor.dose, donorStart, recipientStart);
+    recipient.method = recipient.method ?? cloneInheritedValue(donor.method, donorStart, recipientStart);
+    recipient.route = recipient.route ?? cloneInheritedValue(donor.route, donorStart, recipientStart);
+    recipient.schedule = {
+      ...cloneInheritedValue(donor.schedule, donorStart, recipientStart),
+      administrationOffsetMinutes: (donor.schedule.administrationOffsetMinutes ?? 0) + dependency.delayMinutes
+    };
+    appendEvidence(recipient.evidence, {
+      rule: "hpsg.regimen.delayed-target-administration", spans: [],
+      note: "The target inherits this administration's arguments and base schedule with the explicit intervening wait."
+    });
+  }
+}
+
 /**
  * License sequential schedule inheritance on the typed regimen graph before
  * canonical clauses are lowered to FHIR. A complete predecessor phase owns
@@ -332,24 +356,6 @@ export function scopeSequentialPhaseSemantics(
         scheduleFields: ["count"],
         note: "The relative interval locates one administration unless a recurrence is independently stated." });
     }
-  }
-  for (const dependency of graph.administrationDependencies ?? []) {
-    const donor = states[dependency.from]?.primaryClause;
-    const recipient = states[dependency.to]?.primaryClause;
-    if (!donor?.dose || !donor.schedule || !recipient) continue;
-    const donorStart = segments[dependency.from]?.start ?? 0;
-    const recipientStart = segments[dependency.to]?.start ?? 0;
-    recipient.dose = recipient.dose ?? cloneInheritedValue(donor.dose, donorStart, recipientStart);
-    recipient.method = recipient.method ?? cloneInheritedValue(donor.method, donorStart, recipientStart);
-    recipient.route = recipient.route ?? cloneInheritedValue(donor.route, donorStart, recipientStart);
-    recipient.schedule = {
-      ...cloneInheritedValue(donor.schedule, donorStart, recipientStart),
-      administrationOffsetMinutes: (donor.schedule.administrationOffsetMinutes ?? 0) + dependency.delayMinutes
-    };
-    appendEvidence(recipient.evidence, {
-      rule: "hpsg.regimen.delayed-target-administration", spans: [],
-      note: "The target inherits this administration's arguments and base schedule with the explicit intervening wait."
-    });
   }
   const relativePhaseStarts = new Map<number, number | null>();
   for (const edge of graph.sequences) {
