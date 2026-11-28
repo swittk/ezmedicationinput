@@ -3661,7 +3661,11 @@ function pushActionIfUnique(
     const nextScore = actionSemanticScore(frame);
     if (
       nextScore > existingScore ||
-      nextScore === existingScore && sourceBackedTimeExtension(existing, frame)
+      nextScore === existingScore && (sourceBackedTimeExtension(existing, frame) ||
+        // The selected temporal daughter can refine the same full occurrence
+        // without increasing its argument score; retain every existing fact.
+        !appendIfNew && sameSourceAction && existing.force === frame.force &&
+        existing.args.length === frame.args.length && selectedAdviceFrameMatchesGraph(existing, frame))
     ) target[existingIndex] = frame;
     return false;
   }

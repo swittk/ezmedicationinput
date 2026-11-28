@@ -1832,3 +1832,142 @@ describe("selected instruction object and scope presentation", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+
+describe("selected calendar argument refinement retains one warning occurrence", () => {
+  const fixtures = [
+    {
+      name: "all-right-friday",
+      source: "Instill 1 drop in the right eye and left eye at 08:00 and 20:00; skip the right-eye dose on Fridays",
+      rightDue: ["2026-12-05T08:00:00+00:00", "2026-12-05T20:00:00+00:00"],
+      leftDue: ["2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00", "2026-12-05T08:00:00+00:00", "2026-12-05T20:00:00+00:00"],
+      warnings: ["the right-eye dose"], windowDays: 2,
+    },
+    {
+      name: "exact-no-exclusion",
+      source: "Instill 1 drop in the right eye and left eye at 08:00 and 20:00 for 3 doses",
+      rightDue: ["2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00", "2026-12-05T08:00:00+00:00"],
+      leftDue: ["2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00", "2026-12-05T08:00:00+00:00"],
+      warnings: [], windowDays: 7,
+    },
+    {
+      name: "exact-one-target",
+      source: "Instill 1 drop in the right eye and left eye at 08:00 and 20:00 for 3 doses; skip the right-eye evening dose on Fridays",
+      rightDue: ["2026-12-04T08:00:00+00:00", "2026-12-05T08:00:00+00:00", "2026-12-05T20:00:00+00:00"],
+      leftDue: ["2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00", "2026-12-05T08:00:00+00:00"],
+      warnings: ["the right-eye evening dose"], windowDays: 7,
+    },
+    {
+      name: "exact-two-targets",
+      source: "Instill 1 drop in the right eye and left eye at 08:00 and 20:00 for 3 doses; skip the right-eye evening dose on Fridays; skip the left-eye morning dose on Fridays",
+      rightDue: ["2026-12-04T08:00:00+00:00", "2026-12-05T08:00:00+00:00", "2026-12-05T20:00:00+00:00"],
+      leftDue: ["2026-12-04T20:00:00+00:00", "2026-12-05T08:00:00+00:00", "2026-12-05T20:00:00+00:00"],
+      warnings: ["the right-eye evening dose", "the left-eye morning dose"], windowDays: 7,
+    },
+    {
+      name: "civil-cap-no-exclusion",
+      source: "Instill 1 drop in the right eye and left eye at 08:00 and 20:00 for 3 doses, maximum 1 dose per day",
+      rightDue: ["2026-12-04T08:00:00+00:00", "2026-12-05T08:00:00+00:00", "2026-12-06T08:00:00+00:00"],
+      leftDue: ["2026-12-04T08:00:00+00:00", "2026-12-05T08:00:00+00:00", "2026-12-06T08:00:00+00:00"],
+      warnings: [], windowDays: 7,
+    },
+  ] as const;
+  const query = { orderedAt: "2026-12-04T00:00:00Z", from: "2026-12-04T00:00:00Z", timeZone: "UTC" };
+  it.each(fixtures)("preserves the selected temporal daughter: $name", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = structuredClone(parsed);
+    const native = importCanonicalCourse(parsed), initial = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(initial.fhir)), JSON.parse(JSON.stringify(initial.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const projected = projectCanonicalCourse(course);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      for (const member of members) {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+        const graph = member.syntax?.instructionGraph;
+        const warnings = graph?.actions.filter(action => action.predicate.lemma === "withhold-administration") ?? [];
+        expect(warnings).toHaveLength(fixture.warnings.length);
+        for (const target of fixture.warnings) {
+          const frame = warnings.find(action => action.args.some(argument =>
+            argument.role === AdviceArgumentRole.Object && argument.text === target))!;
+          expect(frame).toBeDefined();
+          expect(frame.sourceText).toBe("skip " + target + " on Fridays");
+          const time = frame.args.find(argument => argument.role === AdviceArgumentRole.Time)!;
+          expect(time).toMatchObject({ text: "Fridays", relation: AdviceRelation.On });
+          expect(time.span).toBeDefined();
+          expect(graph!.sourceText.slice(time.span!.start, time.span!.end)).toBe("Fridays");
+          expect(frame.span.start).toBeLessThan(time.span!.start);
+          expect(frame.span.end).toBe(time.span!.end);
+          const selected = member.syntax?.additionalInstructions?.flatMap(instruction => instruction.frames ?? [])
+            .find(action => action.span.start === frame.span.start && action.span.end === frame.span.end);
+          expect(selected).toBeDefined();
+          const { sequenceIndex: _selectedIndex, ...selectedMeaning } = selected!;
+          expect(frame).toMatchObject(selectedMeaning);
+        }
+        // Check one realization per action within this member. Instructions
+        // remain on every clinical member that already owns the source.
+        const single = { kind: "course" as const, stages: [{ administrations: [member] }] };
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(single, "long", { locale, realizationMode: "normalized" });
+          const current = text.split(locale === "en" ? "; original directions:" : "; ข้อความเดิม:")[0];
+          for (const target of fixture.warnings) {
+            expect(current.match(new RegExp("(?:skip|withhold) " + target + " on Fridays", "giu"))).toHaveLength(1);
+          }
+        }
+      }
+      for (const [code, dates] of [["1290032005", fixture.rightDue], ["1290031003", fixture.leftDue]] as const) {
+        const rows = projected.fhir.filter(row => row.site?.coding?.some(coding => coding.code === code));
+        expect(rows.length).toBeGreaterThan(0);
+        expect(nextDueDoses(rows, { ...query, limit: dates.length })).toEqual(dates);
+        expect(calculateTotalUnits({ dosage: rows, ...query, durationValue: fixture.windowDays, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: dates.length, unit: "drop" });
+      }
+      const dates = [...fixture.rightDue, ...fixture.leftDue].sort();
+      expect(nextDueDoses(input, { ...query, limit: dates.length })).toEqual(dates);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: fixture.windowDays, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: dates.length, unit: "drop" });
+      expect(course.instruction).toBe(fixture.source);
+      expect(projected.fhirNext.renderedInstruction).toBe(fixture.source);
+      expect(projectCanonicalCourse(importCanonicalCourse(input))).toStrictEqual(projected);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed.input).toBe(fixture.source);
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it.each(["r5", "r6"] as const)("leaves independent source-free %s warnings and annotations intact", version => {
+    const translation = { url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+      { url: "lang", valueCode: "th" }, { url: "content", valueString: "ข้อความจากคลินิก: หลีกเลี่ยงแสงแดด" }
+    ] };
+    const note = { url: "https://example.test/source-free-warning-note", valueString: "Keep supplied advice annotation" };
+    const row = { timing: { repeat: { count: 3, frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
+      timeOfDay: ["08:00:00", "20:00:00"] } },
+      site: version === "r5" ? { coding: [{ system: SNOMED_SYSTEM, code: "1290032005" }] }
+        : { concept: { coding: [{ system: SNOMED_SYSTEM, code: "1290032005" }] } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      additionalInstruction: [{ coding: [{ system: SNOMED_SYSTEM, code: "418521000" }],
+        _text: { extension: [translation] }, extension: [note] }] };
+    const current = version === "r5" ? [row] : { step: [{ component: [row] }] };
+    const saved = structuredClone(current), native = importCanonicalCourse(current);
+    const initial = projectCanonicalCourse(native);
+    const dates = ["2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00", "2026-12-05T08:00:00+00:00"];
+    for (const input of [current, native, JSON.parse(JSON.stringify(initial.fhir)), JSON.parse(JSON.stringify(initial.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      expect(course.stages[0].administrations[0].target?.coding).toContainEqual(expect.objectContaining({
+        system: SNOMED_SYSTEM, code: "1290032005"
+      }));
+      for (const rows of [projected.fhir, projected.fhirNext.step![0].component]) {
+        const warning = rows[0].additionalInstruction![0];
+        expect(warning.coding).toContainEqual(expect.objectContaining({ system: SNOMED_SYSTEM, code: "418521000" }));
+        expect(warning._text?.extension).toContainEqual(translation);
+        expect(warning.extension).toContainEqual(note);
+      }
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("ข้อความจากคลินิก: หลีกเลี่ยงแสงแดด");
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual(dates);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 3, unit: "drop" });
+      expect(input).toStrictEqual(before);
+    }
+    expect(current).toStrictEqual(saved);
+  });
+});
