@@ -16731,3 +16731,10 @@ Preview retains selected header translations, maximum-only periods and complete 
 Metric spoon quantities retain their established dimensional conversion factors, including patient-weight denominators. Registered compound activity units still share their comparison identity without rewriting authored quantity values, labels or codes. Explicit procedure-duration leads retain their duration and following event after a dotted unit; independent relative instructions keep their separate boundary.
 
 Selected calendar advice retains a more complete Time daughter for the same source occurrence when all existing structured facts are preserved. This lets preview associate the original instruction with its complete graph action. Current native timing coding remains authoritative when generated metadata is added. Registered morning shorthand keeps its compatible standard identity, while lexical evening and standard afternoon remain distinct. Numeric cycle fixtures carry conformant Duration coding and retain their existing clinical and annotation assertions.
+
+
+## 2026-11-28 — Keep source dependencies and calculation identities intact
+
+Delayed target administrations inherit the original donor's complete schedule before selective clock partitioning. The current composition worklist has its own segment array, so splitting a target leaves the authored source relationships intact. The recipient keeps its independently authored dose, count and delay. Existing sequential phase semantics remain in their established position.
+
+Weight-resolved quantities reuse the existing coded calculation-unit owner. Spoon conversion factors and per-period limits are evaluated in the correct basis while authored quantities, labels and codes remain unchanged. Short previews share the existing cadence decision: a selected event supplies its identity once, while an independently authored cadence and custom formatter result retain their meaning. Clinical coverage checks exact dates and supply, source, current native and FHIR facts, and complete unchanged controls.
