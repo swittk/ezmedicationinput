@@ -16738,3 +16738,10 @@ Selected calendar advice retains a more complete Time daughter for the same sour
 Delayed target administrations inherit the original donor's complete schedule before selective clock partitioning. The current composition worklist has its own segment array, so splitting a target leaves the authored source relationships intact. The recipient keeps its independently authored dose, count and delay. Existing sequential phase semantics remain in their established position.
 
 Weight-resolved quantities reuse the existing coded calculation-unit owner. Spoon conversion factors and per-period limits are evaluated in the correct basis while authored quantities, labels and codes remain unchanged. Short previews share the existing cadence decision: a selected event supplies its identity once, while an independently authored cadence and custom formatter result retain their meaning. Clinical coverage checks exact dates and supply, source, current native and FHIR facts, and complete unchanged controls.
+
+
+## 2026-11-28 — Avoid work before calendar and display ownership is known
+
+Calendar withholding rules now check their existing source-position and weekday requirements before resolving the selected target. The admitted activity-day path retains its existing target behavior. Target extraction, vocabulary, polarity and clinical facts are unchanged.
+
+Shared-warning display compares existing source coordinates directly when no span shift is required. Nonzero origins retain the existing detached rebasing path. Complete graph comparison and display credit remain unchanged, preserving independently authored warnings, current dose guards, source data and complete custom formatter results.
