@@ -709,11 +709,17 @@ function sharedInstructionDisplayView(clause: CanonicalSigClause, source: string
     const selected = instructionGraphAdviceAssociation(graph, row, true);
     if (selected.representedActionIndices.length !== row.frames.length) return undefined;
   }
+  const instructions = clause.additionalInstructions?.map(({ evidence: _evidence, ...row }) => row);
+  // Full-course coordinates need no detached rebasing; this display view is read-only.
+  if (origin === 0) return {
+    graph: graph.sourceText === source ? graph : { ...graph, sourceText: source },
+    instructions
+  };
   const selected: CanonicalSigClause = cloneStructuredValue({
     kind: "administration", rawText: graph.sourceText,
     raw: { start: 0, end: graph.sourceText.length, text: graph.sourceText },
     instructionGraph: graph,
-    additionalInstructions: clause.additionalInstructions?.map(({ evidence: _evidence, ...row }) => row),
+    additionalInstructions: instructions,
     evidence: [], leftovers: [], confidence: 1
   });
   shiftCanonicalSigClauses([selected], origin);
