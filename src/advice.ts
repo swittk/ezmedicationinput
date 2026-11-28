@@ -215,10 +215,7 @@ interface AdviceFrameTemplate {
   force: AdviceForce;
   polarity?: AdvicePolarity;
   modality?: AdviceModality;
-  predicate: {
-    lemma: string;
-    semanticClass?: string;
-  };
+  predicate: AdviceFrame["predicate"];
   relation?: AdviceRelation;
   args: AdviceFrameTemplateArgument[];
 }
@@ -626,6 +623,7 @@ function buildAdviceFrameTemplateArgument(
 }
 
 function buildAdviceFrameTemplate(source: AdviceFrameTemplateSource): AdviceFrameTemplate {
+  const definition = getMedicationInstructionAction(source.predicate.lemma);
   const relation = mapAdviceRelation(source.relation);
   const args: AdviceFrameTemplateArgument[] = [];
   for (const arg of source.args) {
@@ -637,7 +635,12 @@ function buildAdviceFrameTemplate(source: AdviceFrameTemplateSource): AdviceFram
     modality: source.modality ? requiredEnumValue<AdviceModality>(AdviceModality, source.modality, "advice modality") : undefined,
     predicate: {
       lemma: source.predicate.lemma,
-      semanticClass: source.predicate.semanticClass
+      semanticClass: source.predicate.semanticClass,
+      display: definition?.display,
+      realizer: definition?.realizer,
+      realizerConfig: definition?.realizerConfig,
+      codings: definition && medicationInstructionActionCodings(definition),
+      i18n: definition?.i18n
     },
     relation,
     args
@@ -1036,23 +1039,23 @@ export function adviceTemplateRepresentsActions(
   if (!rule || frames.length !== rule.frames.length) return false;
   const remaining = rule.frames.slice();
   for (const frame of frames) {
-    const definition = getMedicationInstructionAction(frame.predicate.lemma);
-    if (frame.predicate.semanticComponents?.length ||
-        frame.predicate.display !== undefined && frame.predicate.display !== definition?.display ||
-        frame.predicate.realizer !== undefined && frame.predicate.realizer !== definition?.realizer ||
-        frame.predicate.realizerConfig !== undefined && !equalStructuredValues(frame.predicate.realizerConfig, definition?.realizerConfig) ||
-        !preservesAdviceCodings(frame.predicate.codings, definition && medicationInstructionActionCodings(definition)) ||
-        localizedValue(frame.predicate.i18n, locale) !== undefined &&
-          localizedValue(frame.predicate.i18n, locale) !== localizedValue(definition?.i18n, locale)) return false;
+    if (frame.predicate.semanticComponents?.length) return false;
+    const selectedLabel = localizedValue(frame.predicate.i18n, locale);
     const index = remaining.findIndex(template =>
       frame.predicate.lemma === template.predicate.lemma &&
       frame.predicate.semanticClass === template.predicate.semanticClass &&
       (frame.polarity ?? AdvicePolarity.Affirm) === (template.polarity ?? AdvicePolarity.Affirm) &&
       frame.modality === template.modality && frame.relation === template.relation &&
+      (frame.predicate.display === undefined || frame.predicate.display === template.predicate.display) &&
+      (frame.predicate.realizer === undefined || frame.predicate.realizer === template.predicate.realizer) &&
+      (frame.predicate.realizerConfig === undefined || equalStructuredValues(frame.predicate.realizerConfig, template.predicate.realizerConfig)) &&
+      preservesAdviceCodings(frame.predicate.codings, template.predicate.codings) &&
+      (selectedLabel === undefined || selectedLabel === localizedValue(template.predicate.i18n, locale)) &&
       correspondingAdviceArguments(template.args, frame.args, (expected, actual) => {
         const literal = expected.normalized;
-        if (normalizeAdditionalInstructionKey(actual.text) !== literal ||
-            normalizeAdditionalInstructionKey(actual.normalized ?? actual.text) !== literal ||
+        if (actual.text !== expected.text && normalizeAdditionalInstructionKey(actual.text) !== literal ||
+            actual.normalized !== undefined && actual.normalized !== actual.text &&
+              actual.normalized !== expected.text && normalizeAdditionalInstructionKey(actual.normalized) !== literal ||
             actual.conceptId !== expected.conceptId) return false;
         return preservesAdviceArgumentFacts(actual, expected);
       }));
