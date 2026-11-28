@@ -3984,13 +3984,16 @@ export function buildInstructionGraph(
     }
     return false;
   };
-  // Fragment recovery can begin inside a selected action's negator or modal.
-  // The unique containing whole-input action already owns that source scope.
+  // Fragment recovery can begin inside a selected action's negator, modal,
+  // or typed material nominal. The whole-input frame owns that source scope.
   const selectedSourceAction = (fragment: AdviceFrame): AdviceFrame => {
     let selected: AdviceFrame | undefined;
     for (const candidate of fullInputFrames) {
-      if (candidate.predicate.lemma !== fragment.predicate.lemma ||
-          candidate.span.start > fragment.span.start || fragment.span.end > candidate.span.end) continue;
+      if (candidate.span.start > fragment.span.start || fragment.span.end > candidate.span.end) continue;
+      if (candidate.predicate.lemma !== fragment.predicate.lemma && !candidate.args.some(argument =>
+        (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
+        argument.span && argument.span.start <= fragment.span.start && fragment.span.end <= argument.span.end
+      )) continue;
       if (selected) return fragment;
       selected = candidate;
     }
