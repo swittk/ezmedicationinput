@@ -8782,3 +8782,93 @@ describe("registered AM projection and independent morning cadence", () => {
     }
   });
 });
+
+
+describe("weight-resolved coded numerator identity", () => {
+  const ucum = "http://unitsofmeasure.org";
+  const note = { url: "urn:clinic:weight-dose-note", valueString: "Retain the current weight-based prescription" };
+  const valueNote = { url: "urn:clinic:weight-dose-value", valueString: "Preserve the supplied numeric value" };
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+  const repeat = { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00", "20:00:00"] };
+  const persist = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  const forms = (row: FhirDosage) => {
+    const current = [row], native = importCanonicalCourse(current), wire = projectCanonicalCourse(native);
+    return [current, native, persist(wire.fhir), persist(wire.fhirNext)];
+  };
+  const cases = [
+    { name: "code-only metric teaspoon", quantity: { value: 0.05, system: ucum, code: "5.mL/kg" }, maximum: 7.5, basis: "mL", total: 2, unit: "tsp", containerQuantity: 10 },
+    { name: "coded metric teaspoon with display", quantity: { value: 0.05, unit: "tsp/kg", system: ucum, code: "5.mL/kg" }, maximum: 7.5, basis: "mL", total: 2, unit: "tsp", containerQuantity: 10 },
+    { name: "uncoded metric teaspoon", quantity: { value: 0.05, unit: "tsp/kg" }, maximum: 7.5, basis: "mL", total: 2, unit: "tsp", containerQuantity: 10 },
+    { name: "annotated coded metric teaspoon", quantity: { value: 0.05, unit: "tsp/kg", system: ucum, code: "5.mL{metric}/kg" }, maximum: 7.5, basis: "mL", total: 2, unit: "tsp", containerQuantity: 10 },
+    { name: "coded metric tablespoon with display", quantity: { value: 0.05, unit: "tbsp/kg", system: ucum, code: "15.mL/kg" }, maximum: 22.5, basis: "mL", total: 2, unit: "tbsp", containerQuantity: 30 },
+    { name: "ordinary coded mass", quantity: { value: 0.5, unit: "mg/kg", system: ucum, code: "mg/kg" }, maximum: 15, basis: "mg", total: 20, unit: "mg", containerQuantity: 20 },
+  ];
+  it.each(cases)("applies the absolute daily maximum after resolving $name", fixture => {
+    const quantity = { ...fixture.quantity, id: "authored-dose", extension: [note], _value: { extension: [valueNote] } };
+    const maximum = { numerator: { value: fixture.maximum, unit: fixture.basis, system: ucum, code: fixture.basis, extension: [note] },
+      denominator: { value: 24, unit: "h", system: ucum, code: "h" } };
+    const source = `Give the prescribed weight-based dose at 08:00 and 20:00 daily; maximum ${fixture.maximum} ${fixture.basis} in 24 hours.`;
+    const row: FhirDosage = { text: source, extension: [note], timing: { repeat },
+      doseAndRate: [{ doseQuantity: quantity }], maxDosePerPeriod: [maximum] };
+    const saved = structuredClone(row);
+    for (const input of forms(row)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), wire = projectCanonicalCourse(course);
+      const result = calculateTotalUnits({ dosage: input, ...query, patientWeightKg: 20,
+        durationValue: 2, durationUnit: FhirPeriodUnit.Day, context: { containerValue: 120, containerUnit: fixture.basis } });
+      // At 20 kg, the spoon doses are5 mL/15 mL and the mass dose is10 mg.
+      // Each absolute cap admits one whole dose per 24 hours: two doses over two days.
+      expect(result).toMatchObject({ totalUnits: fixture.total, unit: fixture.unit,
+        totalContainers: 1, totalContainerQuantity: { value: fixture.containerQuantity, unit: fixture.basis } });
+      expect(result.explanation ?? "").not.toContain("unevaluable");
+      expect(course.stages[0].administrations[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+      expect(wire.fhir[0].doseAndRate).toEqual(row.doseAndRate);
+      expect(wire.fhir[0].maxDosePerPeriod).toEqual(row.maxDosePerPeriod);
+      expect(wire.fhir[0].extension).toContainEqual(note);
+      expect(wire.fhir[0].text).toBe(source);
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+    expect(row).toEqual(saved);
+  });
+
+  it.each([
+    { code: "U/kg", display: "units/kg", total: 80, unit: "U", unresolved: true },
+    { code: "[iU]/kg", display: "international units/kg", total: 40, unit: "[iU]", unresolved: false },
+  ])("retains substantive numerator identity for $code", fixture => {
+    const quantity = { value: 1, unit: fixture.display, system: ucum, code: fixture.code, extension: [note] };
+    const row: FhirDosage = { text: "Give the prescribed dose by body weight at 08:00 and 20:00; retain the supplied coded maximum.",
+      timing: { repeat }, doseAndRate: [{ doseQuantity: quantity }], maxDosePerPeriod: [{
+        numerator: { value: 30, unit: "international units", system: ucum, code: "[iU]" },
+        denominator: { value: 24, unit: "h", system: ucum, code: "h" } }] };
+    for (const input of forms(row)) {
+      const before = structuredClone(input);
+      const result = calculateTotalUnits({ dosage: input, ...query, patientWeightKg: 20, durationValue: 2, durationUnit: FhirPeriodUnit.Day });
+      expect(result).toMatchObject({ totalUnits: fixture.total, unit: fixture.unit });
+      expect(Boolean(result.explanation?.includes("unevaluable"))).toBe(fixture.unresolved);
+      const wire = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(wire.fhir[0].doseAndRate).toEqual(row.doseAndRate);
+      expect(wire.fhir[0].maxDosePerPeriod).toEqual(row.maxDosePerPeriod);
+      expect(wire.fhir[0].text).toBe(row.text);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("retains the exact capped dates for the independently supplied 5 mL counterpart", () => {
+    const row: FhirDosage = { text: "Give 5 mL at 08:00 and 20:00 daily; maximum 7.5 mL in 24 hours.",
+      timing: { repeat }, doseAndRate: [{ doseQuantity: { value: 5, unit: "mL", system: ucum, code: "mL", extension: [note] } }],
+      maxDosePerPeriod: [{ numerator: { value: 7.5, unit: "mL", system: ucum, code: "mL" },
+        denominator: { value: 24, unit: "h", system: ucum, code: "h" } }] };
+    for (const input of forms(row)) {
+      const before = structuredClone(input);
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+        "2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day,
+        context: { containerValue: 120, containerUnit: "mL" } })).toMatchObject({
+        totalUnits: 10, unit: "mL", totalContainers: 1, totalContainerQuantity: { value: 10, unit: "mL" }
+      });
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].doseAndRate).toEqual(row.doseAndRate);
+      expect(input).toEqual(before);
+    }
+  });
+});

@@ -2165,12 +2165,15 @@ function measuredRateComparator(
   throw new MedicationQuantityCalculationError("rate-ratio-bound-unresolved",
     "The rate ratio's quantity bounds do not determine a usable dose bound. Retain the ratio and supply the applicable rate before calculating.");
 }
-function getRateQuantityUnit(rate: CanonicalMeasure): string | undefined {
+function getCodedCalculationUnit(quantity: CanonicalMeasure): string | undefined {
   // The coded UCUM dimension owns calculation even beside a display label.
-  // The shared reader removes annotations without changing the authored rate.
-  const unit = rate.system === "http://unitsofmeasure.org" && rate.code
-    ? getDoseQuantityUnit({ system: rate.system, code: rate.code }, false)
-    : rate.unit ?? (getDoseQuantityUnit(rate, false) || undefined);
+  // The shared reader removes annotations without changing the authored quantity.
+  return quantity.system === "http://unitsofmeasure.org" && quantity.code
+    ? getDoseQuantityUnit({ system: quantity.system, code: quantity.code }, false)
+    : undefined;
+}
+function getRateQuantityUnit(rate: CanonicalMeasure): string | undefined {
+  const unit = getCodedCalculationUnit(rate) ?? rate.unit ?? (getDoseQuantityUnit(rate, false) || undefined);
   // UCUM groups the same weight and elapsed-time denominator with a dot.
   // Both weight resolution and infusion measurement consume this one meaning.
   const dimensions = unit?.match(/^(.+?)\/(?:\(([^.()]+)\.([^.()]+)\)|([^/()]+)\/([^/()]+))$/);
@@ -7525,7 +7528,8 @@ function prepareMeasuredDose(
   };
 }
 function weightResolvedQuantity(quantity: CanonicalMeasure, weight: number): CanonicalMeasure {
-  const perKg = getDoseQuantityUnit(quantity, false).match(/^(.+?)\/kg$/i);
+  const unit = getCodedCalculationUnit(quantity) ?? getDoseQuantityUnit(quantity, false);
+  const perKg = unit.match(/^(.+?)\/kg$/i);
   return perKg && quantity.value !== undefined ? {
     ...quantity, value: roundCalculatedUnits(quantity.value * weight),
     unit: perKg[1], code: quantity.code ? perKg[1] : undefined,
