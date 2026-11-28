@@ -350,7 +350,11 @@ function mixArgumentContent(c: InstructionActionRealizationInput) {
       }
     }
     if (companion && (material || nominal || arg.role === AdviceArgumentRole.Theme)) {
-      if (!substanceArg) substanceArg = arg;
+      if (!substanceArg && unmarkedSubstance && nominal && relationHasSemanticClass(arg.relation, "locative")) {
+        substanceArg = unmarkedSubstance;
+        unmarkedSubstance = undefined;
+        (additionalCompanions ??= []).push(arg);
+      } else if (!substanceArg) substanceArg = arg;
       else (additionalCompanions ??= []).push(arg);
     } else if (!unmarkedSubstance && material && !arg.relation) unmarkedSubstance = arg;
     if (!amountArg && arg.role === AdviceArgumentRole.Amount) amountArg = arg;
@@ -416,15 +420,19 @@ function mixArgumentContent(c: InstructionActionRealizationInput) {
       themeArg.text.includes(amountArg.text.trim()));
   // A separate medication Amount belongs with the Theme, never with an
   // unmeasured accompaniment. A measured Substance owns its own quantity.
-  const vehicleRelation = substanceArg?.relation ?? c.frame.relation;
+  const vehicleRelation = substanceArg?.relation ??
+    (additionalCompanions?.some(arg => arg.relation === c.frame.relation) ? undefined : c.frame.relation);
+  const vehicleAmount = amountArg?.conceptId && amountArg.relation &&
+    (relationHasSemanticClass(amountArg.relation, "accompaniment") ||
+      relationHasSemanticClass(amountArg.relation, "locative"));
   const hasSeparateVehicle = substanceArg && vehicleRelation &&
     (relationHasGrammarFeature(vehicleRelation, "accompanimentComplement") ||
       relationHasSemanticClass(vehicleRelation, "accompaniment") ||
       relationHasSemanticClass(vehicleRelation, "locative"));
-  const primaryAmount = (themeArg || hasSeparateVehicle) && !amountAlreadyInTheme ? c.amount : undefined;
+  const primaryAmount = !vehicleAmount && (themeArg || hasSeparateVehicle) && !amountAlreadyInTheme ? c.amount : undefined;
   const substanceAmount = substanceArg?.quantity ? substanceQuantity
-    : themeArg || hasSeparateVehicle || amountAlreadyInTheme ? undefined : c.amount;
-  return { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions,
+    : vehicleAmount ? c.amount : themeArg || hasSeparateVehicle || amountAlreadyInTheme ? undefined : c.amount;
+  return { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,
     coextensiveAmount, primaryAmount, substanceAmount };
 }
 
@@ -479,7 +487,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     case "theme-destination-amount":
       return `${c.label}${c.theme ? ` ${c.theme}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.destination ? ` into ${c.destination}` : ""}`;
     case "mix-substance": {
-      const { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions,
+      const { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,
         coextensiveAmount, primaryAmount, substanceAmount } = mixArgumentContent(c);
       const themeText = theme
         ? ` ${primaryAmount ? `${primaryAmount} of ` : ""}${coextensiveAmount ?? (themeAmount ? `${themeAmount} of ${theme}` : theme)}`
@@ -487,7 +495,6 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
           ? " " + (primaryAmount ?? coextensiveAmount ?? themeAmount) : "";
       const amountText = substanceAmount ? substanceAmount +
         (substance ? amountArg?.conceptId && !substanceArg?.quantity ? " of " : " " : "") : "";
-      const vehicleRelation = substanceArg?.relation ?? c.frame.relation;
       const materialRelation = vehicleRelation &&
         (relationHasSemanticClass(vehicleRelation, "accompaniment") ||
           relationHasSemanticClass(vehicleRelation, "locative"))
@@ -636,12 +643,11 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "theme-destination-amount":
       return `${c.label}${c.theme ?? ""}${c.destination ? `ลง${c.destination}` : ""}${c.amount ? ` ${c.amount}` : ""}`;
     case "mix-substance": {
-      const { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions,
+      const { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,
         coextensiveAmount, primaryAmount, substanceAmount } = mixArgumentContent(c);
       const themeText = theme ? (coextensiveAmount ??
         `${theme}${themeAmount ? ` ${themeAmount}` : ""}${primaryAmount ? ` ${primaryAmount}` : ""}`) : primaryAmount ?? coextensiveAmount ?? themeAmount ?? "";
       const amountSeparator = substanceArg?.quantity ? " " : amountArg?.conceptId ? "" : " ";
-      const vehicleRelation = substanceArg?.relation ?? c.frame.relation;
       const materialRelation = vehicleRelation === AdviceRelation.Without
         ? "โดยไม่ใช้"
         : vehicleRelation && relationHasSemanticClass(vehicleRelation, "locative")

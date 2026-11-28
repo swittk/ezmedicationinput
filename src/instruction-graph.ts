@@ -1536,12 +1536,15 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { definition, parts, argumentStart, segmentEnd, input, offset, options, relIndex } = c;
   const tailRelation = c.relationTargetEnd < segmentEnd
     ? actionArgumentRelation(key(parts[c.relationTargetEnd])) : undefined;
-  const materialEnd = c.relationTargetEnd < segmentEnd &&
+  const followingTailIndex = c.relationTargetEnd < segmentEnd
+    ? relationIndex(parts, c.relationTargetEnd + 1, segmentEnd) : -1;
+  const tailEnd = followingTailIndex >= 0 ? followingTailIndex : segmentEnd;
+  const selectedTemporalTail = c.relationTargetEnd < segmentEnd &&
     (relationHasSemanticClass(tailRelation, "temporal") ||
       relationHasGrammarFeature(tailRelation, "timeComplement") &&
-        timeArgumentsFromParts(parts, c.relationTargetEnd + 1, segmentEnd,
-          input, offset, tailRelation, segmentEnd, options))
-    ? c.relationTargetEnd : segmentEnd;
+        timeArgumentsFromParts(parts, c.relationTargetEnd + 1, tailEnd,
+          input, offset, tailRelation, tailEnd, options));
+  let materialEnd = selectedTemporalTail ? c.relationTargetEnd : segmentEnd;
   const absolutePrimary = configuredConceptIndex(
     parts, argumentStart, materialEnd, definition.argumentParserConfig?.primaryConcepts);
   if (absolutePrimary < 0) {
@@ -1575,8 +1578,49 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       parts, argumentStart, materialEnd, input, undefined, options)) };
   }
 
+  const materialRelation = relIndex >= argumentStart && relIndex < absolutePrimary ? c.relation : undefined;
+  const materialTailIndex = relIndex > absolutePrimary ? relIndex
+    : c.relationTargetEnd < segmentEnd ? c.relationTargetEnd : -1;
+  const materialTailRelation = materialTailIndex >= 0
+    ? actionArgumentRelation(key(parts[materialTailIndex])) : undefined;
+  const materialTailNextIndex = materialTailIndex === c.relationTargetEnd ? followingTailIndex
+    : c.relationTargetEnd < segmentEnd ? c.relationTargetEnd : -1;
+  const materialTailEnd = materialTailNextIndex >= 0 ? materialTailNextIndex : segmentEnd;
+  const temporalTail = materialTailIndex === c.relationTargetEnd ? selectedTemporalTail
+    : relationHasSemanticClass(materialTailRelation, "temporal") ||
+    relationHasGrammarFeature(materialTailRelation, "timeComplement") &&
+      timeArgumentsFromParts(parts, materialTailIndex + 1, materialTailEnd,
+        input, offset, materialTailRelation, materialTailEnd, options);
+  const locativeTail = !temporalTail && relationHasSemanticClass(materialTailRelation, "locative");
+  if (materialTailIndex >= 0 && (locativeTail || temporalTail)) materialEnd = materialTailIndex;
+
+  const secondaryIndex = configuredConceptIndex(
+    parts, argumentStart, materialEnd, definition.argumentParserConfig?.secondaryConcepts);
+  const secondaryPart = parts[secondaryIndex];
+  let secondary = secondaryPart
+    ? internalArgument(key(secondaryPart), secondaryPart.sourceText ?? secondaryPart.original, options) : undefined;
+  const materialStart = materialRelation ? relIndex + 1 : argumentStart;
+  const originalSubstanceStart = materialRelation ? relIndex + 1 : absolutePrimary;
+  const completeSuffix = secondary?.role === AdviceArgumentRole.Amount && secondaryIndex > absolutePrimary &&
+    secondaryIndex + 1 === semanticArgumentBounds(parts, originalSubstanceStart, materialEnd).endExclusive;
+  const substanceEnd = completeSuffix ? secondaryIndex : materialEnd;
+  let substance = quantifiedEntityArgument(
+    parts, originalSubstanceStart, substanceEnd, input, offset, AdviceArgumentRole.Substance, options);
+  let prefixNominalStart: number | undefined;
+  // A complete registered qualitative Amount owns its prefix. The existing
+  // structural connector owner leaves every following nominal qualifier intact.
+  // A selected measured nominal already owns its quantity and needs no lookup.
+  for (let end = substance?.quantity ? materialStart : absolutePrimary; end > materialStart; end -= 1) {
+    const text = sourceFor(parts, materialStart, end, input);
+    const declared = internalArgument(parts.slice(materialStart, end).map(key).join(" "), text, options);
+    if (declared?.role !== AdviceArgumentRole.Amount || !declared.conceptId ||
+        (definition.argumentParserConfig?.secondaryConcepts?.indexOf(declared.conceptId) ?? -1) < 0) continue;
+    prefixNominalStart = instructionQuantityNominalStart(parts, end, materialEnd);
+    secondary = { ...declared, span: rangeFor(parts, materialStart, end, offset) };
+    break;
+  }
   const args: AdviceArgument[] = [];
-  const split = relIndex >= argumentStart && relIndex < absolutePrimary ? relIndex : absolutePrimary;
+  const split = materialRelation ? relIndex : prefixNominalStart !== undefined ? argumentStart : absolutePrimary;
   if (split > argumentStart) {
     const typed = argumentFromParts(
       parts, argumentStart, split, input, AdviceArgumentRole.Theme, options
@@ -1587,20 +1631,14 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     ));
   }
 
-  const secondaryIndex = configuredConceptIndex(
-    parts, argumentStart, materialEnd, definition.argumentParserConfig?.secondaryConcepts);
-  const secondaryPart = parts[secondaryIndex];
-  const secondary = secondaryPart
-    ? internalArgument(key(secondaryPart), secondaryPart.sourceText ?? secondaryPart.original, options) : undefined;
-  const substanceStart = relIndex >= 0 && relIndex < absolutePrimary ? relIndex + 1 : absolutePrimary;
-  // A complete selected Amount suffix is a separate daughter, not also
-  // part of the material's wording. Other nominal qualifiers remain intact.
-  const substanceEnd = secondary?.role === AdviceArgumentRole.Amount && secondaryIndex > absolutePrimary &&
-    secondaryIndex + 1 === semanticArgumentBounds(parts, substanceStart, materialEnd).endExclusive
-    ? secondaryIndex : materialEnd;
-  const substance = quantifiedEntityArgument(
-    parts, substanceStart, substanceEnd, input, offset, AdviceArgumentRole.Substance, options);
-  if (substance && relIndex >= argumentStart) substance.relation = c.relation;
+  if (secondary && materialRelation && (prefixNominalStart !== undefined || completeSuffix))
+    secondary.relation = materialRelation;
+  if (prefixNominalStart !== undefined && prefixNominalStart !== originalSubstanceStart) {
+    substance = quantifiedEntityArgument(
+      parts, prefixNominalStart, substanceEnd, input, offset, AdviceArgumentRole.Substance, options);
+  }
+  if (substance && relIndex >= argumentStart && (materialRelation || !(locativeTail || temporalTail)))
+    substance.relation = c.relation;
   if (substance?.conceptId === undefined) {
     const primary = argumentFromParts(
       parts, absolutePrimary, absolutePrimary + 1, input, AdviceArgumentRole.Substance, options);
@@ -1620,7 +1658,18 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   } else pushArgument(args, substance);
 
   pushArgument(args, secondary);
-  return { args };
+  let tailRelationIndex = temporalTail ? materialTailIndex : undefined;
+  if (locativeTail) {
+    const next = materialTailNextIndex;
+    const end = materialTailEnd;
+    const nominal = argumentFromParts(parts, materialTailIndex + 1, end, input, undefined, options);
+    const companion = nominal && quantifiedEntityArgument(parts, materialTailIndex + 1, end,
+      input, offset, nominal.role, options, nominal);
+    if (companion) companion.relation = materialTailRelation;
+    pushArgument(args, companion);
+    tailRelationIndex = next;
+  }
+  return { args, tailRelationIndex };
 };
 function medicationCourseTargetFromParts(
   parts: Lexeme[], start: number, end: number, input: string, offset: number, options?: ParseOptions
@@ -2110,7 +2159,8 @@ function buildActionFrame(
   const materialAttached = args.some((arg) =>
     arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material
   );
-  const frameRelation = relation && materialAttached ? relation : secondaryActivityRelation ?? relation;
+  const frameRelation = parsed.tailRelationIndex === relIndex ? undefined
+    : relation && materialAttached ? relation : secondaryActivityRelation ?? relation;
   if (definition.argumentParser === "preposed-duration" &&
       !args.some((arg) => arg.role === AdviceArgumentRole.Duration)) {
     return undefined;
