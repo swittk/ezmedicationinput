@@ -5816,7 +5816,8 @@ interface InstructionAdviceBinding {
   codingProved: boolean;
   stockComposite: boolean;
   stockWording: boolean;
-  stockRepresentation: boolean;
+  stockFrames?: readonly AdviceFrame[];
+  stockRepresentation?: boolean;
   localizedStock: boolean;
   alreadyRendered: boolean;
 }
@@ -5846,9 +5847,9 @@ function collectGraphInstructionOwnership(
       (graph.relations ?? []).filter(relation => relation.fromActionIndex === undefined)) };
     let { actionIndices, codingProved } = instructionGraphAdviceAssociation(definition && stockWording ? codingGraph! : graph, instruction);
     const stockComposite = Boolean(definition && stockWording && codingProved && actionIndices.length > 1);
-    const stockRepresentation = Boolean(stockWording && actionIndices.length &&
-      adviceTemplateRepresentsActions(actionIndices.map(index => (definition ? codingGraph! : graph).actions[index]), coding!, locale));
-    const localizedStock = stockRepresentation && Boolean(localizedValue(wordingDefinition?.i18n, locale));
+    const stockFrames = stockWording && actionIndices.length
+      ? actionIndices.map(index => (definition ? codingGraph! : graph).actions[index]) : undefined;
+    const localizedStock = Boolean(stockFrames && localizedValue(wordingDefinition?.i18n, locale));
     const derivedQualifier = codingProved && actionIndices.every(index =>
       !isInstructionGraphDisplayWarning(graph.actions[index]));
     const completeFrames = instructionHasCompleteFrameEvidence(instruction);
@@ -5891,7 +5892,7 @@ function collectGraphInstructionOwnership(
         !trimOpaqueSpan(graph.sourceText, part.start, part.end));
     }
     return {
-      instruction, actionIndices, range, rowIndex, derivedQualifier, codingProved, completeRow, stockComposite, stockWording, stockRepresentation, localizedStock,
+      instruction, actionIndices, range, rowIndex, derivedQualifier, codingProved, completeRow, stockComposite, stockWording, stockFrames, localizedStock,
       // External qualifiers remain graph nodes; a row's frame evidence does
       // not license deletion of an IF/UNLESS relation or a temporal edge.
       graphOwnsWording: derivedQualifier || Boolean(actionIndices.length && completeRow &&
@@ -5899,6 +5900,12 @@ function collectGraphInstructionOwnership(
       alreadyRendered: rendered.indexOf(instruction) >= 0
     };
   });
+}
+
+// Bindings belong to one realization; retain both successful and failed proofs.
+function stockAdviceRepresentsActions(binding: InstructionAdviceBinding, locale: string): boolean {
+  return binding.stockRepresentation ??= Boolean(binding.stockFrames &&
+    adviceTemplateRepresentsActions(binding.stockFrames, binding.instruction.coding!, locale));
 }
 
 interface ClauseInstructionRealization {
@@ -6152,6 +6159,7 @@ function realizeInstructionGraphInternal(
         preview!.bindings.some(row => !row.stockComposite && row.actionIndices.some(index => indices.indexOf(index) >= 0) &&
           (!row.actionIndices.every(index => indices.indexOf(index) >= 0) ||
             !row.stockWording && (!row.graphOwnsWording || localizedValue(row.instruction.i18n, locale))))) continue;
+    if (!stockAdviceRepresentsActions(binding, locale)) continue;
     localizedOwnerByAction ??= new Map();
     for (const index of indices) localizedOwnerByAction.set(index, binding);
   }
@@ -6308,7 +6316,7 @@ function realizeInstructionGraphInternal(
       if (direct && binding?.range) (directRanges ??= []).push(binding.range);
       coveredActions?.add(actionIndex);
       if (sourceFaithful || !direct && targetLanguage === sourceLanguage && sourceTextCoversFrameMeaning(frame) ||
-          direct && (binding?.stockRepresentation ||
+          direct && (binding && stockAdviceRepresentsActions(binding, locale) ||
           binding && !binding.instruction.coding?.code && binding.instruction.frames?.some(selected => sameTypedWarning(selected, frame)) ||
           targetLanguage === sourceLanguage && binding?.range &&
           binding.range.start <= frame.span.start && frame.span.end <= binding.range.end &&
