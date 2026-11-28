@@ -1598,6 +1598,12 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       parts, absolutePrimary, absolutePrimary + 1, input, AdviceArgumentRole.Substance, options);
     if (primary) {
       primary.text = substance?.text ?? primary.text;
+      // The selected whole nominal owns its wording. Recognizing a contained
+      // head supplies coding, not a translation of its unrecognized qualifiers.
+      if (substance) {
+        primary.normalized = substance.normalized;
+        primary.i18n = substance.i18n;
+      }
       primary.quantity = substance?.quantity;
       primary.span = substance?.span ?? primary.span;
       primary.relation = substance?.relation;

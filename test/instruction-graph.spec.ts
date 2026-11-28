@@ -8348,3 +8348,52 @@ describe("registered preparation quantity heads", () => {
     expect(input).toStrictEqual(before);
   });
 });
+
+
+describe("complete preparation nominals beside fractional amounts", () => {
+  it.each([
+    ["half a tablet", 0.5, "warm water at 8 am", "warm water"],
+    ["one and a half tablets", 1.5, "warm water at 8 am", "warm water"],
+    ["half a tablet", 0.5, "10 mL sterile water", "sterile water"],
+    ["0.5 tablet", 0.5, "10 mL sterile water", "sterile water"],
+    ["half a tablet", 0.5, "water for two minutes", "for two minutes"],
+    ["0.5 tablet", 0.5, "water for two minutes", "for two minutes"],
+  ] as const)("retains the selected nominal for %s (%s tablets) in %s", (amountText, value, material, qualifier) => {
+    const source = `Dissolve ${amountText} in ${material}`;
+    const parsed = parsePublicSig(source), graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    const action = graph.actions[0], substance = action.args.find(arg => arg.role === AdviceArgumentRole.Substance)!;
+    expect(substance).toMatchObject({ conceptId: "water", coding: { system: "http://snomed.info/sct", code: "11713004" } });
+    expect(substance.text).toContain(qualifier);
+    expect(source.slice(substance.span!.start, substance.span!.end)).toBe(substance.text);
+    expect(action.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity).toEqual({ value, unit: "tab" });
+    if (material.startsWith("10")) expect(substance.quantity).toEqual({ value: 10, unit: "mL" });
+    expect(parsed.input).toBe(source);
+    const before = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(qualifier);
+        expect(text.split(qualifier)).toHaveLength(2);
+        expect(text).toContain(String(value));
+        expect(text.match(new RegExp(String(value).replace(".", "\\.") + "(?![0-9])", "g"))).toHaveLength(1);
+        if (material.endsWith("8 am")) expect(text).toContain("08:00");
+      }
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(projected.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value, unit: "tab" });
+      expect(projected.fhirNext.step[0].component[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value, unit: "tab" });
+      // A retained procedural phrase is not an administration duration.
+      expect(projected.fhir[0].timing?.repeat?.duration).toBeUndefined();
+      expect(projected.fhirNext.step[0].component[0].timing?.repeat?.duration).toBeUndefined();
+    }
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+
+  it.each(["water", "10 mL water"])("keeps the complete registered vehicle unchanged: %s", material => {
+    const parsed = parsePublicSig(`Dissolve half a tablet in ${material}`);
+    const substance = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0].args.find(arg => arg.role === AdviceArgumentRole.Substance)!;
+    expect(substance.normalized).toBe("water");
+    expect(substance.i18n).toEqual({ en: "water", th: "น้ำ" });
+    expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "th", realizationMode: "normalized" }))
+      .toBe(material === "water" ? "ละลาย0.5 เม็ดในน้ำ." : "ละลาย0.5 เม็ดในน้ำ 10 มิลลิลิตร.");
+  });
+});
