@@ -607,10 +607,16 @@ export function clinicalRateHeadAt(
     !maximum && (getRouteMeaning(cue)?.code === RouteCode["Intravenous route"] &&
       (period <= 1 || allowPrecedingDose || !hasPrecedingMedicationAmount(context, phraseStart)) ||
       getRouteMeaning(after)?.code === RouteCode["Intravenous route"]);
+  // A unit-denominator maximum can constrain the selected infusion's flow.
+  // The dimensional caller excludes authored cumulative windows; only an
+  // infusion-specific head may share this constraint with its preceding dose.
+  const infusionMaximum = maximum && period === 1;
   const administration = markedRate ? undefined :
-    administrationCue(context, phraseStart, allowPrecedingDose && !maximum);
-  return { marker, licensed: Boolean(markedRate || administration),
-    rateSpecific: Boolean(markedRate || administration?.administrationDurationIntroducers?.length) };
+    administrationCue(context, phraseStart, allowPrecedingDose && !maximum || infusionMaximum);
+  const selectedAdministration = maximum && !administration?.administrationDurationIntroducers?.length
+    ? undefined : administration;
+  return { marker, licensed: Boolean(markedRate || selectedAdministration),
+    rateSpecific: Boolean(markedRate || selectedAdministration?.administrationDurationIntroducers?.length) };
 }
 
 function fixedTimeQuantity(
@@ -842,7 +848,10 @@ function matchClinicalQuantity(context: HpsgClauseContext, start: number): HpsgS
     const terms = candidate.split("/");
     if (terms[1] === "kg") {
       return Boolean(massTerm(value, terms[0])) &&
-        (terms.length === 2 || terms.length === 3 && Boolean(terms[2]));
+        // A pending numeric denominator is not a complete dimensional term.
+        // compactUnitExpression must first attach its registered time unit.
+        (terms.length === 2 || terms.length === 3 && Boolean(terms[2]) &&
+          !Number.isFinite(Number(terms[2])));
     }
     return terms.length === 2 && Boolean(volumeOrMassTerm(value, terms[0])) &&
       Boolean(clinicalTimeDenominator(terms[1]));

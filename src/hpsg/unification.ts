@@ -971,7 +971,8 @@ export function unifySynsem(
   }
   // An independently owned rate may already have divided the separate dose.
   // Its count applies to the authored total's schedule, never the rate period.
-  if (dose?.clinicalQuantity?.representation === "rate-quantity" &&
+  if ((dose?.clinicalQuantity?.representation === "rate-quantity" ||
+       dose?.clinicalQuantity?.representation === "dose-with-rate-ratio") &&
       dose.clinicalQuantity.dividedDoseCount !== undefined &&
       (dose.clinicalQuantity.projectedDose || dose.range) && schedule &&
       (schedule.frequency ?? 1) === 1 && schedule.period !== undefined && schedule.periodUnit) {

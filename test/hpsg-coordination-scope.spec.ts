@@ -5554,3 +5554,29 @@ describe("weekday exclusion sentence continuation boundary", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+
+describe("review 2cb complete observation before a later comma action", () => {
+  it.each([
+    "If systolic BP < 90 take 1 tablet, take with food",
+    "If systolic BP < 90, take 1 tablet with food"
+  ])("retains the typed threshold and its administered dose: %s", source => {
+    const parsed = parsePublicSig(source), saved = structuredClone(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "systolic bp",
+        operation: "lt", value: 90, text: "systolic BP < 90" });
+      expect(members[0].asNeeded).not.toBe(true);
+      expect(members[0].schedule?.recurrence?.anchors).toEqual(["C"]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("only if systolic bp < 90");
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});

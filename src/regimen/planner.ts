@@ -1099,7 +1099,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         for (const item of probe.clause.evidence) {
           const maximum = (item.scheduleFields?.indexOf('maxDosePerPeriod') ?? -1) >= 0 ||
             item.rule === 'hpsg.lex.instruction.maximumPerDaypart';
-          const clinicalQuantity = hasTimeDenominator && item.rule.startsWith('hpsg.lex.clinicalQuantity.');
+          const clinicalQuantity = item.lexicalCategory === 'dose' && (hasTimeDenominator ||
+            (item.scheduleFields?.indexOf('frequency') ?? -1) >= 0 &&
+            (item.scheduleFields?.indexOf('period') ?? -1) >= 0 &&
+            (item.scheduleFields?.indexOf('periodUnit') ?? -1) >= 0);
           if ((maximum || clinicalQuantity) && item.spans.some(span =>
               probe.start + span.start <= site.start && probe.start + span.end >= site.end)) {
             denominatorOwner = maximum ? 'maximum' : 'clinical-quantity';

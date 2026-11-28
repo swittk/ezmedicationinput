@@ -46,7 +46,7 @@ function expectSimpleQuantityOperator(quantity: FhirQuantity | undefined, compar
 import { getTimingMonthDays, TIMING_DAY_OF_MONTH_EXTENSION_URL } from "../src/fhir";
 
 describe("HPSG clinical quantity grammar", () => {
-  it.each([".5mL/min", "0.5 mL/min"])("preserves the fractional maximum numerator in %s", maximum => {
+  it.each([".5mL/min", "0.5 mL/min"])("preserves the fractional infusion flow ceiling in %s", maximum => {
     const source = "Infuse 50 mL, maximum " + maximum, parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
@@ -55,9 +55,13 @@ describe("HPSG clinical quantity grammar", () => {
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 50, unit: "mL" });
       expect(members[0].amounts?.[0].rate).toBeUndefined();
       expect(members[0].amounts?.[0].rateRatio).toBeUndefined();
-      expect(members[0].limits).toHaveLength(1);
-      expect(members[0].limits?.[0]).toMatchObject({ scope: "period", amount: { value: 0.5, unit: "mL" },
-        period: { value: 1, unit: "min" } });
+      // This is a flow ceiling, not a cumulative dose allowance. The existing
+      // authored-rate-constraint owner retains the complete instruction.
+      expect(members[0].limits).toBeUndefined();
+      expect(members[0].additionalInstructions).toContainEqual({ text: "maximum " + maximum });
+      expect(members[0].schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(maximum);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
   });
@@ -6529,5 +6533,197 @@ describe("coded metric spoon ceilings", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(original)).toBe(originalBefore);
+  });
+});
+
+
+describe("review 2cb selected dimensional quantity and delimiter owners", () => {
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [parsed.meta.canonical.course!,
+    JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+
+  it.each(["5mcg/kg/0.5 h", "5mcg/kg/0.5h", "~5mcg/kg/0.5 h", "~5mcg/kg/0.5h"])(
+    "completes the registered decimal time denominator in %s", amount => {
+      const source = `Infuse ${amount} IV`, parsed = parsePublicSig(source), saved = structuredClone(parsed);
+      const comparator = amount.startsWith("~") ? "~" : undefined;
+      expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
+        numerator: { value: 5, unit: "ug" }, denominators: [
+          { value: 1, unit: "kg", dimension: "patient-mass" },
+          { value: 0.5, unit: "h", dimension: "time" }]
+      });
+      for (const input of views(parsed)) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts).toHaveLength(1);
+        expect(members[0].amounts?.[0].quantity).toBeUndefined();
+        expect(members[0].amounts?.[0].rate).toMatchObject({ value: 10, unit: "ug/kg/h" });
+        expect(getQuantityComparator(members[0].amounts?.[0].rate)).toBe(comparator);
+        const wire = projectCanonicalCourse(course);
+        expect(wire.fhir[0].doseAndRate?.[0].rateQuantity).toMatchObject({ value: 10, code: "ug/kg/h" });
+        expectSimpleQuantityOperator(wire.fhir[0].doseAndRate?.[0].rateQuantity, comparator);
+        expect(course.instruction).toBe(source);
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(saved);
+    });
+
+  it("leaves an unfinished decimal denominator unassigned instead of inventing a time unit", () => {
+    const source = "Infuse 5mcg/kg/0.5 IV", parsed = parsePublicSig(source);
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("5mcg/kg/0.5");
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each([
+    ["weekly in 2 divided doses", "wk", 7],
+    ["in 2 divided doses weekly", "wk", 7],
+    ["daily in 2 divided doses", "d", 1]
+  ] as const)("uses the authored period for divided infusion volume: %s", (tail, periodUnit, days) => {
+    const source = `Infuse 100 mL over 1 hour ${tail}`, parsed = parsePublicSig(source);
+    const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 50, unit: "mL" },
+        rateRatio: { numerator: { value: 50, unit: "mL" }, denominator: { value: 1, unit: "h" } } }]);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit,
+        occurrenceDuration: 1, occurrenceDurationUnit: "h" });
+      expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: days,
+        durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 100, unit: "mL" });
+      const due = nextDueDoses(input, { ...query, limit: 3 });
+      expect(due).toHaveLength(3);
+      const end = Date.parse(query.from) + days * 86400000;
+      expect(Date.parse(due[1])).toBeLessThan(end);
+      expect(Date.parse(due[2])).toBeGreaterThanOrEqual(end);
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each([["before", "ACM"], ["after", "PCM"]] as const)(
+    "keeps the period before an independent %s-breakfast administration", (relation, anchor) => {
+      const source = `Take 5 mL. 30 minutes ${relation} breakfast take 10 mL`, parsed = parsePublicSig(source);
+      for (const input of views(parsed)) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(2);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+        expect(members[0].schedule).toBeUndefined();
+        expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+        expect(members[1].schedule?.recurrence).toMatchObject({ anchors: [anchor], offset: 30 });
+        expect(members[1].schedule?.recurrence?.courseLength).toBeUndefined();
+        expect(course.instruction).toBe(source);
+        expect(input).toStrictEqual(before);
+      }
+    });
+
+  it("keeps a dotted unit's licensed course-duration continuation", () => {
+    const source = "Take 5 mL. for 3 days", parsed = parsePublicSig(source);
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      const duration = members[0].schedule?.recurrence?.courseLength;
+      expect(duration?.value).toBe(3);
+      expect(duration?.code ?? duration?.unit).toBe("d");
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("lets a selected spaced time denominator own its slash", () => {
+    const source = "Take 10 mg / 24 hours", parsed = parsePublicSig(source);
+    const query = { orderedAt: "2026-01-01T08:00:00Z", from: "2026-01-01T08:00:00Z", timeZone: "UTC" };
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mg" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 24, periodUnit: "h" });
+      expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([
+        "2026-01-01T08:00:00+00:00", "2026-01-02T08:00:00+00:00", "2026-01-03T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 30, unit: "mg" });
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("keeps a slash separating two independent dose values", () => {
+    const source = "Take 1 tablet / 2 tablets in the evening", parsed = parsePublicSig(source);
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(members[1].schedule?.recurrence?.anchors).toEqual(["EVE"]);
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each([
+    ["Infuse 0.5 mL, maximum 1 mL in 2 minutes", 0.5, 1, 2, "min"],
+    ["Infuse 50 mL over 1 hour, maximum 100 mL per day", 50, 100, 1, "d"],
+    ["Take 5 mL, maximum 10 mL/hr", 5, 10, 1, "h"]
+  ] as const)("retains an independently licensed cumulative window: %s", (source, dose, cap, period, unit) => {
+    const parsed = parsePublicSig(source);
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: dose, unit: "mL" });
+      expect(members[0].limits).toHaveLength(1);
+      expect(members[0].limits?.[0]).toMatchObject({ scope: "period", amount: { value: cap, unit: "mL" },
+        period: { value: period, unit } });
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each(["in", "over", "for"])("already retains the public infusion runtime introduced by %s", relation => {
+    const source = `Infuse at 100 mL/hr ${relation} 2 hours`, parsed = parsePublicSig(source);
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].rate).toMatchObject({ value: 100, unit: "mL/h" });
+      expect(member.schedule?.recurrence).toMatchObject({ count: 1, occurrenceDuration: 2, occurrenceDurationUnit: "h" });
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-01-01T08:00:00Z",
+        from: "2026-01-01T08:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 200, unit: "mL" });
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each([false, true])("already retains the public dimensional rate endpoints (ranged=%s)", ranged => {
+    const source = `Administer ${ranged ? "5 to 10" : "5"} mcg/kg/min`, parsed = parsePublicSig(source);
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const amount = course.stages[0].administrations[0].amounts?.[0];
+      if (ranged) expect(amount?.rateRange).toMatchObject({ low: { value: 5, unit: "ug/kg/min" },
+        high: { value: 10, unit: "ug/kg/min" } });
+      else expect(amount?.rate).toMatchObject({ value: 5, unit: "ug/kg/min" });
+      expect(amount?.quantity).toBeUndefined();
+      expect(amount?.range).toBeUndefined();
+      const projected = projectCanonicalCourse(course).fhir[0].doseAndRate?.[0];
+      if (ranged) expect(projected?.rateRange).toMatchObject({ low: { value: 5, unit: "ug/kg/min" },
+        high: { value: 10, unit: "ug/kg/min" } });
+      else expect(projected?.rateQuantity).toMatchObject({ value: 5, code: "ug/kg/min" });
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
   });
 });

@@ -901,7 +901,7 @@ export function parseMedicationGuard(
       delimitedConsequent = Boolean(match && (!match.definition.procedural ||
         contextualDoseLexicalEnd(tokens, next + match.length, options) !== undefined));
     }
-    for (let index = 0; !delimitedConsequent && index < tokens.length; index++) {
+    for (let index = 0; index < tokens.length; index++) {
       const token = tokens[index];
       if (token.sourceStart < lead.end) continue;
       if (token.sourceStart >= end) break;
@@ -922,8 +922,12 @@ export function parseMedicationGuard(
       const predicate = guardPredicateConstituent(context, tokens, lead.end, consequentStart);
       const guard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
       const condition = guard?.synsem.cont.clinicalAdjunct?.condition;
-      if (!condition || doseEnd === undefined &&
-          !predicate?.synsem.cont.guard?.licensesBareIf && !guardHasMeasurement(condition)) continue;
+      if (!condition) continue;
+      const licensedObservation = predicate?.synsem.cont.guard?.licensesBareIf || guardHasMeasurement(condition);
+      // A selected observation closes before its administration even when a
+      // later comma starts another action. An activity/ability antecedent still
+      // belongs to the explicit consequent after that delimiter.
+      if ((delimitedConsequent || doseEnd === undefined) && !licensedObservation) continue;
       end = consequentStart;
       scopedGuard = guard;
       break;

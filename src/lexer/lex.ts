@@ -1,7 +1,7 @@
 import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
-  RELATIVE_INTERVAL_TRAILING_RELATIONS } from "../hpsg/lexical-classes";
+  RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN } from "../hpsg/lexical-classes";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { scanSurfaceTokens } from "./surface";
 import { applyLocaleLexicon } from "./locale";
@@ -560,6 +560,8 @@ function mergeDottedDoseUnitContinuations(tokens: LexToken[], input: string): Le
       const duration = tokens[durationIndex];
       const durationUnit = tokens[durationIndex + 1];
       const relativeEnd = tokens[durationIndex + 2];
+      const relativeKey = relativeEnd && (relativeEnd.canonical ?? relativeEnd.lower);
+      const eventRelation = relativeKey && MEAL_RELATION_BY_TOKEN.get(relativeKey);
       const qualified = quantity && doseComparatorNumberAt(tokens, cursor - 1, cursor,
         quantity.canonical ?? quantity.lower);
       if (canonical && quantity &&
@@ -567,7 +569,8 @@ function mergeDottedDoseUnitContinuations(tokens: LexToken[], input: string): Le
             qualified?.numericIndex === cursor - 1 && !qualified.rawUnit) &&
           duration && (duration.kind === LexKind.Number || duration.kind === LexKind.NumberRange) &&
           durationUnit && INSTRUCTION_DURATION_UNITS.has(durationUnit.canonical ?? durationUnit.lower) &&
-          !(relativeEnd && RELATIVE_INTERVAL_TRAILING_RELATIONS.has(relativeEnd.canonical ?? relativeEnd.lower))) {
+          !(relativeKey && RELATIVE_INTERVAL_TRAILING_RELATIONS.has(relativeKey)) &&
+          eventRelation !== "before" && eventRelation !== "after") {
         const original = input.slice(token.sourceStart, dot.sourceEnd);
         token = { ...token, original, lower: original.toLowerCase(), canonical,
           sourceEnd: dot.sourceEnd, sourceText: original,
