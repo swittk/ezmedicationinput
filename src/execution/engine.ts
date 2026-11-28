@@ -8325,6 +8325,7 @@ function calculateTotalUnitsSingle(
       const converted = convertValue(totalUnits, doseUnit, containerUnit, strength);
       if (converted !== null) {
         effectiveUnits = converted;
+        result.totalContainerQuantity = { value: converted, unit: containerUnit };
       } else {
         // A multi-ingredient strength cannot provide a single concentration
         // to infer container volume. Do not equate incompatible dose units.

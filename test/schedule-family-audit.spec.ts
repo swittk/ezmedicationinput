@@ -8264,3 +8264,53 @@ describe("shifted weekly queue admission", () => {
     }
   });
 });
+
+
+describe("converted scalar container quantity reporting", () => {
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  const query = { from: "2026-11-22T00:00:00Z", orderedAt: "2026-11-22T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    { name: "metric package", amount: 1000, unit: "mg", days: 10, clocks: ["08:00:00"],
+      source: "Apply 1000 mg daily at 08:00 for 10 days.",
+      dates: ["2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01"],
+      context: { containerValue: 5, containerUnit: "g" }, total: 10000, containers: 2, quantity: 10, quantityUnit: "g" },
+    { name: "oral suspension", amount: 500, unit: "mg", days: 7, clocks: ["08:00:00", "12:00:00", "20:00:00"],
+      source: "Take 500 mg by mouth at 08:00, 12:00 and 20:00 daily for 7 days.",
+      dates: ["2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28"],
+      context: { containerValue: 100, containerUnit: "mL", strengthRatio: {
+        numerator: { value: 250, unit: "mg" }, denominator: { value: 5, unit: "mL" } } },
+      total: 10500, containers: 3, quantity: 210, quantityUnit: "mL" },
+    { name: "half-bottle control", amount: 0.5, unit: "bottle", days: 1, clocks: ["08:00:00"],
+      source: "Apply half bottle daily at 08:00.", dates: ["2026-11-22"],
+      context: { packageUnit: "bottle", containerValue: 120, containerUnit: "mL" },
+      total: 0.5, containers: 1, quantity: 60, quantityUnit: "mL" }
+  ])("reports the prescribed inner quantity across public forms: $name", fixture => {
+    const note = { url: "urn:clinic:package-basis-note", valueString: "Retain the supplied dose and package basis." };
+    const row: FhirDosage = { text: fixture.source, extension: [note],
+      doseAndRate: [{ doseQuantity: { value: fixture.amount, unit: fixture.unit, extension: [note] } }],
+      timing: { repeat: { frequency: fixture.clocks.length, period: 1, periodUnit: FhirPeriodUnit.Day,
+        timeOfDay: fixture.clocks } } };
+    const native = importCanonicalCourse(row), member = native.stages[0].administrations[0];
+    const projected = projectCanonicalCourse(native);
+    const expectedDue = fixture.dates.flatMap(day => fixture.clocks.map(clock => `${day}T${clock}+00:00`));
+    for (const dosage of [row, [row], member, [member], native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = fresh(dosage), context = fresh(fixture.context), beforeContext = fresh(context);
+      expect(nextDueDoses(dosage, { ...query, limit: expectedDue.length })).toEqual(expectedDue);
+      const result = calculateTotalUnits({ dosage, ...query, context,
+        durationValue: fixture.days, durationUnit: FhirPeriodUnit.Day });
+      expect(result.totalUnits).toBe(fixture.total);
+      expect(result.unit).toBe(fixture.unit);
+      expect(result.totalContainers).toBe(fixture.containers);
+      expect(result.totalContainerQuantity).toEqual({ value: fixture.quantity, unit: fixture.quantityUnit });
+      // Scalar quantityKind remains optional; this correction reports only the converted quantity.
+      expect(dosage).toEqual(before);
+      expect(context).toEqual(beforeContext);
+    }
+    const retained = projectCanonicalCourse(native).fhir[0];
+    expect(member.text).toBe(fixture.source);
+    expect(member.amounts![0].quantity).toMatchObject({ value: fixture.amount, unit: fixture.unit });
+    expect(retained.text).toBe(fixture.source);
+    expect(retained.extension).toContainEqual(note);
+    expect(retained.doseAndRate![0].doseQuantity!.extension).toContainEqual(note);
+  });
+});
