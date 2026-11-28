@@ -8713,8 +8713,15 @@ describe("fragment recovery respects selected material nominals", () => {
 
 describe("qualitative material prefixes retain action ownership", () => {
   type Case = { source: string; actions: string[]; material?: string; value?: number;
-    qualitative?: string; packet?: boolean; negative?: boolean };
+    qualitative?: string; packet?: boolean; negative?: boolean; bare?: boolean };
   const cases: Case[] = [
+    { source: "Mix a little warm water.", actions: ["mix"], material: "warm water", qualitative: "a little", bare: true },
+    { source: "Mix a small amount of warm water.", actions: ["mix"], material: "warm water", qualitative: "a small amount", bare: true },
+    { source: "Combine a little warm water.", actions: ["mix"], material: "warm water", qualitative: "a little", bare: true },
+    { source: "Mix a little water.", actions: ["mix"], material: "water", qualitative: "a little", bare: true },
+    { source: "Mix a little water then warm the water.", actions: ["mix", "warm"], material: "water", qualitative: "a little", bare: true },
+    { source: "Mix a small amount of water; do not warm the water.", actions: ["mix", "warm"], material: "water", qualitative: "a small amount", bare: true, negative: true },
+    { source: "Mix a little water. Warm the water.", actions: ["mix", "warm"], material: "water", qualitative: "a little", bare: true },
     { source: "Mix with a small amount of warm water.", actions: ["mix"], material: "warm water", qualitative: "a small amount" },
     { source: "Mix one packet with a small amount of warm water.", actions: ["mix"], material: "warm water", qualitative: "a small amount", packet: true },
     { source: "Mix one packet with a little warm water.", actions: ["mix"], material: "warm water", qualitative: "a little", packet: true },
@@ -8731,7 +8738,7 @@ describe("qualitative material prefixes retain action ownership", () => {
       const material = actions[0].args.find(argument => argument.role === AdviceArgumentRole.Substance ||
         argument.role === AdviceArgumentRole.Material)!;
       expect(material.text).toBe(fixture.material);
-      expect(material.relation).toBe(AdviceRelation.With);
+      expect(material.relation).toBe(fixture.bare ? undefined : AdviceRelation.With);
       expect(fixture.source.slice(material.span!.start, material.span!.end)).toBe(fixture.material);
       if (fixture.value === undefined) {
         expect(material.conceptId).toBe("water");
@@ -8740,7 +8747,8 @@ describe("qualitative material prefixes retain action ownership", () => {
     }
     if (fixture.qualitative) {
       const amount = actions[0].args.find(argument => argument.role === AdviceArgumentRole.Amount)!;
-      expect(amount).toMatchObject({ conceptId: "small_amount", text: fixture.qualitative, relation: AdviceRelation.With });
+      expect(amount).toMatchObject({ conceptId: "small_amount", text: fixture.qualitative });
+      expect(amount.relation).toBe(fixture.bare ? undefined : AdviceRelation.With);
       expect(amount.quantity).toBeUndefined();
       expect(fixture.source.slice(amount.span!.start, amount.span!.end)).toBe(fixture.qualitative);
     }
@@ -8790,6 +8798,8 @@ describe("qualitative material prefixes retain action ownership", () => {
     } });
     try {
       const fixtures: Case[] = [
+        { source: "Combine a small amount measureof kitchenwarm water", actions: ["mix"], material: "kitchenwarm water", qualitative: "a small amount", bare: true },
+        { source: "Combine a little water then kitchenwarm water", actions: ["mix", "warm"], material: "water", qualitative: "a little", bare: true },
         { source: "Mix one packet measurewith a small amount measureof kitchenwarm water", actions: ["mix"], material: "kitchenwarm water", qualitative: "a small amount", packet: true },
         { source: "Mix one packet with a small amount of water then kitchenwarm water", actions: ["mix", "warm"], material: "water", qualitative: "a small amount", packet: true }
       ];

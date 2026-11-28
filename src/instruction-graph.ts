@@ -2425,6 +2425,7 @@ function actionCandidateIsDoseUnit(
 function actionCandidateBelongsToCurrentFrame(
   parts: Lexeme[],
   index: number,
+  argumentStart: number,
   current: ActionDefinition | undefined,
   input: string,
   options?: ParseOptions
@@ -2461,6 +2462,11 @@ function actionCandidateBelongsToCurrentFrame(
     }
     break;
   }
+
+  // The selected action can take a declared Amount directly before its material.
+  const initialAmount = qualitativeAmountPrefix(parts, argumentStart, index, index,
+    input, 0, current, options);
+  if (initialAmount?.nominalStart === index) return true;
 
   // An avoidance predicate selects a nominal complement. Only a typed
   // administration amount, not a numeric duration, licenses a new command.
@@ -2828,8 +2834,9 @@ export function parseInstructionActions(
     const prefixed = prefixedActionAt(parts, start, options);
     const actionStart = prefixed?.actionIndex ?? start;
     const startingMatch = prefixed?.match ?? actionMatchAt(parts, actionStart, options);
+    const argumentStart = actionStart + (startingMatch?.length ?? 1);
     let end = parts.length;
-    for (let index = actionStart + (startingMatch?.length ?? 1); index < parts.length; index += 1) {
+    for (let index = argumentStart; index < parts.length; index += 1) {
       if (/^[;.!?]$/u.test(parts[index].lower)) {
         end = index;
         break;
@@ -2850,7 +2857,7 @@ export function parseInstructionActions(
         /^[,;:]$/u.test(currentKey) &&
         INSTRUCTION_START_WORDS.has(key(parts[index + 1])) &&
         !(currentKey === "," && actionCandidateBelongsToCurrentFrame(
-          parts, index + 1, startingMatch?.definition, sourceText, options
+          parts, index + 1, argumentStart, startingMatch?.definition, sourceText, options
         ))
       ) {
         end = index;
@@ -2876,7 +2883,7 @@ export function parseInstructionActions(
         nextActionMatch &&
         !actionCandidateIsDoseUnit(parts, index, options) &&
         !actionCandidateIsAnchoredSiteModifier(parts, index, options) &&
-        !actionCandidateBelongsToCurrentFrame(parts, index, startingMatch?.definition, sourceText, options)
+        !actionCandidateBelongsToCurrentFrame(parts, index, argumentStart, startingMatch?.definition, sourceText, options)
       ) {
         const previousKey = key(parts.slice(index - 1, index)[0]);
         end = ACTION_COORDINATION_CONNECTORS.has(previousKey) ||
