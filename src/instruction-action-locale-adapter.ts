@@ -265,9 +265,9 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   }
   const adapter = direct ? getInstructionActionLocaleAdapter(c.locale) : undefined;
   const selected = c.selectedTime;
-  // Recurring withholding keeps its selected plural weekday. Other heads and
-  // authored locale wording retain their existing direct-time ownership.
-  const weekday = c.frame?.predicate.lemma === "withhold-administration" && selected &&
+  // The selected plural weekday retains recurrence for every action. Authored
+  // locale wording and registered direct-time adapters keep their ownership.
+  const weekday = selected &&
     relation === AdviceRelation.On && adapter?.directTime === englishDirectTime &&
     localizedValue(selected.i18n, c.locale) === undefined
     ? localizedWeekdayArgument(selected.text, "en") : undefined;

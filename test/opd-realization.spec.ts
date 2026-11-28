@@ -3821,9 +3821,10 @@ describe("review cbb current preview ownership", () => {
       for (const locale of ["en", "th"]) {
         const result = fromFhirDosage(projected.fhir[0], { locale, realizationMode: "normalized" });
         for (const text of [result.shortText, result.longText]) {
-          expect(text).toContain(locale === "en" ? "4 days" : "4 วัน");
-          expect(text).toContain(locale === "en" ? "8 days" : "8 วัน");
+          expect(text).toMatch(locale === "en" ? /(?<!\d)4 days\b/u : /(?<!\d)4 วัน(?!\d)/u);
+          expect(text).toMatch(locale === "en" ? /(?<!\d)8 days\b/u : /(?<!\d)8 วัน(?!\d)/u);
           if (count !== undefined) expect(text).toContain(locale === "en" ? "phase 2 times" : "ระยะนี้รวม 2 ครั้ง");
+          else expect(text).not.toMatch(locale === "en" ? /\bphase \d+ times\b/u : /ระยะนี้รวม\s*\d/u);
         }
       }
       expect(view).toEqual(before);
@@ -3851,6 +3852,8 @@ describe("review cbb current preview ownership", () => {
       const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" }).split("; ข้อความเดิม:")[0];
       expect(en).toContain("1 tablet"); expect(th).toContain("1 เม็ด");
       expect(en).toMatch(/Swallow (?:1 tablet )?whole/u);
+      expect(en).toContain(matching ? "Measure 1 tablet" : "Measure 100 mL");
+      expect(th).toContain(matching ? "ตวง 1 เม็ด" : "ตวง 100 มิลลิลิตร");
       if (!matching) { expect(en).toContain("100 mL"); expect(th).toContain("100 มิลลิลิตร"); }
       expect(projected.fhir[0].text).toBe(source);
       expect(projected.fhir[0].extension).toContainEqual(note);
@@ -3960,6 +3963,9 @@ describe("review cbb current preview ownership", () => {
       expect(en).not.toContain("as needed");
       expect(en).not.toContain("Take without food");
       expect(th).toContain("taken without food");
+      expect(en.split("; original directions:")[0]).toContain("May cause dizziness if taken without food");
+      expect(th.split("; ข้อความเดิม:")[0]).toContain("อาจทำให้เกิดเวียนศีรษะ if taken without food");
+      expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
       expect(course.instruction).toBe(source);
       expect(view).toEqual(before);
     }
@@ -4009,5 +4015,38 @@ describe("review cbb current preview ownership", () => {
       expect(view).toEqual(before);
     }
     expect(row).toEqual(submitted);
+  });
+});
+
+
+describe("review 5682 generated warning language", () => {
+  it.each(["en", "th"] as const)("keeps the English base row when requested locale is %s", locale => {
+    const source = "Take 1 tablet daily. Causes nausea.";
+    const parsed = parseCompleteSig(source, { locale });
+    expect(parsed.meta.canonical.clauses[0].additionalInstructions?.[0].text).toBe("Causes nausea");
+    expect(parsed.fhir[0].additionalInstruction?.[0]._text?.extension).toContainEqual({
+      url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+        { url: "lang", valueCode: "th" }, { url: "content", valueString: "ทำให้เกิดคลื่นไส้" }
+      ]
+    });
+    for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(view), course = importCanonicalCourse(view);
+      const member = course.stages[0].administrations[0], projected = projectCanonicalCourse(course);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.predicate).toBeUndefined();
+      const row = projected.fhir[0].additionalInstruction?.[0];
+      expect(row?.text).toBe("Causes nausea");
+      if (view !== parsed.meta.canonical.course)
+        expect(row?._text).toEqual(parsed.fhir[0].additionalInstruction?.[0]._text);
+      expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("Causes nausea");
+      expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("ทำให้เกิดคลื่นไส้");
+      expect(projected.fhirNext.renderedInstruction).toBe(source);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(view)).toBe(before);
+    }
   });
 });

@@ -1001,7 +1001,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         synsem: {
           head: {},
           valence: { instructions: [{
-            text: realizeInstructionAction(frame, context.options?.locale ?? "en") || frame.sourceText,
+            text: realizeInstructionAction(frame, "en") || frame.sourceText,
             frames: [frame]
           }] },
           cont: { clauseKind: "administration" }

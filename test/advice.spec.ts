@@ -998,7 +998,12 @@ describe("detached Continue complement ownership", () => {
         const before = JSON.stringify(input), course = importCanonicalCourse(input);
         expect(course.stages[0].administrations[0].schedule?.recurrence?.courseLength).toBeUndefined();
         expect(course.stages[0].administrations[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
-        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("5 days");
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" })
+          .split("; original directions:")[0];
+        expect(en).toContain("5 days");
+        expect(en).toContain(instruction.startsWith("May")
+          ? "May continue taking medication for 5 days with food"
+          : "Continue taking medication for 5 days after breakfast if dizziness recurs");
         expect(nextDueDoses(input, { ...query, eventClock: { PCM: "11:00:00", C: "12:00:00" } })).toEqual(dates);
         expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 8, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: 16, unit: "tab" });

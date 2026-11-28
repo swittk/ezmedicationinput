@@ -6591,7 +6591,7 @@ describe("complete typed action participants", () => {
       args: [
         { role: AdviceArgumentRole.Site, text: "mouth", normalized: "mouth", i18n: { th: "ปาก" } },
         { role: AdviceArgumentRole.Time, text: "Mondays", relation: AdviceRelation.On }
-      ], en: "Rinse mouth on Monday", th: "ล้างปากเมื่อวันจันทร์" },
+      ], en: "Rinse mouth on Mondays", th: "ล้างปากเมื่อวันจันทร์" },
     { head: "Apply cream", relation: undefined, polarity: AdvicePolarity.Affirm,
       args: [
         { role: AdviceArgumentRole.Object, text: "cream", normalized: "cream", i18n: { th: "ครีม" } },
@@ -8243,6 +8243,51 @@ describe("complete modal directive boundaries", () => {
       expect(matched[1]).toMatchObject({ polarity: AdvicePolarity.Negate, sourceText: "Do not drive" });
     }
   );
+});
+
+
+describe("review 5682 selected weekday recurrence", () => {
+  it.each(["Monday", "Mondays"])("retains the selected weekday form for an ordinary action: %s", day => {
+    const source = `Wash hair out on ${day}.`, parsed = parsePublicSig(source);
+    for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(view), course = importCanonicalCourse(view);
+      const action = course.stages[0].administrations[0].syntax?.instructionGraph?.actions[0];
+      expect(action?.predicate.lemma).toBe("wash-hair-out");
+      expect(action?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, text: day, normalized: "mon", relation: AdviceRelation.On
+      }));
+      expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe(`Wash out on ${day}.`);
+      expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("สระออกเมื่อวันจันทร์.");
+      expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(view)).toBe(before);
+    }
+  });
+
+  it("keeps supplied weekday wording and unknown metadata above stock recurrence wording", () => {
+    const action: AdviceFrame = { ...parseInstructionActions("Wash hair out on Mondays.")[0], sourceText: "",
+      args: [{ role: AdviceArgumentRole.Time, text: "Mondays", normalized: "mon", relation: AdviceRelation.On,
+        i18n: { en: "clinic review", th: "วันที่คลินิกกำหนด" } }] };
+    const note = { url: "urn:clinic:weekday-note", valueString: "retain supplied wording" };
+    const input: FhirDosage[] = [{ extension: [note,
+      buildInstructionGraphExtension({ sourceText: "", actions: [action] })!] }];
+    const submitted = JSON.stringify(input), native = importCanonicalCourse(input);
+    const projected = projectCanonicalCourse(native);
+    for (const view of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(view), course = importCanonicalCourse(view);
+      const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("clinic review"); expect(en).not.toContain("Monday");
+      expect(th).toContain("วันที่คลินิกกำหนด"); expect(th).not.toContain("วันจันทร์");
+      expect(projectCanonicalCourse(course).fhir[0].extension).toContainEqual(note);
+      expect(course.stages[0].administrations[0].syntax?.instructionGraph?.actions[0].args[0])
+        .toMatchObject(action.args[0]);
+      expect(JSON.stringify(view)).toBe(before);
+    }
+    expect(JSON.stringify(input)).toBe(submitted);
+  });
 });
 
 
