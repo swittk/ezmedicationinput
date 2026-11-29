@@ -17053,3 +17053,10 @@ The focused successor run passes 42 controls across coordination and instruction
 ## 2026-11-29 — One production boundary owner
 
 The retired HPSG segmenter implementation was removed. Its segment interface remains at the same type path, and its compatibility entry re-exports the existing production planner's segment view. The sole direct runtime test now exercises createBoundaryPlan with the same oracle; its default and custom-action collision controls pass. The implementation's reverse imports are type-only. Historical boundary experiment artifacts and frozen performance harnesses remain unchanged, with the experiment README identifying the exact historical revisions needed to reproduce its retired baseline. The public parser already used this production planner; no new segmentation algorithm or parse pass was introduced.
+
+
+## 2026-11-29 — Registered quantity context before clock/fraction selection
+
+Existing parse options now travel through lexer/tokenizer production entry points and their fallback guard, cycle, action and meal-dash consumers. The rare dotted-clock/slash decision supplies those same options to the shared complete medication-amount owner. Custom-only unit aliases therefore retain their two dose/clock constituents before fraction merging; no unit vocabulary, grammar or second parse pass was added. The unchanged independent matrix moves from 120/144 to 144/144, with all 120 previously passing records unchanged. All 638 lexer/multi-dose owner tests and strict TypeScript pass on the isolated successor. Original adverse rows and the corrected new-test metadata assertion remain preserved.
+
+The public entry now imports the retained segment interface explicitly as a type. Its meal-dash path retains the supplied options, and the retired compatibility module has no new runtime back edge. Final combined source, distribution, installed-consumer and paired performance qualification follows this integration.

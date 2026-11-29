@@ -160,7 +160,7 @@ import {
   parseClauseState,
   tokenize
 } from "./parser";
-import { parseSigSegments } from "./hpsg/segmenter";
+import type { HpsgSigSegment } from "./hpsg/segmenter";
 import { cloneBodySiteSpatialRelation } from "./body-site-spatial";
 import { cloneExtensions, cloneI18nRecord } from "./fhir-translations";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "./unit-lexicon";
@@ -473,9 +473,9 @@ function formatMealDashAmount(value: number): string {
 }
 
 function expandMealDashSegment(
-  segment: ReturnType<typeof parseSigSegments>[number],
+  segment: HpsgSigSegment,
   options?: ParseOptions
-): ReturnType<typeof parseSigSegments> {
+): HpsgSigSegment[] {
   const tokens = tokenize(segment.text, options);
   if (tokens.length === 0) {
     return [segment];
@@ -532,21 +532,21 @@ function expandMealDashSegment(
 }
 
 function expandMealDashSegments(
-  segments: ReturnType<typeof parseSigSegments>,
+  segments: HpsgSigSegment[],
   options?: ParseOptions
-): ReturnType<typeof parseSigSegments> {
+): HpsgSigSegment[] {
   if (!options?.enableMealDashSyntax) {
     // Current members can split; source-plan relation indices stay unchanged.
     return [...segments];
   }
-  const expanded: ReturnType<typeof parseSigSegments> = [];
+  const expanded: HpsgSigSegment[] = [];
   for (const segment of segments) {
     expanded.push(...expandMealDashSegment(segment, options));
   }
   return expanded;
 }
 
-function toSegmentMeta(segments: ReturnType<typeof parseSigSegments>): ParseBatchSegmentMeta[] {
+function toSegmentMeta(segments: HpsgSigSegment[]): ParseBatchSegmentMeta[] {
   return segments.map((segment, index) => ({
     index,
     text: segment.text,
@@ -646,7 +646,7 @@ function buildWholeCourseResult(
   input: string,
   results: ParseResult[],
   primary: ParseResult,
-  segments: ReturnType<typeof parseSigSegments>,
+  segments: HpsgSigSegment[],
   regimenGraph: RegimenGraph,
   options?: ParseOptions,
   parallel?: { canonical: CanonicalCourse }
@@ -730,7 +730,7 @@ function buildWholeCourseResult(
 function* iterateCoordinatedSegmentStates(
   options: ParseOptions | undefined,
   boundaryPlan: BoundaryPlan,
-  segments: ReturnType<typeof parseSigSegments>
+  segments: HpsgSigSegment[]
 ): Generator<ParserState> {
   const independentStarts = boundaryPlan.relations.length ? new Set<number>() : undefined;
   if (independentStarts) {
@@ -755,7 +755,7 @@ function* iterateCoordinatedSegmentStates(
 function scopeCoordinatedSegmentStates(
   states: ParserState[],
   boundaryPlan: BoundaryPlan,
-  segments: ReturnType<typeof parseSigSegments>,
+  segments: HpsgSigSegment[],
   input: string
 ): void {
   if (!boundaryPlan.relations.length) {
@@ -806,7 +806,7 @@ function retainComposedMembers<T>(values: readonly T[], absorbed: ReadonlySet<nu
  */
 function prepareCanonicalParallel(
   states: readonly ParserState[],
-  segments: ReturnType<typeof parseSigSegments>,
+  segments: HpsgSigSegment[],
   plan: BoundaryPlan,
   graph: ReturnType<typeof buildRegimenGraph>,
   choices?: readonly CanonicalAdministration["choice"][]
@@ -815,7 +815,7 @@ function prepareCanonicalParallel(
     return { kind: 'not-parallel' as const };
   }
   const clauses: CanonicalSigClause[] = [];
-  const projectedSegments: ReturnType<typeof parseSigSegments> = [];
+  const projectedSegments: HpsgSigSegment[] = [];
   const projectedChoices: Array<CanonicalAdministration["choice"]> | undefined = choices && [];
   const counts: number[] = [];
   for (let index = 0; index < states.length; index++) {
@@ -845,7 +845,7 @@ function prepareCanonicalParallel(
  */
 function composeParsedStates(
   input: string, boundaryPlan: BoundaryPlan,
-  segments: ReturnType<typeof parseSigSegments>, states: ParserState[],
+  segments: HpsgSigSegment[], states: ParserState[],
   options?: ParseOptions
 ) {
   scopeCoordinatedSegmentStates(states, boundaryPlan, segments, input);
@@ -882,7 +882,7 @@ function composeParsedStates(
 /** Resolve typed alternative edges once, before administration projection.
  * Several targets of the same source branch retain one option. */
 function regimenAlternativeMembership(
-  plan: BoundaryPlan, segments: ReturnType<typeof parseSigSegments>
+  plan: BoundaryPlan, segments: HpsgSigSegment[]
 ): Array<CanonicalAdministration["choice"]> | undefined {
   const edges = plan.relations.filter(edge => edge.kind === "alternative");
   if (!edges.length) return undefined;
@@ -931,7 +931,7 @@ function regimenAlternativeMembership(
  */
 function finishParsedBatch(
   input: string, options: ParseOptions | undefined, boundaryPlan: BoundaryPlan,
-  segments: ReturnType<typeof parseSigSegments>, states: ParserState[]
+  segments: HpsgSigSegment[], states: ParserState[]
 ): ParseBatchResult {
   const { regimenGraph, outputStates, outputSegments, outputRegimenGraph, phaseSequences } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
