@@ -6509,8 +6509,11 @@ describe("site-qualified exclusions on coordinated administrations", () => {
     }
     for (const input of [native, projected.fhir, projected.fhirNext]) {
       const before = structuredClone(input);
+      const expectedFriday = [right, left].reduce<string[]>((times, count) => times.concat(count === 2
+        ? ["2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00"]
+        : count === 1 ? ["2026-12-04T08:00:00+00:00"] : []), []).sort();
       expect(nextDueDoses(input, { ...friday, limit: 8 }).filter(date => date.startsWith("2026-12-04")))
-        .toHaveLength(right + left);
+        .toEqual(expectedFriday);
       expect(calculateTotalUnits({ dosage: input, ...friday, durationValue: 1, durationUnit: "d" }))
         .toMatchObject({ totalUnits: right + left, unit: "drop" });
       expect(nextDueDoses(input, { ...saturday, limit: 4 })).toEqual([

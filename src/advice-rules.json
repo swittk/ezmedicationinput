@@ -919,21 +919,42 @@
             }
           },
           {
-            "frame": {
-              "predicateLemmas": [
-                "avoid"
-              ],
-              "argConcepts": [
-                {
-                  "conceptIds": [
-                    "alcohol"
+            "anyOf": [
+              {
+                "frame": {
+                  "predicateLemmas": [
+                    "avoid"
                   ],
-                  "role": "substance"
+                  "argConcepts": [
+                    {
+                      "conceptIds": [
+                        "alcohol"
+                      ],
+                      "role": "substance"
+                    }
+                  ],
+                  "polarity": "affirm",
+                  "relations": null
                 }
-              ],
-              "polarity": "affirm",
-              "relations": null
-            }
+              },
+              {
+                "frame": {
+                  "predicateLemmas": [
+                    "drink"
+                  ],
+                  "polarity": "negate",
+                  "relations": null,
+                  "argConcepts": [
+                    {
+                      "conceptIds": [
+                        "alcohol"
+                      ],
+                      "role": "substance"
+                    }
+                  ]
+                }
+              }
+            ]
           }
         ]
       }

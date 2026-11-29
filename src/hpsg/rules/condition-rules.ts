@@ -982,7 +982,7 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     let nextIndex = -1;
     for (let index = 0; !postfixOwner && index < frames.length; index++) {
       const frame = frames[index];
-      if (frame.span.start < lead.sourceEnd) continue;
+      if (frame.span.start < lead.sourceEnd || selectedOwner && frame.span.start < selectedOwner.span.start) continue;
       // An activity inside the admitted predicate is not its consequent.
       if (guard && guard.start <= frame.span.start && frame.span.start < guard.end) continue;
       // A completed directive ends this conditional's target search.

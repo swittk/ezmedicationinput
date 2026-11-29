@@ -14,6 +14,7 @@ import {
 } from "../relation-terminology";
 export { ACTION_SEQUENCE_MARKERS } from "../relation-terminology";
 import source from "./lexical-classes.json";
+import { objectEntries } from "../utils/object";
 import meaningVocabulary from "../lexer/meaning-terminology.json";
 
 type MaximumPeriodPreposition = { unitDenominator?: boolean; rolling?: boolean };
@@ -514,6 +515,7 @@ export const DAY_RANGE_CONNECTORS = setOf(source.dayRangeConnectors);
 export const CALENDAR_MONTH_DAY_FRAMES = source.calendarMonthDayFrames;
 
 export const RANGE_CONNECTORS = setOf(source.rangeConnectors);
+const RANGE_HEAD_CONNECTORS = new Map<string, string>(objectEntries(source.rangeHeadConnectors));
 export const DURATION_LEAD_TOKENS = getAdviceRelationCanonicalSetByGrammarFeature("durationLead");
 
 /** Complete compact interval token shared by grammar and timing preview.
@@ -564,6 +566,7 @@ export const INSTRUCTION_START_WORDS = new Set([
   ...getAdviceRelationCanonicalSetByGrammarFeature("instructionStart")
 ]);
 export const POSITIVE_DIRECTIVE_MARKERS = setOf(source.positiveDirectiveMarkers);
+export const ACTION_DIRECTIVE_SUBJECTS = setOf(source.actionDirectiveSubjects);
 export const ACTION_DIRECTIVE_PREFIXES = source.actionDirectivePrefixes.map((prefix) => ({
   parts: prefix.parts as readonly string[],
   polarity: prefix.polarity as AdvicePolarity | undefined,
@@ -573,7 +576,9 @@ export const ACTION_DIRECTIVE_PREFIXES = source.actionDirectivePrefixes.map((pre
 }));
 export const NEGATIVE_ACTION_DIRECTIVE_LEADS = new Set(ACTION_DIRECTIVE_PREFIXES
   .filter(prefix => prefix.polarity === AdvicePolarity.Negate).map(prefix => prefix.parts[0]));
-export const ACTION_COORDINATION_CONNECTORS = setOf(source.actionCoordinationConnectors);
+export const ACTION_COORDINATION_CONNECTORS = setOf([
+  ...source.actionCoordinationConnectors, ...Object.keys(source.actionCoordinationConnectorAliases)
+]);
 /** Closed-class contrast that connects two instructions, not a new action. */
 export const ACTION_DISCOURSE_CONNECTORS = setOf(source.actionDiscourseConnectors);
 /** Compositional phrasal sequencers; single-token THEN remains the relation lexicon's authority. */
@@ -805,11 +810,16 @@ export function doseRangeNumberAt(tokens: readonly LexToken[], start: number, li
       token.high >= token.low) {
     return { range: { low: token.low, high: token.high }, numericIndex: start };
   }
-  if (token.kind !== LexKind.Number || token.value === undefined || start + 2 >= limit) return undefined;
-  const connector = tokens[start + 1], high = tokens[start + 2];
-  if (!connector || !RANGE_CONNECTORS.has(connector.canonical ?? connector.lower) ||
-      high?.kind !== LexKind.Number || high.value === undefined || high.value < token.value) return undefined;
-  return { range: { low: token.value, high: high.value }, numericIndex: start + 2 };
+  const pairedConnector = token.kind === LexKind.Number ? undefined :
+    RANGE_HEAD_CONNECTORS.get(token.canonical ?? token.lower);
+  const lowIndex = pairedConnector ? start + 1 : start;
+  const low = tokens[lowIndex], connector = tokens[lowIndex + 1], high = tokens[lowIndex + 2];
+  if (lowIndex + 2 >= limit || low?.kind !== LexKind.Number || low.value === undefined) return undefined;
+  if (!connector || (pairedConnector
+      ? (connector.canonical ?? connector.lower) !== pairedConnector
+      : !RANGE_CONNECTORS.has(connector.canonical ?? connector.lower)) ||
+      high?.kind !== LexKind.Number || high.value === undefined || high.value < low.value) return undefined;
+  return { range: { low: low.value, high: high.value }, numericIndex: lowIndex + 2 };
 }
 
 /** Authored comparative dose NPs. Only complete number+medication-unit

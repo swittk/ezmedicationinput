@@ -428,7 +428,7 @@ export function occurrenceCapPeriodAt(
 type MaximumDosePeriod = (
   | { tokens: Token[]; period: number; periodUnit: FhirPeriodUnit }
   | { tokens: Token[]; daypart: true }
-) & { unitDenominator?: boolean; rolling?: true };
+) & { unitDenominator?: boolean; numericWindow?: true; rolling?: true };
 
 /** The existing compact maximum denominator is shared by quantity and count nouns. */
 export function compactMaximumPeriodAt(
@@ -447,7 +447,8 @@ export function compactMaximumPeriodAt(
   const compactPeriod: MaximumDosePeriod | undefined = compactPeriodUnit
     ? DAYPART_INTERVAL_TOKENS.has(compactPeriodSurface!)
       ? { tokens: hybridUnit ? [followingUnit!] : [], daypart: true, unitDenominator: true }
-      : { tokens: hybridUnit ? [followingUnit!] : [], period: compactAmount?.value ?? (hybridUnit ? hybridValue! : 1), periodUnit: compactPeriodUnit, unitDenominator: true }
+      : { tokens: hybridUnit ? [followingUnit!] : [], period: compactAmount?.value ?? (hybridUnit ? hybridValue! : 1), periodUnit: compactPeriodUnit, unitDenominator: true,
+          ...(compactAmount || hybridUnit ? { numericWindow: true as const } : {}) }
     : undefined;
   return compactPeriod ? { unitSurface: compactUnitPeriod![1], period: compactPeriod } : undefined;
 }
@@ -493,7 +494,8 @@ export function maximumDosePeriodAt(
   const tokens = context.tokens.slice(start, duration.end);
   return DAYPART_INTERVAL_TOKENS.has(duration.unitSurface!)
     ? { tokens, daypart: true, unitDenominator }
-    : { tokens, period: duration.value, periodUnit: duration.unit, unitDenominator, ...(rolling ? { rolling: true as const } : {}) };
+    : { tokens, period: duration.value, periodUnit: duration.unit, unitDenominator, numericWindow: true,
+        ...(rolling ? { rolling: true as const } : {}) };
 
 }
 
@@ -507,6 +509,7 @@ export function maximumDosePerPeriodAt(
   period: MaximumDosePeriod;
   headStart: number;
   comparative: boolean;
+  rateDenominator: boolean;
 } | undefined {
   if (!maximumHead) return undefined;
   const { tokens: lead, headStart } = maximumHead;
@@ -564,7 +567,10 @@ export function maximumDosePerPeriodAt(
   if (comparative && !periodFirst && !period.unitDenominator && period.tokens.length <= 1 &&
       !hasPrecedingMedicationAmount(context, headStart)) return undefined;
   if (!periodFirst) matched.push(...period.tokens);
-  return { tokens: matched, amount, unit, period, headStart, comparative };
+  // Explicit noncomparative numeric windows are cumulative maxima. A bare
+  // unit denominator or comparative flow constraint retains rate admission.
+  const rateDenominator = Boolean(period.unitDenominator && (comparative || !period.numericWindow));
+  return { tokens: matched, amount, unit, period, headStart, comparative, rateDenominator };
 }
 
 /** Numeric and locale-licensed named clocks share one end complement owner. */

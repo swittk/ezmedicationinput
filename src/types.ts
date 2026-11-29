@@ -64,6 +64,8 @@ export interface FhirExtension {
   valueCodeableConcept?: FhirCodeableConcept;
   valueUri?: string;
   _valueUri?: FhirPrimitiveElement;
+  valueUrl?: string;
+  _valueUrl?: FhirPrimitiveElement;
   valueCanonical?: string;
   _valueCanonical?: FhirPrimitiveElement;
   valueDateTime?: string;
@@ -87,7 +89,7 @@ export interface FhirExtension {
 export interface FhirR6Extension extends Omit<FhirExtension, "extension" | "valueQuantity" | "valueDuration" | "valueRatio" | "valueTiming" | "valueReference" | "valueCodeableReference" |
   "valueCoding" | "valueCodeableConcept" | "valueRange" | "valueExpression" | "valuePeriod" |
   "_valueCode" | "_valueString" | "_valueMarkdown" | "_valueDecimal" | "_valueDate" | "_valueTime" | "_valueInteger" | "_valueBoolean" |
-  "_valueUri" | "_valueCanonical" | "_valueDateTime" | "_valuePositiveInt" | "_valueUnsignedInt"> {
+  "_valueUri" | "_valueUrl" | "_valueCanonical" | "_valueDateTime" | "_valuePositiveInt" | "_valueUnsignedInt"> {
   _valueBoolean?: FhirR6PrimitiveElement;
   _valueCode?: FhirR6PrimitiveElement;
   _valueString?: FhirR6PrimitiveElement;
@@ -97,6 +99,7 @@ export interface FhirR6Extension extends Omit<FhirExtension, "extension" | "valu
   _valueTime?: FhirR6PrimitiveElement;
   _valueInteger?: FhirR6PrimitiveElement;
   _valueUri?: FhirR6PrimitiveElement;
+  _valueUrl?: FhirR6PrimitiveElement;
   _valueCanonical?: FhirR6PrimitiveElement;
   _valueDateTime?: FhirR6PrimitiveElement;
   _valuePositiveInt?: FhirR6PrimitiveElement;
@@ -1010,6 +1013,10 @@ export interface BodySiteSpatialRelation {
   /** Annotations on the supplied target Extension, separate from its concept. */
   targetSource?: FhirR6Extension;
   sourceText?: string;
+  /** Supplied annotated string carriers, kept separate from selected display text. */
+  relationTextSource?: FhirR6Extension;
+  targetTextSource?: FhirR6Extension;
+  sourceTextSource?: FhirR6Extension;
 }
 
 export type BodySiteRestrictionPredicateForm =

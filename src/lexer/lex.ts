@@ -552,7 +552,7 @@ function mergeDottedDoseUnitContinuations(tokens: LexToken[], input: string): Le
     let token = tokens[cursor];
     const dot = tokens[cursor + 1];
     if (dot?.lower === "." && token.sourceEnd === dot.sourceStart) {
-      const canonical = DOTTED_DOSE_UNIT_ABBREVIATIONS[token.canonical ?? token.lower];
+      const canonical = DOTTED_DOSE_UNIT_ABBREVIATIONS[token.dottedCanonical ?? token.lower];
       const quantity = tokens[cursor - 1];
       const lead = tokens[cursor + 2];
       const durationLead = lead && DURATION_LEAD_TOKENS.has(lead.canonical ?? lead.lower);

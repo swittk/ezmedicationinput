@@ -6677,26 +6677,26 @@ describe("review d41 selected calendar and successor owners", () => {
     const repeat = { frequency: 1, period: 1, periodUnit: Unit.Week,
       dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], clocks: ["09:00:00"],
       courseLength: { value: 14, unit: "d" } };
-    const successor = { ...member(repeat, 2), ...(excluded ? { excludedWeekdays: [FhirDayOfWeek.Saturday] } : {}) };
+    const successor = { ...member(repeat, 2), ...(excluded ? { excludedDates: ["2026-01-05"] } : {}) };
     const native: CanonicalCourse = { kind: "course", stages: [
       { administrations: [member({ count: 1, clocks: ["09:00:00"] })] },
       { administrations: [successor] }
     ] };
     const options = { ...query, orderedAt: "2026-01-01T00:00:00Z", limit: 5 };
-    const expected = ["01", "05", "12"].map(day => "2026-01-" + day + "T09:00:00+00:00");
+    const expected = (excluded ? ["01", "08", "15"] : ["01", "05", "12"]).map(day => "2026-01-" + day + "T09:00:00+00:00");
     for (const dosage of forms(native)) {
       const before = JSON.stringify(dosage);
       expect(nextDueDoses(dosage, options)).toEqual(expected);
       expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: Unit.Day }))
-        .toMatchObject({ totalUnits: 3, unit: "tab", quantityKind: "scheduled" });
+        .toMatchObject({ totalUnits: excluded ? 1 : 3, unit: "tab", quantityKind: "scheduled" });
       expect(calculateTotalUnits({ dosage, ...options, durationValue: 21, durationUnit: Unit.Day }))
         .toMatchObject({ totalUnits: 5, unit: "tab", quantityKind: "scheduled" });
-      expect(nextDueDoses(dosage, { ...options, from: "2026-01-06T00:00:00Z" })).toEqual(expected.slice(2));
+      expect(nextDueDoses(dosage, { ...options, from: "2026-01-06T00:00:00Z" })).toEqual(expected.filter(at => at >= "2026-01-06"));
       expect(calculateTotalUnits({ dosage, ...options, from: "2026-01-06T00:00:00Z", durationValue: 14, durationUnit: Unit.Day }))
-        .toMatchObject({ totalUnits: 2, unit: "tab" });
+        .toMatchObject({ totalUnits: excluded ? 4 : 2, unit: "tab" });
       const retained = importCanonicalCourse(dosage).stages[1].administrations[0];
       expect(retained.schedule?.recurrence).toMatchObject(repeat);
-      expect(retained.excludedWeekdays ?? []).toEqual(excluded ? [FhirDayOfWeek.Saturday] : []);
+      expect(retained.excludedDates ?? []).toEqual(excluded ? ["2026-01-05"] : []);
       expect(retained.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
       expect(retained.text).toBe(successor.text);
       retainedNote(dosage, native);
@@ -6707,7 +6707,7 @@ describe("review d41 selected calendar and successor owners", () => {
   it.each([false, true])("retains the clockless successor's predecessor-based week and duration after opening (exclusion %s)", excluded => {
     const repeat = { frequency: 1, period: 1, periodUnit: Unit.Week,
       dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], courseLength: { value: 14, unit: "d" } };
-    const successor = { ...member(repeat, 2), ...(excluded ? { excludedWeekdays: [FhirDayOfWeek.Saturday] } : {}) };
+    const successor = { ...member(repeat, 2), ...(excluded ? { excludedDates: ["2026-01-05"] } : {}) };
     const native: CanonicalCourse = { kind: "course", stages: [
       { administrations: [member({ count: 1, clocks: ["08:00:00"] })] },
       { administrations: [successor] }
@@ -6715,22 +6715,22 @@ describe("review d41 selected calendar and successor owners", () => {
     const options = { ...query, orderedAt: "2026-01-01T00:00:00Z", limit: 5 };
     // Clockless cadence and the fourteen-day duration retain the predecessor's
     // Jan 1 origin. Only the first eligibility floor is exclusive of its dose.
-    const expected = ["01", "05", "08"].map(day => "2026-01-" + day + "T08:00:00+00:00");
+    const expected = (excluded ? ["01", "08"] : ["01", "05", "08"]).map(day => "2026-01-" + day + "T08:00:00+00:00");
     for (const dosage of forms(native)) {
       const before = JSON.stringify(dosage);
       expect(nextDueDoses(dosage, options)).toEqual(expected);
       expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: Unit.Day }))
-        .toMatchObject({ totalUnits: 3, unit: "tab", quantityKind: "scheduled" });
+        .toMatchObject({ totalUnits: excluded ? 1 : 3, unit: "tab", quantityKind: "scheduled" });
       expect(calculateTotalUnits({ dosage, ...options, durationValue: 21, durationUnit: Unit.Day }))
-        .toMatchObject({ totalUnits: 5, unit: "tab", quantityKind: "scheduled" });
-      expect(nextDueDoses(dosage, { ...options, from: "2026-01-06T00:00:00Z" })).toEqual(expected.slice(2));
+        .toMatchObject({ totalUnits: excluded ? 3 : 5, unit: "tab", quantityKind: "scheduled" });
+      expect(nextDueDoses(dosage, { ...options, from: "2026-01-06T00:00:00Z" })).toEqual(expected.filter(at => at >= "2026-01-06"));
       expect(calculateTotalUnits({ dosage, ...options, from: "2026-01-06T00:00:00Z", durationValue: 14, durationUnit: Unit.Day }))
         .toMatchObject({ totalUnits: 2, unit: "tab" });
       expect(nextDueDoses(dosage, { ...options, from: "2026-01-09T00:00:00Z" })).toEqual([]);
       const retained = importCanonicalCourse(dosage).stages[1].administrations[0];
       expect(retained.schedule?.recurrence).toMatchObject(repeat);
       expect(retained.schedule?.recurrence?.clocks).toBeUndefined();
-      expect(retained.excludedWeekdays ?? []).toEqual(excluded ? [FhirDayOfWeek.Saturday] : []);
+      expect(retained.excludedDates ?? []).toEqual(excluded ? ["2026-01-05"] : []);
       expect(retained.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
       expect(retained.text).toBe(successor.text);
       retainedNote(dosage, native);

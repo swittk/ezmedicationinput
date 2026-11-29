@@ -4418,13 +4418,15 @@ describe("current preview bounds and authored headers", () => {
             const text = formatSig(input, style, { locale, realizationMode });
             expect(text).toContain(thai);
             if (capped && (realizationMode === "normalized" || !base))
-              expect(text).toMatch(/2.*(?:เม็ด|tab)/u);
+              expect(text).toContain("max per period: 2 tab / 1 d");
             if (!capped) expect(text).toBe(thai);
             expect(text).not.toContain(source);
           }
           const english = formatSig(input, style, { locale: "en", realizationMode });
           if (base) expect(english).toContain(source);
           else expect(english).not.toContain(thai);
+          if (capped && (realizationMode === "normalized" || !base))
+            expect(english).toContain("max per period: 2 tab / 1 d");
         }
         expect(projected.fhirNext.renderedInstruction).toBe(base ? source : undefined);
         expect(projected.fhirNext._renderedInstruction).toEqual(primitive);
@@ -4574,5 +4576,120 @@ describe("short timing labels retain selected event ownership", () => {
       expect(calls).toBe(1);
       expect(input).toStrictEqual(before);
     }
+  });
+});
+
+
+describe("translated independent course directions with structured doses", () => {
+  it.each([
+    { base: false, componentText: false },
+    { base: true, componentText: false },
+    { base: true, componentText: true }
+  ])("keeps selected header wording with base=$base, componentText=$componentText", ({ base, componentText }) => {
+    const english = "Call the clinic before the first dose";
+    const thai = "โทรหาคลินิกก่อนรับประทานยาครั้งแรก";
+    const primitive = { id: "clinic-header", extension: [{
+      url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+        { url: "lang", valueCode: "th" }, { url: "content", valueString: thai }
+      ]
+    }, { url: "urn:clinic:header-note", valueString: "retain current directions" }] };
+    const dose = { value: 1, unit: "tab" };
+    const current: FhirR6DosageInstruction = {
+      ...(base ? { renderedInstruction: english } : {}), _renderedInstruction: primitive,
+      step: [{ component: [{ ...(componentText ? { text: english } : {}), doseAndRate: [{ doseQuantity: dose }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["09:00:00"] } } }] }]
+    };
+    const before = JSON.stringify(current), native = importCanonicalCourse(current), projected = projectCanonicalCourse(native);
+    for (const input of [current, native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const snapshot = JSON.stringify(input);
+      for (const locale of ["th", "th-TH"]) for (const style of ["short", "long"] as const) {
+        const text = formatSig(input, style, { locale, realizationMode: "normalized" });
+        expect(text).toContain(thai);
+        expect(text).not.toContain(english);
+        expect(text).toMatch(/1.*(?:เม็ด|tab)/u);
+      }
+      const output = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext;
+      expect(output.renderedInstruction).toBe(base ? english : undefined);
+      expect(output._renderedInstruction).toEqual(primitive);
+      expect(output.step![0].component[0].doseAndRate![0].doseQuantity).toEqual(dose);
+      expect(JSON.stringify(input)).toBe(snapshot);
+    }
+    const batch = fromFhir(current, { locale: "th" });
+    expect(formatParseBatch(batch, "long")).toContain(thai);
+    expect(JSON.stringify(current)).toBe(before);
+  });
+});
+
+
+describe("review3f authored sparse R5 sequences", () => {
+  it.each([false, true])("preserves external labels and dense stage semantics (concurrent %s)", concurrent => {
+    const note = { url: "urn:clinic:sequence-note", valueString: "authored ordering" };
+    const rows = (concurrent ? [
+      { sequence: 10, value: 1, clock: "09:00:00" },
+      { sequence: 10, value: 2, clock: "20:00:00" },
+      { sequence: 20, value: 3, clock: "10:00:00" }
+    ] : [{ sequence: 10, value: 2, clock: "09:00:00" }]).map((row, index) => ({
+      sequence: row.sequence, _sequence: { id: "sequence-" + index, extension: [note] },
+      id: "authored-dose-" + index, text: "Use the supplied dose and timing.", extension: [note],
+      doseAndRate: [{ doseQuantity: { value: row.value, unit: "tab" } }],
+      timing: { repeat: { count: 1, timeOfDay: [row.clock] } }
+    }));
+    const original = JSON.stringify(rows), course = importCanonicalCourse(rows), projected = projectCanonicalCourse(course);
+    const query = { orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC", limit: 5 };
+    for (const input of [rows, course, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(input), retained = importCanonicalCourse(input);
+      expect(retained.stages.map(stage => stage.administrations.length)).toEqual(concurrent ? [2, 1] : [1]);
+      const exported = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(exported.map(row => row.sequence)).toEqual(concurrent ? [10, 10, 20] : [10]);
+      exported.forEach((row, index) => {
+        expect(row._sequence).toEqual(rows[index]._sequence);
+        expect(row.id).toBe(rows[index].id);
+        expect(row.text).toBe(rows[index].text);
+        expect(row.extension).toContainEqual(note);
+        expect(row.doseAndRate).toEqual(rows[index].doseAndRate);
+      });
+      expect(nextDueDoses(input, query)).toEqual(concurrent ? [
+        "2026-01-01T09:00:00+00:00", "2026-01-01T20:00:00+00:00", "2026-01-02T10:00:00+00:00"
+      ] : ["2026-01-01T09:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 5, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: concurrent ? 6 : 2, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(rows)).toBe(original);
+  });
+});
+
+describe("review3f conditional advisory timing ownership", () => {
+  it.each([
+    "If it causes nausea, you may take it with food.",
+    "If it causes nausea, take it with food.",
+    "If nausea occurs, you may take it with food."
+  ])("retains conditional counsel without changing the standing schedule: %s", advice => {
+    const source = "Take 1 tablet daily at 09:00. " + advice;
+    const parsed = parseBatch(source), course = importCanonicalCourse(parsed), projected = projectCanonicalCourse(course);
+    for (const input of [course, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, clocks: ["09:00:00"] });
+      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+      expect(member.predicate).toBeUndefined();
+      expect(member.asNeeded).not.toBe(true);
+      const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      if (advice.includes("may"))
+        expect(rows[0].additionalInstruction?.some(item => item.text?.includes("If") && item.text.includes("nausea") && item.text.includes("food"))).toBe(true);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toContain(advice.replace(/\.$/u, ""));
+      expect(preview).not.toContain("you, you");
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      const query = { orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+      expect(nextDueDoses(input, query)).toEqual(["2026-01-01T09:00:00+00:00", "2026-01-02T09:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause.instructionGraph?.relations?.some(relation => relation.kind === "if" && relation.text?.includes("nausea"))).toBe(true);
+    expect(clause.instructionGraph?.actions.some(action => action.predicate.semanticClass === "effect")).toBe(false);
+    expect(clause.rawText).toBe(source);
   });
 });

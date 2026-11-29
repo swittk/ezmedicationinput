@@ -13,7 +13,7 @@ import { ParserState } from "./parser-state";
 import { appendClinicalConditionText, resolveNativeClauseRendering, type SigLocalization, type SigLongContext, type SigShortContext, type SigDoseScope } from "./i18n";
 import { getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText } from "./prn";
 import { resolveSymptomDefinition } from "./symptom-terminology";
-import { findAdditionalInstructionDefinitionByCoding } from "./advice";
+import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { EN_POSITIVE_MODALITY_PREFIX } from "./instruction-action-locale-adapter";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
@@ -1281,8 +1281,11 @@ export function independentTimingText(
        recurrence.period !== undefined || recurrence.periodMax !== undefined)) return undefined;
   // Compact shorthand yields when a typed cadence replaces it.
   // Otherwise retain the source label.
-  return isCompactIntervalTimingCode(code) && recurrence?.periodUnit !== undefined &&
-    (recurrence.period !== undefined || recurrence.periodMax !== undefined) ? undefined : code;
+  if (!isCompactIntervalTimingCode(code)) return code;
+  if (recurrence?.periodUnit !== undefined &&
+      (recurrence.period !== undefined || recurrence.periodMax !== undefined)) return undefined;
+  return intervalTimingPreviewDescriptor(code) &&
+    timingCodeMatchesRecurrence({ ...recurrence, timingCode: code }) ? undefined : code;
 }
 
 export function timingCodeMatchesRecurrence(
@@ -1976,18 +1979,21 @@ function formatLong(clause: CanonicalSigClause, options: TimingSummaryOptions | 
 }
 
 export function isEmptyStomachInstruction(instruction: CanonicalAdditionalInstructionExpr): boolean {
-  return instruction.coding?.code === EMPTY_STOMACH_QUALIFIER_CODE || Boolean(instruction.frames?.some((frame) =>
+  const emptyStomach = instruction.coding?.code === EMPTY_STOMACH_QUALIFIER_CODE || Boolean(instruction.frames?.some((frame) =>
     frame.polarity !== AdvicePolarity.Negate &&
     relationHasGrammarFeature(frame.relation, "mealStateComplement") && frame.args.some((arg) =>
       arg.role === AdviceArgumentRole.MealState && arg.conceptId === "empty_stomach"
     )
   ));
+  if (!emptyStomach) return false;
+  const definition = findAdditionalInstructionDefinitionByCoding("http://snomed.info/sct", EMPTY_STOMACH_QUALIFIER_CODE);
+  return !!definition && isStockAdditionalInstructionWording(instruction.text, definition);
 }
 
 function formatAdditionalInstruction(instruction: CanonicalAdditionalInstructionExpr, verb: string): string | undefined {
   let text: string | undefined;
   if (instruction.coding?.code === SLOWLY_QUALIFIER_CODE) text = verb ? `${verb} slowly` : "Slowly";
-  else if (isEmptyStomachInstruction(instruction)) text = "On an empty stomach";
+  else if (!instruction.i18n?.en && isEmptyStomachInstruction(instruction)) text = "On an empty stomach";
   else text = instruction.i18n?.en ?? instruction.text ?? instruction.coding?.display ?? (
     instruction.coding?.code ? findAdditionalInstructionDefinitionByCoding(
       instruction.coding.system ?? "http://snomed.info/sct", instruction.coding.code
@@ -2018,6 +2024,21 @@ function resolvedSitePlacement(options: TimingSummaryOptions | undefined): "natu
   return options?.sitePlacement ?? (options?.realizationMode === "roundtrip" ? "trailing" : "natural");
 }
 
+/** One locale-owned allowance label for a selected shared administration group. */
+export function formatSharedAdministration(
+  body: string,
+  shared: NonNullable<CanonicalScheduleExpr["sharedCount"]>,
+  localization?: SigLocalization
+): string {
+  const words = localization?.course ?? ENGLISH_COURSE;
+  const count = shared.count === undefined
+    ? shared.countMax === undefined ? undefined : words.upTo(String(shared.countMax))
+    : shared.countMax !== undefined && shared.countMax !== shared.count
+      ? `${shared.count}-${shared.countMax}` : String(shared.count);
+  return resolveNativeClauseRendering(localization).timing.sharedAdministration(
+    body, count === undefined ? undefined : words.administrations(count));
+}
+
 export function formatNativeCanonicalClause(
   clause: CanonicalSigClause,
   style: "short" | "long",
@@ -2036,20 +2057,14 @@ export function formatNativeCanonicalClause(
     if (resolvedMethod && resolvedMethod.display !== clause.method.text)
       clause = { ...clause, method: { ...clause.method, text: resolvedMethod.display } };
   }
-  const native = resolveNativeClauseRendering(localization);
   const shared = clause.schedule?.sharedCount;
   if (shared) {
-    const words = localization?.course ?? ENGLISH_COURSE;
-    const count = shared.count === undefined
-      ? shared.countMax === undefined ? undefined : words.upTo(String(shared.countMax))
-      : shared.countMax !== undefined && shared.countMax !== shared.count
-        ? `${shared.count}-${shared.countMax}` : String(shared.count);
     const rendered = formatNativeCanonicalClause({ ...clause,
       schedule: { ...clause.schedule, sharedCount: undefined }
     }, style, localization, options, authoredPrimary, deferredDirections);
-    return sharedCountAlreadyDisplayed ? rendered
-      : native.timing.sharedAdministration(rendered, count === undefined ? undefined : words.administrations(count));
+    return sharedCountAlreadyDisplayed ? rendered : formatSharedAdministration(rendered, shared, localization);
   }
+  const native = resolveNativeClauseRendering(localization);
   const cycle = clause.schedule?.cycleDayConstraint;
   if (cycle) {
     const retainedQualifier = cycle.sourceText.trim();

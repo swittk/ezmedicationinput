@@ -1527,6 +1527,7 @@
     "-",
     "ถึง"
   ],
+  "rangeHeadConnectors": { "between": "and" },
   "rangeConnectors": [
     "to",
     "through",
@@ -1973,6 +1974,7 @@
   "productExternalModifiers": [
     "external"
   ],
+  "actionDirectiveSubjects": ["you"],
   "actionDirectivePrefixes": [
     {
       "parts": ["ระวัง", "อย่า", "do"],
@@ -2383,7 +2385,8 @@
     }
   },
   "actionCoordinationConnectorAliases": {
-    "and again": "and"
+    "and again": "and",
+    "&": "and"
   },
   "actionCoordinationConnectors": [
     "and",

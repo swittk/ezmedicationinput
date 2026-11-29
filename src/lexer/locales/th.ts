@@ -910,7 +910,12 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
   }
 
   for (let index = 0; index < normalized.length; index += 1) {
-    normalized[index].index = index;
+    const token = normalized[index], dot = normalized[index + 1];
+    token.index = index;
+    if (dot?.original === "." && token.sourceEnd === dot.sourceStart) {
+      const dotted = canonicalLocaleLexeme(token.lower + ".");
+      if (dotted) token.dottedCanonical = dotted;
+    }
   }
   return normalized;
 }

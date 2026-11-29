@@ -390,8 +390,7 @@ export function projectNativeR5Course(
       const retainedPhaseMatches = retainedSequence && (retainedSequence.valueDecimal === undefined
         ? stageIndex === 0
         : Number.isFinite(retainedSequence.valueDecimal) &&
-          (Number.isInteger(retainedSequence.valueDecimal) && retainedSequence.valueDecimal >= 1
-            ? retainedSequence.valueDecimal : 1) === stageIndex + 1);
+          (Number.isInteger(retainedSequence.valueDecimal) && retainedSequence.valueDecimal >= 1 || stageIndex === 0));
       if (retainedPhaseMatches && retainedSequence.valueDecimal !== undefined)
         strict.sequence = retainedSequence.valueDecimal;
       if (retainedPhaseMatches && retainedSequence._valueDecimal !== undefined && strict._sequence === undefined)
@@ -1459,13 +1458,18 @@ function reconcileNativeCompactCourse(
   const groups = new Map<number, CanonicalAdministration[]>();
   live.forEach((dosage, index) => {
     const requested = dosage.sequence ?? 1;
-    const sequence = Number.isInteger(requested) && requested >= 1 ? requested : 1;
-    if (sequence !== requested)
+    const local = localRows[index];
+    const externalSequence = dosage.extension?.find(item => item.url === DOSAGE_RETAINED_R5_SEQUENCE_URL);
+    // An unchanged authored label is independent of the bridge's dense index.
+    // Unmarked R5 input continues to group directly by its supplied sequence.
+    const retainedOrdinal = local && externalSequence?.valueDecimal === requested
+      ? local.value.sequence : undefined;
+    const sequence = retainedOrdinal ?? (Number.isInteger(requested) && requested >= 1 ? requested : 1);
+    if (retainedOrdinal === undefined && sequence !== requested)
       addWarning(
         warnings,
         "Invalid Dosage.sequence was preserved in the component and projected into the first stage for correction."
       );
-    const local = localRows[index];
     const historical = historicalMembers?.get(index);
     if (historical === null) return;
     const restored = local ? restoreComponentDelta(dosage, local.value, warnings, sourceContext) : undefined;

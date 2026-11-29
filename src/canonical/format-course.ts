@@ -2,7 +2,7 @@
  * and the existing grammar renderer, never FHIR rows or persistence markers.
  * Display stays separate from executable interpretation: unknown expressions
  * and boundaries remain visible without inventing values or event dates. */
-import type { FormatBatchOptions, FormatOptions, MedicationCondition, FhirDayOfWeek, CanonicalSigClause, CanonicalDoseExpr } from "../types";
+import type { FormatBatchOptions, FormatOptions, MedicationCondition, FhirDayOfWeek, CanonicalSigClause, CanonicalDoseExpr, CanonicalScheduleExpr } from "../types";
 import type {
   CanonicalCourse,
   CanonicalBoundary,
@@ -15,7 +15,7 @@ import type {
   CanonicalSafety,
   RegimenPosition,
 } from "./course";
-import { measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, administrationHasAmountFacts, administrationHasDatedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor } from "./course";
+import { measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, administrationHasAmountFacts, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor } from "./course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
@@ -24,7 +24,7 @@ import { cloneStructuredValue, equalStructuredValues } from "../stable-structure
 import { instructionGraphAdviceAssociation } from "../instruction-graph";
 import { getDoseQuantityUnit } from "../maps";
 import { getQuantityDurationUnit } from "../unit-lexicon";
-import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, composeNativePrimaryDirections, appendClinicalCalendarText, formatDoseEnglish, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
+import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, formatDoseEnglish, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import {
   resolveSigLocalization,
@@ -360,8 +360,9 @@ export function formatCourseChoices<T>(
   words: CourseLanguage,
   separator = "; ",
   courseLabels?: ReadonlyMap<string, ReadonlyMap<string, string>>,
-  sharedGroupOf?: (member: T) => string | undefined,
-  memberFormatOverride = false
+  sharedCountOf?: (member: T) => CanonicalScheduleExpr["sharedCount"],
+  memberFormatOverride = false,
+  localization?: SigLocalization
 ): string {
   // Whole-clause overrides own punctuation; only generated members are normalized.
   const memberText = (text: string): string => memberFormatOverride ? text : text.trim();
@@ -369,7 +370,8 @@ export function formatCourseChoices<T>(
     ? texts.join(separator) : joinGeneratedClauses(texts, separator);
   if (members.length === 1 && !choiceOf(members[0])) return memberText(render(members[0]));
   type RenderedMember = { text: string; sharedGroup?: string };
-  const groupMembers = (items: readonly RenderedMember[]): string[] => {
+  let sharedCounts: Map<string, NonNullable<CanonicalScheduleExpr["sharedCount"]>> | undefined;
+  const groupMembers = (items: readonly RenderedMember[], outerGroup?: string): string[] => {
     const slots: Array<RenderedMember | { group: string }> = [];
     const groups = new Map<string, string[]>();
     for (const item of items) {
@@ -390,7 +392,9 @@ export function formatCourseChoices<T>(
       else {
         const group = groups.get(slot.group)!;
         const body = joinMembers(group);
-        output.push(group.length > 1 ? "(" + body + ")" : body);
+        const shared = !memberFormatOverride && slot.group !== outerGroup ? sharedCounts?.get(slot.group) : undefined;
+        const grouped = group.length > 1 ? "(" + (shared ? body.replace(/[.!?]+$/u, "") : body) + ")" : body;
+        output.push(shared ? formatSharedAdministration(grouped, shared, localization) : grouped);
       }
     }
     return output;
@@ -398,15 +402,16 @@ export function formatCourseChoices<T>(
   const slots: Array<RenderedMember | { group: string }> = [];
   const groups = new Map<string, Map<string, RenderedMember[]>>();
   let unconditionalSharedGroups: Set<string> | undefined;
-  if (sharedGroupOf) for (const member of members) {
-    const sharedGroup = sharedGroupOf(member);
-    if (sharedGroup !== undefined && !choiceOf(member))
-      (unconditionalSharedGroups ??= new Set()).add(sharedGroup);
+  if (sharedCountOf) for (const member of members) {
+    const shared = sharedCountOf(member);
+    if (!shared) continue;
+    (sharedCounts ??= new Map()).set(shared.groupId, shared);
+    if (!choiceOf(member)) (unconditionalSharedGroups ??= new Set()).add(shared.groupId);
   }
   let displayedSharedGroups: Set<string> | undefined;
   let hasSharedGroups = false;
   for (const member of members) {
-    const sharedGroup = sharedGroupOf?.(member), choice = choiceOf(member);
+    const sharedGroup = sharedCountOf?.(member)?.groupId, choice = choiceOf(member);
     if (sharedGroup !== undefined) hasSharedGroups = true;
     let branch: RenderedMember[] | undefined;
     if (choice) {
@@ -418,9 +423,9 @@ export function formatCourseChoices<T>(
       branch = branches.get(choice.branchId);
       if (!branch) branches.set(choice.branchId, (branch = []));
     }
-    const sharedCountAlreadyDisplayed = sharedGroup !== undefined && (branch
+    const sharedCountAlreadyDisplayed = sharedGroup !== undefined && (!memberFormatOverride || (branch
       ? unconditionalSharedGroups?.has(sharedGroup) === true || branch.some(item => item.sharedGroup === sharedGroup)
-      : displayedSharedGroups?.has(sharedGroup) === true);
+      : displayedSharedGroups?.has(sharedGroup) === true));
     const text = memberText(render(member, sharedCountAlreadyDisplayed));
     if (branch) {
       if (text) branch.push({ text: memberFormatOverride ? text : text.replace(/[.!?]+$/u, ""), sharedGroup });
@@ -437,14 +442,28 @@ export function formatCourseChoices<T>(
     }
     let body = "";
     const labels = courseLabels?.get(slot.group);
-    for (const [branchId, branch] of groups.get(slot.group)!) {
-      const text = (hasSharedGroups ? groupMembers(branch) : branch.map(item => item.text)).join(separator);
+    const branches = groups.get(slot.group)!;
+    // A choice whose every arm shares an unconditional member's allowance
+    // belongs inside that same group label, irrespective of source order.
+    let outerGroup: string | undefined;
+    if (!memberFormatOverride && unconditionalSharedGroups) {
+      let common = true;
+      for (const branch of branches.values()) for (const item of branch) {
+        if (item.sharedGroup === undefined || !unconditionalSharedGroups.has(item.sharedGroup) ||
+            outerGroup !== undefined && outerGroup !== item.sharedGroup) common = false;
+        else outerGroup = item.sharedGroup;
+      }
+      if (!common) outerGroup = undefined;
+    }
+    for (const [branchId, branch] of branches) {
+      const text = (hasSharedGroups ? groupMembers(branch, outerGroup) : branch.map(item => item.text)).join(separator);
       if (!text) continue;
       if (body) body += labels ? separator : words.anySeparator;
       const grouped = branch.length > 1 ? "(" + text + ")" : text;
       body += labels ? "(" + labels.get(branchId) + ") " + grouped : grouped;
     }
-    if (body) output.push({ text: (labels ? "" : words.choicePrefix) + body + (memberFormatOverride ? "" : ".") });
+    if (body) output.push({ text: (labels ? "" : words.choicePrefix) + body + (memberFormatOverride ? "" : "."),
+      sharedGroup: outerGroup });
   }
   return joinMembers(hasSharedGroups ? groupMembers(output) : output.map(item => item.text));
 }
@@ -512,8 +531,10 @@ function previewCourseWindows(
     if (step.start || step.end) hasTimedStages = true;
     // A selectable member has the same opening after its choice is resolved.
     // Any such opening can shorten a nominal course-wide no-dose window.
-    const datedStart = !step.start && included > 0 && members.some(member =>
-      administrationHasDatedStart(member.choice ? { ...member, choice: undefined } : member));
+    const datedStart = !step.start && included > 0 && members.some(member => {
+      const selected = member.choice ? { ...member, choice: undefined } : member;
+      return administrationHasDatedStart(selected) || administrationHasDatedSelectedStart(selected);
+    });
     if (datedStart) {
       // A calendar replacement can precede the nominal relative end. Without
       // an order date, preview cannot state that nominal end as the actual cut.
@@ -658,12 +679,12 @@ function administrationOwnsSourceDirections(
   return sourceText !== undefined && graph.coverage?.complete === true &&
     (graph.sourceText === sourceText || sourceText === administration.text && administration.provenance?.sourceTextAgreed === true);
 }
-function courseNeedsAuthoredHeader(course: CanonicalCourse): boolean {
+function courseNeedsAuthoredHeader(course: CanonicalCourse, selectedHeader: string): boolean {
   if (course.provenance?.sourceTextAgreed === true) return false;
   for (const stage of course.stages) for (const administration of stage.administrations) {
     const graph = administration.syntax?.instructionGraph;
-    if (administration.text === course.instruction ||
-        graph?.coverage?.complete && graph.sourceText === course.instruction) return false;
+    if (administration.text === selectedHeader ||
+        graph?.coverage?.complete && graph.sourceText === selectedHeader) return false;
   }
   return true;
 }
@@ -768,7 +789,9 @@ function formatCanonicalBaseNative(
 ): string {
   // Member bounds and safety limits qualify the directions; they cannot
   // replace the only authored dose, manner and cadence.
-  const authoredDirectionsOnly = a.text?.trim() && !administrationHasClinicalFacts(source, false, false, false);
+  const headerOwnsDirections = authored?.headerRendered && authored.text === a.text;
+  const authoredDirectionsOnly = !headerOwnsDirections && a.text?.trim() &&
+    !administrationHasClinicalFacts(source, false, false, false);
   if (authoredDirectionsOnly && authored && authored.text === a.text) authored.rendered = true;
   if (authoredDirectionsOnly && !a.limits?.length && !a.safety?.ifExceeded &&
       !a.additionalInstructions?.length && !a.patientInstruction) return a.text!;
@@ -805,13 +828,13 @@ function formatCanonicalBaseNative(
   // directions. Independent advice (for example, "Otherwise hold") is not
   // the administration and must not acquire that guard. Do not parse the text.
   const hasPrimaryQualifiers = a.predicate || a.excludedDates?.length || a.excludedWeekdays?.length;
-  const authoredQualifiers = !deferredDirections?.current &&
+  const authoredQualifiers = !headerOwnsDirections && !deferredDirections?.current &&
     hasPrimaryQualifiers && a.text?.trim() && !administrationHasAmountFacts(a) &&
     !canonicalClauseHasAdministrationSemantics(clause) && !clause.instructionGraph?.actions.length;
   const sourceOwnsPrimary = !administrationOwnsSourceDirections(source, clause.instructionGraph, a.text);
   const graphOwnsDirections = clause.instructionGraph?.coverage?.complete &&
     clause.instructionGraph.sourceText === a.text;
-  const partialAuthoredDirections = !authoredQualifiers && a.text?.trim() &&
+  const partialAuthoredDirections = !headerOwnsDirections && !authoredQualifiers && a.text?.trim() &&
     (sourceOwnsPrimary || source.provenance?.sourceTextVerified === false &&
       source.provenance.sourceTextAgreed !== true && !graphOwnsDirections);
   if ((authoredQualifiers || partialAuthoredDirections) && authored && authored.text === a.text) authored.rendered = true;
@@ -945,8 +968,7 @@ export function formatCanonicalCourse(
   compiled?: ReadonlyMap<CanonicalAdministration, CanonicalSigClause>,
   authored?: AuthoredDirectionsState
 ): string {
-  const headerInstruction = oneOrCourse.stages.length === 0
-    ? authored?.displayText ?? oneOrCourse.instruction : oneOrCourse.instruction;
+  const headerInstruction = authored?.displayText ?? oneOrCourse.instruction;
   // R6 imports preserve original text for interchange. Without an agreement
   // proof it cannot override independently editable structured dose/timing.
   // Parser-owned native courses and reconciled R5 imports retain source mode.
@@ -987,9 +1009,10 @@ export function formatCanonicalCourse(
   }
   // A timing-only component cannot replace dose/manner directions owned only
   // by the header. Matching member text already carries those directions.
-  const headerDirections = !sourceReplayAllowed && oneOrCourse.instruction && courseNeedsAuthoredHeader(oneOrCourse)
-    ? oneOrCourse.instruction : undefined;
-  if (headerDirections && authored?.text === headerDirections) authored.headerRendered = true;
+  const headerDirections = (!sourceReplayAllowed || authored?.displayText !== undefined) &&
+    headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction)
+    ? headerInstruction : undefined;
+  if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.headerRendered = true;
   const only = oneOrCourse.stages.length === 1 ? oneOrCourse.stages[0] : undefined;
   const administration = only?.administrations.length === 1 ? only.administrations[0] : undefined;
   if (
@@ -1024,7 +1047,7 @@ export function formatCanonicalCourse(
         rendered = appendDoseLimits(rendered, only.safety.limits, words, "stage", only.safety.ifExceeded);
       if (oneOrCourse.safety)
         rendered = appendDoseLimits(rendered, oneOrCourse.safety.limits, words, "course", oneOrCourse.safety.ifExceeded);
-      if (headerDirections && authored?.text === headerDirections) authored.rendered = true;
+      if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
       return headerDirections ? words.withAuthoredDirections(rendered, headerDirections) : rendered;
     }
   }
@@ -1334,8 +1357,9 @@ export function formatCanonicalCourse(
       words,
       options?.separator,
       labels,
-      (member) => member.schedule?.recurrence?.sharedCount?.groupId,
-      customFormatter
+      (member) => member.schedule?.recurrence?.sharedCount,
+      customFormatter,
+      environment.localization
     );
     if (step.safety)
       rendered = appendDoseLimits(rendered, step.safety.limits, words, "stage", step.safety.ifExceeded);
@@ -1477,6 +1501,6 @@ export function formatCanonicalCourse(
   const current = oneOrCourse.safety
     ? appendDoseLimits(rendered, oneOrCourse.safety.limits, words, "course", oneOrCourse.safety.ifExceeded)
     : rendered;
-  if (headerDirections && authored?.text === headerDirections) authored.rendered = true;
+  if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
   return headerDirections ? words.withAuthoredDirections(current, headerDirections) : current;
 }

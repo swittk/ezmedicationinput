@@ -2440,7 +2440,7 @@ function formatAdditionalInstructionThai(
   instruction: NonNullable<CanonicalSigClause["additionalInstructions"]>[number], verb: string
 ): string | undefined {
   if (instruction.coding?.code === SLOWLY_QUALIFIER_CODE) return `${verb ? `${verb}ช้าๆ` : "ช้าๆ"}.`;
-  if (isEmptyStomachInstruction(instruction)) return "ขณะท้องว่าง.";
+  if (!instruction.i18n?.th && isEmptyStomachInstruction(instruction)) return "ขณะท้องว่าง.";
   const definition = !instruction.i18n?.th && instruction.coding?.code ? findAdditionalInstructionDefinitionByCoding(
     instruction.coding.system ?? "http://snomed.info/sct", instruction.coding.code
   ) : undefined;

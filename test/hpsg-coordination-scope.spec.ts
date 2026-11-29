@@ -5735,3 +5735,90 @@ describe("independent anatomical counts after selective clock partition", () => 
     expect(parsed).toStrictEqual(saved);
   });
 });
+
+
+describe("review3f complete guarded consequents and negative event lists", () => {
+  it("keeps a complete measured and activity antecedent before the selected consequent", () => {
+    const source = "If glucose is below 70 mg/dL and you cannot swallow, inject 1 mg IM";
+    const parsed = parsePublicSig(source), saved = structuredClone(parsed);
+    const condition = { kind: "all", conditions: [
+      { kind: "measurement", name: "glucose", operation: "lt", value: 70, unit: "mg/dL",
+        text: "glucose is below 70 mg/dL" },
+      { kind: "state", name: "you cannot swallow", expected: true, text: "you cannot swallow" }
+    ] };
+    expect(parsed.meta.canonical.clauses).toHaveLength(1);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg" });
+      expect(member.predicate).toEqual(condition);
+      expect(evaluateMedicationCondition(member.predicate!, { glucose: 60, "you cannot swallow": true })).toBe(true);
+      expect(evaluateMedicationCondition(member.predicate!, { glucose: 80, "you cannot swallow": true })).toBe(false);
+      expect(evaluateMedicationCondition(member.predicate!, { glucose: 60, "you cannot swallow": false })).toBe(false);
+      expect(member.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "swallow") ?? false).toBe(false);
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain("you cannot swallow");
+        expect(text).toContain("70 mg/dL");
+      }
+      expect(course.instruction).toBe(source);
+      expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it.each(["", ", call the doctor"])("keeps an undelimited observation's actual administration boundary: %s", tail => {
+    const source = "If glucose is below 70 mg/dL inject 1 mg IM" + tail;
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.predicate).toEqual({ kind: "measurement", name: "glucose", operation: "lt", value: 70,
+        unit: "mg/dL", text: "glucose is below 70 mg/dL" });
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg" });
+      if (tail) expect(member.syntax?.instructionGraph?.actions.map(action => action.predicate.lemma)).toContain("call");
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each(["breakfast, lunch, or dinner", "breakfast, lunch or dinner", "breakfast, lunch, and dinner"])(
+    "keeps every adjacent negative event daughter out of scheduling: %s", list => {
+    const source = "Take 1 tablet daily without " + list, parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].schedule?.recurrence?.anchors).toBeUndefined();
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("without breakfast");
+      expect(text).toMatch(/\blunch\b/iu); expect(text).toMatch(/\bdinner\b/iu);
+      expect(text).not.toContain("with dinner");
+      expect(course.instruction).toBe(source);
+      expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("keeps a later independent positive meal instruction outside the negative list", () => {
+    const source = "Take 1 tablet daily without breakfast. Take 2 tablets with dinner", parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect(members[0].schedule?.recurrence?.anchors).toBeUndefined();
+      expect(members[1].schedule?.recurrence?.anchors).toEqual([EventTiming.Dinner]);
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+});

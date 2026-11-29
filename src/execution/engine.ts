@@ -2893,7 +2893,10 @@ function resolveAdministrationWindow(
   );
   if (administration.phaseEnd)
     endExclusive = earlierDate(endExclusive,
-      treatmentRelativeInstant(administration.phaseEnd, anchor, timeZone, sourceClock));
+      isPreviousPhaseAnchor(administration.phaseEnd.anchor)
+        ? previousPhaseInstant(administration.phaseEnd,
+            ownPredecessor?.end ?? (index > 0 ? previousEnd : undefined), timeZone)
+        : treatmentRelativeInstant(administration.phaseEnd, anchor, timeZone, sourceClock));
   if (replacementEnd) endExclusive = earlierDate(endExclusive, replacementEnd);
   let completionPoint: Date | undefined;
   const hasCountCompletion = finiteCompletionCount(recurrence) !== undefined;
@@ -3789,9 +3792,10 @@ function scheduleTreatmentRelativeCourse(
         if (quota.remaining !== undefined && member.priorCount !== undefined)
           quota.remaining = Math.max(0, quota.remaining - Math.floor(member.priorCount));
         if (shared) {
-          // A resolved stage occurrence owns one shared allowance even when
-          // its members have different calendar eligibility floors.
-          const group = `${shared.groupId}:${window.start.getTime()}`;
+          // The group owns one allowance through unrelated global stage cuts.
+          // This map is local to a complete course cycle; only an explicitly
+          // repeated stage opens another occurrence within that cycle.
+          const group = `${shared.groupId}:${(stage.count ?? 1) > 1 ? window.start.getTime() : 0}`;
           let allowance = sharedCounts?.get(group);
           if (!allowance) {
             const maximum = repeatOccurrenceCap(originalRepeat!);
@@ -6711,24 +6715,28 @@ function visitClockOccurrences(
   const frequency = repeat.periodUnit === DurationUnit.Week &&
     (enforceDayFilter || calendarDays !== undefined)
     ? positiveInteger(repeat.frequency) : undefined;
-  const weeklyFrequency = frequency !== undefined &&
-    frequency < (enforceDayFilter ? dayFilter.size : 7) * expanded.length ? frequency : undefined;
-  const anchorNumber = weeklyFrequency === undefined ? 0 : getLocalDayNumber(cadenceAnchor, timeZone);
-  if (weeklyFrequency !== undefined) {
-    // Opportunities before a later query still spend this treatment week's
-    // allowance. The resolved order/calendar opening is checked before spending.
-    const week = Math.max(0, Math.floor((getLocalDayNumber(currentDay, timeZone) - anchorNumber) / 7));
-    currentDay = addLocalDays(cadenceAnchor, week * 7, timeZone);
+  const wholeWeeks = positiveInteger(repeat.period ?? 1);
+  const frequencyPeriodDays = (wholeWeeks ?? 1) * 7;
+  const fullPeriodFrequency = frequency !== undefined && wholeWeeks !== undefined;
+  const periodFrequency = frequency !== undefined &&
+    frequency < (enforceDayFilter ? dayFilter.size : 7) * (wholeWeeks ?? 1) * expanded.length ? frequency : undefined;
+  const anchorNumber = periodFrequency === undefined && !fullPeriodFrequency
+    ? 0 : getLocalDayNumber(cadenceAnchor, timeZone);
+  if (periodFrequency !== undefined) {
+    // Earlier opportunities spend this complete repeat period's allowance,
+    // even when the query begins in a later week of that period.
+    const period = Math.max(0, Math.floor((getLocalDayNumber(currentDay, timeZone) - anchorNumber) / frequencyPeriodDays));
+    currentDay = addLocalDays(cadenceAnchor, period * frequencyPeriodDays, timeZone);
   }
-  let selectedWeek = -1;
+  let selectedPeriod = -1;
   let selectedTimes: Set<number> | undefined;
   // Shifted anchors can interlace adjacent source days. Keep their existing
-  // chronological merge before either the weekly allowance or result limit.
+  // chronological merge before either the period allowance or result limit.
   const pending = firstShift !== expanded[expanded.length - 1].dayShift || elapsedRange?.differingOffsets
     ? new ChronologicalQueue<{ at: number; date: Date; serial: number; allowance?: Set<number> }>() : undefined;
   const admit = (date: Date, at: number, allowance?: Set<number>): boolean => {
     if (allowance) {
-      if (allowance.has(at) || allowance.size >= weeklyFrequency!) return false;
+      if (allowance.has(at) || allowance.size >= periodFrequency!) return false;
       if (calendarEligibility && !calendarEligibility(date)) return false;
       allowance.add(at);
     }
@@ -6746,19 +6754,22 @@ function visitClockOccurrences(
       currentDay.getTime() + elapsedRange.low
     ) : (firstShift < 0 ? addLocalDays(currentDay, firstShift, timeZone) : currentDay).getTime()) < endTime)
   ) {
-    if (weeklyFrequency !== undefined) {
-      const week = Math.floor((getLocalDayNumber(currentDay, timeZone) - anchorNumber) / 7);
-      if (week !== selectedWeek) {
-        selectedWeek = week;
-        // Pending events retain their source week's allowance across the next
-        // source-week boundary. The direct chronological path reuses one Set.
+    const sourceDay = periodFrequency !== undefined || fullPeriodFrequency
+      ? getLocalDayNumber(currentDay, timeZone) : 0;
+    if (periodFrequency !== undefined) {
+      const period = Math.floor((sourceDay - anchorNumber) / frequencyPeriodDays);
+      if (period !== selectedPeriod) {
+        selectedPeriod = period;
+        // Queued events retain their source period's allowance across a boundary.
+        // The direct chronological path reuses one Set.
         if (!selectedTimes || pending) selectedTimes = new Set<number>();
         else selectedTimes.clear();
       }
     }
     if (
       matchesCalendarDay(currentDay, dayFilter, enforceDayFilter, calendarDays, timeZone) &&
-      clockCadenceEligible(currentDay, cadenceAnchor, repeat, timeZone, enforceDayFilter)
+      (fullPeriodFrequency ? sourceDay >= anchorNumber
+        : clockCadenceEligible(currentDay, cadenceAnchor, repeat, timeZone, enforceDayFilter))
     ) {
       // A resolved event offset can cross a gap/fold and change its order
       // relative to another clock. Spend the existing allowance in actual order.
@@ -6783,7 +6794,7 @@ function visitClockOccurrences(
         if (orderedTime !== undefined && at < orderedTime ||
             eligibleTime !== undefined && at < eligibleTime) continue;
         if (pending) {
-          // Pre-query opportunities still spend the same source-week allowance.
+          // Pre-query opportunities still spend the same source-period allowance.
           if (!selectedTimes && at < fromTime) continue;
           pending.push({ at, date: zoned, serial: serial++, allowance: selectedTimes });
         } else if (admit(zoned, at, selectedTimes)) return;
@@ -9415,6 +9426,12 @@ function finiteAdministrationCompletion(
     ? completionAfterAcceptedAdministration(dosage, last, zone, purpose, durationRange) : undefined;
 }
 
+function occurrenceDurationEnd(last: Date, value: number, unit: DurationUnit, zone: string): Date | undefined {
+  const seconds = INFUSION_TIME_SECONDS[unit];
+  return seconds ? new Date(last.getTime() + value * seconds * 1000)
+    : createIntervalStepper({ period: value, periodUnit: unit }, zone)?.(last);
+}
+
 /** The occurrence's duration extends its final accepted point. Both local
  * finite phases and the chronological ledger use this same completion rule. */
 function completionAfterAcceptedAdministration(
@@ -9428,25 +9445,19 @@ function completionAfterAcceptedAdministration(
     const lowUnit = getQuantityDurationUnit(low), highUnit = getQuantityDurationUnit(high);
     if (!low?.value || !high?.value || getQuantityComparator(low) || getQuantityComparator(high) ||
         !lowUnit || !highUnit) return undefined;
-    // Match createIntervalStepper: whole days/weeks are civil intervals,
-    // while fractional day counts and seconds/minutes/hours are elapsed.
-    const lowDays = lowUnit === "d" ? low.value : lowUnit === "wk" ? low.value * 7 : undefined;
-    const highDays = highUnit === "d" ? high.value : highUnit === "wk" ? high.value * 7 : undefined;
-    const lowElapsed = lowUnit === "s" || lowUnit === "min" || lowUnit === "h" ||
-      lowDays !== undefined && !Number.isInteger(lowDays);
-    const highElapsed = highUnit === "s" || highUnit === "min" || highUnit === "h" ||
-      highDays !== undefined && !Number.isInteger(highDays);
-    const sameDuration = lowUnit === highUnit ? low.value === high.value :
-      lowElapsed && highElapsed
-        ? low.value * INFUSION_TIME_SECONDS[lowUnit] === high.value * INFUSION_TIME_SECONDS[highUnit]
-        : lowDays !== undefined && Number.isInteger(lowDays) && lowDays === highDays;
+    // Occurrence duration is elapsed administration time, as in rate supply.
+    // Calendar course lengths and recurrence keep their separate civil owner.
+    const lowSeconds = INFUSION_TIME_SECONDS[lowUnit], highSeconds = INFUSION_TIME_SECONDS[highUnit];
+    const sameDuration = lowSeconds && highSeconds
+      ? low.value * lowSeconds === high.value * highSeconds
+      : lowUnit === highUnit && low.value === high.value;
     // A variable duration cannot supply an exact completion point for an
     // implicit successor. A supply diagnostic may ask for its earliest bound,
     // but never installs that bound as an actual phase cutover.
     if (!sameDuration && purpose === "exact") return undefined;
-    let end = createIntervalStepper({ period: low.value, periodUnit: lowUnit }, zone)?.(last);
+    let end = occurrenceDurationEnd(last, low.value, lowUnit, zone);
     if (!sameDuration && end) {
-      const highEnd = createIntervalStepper({ period: high.value, periodUnit: highUnit }, zone)?.(last);
+      const highEnd = occurrenceDurationEnd(last, high.value, highUnit, zone);
       if (!highEnd) return undefined;
       if (highEnd < end) end = highEnd;
     }
@@ -9459,11 +9470,7 @@ function completionAfterAcceptedAdministration(
   // Only a genuinely absent duration can complete at the dose instant.
   if (repeat?.occurrenceDuration !== undefined && !repeat.occurrenceDurationUnit) return undefined;
   if (repeat?.occurrenceDuration && repeat.occurrenceDurationUnit) {
-    const advance = createIntervalStepper(
-      { period: repeat.occurrenceDuration, periodUnit: repeat.occurrenceDurationUnit },
-      zone
-    );
-    const end = advance?.(last);
+    const end = occurrenceDurationEnd(last, repeat.occurrenceDuration, repeat.occurrenceDurationUnit, zone);
     if (end) return { end, point: false };
   }
   return { end: last, point: true };

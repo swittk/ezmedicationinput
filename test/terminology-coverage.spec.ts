@@ -1,9 +1,9 @@
-import { importCanonicalCourse, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages, parseSig as parsePublicSig, buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension } from "../src/index";
+import { calculateTotalUnits, nextDueDoses, importCanonicalCourse, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages, parseSig as parsePublicSig, buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension } from "../src/index";
 import { describe, expect, it } from "vitest";
 import { formatSig, resolveMedicationInstructionAction, listMedicationInstructionActions, getMedicationInstructionAction, getMedicationInstructionConcept, parseInstructionActions, buildMedicationInstructionConceptCodeSystem, buildMedicationInstructionActionCodeSystem } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
 import { findAdditionalInstructionDefinitionByCoding } from "../src/advice";
-import { RouteCode, type FhirDosage, type ParseOptions } from "../src/types";
+import { RouteCode, FhirPeriodUnit, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { getDoseQuantityUnit, getStandardDoseUnitCoding } from "../src/maps";
 import { medicationInstructionConceptCodings, getMedicationInstructionConcept as getInternalInstructionConcept } from "../src/instruction-concept-terminology";
@@ -673,5 +673,135 @@ describe("review814 current site refinement and spatial identity", () => {
     expect(rebuilt.extension!.find(node => node.url === "target")!.valueCodeableConcept).toEqual(target);
     expect(decoded.targetCoding?.system).toBeUndefined();
     expect(JSON.stringify(supplied)).toBe(before);
+  });
+});
+
+
+describe("selected anatomical laterality retains its administration count", () => {
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+  for (const value of [
+    { side: "51440002", expected: 2 },
+    { side: "24028007", expected: 1 },
+    { side: "7771000", expected: 1 },
+    { side: "51440002", expected: 3, explicit: 3 }
+  ]) it.each(["R5", "R6"] as const)(`retains ${value.side} with explicit count ${value.explicit} through %s`, version => {
+    const site = { text: "lower eyelid", coding: [{ system: SNOMED,
+      code: `80243003:272741003=${value.side}`, _code: { id: "authored-laterality" } }],
+      ...(value.explicit ? { extension: [{
+        url: "urn:ezmedicationinput:body-site-administration-target-count", valueInteger: value.explicit
+      }] } : {}) };
+    const doseAndRate = [{ doseQuantity: { value: 1, unit: "drop" } }];
+    const timing = { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["09:00:00"] } };
+    const row: FhirDosage = { site, doseAndRate, timing };
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{ site: { concept: site }, doseAndRate, timing }] }] };
+    const input = version === "R5" ? [row] : wire, before = JSON.stringify(input);
+    const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    for (const current of [native, projected.fhir, projected.fhirNext]) {
+      expect(calculateTotalUnits({ dosage: current, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: value.expected, unit: "drop" });
+    }
+    expect(projected.fhir[0].site).toEqual(site);
+    expect(projected.fhirNext.step[0].component[0].site?.concept).toEqual(site);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+});
+
+
+describe("authored spatial text annotations", () => {
+  it.each([undefined, "eyelid region"])("retains each string carrier beside target concept text %s", conceptText => {
+    const note = { url: "urn:clinic:annotation", valueString: "Keep this field annotation" };
+    const target = { coding: [{ system: SNOMED, code: "80243003" }],
+      ...(conceptText ? { text: conceptText } : {}) };
+    const supplied = { url: "urn:ezmedicationinput:body-site-spatial-relation", extension: [
+      { url: "relationText", valueString: "below", id: "relation-text", _valueString: { id: "relation-primitive", extension: [note] } },
+      { url: "target", valueCodeableConcept: target },
+      { url: "targetText", valueString: "lower eyelid", id: "target-text", _valueString: { id: "target-primitive", extension: [note] } },
+      { url: "sourceText", valueString: "below lower eyelid", id: "source-text", _valueString: { id: "source-primitive", extension: [note] } }
+    ] };
+    const before = JSON.stringify(supplied);
+    const decoded = parseBodySiteSpatialRelationExtension({ extension: [supplied] })!;
+    const rebuilt = buildBodySiteSpatialRelationExtension(decoded)!;
+    expect(rebuilt).toEqual(supplied);
+    expect(decoded.targetText).toBe(conceptText ?? "lower eyelid");
+    expect(JSON.stringify(supplied)).toBe(before);
+  });
+});
+
+describe("annotation-only UCUM divisors retain the dose dimension", () => {
+  const system = "http://unitsofmeasure.org";
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+  it.each(["mg", "mg{active}", "mg/{dose}", "mg{active}/{dose}",
+    "mg{as/base}", "mg/{dose/administration}", "mg{as/base}/{dose/administration}"])("enforces the same 5 mg daily cap for %s", code => {
+    const quantity = { value: 5, unit: code, system, code };
+    const cap = { numerator: { value: 5, unit: "mg", system, code: "mg" },
+      denominator: { value: 24, unit: "h", system, code: "h" } };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: quantity }],
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00", "20:00:00"] } },
+      maxDosePerPeriod: [cap] };
+    const before = JSON.stringify(row);
+    const native = importCanonicalCourse(row), projected = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const snapshot = JSON.stringify(input);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(5);
+      expect(nextDueDoses(input, { ...query, limit: 4 }).filter(value => value.startsWith("2026-12-01")))
+        .toEqual(["2026-12-01T08:00:00+00:00"]);
+      const current = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(current.fhir[0].doseAndRate![0].doseQuantity).toEqual(quantity);
+      expect(current.fhir[0].maxDosePerPeriod).toEqual([cap]);
+      expect(JSON.stringify(input)).toBe(snapshot);
+    }
+    expect(getDoseQuantityUnit(quantity, false)).toBe("mg");
+    expect(JSON.stringify(row)).toBe(before);
+  });
+});
+
+describe("equivalent unscoped alcohol prohibitions", () => {
+  it.each([
+    ["Avoid alcohol.", true], ["Do not drink alcohol.", true],
+    ["Drink alcohol.", false], ["Do not drink alcohol if dizzy.", false]
+  ] as const)("keeps exact composite warning scope for %s", (tail, expected) => {
+    const source = "May cause drowsiness. If affected do not drive or operate machinery. " + tail;
+    const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      const codes = rows.flatMap(row => (row.additionalInstruction ?? []).flatMap(concept => (concept.coding ?? []).map(coding => coding.code)));
+      expect(codes.includes("418914006")).toBe(expected);
+    }
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+});
+
+
+describe("UCUM annotations share execution and maximum-selection identity", () => {
+  const system = "http://unitsofmeasure.org";
+  it.each([
+    ["mg{active}/m2", 150], ["mg{as/base}/m2", 150],
+    ["mg/m2{BSA/dose}", 150], ["mg/m2/{dose/administration}", 150],
+    ["mg/kg", 200], ["mg/M2", 200]
+  ] as const)("selects the compatible ceiling for %s without changing authored quantities", (code, expected) => {
+    const ceilings = [
+      { id: "area-loose", value: 200, unit: "mg/m2", code: "mg/m2", system, _value: { id: "loose-value" } },
+      { id: "area-tight", value: 150, unit: "mg per square metre", code, system,
+        extension: [{ url: "urn:example:quantity-note", valueString: "authored quantity" }] },
+      { id: "absolute", value: 400, unit: "mg", code: "mg", system, _code: { id: "absolute-code" } }
+    ];
+    for (const order of [[0, 2, 1], [1, 2, 0]]) {
+      const limits = order.map(index => ({ scope: "administration" as const, valueQuantity: ceilings[index] }));
+      const source: FhirR6DosageInstruction = { step: [{ component: [{
+        doseAndRate: [{ doseQuantity: { value: 100, unit: "mg/m2", code: "mg/m2", system } }],
+        safety: { doseLimit: limits }
+      }] }] };
+      const before = JSON.stringify(source), native = importCanonicalCourse(source);
+      const projected = projectCanonicalCourse(native);
+      for (const row of [toFhirR5Dosages(source)[0], projected.fhir[0],
+        toFhirR5Dosages(JSON.parse(JSON.stringify(projected.fhirNext)))[0]]) {
+        expect(row.maxDosePerAdministration).toEqual(ceilings[expected === 150 ? 1 : 0]);
+      }
+      for (const wire of [projected.fhirNext, toDosageDetails(JSON.parse(JSON.stringify(projected.fhir)))]) {
+        expect(wire.step![0].component[0].safety?.doseLimit).toEqual(limits);
+      }
+      expect(JSON.stringify(source)).toBe(before);
+    }
   });
 });

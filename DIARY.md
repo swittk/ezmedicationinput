@@ -16745,3 +16745,21 @@ Weight-resolved quantities reuse the existing coded calculation-unit owner. Spoo
 Calendar withholding rules now check their existing source-position and weekday requirements before resolving the selected target. The admitted activity-day path retains its existing target behavior. Target extraction, vocabulary, polarity and clinical facts are unchanged.
 
 Shared-warning display compares existing source coordinates directly when no span shift is required. Nonzero origins retain the existing detached rebasing path. Complete graph comparison and display credit remain unchanged, preserving independently authored warnings, current dose guards, source data and complete custom formatter results.
+
+
+## Shared clinical ownership corrections — 2026-11-29
+
+Typed quantity construction now supplies known coding for scalar and ranged
+infusion rates. Complete UCUM annotations remain opaque during comparison,
+while authored units and primitive metadata remain unchanged on interchange.
+Authored translated headers and sparse R5 ordering labels survive both projections.
+
+Conditional advice retains its predicate and temporal daughters without changing
+the standing dose. Shared course totals enclose the complete selected preview path
+and retain one execution allowance across unrelated stage cuts. Clocked weekday
+frequency uses its complete repeat period; occurrence duration uses the same elapsed
+scale for supply and dependent-phase completion. Calendar preview and member ends
+reuse the existing phase-opening and predecessor-boundary owners.
+
+Regression coverage includes clinical outcomes, late queries, daylight-saving
+transitions, source retention, fresh R5/R6 inputs, and complete custom formatter defaults.

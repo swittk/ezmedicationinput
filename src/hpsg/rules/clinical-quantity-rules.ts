@@ -631,9 +631,12 @@ function fixedTimeQuantity(
 ) {
   const parts = expression.compact.split("/");
   if (parts.length !== 2) return undefined;
-  const numerator = volumeOrMassTerm(value, parts[0]);
+  const scalar = volumeOrMassTerm(value, parts[0]);
   const denominator = clinicalTimeDenominator(parts[1], doseQuantityPeriodUnit);
-  if (!numerator || !denominator) return undefined;
+  if (!scalar || !denominator) return undefined;
+  const numerator = range
+    ? { range: { ...range }, unit: scalar.unit, dimension: scalar.dimension }
+    : scalar;
   // A bare/approximate per-time rate can complete the preceding volume,
   // with or without a comma. A qualified limit still needs its own marker
   // or local head; the earlier volume cannot lend the administration cue.
@@ -654,7 +657,7 @@ function fixedTimeQuantity(
       representation: "dose", status: "resolved", numerator, denominators: [], projectedDose: { value, unit: numerator.unit }
     }, dose, { frequency: 1, period: denominator.value, periodUnit: denominator.unit });
   }
-  if (range || !clinicalRatePeriodUnit(denominator.unit) && head.rateSpecific) return undefined;
+  if (!clinicalRatePeriodUnit(denominator.unit) && head.rateSpecific) return undefined;
   const duration = durationAfter(context, expression.end);
   // A clause-initial rate with its own elapsed duration is a complete typed
   // complement. The selected sequential construction owns its omitted method.
@@ -826,7 +829,7 @@ function matchClinicalQuantity(context: HpsgClauseContext, start: number): HpsgS
   // A complete cumulative maximum owns its elapsed period. Its amount must
   // not become a competing volume-over-time administration.
   const maximum = qualified && maximumDosePerPeriodAt(context, phraseStart);
-  if (maximum && !maximum.period.unitDenominator) return [];
+  if (maximum && !maximum.rateDenominator) return [];
   const activeInCarrier = qualifyClinicalSign(context, phraseStart, quantityEnd,
     activeDoseInCarrierOverTime(context, quantityEnd, value, unit, phraseStart, rangedNumber?.range), comparator);
   const volume = activeInCarrier ?? (rangedNumber ? undefined : qualifyClinicalSign(context, phraseStart, quantityEnd,

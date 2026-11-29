@@ -68,7 +68,7 @@ import {
   ACTION_DISCOURSE_CONNECTORS,
   coordinationConnectorKind,
   ACTION_COORDINATION_CONNECTOR_I18N,
-  ACTION_DIRECTIVE_PREFIXES,
+  ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS,
   ACTION_SEQUENCE_MARKERS,
   ACTION_SEQUENCE_RELATION_TOKENS,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
@@ -197,7 +197,7 @@ function actionAtIsGovernedByDirective(parts: Lexeme[], index: number): boolean 
     if (start < 0) return false;
     if (!prefix.parts.every((part, offset) => key(parts[start + offset]) === part)) return false;
     return prefix.force !== AdviceForce.Warning || prefix.polarity === AdvicePolarity.Negate ||
-      actionAtDirectiveBoundary(parts, start);
+      actionAtDirectiveBoundary(parts, ACTION_DIRECTIVE_SUBJECTS.has(key(parts[start - 1])) ? start - 1 : start);
   });
 }
 
@@ -2389,9 +2389,10 @@ function prefixedActionAt(
   index: number,
   options?: ParseOptions
 ): PrefixedActionMatch | undefined {
+  const prefixStart = ACTION_DIRECTIVE_SUBJECTS.has(key(parts[index])) ? index + 1 : index;
   for (const prefix of ACTION_DIRECTIVE_PREFIXES) {
-    if (!directivePrefixMatches(parts, index, prefix)) continue;
-    const complementStart = index + prefix.parts.length;
+    if (!directivePrefixMatches(parts, prefixStart, prefix)) continue;
+    const complementStart = prefixStart + prefix.parts.length;
     const actionIndex = prefix.complement === "contact-clause"
       ? complementStart + 1 : complementStart;
     const match = actionMatchAt(parts, actionIndex, options);
@@ -4518,7 +4519,10 @@ function actionLabel(
     frame.predicate.lemma;
 }
 
-type ActionRealizationContext = InstructionActionRealizationInput & { selectedTime?: AdviceArgument };
+type ActionRealizationContext = InstructionActionRealizationInput & {
+  selectedTime?: AdviceArgument;
+  selectedActivity?: AdviceArgument;
+};
 
 type ActionRealizer = (context: ActionRealizationContext) => string;
 function defaultActionArguments(frame: AdviceFrame) {
@@ -4604,10 +4608,11 @@ const DEFAULT_ACTION_REALIZER = (
     return `${base}${base ? profile.quantitySeparator : ""}${phrase}`;
   };
 
+  const selectedActivityRelation = c.selectedActivity?.relation ?? c.frame.relation;
   const activityRelation = c.activity &&
-    (relationHasGrammarFeature(c.frame.relation, "activityFallback") ||
-      relationHasSemanticClass(c.frame.relation, "accompaniment"))
-    ? localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation
+    (relationHasGrammarFeature(selectedActivityRelation, "activityFallback") ||
+      relationHasSemanticClass(selectedActivityRelation, "accompaniment"))
+    ? localizeAdviceRelation(selectedActivityRelation, c.locale) ?? selectedActivityRelation
     : undefined;
   const activityPhrase = activityRelation && c.activity
     ? joinLocalizedTokens(c.locale, [activityRelation, c.activity])
@@ -4695,18 +4700,17 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
   let targetArgument: AdviceArgument | undefined;
   let materialArgument: AdviceArgument | undefined, nextMaterialArgument: AdviceArgument | undefined;
   let unmarkedMaterial: AdviceArgument | undefined, unmarkedSubstance: AdviceArgument | undefined;
-  let unmarkedDestination: AdviceArgument | undefined;
   for (const arg of c.frame.args) {
     if (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) continue;
     if (arg.relation && arg.relation === c.frame.relation) {
       targetArgument ??= arg;
     } else if (!arg.relation && arg.role !== AdviceArgumentRole.Amount &&
+        arg.role !== AdviceArgumentRole.Destination &&
         arg.role !== AdviceArgumentRole.Activity && arg.role !== AdviceArgumentRole.Manner) {
       if (!materialArgument) materialArgument = arg;
       else nextMaterialArgument ??= arg;
       if (arg.role === AdviceArgumentRole.Material) unmarkedMaterial ??= arg;
       else if (arg.role === AdviceArgumentRole.Substance) unmarkedSubstance ??= arg;
-      else if (arg.role === AdviceArgumentRole.Destination) unmarkedDestination ??= arg;
     }
   }
   // Older dilution frames kept TO on the head and its final volume as an
@@ -4719,7 +4723,7 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
   // A legacy frame-level relation can own only an unmarked daughter. A
   // destination already attached by TO cannot also become the WITH vehicle.
   if (!targetArgument && c.frame.relation) {
-    targetArgument = unmarkedDestination ?? unmarkedSubstance;
+    targetArgument = unmarkedSubstance;
     if (targetArgument === materialArgument) materialArgument = nextMaterialArgument;
   }
   const relationTarget = targetArgument ? translatedArgument(targetArgument, c.locale) : undefined;
@@ -4730,13 +4734,14 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
   if (relation && relationTarget) destinations.push(
     joinLocalizedTokens(c.locale, [relation, relationTarget]));
   for (const arg of c.frame.args) {
+    const relation = arg.relation ?? (arg.role === AdviceArgumentRole.Destination ? AdviceRelation.To : undefined);
     if (arg === targetArgument || arg.role === AdviceArgumentRole.Time ||
-        arg.role === AdviceArgumentRole.Duration || !arg.relation ||
-        relationHasSemanticClass(arg.relation, "temporal") ||
-        relationHasGrammarFeature(arg.relation, "conditionalTail")) continue;
+        arg.role === AdviceArgumentRole.Duration || !relation ||
+        relationHasSemanticClass(relation, "temporal") ||
+        relationHasGrammarFeature(relation, "conditionalTail")) continue;
     const text = translatedArgument(arg, c.locale);
     if (text) destinations.push(joinLocalizedTokens(c.locale, [
-      localizeAdviceRelation(arg.relation, c.locale) ?? arg.relation, text
+      localizeAdviceRelation(relation, c.locale) ?? relation, text
     ]));
   }
   const destination = joinLocalizedTokens(c.locale, destinations);
@@ -4864,7 +4869,7 @@ function realizeAction(
   const manner = first(AdviceArgumentRole.Manner);
   let input: ActionRealizationContext = {
     frame, locale, label, amount, theme, container, destination, site,
-    substance, result, activity, time, selectedTime: timeArg,
+    substance, result, activity, selectedActivity: firstArguments[AdviceArgumentRole.Activity], time, selectedTime: timeArg,
     timeRelation: timeArg ? timeArg.relation ?? inheritedTimeRelation : undefined, duration, material, manner,
     realizerConfig: frame.predicate.realizerConfig ?? definition?.realizerConfig,
     definition,

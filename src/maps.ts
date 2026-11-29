@@ -2115,7 +2115,25 @@ const SNOMED_UNIT_BY_CODE = new Map<string, string>(
  * Callers retain their own terminology, supported-unit and case rules. */
 export function stripUcumAnnotations(code: string): string {
   if (code.indexOf("{") < 0) return code;
-  return code.replace(/\{[^{}]*\}/gu, "");
+  const units: string[] = [];
+  let start = 0, unit = "";
+  for (let index = 0; index <= code.length; index++) {
+    const char = code[index];
+    if (char === "{") {
+      const end = code.indexOf("}", index + 1);
+      // Complete annotation text is opaque, including any solidus it contains.
+      if (end >= 0) { index = end; continue; }
+    }
+    if (index === code.length || char === "/") {
+      // Keep the caller's standalone presentation-count distinction. Within
+      // a compound, an annotation-only operand contributes dimensionless unity.
+      if (unit || index === start) units.push(unit);
+      else if (start === 0) units.push(index === code.length ? "" : "1");
+      start = index + 1;
+      unit = "";
+    } else unit += char;
+  }
+  return units.join("/");
 }
 
 /** Resolve standard codes and plain unit labels to the same calculation unit.

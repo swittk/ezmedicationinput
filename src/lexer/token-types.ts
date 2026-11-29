@@ -28,6 +28,8 @@ export interface LexToken {
   lower: string;
   /** Canonical grammar lexeme when locale-aware normalization has one. */
   canonical?: string;
+  /** Canonical meaning of an explicitly registered adjacent dotted spelling. */
+  dottedCanonical?: string;
   index: number;
   kind: LexKind;
   value?: number;

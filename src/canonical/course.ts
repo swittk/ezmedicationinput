@@ -325,7 +325,7 @@ export function absoluteEventCycleDisplacement(administration: CanonicalAdminist
  * choices cannot prove an opening. Clinical use retains its own guard. */
 function administrationHasCalendarOpening(a: CanonicalAdministration, resolvedStart?: Date | null): boolean {
   const repeat = a.schedule?.recurrence, dates = a.schedule?.explicitEvents;
-  const dated = resolvedStart || repeat?.calendarWindow?.start?.length === 10 ||
+  const dated = resolvedStart || repeat?.calendarWindow?.start ||
     repeat?.clocks?.length && dates?.length && dates.every(date => date.length === 10);
   return Boolean(dated &&
     (repeat?.clocks?.length || !a.schedule?.explicitEvents?.length) &&

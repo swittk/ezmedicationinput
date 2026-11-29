@@ -3,6 +3,7 @@ import { bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup"
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "./snomed";
 import { parseSnomedBodySiteLateralityPostcoordinationCode } from "./snomed-postcoordination";
+import { selectPreferredSiteCoding } from "./body-site-spatial";
 import {
   BodySiteCode,
   BodySiteDefinition,
@@ -158,8 +159,7 @@ export function resolveBodySiteTargetText(
   }
   const codings = "coding" in site ? site.coding : undefined;
   const coding = Array.isArray(codings)
-    ? codings.find(candidate => candidate?.code && candidate.system === SNOMED_SYSTEM) ??
-      codings.find(candidate => candidate?.code)
+    ? selectPreferredSiteCoding(site as FhirR6CodeableConcept)
     : codings;
   const text = "text" in site ? site.text : undefined;
   if (text) {
@@ -278,14 +278,29 @@ function inferredBodySiteTargetCount(
     return undefined;
   }
   const key=!options?.siteCodeMap?(options?.bodySiteContext??"")+"\u0000"+text:undefined;
-  if(key!==undefined){const known=defaultTargetCounts.get(key);if(known!==undefined)return known||undefined;}
-  const resolved = resolveBodySitePhrase(text, options?.siteCodeMap, {
-    bodySiteContext: options?.bodySiteContext
-  });
-  const count=normalizeAdministrationTargetCount(resolved?.definition?.administrationTargetCount);
-  if(key!==undefined){
-    if(defaultTargetCounts.size>=TARGET_COUNT_CACHE_LIMIT)defaultTargetCounts.delete(defaultTargetCounts.keys().next().value!);
-    defaultTargetCounts.set(key,count??0);
+  const known = key === undefined ? undefined : defaultTargetCounts.get(key);
+  let count: number | undefined;
+  if (known !== undefined) count = known || undefined;
+  else {
+    const resolved = resolveBodySitePhrase(text, options?.siteCodeMap, {
+      bodySiteContext: options?.bodySiteContext
+    });
+    count = normalizeAdministrationTargetCount(resolved?.definition?.administrationTargetCount);
+    if (key !== undefined) {
+      if (defaultTargetCounts.size >= TARGET_COUNT_CACHE_LIMIT)
+        defaultTargetCounts.delete(defaultTargetCounts.keys().next().value!);
+      defaultTargetCounts.set(key, count ?? 0);
+    }
   }
-  return count;
+  if (count !== undefined || typeof site === "string") return count;
+  // A compatible anatomical refinement can retain the selected coding's
+  // laterality even when its more specific label has no vocabulary count.
+  const codings = site.coding;
+  const coding = Array.isArray(codings)
+    ? selectPreferredSiteCoding(site as FhirR6CodeableConcept)
+    : codings;
+  if ((coding?.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM &&
+      parseSnomedBodySiteLateralityPostcoordinationCode(coding?.code)?.lateralityCode ===
+        SNOMED_CT_BILATERAL_QUALIFIER_CODE) return 2;
+  return undefined;
 }

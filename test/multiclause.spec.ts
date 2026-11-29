@@ -5600,8 +5600,8 @@ describe("review125 shared totals across selectable paths", () => {
         const alternatives = choose + doses[1] + either + doses[2];
         expect(text).toContain(placement === "absent"
           ? choose + shared + doses[1] + either + shared + doses[2]
-          : placement === "first" ? shared + doses[0] + "; " + alternatives
-          : alternatives + "; " + shared + doses[0]);
+          : shared + "(" + (placement === "first" ? doses[0] + "; " + alternatives
+            : alternatives + "; " + doses[0]) + ")");
       }
       expect(courseToR6(imported).extension).toContainEqual(note);
       expect(JSON.stringify(input)).toBe(before);

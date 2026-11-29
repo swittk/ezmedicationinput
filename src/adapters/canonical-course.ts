@@ -1541,8 +1541,9 @@ function administrationToWire(
   // A fresh live row owns a replacement or removed companion.
   if (a.provenance?.format === "r5") {
     const { sequence, _sequence: primitive } = a.provenance.data as FhirDosage;
-    const normalized = sequence !== undefined && (!Number.isInteger(sequence) || sequence < 1);
-    const retain = normalized || primitive !== undefined;
+    // External ordering labels need not be dense stage positions. The same
+    // carrier retains sparse labels and primitive annotations through R6.
+    const retain = sequence !== undefined && sequence !== 1 || primitive !== undefined;
     const extensions = output.extension as FhirExtension[] | undefined;
     const retained = extensions?.find(item => item.url === DOSAGE_RETAINED_R5_SEQUENCE_URL);
     if (retain ? retained?.valueDecimal !== sequence ||

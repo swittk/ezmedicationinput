@@ -356,10 +356,10 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
     // Preserve a complete authored occurrence. Generated or shorter rows need
     // the selected modality and inherited facts realized in their wording.
     const text = realizeSelected
-      ? realizeInstructionAction(warning, "en")
+      ? realizeInstructionAction(warning, "en", graph)
       : sourceText.charAt(0).toUpperCase() + sourceText.slice(1);
     if (!text.trim()) continue;
-    const translated = realizeSelected ? realizeInstructionAction(warning, "th") : undefined;
+    const translated = realizeSelected ? realizeInstructionAction(warning, "th", graph) : undefined;
     const selected: CanonicalAdditionalInstructionExpr = previous
       ? { ...previous, text, frames: [warning] } : { text, frames: [warning] };
     if (translated) selected.i18n = { ...previous?.i18n, th: translated };

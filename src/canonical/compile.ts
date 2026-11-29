@@ -19,7 +19,7 @@ import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/paral
 import { resolveBodySiteTargetText, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { getBodySiteText } from "../body-site-lookup";
 import {
-  routeCodeFromCodings, getDoseQuantityUnit,
+  routeCodeFromCodings, getDoseQuantityUnit, getStandardDoseUnitCoding,
   DEFAULT_PRN_REASON_DEFINITIONS, findPrnReasonDefinitionByCoding, normalizePrnReasonKey
 } from "../maps";
 import { SNOMED_SYSTEM } from "../snomed";
@@ -49,27 +49,31 @@ export function rateFromClinicalQuantity(
   quantity: NonNullable<CanonicalSigClause["clinicalQuantity"]>
 ) {
   const numerator = quantity.numerator;
+  // Generated rates carry their known unit identity before sibling projections.
+  // Imported measures never pass through this grammatical quantity owner.
+  const measured = (value: number, unit: string, comparator?: CanonicalMeasure["comparator"]) => ({
+    value, unit, ...getStandardDoseUnitCoding(unit), ...(comparator ? { comparator } : {})
+  });
   if ("range" in numerator) {
     const unit = [numerator.unit, ...quantity.denominators.map(term =>
       term.value === 1 ? term.unit : `${term.value}${term.unit}`)].join("/");
     return { rateRange: {
-      low: numerator.range.low === undefined ? undefined : { value: numerator.range.low, unit },
-      high: numerator.range.high === undefined ? undefined : { value: numerator.range.high, unit }
+      low: numerator.range.low === undefined ? undefined : measured(numerator.range.low, unit),
+      high: numerator.range.high === undefined ? undefined : measured(numerator.range.high, unit)
     } };
   }
   const period = clinicalQuantityTimeDenominator(quantity);
   if (period && period.value !== 1) return {
     rateRatio: {
-      numerator: { value: numerator.value, unit: numerator.unit,
-        ...(numerator.comparator ? { comparator: numerator.comparator } : {}) },
-      denominator: { value: period.value, unit: period.unit }
+      numerator: measured(numerator.value, numerator.unit, numerator.comparator),
+      denominator: measured(period.value, period.unit)
     }
   };
-  return { rate: {
-    value: numerator.value / quantity.denominators.reduce((scale, part) => scale * part.value, 1),
-    unit: [numerator.unit, ...quantity.denominators.map(part => part.unit)].join("/"),
-    ...(numerator.comparator ? { comparator: numerator.comparator } : {})
-  } };
+  return { rate: measured(
+    numerator.value / quantity.denominators.reduce((scale, part) => scale * part.value, 1),
+    [numerator.unit, ...quantity.denominators.map(part => part.unit)].join("/"),
+    numerator.comparator
+  ) };
 }
 
 /** Dimensional quantity has already been resolved by HPSG. Retain a daily

@@ -1116,6 +1116,8 @@ function comparativeDoseAt(
   const compactUnit = rawUnit ? normalizeUnit(rawUnit, context.options) : undefined;
   if (rawUnit && !compactUnit) return undefined;
   const unit = compactUnit ? undefined : unitAfter(context, numericIndex + 1);
+  if (!compactUnit && !unit && isClockDoseContext(context, numericIndex,
+      normalizeTokenLower(context.tokens[numericIndex]), true)) return undefined;
   // A scheduled later phase may omit its repeated unit. A bare temporal
   // noun ("approximately one week") or unknown object is not a dose: the
   // ordinary typed timing or route lead must license the omitted dose unit.
@@ -1508,14 +1510,18 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
-function isClockDoseContext(context: HpsgClauseContext, start: number, lower: string): boolean {
-  // A comparative clock cannot re-enter the chart as a plain numeric dose
-  // after its comparative-dose candidate correctly defers to timing.
+function isClockDoseContext(
+  context: HpsgClauseContext, start: number, lower: string, comparative = false
+): boolean {
+  // Qualified and plain numeric candidates share the same clock ownership;
+  // an explicitly authored amount unit retains its quantity interpretation.
   const lead = context.tokens[start - 1], meridiem = context.tokens[start + 1];
   const leadLower = lead ? normalizeTokenLower(lead) : "";
-  if (lead && (DOSE_COMPARATOR_PREFIXES.has(leadLower) || DOSE_COMPARATOR_SYMBOLS[leadLower]) &&
-      meridiem && isAmPmLower(normalizeTokenLower(meridiem)) &&
-      parseClockToken(context.tokens[start], meridiem)) return true;
+  const comparator = comparative || lead &&
+    (DOSE_COMPARATOR_PREFIXES.has(leadLower) || DOSE_COMPARATOR_SYMBOLS[leadLower]);
+  if (comparator && (isClockLikeLower(lower) ||
+      meridiem && isAmPmLower(normalizeTokenLower(meridiem))) &&
+      !unitAfter(context, start + 1) && parseClockToken(context.tokens[start], meridiem)) return true;
   if (!isClockLikeLower(lower)) return false;
   if (CLOCK_LEAD_TOKENS.has(leadLower)) {
     return true;

@@ -89,13 +89,11 @@ export function formatCanonicalCourse(
   compiled?: ReadonlyMap<CanonicalAdministration, CanonicalSigClause>,
   authored?: Parameters<typeof formatNativeCourse>[4]
 ): string {
-  if (!course.stages.length) {
-    const translated = selectedCourseHeaderTranslation(
-      course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined, options);
-    if (translated) {
-      authored ??= { text: course.instruction ?? "", rendered: false };
-      authored.displayText = translated;
-    }
+  const translated = selectedCourseHeaderTranslation(
+    course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined, options);
+  if (translated) {
+    authored ??= { text: course.instruction ?? "", rendered: false };
+    authored.displayText = translated;
   }
   return formatNativeCourse(course, style, options, compiled, authored);
 }
@@ -1421,8 +1419,8 @@ export function fromFhir(
       }
     });
   }
-  const authored = native.instruction
-    ? { text: native.instruction, rendered: false, headerRendered: false } : undefined;
+  const authored = native.instruction !== undefined || native.provenance?.data._renderedInstruction
+    ? { text: native.instruction ?? "", rendered: false, headerRendered: false } : undefined;
   const shortText = formatCanonicalCourse(native, "short", options, compiled, authored);
   const longText = formatCanonicalCourse(native, "long", options, compiled, authored);
   // A header-only instruction keeps the editable carrier. Its course

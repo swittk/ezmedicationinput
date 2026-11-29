@@ -792,8 +792,11 @@ describe("ordered preparation complements", () => {
           expect(source.slice(argument.span!.start, argument.span!.end)).toBe(argument.text);
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         expect(en).toContain(nominalText);
-        if (timeText !== "8 am") expect(en).toContain("or");
-        else expect(en).toContain("08:00");
+        if (timeText !== "8 am") {
+          expect(en).toContain("or");
+          expect(en).toMatch(/\b(?:8 am|08:00(?::00)?)\b/u);
+          expect(en).toMatch(/\b(?:10 am|10:00(?::00)?)\b/u);
+        } else expect(en).toContain("08:00");
         expect(course.instruction).toBe(source);
         expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
         expect(input).toStrictEqual(before);

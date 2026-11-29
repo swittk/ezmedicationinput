@@ -171,6 +171,7 @@
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-action", "code": "avoid", "display": "Avoid", "i18n": {"th": "งด"}},
       "externalCodings": [{"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C54264", "display": "Avoidance"}],
       "semanticClass": "avoidance",
+      "defaultForce": "warning",
       "display": "Avoid",
       "i18n": { "th": "งด" },
       "aliases": ["avoid", "refrain from", "abstain from", "งด", "หลีกเลี่ยง"],

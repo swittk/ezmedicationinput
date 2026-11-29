@@ -350,14 +350,18 @@ function mixArgumentContent(c: InstructionActionRealizationInput) {
       }
     }
     if (companion && (material || nominal || arg.role === AdviceArgumentRole.Theme)) {
-      if (!substanceArg && unmarkedSubstance && nominal && relationHasSemanticClass(arg.relation, "locative")) {
-        substanceArg = unmarkedSubstance;
-        unmarkedSubstance = undefined;
-        (additionalCompanions ??= []).push(arg);
-      } else if (!substanceArg) substanceArg = arg;
+      if (!substanceArg) substanceArg = arg;
       else (additionalCompanions ??= []).push(arg);
     } else if (!unmarkedSubstance && material && !arg.relation) unmarkedSubstance = arg;
     if (!amountArg && arg.role === AdviceArgumentRole.Amount) amountArg = arg;
+  }
+  // A locative container accompanies the selected material in either argument order.
+  if (unmarkedSubstance && substanceArg &&
+      (substanceArg.role === AdviceArgumentRole.Object || substanceArg.role === AdviceArgumentRole.Container) &&
+      relationHasSemanticClass(substanceArg.relation, "locative")) {
+    (additionalCompanions ??= []).unshift(substanceArg);
+    substanceArg = unmarkedSubstance;
+    unmarkedSubstance = undefined;
   }
   // Typed Theme wins over an earlier nominal fallback. With a real Theme,
   // the first unmarked nominal remains available as the legacy vehicle.
@@ -782,11 +786,11 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const relationTarget = c.activity ?? c.time;
     const prefix = (c.frame.modality && EN_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "Do not ";
     if (completeAction) return prefix + lowerInitial(completeAction);
-    if (c.site && !c.frame.relation &&
+    const objectRelation = object ? instructionFrameSiteRelation(c.frame) : undefined;
+    if (c.site && !objectRelation && !c.frame.relation &&
         (c.definition?.code === "apply" || c.definition?.code === "reapply")) {
       return `${prefix}${c.label.toLowerCase()} to ${c.site}`;
     }
-    const objectRelation = object ? instructionFrameSiteRelation(c.frame) : undefined;
     if (objectRelation && relationHasGrammarFeature(objectRelation, "negatedObjectAttachment")) {
       const relation = localizeAdviceRelation(objectRelation, c.locale) ?? objectRelation;
       const attachment = negatedAttachmentArguments(c);

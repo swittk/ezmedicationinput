@@ -1629,7 +1629,10 @@ function isNegatedEventComplement(context: HpsgClauseContext, index: number): bo
       if (!event || start + event.length <= index) continue;
       // Each complete event daughter inherits the selected negative relation.
       // Requiring an adjacent complete predecessor keeps unrelated clauses out.
-      const end = relationIndex;
+      let end = relationIndex;
+      const separator = context.tokens[end - 1];
+      if (coordinationConnectorKind(lower) !== "unknown" && separator?.kind === LexKind.Separator &&
+          LIST_SEPARATORS.has(normalizeTokenLower(separator))) end--;
       for (let previous = Math.max(0, end - MAX_EVENT_TIMING_EXPRESSION_PARTS); previous < end; previous++) {
         const prior = resolveEventTimingExpression(eventExpressionPartsAt(context, previous).parts);
         if (prior && previous + prior.length === end && isNegatedEventComplement(context, previous)) return true;
@@ -2692,7 +2695,7 @@ export function maximumDosePerPeriodRule(): HpsgLexicalRule<HpsgClauseContext> {
     const { tokens: matched, amount, unit, period, headStart, comparative } = maximum;
     // An explicit maximum with a numeric window is a cumulative ceiling.
     // Comparative infusion constraints retain their existing licensed owner.
-    const rateHead = period.unitDenominator && !("daypart" in period) && (period.period === 1 || comparative) &&
+    const rateHead = maximum.rateDenominator && !("daypart" in period) && (period.period === 1 || comparative) &&
       clinicalRatePeriodUnit(period.periodUnit) && volumeOrMassTerm(amount, unit)
       ? clinicalRateHeadAt(context, headStart, headStart + matched.length,
           comparative && period.period <= 1, period.period) : undefined;

@@ -900,8 +900,16 @@ export function parseMedicationGuard(
       const match = administrationAt(next);
       delimitedConsequent = Boolean(match && (!match.definition.procedural ||
         contextualDoseLexicalEnd(tokens, next + match.length, options) !== undefined));
+      if (delimitedConsequent) {
+        const context: GuardConstituentContext = { source, range: { start: lead.start, end },
+          ...(withholdingConsequent ? { withholdingConsequent } : {}) };
+        const predicate = guardPredicateConstituent(context, tokens, lead.end, end);
+        scopedGuard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
+      }
     }
-    for (let index = 0; index < tokens.length; index++) {
+    // A complete selected antecedent owns its internal activity predicates.
+    // Otherwise the same action boundary search still licenses an undelimited guard.
+    for (let index = 0; !scopedGuard && index < tokens.length; index++) {
       const token = tokens[index];
       if (token.sourceStart < lead.end) continue;
       if (token.sourceStart >= end) break;

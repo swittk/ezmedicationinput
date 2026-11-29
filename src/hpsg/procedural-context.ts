@@ -86,14 +86,21 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
         postfix = true;
       }
     }
-    frame ??= frames.find(candidate => candidate.span.start >= token.sourceEnd &&
+    const guard = medicationGuardForContext(context);
+    const predicateEnd = guard?.start === token.sourceStart ? guard.end : token.sourceEnd;
+    frame ??= frames.find(candidate => candidate.span.start >= predicateEnd &&
       !context.tokens.some(boundary => boundary.sourceStart >= token.sourceEnd &&
         boundary.sourceEnd <= candidate.span.start && /^[;.!?]$/u.test(boundary.original)));
+    // A finite effect in a fronted condition describes the antecedent. Its
+    // delimited directive owns the advice, including its temporal daughters.
+    if (!postfix && frame?.predicate.semanticClass === "effect" && !frame.modality) {
+      const effect = frame;
+      const following = frames.find(candidate => candidate.span.start >= effect.span.end &&
+        !context.tokens.some(boundary => boundary.sourceStart >= effect.span.start &&
+          boundary.sourceEnd <= candidate.span.start && /^[;.!?]$/u.test(boundary.original)));
+      if (following && instructionActionsAreSequenced(context, effect.span.start, following.span.start)) frame = following;
+    }
     if (!frame) continue;
-    // A registered action word inside the typed predicate is not its consequent.
-    const guard = medicationGuardForContext(context);
-    if (guard && guard.start === token.sourceStart &&
-          guard.start <= frame.span.start && frame.span.start < guard.end) continue;
     const definition = frameActionDefinition(frame, context.options);
     const procedural = frame.polarity === AdvicePolarity.Negate || definition?.adviceClauseHead ||
       definition?.procedural && !definition.primaryAdministrationHead;
