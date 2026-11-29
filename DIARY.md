@@ -17041,3 +17041,10 @@ Repeated administration advice now has one typed-frame classification shared by 
 The initial seven guard cases and four nominal-advice cases reproduced the defects. Eighteen distinct new controls have been exercised, including expanded advice-family controls for quantified accompaniment, manner, local predicates, otherwise provenance, calendar-role separation and event ellipsis. Native and fresh R5/R6 checks preserve quantities, clocks, supply and authored instructions; strict TypeScript passes. Independent baseline failures and intermediate attempts remain preserved. Clock and runtime successors are integrated; the newly reported registered-unit lexical-context sibling remains open before final combined qualification.
 
 The review profile removes one additional overlapping date test while retaining every changed production path and both handwritten FHIR definitions. The complete local qualification suite still includes that test.
+
+
+## 2026-11-29 — Preserve existing meal timing beside nominal advice
+
+The complete four-owner run passed 2,214 of 2,222 tests and exposed six real meal-timing regressions plus two stale Thai wording assertions. The new advice-frame branch now consumes the existing bare head/timing ownership fact before choosing a supplemental nominal frame. Bare Take with food / after meals retains its recurrence anchor and localized timing; explicit medication-reference counsel remains a complete instruction. The original six semantic assertions are unchanged. The two wording expectations now state the reviewed recurring weekday and registered Thai patch unit meanings already asserted by the language family controls; no production behavior changed for those two oracles. The failing run remains retained.
+
+The focused successor run passes 42 controls across coordination and instruction graphs, and strict TypeScript passes. Final combined qualification is still pending the registered-unit clock context successor.

@@ -996,10 +996,14 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         isScheduleLead(context, cursor + 1)) return [];
     if (CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(firstBodyLower)) return [];
     const firstBodyAction = resolveMedicationInstructionAction(firstBodyLower, context.options);
+    // The existing bare head/timing constituent remains owned by timing;
+    // a nominal-reference advice frame can still supply its meal counsel.
+    const headedTimingComplement = Boolean(firstBodyAction && !firstBodyAction.procedural &&
+      isMedicationAdministrationMethod(firstBodyLower, context.options) && isScheduleLead(context, cursor + 1));
     const adviceFrame = firstBodyToken && getProceduralFrames(context).find(frame =>
       frame.span.start === firstBodyToken.sourceStart &&
       (frameActionDefinition(frame, context.options)?.adviceClauseHead ||
-        consumed.length > 0 && isMedicationAdministrationAdvice(frame, context.options) &&
+        !headedTimingComplement && consumed.length > 0 && isMedicationAdministrationAdvice(frame, context.options) &&
         hasPrecedingMedicationAmount({ tokens: context.tokens, limit: start, options: context.options }, start)));
     if (adviceFrame) {
       if (isProceduralInstructionFrame(context, adviceFrame)) return [];
@@ -1022,12 +1026,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     // A sentence connector does not split an administration head from
     // its typed timing complement into a bare free-text instruction.
-    if (
-      firstBodyAction &&
-      !firstBodyAction.procedural &&
-      isMedicationAdministrationMethod(firstBodyLower, context.options) &&
-      isScheduleLead(context, cursor + 1)
-    ) {
+    if (headedTimingComplement) {
       return [];
     }
     if (consumed.length && firstBodyAction && !firstBodyAction.procedural && isMedicationAdministrationMethod(firstBodyLower, context.options)) {

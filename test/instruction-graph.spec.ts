@@ -6592,7 +6592,7 @@ describe("complete typed action participants", () => {
       args: [
         { role: AdviceArgumentRole.Site, text: "mouth", normalized: "mouth", i18n: { th: "ปาก" } },
         { role: AdviceArgumentRole.Time, text: "Mondays", relation: AdviceRelation.On }
-      ], en: "Rinse mouth on Mondays", th: "ล้างปากเมื่อวันจันทร์" },
+      ], en: "Rinse mouth on Mondays", th: "ล้างปากทุกวันจันทร์" },
     { head: "Apply cream", relation: undefined, polarity: AdvicePolarity.Affirm,
       args: [
         { role: AdviceArgumentRole.Object, text: "cream", normalized: "cream", i18n: { th: "ครีม" } },
@@ -8199,7 +8199,7 @@ describe("review814 selected action arguments and occurrence scopes", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Do not apply patch more than 1 patch before 08:00.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("ห้ามแปะ มากกว่า 1 patchก่อน08:00.");
+        .toBe("ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00.");
       const saved = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
       expect(saved.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
         .toEqual({ value: 1, unit: "patch", comparator: ">" });
