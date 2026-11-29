@@ -2827,7 +2827,7 @@ export function parseInstructionActions(
   baseOffset = 0,
   options?: ParseOptions
 ): AdviceFrame[] {
-  const parts = lexInput(sourceText);
+  const parts = lexInput(sourceText, options);
   const frames: AdviceFrame[] = [];
   let cursor = 0;
   let sequenceIndex = 0;

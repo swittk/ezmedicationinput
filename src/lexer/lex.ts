@@ -7,6 +7,7 @@ import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types
 import { scanSurfaceTokens } from "./surface";
 import { applyLocaleLexicon } from "./locale";
 import { hasPrecedingMedicationAmount } from "../hpsg/quantity-lexicon";
+import type { ParseOptions } from "../types";
 
 const PER_SLASH_UNITS = new Set(lexicalVocabulary.compactLexicalFeatures.perSlashUnits);
 
@@ -410,7 +411,8 @@ function tryNumericSlashToken(
   surfaces: SurfaceToken[],
   index: number,
   input: string,
-  preceding: readonly LexToken[]
+  preceding: readonly LexToken[],
+  options?: ParseOptions
 ): { tokens: LexToken[]; nextIndex: number } | undefined {
   const left = surfaces[index];
   const slash = surfaces[index + 1];
@@ -438,7 +440,7 @@ function tryNumericSlashToken(
         start--;
       }
       const tokens = start ? prefix.slice(start) : prefix;
-      clock = hasPrecedingMedicationAmount({ tokens }, tokens.length);
+      clock = hasPrecedingMedicationAmount({ tokens, options }, tokens.length);
     }
     if (clock) {
       return { tokens: [{ ...buildToken(left.original, [left], input), kind: LexKind.TimeLike }], nextIndex: index + 1 };
@@ -628,7 +630,7 @@ function mergeDottedDoseUnitContinuations(tokens: LexToken[], input: string): Le
   return tokens;
 }
 
-export function lexInput(input: string): LexToken[] {
+export function lexInput(input: string, options?: ParseOptions): LexToken[] {
   const surfaces = scanSurfaceTokens(input);
   const output: LexToken[] = [];
   let index = 0;
@@ -664,7 +666,7 @@ export function lexInput(input: string): LexToken[] {
       continue;
     }
 
-    const fraction = tryNumericSlashToken(surfaces, index, input, output);
+    const fraction = tryNumericSlashToken(surfaces, index, input, output, options);
     if (fraction) {
       output.push(...fraction.tokens);
       index = fraction.nextIndex;

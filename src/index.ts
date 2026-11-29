@@ -473,9 +473,10 @@ function formatMealDashAmount(value: number): string {
 }
 
 function expandMealDashSegment(
-  segment: ReturnType<typeof parseSigSegments>[number]
+  segment: ReturnType<typeof parseSigSegments>[number],
+  options?: ParseOptions
 ): ReturnType<typeof parseSigSegments> {
-  const tokens = tokenize(segment.text);
+  const tokens = tokenize(segment.text, options);
   if (tokens.length === 0) {
     return [segment];
   }
@@ -540,7 +541,7 @@ function expandMealDashSegments(
   }
   const expanded: ReturnType<typeof parseSigSegments> = [];
   for (const segment of segments) {
-    expanded.push(...expandMealDashSegment(segment));
+    expanded.push(...expandMealDashSegment(segment, options));
   }
   return expanded;
 }

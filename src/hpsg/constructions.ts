@@ -870,7 +870,7 @@ export function parseMedicationGuard(
     end = (otherwise ?? alternative)!.start;
     tail = source.slice(lead.end, end);
   }
-  const tokens = existingTokens ?? annotateLexTokens(lexInput(source));
+  const tokens = existingTokens ?? annotateLexTokens(lexInput(source, options));
   const markerTokens = tokens.filter(token => token.sourceStart < lead.end && lead.start < token.sourceEnd);
   if (!markerTokens.length) return undefined;
   const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,

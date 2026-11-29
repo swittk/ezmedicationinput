@@ -3788,7 +3788,7 @@ function recurringCycles(
 export function recognizeCycles(
   input: string, options?: ParseOptions, sourceTokens?: readonly Token[]
 ): CycleSchedule[] {
-  const tokens = sourceTokens ?? annotateLexTokens(lexInput(input));
+  const tokens = sourceTokens ?? annotateLexTokens(lexInput(input, options));
   const result = recurringCycles(input, tokens, options);
   const cycle = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input)).calendar.cycle;
   if (!cycle.cue.test(input)) return result;
