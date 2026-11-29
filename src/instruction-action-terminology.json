@@ -1576,8 +1576,12 @@
       "realizer": "amount-duration",
       "administrationDurationIntroducers": [
         "in",
-        "over"
+        "over",
+        "for"
       ],
+      "administrationDurationUnitsByIntroducer": {
+        "for": ["h", "min"]
+      },
       "realizerConfig": {
         "locales": {
           "th": {

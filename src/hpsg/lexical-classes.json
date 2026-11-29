@@ -1566,7 +1566,7 @@
     "night": "Night",
     "nights": "Night"
   },
-  "infusionDurationLeads": ["over", "for"],
+  "infusionDurationLeads": { "over": { "unheaded": true }, "for": {} },
   "intervalUnitTokens": {
     "min": "Minute",
     "mins": "Minute",

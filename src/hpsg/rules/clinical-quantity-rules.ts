@@ -1,4 +1,4 @@
-import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
+import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveActionRelationSurface } from "../../relation-terminology";
 import { routeLexicalRule } from "./core-rules";
 import { LexKind } from "../../lexer/token-types";
@@ -424,18 +424,20 @@ function fixedVolumeOverTime(
   const overToken = context.tokens[start + 2 + shift];
   if (!unit || !overToken) return undefined;
   const durationLead = normalizeTokenLower(overToken);
-  const dimensionalLead = INFUSION_DURATION_LEADS.has(durationLead);
+  const lead = INFUSION_DURATION_LEADS.get(durationLead);
+  const dimensionalLead = lead !== undefined;
   if (!dimensionalLead && !resolveActionRelationSurface(durationLead, ["temporal"])) return undefined;
   const numerator = volumeOrMassTerm(value, unit);
   const duration = infusionDurationAt(context, start + 3 + shift);
   if (!numerator || numerator.dimension !== "volume" || !duration) return undefined;
-  const methodOwned = !dimensionalLead && precedingMethodOwnsAdministrationDuration(
-    context, start + 2 + shift, durationLead);
+  const methodOwned = precedingMethodOwnsAdministrationDuration(context, start + 2 + shift, durationLead);
   if (!dimensionalLead && !methodOwned) return undefined;
-  // `volume over elapsed-time` is itself a bounded dimensional constituent.
-  // Other duration relations require the selected local administration head;
-  // its registered valence keeps runtime distinct from a later course length.
-  if (durationLead !== "over" && !methodOwned && !administrationCue(context, phraseStart)) return undefined;
+  const cue = dimensionalLead && !methodOwned ? administrationCue(context, phraseStart) : undefined;
+  // A dimensional constituent cannot override an explicit selected method license.
+  // Unheaded permission belongs to the existing declarative lead vocabulary.
+  if (cue?.administrationDurationIntroducers !== undefined &&
+      !licensesAdministrationDuration(cue, durationLead, duration.unit)) return undefined;
+  if (!lead?.unheaded && !methodOwned && !cue) return undefined;
   const durationQualifier = duration.comparator ? { comparator: duration.comparator } : {};
   const clinicalQuantity: HpsgClinicalQuantityFeature = {
     representation: "dose-with-rate-ratio",

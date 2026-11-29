@@ -1577,6 +1577,8 @@ export interface MedicationInstructionActionDefinition {
   continuationAfterRelations?: string[];
   /** Surface introducers that make a parsed duration describe each administration occurrence. */
   administrationDurationIntroducers?: string[];
+  /** Optional canonical-unit restrictions on an already licensed occurrence-duration introducer. */
+  administrationDurationUnitsByIntroducer?: Record<string, FhirPeriodUnit[]>;
   /** Preferred relation semantic classes used to resolve lexically ambiguous relation surfaces. */
   preferredRelationSemanticClasses?: string[];
   /** Exact coding for FHIR Dosage.method when this action can head administration. */

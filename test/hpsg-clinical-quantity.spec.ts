@@ -7279,3 +7279,81 @@ describe("reviewed complete elapsed onset ownership", () => {
     }
   });
 });
+
+describe("reviewed selected method duration licenses", () => {
+  const minutes = (quantity: { value?: number; code?: string; unit?: string } | undefined) =>
+    quantity === undefined ? undefined : quantity.value! * ((quantity.code ?? quantity.unit) === "h" ? 60 : 1);
+  it.each([undefined, [], ["in"], ["for"], ["in", "for"]].map(licenses => ({ licenses })))("honors the complete registered introducer list $licenses", ({ licenses }) => {
+    const stock = getMedicationInstructionAction("infuse")!;
+    const definition = { ...stock, code: "pump", display: "Pump", aliases: ["pump"], i18n: {},
+      administrationDurationIntroducers: licenses };
+    for (const source of ["Pump 100 mL for 30 minutes", "Pump 100 mL in 2 hours for 30 minutes"]) {
+      const parsed = parsePublicSig(source, { instructionActionMap: { pump: definition } });
+      const hasIn = source.includes(" in "), allowsIn = licenses?.includes("in"), allowsFor = licenses?.includes("for");
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const course = importCanonicalCourse(input), member = course.stages[0].administrations[0], r = member.schedule?.recurrence;
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 100, unit: "mL" });
+        expect(r?.occurrenceDuration === undefined ? undefined : r.occurrenceDuration * (r.occurrenceDurationUnit === "h" ? 60 : 1))
+          .toBe(allowsFor ? 30 : hasIn && allowsIn ? 120 : undefined);
+        expect(minutes(r?.courseLength)).toBe(allowsFor ? undefined : 30);
+        expect((member.delayMinutes ?? 0) + (minutes(course.stages[0].start?.displacement) ?? 0))
+          .toBe(hasIn && (!allowsIn || allowsFor) ? 120 : 0);
+      }
+    }
+  });
+  it.each([[], ["in"]].map(licenses => ({ licenses })))("honors explicit stock Infuse override $licenses in the volume construction", ({ licenses }) => {
+    const definition = { ...getMedicationInstructionAction("infuse")!, administrationDurationIntroducers: licenses };
+    for (const source of ["Infuse 100 mL for 30 minutes", "Infuse 100 mL in 2 hours for 30 minutes"]) {
+      const parsed = parsePublicSig(source, { instructionActionMap: { infuse: definition } });
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const course = importCanonicalCourse(input), member = course.stages[0].administrations[0], r = member.schedule?.recurrence;
+        const hasIn = source.includes(" in "), allowsIn = licenses.includes("in");
+        expect(r?.occurrenceDuration === undefined ? undefined : r.occurrenceDuration * (r.occurrenceDurationUnit === "h" ? 60 : 1))
+          .toBe(hasIn && allowsIn ? 120 : undefined);
+        expect(minutes(r?.courseLength)).toBe(30);
+        expect((member.delayMinutes ?? 0) + (minutes(course.stages[0].start?.displacement) ?? 0))
+          .toBe(hasIn && !allowsIn ? 120 : 0);
+      }
+    }
+  });
+  it("keeps registered unit restrictions on local and inherited duration complements", () => {
+    const stock = getMedicationInstructionAction("infuse")!;
+    const definition = { ...stock, code: "pump", display: "Pump", aliases: ["pump"], i18n: {},
+      administrationDurationUnitsByIntroducer: { ...stock.administrationDurationUnitsByIntroducer, in: [FhirPeriodUnit.Hour] } };
+    const options = { instructionActionMap: { pump: definition } };
+    const days = parsePublicSig("Pump 50 mg for 3 days", options);
+    for (const input of [days.meta.canonical.course!, structuredClone(days.fhir), structuredClone(days.fhirNext)]) {
+      const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.courseLength?.value).toBe(3);
+      expect(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe("d");
+      expect(recurrence?.occurrenceDuration).toBeUndefined();
+    }
+    for (const [elapsed, licensed] of [["2 hours", true], ["120 minutes", false]] as const) {
+      const parsed = parsePublicSig("Pump 50 mg over 30 minutes, then 25 mg in " + elapsed, options);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const course = importCanonicalCourse(input).stages[1].administrations[0], r = course.schedule?.recurrence;
+        expect(r?.occurrenceDuration === undefined ? undefined : r.occurrenceDuration * (r.occurrenceDurationUnit === "h" ? 60 : 1))
+          .toBe(licensed ? 120 : undefined);
+        expect(course.delayMinutes ?? 0).toBe(licensed ? 0 : 120);
+      }
+    }
+  });
+  it("keeps stock elapsed runtimes distinct from course days", () => {
+    for (const source of ["Infuse 100 mL for 30 minutes", "Give 100 mL for 30 minutes", "100 mL over 30 minutes"]) {
+      const parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence)
+          .toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+      }
+    }
+    for (const source of ["Infuse 100 mL daily for 3 days", "Infuse 100 mL in 2 hours for 3 days"]) {
+      const parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const r = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+        expect(r?.courseLength?.value).toBe(3);
+        expect(r?.courseLength?.code ?? r?.courseLength?.unit).toBe("d");
+        expect(r?.occurrenceDuration).toBe(source.includes(" in ") ? 2 : undefined);
+      }
+    }
+  });
+});

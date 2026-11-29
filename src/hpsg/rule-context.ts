@@ -1,5 +1,5 @@
 import { medicationConditionLexicalFeatures } from "../medication-condition";
-import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
+import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
 import { shouldJoinAdjacentSourceTokens } from "../locale-detection";
 import { AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions } from "../types";
@@ -34,7 +34,6 @@ import {
   DOSE_UNIT_CONNECTORS,
   COMPOUND_DOSE_UNITS,
   DAYPART_INTERVAL_TOKENS,
-  INFUSION_DURATION_LEADS,
   DOSE_FRACTION_ARTICLES,
   EVENT_ARTICLE_TOKENS,
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS,
@@ -156,16 +155,16 @@ export function precedingMethodOwnsAdministrationDuration(
     const lower = normalizeTokenLower(candidate);
     if (isPunctuation(lower) || ACTION_SEQUENCE_MARKERS.has(lower)) break;
     const definition = resolveMedicationInstructionAction(lower, context.options);
-    const introducers = definition?.administrationDurationIntroducers;
-    if (introducers && (introducers.indexOf(relation) !== -1 ||
-        INFUSION_DURATION_LEADS.has(relation) && infusionDurationAt(context, start + 1))) {
+    const duration = definition && clinicalDurationAt(context, start + 1);
+    if (duration && licensesAdministrationDuration(definition, relation, duration.unit)) {
       // An ambiguous IN interval remains onset when its next daughter supplies
-      // a distinct, explicitly licensed runtime (in six hours over thirty minutes).
-      const interval = relation === AdviceRelation.In ? clinicalDurationAt(context, start + 1) : undefined;
-      const following = interval && context.tokens[interval.end];
-      const next = following && normalizeTokenLower(following);
-      if (next && next !== relation && (introducers.indexOf(next) !== -1 || INFUSION_DURATION_LEADS.has(next)) &&
-          infusionDurationAt(context, interval!.end + 1)) return false;
+      // a distinct runtime licensed by this same selected action.
+      if (relation === AdviceRelation.In) {
+        const following = context.tokens[duration.end];
+        const next = following && normalizeTokenLower(following);
+        const runtime = next && next !== relation && clinicalDurationAt(context, duration.end + 1);
+        if (runtime && licensesAdministrationDuration(definition, next, runtime.unit)) return false;
+      }
       return true;
     }
     if (definition) return false;

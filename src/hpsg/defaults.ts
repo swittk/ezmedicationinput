@@ -15,7 +15,8 @@ import {
   normalizeUnit
 } from "../unit-lexicon";
 import { normalizeDosageForm } from "../context";
-import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
+import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
+import { clinicalDurationAt } from "./rule-context";
 import { hasRecurringAdministrationSchedule } from "./projection";
 import { NEXT_DAY_ONSET_RULE } from "./lexical-classes";
 
@@ -523,8 +524,7 @@ export function applyAdministrationDurationSemantics(
   if (schedule.administrationDuration !== undefined || schedule.administrationDurationUnit !== undefined) return;
 
   const definition = resolveMedicationInstructionAction(state.methodText, options);
-  const introducers = new Set(definition?.administrationDurationIntroducers ?? []);
-  if (!introducers.size) return;
+  if (!definition?.administrationDurationIntroducers?.length) return;
 
   let methodEnd = inheritedMethod ? 0 : -1;
   let doseEnd = -1;
@@ -562,7 +562,8 @@ export function applyAdministrationDurationSemantics(
         durationIntroducer = token.canonical ?? token.lower;
     }
   }
-  const ownedDuration = durationIntroducer !== undefined && introducers.has(durationIntroducer);
+  const ownedDuration = durationIntroducer !== undefined &&
+    licensesAdministrationDuration(definition, durationIntroducer, schedule.durationUnit);
   // An omitted administration head can be selected after the interval daughter.
   // Its introducer owns an interval only when no separate run time was authored.
   // An interval before the dose remains its phase-opening delay.
@@ -570,9 +571,14 @@ export function applyAdministrationDurationSemantics(
   if (inheritedMethod && !ownedDuration && schedule.administrationOffsetMinutes !== undefined &&
       intervalSpanCount === 1 && intervalSpan && doseEnd >= 0 &&
       intervalSpan.start >= Math.max(methodEnd, doseEnd)) {
-    for (const token of state.tokens) {
+    for (let index = 0; index < state.tokens.length; index++) {
+      const token = state.tokens[index];
       if (token.sourceStart !== intervalSpan.start) continue;
-      inheritedInterval = introducers.has(token.canonical ?? token.lower);
+      const introducer = token.canonical ?? token.lower;
+      // Offset storage is in minutes; restrictions apply to the authored nominal's unit.
+      const unit = definition.administrationDurationUnitsByIntroducer?.[introducer]
+        ? clinicalDurationAt({ tokens: state.tokens, options }, index + 1)?.unit : undefined;
+      inheritedInterval = licensesAdministrationDuration(definition, introducer, unit);
       break;
     }
   }

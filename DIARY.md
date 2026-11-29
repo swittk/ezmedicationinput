@@ -17016,3 +17016,10 @@ shared suggestion consumers call the resolved capability directly. Provider
 registration order cannot inherit an earlier clinic's optional hooks, and a
 resolved provider retains its behavior when reused. The initial merge/fallback
 implementation was rejected by independent audit and its failures remain saved.
+
+
+## 2026-11-29 — Selected administration-duration licenses
+
+The reviewed elapsed-duration correction now uses one action-terminology license decision in primary recognition, IN/runtime lookahead, inherited/default duration ownership, and fixed-volume dimensional admission. The existing introducer array remains the admission owner; its optional canonical-unit restrictions cannot license a new introducer. Stock Infuse declares FOR for hour/minute runtimes while preserving independent day-course bounds and unrestricted IN/OVER behavior. Empty or IN-only registered replacements cannot borrow a global FOR license. The existing dimensional vocabulary owns headless admission; ordinary Give and headless OVER controls remain intact.
+
+Controls cover the five custom license configurations, explicit stock Infuse replacements, complete fractional elapsed nominals, authored-unit restrictions after method inheritance, course days, dated inherited day-long runtime, and inherited oral opposing cases across native and fresh R5/R6. The final focused run passes 26 tests and strict TypeScript with skipLibCheck false passes. Earlier failing matrices and the compiler-target correction remain in private evidence. Combined qualification remains outstanding.
