@@ -1,7 +1,7 @@
 import { inferUnitFromContext } from "./context";
 import { baseLanguageTag, localizedConfig, localizedValue } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
-import { getSuggestLocaleAdapter } from "./suggest-locale-adapter";
+import { getSuggestLocaleAdapter, type SuggestLocaleAdapter } from "./suggest-locale-adapter";
 import { listSupportedBodySiteText } from "./body-site-lookup";
 import { listMedicationInstructionActions, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { listMedicationLocaleLexemes, medicationLexerLocalePackRevision } from "./lexer/locale";
@@ -573,9 +573,9 @@ function directLocalePrnReasonSuggestions(
   input: string,
   options: SuggestSigOptions | undefined,
   limit: number,
+  locale: string,
+  adapter: SuggestLocaleAdapter,
 ): string[] | undefined {
-  const locale = suggestionLocale(input, options);
-  const adapter = getSuggestLocaleAdapter(locale);
   const normalized = normalizeSpacing(input);
   const reasonLocale = options?.locale ? locale : adapter.prnReasonLocale?.(normalized) ?? locale;
   return adapter.directPrnCompletion(normalized, buildPrnReasons({ ...options, locale: reasonLocale }), limit);
@@ -1340,11 +1340,13 @@ export function suggestSig(input: string, options?: SuggestSigOptions): string[]
     return defaultDirectionSuggestions(options, limit);
   }
 
-  const directLocalePrn = directLocalePrnReasonSuggestions(input, options, limit);
+  const locale = suggestionLocale(input, options);
+  const adapter = getSuggestLocaleAdapter(locale);
+  const directLocalePrn = directLocalePrnReasonSuggestions(input, options, limit, locale, adapter);
   if (directLocalePrn?.length) {
     return continueExactSemanticSuggestion(directLocalePrn, input, options, limit);
   }
-  const directTime = getSuggestLocaleAdapter(suggestionLocale(input, options)).directTimeSuggestions?.(input, limit);
+  const directTime = adapter.directTimeSuggestions?.(input, limit);
   if (directTime?.length) {
     return continueExactSemanticSuggestion(directTime, input, options, limit);
   }

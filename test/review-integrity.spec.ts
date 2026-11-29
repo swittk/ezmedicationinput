@@ -6428,9 +6428,9 @@ describe("destination-specific spatial quantity annotations", () => {
     const r6Spatial = projected.fhirNext.step![0].component[0].site!.extension!
       .find(item => item.url === "urn:ezmedicationinput:body-site-spatial-relation")!;
     const r6Target = r6Spatial.extension!.find(item => item.url === "target")!;
-    expect(r6Target.valueCodeableConcept).toEqual(concept);
+    expect(r6Target.valueCodeableConcept).toEqual({ ...concept, extension: [...concept.extension, note] });
     expect(r6Target.id).toBe("authored-target");
-    expect(r6Target.extension).toEqual([note]);
+    expect(r6Target.extension).toBeUndefined();
     const r5Spatial = projected.fhir[0].site!.extension!
       .find(item => item.url === "urn:ezmedicationinput:body-site-spatial-relation")!;
     const r5Target = r5Spatial.extension!.find(item => item.url === "target")!;
@@ -6440,7 +6440,8 @@ describe("destination-specific spatial quantity annotations", () => {
     expect(getQuantityComparator(r5Width)).toBe("~");
     expect(r5Width.extension).toContainEqual(note);
     expect(r5Target.id).toBe("authored-target");
-    expect(r5Target.extension).toEqual([note]);
+    expect(r5Target.extension).toBeUndefined();
+    expect(r5Target.valueCodeableConcept!.extension).toContainEqual(note);
     expect(projected.fhirNext.renderedInstruction).toBe(course.instruction);
     expect(course).toStrictEqual(before);
   });
@@ -7076,4 +7077,114 @@ it.each(["", " except Fridays"])("retains a divided daily total's authored frami
     expect(course.instruction).toBe(source);
     expect(input).toEqual(before);
   }
+});
+
+describe("fresh structured import meaning and annotations", () => {
+  const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 2 };
+  it.each([true, false])("retains independently authored spatial target text, supplied: %s", supplied => {
+    const target = { url: "target", valueCodeableConcept: { text: "upper arm" } };
+    const authored = { url: "targetText", valueString: "left upper arm" };
+    const spatial = { url: BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, extension: [
+      { url: "relationText", valueString: "below" }, target, ...(supplied ? [authored] : [])
+    ] };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "patch" } }], site: { extension: [spatial] }
+    }] }] };
+    const before = structuredClone(source), course = importCanonicalCourse(source), projected = projectCanonicalCourse(course);
+    expect(course.stages[0].administrations[0].siteSpatialRelation?.targetText).toBe("upper arm");
+    for (const site of [projected.fhir[0].site, projected.fhirNext.step![0].component[0].site]) {
+      const nodes = site!.extension!.find(item => item.url === BODY_SITE_SPATIAL_RELATION_EXTENSION_URL)!.extension!;
+      expect(nodes.find(item => item.url === "target")).toEqual(target);
+      expect(nodes.find(item => item.url === "targetText")).toEqual(supplied ? authored : undefined);
+    }
+    expect(source).toEqual(before);
+  });
+  it("converts live R6 extension quantities to R5 without losing approximation or metadata", () => {
+    const note = { url: "urn:clinic:note", valueString: "retain" };
+    const quantity = { value: 100, unit: "mL", system: "http://unitsofmeasure.org", code: "mL",
+      comparator: "~" as const, _value: { id: "authored-volume" }, extension: [note] };
+    const active = { url: "urn:clinic:infusion-volume", id: "active-volume", valueQuantity: quantity };
+    const exact = { url: "urn:clinic:exact-volume", valueQuantity: { value: 10, unit: "mL", extension: [note] } };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 100, unit: "mL" } }], extension: [active, exact]
+    }] }] };
+    const before = structuredClone(source), rows = toFhirR5Dosages(source);
+    const r5 = rows[0].extension!.find(item => item.url === active.url)!;
+    expect(r5).toMatchObject({ url: active.url, id: "active-volume", valueQuantity: {
+      value: 100, unit: "mL", system: "http://unitsofmeasure.org", code: "mL", _value: { id: "authored-volume" }
+    } });
+    expect(r5.valueQuantity!.comparator).toBeUndefined();
+    expect(getQuantityComparator(r5.valueQuantity)).toBe("~");
+    expect(r5.valueQuantity!.extension).toContainEqual(note);
+    expect(rows[0].extension).toContainEqual(exact);
+    const nativeR6 = projectCanonicalCourse(importCanonicalCourse(source)).fhirNext;
+    expect(nativeR6.step![0].component[0].extension).toContainEqual(active);
+    expect(toDosageDetails(rows).step![0].component[0].extension!.find(item => item.url === active.url)?.valueQuantity)
+      .toMatchObject({ value: 100, unit: "mL" });
+    expect(getQuantityComparator(toDosageDetails(rows).step![0].component[0].extension!.find(item => item.url === active.url)?.valueQuantity)).toBe("~");
+    expect(source).toEqual(before);
+  });
+  it("uses the measurement concept for evaluation while retaining its observation context", () => {
+    const details = { coding: [{ system: "http://snomed.info/sct", code: "33586001", display: "Sitting position" }] };
+    const condition = { code: { text: "sbp" }, details, operation: "gt" as const, valueQuantity: { value: 160, unit: "mmHg" } };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      condition: [condition], doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+    }] }] };
+    const projected = projectCanonicalCourse(importCanonicalCourse(source));
+    for (const input of [source, importCanonicalCourse(source), structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+      for (const [sbp, allowed] of [[170, true], [150, false]] as const) {
+        const evaluateCondition = (guard: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(guard, { sbp });
+        expect(evaluateCondition(member.predicate!)).toBe(allowed);
+        expect(nextDueDoses(input, { ...query, limit: 1, evaluateCondition })).toEqual(allowed ? ["2026-01-05T08:00:00+00:00"] : []);
+        expect(calculateTotalUnits({ dosage: input, ...query, evaluateCondition, durationValue: 1, durationUnit: "d" }).totalUnits)
+          .toBe(allowed ? 1 : 0);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].component[0].condition![0].details).toEqual(details);
+      expect(input).toEqual(before);
+    }
+  });
+  it("includes retained stage start and end in standalone R5 previews", () => {
+    const relative = (value: number) => ({ contextCode: { coding: [{
+      system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start"
+    }] }, offsetDuration: { value, unit: "d", system: "http://unitsofmeasure.org", code: "d" } });
+    const source: FhirR6DosageInstruction = { step: [{ start: relative(7), end: relative(10), component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+    }] }] };
+    const row = toFhirR5Dosages(source)[0], before = structuredClone(row);
+    for (const style of ["short", "long"] as const) {
+      const expected = formatSig([row], style, { locale: "en" });
+      expect(expected).toContain("7 days");
+      expect(expected).toContain("10 days");
+      expect(formatSig(row, style, { locale: "en" })).toBe(expected);
+      expect(fromFhirDosage(row, { locale: "en" })[style === "short" ? "shortText" : "longText"]).toBe(expected);
+    }
+    for (const input of [source, importCanonicalCourse(source), row, [row]]) {
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2026-01-12T08:00:00+00:00", "2026-01-13T08:00:00+00:00", "2026-01-14T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 12, durationUnit: "d" }).totalUnits).toBe(3);
+    }
+    expect(row).toEqual(before);
+  });
+  it.each([["127492001", "nasogastric"], ["420254004", "body cavity"]])(
+    "shows the registered label for a coding-only route %s", (code, label) => {
+      const route = { coding: [{ system: "http://snomed.info/sct", code }] };
+      const source: FhirR6DosageInstruction = { step: [{ component: [{
+        route, doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }]
+      }] }] };
+      const before = structuredClone(source), projected = projectCanonicalCourse(importCanonicalCourse(source));
+      for (const input of [source, importCanonicalCourse(source), structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+        for (const style of ["short", "long"] as const)
+          expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain(label);
+        const current = projectCanonicalCourse(importCanonicalCourse(input));
+        expect(current.fhir[0].route).toEqual(route);
+        expect(current.fhirNext.step![0].component[0].route).toEqual(route);
+      }
+      expect(source).toEqual(before);
+    }
+  );
 });

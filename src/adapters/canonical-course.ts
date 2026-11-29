@@ -1534,6 +1534,10 @@ function administrationToWire(
   const output: Record<string, unknown> = clause
     ? Object.assign({}, context)
     : Object.assign({}, a.provenance?.data, a.provenance?.retained);
+  // Imported live annotations use the same destination-specific Quantity owner
+  // as typed fields. Retired reconciliation payloads remain literal source.
+  if (target === "r5" && output.extension)
+    output.extension = quantityAnnotationExtensions(output.extension as FhirR6Extension[], target);
   const source =
     a.provenance?.format === "r6"
       ? (a.provenance.data as FhirR6Dosage)

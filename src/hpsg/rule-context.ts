@@ -2,7 +2,7 @@ import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
 import { shouldJoinAdjacentSourceTokens } from "../locale-detection";
-import { EventTiming, FhirPeriodUnit, ParseOptions } from "../types";
+import { AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions } from "../types";
 import { LexKind } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
@@ -145,7 +145,16 @@ export function precedingMethodOwnsAdministrationDuration(
     if (isPunctuation(lower) || ACTION_SEQUENCE_MARKERS.has(lower)) break;
     const definition = resolveMedicationInstructionAction(lower, context.options);
     const introducers = definition?.administrationDurationIntroducers;
-    if (introducers && introducers.indexOf(relation) !== -1) return true;
+    if (introducers && introducers.indexOf(relation) !== -1) {
+      // An ambiguous IN interval remains onset when its next daughter supplies
+      // a distinct, explicitly licensed runtime (in six hours over thirty minutes).
+      const interval = relation === AdviceRelation.In ? clinicalDurationAt(context, start + 1) : undefined;
+      const following = interval && context.tokens[interval.end];
+      const next = following && normalizeTokenLower(following);
+      if (next && next !== relation && introducers.indexOf(next) !== -1 &&
+          clinicalDurationAt(context, interval!.end + 1)) return false;
+      return true;
+    }
   }
   return false;
 }

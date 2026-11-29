@@ -113,9 +113,9 @@ export function timingCodingFromSig(
 ): { system: string; code: string } | undefined {
   const normalized = code?.toUpperCase();
   if (!normalized || !FHIR_GTS_TIMING_CODES.has(normalized)) return undefined;
-  // A standard cadence describes the complete recurrence. A selected calendar
-  // subset keeps the existing local-code clock key without claiming that identity.
-  if ((schedule?.dayOfWeek?.length || schedule?.dayOfMonth?.length) &&
+  // A standard cadence describes the complete recurrence. Authored clocks or
+  // a calendar subset retain the local-code key without claiming that identity.
+  if ((schedule?.dayOfWeek?.length || schedule?.dayOfMonth?.length || schedule?.timeOfDay?.length) &&
       (TIMING_CODE_DAILY_FREQUENCIES[normalized] || TIMING_CODE_HOURLY_PERIODS[normalized]))
     return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
   const coding = { system: FHIR_GTS_TIMING_SYSTEM, code: normalized };

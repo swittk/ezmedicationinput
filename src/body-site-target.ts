@@ -1,3 +1,4 @@
+import { instructionActionLocaleAdapterRevision } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase } from "./body-site-grammar";
 import { bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
@@ -230,7 +231,13 @@ export function resolveBodySiteTargetText(
     if (compatible !== undefined) return compatible;
   }
   if (coding?.code) {
-    // Cache only stable default vocabulary lookups, never mutable fields.
+    // Coded text includes provider-owned wording, so a replacement invalidates
+    // this cache even though the terminology identity is unchanged.
+    const revision = instructionActionLocaleAdapterRevision();
+    if (revision !== defaultCodedSiteTextRevision) {
+      defaultCodedSiteTexts.clear();
+      defaultCodedSiteTextRevision = revision;
+    }
     const cacheKey = options?.siteCodeMap ? undefined :
       (coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code;
     let resolved: string | undefined;
@@ -292,6 +299,7 @@ export function parseBodySiteAdministrationTargetCountExtension(
  * object-identity memoization). Limit memory to a small bounded vocabulary. */
 const defaultTargetCounts=new Map<string,number>();
 const defaultCodedSiteTexts = new Map<string, string | undefined>();
+let defaultCodedSiteTextRevision = -1;
 const TARGET_COUNT_CACHE_LIMIT=2048;
 export function getBodySiteAdministrationTargetCount(
   site: string | SiteLike | FhirR6CodeableConcept | undefined,

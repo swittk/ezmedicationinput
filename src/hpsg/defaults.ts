@@ -554,11 +554,20 @@ export function applyAdministrationDurationSemantics(
   }
   if (methodEnd < 0) return;
 
+  let durationIntroducer: string | undefined;
+  if (schedule.duration !== undefined && schedule.durationUnit && durationSpanCount === 1 &&
+      durationSpan && durationSpan.start > methodEnd) {
+    for (const token of state.tokens) {
+      if (token.sourceStart >= methodEnd && token.sourceEnd <= durationSpan.start)
+        durationIntroducer = token.canonical ?? token.lower;
+    }
+  }
+  const ownedDuration = durationIntroducer !== undefined && introducers.has(durationIntroducer);
   // An omitted administration head can be selected after the interval daughter.
-  // Its registered introducer owns a following typed interval as run time.
+  // Its introducer owns an interval only when no separate run time was authored.
   // An interval before the dose remains its phase-opening delay.
   let inheritedInterval = false;
-  if (inheritedMethod && schedule.administrationOffsetMinutes !== undefined &&
+  if (inheritedMethod && !ownedDuration && schedule.administrationOffsetMinutes !== undefined &&
       intervalSpanCount === 1 && intervalSpan && doseEnd >= 0 &&
       intervalSpan.start >= Math.max(methodEnd, doseEnd)) {
     for (const token of state.tokens) {
@@ -572,14 +581,7 @@ export function applyAdministrationDurationSemantics(
     schedule.administrationDurationUnit = FhirPeriodUnit.Minute;
     delete schedule.administrationOffsetMinutes;
   } else {
-    if (schedule.duration === undefined || !schedule.durationUnit ||
-        durationSpanCount !== 1 || !durationSpan || durationSpan.start <= methodEnd) return;
-    let introducer: string | undefined;
-    for (const token of state.tokens) {
-      if (token.sourceStart >= methodEnd && token.sourceEnd <= durationSpan.start)
-        introducer = token.canonical ?? token.lower;
-    }
-    if (!introducer || !introducers.has(introducer)) return;
+    if (!ownedDuration) return;
     schedule.administrationDuration = schedule.duration;
     schedule.administrationDurationMax = schedule.durationMax;
     schedule.administrationDurationUnit = schedule.durationUnit;

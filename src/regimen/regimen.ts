@@ -391,7 +391,7 @@ export function scopeSequentialPhaseSemantics(
         note: "The relative interval locates one administration unless a recurrence is independently stated." });
     }
   }
-  const relativePhaseStarts = new Map<number, number | null>();
+  const relativePhaseStarts = new Map<number, { offset: number; civil: boolean } | null>();
   for (const edge of graph.sequences) {
     const prior = graph.phases[edge.from].members;
     const next = graph.phases[edge.to].members;
@@ -423,8 +423,11 @@ export function scopeSequentialPhaseSemantics(
       ? endpoints.reduce((latest, value) => value > latest ? value : latest, '')
       : undefined;
     const recordedStart = relativePhaseStarts.get(edge.from);
-    const inheritedStart = recordedStart !== undefined ? recordedStart : 0;
+    const inheritedStart = recordedStart === null ? null : recordedStart?.offset ?? 0;
     const firstSchedule = schedules[0];
+    const priorCivil = firstSchedule?.phaseStartReference === "treatment-day-start" ||
+      firstSchedule?.phaseStartReference === undefined && firstSchedule?.treatmentStartOffsetDays === undefined &&
+        recordedStart?.civil === true;
     // A NEXT displacement belongs to the preceding phase, not the order.
     // Keep that dependency until execution resolves its actual origin.
     let priorStart: number | null = isPreviousPhaseAnchor(firstSchedule?.phaseStartReference)
@@ -605,7 +608,8 @@ export function scopeSequentialPhaseSemantics(
           spans: [], scheduleFields: ['duration', 'durationUnit'],
           note: 'The next source-typed phase starts at its explicit treatment-relative offset.' });
       }
-      relativePhaseStarts.set(edge.to, explicitStart);
+      relativePhaseStarts.set(edge.to, { offset: explicitStart, civil: next.some(index =>
+        states[index]?.primaryClause.schedule?.phaseStartReference === "treatment-day-start") });
       // The same source onset also belongs to the succeeding step's start.
       // Do not erase it after bounding the predecessor: R6/R5 lowering must
       // still emit the exact treatment-relative date on the next phase.
@@ -631,7 +635,7 @@ export function scopeSequentialPhaseSemantics(
       if (priorStart !== null && lengths.length &&
           lengths.every((value): value is number => value !== undefined)) {
         const phaseStart = priorStart + Math.max(...lengths) + phasePauseDays;
-        relativePhaseStarts.set(edge.to, phaseStart);
+        relativePhaseStarts.set(edge.to, { offset: phaseStart, civil: priorCivil });
         if (phasePauseDays) {
           for (const member of next) {
             const clause = states[member]?.primaryClause;
@@ -639,8 +643,7 @@ export function scopeSequentialPhaseSemantics(
             if (!clause || !schedule || schedule.treatmentStartOffsetDays !== undefined ||
                 schedule.phaseStartReference || schedule.boundsStart || schedule.boundsEnd) continue;
             schedule.treatmentStartOffsetDays = phaseStart;
-            if (firstSchedule?.phaseStartReference === "treatment-day-start")
-              schedule.phaseStartReference = firstSchedule.phaseStartReference;
+            if (priorCivil) schedule.phaseStartReference = "treatment-day-start";
             clause.evidence.push({
               rule: "hpsg.regimen.terminal-treatment-pause",
               spans: [], scheduleFields: schedule.phaseStartReference

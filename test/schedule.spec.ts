@@ -7394,3 +7394,95 @@ describe("converted maxima and repeated civil duration ownership", () => {
     }
   });
 });
+
+describe("calendar admission and treatment origin ownership", () => {
+  const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 2 };
+  it("inherits a bare day's month and year from the same date donor", () => {
+    const source = "Take 1 tablet on 30 Dec 2026, 1, 2 Jan 2027 at 08:00", parsed = parsePublicSig(source);
+    const options = { ...query, from: "2026-12-30T00:00:00Z", orderedAt: "2026-12-30T00:00:00Z", limit: 4 };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].schedule?.explicitEvents).toEqual(["2026-12-30", "2027-01-01", "2027-01-02"]);
+      expect(nextDueDoses(input, options)).toEqual([
+        "2026-12-30T08:00:00+00:00", "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 5, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 3, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+  it.each([false, true])("spends a weekly position only after rolling-cap admission, prior dose: %s", withPrior => {
+    const r5: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: Unit.Week,
+        dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], timeOfDay: ["09:00:00"] } },
+      maxDosePerPeriod: [{ numerator: { value: 1, unit: "tab" }, denominator: { value: 24, unit: "h" } }]
+    };
+    const course = importCanonicalCourse(r5), projected = projectCanonicalCourse(course);
+    const options = { ...query, priorDoseTimes: withPrior ? ["2026-01-04T20:00:00Z"] : [] };
+    for (const input of [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const before = structuredClone(input);
+      expect(nextDueDoses(input, options)).toEqual([
+        withPrior ? "2026-01-08T09:00:00+00:00" : "2026-01-05T09:00:00+00:00",
+        "2026-01-12T09:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(input).toEqual(before);
+    }
+  });
+  it.each([2, 36, 60])("checks both supply-window fences for a duration range ending at %s hours", high => {
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 100, unit: "mL" } }],
+        schedule: { recurrence: { count: 1, clocks: ["08:00:00"],
+          occurrenceDurationRange: { low: { value: 1, unit: "h" }, high: { value: high, unit: "h" } } } } }] },
+      { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 50, unit: "mL" } }],
+        schedule: { recurrence: { count: 1, clocks: ["22:00:00"] } } }] }
+    ] };
+    const projected = projectCanonicalCourse(course);
+    for (const input of [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const before = structuredClone(input);
+      const calculate = (from: string) => calculateTotalUnits({ dosage: input, ...query,
+        orderedAt: "2026-01-05T08:00:00Z", from, durationValue: 1, durationUnit: Unit.Day });
+      expect(() => calculate("2026-01-05T00:00:00Z")).toThrow(/duration range.*unresolved/i);
+      if (high < 60) expect(calculate("2026-01-07T00:00:00Z")).toMatchObject({ totalUnits: 0, unit: "mL" });
+      else expect(() => calculate("2026-01-07T00:00:00Z")).toThrow(/duration range.*unresolved/i);
+      expect(input).toEqual(before);
+    }
+  });
+  it("carries a civil-day origin through an implicit phase and a pause", () => {
+    const source = "From day 3, take 1 tablet daily at 08:00 for 2 days, then take 2 tablets daily at 08:00 for 2 days, then stop for 1 day, then take 3 tablets daily at 06:00";
+    const parsed = parsePublicSig(source);
+    const options = { ...query, from: "2026-01-05T08:00:00Z", orderedAt: "2026-01-05T08:00:00Z", limit: 6 };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages[2].start).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 7, unit: "d" } });
+      expect(nextDueDoses(input, options)).toEqual([
+        "2026-01-07T08:00:00+00:00", "2026-01-08T08:00:00+00:00",
+        "2026-01-09T08:00:00+00:00", "2026-01-10T08:00:00+00:00",
+        "2026-01-12T06:00:00+00:00", "2026-01-13T06:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 8, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 12, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+  it.each([false, true])("retains the correct BID identity with authored clocks: %s", explicit => {
+    const source = `Take 1 tablet BID${explicit ? " at 08:00 and 20:00" : ""}`, parsed = parsePublicSig(source);
+    const options = { ...query, frequencyDefaults: { byCode: { BID: ["07:00", "19:00"] } } };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].schedule?.code?.coding).toContainEqual({
+        system: explicit ? "urn:ezmedicationinput:CodeSystem:timing-shorthand" : "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+        code: "BID"
+      });
+      expect(nextDueDoses(input, options)).toEqual((explicit ? ["08:00", "20:00"] : ["07:00", "19:00"])
+        .map(clock => `2026-01-05T${clock}:00+00:00`));
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: Unit.Day }).totalUnits).toBe(2);
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+});

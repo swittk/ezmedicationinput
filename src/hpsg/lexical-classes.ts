@@ -2,7 +2,8 @@ import { LexKind, type LexToken } from "../lexer/token-types";
 import { AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirPrimitiveElement } from "../types";
 import { baseLanguageTag } from "../localization";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
-import { localeRealizationLocales, joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
+import { joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
+import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
 import {
   ACTION_SEQUENCE_MARKERS,
   ACTION_SEQUENCE_RELATION_SURFACES,
@@ -462,7 +463,8 @@ export function mealInstructionWording(
   events: readonly EventTiming[], sourceText: string
 ): { text: string; i18n?: Record<string, string> } {
   const i18n: Record<string, string> = {};
-  for (const locale of localeRealizationLocales()) {
+  for (const provider of registeredInstructionActionLocaleAdapters()) {
+    const locale = provider.locale;
     const descriptions: string[] = [];
     for (const event of events) {
       for (const [relation, values] of MEAL_TIMING_BY_RELATION) {
@@ -476,7 +478,10 @@ export function mealInstructionWording(
         }
       }
     }
-    if (descriptions.length) i18n[locale] = descriptions.join(", ");
+    if (descriptions.length) {
+      const defaultText = descriptions.join(", ");
+      i18n[locale] = provider.mealInstruction?.(events, defaultText) ?? defaultText;
+    }
   }
   return { text: i18n.en ?? sourceText, ...(Object.keys(i18n).length ? { i18n } : {}) };
 }

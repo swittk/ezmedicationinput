@@ -103,6 +103,12 @@ function applySchedule(
   if (schedule.durationUnit !== undefined) {
     state.durationUnit = schedule.durationUnit;
   }
+  if (schedule.administrationDuration !== undefined) {
+    const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
+    target.administrationDuration = schedule.administrationDuration;
+    target.administrationDurationMax = schedule.administrationDurationMax;
+    target.administrationDurationUnit = schedule.administrationDurationUnit;
+  }
   if (schedule.administrationOffsetMinutes !== undefined) {
     const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
     target.administrationOffsetMinutes = schedule.administrationOffsetMinutes;
@@ -281,7 +287,7 @@ export function hasRecurringSchedule(schedule: HpsgScheduleFeature | undefined, 
     schedule.dayOfWeek?.length ||
     positionsRepeat && (schedule.when?.length || schedule.timeOfDay?.length) ||
     schedule.dayOfMonth?.length ||
-    schedule.calendarEvents?.length ||
+    schedule.calendarEvents?.length && (positionsRepeat || schedule.calendarEvents.length !== 1) ||
     schedule.weekdayOrdinal !== undefined ||
     schedule.cycleDayConstraint !== undefined ||
     schedule.repeatCycle !== undefined
@@ -653,7 +659,7 @@ export function projectHpsgSignToState(
   const clinicalDuration = dose?.attachmentClass !== "procedure"
     ? dose?.clinicalQuantity?.administrationDuration
     : undefined;
-  if (clinicalDuration || dividedCount !== undefined) {
+  if (clinicalDuration || state.primaryClause.schedule?.administrationDuration !== undefined || dividedCount !== undefined) {
     const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
     if (clinicalDuration) {
       target.administrationDuration = clinicalDuration.value;

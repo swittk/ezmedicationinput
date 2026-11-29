@@ -34,9 +34,12 @@ const ADAPTERS = new Map<string, AdviceLocaleAdapter>();
 
 export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void {
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
-  // A wording replacement need not replace the separately optional guard lexicon.
-  ADAPTERS.set(locale, { ...adapter,
-    medicationConditions: adapter.medicationConditions ?? ADAPTERS.get(locale)?.medicationConditions
+  // Recognition capabilities survive an adapter that only replaces wording.
+  const previous = ADAPTERS.get(locale);
+  ADAPTERS.set(locale, { ...adapter, locale,
+    medicationConditions: adapter.medicationConditions ?? previous?.medicationConditions,
+    referentIdentity: adapter.referentIdentity ?? previous?.referentIdentity,
+    siteCoordination: adapter.siteCoordination ?? previous?.siteCoordination
   });
 }
 

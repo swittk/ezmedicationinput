@@ -23,10 +23,6 @@ const DEFAULT_PROFILE: LocaleRealizationProfile = {
 const PROFILES = source.locales as Record<string, Partial<LocaleRealizationProfile>>;
 const TIME_ARGUMENTS = source.timeArguments as Record<string, Record<string, string>>;
 
-export function localeRealizationLocales(): string[] {
-  return Object.keys(PROFILES);
-}
-
 export function localeRealizationProfile(locale: string | undefined): LocaleRealizationProfile {
   const configured = localizedConfig(PROFILES, locale);
   return { ...DEFAULT_PROFILE, ...(configured ?? {}) };

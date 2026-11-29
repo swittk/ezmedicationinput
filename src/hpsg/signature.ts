@@ -345,6 +345,10 @@ export interface HpsgScheduleFeature {
   duration?: number;
   durationMax?: number;
   durationUnit?: FhirPeriodUnit;
+  /** Runtime selected by an explicit local method, independent of course bounds. */
+  administrationDuration?: number;
+  administrationDurationMax?: number;
+  administrationDurationUnit?: FhirPeriodUnit;
   /** Elapsed delay before one administration, not a course duration. */
   administrationOffsetMinutes?: number;
   boundsStart?: string;

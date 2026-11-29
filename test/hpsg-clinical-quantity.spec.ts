@@ -5380,8 +5380,20 @@ describe("fixed amount and rate denominator ownership", () => {
         expect(members).toHaveLength(1);
         expect(members[0].amounts?.[0]?.quantity).toBeUndefined();
         expect(members[0].schedule?.recurrence?.frequency).toBeUndefined();
-        if (source.endsWith("hour")) expect(members[0].amounts?.[0]?.rate).toMatchObject({ value: 5, unit: "mg/h" });
-        else expect(members[0].amounts).toBeUndefined();
+        if (source.endsWith("hour")) {
+          expect(members[0].amounts?.[0]?.rate).toMatchObject({ value: 5, unit: "mg/h" });
+        } else if (source.includes("2 days")) {
+          expect(members[0].amounts?.[0]?.rateRatio).toMatchObject({
+            numerator: { value: 10, unit: "mg", system: "http://unitsofmeasure.org", code: "mg" },
+            denominator: { value: 2, unit: "d", system: "http://unitsofmeasure.org", code: "d" }
+          });
+        } else {
+          expect(members[0].amounts?.[0]?.rate).toMatchObject({
+            value: 5, unit: "mg/d", system: "http://unitsofmeasure.org", code: "mg/d"
+          });
+        }
+        expect(members[0].schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+        expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
       }
       expect(parsed.fhirNext.renderedInstruction).toBe(source);
       expect(JSON.stringify(parsed)).toBe(before);
@@ -5425,7 +5437,10 @@ describe("fixed amount and rate denominator ownership", () => {
           JSON.parse(JSON.stringify(parsed.fhirNext))]) {
           const member = importCanonicalCourse(input).stages[0].administrations[0];
           if (rateOwned) {
-            expect(member.amounts).toBeUndefined();
+            expect(member.amounts?.[0].rate).toMatchObject({
+              value: 5, unit: "mg/d", system: "http://unitsofmeasure.org", code: "mg/d"
+            });
+            expect(member.amounts?.[0].quantity).toBeUndefined();
             expect(member.schedule?.recurrence?.frequency).toBeUndefined();
           } else {
             expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mg" });
@@ -6940,4 +6955,75 @@ describe("review3f authored dotted-unit locale licensing", () => {
     expect(scanSurfaceTokens("BID.OS").map(token => token.original)).toEqual(["BID", ".", "OS"]);
   });
 
+});
+
+describe("explicit infusion duration ownership", () => {
+  const query = { from: "2026-01-05T08:00:00Z", orderedAt: "2026-01-05T08:00:00Z", timeZone: "UTC", limit: 3 };
+  it("keeps the inherited infusion onset separate from its explicit runtime", () => {
+    const source = "Infuse 50 mg in 30 minutes, then 25 mg in 6 hours over 30 minutes";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const [first, second] = course.stages.map(stage => stage.administrations[0]);
+      expect(first.schedule?.recurrence).toMatchObject({ count: 1, occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+      expect(second.delayMinutes).toBe(360);
+      expect(second.schedule?.recurrence).toMatchObject({ count: 1, occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+      expect(second.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(nextDueDoses(input, query)).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-05T14:30:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 75, unit: "mg" });
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+  it("retains an independent course duration beside a method-owned runtime", () => {
+    const source = "Infuse 50 mg in 30 minutes for 5 days", parsed = parsePublicSig(source);
+    expect(parsed.meta.canonical.clauses[0].leftovers).toEqual([]);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].schedule?.recurrence).toMatchObject({
+        count: 1, occurrenceDuration: 30, occurrenceDurationUnit: "min", courseLength: { value: 5 }
+      });
+      const length = course.stages[0].administrations[0].schedule!.recurrence!.courseLength!;
+      expect(length.code ?? length.unit).toBe("d");
+      expect(nextDueDoses(input, query)).toEqual(["2026-01-05T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 5, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 50, unit: "mg" });
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+  it.each([["half an hour", 0.5, "h"], ["30 minutes", 30, "min"]] as const)(
+    "uses the shared duration nominal in the rate denominator: %s", (denominator, value, unit) => {
+      const source = `Infuse at 25 mL per ${denominator} over 1 hour`, parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toBeUndefined();
+        expect(member.amounts?.[0].rateRatio).toMatchObject({
+          numerator: { value: 25, unit: "mL" }, denominator: { value, unit }
+        });
+        expect(member.schedule?.recurrence).toMatchObject({ count: 1, occurrenceDuration: 1, occurrenceDurationUnit: "h" });
+        expect(nextDueDoses(input, query)).toEqual(["2026-01-05T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 50, unit: "mL" });
+        expect(course.instruction).toBe(source);
+        expect(input).toEqual(before);
+      }
+    }
+  );
+  it("retains divided administration cardinality on a single authored date", () => {
+    const source = "Infuse 100 mL at 30 mL/hr in 2 divided doses on 5 Jan 2026", parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0]).toMatchObject({ quantity: { value: 50, unit: "mL" }, rate: { value: 30, unit: "mL/h" } });
+      expect(member.schedule?.recurrence?.count).toBe(2);
+      expect(member.schedule?.explicitEvents).toEqual(["2026-01-05"]);
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(member.schedule?.recurrence?.period).toBeUndefined();
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
 });

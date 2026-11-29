@@ -3,6 +3,7 @@ import { inferMedicationLocale } from "../../locale-detection";
 import { CALENDAR_EXCLUSION_TOKENS } from "../lexical-classes";
 import { medicationGuardLeadLexeme, CIRCUMSTANTIAL_CONDITION_HEADS } from "../../medication-condition";
 import { registeredActivityDayAt, isProceduralInstructionFrame } from "./instruction-rules";
+import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { frameActionDefinition } from "../../instruction-graph";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, MedicationCondition, ParseOptions } from "../../types";
@@ -23,7 +24,7 @@ import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_NOMINAL_MODIFIERS } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
-import { countAndDurationRule, countFrequencyRule, timingLexicalRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum } from "./timing-rules";
+import { countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum } from "./timing-rules";
 import { LexKind } from "../../lexer/token-types";
 import { hasDayOfWeekMeaning, hasPrnMeaning } from "../../lexer/meaning";
 import { normalizeUnit } from "../../unit-lexicon";
@@ -177,7 +178,7 @@ export function matchCalendarExclusion(
   return { start: cueStart, end, excluded, dates: [...new Set(dates)].sort() };
 }
 
-const FOLLOWING_CADENCE_RULES = [timingLexicalRule(), countFrequencyRule()];
+const FOLLOWING_CADENCE_RULES = [eventTimingPhraseRule(), timingLexicalRule(), countFrequencyRule()];
 
 /** An exclusion's unresolved nominal must not consume a following complete
  * cadence sign. This lightweight scan runs only for an explicit exclusion
@@ -198,6 +199,14 @@ function followingCadenceBoundary(
             !schedule.timingCode && !schedule.when?.length)) continue;
         if (!sign.tokens.length || sign.tokens[0].sourceStart !== token.sourceStart ||
             sign.tokens[sign.tokens.length - 1].sourceEnd > clauseEnd) continue;
+        // The timing daughter can have a registered administration head.
+        // Its head belongs to that following constituent, not the calendar list.
+        const previous = context.tokens[token.index - 1];
+        if (previous && previous.sourceStart >= exclusionLeadEnd &&
+            !context.state.consumed.has(previous.index) &&
+            isMedicationAdministrationMethod(normalizeTokenLower(previous), context.options) &&
+            !resolveMedicationInstructionAction(normalizeTokenLower(previous), context.options)?.procedural &&
+            !context.state.input.slice(previous.sourceEnd, token.sourceStart).trim()) return previous.sourceStart;
         return token.sourceStart;
       }
     }
@@ -430,7 +439,8 @@ function withholdingDoseTarget(
         }
       }
       const next = context.tokens[index + 1];
-      const clock = parseClockToken(token, next && next.sourceEnd <= span.end ? next : undefined);
+      const clock = token.kind === LexKind.TimeLike
+        ? parseClockToken(token, next && next.sourceEnd <= span.end ? next : undefined) : undefined;
       if (clock) {
         target.timeOfDay = [...new Set([...(target.timeOfDay ?? []), clock.value])];
         for (let offset = 0; offset < clock.tokens.length; offset++) eventTokens.add(index + offset);

@@ -13,7 +13,7 @@ import {
   normalizeBodySiteKey
 } from "./maps";
 import { ParserState, Token } from "./parser-state";
-import { buildInstructionGraph, instructionGraphAdviceAssociation, instructionSourceRange, realizeInstructionAction } from "./instruction-graph";
+import { buildInstructionGraph, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, instructionSourceRange, realizeInstructionAction } from "./instruction-graph";
 import { resolveMedicationAdministrationMethod } from "./hpsg/method-lexicon";
 export {
   applyPrnReasonCoding,
@@ -315,14 +315,22 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
   if (!graph) return;
   const primary = graph.primaryAdministrationSpan;
   let instructions = clause.additionalInstructions;
+  if (primary && instructions?.length) {
+    // The primary action owns its modality. Preliminary advice from that same
+    // occurrence must not also become an independent patient instruction.
+    instructions = instructions.filter(instruction => instruction.coding?.code || !instruction.frames?.length ||
+      !instruction.frames.every(frame => frame.modality !== undefined && frame.polarity !== AdvicePolarity.Negate &&
+        primary.start <= frame.span.start && frame.span.end <= primary.end));
+    clause.additionalInstructions = instructions;
+  }
   let associations: ReturnType<typeof instructionGraphAdviceAssociation>[] | undefined;
   let source: string | undefined;
   for (let index = 0; index < graph.actions.length; index += 1) {
     const warning = graph.actions[index];
     const sourceText = warning.sourceText.trim();
-    if (!sourceText || (warning.force !== AdviceForce.Warning && warning.polarity !== AdvicePolarity.Negate &&
-        (!warning.modality || !primary ||
-          warning.span.end > primary.start && warning.span.start < primary.end))) continue;
+    const primaryOverlap = instructionGraphPrimaryOverlap(graph, warning);
+    if (!sourceText || warning.polarity !== AdvicePolarity.Negate &&
+        (primaryOverlap || warning.force !== AdviceForce.Warning && (!warning.modality || !primary))) continue;
     if (!associations) associations = (instructions ?? []).map(instruction =>
       instructionGraphAdviceAssociation(graph, instruction));
     let rowIndex = -1;

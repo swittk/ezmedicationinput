@@ -130,12 +130,10 @@ function compactUnitExpression(
     let term = (token.canonical ?? token.original).replace(/\s+/gu, "");
     cursor++;
     if (!separator && part > 1) {
-      const number = clinicalDurationNumber(token);
-      const timeUnit = number !== undefined && available(context, cursor)
-        ? mapIntervalUnit(normalizeTokenLower(context.tokens[cursor])) : undefined;
-      if (timeUnit) {
-        term = `${number}${timeUnit}`;
-        cursor++;
+      const duration = clinicalDurationAt(context, cursor - 1);
+      if (duration && duration.comparator === undefined) {
+        term = `${duration.value}${duration.unit}`;
+        cursor = duration.end;
       }
     }
     compact += separator ? "/" : term;
@@ -657,7 +655,6 @@ function fixedTimeQuantity(
       representation: "dose", status: "resolved", numerator, denominators: [], projectedDose: { value, unit: numerator.unit }
     }, dose, { frequency: 1, period: denominator.value, periodUnit: denominator.unit });
   }
-  if (!clinicalRatePeriodUnit(denominator.unit) && head.rateSpecific) return undefined;
   const duration = durationAfter(context, expression.end);
   // A clause-initial rate with its own elapsed duration is a complete typed
   // complement. The selected sequential construction owns its omitted method.

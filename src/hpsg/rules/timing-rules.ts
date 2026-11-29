@@ -2993,6 +2993,23 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         })];
       }
     }
+    // Select the local method's runtime before it competes with the separate
+    // course-duration daughter. Inherited heads resolve at regimen composition.
+    if (resolveActionRelationSurface(lower, ["temporal"]) &&
+        precedingMethodOwnsAdministrationDuration(context, start, lower)) {
+      const duration = durationNominalAt(context.tokens, start + 1, context.limit);
+      const value = duration?.synsem.head.schedule;
+      if (duration && value?.duration !== undefined && value.durationUnit &&
+          duration.tokens.every(member => !context.state.consumed.has(member.index))) {
+        return [lexicalSign({ type: "schedule-sign", rule: "hpsg.lex.schedule.administrationDuration.method",
+          tokens: [token, ...duration.tokens], synsem: { head: { schedule: {
+            administrationDuration: value.duration, administrationDurationMax: value.durationMax,
+            administrationDurationUnit: value.durationUnit,
+            sourceRanges: [{ start: token.sourceStart, end: duration.tokens[duration.tokens.length - 1].sourceEnd }]
+          } }, valence: {}, cont: { clauseKind: "administration" } }, score: 30 + duration.tokens.length
+        })];
+      }
+    }
     const relativeInterval = relativeAdministrationIntervalSign(context, start, token, lower);
     if (relativeInterval) return [relativeInterval];
     // The shared duration NP supplies one lexical meaning. Clinical scope is

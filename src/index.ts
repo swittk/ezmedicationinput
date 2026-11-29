@@ -1155,7 +1155,7 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
             field.valueCodeableReference?.reference?.display)) ||
         (child.url === "step" || child.url === "course") && child.extension?.some(field =>
           field.url === "safety" || child.url === "course" && field.url === "repeatCycle" ||
-          child.url === "step" && (field.url === "count" ||
+          child.url === "step" && (field.url === "start" || field.url === "end" || field.url === "count" ||
             field.url === "retainedField" && field.extension?.some(part =>
               part.url === "name" && part.valueString === "_count"))))))
     return true;

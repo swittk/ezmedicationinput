@@ -640,7 +640,40 @@ describe("weekday exclusion source and lexical ownership", () => {
     const api = await import("../src/index");
     const parsed = api.parseSig(`รับประทานครั้งละ 1 เม็ด ${cadence} เวลา 08:00`, { locale: "th" });
     for (const dosage of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      expect(api.calculateTotalUnits({ dosage, orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(total);
+      const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+      const days = total === 4 ? [5, 7, 9, 11] : [5, 6, 7, 8, 9, 10, 11];
+      expect(api.nextDueDoses(dosage, { ...query, limit: total }).map(value => new Date(value).toISOString()))
+        .toEqual(days.map(day => `2026-01-${String(day).padStart(2, "0")}T08:00:00.000Z`));
+      expect(api.calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(total);
+    }
+  });
+});
+
+describe("completed weekday exclusions before a following meal constituent", () => {
+  it.each([
+    [" กินพร้อมอาหาร", "C", "08:00:00"],
+    [" พร้อมอาหาร", "C", "08:00:00"],
+    ["\nกินพร้อมอาหาร", "C", "08:00:00"],
+    [". กินพร้อมอาหาร", "C", "08:00:00"],
+    [" กินหลังอาหาร", "PC", "08:30:00"],
+    [" หลังอาหาร", "PC", "08:30:00"],
+  ])("keeps both exclusions before %s", async (tail, event, clock) => {
+    const api = await import("../src/index");
+    const source = `กินยา 1 เม็ด ทุกวันยกเว้นวันจันทร์และวันพุธ${tail}`;
+    const parsed = api.parseSig(source, { locale: "th" });
+    const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC",
+      whenMap: { C: ["08:00"], PC: ["08:30"] }, limit: 5 };
+    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(dosage), course = api.importCanonicalCourse(dosage);
+      const member = course.stages[0].administrations[0];
+      expect(member.excludedWeekdays).toEqual(["mon", "wed"]);
+      expect(member.schedule?.recurrence?.anchors).toContain(event);
+      expect(api.nextDueDoses(dosage, query)).toEqual([6, 8, 9, 10, 11]
+        .map(day => `2026-01-${String(day).padStart(2, "0")}T${clock}+00:00`));
+      expect(api.calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 5, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(dosage).toEqual(before);
     }
   });
 });

@@ -6,11 +6,11 @@ import {
 import { lexInput } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
 import { resolveSymptomDefinition } from "../symptom-terminology";
-import { annotateLexTokens } from "../lexer/meaning";
+import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
 import type { Token } from "../parser-state";
 import type { MedicationCondition, ParseOptions } from "../types";
 import { actionMatchAt } from "../instruction-graph";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, normalizeTokenLower } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
 import { maximumOccurrenceAt, isIndependentMaximum, type MaximumPredicateScope } from "./rules/timing-rules";
@@ -942,7 +942,15 @@ export function parseMedicationGuard(
       // A selected observation closes before its administration even when a
       // later comma starts another action. An activity/ability antecedent still
       // belongs to the explicit consequent after that delimiter.
-      if ((delimitedConsequent || doseEnd === undefined) && !licensedObservation) continue;
+      // A registered timing head can complete a dose-less consequent under an
+      // explicit guard. Delimited ability/activity antecedents keep their scope.
+      let timingIndex = index + match.length;
+      const timingLead = tokens[timingIndex] && normalizeTokenLower(tokens[timingIndex]);
+      if (timingLead && (CLOCK_LEAD_TOKENS.has(timingLead) || MEAL_RELATION_BY_TOKEN.has(timingLead))) timingIndex++;
+      const timing = tokens[timingIndex];
+      const timedConsequent = lead.marker === "only-if" && timing &&
+        (timing.kind === LexKind.TimeLike || hasEventTimingMeaning(timing) || hasTimingAbbreviationMeaning(timing));
+      if ((delimitedConsequent || doseEnd === undefined && !timedConsequent) && !licensedObservation) continue;
       end = consequentStart;
       scopedGuard = guard;
       break;

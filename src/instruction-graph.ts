@@ -1446,7 +1446,7 @@ function quantifiedEntityArgument(
     const quantityEnd = partIndexAfterAbsoluteSourceEnd(parts, quantity.span.end, offset);
     if (quantityStart !== undefined && quantityStart > start) {
       const prefix = quantityStart === start + 1 ? key(parts[start]) : undefined;
-      const determinerOnly = prefix === "a" || prefix === "an" || prefix === "the";
+      const determinerOnly = prefix !== undefined && INSTRUCTION_NOMINAL_ARTICLES.has(prefix);
       if (!determinerOnly) entity = argumentFromParts(parts, start, quantityStart, input, role, options);
     }
     if (!entity && quantityEnd !== undefined && quantityEnd < end) {
@@ -5707,6 +5707,14 @@ export function instructionGraphPrimaryAdministrationModality(
     .sort((left, right) =>
       left.span.start - right.span.start || left.span.end - right.span.end
     )[0]?.modality;
+}
+
+/** The selected primary span owns overlapping positive action semantics. */
+export function instructionGraphPrimaryOverlap(
+  graph: CanonicalInstructionGraph, frame: AdviceFrame
+): boolean {
+  const primary = graph.primaryAdministrationSpan;
+  return !!primary && frame.span.start < primary.end && primary.start < frame.span.end;
 }
 
 /** Presentation classification only; action licensing and scope use their own typed facts. */

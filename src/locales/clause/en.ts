@@ -1,5 +1,6 @@
 
 
+import { ROUTE_TEXT } from "../../maps";
 import { joinLocalizedList } from "../../utils/text";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, routeCodeFromDisplayText } from "../../locales/course/en";
 import type { CourseLanguage } from "../../localization";
@@ -588,7 +589,7 @@ function buildRoutePhrase(
   if (typeof grammar.routePhrase === "string") {
     return grammar.routePhrase;
   }
-  const text = clause.route?.text?.trim();
+  const text = clause.route?.text?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]);
   if (!text) {
     return undefined;
   }
@@ -879,7 +880,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
     parts.push(dosePart);
   }
   const routeCode = clause.route?.code;
-  const routeText = clause.route?.text;
+  const routeText = clause.route?.text || (routeCode && ROUTE_TEXT[routeCode]);
   if (routeCode) {
     const short = ROUTE_SHORT[routeCode];
     if (short) {

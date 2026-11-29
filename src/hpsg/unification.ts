@@ -677,6 +677,9 @@ function mergeSchedule(
     !sameOptionalScalar(left.duration, right.duration) ||
     !sameOptionalScalar(left.durationMax, right.durationMax) ||
     !sameOptionalScalar(left.durationUnit, right.durationUnit) ||
+    !sameOptionalScalar(left.administrationDuration, right.administrationDuration) ||
+    !sameOptionalScalar(left.administrationDurationMax, right.administrationDurationMax) ||
+    !sameOptionalScalar(left.administrationDurationUnit, right.administrationDurationUnit) ||
     !sameOptionalScalar(left.administrationOffsetMinutes, right.administrationOffsetMinutes) ||
     !sameOptionalScalar(left.boundsStart, right.boundsStart) ||
     !sameOptionalScalar(left.boundsEnd, right.boundsEnd) ||
@@ -712,6 +715,9 @@ function mergeSchedule(
     duration: mergeOptionalScalar(left.duration, right.duration),
     durationMax: mergeOptionalScalar(left.durationMax, right.durationMax),
     durationUnit: mergeOptionalScalar(left.durationUnit, right.durationUnit),
+    administrationDuration: mergeOptionalScalar(left.administrationDuration, right.administrationDuration),
+    administrationDurationMax: mergeOptionalScalar(left.administrationDurationMax, right.administrationDurationMax),
+    administrationDurationUnit: mergeOptionalScalar(left.administrationDurationUnit, right.administrationDurationUnit),
     administrationOffsetMinutes: mergeOptionalScalar(
       left.administrationOffsetMinutes, right.administrationOffsetMinutes
     ),

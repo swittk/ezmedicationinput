@@ -156,6 +156,17 @@ export function cloneBodySiteSpatialRelation(
   return cloned;
 }
 
+/** A value extension annotates its datatype, never a sibling child extension. */
+function spatialValueExtension(
+  source: FhirR6Extension | undefined, url: string,
+  key: "valueCoding" | "valueCodeableConcept", value: FhirR6Coding | FhirR6CodeableConcept
+): FhirR6Extension {
+  const { extension, ...metadata } = source ?? {};
+  const annotated = extension?.length
+    ? { ...value, extension: [...(value.extension ?? []), ...extension] } : value;
+  return { ...metadata, url, [key]: annotated };
+}
+
 export function bodySiteSpatialRelationForWire(
   relation: BodySiteSpatialRelation | undefined,
   target: "r5" | "r6"
@@ -166,15 +177,14 @@ export function bodySiteSpatialRelationForWire(
   const children: FhirR6Extension[] = [];
   const relationCoding = sharedCodingFields(relation.relationCoding);
   if (relationCoding) {
-    children.push({ ...relation.relationSource, url: RELATION_URL, valueCoding: relationCoding });
+    children.push(spatialValueExtension(relation.relationSource, RELATION_URL, "valueCoding", relationCoding));
   }
   if (relation.relationTextSource) children.push(relation.relationTextSource);
   else if (relation.relationText) {
     children.push({ url: RELATION_TEXT_URL, valueString: relation.relationText });
   }
   if (relation.targetConcept) {
-    children.push({ ...relation.targetSource, url: TARGET_URL,
-      valueCodeableConcept: relation.targetConcept });
+    children.push(spatialValueExtension(relation.targetSource, TARGET_URL, "valueCodeableConcept", relation.targetConcept));
     if (!relation.targetTextSource && relation.targetConcept.text === undefined && relation.targetText !== undefined)
       children.push({ url: TARGET_TEXT_URL, valueString: relation.targetText });
   } else {
@@ -257,6 +267,10 @@ export function parseBodySiteSpatialRelationExtension(
     ["sourceTextSource", sourceNode]
   ] as const) {
     if (!node) continue;
+    if (field === "targetTextSource" && targetConcept?.text !== undefined) {
+      textSources[field] = node;
+      continue;
+    }
     for (const key in node) if (key !== "url" && key !== "valueString") {
       textSources[field] = node;
       break;

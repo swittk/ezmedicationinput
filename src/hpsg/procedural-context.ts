@@ -87,7 +87,8 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
       }
     }
     const guard = medicationGuardForContext(context);
-    const predicateEnd = guard?.start === token.sourceStart ? guard.end : token.sourceEnd;
+    const ownsGuardMarker = guard && guard.start <= token.sourceStart && token.sourceStart < guard.markerEnd;
+    const predicateEnd = ownsGuardMarker ? guard.end : token.sourceEnd;
     frame ??= frames.find(candidate => candidate.span.start >= predicateEnd &&
       !context.tokens.some(boundary => boundary.sourceStart >= token.sourceEnd &&
         boundary.sourceEnd <= candidate.span.start && /^[;.!?]$/u.test(boundary.original)));
@@ -117,10 +118,9 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
         ? actionMatchAt(context.tokens, headIndex, context.options) : undefined;
       const doseEnd = head && contextualDoseLexicalEnd(context.tokens, headIndex + head.length, context.options);
       if (doseEnd !== undefined && context.tokens[doseEnd - 1].sourceEnd <= frame.span.end) continue;
-      // The complete measurement guard owns its selected administration head,
-      // including an omitted amount handled by the existing dose-default policy.
-      if (head && guard?.start === token.sourceStart && guardHasMeasurement(guard.condition) &&
-          guard.end === frame.span.start) continue;
+      // The shared guard construction already selected this administration
+      // boundary, including explicit guards with a typed timing and no dose.
+      if (head && ownsGuardMarker && guard.end === frame.span.start) continue;
       let clauseStart = 0;
       for (const boundary of context.tokens) {
         if (boundary.sourceEnd > frame.span.start) break;

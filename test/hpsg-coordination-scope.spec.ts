@@ -6046,7 +6046,24 @@ describe("qualified anatomical heads and typed withholding ellipsis", () => {
       expect([...new Set(friday)]).toEqual(total ? ["2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00"] : []);
       expect(calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: total, unit });
       expect(calculateTotalUnits({ ...query, from: "2026-12-05T00:00:00Z", dosage, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(4);
-      expect(importCanonicalCourse(dosage).instruction).toBe(source);
+      const course = importCanonicalCourse(dosage);
+      expect(course.instruction).toBe(source);
+      if (withholding.startsWith("omit the left")) {
+        const codes = withholding.endsWith("eye") ? ["1290031003", "1290032005"] : ["89644007", "25577004"];
+        const members = course.stages.flatMap(stage => stage.administrations);
+        const left = members.find(member => member.target?.coding?.some(coding => coding.code === codes[0]))!;
+        const right = members.find(member => member.target?.coding?.some(coding => coding.code === codes[1]))!;
+        expect(left).toBeDefined();
+        expect(right).toBeDefined();
+        expect(left.excludedWeekdays).toContain("fri");
+        expect(right.excludedWeekdays ?? []).not.toContain("fri");
+        for (const [member, expected] of [[left, []], [right, [
+          "2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00"
+        ]]] as const) {
+          const isolated = { kind: "course" as const, stages: [{ administrations: [member] }] };
+          expect(nextDueDoses(isolated, query).filter(date => date.startsWith("2026-12-04"))).toEqual(expected);
+        }
+      }
       expect(dosage).toEqual(before);
     }
   });
@@ -6058,7 +6075,11 @@ it.each(["right eye", "in the right eye", "OD"])("leaves the complete conditiona
   const query = { from: "2026-12-04T00:00:00Z", orderedAt: "2026-12-04T00:00:00Z", timeZone: "UTC", limit: 1 };
   for (const dosage of [importCanonicalCourse(parsed), JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
     const before = structuredClone(dosage), course = importCanonicalCourse(dosage);
-    expect(course.stages[0].administrations[0].predicate).toMatchObject({ kind: "measurement", operation: "gt", name: "iop", value: 25 });
+    const member = course.stages[0].administrations[0];
+    expect(member.target?.coding).toContainEqual(expect.objectContaining({ code: "1290032005" }));
+    expect(member.target?.coding).not.toContainEqual(expect.objectContaining({ code: "1290031003" }));
+    expect(member.target?.text?.toLowerCase()).toContain("right eye");
+    expect(member.predicate).toMatchObject({ kind: "measurement", operation: "gt", name: "iop", value: 25 });
     for (const [iop, total] of [[25, 0], [26, 1]]) {
       const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { iop });
       expect(nextDueDoses(dosage, { ...query, evaluateCondition })).toEqual(total ? ["2026-12-04T08:00:00+00:00"] : []);
@@ -6108,6 +6129,67 @@ describe("administration heads with typed timing complements after sentence conn
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(english);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(thai);
       expect(course.stages[0].administrations[0].schedule?.recurrence?.anchors).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+});
+
+describe("typed administration boundaries in guarded and modal clauses", () => {
+  const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 1 };
+  it.each([["at bedtime", "22:00:00"], ["at 08:00", "08:00:00"]])(
+    "keeps a dose-less consequent outside an approval predicate: %s", (timing, clock) => {
+      const source = `Only if the prescriber approves take ${timing}`, parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+        expect(member.predicate).toMatchObject({ kind: "text", text: "the prescriber approves" });
+        expect(member.amounts).toBeUndefined();
+        for (const approved of [true, false]) {
+          const evaluateCondition = () => approved;
+          expect(nextDueDoses(input, { ...query, evaluateCondition }))
+            .toEqual(approved ? [`2026-01-05T${clock}+00:00`] : []);
+        }
+        expect(course.instruction).toBe(source);
+        expect(input).toEqual(before);
+      }
+    }
+  );
+  it.each(["the 2.50 mL dose", "any 2.50 mL dose", "08:00 dose"])(
+    "binds a withholding target by its typed quantity or clock: %s", target => {
+      const source = `Take 2.5 mL at 08:00 and 5 mL at 20:00 daily. If dizzy, skip ${target}.`;
+      const parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(2);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 2.5, unit: "mL" });
+        expect(members[0].predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
+        expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+        expect(members[1].predicate).toBeUndefined();
+        for (const [dizzy, total] of [[false, 7.5], [true, 5]] as const) {
+          const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { dizzy });
+          const options = { ...query, limit: 2, evaluateCondition };
+          expect(nextDueDoses(input, options).filter(at => at.startsWith("2026-01-05"))).toEqual(dizzy
+            ? ["2026-01-05T20:00:00+00:00"]
+            : ["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00"]);
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: total, unit: "mL" });
+        }
+        expect(course.instruction).toBe(source);
+        expect(input).toEqual(before);
+      }
+    }
+  );
+  it.each(["may", "can", "might", "could"])("keeps the primary %s modality without duplicating it as advice", modality => {
+    const source = `You ${modality} take 1 tablet every 8 hours as needed for pain`, parsed = parsePublicSig(source);
+    const primary = parsed.meta.canonical.clauses[0];
+    expect(primary.instructionGraph?.actions.some(action => action.modality === modality)).toBe(true);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ period: 8, periodUnit: "h" });
+      expect(member.asNeeded).toBe(true);
+      expect(member.additionalInstructions ?? []).toEqual([]);
       expect(course.instruction).toBe(source);
       expect(input).toEqual(before);
     }

@@ -14,7 +14,7 @@ import {
   additionalInstructionFallbackText,
   findAdditionalInstructionDefinitionByCoding
 } from "./advice";
-import { realizeInstructionAction, generateInstructionAdviceTranslations, instructionGraphAdministrationTechnique, instructionGraphAdviceAssociation, sameTypedWarning, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
+import { realizeInstructionAction, generateInstructionAdviceTranslations, instructionGraphAdministrationTechnique, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, sameTypedWarning, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
 import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
 import {
   buildBodySiteAdministrationTargetCountExtension,
@@ -2044,7 +2044,8 @@ export function independentGraphWarningAdvice(
   let projected: FhirCodeableConcept[] | undefined;
   for (let index = 0; index < graph.actions.length; index += 1) {
     const action = graph.actions[index];
-    if (action.polarity !== AdvicePolarity.Negate && action.force !== AdviceForce.Warning) continue;
+    if (action.polarity !== AdvicePolarity.Negate &&
+        (action.force !== AdviceForce.Warning || instructionGraphPrimaryOverlap(graph, action))) continue;
     if (graph.relations?.length) {
       if (!referenced) {
         referenced = new Set();

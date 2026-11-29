@@ -2558,6 +2558,32 @@ function applyQuantityCaps(
   }
   return accepted;
 }
+/** A calendar-frequency slot is spent only after the existing cap ledger
+ * accepts it. The callback is used only by constrained weekly clock walks;
+ * ordinary candidate generation retains its existing batch path. */
+function quantityAllowanceEligibility(
+  dosage: CanonicalAdministration, options: NextDueDoseOptions, zone: string,
+  context: MedicationContext | undefined, requireExactPeriod: boolean,
+  eligibility = (options as PhaseCountOptions).calendarEligibility
+): (date: Date) => boolean {
+  let accept: ChronologicalAcceptor | undefined;
+  let serial = 0;
+  const quota: CycleEventQuota = { remaining: undefined };
+  return date => {
+    if (eligibility && !eligibility(date)) return false;
+    const at = date.getTime();
+    // Recorded administrations already contribute to the cap history, and still
+    // occupy their authored weekly position without being committed twice.
+    if ((options as PhaseCountOptions).countedActualTimes?.has(at)) return true;
+    if (!accept) {
+      const prior = (options.priorDoseTimes ?? []).map(value => coerceDate(value, "priorDoseTimes").getTime());
+      if (prior.length > 1) prior.sort((left, right) => left - right);
+      accept = chronologicalCapAcceptor(prior, zone, context, requireExactPeriod, false);
+    }
+    return accept({ at, iso: formatZonedIso(date, zone), key: "calendar", member: dosage, quota, serial: serial++ });
+  };
+}
+
 function withoutOccurrenceCap(dosage: CanonicalAdministration): CanonicalAdministration {
   const timing = dosage.schedule;
   const repeat = timing?.recurrence;
@@ -5460,7 +5486,10 @@ export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDos
       const candidates = nextDueDoses(unconstrained, {
         ...options, from: eligibleFrom, priorCount: exactCount === undefined ? options.priorCount : undefined, limit: candidateLimit,
         ...(filteredEventStatus ? { explicitEventStatus: filteredEventStatus } : {}),
-        ...(allowanceEligibility ? { calendarEligibility: allowanceEligibility } : {}),
+        ...((quantityCaps.length || occurrenceCap) ? {
+          calendarEligibility: quantityAllowanceEligibility(one, options, timeZone, capContext,
+            requireExactPeriod, allowanceEligibility)
+        } : allowanceEligibility ? { calendarEligibility: allowanceEligibility } : {}),
       } as PhaseCountOptions);
       const accepted: string[] = [];
       for (const at of candidates) {
@@ -5721,7 +5750,9 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
       limits: dosage.limits?.filter((limit) => limit.scope !== "period"),
     });
     while (true) {
-      const candidates = nextDueDoses(unsafeguarded, { ...options, limit: candidateLimit });
+      const candidates = nextDueDoses(unsafeguarded, { ...options, limit: candidateLimit,
+        calendarEligibility: quantityAllowanceEligibility(dosage, options, timeZone, capContext, requireExactPeriod)
+      } as PhaseCountOptions);
       const accepted = applyQuantityCaps(
         unrecordedCountCandidates(candidates, options),
         quantityCaps,
@@ -5746,7 +5777,8 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
         ...options,
         limit: candidateLimit,
         priorDoseTimes: undefined,
-      });
+        calendarEligibility: quantityAllowanceEligibility(dosage, options, timeZone, capContext, requireExactPeriod)
+      } as PhaseCountOptions);
       const capped = applyOccurrenceCap(
         unrecordedCountCandidates(uncapped, options),
         occurrenceCap,
@@ -8947,42 +8979,63 @@ function calculateCourseTotalUnits(
       // contribute an exact zero. Before its earliest possible completion,
       // however, the current stage's supply remains determinate.
       let earliestCompletion: Date | undefined;
+      let latestCompletion: Date | undefined;
       let unresolvedDuration = false;
       if (!window.dependencies?.pending) for (const member of window.administrations) {
-        let end = member.endExclusive;
+        let end = member.endExclusive, latest = end;
         if (!end) {
-          const completion = finiteAdministrationCompletion(member.administration, member,
-            member.priorCount === options.priorCount ? options : { ...options, priorCount: member.priorCount },
-            zone, "earliest");
-          if (!completion) {
-            earliestCompletion = undefined;
+          const memberOptions = member.priorCount === options.priorCount
+            ? options : { ...options, priorCount: member.priorCount };
+          const completion = finiteAdministrationCompletion(member.administration, member, memberOptions, zone, "earliest");
+          const lastCompletion = finiteAdministrationCompletion(member.administration, member, memberOptions, zone, "latest");
+          if (!completion || !lastCompletion) {
+            earliestCompletion = latestCompletion = undefined;
             break;
           }
           end = completion.end;
+          latest = lastCompletion.end;
           unresolvedDuration = true;
         }
         // Every concurrent member must complete before this stage can end.
         if (!earliestCompletion || end > earliestCompletion) earliestCompletion = end;
+        if (latest && (!latestCompletion || latest > latestCompletion)) latestCompletion = latest;
       }
       if (unresolvedDuration && earliestCompletion && earliestCompletion < queryEnd) {
         // The successor's own offset, calendar and clocks can keep every dose
         // outside this query even after the earliest predecessor completion.
         // This diagnostic window never becomes the actual phase cutover.
-        const successor = treatmentStepWindow(course, index + 1, treatmentStart, earliestCompletion,
-          zone, sourceClock, window.capClock, options, undefined, false, undefined, undefined, eventCycleEnd);
-        for (const member of successor.administrations) {
-          const end = minDate(queryEnd, cycleOwnedAdministrationEnd(successor, member, eventCycleEnd));
-          if (end <= member.eligibleFrom) continue;
-          const first = nextDueDoses(administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin), {
-            ...options, from: member.eligibleFrom, orderedAt: member.recurrenceOrigin,
-            priorCount: member.priorCount, countEligibilityStart: member.countEligibilityStart,
-            eligibleFrom: member.allowanceStart,
-            clockOrigin: member.clockOrigin,
-            candidateOnly: true, limit: 1
-          } as PhaseCountOptions)[0];
-          if (first && Date.parse(first) < end.getTime())
-            throw new MedicationQuantityCalculationError("course-duration-unresolved",
-              "An administration duration range leaves the next treatment stage's start unresolved within the requested supply window. Resolve that duration before calculating the complete supply; its endpoints and source remain retained.");
+        const unresolved = () => new MedicationQuantityCalculationError("course-duration-unresolved",
+          "An administration duration range leaves the next treatment stage's start unresolved within the requested supply window. Resolve that duration before calculating the complete supply; its endpoints and source remain retained.");
+        const completions = latestCompletion && latestCompletion.getTime() !== earliestCompletion.getTime()
+          ? [earliestCompletion, latestCompletion] : [earliestCompletion];
+        const firstBounds = new Map<number, number>();
+        for (const completion of completions) {
+          const successor = treatmentStepWindow(course, index + 1, treatmentStart, completion,
+            zone, sourceClock, window.capClock, options, undefined, false, undefined, undefined, eventCycleEnd);
+          for (let memberIndex = 0; memberIndex < successor.administrations.length; memberIndex++) {
+            const member = successor.administrations[memberIndex];
+            const end = minDate(queryEnd, cycleOwnedAdministrationEnd(successor, member, eventCycleEnd));
+            const query: PhaseCountOptions = {
+              ...options, from: member.eligibleFrom, orderedAt: member.recurrenceOrigin,
+              priorCount: member.priorCount, countEligibilityStart: member.countEligibilityStart,
+              eligibleFrom: member.allowanceStart, clockOrigin: member.clockOrigin,
+              candidateOnly: true, limit: 1
+            };
+            const current = administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin);
+            const first = nextDueDoses(current, query)[0];
+            if (!first) continue;
+            const at = Date.parse(first), previous = firstBounds.get(memberIndex);
+            firstBounds.set(memberIndex, at);
+            // Distinct endpoint dates can straddle the window even when neither
+            // endpoint itself lands inside it. Do not silently choose one bound.
+            if (previous !== undefined && previous !== at &&
+                Math.min(previous, at) < queryEnd.getTime() && Math.max(previous, at) >= queryStart.getTime()) throw unresolved();
+            if (at >= queryStart.getTime() && at < end.getTime()) throw unresolved();
+            if (at < queryStart.getTime() && end > queryStart) {
+              const within = nextDueDoses(current, { ...query, from: queryStart })[0];
+              if (within && Date.parse(within) < end.getTime()) throw unresolved();
+            }
+          }
         }
       }
     }
@@ -9491,7 +9544,7 @@ function finiteAdministrationCompletion(
   window: Pick<ResolvedAdministrationWindow, "recurrenceOrigin" | "eligibleFrom" | "endExclusive" | "countEligibilityStart" | "clockOrigin">,
   options: NextDueDoseOptions,
   zone: string,
-  purpose: "exact" | "earliest" = "exact"
+  purpose: "exact" | "earliest" | "latest" = "exact"
 ):
   | {
       end: Date;
@@ -9502,8 +9555,8 @@ function finiteAdministrationCompletion(
   if (!repeat) return undefined;
   const count = finiteCompletionCount(repeat);
   if (count === undefined) return undefined;
-  const durationRange = purpose === "earliest" ? readOccurrenceDurationRange(repeat) : undefined;
-  if (purpose === "earliest" && !durationRange) return undefined;
+  const durationRange = purpose !== "exact" ? readOccurrenceDurationRange(repeat) : undefined;
+  if (purpose !== "exact" && !durationRange) return undefined;
   const { recurrenceOrigin: start, clockOrigin, eligibleFrom, endExclusive, countEligibilityStart } = window;
   // The enclosing course has already supplied the predecessor/cycle context
   // and resolved this component's cadence origin. Count only this local
@@ -9558,7 +9611,7 @@ function finiteAdministrationCompletion(
  * finite phases and the chronological ledger use this same completion rule. */
 function completionAfterAcceptedAdministration(
   dosage: CanonicalAdministration, last: Date, zone: string,
-  purpose: "exact" | "earliest" = "exact",
+  purpose: "exact" | "earliest" | "latest" = "exact",
   durationRange = readOccurrenceDurationRange(dosage.schedule?.recurrence)
 ): { end: Date; point: boolean } | undefined {
   const repeat = dosage.schedule?.recurrence;
@@ -9587,7 +9640,7 @@ function completionAfterAcceptedAdministration(
     if (!sameDuration && end) {
       const highEnd = createIntervalStepper({ period: high.value, periodUnit: highUnit }, zone)?.(last);
       if (!highEnd) return undefined;
-      if (highEnd < end) end = highEnd;
+      if (purpose === "latest" ? highEnd > end : highEnd < end) end = highEnd;
     }
     return end ? { end, point: false } : undefined;
   }

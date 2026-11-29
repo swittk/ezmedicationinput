@@ -380,7 +380,8 @@ function parseStructuralParts(listText: string, lexicon: MedicationDateLexicalFe
 
   // Explicit years within a date list are shared by yearless d/m members.
   for (let index = 0; index < parts.length; index += 1) {
-    if (parts[index].year !== undefined) continue;
+    // A bare day takes both month and year from its selected month donor.
+    if (parts[index].year !== undefined || parts[index].month === undefined) continue;
     let inheritedYear: NumericDatePart | undefined;
     for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
       if (parts[cursor].year !== undefined) {

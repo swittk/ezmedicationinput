@@ -22,6 +22,7 @@ import {
   AdviceArgumentRole,
   AdviceFrame,
   AdviceModality,
+  EventTiming,
   AdvicePolarity,
   AdviceRelation,
   MedicationInstructionActionDefinition,
@@ -79,6 +80,8 @@ export interface InstructionActionLocaleAdapter {
   continuationText(text: string, understood: boolean): string;
   withAuthoredDirections?(current: string, source: string): string;
   directTime?(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale?: string): string;
+  /** Wording for a typed meal qualification beside an authored clock. */
+  mealInstruction?(events: readonly EventTiming[], defaultText: string): string | undefined;
   /** Language-owned completeness decision for an opaque nominal complement.
    * The graph retains responsibility for polarity, modality and source scope. */
   prefersAuthoredAction?(frame: AdviceFrame, locale: string,
@@ -95,9 +98,17 @@ export interface InstructionActionLocaleAdapter {
 }
 
 const ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
+let adapterRevision = 0;
 
 export function registerInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
-  ADAPTERS.set(baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase(), adapter);
+  const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
+  // Wording replacements retain omitted optional language capabilities.
+  ADAPTERS.set(locale, { ...ADAPTERS.get(locale), ...adapter, locale });
+  adapterRevision += 1;
+}
+
+export function instructionActionLocaleAdapterRevision(): number {
+  return adapterRevision;
 }
 
 export function registeredInstructionActionLocaleAdapters(): IterableIterator<InstructionActionLocaleAdapter> {

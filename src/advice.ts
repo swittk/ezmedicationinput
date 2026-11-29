@@ -1727,7 +1727,9 @@ function tryParseRelationInstruction(
   sequenceCount: number,
   words: string[],
   tokens: readonly LexToken[],
-  tokenOffset: number
+  tokenOffset: number,
+  tokenStart: number,
+  tokenEnd: number
 ): AdviceFrame[] | undefined {
   if (!words.length) {
     return undefined;
@@ -1744,7 +1746,8 @@ function tryParseRelationInstruction(
   let objectText = words.slice(cursor).join(" ");
   // The selected relation owns the complete authored nominal. Reuse this
   // invocation's lexical spans so list punctuation and qualifiers survive.
-  for (const token of tokens) {
+  for (let index = tokenStart; index < tokenEnd; index++) {
+    const token = tokens[index];
     if (token.sourceStart + tokenOffset < span.start) continue;
     if (token.sourceEnd + tokenOffset > span.end) break;
     if (isRelationWord(normalizeAdditionalInstructionKey(token.original)) !== relation) continue;
@@ -2123,7 +2126,9 @@ function tryParseClauseInstruction(
   sequenceCount: number,
   words: string[],
   tokens: readonly LexToken[],
-  tokenOffset: number
+  tokenOffset: number,
+  tokenStart: number,
+  tokenEnd: number
 ): AdviceFrame[] | undefined {
   if (!words.length) {
     return undefined;
@@ -2179,7 +2184,8 @@ function tryParseClauseInstruction(
   let heads: LexToken[] | undefined;
   if (verbEntries.length > 1) {
     heads = [];
-    for (const token of tokens) {
+    for (let index = tokenStart; index < tokenEnd; index++) {
+      const token = tokens[index];
       if (tokenOffset + token.sourceStart < span.start || tokenOffset + token.sourceEnd > span.end) continue;
       if (findVerbLexeme(token.original) !== verbEntries[heads.length]) continue;
       heads.push(token);
@@ -2267,7 +2273,7 @@ function parseSequenceFrames(
     while (tokenCursor < tokens.length && tokens[tokenCursor].sourceStart < end) tokenCursor++;
     const words = normalizeWords(segment.text, { tokens, start: tokenStart, end: tokenCursor });
     const parsed =
-      tryParseRelationInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words, tokens, span.start) ??
+      tryParseRelationInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words, tokens, span.start, tokenStart, tokenCursor) ??
       tryParseImplicitConceptInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words) ??
       tryParseStyleInstruction(segment.text, segment.range, context, index, sequenceSegments.length) ??
       tryParseNegativeRelationInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words) ??
@@ -2280,7 +2286,7 @@ function parseSequenceFrames(
         sequenceSegments.length,
         words
       ) ??
-      tryParseClauseInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words, tokens, span.start);
+      tryParseClauseInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words, tokens, span.start, tokenStart, tokenCursor);
     if (!parsed) {
       return [];
     }
