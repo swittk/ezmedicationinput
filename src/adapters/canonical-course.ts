@@ -143,7 +143,7 @@ import {
   quantityFromR5,
   quantityFromWire,
   quantityForR6,
-  quantityAnnotationExtensions,
+  quantityAnnotationExtensions, quantityConceptForWire,
 } from "../fhir-quantity-operator";
 import { equalStructuredValues } from "../stable-structure";
 import { clauseForAdministration } from "../canonical/compile";
@@ -998,10 +998,10 @@ export function isR6DosageInstruction(input: object): input is FhirR6DosageInstr
   if ("step" in input || "renderedInstruction" in input || "_renderedInstruction" in input || "repeatCycle" in input) return true;
   // Header-only R6 instructions may carry just safety or known R6 source.
   // An extended R5 dosage still owns its explicit dosage fields.
-  if ("text" in input || "sequence" in input || "_sequence" in input || "doseAndRate" in input || "timing" in input ||
+  if ("text" in input || "_text" in input || "sequence" in input || "_sequence" in input || "doseAndRate" in input || "timing" in input ||
       "route" in input || "site" in input || "siteReference" in input || "method" in input || "condition" in input ||
-      "asNeeded" in input || "asNeededBoolean" in input || "asNeededFor" in input || "additionalInstruction" in input ||
-      "patientInstruction" in input || "maxDosePerPeriod" in input ||
+      "asNeeded" in input || "_asNeeded" in input || "asNeededBoolean" in input || "_asNeededBoolean" in input || "asNeededFor" in input || "additionalInstruction" in input ||
+      "patientInstruction" in input || "_patientInstruction" in input || "maxDosePerPeriod" in input ||
       "maxDosePerAdministration" in input || "maxDosePerLifetime" in input || "excludedDates" in input) return false;
   if ("safety" in input || getCourseCycleCount(input as FhirR6DosageInstruction) !== undefined) return true;
   for (const marker of (input as FhirR6DosageInstruction).extension ?? []) {
@@ -1862,7 +1862,7 @@ function administrationToWire(
     }
   }
   if (target === "r5") {
-    assign(output, "site", concept);
+    assign(output, "site", quantityConceptForWire(concept, "r5"));
     delete output.siteReference;
   } else if (
     concept ||
@@ -1870,7 +1870,7 @@ function administrationToWire(
     (oldSite && Object.keys(oldSite).some((key) => key !== "concept" && key !== "reference"))
   ) {
     const site: Record<string, unknown> = { ...oldSite };
-    assign(site, "concept", concept);
+    assign(site, "concept", quantityConceptForWire(concept, "r6"));
     assign(site, "reference", a.siteReference);
     if (a.siteSpatialRelation && !elementSpatial &&
         !concept?.extension?.some(e => e.url === BODY_SITE_SPATIAL_RELATION_EXTENSION_URL)) {

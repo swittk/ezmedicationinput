@@ -129,7 +129,7 @@ function editedOperator(
 const codingPrimitiveFields = ["_system", "_version", "_code", "_display", "_userSelected"] as const;
 const extensionPrimitiveFields = [
   "_valueCode", "_valueString", "_valueMarkdown", "_valueDecimal", "_valueDate", "_valueTime",
-  "_valueInteger", "_valueBoolean", "_valueUri", "_valueCanonical", "_valueDateTime",
+  "_valueInteger", "_valueBoolean", "_valueUri", "_valueUrl", "_valueCanonical", "_valueDateTime",
   "_valuePositiveInt", "_valueUnsignedInt"
 ] as const;
 export function quantityAnnotationExtensions(
@@ -267,7 +267,7 @@ function quantityReferenceForWire(
   }
   return result;
 }
-function quantityConceptForWire(
+export function quantityConceptForWire(
   concept: FhirR6CodeableConcept | undefined, target: "r5" | "r6"
 ): FhirR6CodeableConcept | undefined {
   if (!concept) return concept;

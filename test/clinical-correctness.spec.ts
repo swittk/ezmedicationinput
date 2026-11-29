@@ -1,3 +1,4 @@
+import { DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL } from "../src/dosage-course";
 import { describe, expect, it } from "vitest";
 import type { FhirR6DosageInstruction, CanonicalCourse } from "../src";
 import { formatParseBatch, parseInstructionActions, importCanonicalCourse, projectCanonicalCourse, FhirPeriodUnit, FhirDayOfWeek, EventTiming } from "../src";
@@ -4723,5 +4724,43 @@ describe("requested course-header translation locale", () => {
       expect(input).toStrictEqual(before);
     }
     expect(formatParseBatch(fromFhir(source, { locale }), "long")).toContain(expected);
+  });
+});
+
+
+describe("whole-course R5 sequence restoration", () => {
+  it.each([
+    { labels: [0, 1, undefined], active: [1, 2, 2], groups: [[1], [2, 3]] },
+    { labels: [1, 2, undefined], active: [1, 1, 2], groups: [[1, 3], [2]] },
+    { labels: [10, 10, 20], active: [10, 10, 20], groups: [[1, 2], [3]] }
+  ])("keeps strict consumers aligned with native stages for $labels", ({ labels, active, groups }) => {
+    const note = { url: "urn:clinic:sequence-note", valueString: "authored ordering" };
+    const rows = labels.map((sequence, index) => ({ id: "source-" + index,
+      ...(sequence !== undefined ? { sequence, _sequence: { id: "sequence-" + index, extension: [note] } } : {}),
+      text: "Use the supplied dose and timing.", extension: [note],
+      doseAndRate: [{ doseQuantity: { value: index + 1, unit: "tab" } }],
+      timing: { repeat: { count: 1, timeOfDay: ["09:00:00"] } } }));
+    const source = structuredClone(rows), native = importCanonicalCourse(rows), wire = projectCanonicalCourse(native);
+    for (const input of [rows, native, structuredClone(wire.fhir), structuredClone(wire.fhirNext)]) {
+      const before = structuredClone(input), projected = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(projected.fhir.map(row => row.sequence)).toEqual(active);
+      // An independent strict consumer groups only the active sequence fields.
+      const plain = projected.fhir.map(row => ({ sequence: row.sequence, doseAndRate: row.doseAndRate }));
+      expect(importCanonicalCourse(plain).stages.map(stage => stage.administrations.map(a => a.amounts![0].quantity!.value))).toEqual(groups);
+      for (const row of projected.fhir) {
+        const original = rows.find(value => value.id === row.id)!;
+        expect(row.text).toBe(original.text);
+        expect(row.extension).toContainEqual(note);
+        expect(row.doseAndRate).toEqual(original.doseAndRate);
+        if (original.sequence !== undefined && row.sequence !== original.sequence) {
+          const sources = row.extension?.flatMap(item => item.url === DOSAGE_RECONCILIATION_SOURCE_URL
+            ? item.extension ?? [] : [item]);
+          expect(sources).toContainEqual({ url: DOSAGE_RETAINED_R5_SEQUENCE_URL,
+            valueDecimal: original.sequence, _valueDecimal: original._sequence });
+        }
+      }
+      expect(input).toEqual(before);
+    }
+    expect(rows).toEqual(source);
   });
 });

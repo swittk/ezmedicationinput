@@ -133,6 +133,11 @@ export function cloneBodySiteSpatialRelation(
     if (concept._text) targetConcept._text = cloneStructuredValue(concept._text);
     cloned.targetConcept = targetConcept;
   }
+  if (relation.relationSource) {
+    cloned.relationSource = { ...relation.relationSource, valueCoding: cloned.relationCoding };
+    if (relation.relationSource.extension)
+      cloned.relationSource.extension = cloneStructuredValue(relation.relationSource.extension);
+  }
   if (relation.targetSource) {
     cloned.targetSource = { ...relation.targetSource, valueCodeableConcept: cloned.targetConcept };
     if (relation.targetSource.extension)
@@ -159,7 +164,7 @@ export function bodySiteSpatialRelationForWire(
   const children: FhirR6Extension[] = [];
   const relationCoding = sharedCodingFields(relation.relationCoding);
   if (relationCoding) {
-    children.push({ url: RELATION_URL, valueCoding: relationCoding });
+    children.push({ ...relation.relationSource, url: RELATION_URL, valueCoding: relationCoding });
   }
   if (relation.relationTextSource) children.push(relation.relationTextSource);
   else if (relation.relationText) {
@@ -245,6 +250,10 @@ export function parseBodySiteSpatialRelationExtension(
       break;
     }
   }
+  let relationSource: FhirR6Extension | undefined;
+  if (relationNode) for (const key in relationNode) {
+    if (key !== "url" && key !== "valueCoding") { relationSource = relationNode; break; }
+  }
   let targetSource: FhirR6Extension | undefined;
   if (targetConcept && targetNode) for (const key in targetNode) {
     if (key !== "url" && key !== "valueCodeableConcept") {
@@ -267,6 +276,7 @@ export function parseBodySiteSpatialRelationExtension(
     targetCoding: targetCoding?.code
       ? { ...targetCoding, code: targetCoding.code }
       : undefined,
+    ...(relationSource ? { relationSource } : {}),
     ...(retainedTarget ? { targetConcept: retainedTarget } : {}),
     ...(targetSource ? { targetSource } : {}),
     ...textSources,

@@ -1030,8 +1030,10 @@ export function parseInstructionGraphExtension<T extends Pick<FhirExtension,"url
   if(!actions.length&&!opaque.length)return undefined;
   const parsedCoverage = coverage ? parseGraphCoverage(coverage) : undefined;
   if (coverage && !parsedCoverage) (sourceExtensions ??= []).push(coverage);
+  const parsedOwnership = ownership ? parsePrimaryOwnership(ownership) : undefined;
+  if (ownership && !parsedOwnership) (sourceExtensions ??= []).push(ownership);
   const result:CanonicalInstructionGraph={actions,...(sourceExtensions ? {sourceExtensions} : {}),
-    ...(ownership ? {primaryOwnership:parsePrimaryOwnership(ownership)} : {}),
+    ...(parsedOwnership ? {primaryOwnership:parsedOwnership} : {}),
     primaryAdministrationSpan:start?.valueInteger!==undefined&&end?.valueInteger!==undefined
     ?{start:start.valueInteger,end:end.valueInteger}:undefined,
     relations:relations.length?relations:undefined,opaqueSpans:opaque.length?opaque:undefined,

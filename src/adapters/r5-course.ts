@@ -349,10 +349,13 @@ export function projectNativeR5Course(
   const context = hasHeader || emptySteps.length ? compactProjectionFingerprint(retainedHeader) : undefined;
   const rows: EzDosage[] = [];
   let strictRows: FhirDosage[] | undefined;
+  let labelsCompatible = true, previousLabel: number | undefined;
+  let restoredLabels: Array<{ row: EzDosage; strict: EzDosage; source: FhirExtension }> | undefined;
   for (let stageIndex = 0; stageIndex < course.stages.length; stageIndex++) {
     const stage = course.stages[stageIndex],
       step = steps[stageIndex];
     const hasStep = Object.keys(step).length > 0;
+    let stageLabel: number | undefined;
     for (const a of stage.administrations) {
       const rowIndex = rows.length;
       const originalRow = a.provenance?.format === "r5" ? a.provenance.data as EzDosage : undefined;
@@ -387,13 +390,19 @@ export function projectNativeR5Course(
       const retainedSequence = strict.extension?.find(
         (e) => e.url === DOSAGE_RETAINED_R5_SEQUENCE_URL
       );
-      const retainedPhaseMatches = retainedSequence && (retainedSequence.valueDecimal === undefined
-        ? stageIndex === 0
-        : Number.isFinite(retainedSequence.valueDecimal) &&
-          (Number.isInteger(retainedSequence.valueDecimal) && retainedSequence.valueDecimal >= 1 || stageIndex === 0));
-      if (retainedPhaseMatches && retainedSequence.valueDecimal !== undefined)
-        strict.sequence = retainedSequence.valueDecimal;
-      if (retainedPhaseMatches && retainedSequence._valueDecimal !== undefined && strict._sequence === undefined)
+      // Source labels and generated dense labels must form the same ordered
+      // partition. Decide once for the whole course during this existing row
+      // pass; a partial restoration must never split one stage into two.
+      const label = retainedSequence?.valueDecimal ?? stageIndex + 1;
+      if (labelsCompatible) {
+        if (!Number.isInteger(label) || stageLabel !== undefined && stageLabel !== label ||
+            previousLabel !== undefined && label <= previousLabel) labelsCompatible = false;
+        else stageLabel = label;
+      }
+      if (retainedSequence?.valueDecimal !== undefined && label !== stageIndex + 1)
+        delete strict._sequence; // Its complete companion remains on the source carrier.
+      else if (retainedSequence?._valueDecimal !== undefined && strict._sequence === undefined &&
+          (retainedSequence.valueDecimal !== undefined || stageIndex === 0))
         strict._sequence = retainedSequence._valueDecimal;
       let hasExpressions = false;
       // Only dual strict/editable previews need this classification. A
@@ -475,7 +484,14 @@ export function projectNativeR5Course(
       if (row.text !== undefined) hasSourceText = true;
       rows.push(row);
       strictRows?.push(strict);
+      if (labelsCompatible && retainedSequence?.valueDecimal !== undefined && label !== stageIndex + 1)
+        (restoredLabels ??= []).push({ row, strict, source: retainedSequence });
     }
+    if (stageLabel !== undefined) previousLabel = stageLabel;
+  }
+  if (labelsCompatible && restoredLabels) for (const { row, strict, source } of restoredLabels) {
+    row.sequence = strict.sequence = source.valueDecimal!;
+    if (source._valueDecimal !== undefined) row._sequence = strict._sequence = source._valueDecimal;
   }
   if (!rows.length && (course.stages.length || course.instruction !== undefined || hasHeader))
     rows.push(createR5EmptyCourseCarrier(header, steps, course.instruction));

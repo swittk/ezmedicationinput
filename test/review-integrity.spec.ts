@@ -1,3 +1,5 @@
+import { parseBodySiteSpatialRelationExtension, buildBodySiteSpatialRelationExtension, BODY_SITE_SPATIAL_RELATION_EXTENSION_URL } from "../src/body-site-spatial";
+import type { FhirR6Extension } from "../src/types";
 import r6SnapshotContract from "../fhir/r6/official-snapshot1-20261113-contract.json";
 import {
   EventTiming,
@@ -6522,5 +6524,113 @@ describe("site-qualified exclusions on coordinated administrations", () => {
       ]);
       expect(input).toEqual(before);
     }
+  });
+});
+
+
+describe("fresh FHIR annotations at native and strict version boundaries", () => {
+  const note = { url: "urn:clinic:note", valueString: "retain the authored annotation" };
+  const approximate = { value: 2, unit: "cm", comparator: "~" as const,
+    _value: { id: "authored-size", extension: [note] } };
+  const direct = (component: FhirR6Dosage): FhirR6DosageInstruction => ({ step: [{ component: [component] }] });
+
+  it.each(["~", "<"] as const)("projects a site concept's %s quantity through the shared quantity codec", comparator => {
+    const concept = { text: "forearm", _text: { id: "site-label", extension: [note] },
+      extension: [{ url: "urn:clinic:lesion-width", valueQuantity: { ...approximate, comparator } }, note] };
+    const input = direct({ site: { concept }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] });
+    const before = structuredClone(input), result = projectCanonicalCourse(importCanonicalCourse(input));
+    const strict = result.fhir[0].site!;
+    const width = strict.extension![0].valueQuantity!;
+    expect(width).toMatchObject({ value: 2, unit: "cm", _value: approximate._value });
+    expect(width.comparator).toBe(comparator === "~" ? undefined : "<");
+    expect(getQuantityComparator(width)).toBe(comparator);
+    expect(strict._text).toEqual(concept._text);
+    expect(strict.extension).toContainEqual(note);
+    expect(result.fhirNext.step![0].component[0].site!.concept).toEqual(concept);
+    expect(toDosageDetails(structuredClone(result.fhir)).step![0].component[0].site!.concept).toEqual(concept);
+    expect(input).toEqual(before);
+  });
+
+  it.each(["Url", "Uri"] as const)("converts nested quantities on the _value%s primitive without changing its address", key => {
+    const link: FhirR6Extension = { url: "urn:clinic:link", ["value" + key]: "https://clinic.example/record/1",
+      ["_value" + key]: { id: "authored-link", extension: [note, { url: "width", valueQuantity: approximate }] } };
+    const quantity = { value: 1, unit: "tab", _value: { id: "authored-dose", extension: [link] } };
+    const input = direct({ doseAndRate: [{ doseQuantity: quantity }] }), before = structuredClone(input);
+    const result = projectCanonicalCourse(importCanonicalCourse(input));
+    const output = result.fhir[0].doseAndRate![0].doseQuantity!._value!.extension![0];
+    expect(output[key === "Url" ? "valueUrl" : "valueUri"]).toBe("https://clinic.example/record/1");
+    const primitive = output[key === "Url" ? "_valueUrl" : "_valueUri"]!;
+    expect(primitive.id).toBe("authored-link");
+    expect(primitive.extension).toContainEqual(note);
+    const nested = primitive.extension![1].valueQuantity!;
+    expect(nested.comparator).toBeUndefined();
+    expect(getQuantityComparator(nested)).toBe("~");
+    expect(nested._value).toEqual(approximate._value);
+    expect(result.fhirNext.step![0].component[0].doseAndRate![0].doseQuantity).toEqual(quantity);
+    expect(toDosageDetails(structuredClone(result.fhir)).step![0].component[0].doseAndRate![0].doseQuantity).toEqual(quantity);
+    expect(input).toEqual(before);
+  });
+
+  it.each(["_text", "_patientInstruction"] as const)("recognizes a direct R5 %s companion before lifted safety", field => {
+    const primitive = { id: "authored", extension: [{ url: "http://hl7.org/fhir/StructureDefinition/translation",
+      extension: [{ url: "lang", valueCode: "th" }, { url: "content", valueString: "ให้รับประทานยาเมื่อมีอาการ" }] }, note] };
+    const safety = { doseLimit: [{ scope: "administration" as const, valueQuantity: { value: 2, unit: "tab" } }] };
+    const row: EzDosage = { [field]: primitive, safety };
+    for (const input of [row, [row]]) {
+      const before = structuredClone(input), native = importCanonicalCourse(input);
+      expect(native.stages).toHaveLength(1);
+      expect(native.stages[0].administrations).toHaveLength(1);
+      expect(native.stages[0].administrations[0].limits).toMatchObject([{ scope: "administration", amount: { value: 2, unit: "tab" } }]);
+      expect(native.safety).toBeUndefined();
+      const projected = projectCanonicalCourse(native);
+      expect(projected.fhir[0][field]).toEqual(primitive);
+      expect(projected.fhirNext.step![0].component[0][field]).toEqual(primitive);
+      expect(input).toEqual(before);
+    }
+    const header = { _renderedInstruction: primitive, safety }, before = structuredClone(header);
+    const native = importCanonicalCourse(header);
+    expect(native.stages).toHaveLength(0);
+    expect(native.safety?.limits).toMatchObject([{ scope: "administration", amount: { value: 2, unit: "tab" } }]);
+    expect(header).toEqual(before);
+  });
+
+  it.each([true, false])("preserves the spatial relation child wrapper when annotated: %s", annotated => {
+    const relation = { url: "relation", ...(annotated ? { id: "relation-child" } : {}), valueCoding: {
+      system: "urn:clinic:anatomy", code: "near", display: "Near", extension: [note] } };
+    const target = { url: "target", id: "target-child", valueCodeableConcept: { text: "forearm" } };
+    const source = { url: BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, extension: [relation, target] };
+    const before = structuredClone(source);
+    const parsed = parseBodySiteSpatialRelationExtension({ extension: [source] })!;
+    const rebuilt = buildBodySiteSpatialRelationExtension(parsed)!;
+    expect(rebuilt.extension).toContainEqual(relation);
+    expect(rebuilt.extension).toContainEqual(target);
+    const input = direct({ site: { concept: { text: "forearm" }, extension: [source] } });
+    const result = projectCanonicalCourse(importCanonicalCourse(input));
+    const r5 = result.fhir[0].site!.extension!.find(item => item.url === BODY_SITE_SPATIAL_RELATION_EXTENSION_URL)!;
+    const r6 = result.fhirNext.step![0].component[0].site!.extension!.find(item => item.url === BODY_SITE_SPATIAL_RELATION_EXTENSION_URL)!;
+    expect(r5.extension).toContainEqual(relation);
+    expect(r6.extension).toContainEqual(relation);
+    expect(source).toEqual(before);
+  });
+
+  it.each([false, true])("retains primary-ownership annotations with resolved=%s", resolved => {
+    const sourceText = "Do not crush the tablet.";
+    const graph = buildInstructionGraphExtension({ sourceText, sourceLocale: "en", actions: parseInstructionActions(sourceText) })!;
+    const ownership = { url: "primaryOwnership", id: "owner-node", extension: [
+      { url: "resolved", valueBoolean: resolved }, { url: "administrationActionIndex", valueInteger: 0 }, note] };
+    const wire = { ...graph, extension: [...graph.extension!.filter(item => item.url !== "primaryOwnership"), ownership] };
+    const before = structuredClone(wire), parsed = parseInstructionGraphExtension([wire])!;
+    expect(parsed.actions).toHaveLength(1);
+    if (resolved) expect(parsed.primaryOwnership).toMatchObject({ administrationActionIndex: 0 });
+    else expect(parsed.primaryOwnership).toBeUndefined();
+    const rebuilt = buildInstructionGraphExtension(parsed)!;
+    expect(rebuilt.extension).toContainEqual(ownership);
+    const input = direct({ text: sourceText, extension: [wire] });
+    const result = projectCanonicalCourse(importCanonicalCourse(input));
+    for (const component of [result.fhir[0], result.fhirNext.step![0].component[0]]) {
+      const retained = component.extension!.find(item => item.url === graph.url)!;
+      expect(retained.extension).toContainEqual(ownership);
+    }
+    expect(wire).toEqual(before);
   });
 });

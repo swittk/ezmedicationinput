@@ -1006,6 +1006,8 @@ export interface BodySiteCode {
 export interface BodySiteSpatialRelation {
   relationText: string;
   relationCoding?: FhirCoding;
+  /** Annotations on the supplied relation Extension, separate from its Coding. */
+  relationSource?: FhirR6Extension;
   targetText?: string;
   targetCoding?: BodySiteCode;
   /** Complete supplied concept when one selected Coding cannot carry all its data. */
