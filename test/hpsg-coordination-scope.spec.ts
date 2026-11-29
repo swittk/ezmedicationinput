@@ -6056,3 +6056,20 @@ describe("qualified anatomical heads and typed withholding ellipsis", () => {
     }
   });
 });
+
+it.each(["right eye", "in the right eye", "OD"])("leaves the complete conditional marker after the site %s", site => {
+  const source = `Instill 1 drop at 08:00 ${site} only if IOP > 25`;
+  const parsed = parsePublicSig(source);
+  const query = { from: "2026-12-04T00:00:00Z", orderedAt: "2026-12-04T00:00:00Z", timeZone: "UTC", limit: 1 };
+  for (const dosage of [importCanonicalCourse(parsed), JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const before = structuredClone(dosage), course = importCanonicalCourse(dosage);
+    expect(course.stages[0].administrations[0].predicate).toMatchObject({ kind: "measurement", operation: "gt", name: "iop", value: 25 });
+    for (const [iop, total] of [[25, 0], [26, 1]]) {
+      const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { iop });
+      expect(nextDueDoses(dosage, { ...query, evaluateCondition })).toEqual(total ? ["2026-12-04T08:00:00+00:00"] : []);
+      expect(calculateTotalUnits({ ...query, dosage, evaluateCondition, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(total);
+    }
+    expect(course.instruction).toBe(source);
+    expect(dosage).toEqual(before);
+  }
+});

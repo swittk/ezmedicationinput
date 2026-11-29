@@ -69,6 +69,7 @@ import {
   isAmPmLower,
   isClockLikeLower,
   isPunctuation,
+  isMedicationGuardMarker,
   joinTokenText,
   lexicalRule,
   normalizeTokenLower,
@@ -238,6 +239,7 @@ function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMar
   }
   if (
     isPunctuation(lower) ||
+    BODY_SITE_POSTPOSITIVE_MODIFIERS.has(lower) && isMedicationGuardMarker(context, token.index) ||
     PRN_LEADS.has(lower) ||
     PRN_STANDALONE_REASON_LEADS.has(lower) ||
     DURATION_LEAD_TOKENS.has(lower) ||
@@ -544,7 +546,8 @@ export function siteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       for (let cursor = start + 1; cursor < context.limit; cursor++) {
         const next = context.tokens[cursor];
         if (!next || context.state.consumed.has(next.index) ||
-            !BODY_SITE_POSTPOSITIVE_MODIFIERS.has(normalizeTokenLower(next))) break;
+            !BODY_SITE_POSTPOSITIVE_MODIFIERS.has(normalizeTokenLower(next)) ||
+            isMedicationGuardMarker(context, cursor)) break;
         abbreviationTokens.push(next);
       }
       const abbreviationText = abbreviationTokens.length > 1
@@ -649,6 +652,7 @@ export function siteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         break;
       }
       const candidateLower = normalizeTokenLower(candidate);
+      if (BODY_SITE_POSTPOSITIVE_MODIFIERS.has(candidateLower) && isMedicationGuardMarker(context, cursor)) break;
       if (
         temporalRelationStarts(context, cursor) ||
         coordinationLeadsToSchedule(context, cursor) ||
