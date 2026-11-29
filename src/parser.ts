@@ -24,6 +24,7 @@ export {
   applySiteCodingAsync
 } from "./site-coding";
 import {
+  AdviceForce,
   AdvicePolarity,
   BodySiteDefinition,
   CanonicalScheduleSemanticField,
@@ -319,7 +320,7 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
   for (let index = 0; index < graph.actions.length; index += 1) {
     const warning = graph.actions[index];
     const sourceText = warning.sourceText.trim();
-    if (!sourceText || (warning.polarity !== AdvicePolarity.Negate &&
+    if (!sourceText || (warning.force !== AdviceForce.Warning && warning.polarity !== AdvicePolarity.Negate &&
         (!warning.modality || !primary ||
           warning.span.end > primary.start && warning.span.start < primary.end))) continue;
     if (!associations) associations = (instructions ?? []).map(instruction =>

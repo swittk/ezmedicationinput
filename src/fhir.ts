@@ -2085,10 +2085,7 @@ export function independentGraphWarningAdvice(
     if (text) (projected ??= []).push({
       text,
       extension: [{ url: MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL,
-        // This generated row realizes exactly this selected action. Retain that
-        // coverage so an imported localized label keeps its typed owner.
-        extension: [buildActionExtension(action),
-          buildInstructionCoverageExtension(buildInstructionCoverage([action], [], []))] }]
+        extension: [buildActionExtension(action)] }]
     });
   }
   return projected;

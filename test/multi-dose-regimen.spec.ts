@@ -3636,12 +3636,12 @@ describe("round60 supported execution and quantity boundaries", () => {
       extension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-timing-frequency-min", valueInteger: 0 }],
       ...(clocks ? { timeOfDay: ["09:00:00"] } : {}) } },
   }] }] });
-  const durationCourse = (kind: "equal elapsed" | "unequal elapsed" | "elapsed day"): CanonicalCourse => courseFromR6({
+  const durationCourse = (kind: "equal elapsed" | "unequal elapsed" | "civil day"): CanonicalCourse => courseFromR6({
     step: [{ component: [{ doseAndRate: [{ doseQuantity: { value: 100, unit: "mL" } }],
       timing: { repeat: { count: 1, timeOfDay: ["08:00:00"], extension: [{
         url: "urn:ezmedicationinput:StructureDefinition:timing-administration-duration", valueRange: {
-          low: { value: kind === "elapsed day" ? 1 : 0.5, unit: "d" },
-          high: { value: kind === "elapsed day" ? 24 : kind === "unequal elapsed" ? 13 : 12, unit: "h" },
+          low: { value: kind === "civil day" ? 1 : 0.5, unit: "d" },
+          high: { value: kind === "civil day" ? 24 : kind === "unequal elapsed" ? 13 : 12, unit: "h" },
         },
       }] } } }] }, { component: [{ doseAndRate: [{ doseQuantity: { value: 50, unit: "mL" } }],
       timing: { repeat: { count: 1, timeOfDay: ["22:00:00"] } } }] }],
@@ -3702,13 +3702,11 @@ describe("round60 supported execution and quantity boundaries", () => {
       expect(JSON.stringify(input)).toBe(before);
     });
 
-  it.each(versions.flatMap(version => (["equal elapsed", "unequal elapsed", "elapsed day"] as const).map(kind => ({ version, kind }))))(
+  it.each(versions.flatMap(version => (["equal elapsed", "unequal elapsed", "civil day"] as const).map(kind => ({ version, kind }))))(
     "resolves only equivalent elapsed infusion endpoints without rewriting their units ($kind/$version)", ({ version, kind }) => {
       const course = durationCourse(kind), input = wire(course, version), before = JSON.stringify(input);
       const expected = kind === "equal elapsed"
-        ? ["2026-01-01T08:00:00+00:00", "2026-01-01T22:00:00+00:00"]
-        : kind === "elapsed day" ? ["2026-01-01T08:00:00+00:00", "2026-01-02T22:00:00+00:00"]
-          : ["2026-01-01T08:00:00+00:00"];
+        ? ["2026-01-01T08:00:00+00:00", "2026-01-01T22:00:00+00:00"] : ["2026-01-01T08:00:00+00:00"];
       expect(nextDueDoses(input, query)).toEqual(expected);
       const total = () => calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: Unit.Day });
       if (kind === "unequal elapsed")
@@ -3768,23 +3766,23 @@ describe("round60 supported execution and quantity boundaries", () => {
 });
 
 
-describe("round61 equivalent elapsed infusion endpoints", () => {
+describe("round61 equivalent civil infusion endpoints", () => {
   const versions = ["native", "R5", "R6"] as const;
   const variants = [
     { name: "week/day", low: { value: 1, unit: "wk" }, high: { value: 7, unit: "d" }, exact: true },
     { name: "day/week", low: { value: 7, unit: "d" }, high: { value: 1, unit: "wk" }, exact: true },
     { name: "week/week", low: { value: 1, unit: "wk" }, high: { value: 1, unit: "wk" }, exact: true },
     { name: "day/day", low: { value: 7, unit: "d" }, high: { value: 7, unit: "d" }, exact: true },
-    { name: "unequal elapsed bounds", low: { value: 1, unit: "wk" }, high: { value: 8, unit: "d" }, exact: false },
-    { name: "day/hour", low: { value: 1, unit: "d" }, high: { value: 24, unit: "h" }, exact: true },
-    { name: "week/hour", low: { value: 1, unit: "wk" }, high: { value: 168, unit: "h" }, exact: true },
+    { name: "unequal civil bounds", low: { value: 1, unit: "wk" }, high: { value: 8, unit: "d" }, exact: false },
+    { name: "civil day/elapsed hours", low: { value: 1, unit: "d" }, high: { value: 24, unit: "h" }, exact: false },
+    { name: "civil week/elapsed hours", low: { value: 1, unit: "wk" }, high: { value: 168, unit: "h" }, exact: false },
   ];
   const query = {
     orderedAt: "2026-03-01T00:00:00-05:00", from: "2026-03-01T00:00:00-05:00",
     timeZone: "America/New_York", limit: 2,
   };
   for (const version of versions) for (const variant of variants) {
-    it("preserves authored endpoints and resolves only equal elapsed intervals across DST (" + variant.name + "/" + version + ")", () => {
+    it("preserves authored endpoints and resolves only equal civil intervals across DST (" + variant.name + "/" + version + ")", () => {
       const range = {
         low: { ...variant.low, id: "authored-lower-duration", extension: [
           { url: "urn:clinic:duration-note", valueString: "Keep this lower endpoint" },
@@ -3806,24 +3804,17 @@ describe("round61 equivalent elapsed infusion endpoints", () => {
       const input = version === "native" ? course
         : freshExecutionInput(version === "R5" ? courseToR5(course) : courseToR6(course));
       const before = JSON.stringify(input);
-      // Occurrence duration measures elapsed administration time. Seven days
-      // finish at 09:00 after spring DST, after that day's 08:30 successor slot.
       const expected = variant.exact
-        ? ["2026-03-01T08:00:00-05:00", variant.name === "day/hour"
-          ? "2026-03-02T08:30:00-05:00" : "2026-03-09T08:30:00-04:00"]
+        ? ["2026-03-01T08:00:00-05:00", "2026-03-08T08:30:00-04:00"]
         : ["2026-03-01T08:00:00-05:00"];
       expect(nextDueDoses(input, query)).toEqual(expected);
-      if (variant.name === "unequal elapsed bounds") {
+      if (variant.name === "unequal civil bounds") {
         for (const end of ["2026-03-08T08:15:00-04:00", "2026-03-08T08:30:00-04:00"])
           expect(calculateTotalUnits({ dosage: input, ...query,
             durationValue: (Date.parse(end) - Date.parse(query.from)) / 60000, durationUnit: Unit.Minute }).totalUnits)
             .toBe(100);
       }
-      // Before the earliest possible successor, an uncertain duration cannot
-      // affect supply. The longer window must still report unresolved supply.
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 8, durationUnit: Unit.Day }).totalUnits)
-        .toBe(variant.name === "day/hour" ? 150 : 100);
-      const total = () => calculateTotalUnits({ dosage: input, ...query, durationValue: 9, durationUnit: Unit.Day });
+      const total = () => calculateTotalUnits({ dosage: input, ...query, durationValue: 8, durationUnit: Unit.Day });
       if (variant.exact) expect(total().totalUnits).toBe(150);
       else expect(total).toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: Unit.Day }).totalUnits)
@@ -3832,7 +3823,7 @@ describe("round61 equivalent elapsed infusion endpoints", () => {
         .toEqual(range);
       const saved = freshExecutionInput(toDosageDetails(freshExecutionInput(courseToR5(importCanonicalCourse(input)))));
       expect(nextDueDoses(saved, query)).toEqual(expected);
-      const savedTotal = () => calculateTotalUnits({ dosage: saved, ...query, durationValue: 9, durationUnit: Unit.Day });
+      const savedTotal = () => calculateTotalUnits({ dosage: saved, ...query, durationValue: 8, durationUnit: Unit.Day });
       if (variant.exact) expect(savedTotal().totalUnits).toBe(150);
       else expect(savedTotal).toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
       expect(calculateTotalUnits({ dosage: saved, ...query, durationValue: 1, durationUnit: Unit.Day }).totalUnits)

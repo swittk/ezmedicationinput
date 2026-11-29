@@ -16757,7 +16757,7 @@ Authored translated headers and sparse R5 ordering labels survive both projectio
 Conditional advice retains its predicate and temporal daughters without changing
 the standing dose. Shared course totals enclose the complete selected preview path
 and retain one execution allowance across unrelated stage cuts. Clocked weekday
-frequency uses its complete repeat period; occurrence duration uses the same elapsed
+frequency uses its complete repeat period; standard occurrence duration uses the same elapsed
 scale for supply and dependent-phase completion. Calendar preview and member ends
 reuse the existing phase-opening and predecessor-boundary owners.
 
@@ -16766,7 +16766,7 @@ transitions, source retention, fresh R5/R6 inputs, and complete custom formatter
 
 Integration qualification preserves dense phase labels without redundant source
 carriers, exact timestamp cutoffs and existing calendar-selector cadence.
-Generated independent warning rows retain their typed coverage through import,
-including localized nominal prohibitions. Occurrence-duration controls now compare
-elapsed administration lengths, preserving authored endpoints and unresolved
-successors while leaving civil course lengths and recurrence unchanged.
+Typed warnings use the existing canonical directive owner, preserving source
+wording and localized nominal prohibitions through import. Standard occurrence-duration controls compare elapsed administration lengths.
+The established custom duration-range policy, its authored endpoints and unresolved
+successors remain unchanged alongside civil course lengths and recurrence.

@@ -9427,12 +9427,6 @@ function finiteAdministrationCompletion(
     ? completionAfterAcceptedAdministration(dosage, last, zone, purpose, durationRange) : undefined;
 }
 
-function occurrenceDurationEnd(last: Date, value: number, unit: DurationUnit, zone: string): Date | undefined {
-  const seconds = INFUSION_TIME_SECONDS[unit];
-  return seconds ? new Date(last.getTime() + value * seconds * 1000)
-    : createIntervalStepper({ period: value, periodUnit: unit }, zone)?.(last) ?? undefined;
-}
-
 /** The occurrence's duration extends its final accepted point. Both local
  * finite phases and the chronological ledger use this same completion rule. */
 function completionAfterAcceptedAdministration(
@@ -9446,19 +9440,25 @@ function completionAfterAcceptedAdministration(
     const lowUnit = getQuantityDurationUnit(low), highUnit = getQuantityDurationUnit(high);
     if (!low?.value || !high?.value || getQuantityComparator(low) || getQuantityComparator(high) ||
         !lowUnit || !highUnit) return undefined;
-    // Occurrence duration is elapsed administration time, as in rate supply.
-    // Calendar course lengths and recurrence keep their separate civil owner.
-    const lowSeconds = INFUSION_TIME_SECONDS[lowUnit], highSeconds = INFUSION_TIME_SECONDS[highUnit];
-    const sameDuration = lowSeconds && highSeconds
-      ? low.value * lowSeconds === high.value * highSeconds
-      : lowUnit === highUnit && low.value === high.value;
+    // The custom range carrier retains its established civil interval policy:
+    // whole days/weeks are civil; fractional days and smaller units are elapsed.
+    const lowDays = lowUnit === "d" ? low.value : lowUnit === "wk" ? low.value * 7 : undefined;
+    const highDays = highUnit === "d" ? high.value : highUnit === "wk" ? high.value * 7 : undefined;
+    const lowElapsed = lowUnit === "s" || lowUnit === "min" || lowUnit === "h" ||
+      lowDays !== undefined && !Number.isInteger(lowDays);
+    const highElapsed = highUnit === "s" || highUnit === "min" || highUnit === "h" ||
+      highDays !== undefined && !Number.isInteger(highDays);
+    const sameDuration = lowUnit === highUnit ? low.value === high.value :
+      lowElapsed && highElapsed
+        ? low.value * INFUSION_TIME_SECONDS[lowUnit] === high.value * INFUSION_TIME_SECONDS[highUnit]
+        : lowDays !== undefined && Number.isInteger(lowDays) && lowDays === highDays;
     // A variable duration cannot supply an exact completion point for an
     // implicit successor. A supply diagnostic may ask for its earliest bound,
     // but never installs that bound as an actual phase cutover.
     if (!sameDuration && purpose === "exact") return undefined;
-    let end = occurrenceDurationEnd(last, low.value, lowUnit, zone);
+    let end = createIntervalStepper({ period: low.value, periodUnit: lowUnit }, zone)?.(last);
     if (!sameDuration && end) {
-      const highEnd = occurrenceDurationEnd(last, high.value, highUnit, zone);
+      const highEnd = createIntervalStepper({ period: high.value, periodUnit: highUnit }, zone)?.(last);
       if (!highEnd) return undefined;
       if (highEnd < end) end = highEnd;
     }
@@ -9471,7 +9471,11 @@ function completionAfterAcceptedAdministration(
   // Only a genuinely absent duration can complete at the dose instant.
   if (repeat?.occurrenceDuration !== undefined && !repeat.occurrenceDurationUnit) return undefined;
   if (repeat?.occurrenceDuration && repeat.occurrenceDurationUnit) {
-    const end = occurrenceDurationEnd(last, repeat.occurrenceDuration, repeat.occurrenceDurationUnit, zone);
+    // Standard Timing.durationUnit uses the same elapsed UCUM measure as
+    // rate supply. Calendar course lengths and custom ranges retain their owners.
+    const seconds = INFUSION_TIME_SECONDS[repeat.occurrenceDurationUnit];
+    const end = seconds ? new Date(last.getTime() + repeat.occurrenceDuration * seconds * 1000)
+      : createIntervalStepper({ period: repeat.occurrenceDuration, periodUnit: repeat.occurrenceDurationUnit }, zone)?.(last);
     if (end) return { end, point: false };
   }
   return { end: last, point: true };

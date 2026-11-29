@@ -8963,11 +8963,11 @@ describe("review3f shared execution and calendar owners", () => {
   it.each([
     ["spring day", "2026-03-07T09:00:00-05:00", "2026-03-08T10:00:00-04:00", 1, FhirPeriodUnit.Day, false],
     ["spring hours", "2026-03-07T09:00:00-05:00", "2026-03-08T10:00:00-04:00", 24, FhirPeriodUnit.Hour, false],
-    ["spring equivalent endpoints", "2026-03-07T09:00:00-05:00", "2026-03-08T10:00:00-04:00", 1, FhirPeriodUnit.Day, true],
+    ["spring custom mixed range", "2026-03-07T09:00:00-05:00", "2026-03-08T10:00:00-04:00", 1, FhirPeriodUnit.Day, true],
     ["fall day", "2026-10-31T09:00:00-04:00", "2026-11-01T08:00:00-05:00", 1, FhirPeriodUnit.Day, false],
     ["fall hours", "2026-10-31T09:00:00-04:00", "2026-11-01T08:00:00-05:00", 24, FhirPeriodUnit.Hour, false],
-    ["fall equivalent endpoints", "2026-10-31T09:00:00-04:00", "2026-11-01T08:00:00-05:00", 1, FhirPeriodUnit.Day, true]
-  ] as const)("completes the elapsed infusion measured by supply: %s", (_label, orderedAt, completion, value, unit, range) => {
+    ["fall custom mixed range", "2026-10-31T09:00:00-04:00", "2026-11-01T08:00:00-05:00", 1, FhirPeriodUnit.Day, true]
+  ] as const)("preserves standard elapsed duration and custom range policy: %s", (_label, orderedAt, completion, value, unit, range) => {
     const infusion: CanonicalAdministration = { kind: "administration", sourceMember: 0, phasePredecessors: [],
       amounts: [{ rate: { value: 10, unit: "mL/h", code: "mL/h", system: "http://unitsofmeasure.org" } }],
       schedule: { recurrence: { count: 1, ...(range ? { occurrenceDurationRange: {
@@ -8980,9 +8980,10 @@ describe("review3f shared execution and calendar owners", () => {
     const query = { orderedAt, from: orderedAt, timeZone: "America/New_York" };
     for (const input of forms(course)) {
       const before = JSON.stringify(input);
-      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([orderedAt, completion]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 48, durationUnit: FhirPeriodUnit.Hour }))
-        .toMatchObject({ totalUnits: 250, unit: "mL" });
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual(range ? [orderedAt] : [orderedAt, completion]);
+      const total = () => calculateTotalUnits({ dosage: input, ...query, durationValue: 48, durationUnit: FhirPeriodUnit.Hour });
+      if (range) expect(total()).toMatchObject({ totalUnits: 240, unit: "mL", quantityKind: "maximum" });
+      else expect(total()).toMatchObject({ totalUnits: 250, unit: "mL" });
       expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence)
         .toMatchObject(infusion.schedule!.recurrence!);
       expect(JSON.stringify(input)).toBe(before);

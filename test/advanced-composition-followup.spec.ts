@@ -854,7 +854,13 @@ describe("nominal prohibition and recurring procedural adjuncts", () => {
       expect(parsed.longText).toContain("อาหาร");
       expect(parsed.longText).toContain("น้ำ");
       expect(parsed.longText).not.toMatch(/meal|water|food/iu);
-      expect(formatSig(parsed.fhir, "long", { locale: "en" })).toContain("food and water");
+      for (const current of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        expect(formatSig(current, "long", { locale: "en" })).toContain("food and water");
+        expect(formatSig(current, "long", { locale: "th" })).toContain("อาหารและน้ำ");
+      }
+      expect(parsed.fhir.additionalInstruction).toContainEqual(expect.objectContaining({ text: input }));
+      expect(parsed.fhirNext.renderedInstruction).toBe(input);
       expect(parsed.fhir.timing?.repeat?.when).toBeUndefined();
     }
   );
