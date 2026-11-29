@@ -144,7 +144,7 @@ import {
   quantityFromR5,
   quantityFromWire,
   quantityForR6,
-  quantityAnnotationExtensions, quantityConceptForWire,
+  quantityAnnotationExtensions, quantityConceptForWire, quantityPrimitiveForWire, quantityTimingForWire,
 } from "../fhir-quantity-operator";
 import { equalStructuredValues } from "../stable-structure";
 import { clauseForAdministration } from "../canonical/compile";
@@ -1534,10 +1534,6 @@ function administrationToWire(
   const output: Record<string, unknown> = clause
     ? Object.assign({}, context)
     : Object.assign({}, a.provenance?.data, a.provenance?.retained);
-  // Imported live annotations use the same destination-specific Quantity owner
-  // as typed fields. Retired reconciliation payloads remain literal source.
-  if (target === "r5" && output.extension)
-    output.extension = quantityAnnotationExtensions(output.extension as FhirR6Extension[], target);
   const source =
     a.provenance?.format === "r6"
       ? (a.provenance.data as FhirR6Dosage)
@@ -1680,7 +1676,7 @@ function administrationToWire(
     const { repeat: _emptyRepeat, ...remaining } = wireTiming;
     wireTiming = a.schedule?.provenance || Object.keys(remaining).length ? remaining : undefined;
   }
-  assign(output, "timing", wireTiming);
+  assign(output, "timing", quantityTimingForWire(wireTiming, target));
   assign(output, "text", a.text);
   assign(output, "patientInstruction", a.patientInstruction);
   if (!clause) {
@@ -1723,8 +1719,11 @@ function administrationToWire(
       const projectedDoseRange = value.range && serializeRange(value.range, target, false, Boolean(clause));
       const projectedRateRange = value.rateRange && serializeRange(value.rateRange, target);
       const ratioExtensions = (value.rateRatio as { extension?: FhirR6Extension[] } | undefined)?.extension;
-      const projectedRatioExtensions = target === "r5" && ratioExtensions?.length
-        ? quantityAnnotationExtensions(ratioExtensions, "r5") : ratioExtensions;
+      const projectedRatioExtensions = ratioExtensions?.length
+        ? quantityAnnotationExtensions(ratioExtensions, target) : ratioExtensions;
+      const projectedExtensions = original?.extension?.length
+        ? quantityAnnotationExtensions(original.extension, target) : original?.extension;
+      const projectedRole = value.role && quantityConceptForWire(value.role, target);
       const externalR5 = target === "r6" && a.provenance?.format === "r5";
       const doseConflict = externalR5 && (value.quantity !== undefined
         ? value.range !== undefined || value.expression !== undefined
@@ -1766,11 +1765,18 @@ function administrationToWire(
             !(value.rateRatio?.numerator?.comparator && original.rateRatio?.numerator?.extension?.length) &&
             !Object.prototype.hasOwnProperty.call(original, "modifierExtension"))
       )
-        return original;
+        return projectedExtensions === original.extension && projectedRole === original.type ? original : {
+          ...original,
+          ...(projectedExtensions !== original.extension ? { extension: projectedExtensions } : {}),
+          ...(projectedRole !== original.type ? { type: projectedRole } : {})
+        };
       const rate = Object.assign({}, value.provenance);
       // Both strict doseAndRate slots are Element. Keep editable modifier
       // children in their existing extension wrapper in either wire version.
       projectR6ModifierWrapper(rate, R5_RATE_MODIFIERS_R6_URL);
+      if (rate.extension) rate.extension = rate.extension === original?.extension
+        ? projectedExtensions
+        : quantityAnnotationExtensions(rate.extension as FhirR6Extension[], target);
       const code = (q: CanonicalMeasure | undefined) =>
         q && clause
           ? {
@@ -1824,7 +1830,7 @@ function administrationToWire(
         }
       );
       assign(rate, "rateExpression", target === "r6" ? value.rateExpression : undefined);
-      assign(rate, "type", value.role);
+      assign(rate, "type", projectedRole);
       if (doseConflict || rateConflict) retainConflictingAmountChoices(rate, doseConflict, rateConflict);
       if (target === "r5" && (value.expression || value.rateExpression) &&
           Object.keys(rate).every(key => key === "id" || rate[key] === undefined ||
@@ -2245,6 +2251,28 @@ function administrationToWire(
       while (index < complete.length) periodLimits.push(complete[index++]);
     }
     if (periodLimits) output.maxDosePerPeriod = periodLimits;
+  }
+  // All declared live annotations use the same destination-specific Quantity
+  // codec after clinical serialization. Opaque and retired source stays literal.
+  if (output.extension)
+    output.extension = quantityAnnotationExtensions(output.extension as FhirR6Extension[], target);
+  if (output.modifierExtension)
+    output.modifierExtension = quantityAnnotationExtensions(output.modifierExtension as FhirR6Extension[], target);
+  if (output._text || output._patientInstruction || output._asNeeded || output._sequence)
+    for (const field of ["_text", "_patientInstruction", "_asNeeded", "_sequence"] as const)
+      if (output[field]) output[field] = quantityPrimitiveForWire(output[field] as FhirR6Dosage["_text"], target);
+  if (output.route || output.method)
+    for (const field of ["route", "method"] as const)
+      if (output[field]) output[field] = quantityConceptForWire(output[field] as FhirR6Dosage["route"], target);
+  if (output.additionalInstruction || output.asNeededFor) for (const field of ["additionalInstruction", "asNeededFor"] as const) {
+    const source = output[field] as FhirR6Dosage["additionalInstruction"];
+    let projected: FhirR6Dosage["additionalInstruction"];
+    for (let index = 0; index < (source?.length ?? 0); index++) {
+      const current = quantityConceptForWire(source![index], target)!;
+      if (current !== source![index]) projected ??= source!.slice(0, index);
+      projected?.push(current);
+    }
+    if (projected) output[field] = projected;
   }
   if (agreedSourceFields)
     agreedSourceFields.push({ url: "projectionFingerprint", valueString:

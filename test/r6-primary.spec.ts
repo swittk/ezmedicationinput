@@ -8736,3 +8736,116 @@ describe("selected anatomical refinements and localized sides", () => {
     }
   });
 });
+
+
+describe("declared live quantity annotations across wire projections", () => {
+  type Element = { extension?: FhirR6Extension[] };
+  type Carrier = {
+    name: string;
+    attach: (row: FhirR6Dosage) => Element;
+    read: (row: FhirR6Dosage | FhirDosage, r6: boolean) => Element | undefined;
+  };
+  const carriers: Carrier[] = [
+    { name: "dosage", attach: row => row, read: row => row },
+    { name: "Timing", attach: row => row.timing!, read: row => row.timing },
+    { name: "repeat", attach: row => row.timing!.repeat!, read: row => row.timing?.repeat },
+    { name: "timing concept", attach: row => row.timing!.code = { text: "Authored cadence" },
+      read: row => row.timing?.code },
+    { name: "timing coding", attach: row => {
+        row.timing!.code = { coding: [{ system: "urn:test:timing", code: "daily" }] };
+        return row.timing!.code.coding![0];
+      }, read: row => row.timing?.code?.coding?.[0] },
+    { name: "event primitive", attach: row => {
+        row.timing!.event = ["2026-01-05T09:00:00Z"];
+        row.timing!._event = [{}];
+        return row.timing!._event[0]!;
+      }, read: row => row.timing?._event?.[0] ?? undefined },
+    { name: "frequency primitive", attach: row => row.timing!.repeat!._frequency = {},
+      read: row => row.timing?.repeat?._frequency },
+    { name: "bounds Period", attach: row =>
+        row.timing!.repeat!.boundsPeriod = { start: "2026-01-05", end: "2026-01-10" },
+      read: row => row.timing?.repeat?.boundsPeriod },
+    { name: "bounds start primitive", attach: row => {
+        row.timing!.repeat!.boundsPeriod = { start: "2026-01-05", end: "2026-01-10", _start: {} };
+        return row.timing!.repeat!.boundsPeriod._start!;
+      }, read: row => row.timing?.repeat?.boundsPeriod?._start },
+    { name: "route", attach: row => row.route = { text: "intravenous" }, read: row => row.route },
+    { name: "method", attach: row => row.method = { text: "infusion" }, read: row => row.method },
+    { name: "additional instruction", attach: row =>
+        (row.additionalInstruction = [{ text: "Retain clinical instruction" }])[0],
+      read: row => row.additionalInstruction?.[0] },
+    { name: "PRN indication", attach: row =>
+        (row.asNeededFor = [{ text: "pain" }])[0],
+      read: row => row.asNeededFor?.[0] },
+    { name: "text primitive", attach: row => {
+        row.text = "Authored administration";
+        return row._text = {};
+      }, read: row => row._text },
+    { name: "patient instruction primitive", attach: row => {
+        row.patientInstruction = "Follow the supplied instruction";
+        return row._patientInstruction = {};
+      }, read: row => row._patientInstruction },
+    { name: "as-needed primitive", attach: row => {
+        row.asNeeded = true;
+        return row._asNeeded = {};
+      }, read: row => row._asNeeded },
+    { name: "site concept", attach: row => (row.site = { concept: { text: "left arm" } }).concept!,
+      read: (row, r6) => r6 ? (row as FhirR6Dosage).site?.concept : (row as FhirDosage).site },
+    { name: "dose and rate entry", attach: row => row.doseAndRate![0], read: row => row.doseAndRate?.[0] },
+    { name: "dose role", attach: row => row.doseAndRate![0].type = { text: "calculated dose" },
+      read: row => row.doseAndRate?.[0]?.type },
+    { name: "dose quantity", attach: row => row.doseAndRate![0].doseQuantity!,
+      read: row => row.doseAndRate?.[0]?.doseQuantity },
+    { name: "rate ratio", attach: row => row.doseAndRate![0].rateRatio ??= {
+        numerator: { value: 50, unit: "mL" }, denominator: { value: 1, unit: "h" }
+      }, read: row => row.doseAndRate?.[0]?.rateRatio }
+  ];
+  const note = { url: "urn:test:authored-note", valueString: "Preserve the supplied measurement" };
+  const annotationUrl = "urn:test:active-carrier-quantity";
+
+  for (const approximate of [false, true]) for (const reconstruct of [false, true]) {
+    it.each(carriers)(
+      `preserves $name quantity semantics (approximate=${approximate}, reconstruct=${reconstruct})`, carrier => {
+        const quantity = { id: "authored-measurement", value: 100, unit: "authored millilitres",
+          system: "http://unitsofmeasure.org", code: "mL",
+          ...(approximate ? { comparator: "~" as const } : {}),
+          _value: { extension: [note] }, extension: [note] };
+        const row: FhirR6Dosage = {
+          doseAndRate: [{ doseQuantity: { value: 100, unit: "mL" }, ...(reconstruct ? {
+            rateRatio: { numerator: { value: 50, unit: "mL", comparator: "~" as const },
+              denominator: { value: 1, unit: "h" } }
+          } : {}) }],
+          timing: { repeat: { frequency: 1, period: 1, periodUnit: "d", ...(reconstruct ? { countMax: 2 } : {}) } }
+        };
+        carrier.attach(row).extension = [{ url: annotationUrl, valueQuantity: quantity }];
+        const input: FhirR6DosageInstruction = {
+          renderedInstruction: "Preserve supplied clinical measurement", step: [{ component: [row] }]
+        };
+        const before = structuredClone(input), native = importCanonicalCourse(input);
+        const projection = projectCanonicalCourse(native);
+        const outputs = [
+          { row: toFhirR5Dosages(input)[0], r6: false },
+          { row: projection.fhir[0], r6: false },
+          { row: projection.fhirNext.step[0].component[0], r6: true }
+        ];
+        for (const output of outputs) {
+          const actual = carrier.read(output.row, output.r6)?.extension
+            ?.find(item => item.url === annotationUrl)?.valueQuantity;
+          expect(actual).toBeDefined();
+          expect(actual).toMatchObject({
+            id: quantity.id, value: quantity.value, unit: quantity.unit,
+            system: quantity.system, code: quantity.code, _value: quantity._value
+          });
+          expect(actual!.extension).toContainEqual(note);
+          if (approximate && !output.r6) {
+            expect(actual!.comparator).toBeUndefined();
+            expect(getEmaQuantityComparator(actual)).toBe("~");
+          } else {
+            expect(actual!.comparator).toBe(quantity.comparator);
+          }
+        }
+        expect(input).toEqual(before);
+      }
+    );
+  }
+});

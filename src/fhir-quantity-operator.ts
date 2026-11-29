@@ -229,8 +229,16 @@ function quantityPrimitiveArrayForWire(
 }
 /** Follow declared Timing annotation carriers, without interpreting its schedule
  * or walking opaque application payloads. Unchanged branches retain identity. */
-function quantityTimingForWire(timing: FhirR6Timing | undefined, target: "r5" | "r6"): FhirR6Timing | undefined {
+export function quantityTimingForWire(timing: FhirR6Timing | undefined, target: "r5" | "r6"): FhirR6Timing | undefined {
   if (!timing) return timing;
+  const repeat = timing.repeat;
+  // Plain cadence fields contain no Quantity or annotation carriers.
+  if (!timing.extension && !timing.modifierExtension && !timing.code && !timing._event &&
+      (!repeat || !repeat.extension && !repeat.boundsDuration && !repeat.boundsRange && !repeat.boundsPeriod &&
+        !repeat.startOffset && !repeat.endOffset && !repeat._count && !repeat._countMax &&
+        !repeat._frequency && !repeat._frequencyMax && !repeat._duration && !repeat._durationMax &&
+        !repeat._durationUnit && !repeat._period && !repeat._periodMax && !repeat._periodUnit &&
+        !repeat._offset && !repeat._dayOfWeek && !repeat._timeOfDay && !repeat._when)) return timing;
   let result = timing;
   const set = <K extends keyof FhirR6Timing>(key: K, value: FhirR6Timing[K]) => {
     if (value === timing[key]) return;
@@ -241,7 +249,6 @@ function quantityTimingForWire(timing: FhirR6Timing | undefined, target: "r5" | 
     if (timing[key]) set(key, quantityAnnotationExtensions(timing[key]!, target));
   set("code", quantityConceptForWire(timing.code, target));
   set("_event", quantityPrimitiveArrayForWire(timing._event, target));
-  const repeat = timing.repeat;
   if (repeat) {
     let current = repeat;
     const setRepeat = <K extends keyof FhirR6TimingRepeat>(key: K, value: FhirR6TimingRepeat[K]) => {
@@ -353,7 +360,7 @@ export function quantityCodingForWire(
   }
   return result;
 }
-function quantityPrimitiveForWire(
+export function quantityPrimitiveForWire(
   primitive: FhirR6PrimitiveElement | undefined, target: "r5" | "r6"
 ): FhirR6PrimitiveElement | undefined {
   if (!primitive?.extension?.length) return primitive;
