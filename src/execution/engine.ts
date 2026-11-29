@@ -1527,6 +1527,11 @@ function unscheduledOccurrenceCapacity(
     ? cap
     : undefined;
 }
+/** Supply allowances share the capacity ledger even when their only bound is
+ * one finite use. Neither representation introduces a schedulable instant. */
+function hasUntimedSupplyCapacity(dosage: CanonicalAdministration): boolean {
+  return Boolean(unscheduledOccurrenceCapacity(dosage)) || isUntimedSingleAllowance(dosage);
+}
 /** Hour/minute/second occurrence periods are elapsed windows. Calendar occurrence
  * periods retain their civil buckets; duration arithmetic stays shared. */
 function elapsedOccurrencePeriod(cap: CanonicalOccurrenceCapExpr | undefined): number | undefined {
@@ -3705,7 +3710,7 @@ function definitelyNonOverlappingCycle(course: CanonicalCourse, cycle?: Canonica
     if (member.phaseOrigin || member.phaseStart || member.phaseEnd || member.phaseOriginIssue ||
         member.anchoredLength || member.delayMinutes ||
         repeat?.calendarWindow?.end || repeat?.calendarWindow?.start ||
-        (repeat?.count !== undefined && !unscheduledOccurrenceCapacity(member)) ||
+        (repeat?.count !== undefined && !hasUntimedSupplyCapacity(member)) ||
         repeat?.occurrenceDuration !== undefined || repeat?.occurrenceDurationRange !== undefined ||
         repeat?.startOffset || repeat?.endOffset ||
         member.schedule?.explicitEvents?.length) return false;
@@ -3906,7 +3911,7 @@ function scheduleTreatmentRelativeCourse(
         const requestedFrom = replayFrom && replayFrom > from ? replayFrom : from;
         const effectiveFrom = requestedFrom > member.eligibleFrom ? requestedFrom : member.eligibleFrom;
         if (effectiveEnd && effectiveFrom >= effectiveEnd) return;
-        if (collect && unscheduledOccurrenceCapacity(original)) return;
+        if (collect && hasUntimedSupplyCapacity(original)) return;
         // A bare daily code still needs the known stage fence before scalar
         // expansion. Resolve only this execution copy, leaving source timing intact.
         const originalRepeat = original.schedule?.recurrence ??
@@ -5509,7 +5514,7 @@ export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDos
       .filter((iso) => Date.parse(iso) >= requestedFrom.getTime())
       .slice(0, Math.floor(requestedLimit));
   }
-  if (unscheduledOccurrenceCapacity(one)) return [];
+  if (hasUntimedSupplyCapacity(one)) return [];
   const guard = getDosageCondition(one);
   const exclusions = getDosageExcludedDates(one);
   // Small exclusion sets are common; avoid allocating a Set for one date.
@@ -7713,7 +7718,7 @@ function measureRangedSchedule(
 }
 function hasTimedRangedCaps(course: CanonicalCourse): boolean {
   for (const stage of course.stages) for (const member of stage.administrations) {
-    if (!(hasPeriodLimits(member) || hasLifetimeLimit(member)) || unscheduledOccurrenceCapacity(member)) continue;
+    if (!(hasPeriodLimits(member) || hasLifetimeLimit(member)) || hasUntimedSupplyCapacity(member)) continue;
     const amount = member.amounts?.[0];
     if (amount?.range || (amount?.rate || amount?.rateRatio) &&
         prepareMaximumSupplyTiming(member).infusionDurationMaximum) return true;
@@ -8269,7 +8274,7 @@ function calculateTotalUnitsSingle(
         const unit = limit.scope === "period" ? parseBoundsDurationUnit(limit.period) : undefined;
         return unit === DurationUnit.Month || unit === DurationUnit.Year;
       })) &&
-    !unscheduledOccurrenceCapacity(sourceDosage);
+    !hasUntimedSupplyCapacity(sourceDosage);
   const admissionDisplacement = shiftedAdmission ? administrationOffset * 60000 : 0;
   if (administrationOffset !== undefined && !shiftedAdmission) {
     const delta = administrationOffset * 60000;
@@ -8388,7 +8393,7 @@ function calculateTotalUnitsSingle(
     throw new MedicationQuantityCalculationError("timing-required",
       "The dosage has no executable frequency or dosing time for supply calculation.");
   const capacityCap = unscheduledOccurrenceCapacity(dosage);
-  const capacityOnly = Boolean(capacityCap) || isUntimedSingleAllowance(dosage);
+  const capacityOnly = Boolean(capacityCap || supplyAccounting?.capacityWindows) || isUntimedSingleAllowance(dosage);
   const boundsPeriod = validateRepeatBoundsPeriod(repeat, timeZone, admissionDisplacement);
   const nominalBoundsStart = boundsPeriod.nominalStart;
   const boundsStart = boundsPeriod.start;
@@ -9016,7 +9021,7 @@ function maximumChronologicalCourseUnits(
   const timed = maximumChronologicalTimedCourseUnits(
     course, { ...options, roundToMultiple: undefined }, zone, queryStart, queryEnd, anchor, lifetimeUsage, timedUnit);
   for (const stage of course.stages) for (const member of stage.administrations) {
-    if (!unscheduledOccurrenceCapacity(member)) continue;
+    if (!hasUntimedSupplyCapacity(member)) continue;
     const capacityUnit: SupplyUnitResult = {};
     const capacity = calculateCourseTotalUnits(course, { ...options, roundToMultiple: undefined },
       undefined, undefined, undefined, undefined, lifetimeUsage, undefined, true, undefined, capacityUnit);
@@ -9061,6 +9066,7 @@ function calculateCourseTotalUnits(
       const source = plan.dosage;
       const dosage: CanonicalAdministration = { ...source, phaseOrigin: undefined, phaseStart: undefined, phaseEnd: undefined, phaseOriginIssue: undefined, phasePredecessors: undefined,
         schedule: { ...source.schedule, recurrence: { ...source.schedule?.recurrence,
+          // Each collected window retains its original finite quota.
           count: undefined, countMax: undefined,
           courseLength: undefined, courseLengthRange: undefined, calendarWindow: undefined } } };
       const from = coerceDate(options.from, "from").getTime();
@@ -9135,7 +9141,7 @@ function calculateCourseTotalUnits(
     // ledger carries only accepted quantity within the current supply plan.
     lifetimeUsage ??= lifetimeCycleUsage(singleCycle);
     if (!rangeUsage) for (const stage of singleCycle.stages) for (const member of stage.administrations)
-      if (member.amounts?.[0]?.range && hasPeriodLimits(member) && unscheduledOccurrenceCapacity(member)) {
+      if (member.amounts?.[0]?.range && hasPeriodLimits(member) && hasUntimedSupplyCapacity(member)) {
         rangeUsage = new Map(); break;
       }
     const timedRangedCaps = hasTimedRangedCaps(singleCycle);
@@ -9341,22 +9347,23 @@ function calculateCourseTotalUnits(
       const memberStart = cycleOwnedAdministrationStart(member, treatmentStart);
       const replayFrom = phaseReplayFrom(dosage, options, memberStart.getTime(), end.getTime());
       const begin = replayFrom && replayFrom > member.eligibleFrom ? replayFrom : member.eligibleFrom;
-      if (capacityOnly && !unscheduledOccurrenceCapacity(dosage)) continue;
+      if (capacityOnly && !hasUntimedSupplyCapacity(dosage)) continue;
       if (end <= begin || end <= queryStart) continue;
-      // A pooled ranged plan keeps every resolved cycle/step count as a
-      // separate quota; amounts can then be optimized across those windows
-      // without turning their counts into a single global allowance.
+      // A pooled capacity plan keeps every resolved cycle/step count as a
+      // separate quota, including finite allowances with no occurrence cap.
+      // Clearing the recurrence count below never removes these window quotas.
       if (capacityWindows && !dosage.delayMinutes) {
         const repeat = dosage.schedule?.recurrence;
         const count = repeat ? repeatOccurrenceCap(repeat) : undefined;
-        const cap = unscheduledOccurrenceCapacity(dosage)!;
+        const cap = unscheduledOccurrenceCapacity(dosage);
         const rollingOccurrence = elapsedOccurrencePeriod(cap);
-        const buckets = rollingOccurrence ? Math.ceil((end.getTime() - begin.getTime()) / rollingOccurrence)
+        const buckets = !cap ? 0 : rollingOccurrence
+          ? Math.ceil((end.getTime() - begin.getTime()) / rollingOccurrence)
           : occurrenceCapBucketIndex(new Date(end.getTime() - 1), cap, zone) -
             occurrenceCapBucketIndex(begin, cap, zone) + 1;
         if (count === undefined || (options.priorCount === undefined &&
             ((dosage.amounts?.[0]?.range && hasPeriodLimits(dosage)) ||
-             (!options.priorDoseTimes?.length && buckets * cap.max <= count)))) {
+             (!options.priorDoseTimes?.length && (!cap || buckets * cap.max <= count))))) {
           const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex);
           let plan = capacityWindows.get(key);
           if (!plan) capacityWindows.set(key, plan = { dosage, windows: [] });
@@ -9396,7 +9403,7 @@ function calculateCourseTotalUnits(
       };
       bounded.schedule.recurrence = boundedRepeat;
       const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex);
-      const weighted = rangeUsage && dosage.amounts?.[0]?.range && unscheduledOccurrenceCapacity(dosage);
+      const weighted = rangeUsage && dosage.amounts?.[0]?.range && hasUntimedSupplyCapacity(dosage);
       const rangeAccepted: SupplyAllocation[] | undefined = weighted ? [] : undefined;
       const rangePrior = weighted ? rangeUsage!.get(key) : undefined;
       const acceptedTimes: string[] | undefined = rollingUsage &&

@@ -8351,3 +8351,78 @@ describe("untimed finite capacity with quantity ceilings", () => {
     }
   });
 });
+
+
+describe("finite untimed allowances across repeated capacity windows", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+    durationValue: 2, durationUnit: "d", timeZone: "UTC" } as const;
+  const relative = (value: number) => ({ anchor: "treatment-start" as const, displacement: { value, unit: "d" } });
+  const member = (): CanonicalAdministration => ({ kind: "administration", asNeeded: true,
+    amounts: [{ quantity: { value: 1, unit: "tab" } }], schedule: { recurrence: { count: 1 } },
+    limits: [{ scope: "period", amount: { value: 1, unit: "tab" }, period: { value: 1, unit: "d" } }] });
+  const course = (cycle: boolean, administration = member()): CanonicalCourse => ({ kind: "course",
+    ...(cycle ? { cycleInterval: { value: 1, unit: "d" }, cycleCount: 2 } : {}),
+    stages: [{ start: relative(0), end: relative(1), ...(cycle ? {} : { count: 2 }),
+      administrations: [administration] }] });
+  const views = (source: CanonicalCourse) => {
+    const wire = projectCanonicalCourse(source);
+    return [source, JSON.parse(JSON.stringify(wire.fhir)), JSON.parse(JSON.stringify(wire.fhirNext))] as const;
+  };
+  for (const cycle of [false, true]) {
+    it.each(["finite", "uncapped", "clocked", "occurrence-cap"] as const)(
+      "retains %s allowances with course cycles=" + cycle, kind => {
+        const administration = member();
+        if (kind === "uncapped") administration.limits = undefined;
+        if (kind === "clocked") administration.schedule!.recurrence!.clocks = ["14:00:00"];
+        if (kind === "occurrence-cap") administration.schedule!.recurrence = {
+          occurrenceCap: { max: 1, period: 1, periodUnit: Unit.Day }
+        };
+        for (const dosage of views(course(cycle, administration))) {
+          const before = JSON.stringify(dosage);
+          expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(2);
+          expect(nextDueDoses(dosage, { ...query, limit: 4 })).toEqual(kind === "clocked"
+            ? ["2027-01-01T14:00:00+00:00", "2027-01-02T14:00:00+00:00"] : []);
+          expect(JSON.stringify(dosage)).toBe(before);
+        }
+      }
+    );
+    it("respects binding rolling limits and per-window actual use with course cycles=" + cycle, () => {
+      const administration = member();
+      administration.limits![0].period = { value: 2, unit: "d" };
+      for (const dosage of views(course(cycle, administration))) {
+        expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(1);
+        expect(calculateTotalUnits({ dosage, ...query, from: "2027-01-01T12:00:00Z",
+          durationValue: 1.5, priorDoseTimes: ["2027-01-01T09:00:00Z"] }).totalUnits).toBe(0);
+      }
+      for (const dosage of views(course(cycle))) {
+        expect(calculateTotalUnits({ dosage, ...query, from: "2027-01-01T12:00:00Z",
+          durationValue: 1.5, priorDoseTimes: ["2027-01-01T09:00:00Z"] }).totalUnits).toBe(1);
+        expect(calculateTotalUnits({ dosage, ...query, from: "2027-01-03T00:00:00Z" }).totalUnits).toBe(0);
+      }
+    });
+    it("preserves each finite quota while maximizing a jointly limited range with course cycles=" + cycle, () => {
+      const administration = member();
+      administration.amounts = [{ range: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }];
+      administration.limits = [{ scope: "period", amount: { value: 3, unit: "tab" }, period: { value: 2, unit: "d" } }];
+      for (const dosage of views(course(cycle, administration))) {
+        const before = JSON.stringify(dosage);
+        expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(3);
+        expect(calculateTotalUnits({ dosage, ...query, durationValue: 1 }).totalUnits).toBe(2);
+        expect(nextDueDoses(dosage, { ...query, limit: 4 })).toEqual([]);
+        expect(JSON.stringify(dosage)).toBe(before);
+      }
+    });
+    it("adds the capacity remainder once beside actual timed members with course cycles=" + cycle, () => {
+      const source = course(cycle);
+      source.stages[0].administrations.push({ kind: "administration",
+        amounts: [{ quantity: { value: 2, unit: "tab" } }],
+        schedule: { recurrence: { count: 1, clocks: ["14:00:00"] } } });
+      for (const dosage of views(source)) {
+        expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(6);
+        expect(nextDueDoses(dosage, { ...query, limit: 4 })).toEqual([
+          "2027-01-01T14:00:00+00:00", "2027-01-02T14:00:00+00:00"
+        ]);
+      }
+    });
+  }
+});

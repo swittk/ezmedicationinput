@@ -17186,3 +17186,9 @@ Added positive and opposing controls for both clause orders, hold/skip/do-not-ta
 Added the declared bilateral and left/right upper-arm structure codes to the existing selection identity table under Upper arm structure. Entire upper arm remains a separate concept; its stock generic code and entire-arm postcoordination are not aliased to the lateral structure codes. The existing anatomy owner handles splitting and selective exclusions without grammar or runtime changes.
 
 The focused stock/postcoordinated left/right matrix reproduced eight failures before the table entries and passed all 16 selected controls afterward. Opposing public controls retain an entire-upper-arm target unchanged, across native and fresh R5/R6 forms.
+
+## 2026-11-30 — Finite PRN capacity survives repeated course dispatch
+
+Repeated stages and complete-course cycles selected the chronological quantity path, whose capacity partition recognized occurrence ceilings but omitted finite untimed allowances. The existing shared execution owner now uses the same capacity classification at the timed/capacity partition, cycle assessment, ranged accounting and displaced admission boundaries. The pooled planner accepts a missing period-occurrence ceiling while retaining every finite source-window quota; its temporary recurrence count removal does not remove those quotas. No timestamps or additional schedulers are introduced.
+
+Added repeated-stage and course-cycle controls for compatible/binding limits, actual use, exhausted windows, jointly limited ranges, mixed timed/untimed members, clocked schedules, uncapped allowances and occurrence-cap forms. Fourteen regressions first produced eight failures; the combined 32 focused controls pass, as do all 2,357 tests across the three affected runtime owner files and strict source TypeScript validation.
