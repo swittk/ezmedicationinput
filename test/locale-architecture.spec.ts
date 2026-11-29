@@ -514,6 +514,7 @@ describe("registered default language dispatch", () => {
               return { text: formatSig(input, style, option), calls: [...calls] };
             });
             expect(results[1].text).toContain(`CLINIC-${style.toUpperCase()}[`);
+            expect(results[1].text).toMatch(/\b1 tab(?:let)?\b/);
             if (roles) {
               expect(results[1].text).toContain("CLINIC-DOSE[1 tab");
               expect(results[1].text).toContain("CLINIC-calculated-dose: ");
