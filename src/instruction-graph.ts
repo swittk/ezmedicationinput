@@ -4477,30 +4477,10 @@ function translatedArgumentConcept(arg: AdviceArgument, locale: string): string 
   return localizedValue(arg.i18n, locale) ?? arg.normalized ?? arg.text;
 }
 
-/**
- * A partly understood complement cannot be rendered as if all of its
- * constituents were localized. Preserve the entire editable source action
- * instead of combining a translated verb with untranslated opaque fragments.
- * Only the Thai cross-locale case needs this check; English source and
- * recognized argument translations keep the normal fast realization.
- */
-function hasUntranslatedThaiArgument(frame: AdviceFrame, locale: string): boolean {
-  if (baseLanguageTag(locale) !== "th") return false;
-  return frame.args.some((arg) => {
-    // Only an opaque nominal complement requires atomic source fallback.
-    // Typed manner/time/activity arguments can be realized compositionally
-    // by their existing specialized realizer even without per-argument i18n.
-    if (arg.role !== AdviceArgumentRole.Object &&
-        arg.role !== AdviceArgumentRole.Theme) return false;
-    if (arg.quantity || localizedValue(arg.i18n, locale)) return false;
-    const source = (arg.text ?? arg.normalized ?? "").trim();
-    if (!source || !/[A-Za-z]/u.test(source) ||
-        inferMedicationLocale(source, "en") === "th") return false;
-    // The existing quantity grammar can localize "2 tablets" from an
-    // unannotated object; it is not an unresolved English complement.
-    const realized = translatedArgument(arg, locale);
-    return realized === (arg.normalized ?? arg.text);
-  });
+/** Ask the selected provider whether this nominal complement is completely
+ * represented. Source eligibility and grammatical force stay with the caller. */
+function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
+  return getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument) ?? false;
 }
 
 function actionLabel(
@@ -4793,7 +4773,7 @@ function realizeAction(
   // occur outside this frame's exact source span.
   if (frame.sourceText && !frame.modality &&
       frame.polarity !== AdvicePolarity.Negate && frame.polaritySource !== "shared" &&
-      hasUntranslatedThaiArgument(frame, locale)) {
+      prefersAuthoredAction(frame, locale)) {
     return trimSemanticText(frame.sourceText);
   }
   const firstArguments: Partial<Record<AdviceArgumentRole, AdviceArgument>> = {};
@@ -4969,7 +4949,7 @@ export function realizeInstructionAction(
   // An untranslated condition and its action form one editable source phrase.
   // Reuse the same typed realization so inherited modality/polarity survives.
   if (sourceLanguage !== targetLanguage && frame.polarity !== AdvicePolarity.Negate &&
-      frame.polaritySource !== "shared" && hasUntranslatedThaiArgument(frame, locale) &&
+      frame.polaritySource !== "shared" && prefersAuthoredAction(frame, locale) &&
       conditions.some(condition => condition.sourceLocale !== undefined))
     return realizeInstructionAction(frame, sourceLocale, graph);
   return attachInstructionGraphPrimaryConditions(realizeAction(frame, actionLocale), conditions, actionLocale);
@@ -5447,8 +5427,8 @@ function primaryAmountConflicts(
 function sourceAmountLabelOffset(text: string, label: string): number {
   const at = label ? text.toLowerCase().indexOf(label.toLowerCase()) : -1;
   return at >= 0 &&
-    (at === 0 || !/[a-z0-9]/i.test(text[at - 1])) &&
-    (at + label.length === text.length || !/[a-z0-9]/i.test(text[at + label.length])) ? at : -1;
+    (at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1]) || shouldJoinAdjacentSourceTokens(text.slice(0, at), label)) &&
+    (at + label.length === text.length || !/[\p{L}\p{N}]/u.test(text[at + label.length]) || shouldJoinAdjacentSourceTokens(label, text.slice(at + label.length))) ? at : -1;
 }
 
 /** Realize the current Amount without rewriting its saved graph.
@@ -5483,10 +5463,10 @@ function frameWithReconciledAmount(
         ? arg.span.start <= sourceAmount.span.start && arg.span.end >= sourceAmount.span.end
         : !arg.relation && labelOffset >= 0;
       if (ownsSource) {
-        const remaining = labelOffset >= 0
-          ? (text.slice(0, labelOffset) + " " +
-              text.slice(labelOffset + sourceAmount.text.length)).replace(/^\s*of\s+/i, "").trim()
-          : text;
+        const unlinked = labelOffset >= 0
+          ? text.slice(0, labelOffset) + " " + text.slice(labelOffset + sourceAmount.text.length) : text;
+        const sourceAdapter = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
+        const remaining = (sourceAdapter.removeAmountLinker?.(unlinked) ?? unlinked).trim();
         const quantity = sourceAmount.quantity;
         const sharesSourceQuantity = quantity && arg.quantity &&
           quantity.value === arg.quantity.value && quantity.unit === arg.quantity.unit &&
@@ -5671,7 +5651,7 @@ export function instructionGraphRoundTripPrimaryAction(
       AdviceArgumentRole.Substance, AdviceArgumentRole.Manner
     ].indexOf(arg.role) >= 0 ||
     ((arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
-      /\b(?:new|replacement|another|fresh)\b/i.test(arg.text))
+      getInstructionActionLocaleAdapter(inferMedicationLocale(arg.text)).hasContrastiveNominal?.(arg.text))
   );
   // Compare the original bound argument, before any temporary display view
   // filters/replaces its neighbors. Other amounts keep their separate meaning.
@@ -5751,8 +5731,9 @@ function conditionRelationBody(text: string, kind: AdviceRelation): string | und
     const candidate = normalizedSurface.toLowerCase();
     if (!source.startsWith(candidate)) continue;
     const remainder = body.slice(normalizedSurface.length);
-    const asciiWordSurface = /^[\x00-\x7F]+$/u.test(normalizedSurface) && /[A-Za-z0-9]$/u.test(normalizedSurface);
-    if (asciiWordSurface && remainder && !/^[\s,;:()]/u.test(remainder)) continue;
+    const wordSurface = /[\p{L}\p{N}]$/u.test(normalizedSurface);
+    if (wordSurface && remainder && !/^[\s,;:()]/u.test(remainder) &&
+        !shouldJoinAdjacentSourceTokens(normalizedSurface, remainder)) continue;
     body = remainder.trim();
     break;
   }
@@ -6286,7 +6267,7 @@ function realizeInstructionGraphInternal(
           localizeConditionRelationText(relation, sourceLocale, locale) === undefined &&
           graph.actions[relation.toActionIndex]?.polarity !== AdvicePolarity.Negate &&
           graph.actions[relation.toActionIndex]?.polaritySource !== "shared" &&
-          hasUntranslatedThaiArgument(graph.actions[relation.toActionIndex], locale))
+          prefersAuthoredAction(graph.actions[relation.toActionIndex], locale))
         (sourceScopedActions ??= new Set()).add(relation.toActionIndex);
       continue;
     }

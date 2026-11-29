@@ -611,20 +611,6 @@ function parserAcceptsSuggestion(
     : undefined;
 }
 
-function directPrnReasonSuggestions(
-  input: string,
-  options: SuggestSigOptions | undefined,
-  limit: number,
-): string[] | undefined {
-  const normalized = normalizeSpacing(input);
-  const match = normalized.match(/^(.*?\b(?:prn|as needed(?: for)?))(?:\s+([^\s]+))?$/i);
-  if (!match) return undefined;
-  const partial = (match[2] ?? "").toLowerCase();
-  const reasons = buildPrnReasons(options)
-    .filter((reason) => reason.startsWith(partial));
-  if (!reasons.length) return undefined;
-  return reasons.slice(0, limit).map((reason) => `${match[1]} ${reason}`);
-}
 
 function directUnitSuggestions(
   input: string,
@@ -832,11 +818,6 @@ function directRouteSuggestions(
   return suggestions.length ? suggestions : undefined;
 }
 
-const ENGLISH_RELATION_SURFACES:string[]=[];
-const ENGLISH_RELATION_MEMBERSHIP=new Set<string>();
-for(const surface of WORKFLOW_ACTION_RELATION_LEADS)if(surface.length>2){
-  ENGLISH_RELATION_SURFACES.push(surface);ENGLISH_RELATION_MEMBERSHIP.add(surface);
-}
 let naturalEventSurfaces:string[]|undefined;
 function naturalEventCompletionSurfaces(): string[] {
   if(naturalEventSurfaces)return naturalEventSurfaces;
@@ -868,50 +849,9 @@ function relationAcceptsEventSurface(relation: string, event: string): boolean {
   return false;
 }
 
-function directEnglishRelationSuggestions(
-  input: string,
-  options: SuggestSigOptions | undefined,
-  limit: number,
-): string[] | undefined {
-  if (suggestionLocale(input, options) !== "en") return undefined;
-  const normalized = normalizeSpacing(input);
-  const words = normalized.split(" ");
-  if (!words.length) return undefined;
-  const relations = ENGLISH_RELATION_SURFACES;
-  const events = naturalEventCompletionSurfaces();
-  const suggestions: string[] = [];
-  const seen = new Set<string>();
-  const add = (candidate: string) => {
-    const key = candidate.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    suggestions.push(candidate);
-  };
-
-  if (words.length >= 2 && ENGLISH_RELATION_MEMBERSHIP.has(words[words.length - 2].toLowerCase())) {
-    const relation = words[words.length - 2].toLowerCase();
-    const partial = words[words.length - 1].toLowerCase();
-    const base = words.slice(0, -2).join(" ");
-    for (const event of events) {
-      if (!event.toLowerCase().startsWith(partial) || !relationAcceptsEventSurface(relation, event)) continue;
-      add(`${base} ${relation} ${event}`.trim());
-      if (suggestions.length >= limit) return suggestions;
-    }
-    return suggestions.length ? suggestions : undefined;
-  }
-
-  const partialRelation = words[words.length - 1].toLowerCase();
-  if (partialRelation.length < 3) return undefined;
-  const base = words.slice(0, -1).join(" ");
-  for (const relation of relations) {
-    if (!relation.startsWith(partialRelation)) continue;
-    for (const event of events) {
-      if (!relationAcceptsEventSurface(relation, event)) continue;
-      add(`${base} ${relation} ${event}`.trim());
-      if (suggestions.length >= limit) return suggestions;
-    }
-  }
-  return suggestions.length ? suggestions : undefined;
+function directRelationSuggestions(input: string, options: SuggestSigOptions | undefined, limit: number): string[] | undefined {
+  const adapter = getSuggestLocaleAdapter(suggestionLocale(input, options));
+  return adapter.directRelationSuggestions?.(input, naturalEventCompletionSurfaces(), relationAcceptsEventSurface, limit);
 }
 
 function directCompactRelationSuggestions(
@@ -997,26 +937,6 @@ function defaultDirectionSuggestions(
   );
 }
 
-function directTimeSuggestions(input: string, limit: number): string[] | undefined {
-  const normalized = normalizeSpacing(input);
-  const match = normalized.match(/^(.*?)(?:at|@)\s*(\d{1,2})(?::(\d{0,2}))?$/i);
-  if (!match) return undefined;
-  const leading = normalizeSpacing(match[1] ?? "");
-  const hour = Number.parseInt(match[2], 10);
-  if (!Number.isFinite(hour) || hour < 0 || hour > 23) return [];
-  const rawMinute = match[3];
-  const minute = rawMinute === undefined || rawMinute === ""
-    ? "00"
-    : rawMinute.length === 1
-      ? `${rawMinute}0`
-      : rawMinute;
-  if (Number.parseInt(minute, 10) > 59) return [];
-  const lead = leading ? `${leading} ` : "";
-  if (hour >= 1 && hour <= 12) {
-    return [`${lead}at ${hour}:${minute} am`, `${lead}at ${hour}:${minute} pm`].slice(0, limit);
-  }
-  return [`${lead}at ${hour < 10 ? `0${hour}` : String(hour)}:${minute}`].slice(0, limit);
-}
 
 function localeLexemePrefixSuggestions(
   input: string,
@@ -1118,7 +1038,7 @@ function actionPrefixSuggestions(
   };
   for (const definition of DEFAULT_SUGGESTION_ACTIONS) {
     if (definition.argumentParser === "preposed-duration") continue;
-    if (locale === "en") push(definition.display.toLowerCase());
+    push(getSuggestLocaleAdapter(locale).actionDisplay?.(definition.display, false));
     for (const alias of localizedConfig(definition.localeAliases, locale) ?? []) push(alias);
     for (const alias of definition.aliases ?? []) push(alias);
   }
@@ -1129,7 +1049,7 @@ function actionPrefixSuggestions(
       const definition = customActions[surface];
       if (definition.argumentParser === "preposed-duration") continue;
       push(surface);
-      if (locale === "en") push(definition.display);
+      if (definition.display) push(getSuggestLocaleAdapter(locale).actionDisplay?.(definition.display, true));
       for (const alias of localizedConfig(definition.localeAliases, locale) ?? []) push(alias);
       for (const alias of definition.aliases ?? []) push(alias);
     }
@@ -1427,11 +1347,7 @@ export function suggestSig(input: string, options?: SuggestSigOptions): string[]
   if (directLocalePrn?.length) {
     return continueExactSemanticSuggestion(directLocalePrn, input, options, limit);
   }
-  const directPrn = directPrnReasonSuggestions(input, options, limit);
-  if (directPrn?.length) {
-    return continueExactSemanticSuggestion(directPrn, input, options, limit);
-  }
-  const directTime = directTimeSuggestions(input, limit);
+  const directTime = getSuggestLocaleAdapter(suggestionLocale(input, options)).directTimeSuggestions?.(input, limit);
   if (directTime?.length) {
     return continueExactSemanticSuggestion(directTime, input, options, limit);
   }
@@ -1475,9 +1391,9 @@ export function suggestSig(input: string, options?: SuggestSigOptions): string[]
   if (directCompactRelation?.length) {
     return continueExactSemanticSuggestion(directCompactRelation, input, options, limit);
   }
-  const directEnglishRelation = directEnglishRelationSuggestions(input, options, limit);
-  if (directEnglishRelation?.length) {
-    return continueExactSemanticSuggestion(directEnglishRelation, input, options, limit);
+  const directRelation = directRelationSuggestions(input, options, limit);
+  if (directRelation?.length) {
+    return continueExactSemanticSuggestion(directRelation, input, options, limit);
   }
   const directTiming = directTimingSuggestions(input, options, limit);
   if (directTiming?.length) {

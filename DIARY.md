@@ -16770,3 +16770,47 @@ Typed warnings use the existing canonical directive owner, preserving source
 wording and localized nominal prohibitions through import. Standard occurrence-duration controls compare elapsed administration lengths.
 The established custom duration-range policy, its authored endpoints and unresolved
 successors remain unchanged alongside civil course lengths and recurrence.
+
+
+## 2026-11-29 — Complete language-provider boundary
+
+The language boundary applies to every shared owner, including inherited code. English/Thai recognition and realization must be supplied by existing registered adapters, lexer packs or declarative lexical features; shared clinical grammar, graphs, canonical facts, execution and interchange remain neutral. Stock data and standard terminology remain data, while actual wording and recognition decisions must be externally replaceable through the relevant existing registration seam. No additional parser or language framework is authorized.
+
+A small external Mandarin consumer is a private extensibility demonstration, not a shipped language or an expansion of the supported-language acceptance contract. It exercises actual authored text, default preview dispatch, typed scope and authored-source fallback through runtime registration. Undeclared pilot vocabulary and grammar remain documented limits of that consumer. Existing English/Thai behavior, source retention and practical performance remain the product gates.
+
+
+### 2026-11-29: residual language-boundary ownership inventory
+
+The audit covers shared owners, including inherited seams. The remaining locale
+identifiers and language-tagged values are default identifiers, registered
+terminology/translation records, provider implementations or interchange
+compatibility; they are not shared phrase recognizers or inflection rules.
+
+| Shared owner | Language-owned behavior and disposition |
+| --- | --- |
+| `format.ts` | English clause realization moved to `locales/clause/en.ts`; shared code retains dose, cadence, phase and graph ownership and dispatches the registered native renderer. Existing public English helper exports remain compatibility forwards. |
+| `instruction-graph.ts` | Opaque-action completeness, amount linkers and contrastive nominals use the action adapter; modality, polarity, source eligibility and attachment stay shared. Source-token boundaries use detector policy. |
+| `body-site-grammar.ts` | Attributive wording, restrictions, object grammar and default display delegate to the action adapter. `englishObjectText` is the existing default terminology representation, not English grammar implemented in the consumer. |
+| `body-site-lookup.ts` | Laterality inflection and spatial-relation wording delegate to the default action provider; exact SNOMED identity and registered paired-site text remain terminology. |
+| `instruction-semantic-resolver.ts` | Consumes the resolved default display and translation record; it does not create language-specific body-site syntax. |
+| `advice.ts` and `prn.ts` | Segmentation policy, nominal identity, site coordination and concept-display fallback come from registered providers. Legacy `thai` fields remain input-data compatibility. |
+| `suggest.ts` | Action display, body-site matching, time, PRN and natural-relation completion use the existing suggestion adapter. Compact clinical abbreviations retain their canonical notation. |
+| `medication-condition.ts`, HPSG guard admission and construction | Existing advice adapters supply condition/source cues, comparisons, connectives, day predicates and calendar lexical features. The shared typed construction owns predicate scope and composition. Source cue and canonical token identity are distinct evidence. |
+| `date-interpretation.ts` and lexer registration | Lexer packs can supply compiled date lexical features and default calendars. Date arithmetic, validation of calendar fields and source ranges remain shared. |
+| Timing and site grammar | Cycle lexical frames are provider features. Registered canonical tokens express compact timing, monthly ordinals, event coordination and open-ended markers; site and timing use the same monthly-ordinal recognizer. |
+| `lexer/lex.ts`, `lexer/surface.ts`, `hpsg/segmenter.ts` | Stock aliases are declarative lexical data; registered packs and segmenters supply language features. Unicode decimal punctuation and generic source spans replace script-specific shared checks. |
+| `maps.ts` and `site-phrases.ts` | Route text/synonyms and stock site lexical scopes are declared vocabulary, with custom terminology hooks retained. No shared English route stripping, adverb generation or site phrase literals remain. |
+| `locale-detection.ts` and `locale-realization.ts` | Registered detectors own script joining and authored translation policy. Default profile identifiers and translation records remain declared data. |
+| FHIR duration displays | Both projection paths use the existing default course provider for generated unit wording; authored values, codes and labels retain their established ownership. |
+
+The private external Mandarin demonstration exercises public segmenter, detector,
+lexer, localization and action-adapter registration. Ordinary default conditional
+preview and authored opaque-object fallback work through those hooks in native
+and fresh JSON R5/R6 forms. The small provider leaves full-clause wording and
+undeclared Chinese constructions as documented pilot gaps; no production Mandarin
+pack or new supported-language acceptance surface is introduced.
+
+Shared quantity caps also retain each fixed or ranged member's actual amount.
+Only a genuinely variable dose, including one derived from rate and duration,
+enters range allocation. Independent duration ranges beside fixed volumes do not
+make supply variable; fixed-only long courses retain chronological execution.

@@ -1,3 +1,5 @@
+import { medicationConditionLexicalFeatures } from "../medication-condition";
+import { inferMedicationLocale } from "../locale-detection";
 import { parseHpsgChart } from "./chart";
 import { projectHpsgSignToState } from "./projection";
 import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign } from "./signature";
@@ -122,9 +124,9 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   // Only install clinical-adjunct constructions when lexical surface cues
   // occur. Ordinary BID/eye/route SIGs pay no extra sign/chart cost.
   const source = context.state.input;
-  const hasMedicationGuardLead =
-    /\b(?:only\s+if|unless|if)\b|เฉพาะ(?:เมื่อ|หาก)|เว้นแต่|ยกเว้น\s*กรณี|หาก|ถ้า|เมื่อ/iu.test(source);
-  const hasCalendarExclusion = containsCalendarExclusionCue(source);
+  const locale = context.options?.locale ?? inferMedicationLocale(source);
+  const hasMedicationGuardLead = medicationConditionLexicalFeatures(locale).sourceCue.test(source);
+  const hasCalendarExclusion = containsCalendarExclusionCue(source, locale);
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
   return {

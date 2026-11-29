@@ -2,7 +2,7 @@ import { LexKind, type LexToken } from "../lexer/token-types";
 import { AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirPrimitiveElement } from "../types";
 import { baseLanguageTag } from "../localization";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
-import { joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
+import { localeRealizationLocales, joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
 import {
   ACTION_SEQUENCE_MARKERS,
   ACTION_SEQUENCE_RELATION_SURFACES,
@@ -206,8 +206,7 @@ export const SITE_RELATIVE_MARKERS = (() => {
     for (const surface of [
       relation.canonical,
       ...relation.aliases,
-      relation.realization.en?.surface,
-      relation.realization.th?.surface
+      ...objectEntries(relation.realization).map(([, value]) => value?.surface)
     ]) {
       if (!surface) continue;
       markers.set(surface.toLowerCase(), { surface, relation: relation.canonical });
@@ -393,32 +392,7 @@ export const DOSE_TARGET_EVENT_MEMBERS = new Map<EventTiming, readonly EventTimi
   Object.keys(source.doseTargetEventMembers).map(key => [key as EventTiming,
     (source.doseTargetEventMembers as Record<string, EventTiming[]>)[key]])
 );
-function calendarAlternatives(forms: readonly string[]): string {
-  return forms.map(form => form.replace(/[.*+?^$(){}|[\]\\]/gu, "\\$&")).join("|");
-}
-const fullThaiWeekdayForms: string[] = [];
-for (const entry of source.calendarWeekdayLexemes) {
-  for (const form of entry.th) fullThaiWeekdayForms.push(form);
-}
-const calendarWeekdayPrefix = calendarAlternatives([source.calendarWeekdayPrefix]);
-export const CALENDAR_WEEKDAY_LEXEMES = source.calendarWeekdayLexemes.map(entry => ({
-  day: entry.day as FhirDayOfWeek,
-  patterns: [
-    new RegExp("\\b(?:" + calendarAlternatives(entry.en) + ")\\b\\.?", "giu"),
-    new RegExp("(?:" + calendarWeekdayPrefix + ")?(?:" + calendarAlternatives(entry.th) + ")", "gu")
-  ]
-}));
-// These references license the established exclusion context; spelling and
-// fixed weekday membership remain owned by the registered day-group vocabulary.
-export const CALENDAR_WEEKDAY_GROUPS = source.calendarWeekdayGroups.map(form => ({
-  pattern: new RegExp("\\b" + calendarAlternatives([form]) + "\\b", "giu"),
-  days: meaningVocabulary.dayGroups[form as keyof typeof meaningVocabulary.dayGroups] as FhirDayOfWeek[]
-}));
-export const CALENDAR_DAY_LIST_CONNECTORS = new RegExp(source.calendarDayListConnectors, "giu");
-export const CALENDAR_EXCLUSION_CUE = new RegExp(
-  source.calendarExclusionCue + "|" + calendarAlternatives([source.calendarExclusionWeekdayCue]) +
-    "(?=" + calendarWeekdayPrefix + "(?:" + calendarAlternatives(fullThaiWeekdayForms) + "))", "iu"
-);
+export const CALENDAR_EXCLUSION_TOKENS = setOf(source.calendarExclusionTokens);
 export const CALENDAR_EXCLUSION_DAY_HEADS = setOf(source.calendarExclusionDayHeads);
 export const CALENDAR_UNIVERSAL_DAY_QUANTIFIERS = setOf(source.calendarUniversalDayQuantifiers);
 export const CALENDAR_COMPLEMENT_DAY_MODIFIERS = setOf(source.calendarComplementDayModifiers);
@@ -444,16 +418,14 @@ export const POST_MERIDIEM_TOKENS = setOf(source.postMeridiemTokens);
 export const MERIDIEM_TOKENS = setOf(source.meridiemTokens);
 export const LIST_SEPARATORS = setOf(source.listSeparators);
 
-const THAI_DAYPART_LIST_SEPARATORS = setOf(source.thaiDaypartListSeparators);
-/** Thai daypart daughters license their compact conjunction punctuation.
- * Numeric dose slots and non-Thai time ranges do not use this lexical sense.
- */
-export function isThaiDaypartListSeparator(
+const COMPACT_DAYPART_LIST_SEPARATORS = setOf(source.compactDaypartListSeparators);
+/** Both typed event daughters must carry their provider's punctuation license. */
+export function isCompactDaypartListSeparator(
   separator: LexToken | undefined, left: LexToken | undefined, right: LexToken | undefined
 ): boolean {
   return Boolean(separator && left && right &&
-    THAI_DAYPART_LIST_SEPARATORS.has(separator.canonical ?? separator.lower) &&
-    /[\u0E00-\u0E7F]/u.test(left.original) && /[\u0E00-\u0E7F]/u.test(right.original));
+    COMPACT_DAYPART_LIST_SEPARATORS.has(separator.canonical ?? separator.lower) &&
+    left.compactEventCoordination && right.compactEventCoordination);
 }
 /** Existing rate-head surfaces retain their registered action valence. */
 export const CLINICAL_RATE_ADMINISTRATION_HEADS = new Map(
@@ -488,7 +460,7 @@ export function mealInstructionWording(
   events: readonly EventTiming[], sourceText: string
 ): { text: string; i18n?: Record<string, string> } {
   const i18n: Record<string, string> = {};
-  for (const locale of ["en", "th"]) {
+  for (const locale of localeRealizationLocales()) {
     const descriptions: string[] = [];
     for (const event of events) {
       for (const [relation, values] of MEAL_TIMING_BY_RELATION) {
@@ -742,31 +714,13 @@ export const CLAUSE_LEAD_WORDS = setOf(source.clauseLeadWords);
 export const LATERAL_MODIFIER_WORDS = setOf(source.lateralModifierWords);
 
 /** Explicit temporal construction vocabulary; no medication or specialty-specific dispatch. */
-export const CYCLE_WORDS = {
-  name: String.raw`(?:menstrual\s+)?cycle\b`,
-  dayLead: String.raw`(?:\bon\s+days?\s+|\bdays?\s+|\bD(?=\d)|วันที่ของรอบ\s*)`,
-  dayPart: String.raw`\d{1,3}(?:\s*[-–]\s*\d{1,3})?`,
-  listSeparator: String.raw`\s*(?:,\s*(?:and\s+|และ\s*)?|and\s+|และ\s*)`,
-  periodLead: String.raw`(?:each\s+|every\s+|q\s*|ทุก\s*)`,
-  periodUnit: String.raw`(?:days?\b|d\b|วัน)`,
-  startLead: String.raw`(?:starting(?:\s+on)?|from|เริ่ม(?:วันที่)?|ตั้งแต่วันที่)`,
-  repeatCount: String.raw`(?:for\s+|x\s*|จำนวน\s*)(\d{1,3})\s*(?:cycles?\b|รอบ)`
-};
 
 /** Declarative surface vocabulary for calendar-date relations for typed calendar constituents. */
-export const TEMPORAL_DATE_RELATION_SOURCES = {
-  startInclusive: String.raw`(?:\bfrom\b\s+|\bsince\b\s+|\bas\s+(?:of|from)\b\s+|\beffective(?:\s+(?:from|as\s+of))?\b\s+|\b(?:starting|beginning|commencing|commence)(?:\s+(?:on|from))?\b\s+|(?:มี\s*ผล\s*ตั้งแต่|ตั้งแต่|นับ\s*(?:ตั้งแต่|จาก|แต่)|เริ่ม(?:\s*(?:ตั้งแต่|ใช้))?)(?:\s*วัน(?:ที่)?)?\s*)`,
-  startExclusive: String.raw`(?:\bafter\b\s+|หลัง(?:\s*จาก)?(?:\s*วัน(?:ที่)?)?\s*)`,
-  endInclusive: String.raw`(?:\b(?:until|through|till)\b\s+|(?:จน\s*)?ถึง(?:\s*วัน(?:ที่)?)?\s*)`,
-  endExclusive: String.raw`(?:\bbefore\b\s+|\bprior(?:\s+to)?\b\s+|ก่อน(?:\s*ถึง)?(?:\s*วัน(?:ที่)?)?\s*)`
-} as const;
+export const TEMPORAL_DATE_RELATION_SOURCES = source.temporalDateRelations;
 
-export const TEMPORAL_RELATION_LEAD_WORDS = new Set([
-  'from','since','as','effective','starting','beginning','commencing','commence','after','before','prior','until','through','till',
-  'ตั้งแต่','นับ','นับตั้งแต่','นับจาก','เริ่ม','มี','หลัง','ก่อน','ถึง','จน','จนถึง'
-]);
+export const TEMPORAL_RELATION_LEAD_WORDS = setOf(source.temporalRelationLeadWords);
 
-export const OPEN_ENDED_WORDS = new Set(['onward','onwards','forward','forwards','ต่อไป']);
+export const OPEN_ENDED_MARKERS = source.openEndedMarkers as readonly { parts: readonly string[]; requiresStartRelation?: boolean; excludedPredecessors?: readonly string[] }[];
 
 const COURSE_CONTINUATION_DURATION_HEADS = setOf(source.courseContinuationDurationHeads);
 
@@ -1076,3 +1030,7 @@ export function parseClockToken<T extends LexToken>(
     tokens: [token]
   };
 }
+
+export const BODY_SITE_SPATIAL_HEADS = setOf(source.bodySiteSpatialHeads);
+export const BODY_SITE_PARTITIVE_HEAD_LEMMAS: Readonly<Record<string, string>> = source.bodySitePartitiveHeadLemmas;
+export const BODY_SITE_ATTRIBUTIVE_LATERALITY = new Map<string, string>(objectEntries(source.bodySiteAttributiveLaterality));

@@ -6,30 +6,13 @@ import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types
 import { scanSurfaceTokens } from "./surface";
 import { applyLocaleLexicon } from "./locale";
 
-const PER_SLASH_UNITS = new Set([
-  "d",
-  "day",
-  "days",
-  "wk",
-  "w",
-  "week",
-  "weeks",
-  "mo",
-  "month",
-  "months",
-  "hr",
-  "hrs",
-  "hour",
-  "hours",
-  "h",
-  "min",
-  "mins",
-  "minute",
-  "minutes"
-]);
+const PER_SLASH_UNITS = new Set(lexicalVocabulary.compactLexicalFeatures.perSlashUnits);
 
-const COMPACT_DISCRETE_UNITS_PATTERN =
-  /^(tab|tabs|tablet|tablets|cap|caps|capsule|capsules|mg|mcg|ml|g|drops|drop|gtt|gtts|eyedrop|eyedrops|puff|puffs|spray|sprays|pump|pumps|ftu|ftus|patch|patches|ring|rings|tube|tubes|bottle|bottles|container|containers|palm|palms|handprint|handprints|click|clicks|vial|vials|ampule|ampules|packet|packets|sachet|sachets|stick-pack|stick-packs|pea-sized)$/i;
+const COMPACT_DISCRETE_UNITS_PATTERN = new RegExp(lexicalVocabulary.compactLexicalFeatures.discreteUnits, "i");
+const PER_SLASH_QUANTITY = new RegExp("^([0-9]+(?:\\.[0-9]+)?)/(" + lexicalVocabulary.compactLexicalFeatures.perSlashUnits.join("|") + ")$", "i");
+const ORDINAL_SUFFIX_SOURCE = lexicalVocabulary.compactLexicalFeatures.ordinalSuffixes.join("|");
+const ORDINAL_TOKEN = new RegExp("^[0-9]+(?:" + ORDINAL_SUFFIX_SOURCE + ")$", "i");
+const ORDINAL_SUFFIX = new RegExp("^(?:" + ORDINAL_SUFFIX_SOURCE + ")$", "i");
 const COMPACT_DISCRETE_UNIT_SUFFIX_PATTERN = /^[A-Za-z-]+$/;
 
 function classifyLexKind(value: string): {
@@ -53,7 +36,7 @@ function classifyLexKind(value: string): {
     };
   }
 
-  if (/^[0-9]+(?:st|nd|rd|th)$/i.test(lower)) {
+  if (ORDINAL_TOKEN.test(lower)) {
     return { kind: LexKind.Ordinal };
   }
 
@@ -252,7 +235,7 @@ function splitCompactToken(token: string): string[] {
   const match = token.match(/^([0-9]+(?:\.[0-9]+)?)([A-Za-z-]+)$/);
   if (match) {
     const [, numberPart, suffix] = match;
-    if (/^(st|nd|rd|th)$/i.test(suffix)) {
+    if (ORDINAL_SUFFIX.test(suffix)) {
       return [token];
     }
     const compactPoMealUnit = suffix.match(/^(po)(ac|pc|c)$/i);
@@ -489,7 +472,7 @@ function pushTextToken(output: LexToken[], surface: SurfaceToken, input: string)
     return;
   }
   const slashUnitMatch = surface.original.match(
-    /^([0-9]+(?:\.[0-9]+)?)\/(d|day|days|wk|w|week|weeks|mo|month|months|hr|hrs|hour|hours|h|min|mins|minute|minutes)$/i
+    PER_SLASH_QUANTITY
   );
   if (slashUnitMatch) {
     const slashIndex = surface.original.indexOf("/");

@@ -1,6 +1,6 @@
 import { lexInput } from '../lexer/lex';
 import { containsCalendarExclusionCue, matchCalendarExclusion } from '../hpsg/rules/condition-rules';
-import { MEDICATION_GUARD_BOUNDARIES } from '../medication-condition';
+import { medicationConditionLexicalFeatures } from '../medication-condition';
 import { parseMedicationGuard } from '../hpsg/constructions';
 import { findMedicationDateListSpans } from '../date-interpretation';
 import {
@@ -862,7 +862,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   // or fronted conditional scope BEFORE HPSG boundary arbitration. Unlike the
   // former candidate-adapter rewrite, this never merges already-decided
   // segments or discards their relation provenance.
-  if (containsCalendarExclusionCue(input)) {
+  if (containsCalendarExclusionCue(input, options?.locale)) {
     const exclusion = matchCalendarExclusion(input, options);
     if (exclusion) claims.push({
       id: `clinical-calendar-exclusion:${exclusion.start}:${exclusion.end}`,
@@ -874,7 +874,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   }
   let frontedConditionalHeader: { start: number; tokenEnd: number } | undefined;
   const frontedGuard = clinicalGuard ??
-    (MEDICATION_GUARD_BOUNDARIES.frontedLead.test(input)
+    (medicationConditionLexicalFeatures(options?.locale).boundaries.frontedLead.test(input)
       ? guardForInput() : undefined);
   if (frontedGuard && frontedGuard.end < input.length) {
     let clauseStart = 0;

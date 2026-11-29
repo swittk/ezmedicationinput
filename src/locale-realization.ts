@@ -13,15 +13,19 @@ export interface LocaleRealizationProfile {
 const DEFAULT_PROFILE: LocaleRealizationProfile = {
   tokenSeparator: source.default?.tokenSeparator ?? " ",
   quantitySeparator: source.default?.quantitySeparator ?? " ",
-  durationPrefix: source.default?.durationPrefix ?? "for",
-  resultFormationPrefix: source.default?.resultFormationPrefix ?? "to form",
-  materialPrefix: source.default?.materialPrefix ?? "of",
+  durationPrefix: source.default.durationPrefix,
+  resultFormationPrefix: source.default.resultFormationPrefix,
+  materialPrefix: source.default.materialPrefix,
   amountMaterialDestinationTemplate: source.default?.amountMaterialDestinationTemplate ??
     "{label} {amount} {material}{destination}"
 };
 
 const PROFILES = source.locales as Record<string, Partial<LocaleRealizationProfile>>;
 const TIME_ARGUMENTS = source.timeArguments as Record<string, Record<string, string>>;
+
+export function localeRealizationLocales(): string[] {
+  return Object.keys(PROFILES);
+}
 
 export function localeRealizationProfile(locale: string | undefined): LocaleRealizationProfile {
   const configured = localizedConfig(PROFILES, locale);

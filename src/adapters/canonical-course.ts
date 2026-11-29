@@ -1,3 +1,4 @@
+import { ENGLISH_COURSE } from "../locales/course/en";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationExtension,
   bodySiteSpatialRelationForWire, parseBodySiteSpatialRelationExtension } from "../body-site-spatial";
@@ -2278,22 +2279,12 @@ function isCalendarUnit(unit: string | undefined): unit is "s" | "min" | "h" | "
     unit === "a"
   );
 }
-/** Standard wire display labels, not natural-language SIG realization.
- * The clinical unit code remains authoritative in both output versions. */
-const WIRE_DURATION_LABELS: Readonly<Record<string, readonly [string, string]>> = {
-  s: ["second", "seconds"],
-  min: ["minute", "minutes"],
-  h: ["hour", "hours"],
-  d: ["day", "days"],
-  wk: ["week", "weeks"],
-  mo: ["month", "months"],
-  a: ["year", "years"],
-};
+/** Generated wire labels use the default provider; authored codes stay intact. */
 function serializeDuration(q: CanonicalMeasure): FhirR6Quantity {
   const unit = q.code ?? q.unit ?? "";
   return {
     ...q,
-    unit: WIRE_DURATION_LABELS[unit]?.[q.value === 1 ? 0 : 1] ?? q.unit,
+    unit: ENGLISH_COURSE.timeUnit(unit, q.value ?? 2) ?? q.unit,
     system: q.system ?? "http://unitsofmeasure.org",
     code: unit,
   };

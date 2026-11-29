@@ -1,3 +1,5 @@
+import { getMedicationLexerLocalePack } from "./lexer/locale";
+import { inferMedicationLocale } from "./locale-detection";
 import adviceTerminologySource from "./advice-terminology.json";
 import adviceRulesSource from "./advice-rules.json";
 import { lexInput } from "./lexer/lex";
@@ -851,7 +853,7 @@ function referentIdentity(argument: AdviceArgument): string {
   const text = normalizeLoosePhraseKey(argument.text || argument.normalized || "");
   // Remove only non-contrasting articles. Distinct ordinals and other/another
   // remain part of the identity: a first capsule is not a second tablet.
-  return text.replace(/^(?:the|an?|some)\s+/u, "");
+  return getAdviceLocaleAdapter(inferMedicationLocale(text)).referentIdentity?.(text) ?? text;
 }
 
 function framesShareMaterialReferent(
@@ -1439,12 +1441,12 @@ function bodySiteAdviceArgument(text: string): AdviceArgument | undefined {
       i18n: { en: cleaned }
     };
   }
-  const match = withoutArticle.match(/^(.+?)\s+(and|or)\s+(.+)$/iu);
+  const match = getAdviceLocaleAdapter(inferMedicationLocale(withoutArticle)).siteCoordination?.(withoutArticle);
   if (!match) return undefined;
-  const left = resolveOne(withoutNominalArticle(match[1]));
-  const right = resolveOne(withoutNominalArticle(match[3]));
+  const left = resolveOne(withoutNominalArticle(match.left));
+  const right = resolveOne(withoutNominalArticle(match.right));
   if (!(left?.coding || left?.definition) || !(right?.coding || right?.definition)) return undefined;
-  const connector = match[2].toLowerCase();
+  const connector = match.connector;
   const leftI18n = left.definition?.i18n ?? left.coding?.i18n;
   const rightI18n = right.definition?.i18n ?? right.coding?.i18n;
   const coordinatedI18n = composeLocalizedRecords(
@@ -1674,11 +1676,8 @@ function parseAdviceRelation(value: string | undefined): AdviceRelation | undefi
 function normalizeWords(text: string): string[] {
   const normalized = normalizeAdditionalInstructionKey(text);
   if (!normalized) return [];
-  // Thai has no obligatory word spaces. Reuse the SAME locale lexicon that
-  // supplies HPSG daughters instead of treating an entire Thai directive as
-  // one unknown word. Preserve the actual lexical surfaces for source-backed
-  // arguments; this advice layer must not invent a different segmentation.
-  if (/[฀-๿]/u.test(text)) {
+  // The registered pack owns segmentation; advice reuses its lexical surfaces.
+  if (getMedicationLexerLocalePack(inferMedicationLocale(text, "en"))?.requiresWordSegmentation) {
     const tokens = lexInput(text);
     const words = tokens
       .map((token) => token.original.toLowerCase().trim())

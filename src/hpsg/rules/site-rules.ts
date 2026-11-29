@@ -1,3 +1,4 @@
+import { monthlyOrdinalWeekdayParts } from "./timing-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
@@ -581,22 +582,7 @@ export function siteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           tokensAvailable(context, start, amount.numericIndex + 1 - start)) return signs;
     }
     const firstAfterAnchor = context.tokens[start + 1];
-    let ordinalCursor = start + 1;
-    const article = context.tokens[ordinalCursor];
-    if (article && normalizeTokenLower(article) === "the") ordinalCursor += 1;
-    const ordinalToken = context.tokens[ordinalCursor];
-    const weekdayToken = context.tokens[ordinalCursor + 1];
-    const ofToken = context.tokens[ordinalCursor + 2];
-    const recurrenceToken = context.tokens[ordinalCursor + 3];
-    const monthToken = context.tokens[ordinalCursor + 4];
-    if (ordinalToken && weekdayToken && ofToken && recurrenceToken && monthToken &&
-        /^(?:first|second|third|fourth|last)$/u.test(normalizeTokenLower(ordinalToken)) &&
-        getDayOfWeekMeaning(weekdayToken)?.length === 1 &&
-        normalizeTokenLower(ofToken) === "of" &&
-        /^(?:each|every)$/u.test(normalizeTokenLower(recurrenceToken)) &&
-        /^months?$/u.test(normalizeTokenLower(monthToken))) {
-      return signs;
-    }
+    if (monthlyOrdinalWeekdayParts(context, start + 1)) return signs;
     const secondAfterAnchor = context.tokens[start + 2];
     const firstAfterAnchorLower = firstAfterAnchor && !context.state.consumed.has(firstAfterAnchor.index)
       ? normalizeTokenLower(firstAfterAnchor)

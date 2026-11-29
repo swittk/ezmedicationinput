@@ -1,3 +1,4 @@
+import { compileMedicationDateLexicon, type MedicationDateLexicon, type MedicationDateLexicalFeatures } from "../date-interpretation";
 import { baseLanguageTag, localizedConfig } from "../localization";
 import { inferMedicationLocale } from "../locale-detection";
 import { listMedicationInstructionActions } from "../instruction-action-terminology";
@@ -18,6 +19,13 @@ export interface MedicationLexerLocalePack {
   locale: string;
   apply(tokens: readonly LexToken[], input: string): LexToken[];
   listLexemes?(): MedicationLocaleLexeme[];
+  /** Word boundaries require this pack before advice can select lexical heads. */
+  requiresWordSegmentation?: boolean;
+  defaultCalendars?: string[];
+  /** Declarative lexical slots for the existing structural date grammar. */
+  dateLexicon?: MedicationDateLexicon;
+  /** Prepared once by registration, never compiled on a parse path. */
+  dateLexicalFeatures?: MedicationDateLexicalFeatures;
 }
 
 const LOCALE_PACKS = new Map<string, MedicationLexerLocalePack>();
@@ -25,7 +33,9 @@ let localePackRevision = 0;
 
 export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePack): void {
   const locale = baseLanguageTag(pack.locale) ?? pack.locale.toLowerCase();
-  LOCALE_PACKS.set(locale, { ...pack, locale });
+  LOCALE_PACKS.set(locale, { ...pack, locale,
+    ...(pack.dateLexicon ? { dateLexicalFeatures: compileMedicationDateLexicon(pack.dateLexicon) } : {})
+  });
   localePackRevision += 1;
 }
 
@@ -81,6 +91,8 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
 
 registerMedicationLexerLocalePack({
   locale: "th",
+  requiresWordSegmentation: true,
+  defaultCalendars: ["buddhist", "gregory"],
   apply: applyThaiLocaleLexicon,
   listLexemes: () => listThaiMedicationLocaleLexemes("th")
 });

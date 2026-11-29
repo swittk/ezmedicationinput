@@ -1,3 +1,5 @@
+import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-action-locale-adapter";
+import { localizedValue } from "./localization";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
 import { mergeI18nRecords } from "./fhir-translations";
 import { resolveSymptomDefinition } from "./symptom-terminology";
@@ -16,6 +18,7 @@ import {
 import type { BodySiteLocativeRelation } from "./relation-terminology";
 import {
   BODY_SITE_ADJECTIVE_SUFFIXES,
+  BODY_SITE_SPATIAL_HEADS, BODY_SITE_PARTITIVE_HEAD_LEMMAS, BODY_SITE_ATTRIBUTIVE_LATERALITY,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIXES,
   BODY_SITE_DISPLAY_PENALTY_WORDS,
@@ -271,22 +274,21 @@ function composeClinicalAttributiveSite(
   const words = normalized.split(/\s+/u).filter(Boolean);
   if (words.length < 2) return undefined;
   for (let start = 1; start < words.length; start += 1) {
-    const noun = words.slice(start).join(" ");
-    const definition = lookupDefinitionForCanonical(noun, customSiteMap);
-    const headThai = definition?.i18n?.th;
-    if (!headThai) continue;
-    const qualifiers: string[] = [];
-    let licensed = true;
-    for (const word of words.slice(0, start)) {
-      const predicate = SITE_RESTRICTION_PREDICATES.get(word);
-      const symptom = resolveSymptomDefinition(word);
-      const thai = predicate?.i18n?.th ?? symptom?.conditionI18n?.th;
-      if (!thai) { licensed = false; break; }
-      qualifiers.push(thai);
+    const definition = lookupDefinitionForCanonical(words.slice(start).join(" "), customSiteMap);
+    if (!definition?.i18n) continue;
+    const modifiers = words.slice(0, start).map(word =>
+      SITE_RESTRICTION_PREDICATES.get(word)?.i18n ?? resolveSymptomDefinition(word)?.conditionI18n);
+    if (modifiers.some(value => !value)) continue;
+    const result: Record<string, string> = {};
+    for (const adapter of registeredInstructionActionLocaleAdapters()) {
+      if (!adapter.composeAttributiveSite) continue;
+      const head = localizedValue(definition.i18n, adapter.locale);
+      if (!head) continue;
+      const qualifiers = modifiers.map(value => localizedValue(value, adapter.locale));
+      if (qualifiers.some(value => !value)) continue;
+      result[adapter.locale] = adapter.composeAttributiveSite(head, qualifiers as string[], normalized);
     }
-    if (licensed && qualifiers.length) {
-      return { en: normalized, th: `${headThai}ที่${qualifiers.join("และ")}` };
-    }
+    if (Object.keys(result).length) return result;
   }
   return undefined;
 }
@@ -314,7 +316,7 @@ function scoreBodySitePhrase(phrase: string): number {
   if (!Array.from(BODY_SITE_DISPLAY_PENALTY_WORDS).some((word) => lower.includes(word))) {
     score += 3;
   }
-  if (!lower.includes(" of ")) {
+  if (!words.some(word => BODY_SITE_PARTITIVE_CONNECTORS.has(word))) {
     score += 1;
   }
   if (words.length <= 2) {
@@ -543,7 +545,7 @@ function parseBodySiteFeatures(
     };
   }
 
-  const areaRelation = firstWord && (firstWord === "area" || firstWord === "region")
+  const areaRelation = firstWord && BODY_SITE_SPATIAL_HEADS.has(firstWord)
     ? matchBodySiteLocativeRelation(words, 1)
     : undefined;
   if (areaRelation && words.length > 1 + areaRelation.length) {
@@ -583,7 +585,7 @@ function parseBodySiteFeatures(
     words[2] !== undefined &&
     BODY_SITE_PARTITIVE_CONNECTORS.has(words[2])
   ) {
-    const head = words[1] === "sides" ? "side" : words[1];
+    const head = BODY_SITE_PARTITIVE_HEAD_LEMMAS[words[1]] ?? words[1];
     const wholeText = words.slice(3).join(" ");
     return {
       kind: "partitive",
@@ -598,7 +600,7 @@ function parseBodySiteFeatures(
   const partRelation = words.length > 1 ? normalizeBodySiteRelation(firstWord) : undefined;
   const registeredPart = partRelation && BODY_SITE_SPATIAL_RELATION_CODINGS.has(partRelation);
   const directDefinition = words.length > 1 &&
-      (registeredPart || firstWord === "left" || firstWord === "right")
+      (registeredPart || BODY_SITE_ATTRIBUTIVE_LATERALITY.has(firstWord))
     ? lookupDefinitionForCanonical(normalized, customSiteMap) : undefined;
   if (directDefinition && !directDefinition.coding?.code && partRelation && registeredPart) {
     const wholeText = words.slice(1).join(" ");
@@ -613,7 +615,7 @@ function parseBodySiteFeatures(
 
   if (
     words.length > 1 &&
-    (firstWord === "left" || firstWord === "right") &&
+    BODY_SITE_ATTRIBUTIVE_LATERALITY.has(firstWord) &&
     !directDefinition?.coding?.code
   ) {
     const wholeText = words.slice(1).join(" ");
@@ -625,7 +627,7 @@ function parseBodySiteFeatures(
         finer?.kind === "partitive" && finer.attributive && finer.whole.coding?.code) {
       return {
         kind: "partitive",
-        part: `${firstWord} side`,
+        part: BODY_SITE_ATTRIBUTIVE_LATERALITY.get(firstWord)!,
         relationKey: "side",
         whole: buildNominalFeatures(wholeText, wholeCanonical, undefined, customSiteMap),
         attributive: true
@@ -636,46 +638,12 @@ function parseBodySiteFeatures(
   return buildNominalFeatures(text, normalized, coding, customSiteMap);
 }
 
-function renderNominalObject(features: BodySiteNominalFeatures): string {
-  return features.article === "bare" ? features.text : `the ${features.text}`;
-}
-
-function renderBodySiteObject(
-  features: BodySiteFeatureStructure
-): string {
-  switch (features.kind) {
-    case "locative": {
-      const surface = getBodySiteRelationRealization(features.relation, "en")?.surface ?? features.relation;
-      return `${surface} ${renderBodySiteObject(features.target)}`;
-    }
-    case "partitive":
-      if (features.attributive) {
-        const side = features.part.split(/\s+/u)[0] ?? features.part;
-        return features.whole.article === "bare"
-          ? `${side} ${features.whole.text}`
-          : `the ${side} ${features.whole.text}`;
-      }
-      return `${
-        features.part.startsWith("both") || features.part.startsWith("bilateral")
-          ? features.part
-          : `the ${features.part}`
-      } of ${renderNominalObject(features.whole)}`;
-    case "nominal":
-      return renderNominalObject(features);
-  }
+function renderBodySiteObject(features: BodySiteFeatureStructure): string {
+  return getInstructionActionLocaleAdapter("en").bodySiteObject!(features);
 }
 
 function featureDisplayText(features: BodySiteFeatureStructure): string {
-  switch (features.kind) {
-    case "locative":
-      return `${features.relation} ${featureDisplayText(features.target)}`;
-    case "partitive":
-      return features.attributive
-        ? `${features.part.split(/\s+/u)[0] ?? features.part} ${features.whole.text}`
-        : `${features.part} of ${features.whole.text}`;
-    case "nominal":
-      return features.text;
-  }
+  return getInstructionActionLocaleAdapter("en").bodySiteDisplay!(features);
 }
 
 function resolveFeatureCoding(
@@ -803,8 +771,7 @@ const BODY_SITE_QUALIFIER_MATCHERS: readonly BodySiteQualifierMatcher[] = (() =>
     const surfaces = [
       definition.canonical,
       ...definition.aliases,
-      definition.realization.en?.surface,
-      definition.realization.th?.surface
+      ...objectEntries(definition.realization).map(([, value]) => value?.surface)
     ];
     for (const surface of surfaces) {
       const normalizedSurface = surface ? normalizeBodySiteKey(surface) : "";
@@ -885,26 +852,19 @@ export function formBodySiteRestriction(
 
 /** Realize a typed restriction by lexical identity, never by re-parsing prose.
  * @param restriction Typed site-local relative clause.
- * @param locale English or Thai output locale.
+ * @param locale Registered output locale.
  */
-export function realizeBodySiteRestriction(restriction: BodySiteRestriction, locale: "en" | "th"): string | undefined {
+export function realizeBodySiteRestriction(restriction: BodySiteRestriction, locale: string): string | undefined {
   const predicate = restriction.predicate;
   const lexical = predicate.lemma ? SITE_RESTRICTION_PREDICATES_BY_LEMMA.get(predicate.lemma) : undefined;
   const symptom = predicate.lemma ? resolveSymptomDefinition(predicate.lemma) : undefined;
   const relation = getBodySiteRelationRealization(restriction.relation, locale)?.surface ?? restriction.relation;
-  if (locale === "en") {
-    const normalized = predicate.form !== "existential"
-      ? lexical?.i18n?.en ?? symptom?.conditionI18n?.en : undefined;
-    return normalized ? `${relation} ${normalized}` : restriction.sourceText.trim() || `${relation} ${predicate.text}`;
-  }
-  const completeCondition = symptom?.conditionI18n?.th;
-  const localized = lexical?.i18n?.th ?? completeCondition ?? symptom?.i18n?.th ??
-    (/^[\u0E00-\u0E7F]/u.test(predicate.text.trim()) ? predicate.text.trim() : undefined);
-  // Condition translations are already complete predicates (e.g. มีผื่น,
-  // เป็นสิว); prefix มี only when realizing a bare existential symptom noun.
-  const existentialLead = predicate.form === "existential" &&
-    localized !== completeCondition && !localized?.startsWith("มี") ? "มี" : "";
-  return localized ? `${relation}${existentialLead}${localized}` : undefined;
+  return getInstructionActionLocaleAdapter(locale).bodySiteRestriction?.({
+    restriction, relation,
+    predicateTranslation: localizedValue(lexical?.i18n, locale),
+    conditionTranslation: localizedValue(symptom?.conditionI18n, locale),
+    symptomTranslation: localizedValue(symptom?.i18n, locale)
+  });
 }
 
 function resolveQualifiedBodySite(

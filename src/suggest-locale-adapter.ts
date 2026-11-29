@@ -1,3 +1,4 @@
+import { WORKFLOW_ACTION_RELATION_LEADS } from "./hpsg/lexical-classes";
 import { baseLanguageTag } from "./localization";
 import { RouteCode } from "./types";
 
@@ -11,6 +12,10 @@ export interface SuggestLocaleUnitRoutePair {
 export interface SuggestLocaleAdapter {
   locale: string;
   acceptsSurface(surface: string): boolean;
+  directTimeSuggestions?(input: string, limit: number): string[] | undefined;
+  directRelationSuggestions?(input: string, events: string[],
+    acceptsEvent: (relation: string, event: string) => boolean, limit: number): string[] | undefined;
+  actionDisplay?(display: string, custom: boolean): string | undefined;
   unitSuggestionUsesLocaleLexemes: boolean;
   includeEyeAbbreviations: boolean;
   preferRawSiteMapSurfaces: boolean;
@@ -57,10 +62,7 @@ const GENERIC_ADAPTER: SuggestLocaleAdapter = {
   compactRelationSuggestions: false,
   routeSuggestionsEnabled: false,
   tailLexemeSuggestionsEnabled: false,
-  matchBodySiteInput(input) {
-    const match = input.match(/^(.*?(?:\binto\b|\bto\b|\bat\b|\bon\b|\bin\b))\s*(.*)$/iu);
-    return match ? { lead: match[1].trim(), partial: (match[2] ?? "").trim() } : undefined;
-  },
+  matchBodySiteInput: () => undefined,
   joinBodySite: (lead, surface) => `${lead} ${surface}`.trim(),
   directPrnCompletion: () => undefined,
   buildUnitCandidate: (prefix, dose, surface) => `${prefix}${dose} ${surface}`,
@@ -72,9 +74,95 @@ const GENERIC_ADAPTER: SuggestLocaleAdapter = {
   appendPrn: (base) => base
 };
 
+function directTimeSuggestions(input: string, limit: number): string[] | undefined {
+  const normalized = input.trim().replace(/\s+/gu, " ");
+  const match = normalized.match(/^(.*?)(?:at|@)\s*(\d{1,2})(?::(\d{0,2}))?$/i);
+  if (!match) return undefined;
+  const leading = (match[1] ?? "").trim().replace(/\s+/gu, " ");
+  const hour = Number.parseInt(match[2], 10);
+  if (!Number.isFinite(hour) || hour < 0 || hour > 23) return [];
+  const rawMinute = match[3];
+  const minute = rawMinute === undefined || rawMinute === ""
+    ? "00"
+    : rawMinute.length === 1
+      ? `${rawMinute}0`
+      : rawMinute;
+  if (Number.parseInt(minute, 10) > 59) return [];
+  const lead = leading ? `${leading} ` : "";
+  if (hour >= 1 && hour <= 12) {
+    return [`${lead}at ${hour}:${minute} am`, `${lead}at ${hour}:${minute} pm`].slice(0, limit);
+  }
+  return [`${lead}at ${hour < 10 ? `0${hour}` : String(hour)}:${minute}`].slice(0, limit);
+}
+
+const ENGLISH_RELATION_SURFACES:string[]=[];
+const ENGLISH_RELATION_MEMBERSHIP=new Set<string>();
+for(const surface of WORKFLOW_ACTION_RELATION_LEADS)if(surface.length>2){
+  ENGLISH_RELATION_SURFACES.push(surface);ENGLISH_RELATION_MEMBERSHIP.add(surface);
+}
+
+function directEnglishRelationSuggestions(
+  input: string,
+  events: string[],
+  relationAcceptsEventSurface: (relation: string, event: string) => boolean,
+  limit: number,
+): string[] | undefined {
+  const normalized = input.trim().replace(/\s+/gu, " ");
+  const words = normalized.split(" ");
+  if (!words.length) return undefined;
+  const relations = ENGLISH_RELATION_SURFACES;
+  const suggestions: string[] = [];
+  const seen = new Set<string>();
+  const add = (candidate: string) => {
+    const key = candidate.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    suggestions.push(candidate);
+  };
+
+  if (words.length >= 2 && ENGLISH_RELATION_MEMBERSHIP.has(words[words.length - 2].toLowerCase())) {
+    const relation = words[words.length - 2].toLowerCase();
+    const partial = words[words.length - 1].toLowerCase();
+    const base = words.slice(0, -2).join(" ");
+    for (const event of events) {
+      if (!event.toLowerCase().startsWith(partial) || !relationAcceptsEventSurface(relation, event)) continue;
+      add(`${base} ${relation} ${event}`.trim());
+      if (suggestions.length >= limit) return suggestions;
+    }
+    return suggestions.length ? suggestions : undefined;
+  }
+
+  const partialRelation = words[words.length - 1].toLowerCase();
+  if (partialRelation.length < 3) return undefined;
+  const base = words.slice(0, -1).join(" ");
+  for (const relation of relations) {
+    if (!relation.startsWith(partialRelation)) continue;
+    for (const event of events) {
+      if (!relationAcceptsEventSurface(relation, event)) continue;
+      add(`${base} ${relation} ${event}`.trim());
+      if (suggestions.length >= limit) return suggestions;
+    }
+  }
+  return suggestions.length ? suggestions : undefined;
+}
+
 const EN_ADAPTER: SuggestLocaleAdapter = {
   ...GENERIC_ADAPTER,
   locale: "en",
+  directTimeSuggestions,
+  directRelationSuggestions: directEnglishRelationSuggestions,
+  matchBodySiteInput(input) {
+    const match = input.match(/^(.*?(?:\binto\b|\bto\b|\bat\b|\bon\b|\bin\b))\s*(.*)$/iu);
+    return match ? { lead: match[1].trim(), partial: (match[2] ?? "").trim() } : undefined;
+  },
+  directPrnCompletion(input, reasons, limit) {
+    const match = input.match(/^(.*?\b(?:prn|as needed(?: for)?))(?:\s+([^\s]+))?$/i);
+    if (!match) return undefined;
+    const partial = (match[2] ?? "").toLowerCase();
+    const matches = reasons.filter(reason => reason.startsWith(partial));
+    return matches.length ? matches.slice(0, limit).map(reason => `${match[1]} ${reason}`) : undefined;
+  },
+  actionDisplay: (display, custom) => custom ? display : display.toLowerCase(),
   acceptsSurface: (surface) => ASCII_ONLY.test(surface),
   unitSuggestionUsesLocaleLexemes: false,
   includeEyeAbbreviations: true,
@@ -111,6 +199,7 @@ const EN_ADAPTER: SuggestLocaleAdapter = {
 const TH_ADAPTER: SuggestLocaleAdapter = {
   ...GENERIC_ADAPTER,
   locale: "th",
+  directTimeSuggestions,
   acceptsSurface: (surface) => THAI_SCRIPT.test(surface),
   unitSuggestionUsesLocaleLexemes: true,
   preferRawSiteMapSurfaces: true,
@@ -119,7 +208,7 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
   matchBodySiteInput(input) {
     const match = input.match(/^(.*?(?:ที่|บริเวณ))\s*(.*)$/u);
     if (match) return { lead: match[1].trim(), partial: (match[2] ?? "").trim() };
-    return GENERIC_ADAPTER.matchBodySiteInput(input);
+    return EN_ADAPTER.matchBodySiteInput(input);
   },
   joinBodySite: (lead, surface) => `${lead}${surface}`,
   directPrnCompletion(input, reasons, limit) {
@@ -127,7 +216,7 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
     const marker = "เมื่อ";
     const symptomLeadText = "มีอาการ";
     const markerIndex = normalized.lastIndexOf(marker);
-    if (markerIndex < 0) return undefined;
+    if (markerIndex < 0) return EN_ADAPTER.directPrnCompletion(input, reasons, limit);
     const before = normalized.slice(0, markerIndex + marker.length);
     let tail = normalized.slice(markerIndex + marker.length);
     let symptomLead = "";

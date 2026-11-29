@@ -34,29 +34,6 @@ type RouteSnomedEntry = [
   { code: SNOMEDCTRouteCodes; display: string }
 ];
 
-const ROUTE_TEXT_OVERRIDES: Partial<Record<RouteCode, string>> = {
-  [RouteCode["Oral route"]]: "by mouth",
-  [RouteCode["Sublingual route"]]: "sublingual",
-  [RouteCode["Buccal route"]]: "buccal",
-  [RouteCode["Respiratory tract route (qualifier value)"]]: "inhalation",
-  [RouteCode["Nasal route"]]: "intranasal",
-  [RouteCode["Topical route"]]: "topical",
-  [RouteCode["Transdermal route"]]: "transdermal",
-  [RouteCode["Subcutaneous route"]]: "subcutaneous",
-  [RouteCode["Intramuscular route"]]: "intramuscular",
-  [RouteCode["Intravenous route"]]: "intravenous",
-  [RouteCode["Per rectum"]]: "rectal",
-  [RouteCode["Per vagina"]]: "vaginal",
-  [RouteCode["Ophthalmic route"]]: "ophthalmic",
-  [RouteCode["Intravitreal route (qualifier value)"]]: "intravitreal"
-};
-
-function defaultRouteText(display: string): string {
-  const cleaned = display.replace(/\s*\(qualifier value\)/gi, "");
-  const withoutSuffix = cleaned.replace(/\b(route|use)\b/gi, "");
-  return withoutSuffix.replace(/\s+/g, " ").trim().toLowerCase();
-}
-
 const ROUTE_SNOMED_ENTRIES: RouteSnomedEntry[] = objectEntries(
   SNOMEDCTRouteCodes
 ).map(([display, code]) => {
@@ -76,17 +53,10 @@ export const ROUTE_SNOMED = objectFromEntries(
   ROUTE_SNOMED_ENTRIES
 ) as Record<RouteCode, { code: SNOMEDCTRouteCodes; display: string }>;
 
-export const ROUTE_TEXT = objectFromEntries(
-  ROUTE_SNOMED_ENTRIES.map(([routeCode, meta]) => [
-    routeCode,
-    ROUTE_TEXT_OVERRIDES[routeCode] ?? defaultRouteText(meta.display)
-  ])
-) as Record<RouteCode, string>;
+const REGISTERED_ROUTE_TEXT: Readonly<Record<string, string>> = lexicalVocabulary.routeLexicon.text;
+export const ROUTE_TEXT = objectFromEntries(ROUTE_SNOMED_ENTRIES.map(([code, meta]) =>
+  [code, REGISTERED_ROUTE_TEXT[code] ?? meta.display] as const)) as Record<RouteCode, string>;
 
-/**
- * Inverse lookup so that SNOMED codes flowing in from FHIR can be mapped back
- * into our internal RouteCode abstraction during round-tripping.
- */
 export const ROUTE_BY_SNOMED = objectFromEntries(
   ROUTE_SNOMED_ENTRIES.map(([routeCode, meta]) => [meta.code, routeCode])
 ) as Record<SNOMEDCTRouteCodes, RouteCode>;
@@ -111,125 +81,10 @@ export interface RouteSynonym {
 
 export const DEFAULT_ROUTE_SYNONYMS: Record<string, RouteSynonym> = (() => {
   const map: Record<string, RouteSynonym> = {};
-  const assign = (key: string | undefined, code: RouteCode) => {
-    if (!key) return;
-    const normalized = key.trim().toLowerCase();
-    if (!normalized || map[normalized]) {
-      return;
-    }
-    map[normalized] = { code, text: ROUTE_TEXT[code] };
-  };
-
-  const assignWithAdverb = (key: string | undefined, code: RouteCode) => {
-    assign(key, code);
-    if (!key) return;
-    const normalized = key.trim().toLowerCase();
-    if (!normalized) {
-      return;
-    }
-    if (!/^[a-z]+$/.test(normalized)) {
-      return;
-    }
-    if (normalized.length < 4 || normalized.endsWith("ly") || normalized.endsWith("eal")) {
-      return;
-    }
-    let adverb: string | undefined;
-    if (normalized.endsWith("ic")) {
-      adverb = normalized.replace(/ic$/, "ically");
-    } else {
-      adverb = `${normalized}ly`;
-    }
-    assign(adverb, code);
-  };
-
-  const registerVariants = (value: string | undefined, code: RouteCode) => {
-    if (!value) return;
-    assignWithAdverb(value, code);
-    const withoutParens = value
-      .replace(/[()]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    assignWithAdverb(withoutParens, code);
-    const withoutCommas = value
-      .replace(/,/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    assignWithAdverb(withoutCommas, code);
-    const withoutPunctuation = value
-      .replace(/[().,-]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    assignWithAdverb(withoutPunctuation, code);
-  };
-
-  registerVariants("po", RouteCode["Oral route"]);
-  registerVariants("oral", RouteCode["Oral route"]);
-  registerVariants("by mouth", RouteCode["Oral route"]);
-  registerVariants("per os", RouteCode["Oral route"]);
-  registerVariants("sl", RouteCode["Sublingual route"]);
-  registerVariants("s.l.", RouteCode["Sublingual route"]);
-  registerVariants("sublingual", RouteCode["Sublingual route"]);
-  registerVariants("buccal", RouteCode["Buccal route"]);
-  registerVariants("inh", RouteCode["Respiratory tract route (qualifier value)"]);
-  registerVariants("inhalation", RouteCode["Respiratory tract route (qualifier value)"]);
-  registerVariants("inhaled", RouteCode["Respiratory tract route (qualifier value)"]);
-  registerVariants("iv", RouteCode["Intravenous route"]);
-  registerVariants("ivp", RouteCode["Intravenous route"]);
-  registerVariants("ivpb", RouteCode["Intravenous route"]);
-  registerVariants("iv push", RouteCode["Intravenous route"]);
-  registerVariants("iv bolus", RouteCode["Intravenous route"]);
-  registerVariants("iv drip", RouteCode["Intravenous route"]);
-  registerVariants("intravenous", RouteCode["Intravenous route"]);
-  registerVariants("im", RouteCode["Intramuscular route"]);
-  registerVariants("im injection", RouteCode["Intramuscular route"]);
-  registerVariants("intramuscular", RouteCode["Intramuscular route"]);
-  registerVariants("sc", RouteCode["Subcutaneous route"]);
-  registerVariants("sq", RouteCode["Subcutaneous route"]);
-  registerVariants("subq", RouteCode["Subcutaneous route"]);
-  registerVariants("subcut", RouteCode["Subcutaneous route"]);
-  registerVariants("subcutaneous", RouteCode["Subcutaneous route"]);
-  registerVariants("ใต้ผิวหนัง", RouteCode["Subcutaneous route"]);
-  registerVariants("เข้าใต้ผิวหนัง", RouteCode["Subcutaneous route"]);
-  registerVariants("in", RouteCode["Nasal route"]);
-  registerVariants("intranasal", RouteCode["Nasal route"]);
-  registerVariants("nasal", RouteCode["Nasal route"]);
-  registerVariants("top", RouteCode["Topical route"]);
-  registerVariants("topical", RouteCode["Topical route"]);
-  registerVariants("td", RouteCode["Transdermal route"]);
-  registerVariants("patch", RouteCode["Transdermal route"]);
-  registerVariants("transdermal", RouteCode["Transdermal route"]);
-  registerVariants("pr", RouteCode["Per rectum"]);
-  registerVariants("rectal", RouteCode["Per rectum"]);
-  registerVariants("supp", RouteCode["Per rectum"]);
-  registerVariants("suppo", RouteCode["Per rectum"]);
-  registerVariants("suppository", RouteCode["Per rectum"]);
-  registerVariants("suppositories", RouteCode["Per rectum"]);
-  registerVariants("ทางทวารหนัก", RouteCode["Per rectum"]);
-  registerVariants("pv", RouteCode["Per vagina"]);
-  registerVariants("vaginal", RouteCode["Per vagina"]);
-  registerVariants("ทางช่องคลอด", RouteCode["Per vagina"]);
-  registerVariants("oph", RouteCode["Ophthalmic route"]);
-  registerVariants("ophth", RouteCode["Ophthalmic route"]);
-  registerVariants("ophthalmic", RouteCode["Ophthalmic route"]);
-  registerVariants("ocular", RouteCode["Ophthalmic route"]);
-  registerVariants("intravitreal", RouteCode["Intravitreal route (qualifier value)"]);
-  registerVariants("intravitreal injection", RouteCode["Intravitreal route (qualifier value)"]);
-  registerVariants("ivt", RouteCode["Intravitreal route (qualifier value)"]);
-
-  for (const [routeCode, meta] of ROUTE_SNOMED_ENTRIES) {
-    const display = meta.display.toLowerCase();
-    registerVariants(display, routeCode);
-    const withoutQualifier = display.replace(/\s*\(qualifier value\)/g, "").trim();
-    registerVariants(withoutQualifier, routeCode);
-    const withoutSuffix = withoutQualifier
-      .replace(/\b(route|use)\b/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-    registerVariants(withoutSuffix, routeCode);
-    const withoutPer = withoutSuffix.replace(/^per\s+/, "").trim();
-    registerVariants(withoutPer, routeCode);
+  for (const entry of lexicalVocabulary.routeLexicon.synonyms) {
+    const code = entry.code as RouteCode;
+    for (const surface of entry.forms) map[surface] = { code, text: ROUTE_TEXT[code] };
   }
-
   return map;
 })();
 

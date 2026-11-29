@@ -1,6 +1,7 @@
+import { inferMedicationLocale } from "../locale-detection";
 import {
   medicationGuardLeadLexeme, medicationConditionAtomLexeme, conditionSourceLexemes, conditionNegationPrefixLength,
-  medicationGuardClauseBoundary, MEDICATION_GUARD_BOUNDARIES
+  medicationGuardClauseBoundary, medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures
 } from "../medication-condition";
 import { lexInput } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
@@ -589,6 +590,7 @@ export interface ParsedMedicationGuard {
 }
 interface GuardHead { name: string; unit?: string }
 interface GuardConstituentContext {
+  lexicon: MedicationConditionLexicalFeatures;
   source: string;
   range: { start: number; end: number };
   /** Licensed by a registered withholding action with a medication-dose object. */
@@ -661,7 +663,7 @@ function guardFinalPredicateMaximumScope(value: HpsgGuardExpression, options?: P
   return value.value.kind === "state" && Boolean(resolveSymptomDefinition(
       value.value.name, options?.prnReasonMap, options?.symptomMap)) ||
     value.dayInvariant === true || value.value.kind === "text" &&
-      medicationConditionAtomLexeme(value.value.text).licensesBareIf === true
+      medicationConditionAtomLexeme(value.value.text, medicationConditionLexicalFeatures(options?.locale)).licensesBareIf === true
     ? "condition" : "unresolved";
 }
 
@@ -796,7 +798,7 @@ function guardPredicateConstituent(
   const atom = (from: number, to: number): HpsgSign | undefined => {
     const members = tokenRange(from, to);
     if (!members.length) return undefined;
-    const prefixLength = conditionNegationPrefixLength(context.source.slice(from, to));
+    const prefixLength = conditionNegationPrefixLength(context.source.slice(from, to), context.lexicon);
     if (prefixLength !== undefined) {
       const negatorTokens = tokenRange(from, from + prefixLength);
       const complement = atom(from + prefixLength, to);
@@ -807,9 +809,9 @@ function guardPredicateConstituent(
       }
     }
     return lexicalSign({ type: "guard-predicate-sign", rule: "hpsg.lex.guard.predicate-atom", tokens: members,
-      synsem: { head: {}, valence: {}, cont: { guard: medicationConditionAtomLexeme(context.source.slice(from, to)) } }, score: members.length });
+      synsem: { head: {}, valence: {}, cont: { guard: medicationConditionAtomLexeme(context.source.slice(from, to), context.lexicon) } }, score: members.length });
   };
-  const whole = medicationConditionAtomLexeme(context.source.slice(start, end));
+  const whole = medicationConditionAtomLexeme(context.source.slice(start, end), context.lexicon);
   if (whole.licensesBareIf && whole.expression?.kind === "predicate" &&
       whole.expression.value.kind === "text" && !whole.expression.dayInvariant) return atom(start, end);
   const nodes: HpsgSign[] = [], operators: HpsgSign[] = [];
@@ -821,7 +823,7 @@ function guardPredicateConstituent(
     if (!mother) return false;
     nodes.push(mother); return true;
   };
-  for (const term of conditionSourceLexemes(context.source, start, end)) {
+  for (const term of conditionSourceLexemes(context.source, start, end, context.lexicon)) {
     if (!term.operator) {
       const sign = atom(term.start, term.end);
       if (!sign) return undefined;
@@ -852,15 +854,16 @@ export function parseMedicationGuard(
   source: string, existingTokens?: Token[], withholdingConsequent?: true, options?: ParseOptions,
   scope?: { relation: AdviceRelation; start: number; markerEnd: number; end?: number }
 ): ParsedMedicationGuard | undefined {
+  const lexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(source));
   const lead = scope ? { start: scope.start, end: scope.markerEnd,
     marker: scope.relation === AdviceRelation.Unless ? "unless" as const : "if" as const }
-    : medicationGuardLeadLexeme(source, withholdingConsequent);
+    : medicationGuardLeadLexeme(source, withholdingConsequent, lexicon);
   if (!lead) return undefined;
   let end = scope?.end ?? source.length, tail = source.slice(lead.end, end);
-  const alternateCue = MEDICATION_GUARD_BOUNDARIES.alternative.exec(tail);
+  const alternateCue = lexicon.boundaries.alternative.exec(tail);
   const alternative = alternateCue ? { start: lead.end + alternateCue.index,
     end: lead.end + alternateCue.index + alternateCue[0].length } : undefined;
-  const noDose = MEDICATION_GUARD_BOUNDARIES.noDoseConsequent.exec(tail);
+  const noDose = lexicon.boundaries.noDoseConsequent.exec(tail);
   const otherwise = noDose ? { start: lead.end + noDose.index,
     end: lead.end + noDose.index + noDose[0].length } : undefined;
   if (otherwise || alternative) {
@@ -902,7 +905,7 @@ export function parseMedicationGuard(
       delimitedConsequent = Boolean(match && (!match.definition.procedural ||
         contextualDoseLexicalEnd(tokens, next + match.length, options) !== undefined));
       if (delimitedConsequent) {
-        const context: GuardConstituentContext = { source, range: { start: lead.start, end },
+        const context: GuardConstituentContext = { source, lexicon, range: { start: lead.start, end },
           ...(withholdingConsequent ? { withholdingConsequent } : {}) };
         const predicate = guardPredicateConstituent(context, tokens, lead.end, end);
         scopedGuard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
@@ -929,7 +932,7 @@ export function parseMedicationGuard(
       if (consequentIndex > 0 && tokens[consequentIndex - 1].sourceStart >= lead.end &&
           ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[consequentIndex - 1]))) consequentIndex--;
       const consequentStart = tokens[consequentIndex].sourceStart;
-      const context: GuardConstituentContext = { source, range: { start: lead.start, end: consequentStart },
+      const context: GuardConstituentContext = { source, lexicon, range: { start: lead.start, end: consequentStart },
         ...(withholdingConsequent ? { withholdingConsequent } : {}) };
       const predicate = guardPredicateConstituent(context, tokens, lead.end, consequentStart);
       const guard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
@@ -958,7 +961,7 @@ export function parseMedicationGuard(
         maximumOccurrenceAt(lexicalContext, index, maximumHead);
       if (!maximum) continue;
       const capStart = token.sourceStart;
-      const context: GuardConstituentContext = { source, range: { start: lead.start, end: capStart },
+      const context: GuardConstituentContext = { source, lexicon, range: { start: lead.start, end: capStart },
         ...(withholdingConsequent ? { withholdingConsequent } : {}) };
       const predicate = guardPredicateConstituent(context, tokens, lead.end, capStart);
       // Marker-sensitive guard composition licenses the preceding predicate;
@@ -979,7 +982,7 @@ export function parseMedicationGuard(
       break;
     }
   }
-  const context: GuardConstituentContext = { source, range: { start: lead.start, end },
+  const context: GuardConstituentContext = { source, lexicon, range: { start: lead.start, end },
     ...(withholdingConsequent ? { withholdingConsequent } : {}) };
   const predicate = scopedGuard ? undefined : guardPredicateConstituent(context, tokens, lead.end, end);
   const sign = scopedGuard ?? (predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate));

@@ -1,3 +1,4 @@
+import { getInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import {
   ResolvedBodySitePhrase,
   resolveBodySitePhrase
@@ -171,33 +172,12 @@ const POSTCOORDINATABLE_RELATION_CODES = new Set(
   Object.keys(RELATION_TEXT_BY_TOPOGRAPHICAL_MODIFIER_CODE)
 );
 
-const LATERALITY_TEXT_BY_CODE: Record<string, string> = {
+const LATERALITY_TEXT_BY_CODE: Record<string, "left" | "right" | "both"> = {
   [SNOMED_CT_LEFT_QUALIFIER_CODE]: "left",
   [SNOMED_CT_RIGHT_QUALIFIER_CODE]: "right",
   [SNOMED_CT_BILATERAL_QUALIFIER_CODE]: "both"
 };
 
-const BODY_SITE_PLURALS: Record<string, string> = {
-  foot: "feet",
-  goosefoot: "goosefeet",
-  index: "indices",
-  tooth: "teeth"
-};
-
-function pluralizeBodySiteText(text: string): string {
-  const normalized = text.trim();
-  const irregular = BODY_SITE_PLURALS[normalized];
-  if (irregular) {
-    return irregular;
-  }
-  if (/[^aeiou]y$/i.test(normalized)) {
-    return `${normalized.slice(0, -1)}ies`;
-  }
-  if (/(s|x|z|ch|sh)$/i.test(normalized)) {
-    return `${normalized}es`;
-  }
-  return `${normalized}s`;
-}
 
 function toBodySiteCode(coding: FhirCoding | BodySiteCode | undefined): BodySiteCode | undefined {
   if (!coding?.code) {
@@ -630,21 +610,7 @@ function buildSpatialRelationDisplayText(
   if (!relationText || !targetText) {
     return undefined;
   }
-  switch (relationText) {
-    case "above":
-    case "around":
-    case "behind":
-    case "below":
-    case "beneath":
-    case "between":
-    case "inside":
-    case "near":
-    case "outside":
-    case "under":
-      return `${relationText} ${targetText}`;
-    default:
-      return `${relationText} of ${targetText}`;
-  }
+  return getInstructionActionLocaleAdapter("en").bodySiteSpatialText?.(relationText, targetText, "locative");
 }
 
 export function buildBodySiteTopographicalModifierCoding(
@@ -748,8 +714,7 @@ export function bodySiteTextWithLaterality(text: string, lateralityCode: string)
     if (registered) return registered;
   }
   return text && laterality
-    ? laterality === "both" ? `both ${pluralizeBodySiteText(text)}` : `${laterality} ${text}`
-    : undefined;
+    ? getInstructionActionLocaleAdapter("en").bodySiteLaterality?.(text, laterality) : undefined;
 }
 
 export function getBodySiteText(
@@ -769,15 +734,7 @@ export function getBodySiteText(
     const relationText =
       RELATION_TEXT_BY_TOPOGRAPHICAL_MODIFIER_CODE[parsed.topographicalModifier.modifierCode];
     if (siteText && relationText) {
-      switch (relationText) {
-        case "above":
-        case "below":
-          text = `${relationText} ${siteText}`;
-          break;
-        default:
-          text = `${relationText} of ${siteText}`;
-          break;
-      }
+      text = getInstructionActionLocaleAdapter("en").bodySiteSpatialText?.(relationText, siteText, "modifier");
     }
   }
   if (!text && parsed.laterality) {

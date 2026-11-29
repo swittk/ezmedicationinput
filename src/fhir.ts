@@ -1,3 +1,4 @@
+import { ENGLISH_COURSE } from "./locales/course/en";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity } from "./canonical/compile";
 import { resolveBodySiteRestrictionPredicate } from "./body-site-grammar";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
@@ -964,9 +965,10 @@ function activityTimingQuantityMinutes(extension: NonNullable<FhirR6TimingRepeat
   const value = extension?.valueQuantity?.value;
   const unit = extension?.valueQuantity?.code ?? extension?.valueQuantity?.unit;
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
-  if (!unit || unit === "min" || /^minutes?$/i.test(unit)) return value;
-  if (unit === "h" || /^hours?$/i.test(unit)) return value * 60;
-  if (unit === "d" || /^days?$/i.test(unit)) return value * 1440;
+  const durationUnit = getQuantityDurationUnit(extension?.valueQuantity);
+  if (!unit || durationUnit === FhirPeriodUnit.Minute) return value;
+  if (durationUnit === FhirPeriodUnit.Hour) return value * 60;
+  if (durationUnit === FhirPeriodUnit.Day) return value * 1440;
   return undefined;
 }
 
@@ -1336,25 +1338,7 @@ function buildFhirDoseRange(range: CanonicalDoseRange, unit: string | undefined)
 }
 
 function describeDurationUnit(unit: FhirPeriodUnit, value: number | undefined): string {
-  const plural = value !== 1;
-  switch (unit) {
-    case FhirPeriodUnit.Second:
-      return plural ? "seconds" : "second";
-    case FhirPeriodUnit.Minute:
-      return plural ? "minutes" : "minute";
-    case FhirPeriodUnit.Hour:
-      return plural ? "hours" : "hour";
-    case FhirPeriodUnit.Day:
-      return plural ? "days" : "day";
-    case FhirPeriodUnit.Week:
-      return plural ? "weeks" : "week";
-    case FhirPeriodUnit.Month:
-      return plural ? "months" : "month";
-    case FhirPeriodUnit.Year:
-      return plural ? "years" : "year";
-    default:
-      return unit;
-  }
+  return ENGLISH_COURSE.timeUnit(unit, value ?? 2) ?? unit;
 }
 
 function extensionChild(

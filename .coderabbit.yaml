@@ -45,6 +45,17 @@ reviews:
     # Remove this exclusion if any non-version package field changes.
     - "!package.json"
     - "!package-lock.json"
+    # Additional overlapping test suites remain in complete qualification;
+    # all production and handwritten FHIR files stay selected below 100 paths.
+    - "!test/advice.spec.ts"
+    - "!test/multi-dose-regimen.spec.ts"
+    - "!test/multiclause.spec.ts"
+    - "!test/opd-realization.spec.ts"
+    - "!test/parser.spec.ts"
+    - "!test/real-world-fuzz-2026-clinical-oracles.spec.ts"
+    - "!test/schedule-family-audit.spec.ts"
+    - "!test/thai-complex.spec.ts"
+    - "!test/topical-cosmetic-dogfood.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |
@@ -90,11 +101,18 @@ reviews:
         realization. Shared clinical meaning, typed HPSG composition, execution
         and FHIR projection stay language-neutral. Reuse the existing semantic
         owner across consumers; avoid symptom-only rescue branches, duplicate
-        clinical policy and speculative abstractions. When a fix touches locale-specific
-        recognition or realization, move that affected logic into the existing
-        language/lexical provider or reuse the existing typed lexical/grammar owner.
-        Keep this extraction local, preserve registered canonical tokens and verify
-        the provider path; no new scan, cache, parallel parser or framework.
+        clinical policy and speculative abstractions. All actual language-specific
+        recognition, script policy and wording must live in the existing registered
+        providers or declarative lexical features, including inherited code.
+        A closed stock-language table is insufficient for raw-source recognition
+        that an external provider must supply; use the existing registration seam.
+        Shared owners consume typed lexical facts and provider capabilities.
+        Registered terminology/translation data, default locale identifiers and
+        interchange compatibility are legitimate boundaries. Preserve canonical
+        tokens and source spans without repeated scans, a parallel parser or a
+        new framework. The preliminary third-language runtime demonstration is
+        an external extensibility check only: no built-in additional language,
+        exhaustive new-language grammar or hypothetical language review scope.
         Locale providers are plain
         immutable data; receiver rebinding and caller-misuse defenses are out of scope.
         Custom formatLong overrides own their returned whole-clause text; preserve

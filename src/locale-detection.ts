@@ -5,6 +5,8 @@ export interface MedicationLocaleDetector {
   test(text: string): boolean;
   priority?: number;
   joinsAdjacentSourceTokens?: boolean;
+  /** Preserve authored wording as this detected language's translation. */
+  preserveSourceI18n?: boolean;
 }
 
 const DETECTORS: MedicationLocaleDetector[] = [];
@@ -47,13 +49,15 @@ export function inferMedicationLocale(text: string, fallback = "en"): string {
   return baseLanguageTag(fallback) ?? fallback.toLowerCase();
 }
 
-/** Registered source languages keep their authored wording; English uses the
- * lexical definition's wording rather than overriding it with a surface form. */
+/** Registered source providers retain authored wording. Undetected default
+ * terminology keeps its existing lexical display. */
 export function withMedicationSourceI18n(
   sourceText: string, i18n: Record<string, string> | undefined
 ): Record<string, string> | undefined {
   const sourceLocale = inferMedicationLocale(sourceText, "en");
-  return sourceLocale === "en" ? i18n : { ...(i18n ?? {}), [sourceLocale]: sourceText };
+  const registration = DETECTOR_INDEX.get(sourceLocale);
+  const detector = registration && DETECTORS[registration.position];
+  return !detector || detector.preserveSourceI18n === false ? i18n : { ...(i18n ?? {}), [sourceLocale]: sourceText };
 }
 
 // Built-in Thai detector preserves historical auto-detection. Other languages can

@@ -68,15 +68,26 @@ language conditionals. Reuse existing locale registries; no second parser,
 full language-pack framework, or ordinary-path performance regression.
 The concrete EN/TH course realizers live under src/locales/course/ and use the existing SigLocalization registry.
 
-## Maintenance of touched language seams (2026-11-27)
+## Complete language-provider boundary (2026-11-29)
 
-When a fix touches locale-specific recognition or realization, move the affected
-logic into the existing language or lexical provider, or reuse the existing typed
-lexical/grammar owner. Shared composition, regimen binding, execution and FHIR
-remain locale-neutral. Use registered canonical tokens and language features.
-Keep the extraction local to the fix: no extra scan, cache, parallel parser,
-framework or unrelated rewrite. Preserve ordinary language behavior and verify
-the relevant registered-provider path.
+All actual language recognition, script policy and wording belongs to existing
+registered adapters, lexer packs or declarative lexical features, including
+inherited code. Shared HPSG composition, semantic graphs, canonical ownership,
+execution, FHIR, suggestions and formatting consume typed facts and provider
+capabilities. There is no exception for an old shared language branch. Registered
+terminology and translations, provider implementations, default locale identifiers
+and interchange compatibility are legitimate data boundaries.
+
+A raw-source recognizer must be expressible through the existing external
+provider registration when canonical lexical tokens do not already carry its
+meaning. Moving a regex into a closed stock table does not establish that boundary.
+Keep source evidence and ordinary English/Thai behavior; avoid a new grammar
+framework, parallel parser, repeated passes, broad scans or defensive machinery.
+
+The preliminary third-language demonstration is a private external runtime
+consumer. It proves generic dispatch and authored-source fallback without shipping
+a new supported locale, expanding the clinical acceptance surface, or creating
+review obligations for undeclared language features.
 
 ## Native course authority (2026-11-16)
 
@@ -387,8 +398,9 @@ Whole-course EN/TH words are a typed CourseLanguage facet on the existing
 SigLocalization registry. Shared canonical code computes clinical facts,
 dates, conditions and dose/rate scope only. Locale-owned modules in
 locales/course/ supply calendars, stages, temporal units, conjunctions,
-conditions, exclusions, rate/dose labels and technical fallbacks. A third
-language test covers registration and inheritance without a second parser.
+conditions, exclusions, rate/dose labels and technical fallbacks. An external runtime
+consumer can verify registration and inheritance without a second parser or a
+new supported production language.
 
 Performance validation covers representative public workflows against a
 relevant built baseline. Investigate reproducible regressions and practical

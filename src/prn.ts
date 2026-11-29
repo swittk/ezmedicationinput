@@ -1,3 +1,4 @@
+import { getInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import { CanonicalPrnReasonExpr } from "./types";
 import { baseLanguageTag, localizedValue } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
@@ -81,9 +82,7 @@ export function getLocalizedCanonicalPrnReasonText(
     const text = item.text?.trim();
     if (text && inferMedicationLocale(text, "en") === targetLocale) return text;
     const display = item.coding?.display?.trim();
-    if (display) return targetLocale === "en"
-      ? display.charAt(0).toLowerCase() + display.slice(1)
-      : display;
+    if (display) return getInstructionActionLocaleAdapter(locale).fallbackConceptDisplay?.(display) ?? display;
     return text;
   };
   const list = reasons?.length ? reasons : reason ? [reason] : [];

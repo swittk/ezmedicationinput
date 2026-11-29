@@ -1,3 +1,4 @@
+import { medicationConditionLexicalFeatures } from "../../medication-condition";
 import { resolveCompoundAdviceNominalEndingAt } from "../../advice";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
@@ -44,7 +45,7 @@ import {
   ACTION_COORDINATION_CONNECTORS,
   coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
-  OPEN_ENDED_WORDS,
+  OPEN_ENDED_MARKERS,
   OPEN_ENDED_COURSE_END_CONDITIONS,
   ALTERNATE_EVENT_CADENCES,
   CLOCK_LEAD_TOKENS,
@@ -77,7 +78,7 @@ import {
   FOOD_EVENT_ALIASES,
   FREQUENCY_ALTERNATIVE_CONNECTORS,
   LIST_SEPARATORS,
-  isThaiDaypartListSeparator,
+  isCompactDaypartListSeparator,
   MEAL_RELATION_BY_TOKEN,
   MEAL_TIMING_BY_RELATION,
   OCCURRENCE_COUNT_WORDS,
@@ -92,7 +93,6 @@ import {
   SLEEP_EVENT_ALIASES,
   WAKE_EVENT_ALIASES,
   CYCLE_COUNT_HEADS,
-  CYCLE_WORDS,
   sequenceConnectorEnd,
   TRAILING_PHASE_RELATION_ADVERBS
 } from "../lexical-classes";
@@ -140,13 +140,8 @@ function timingCodeForDailyFrequency(value: number): string | undefined {
   }
 }
 
-const MONTHLY_WEEKDAY_ORDINALS: Readonly<Record<string, 1 | 2 | 3 | 4 | -1>> = {
-  first: 1,
-  second: 2,
-  third: 3,
-  fourth: 4,
-  last: -1
-};
+const MONTHLY_WEEKDAY_ORDINALS = lexicalClasses.monthlyWeekdayOrdinals as
+  Readonly<Record<string, 1 | 2 | 3 | 4 | -1>>;
 
 export { followingCourseDurationHeaderAt } from "../timing-lexicon";
 
@@ -292,10 +287,10 @@ function nextMonthlyOrdinalWeekday(
   return occurrence.toISOString().slice(0, 10);
 }
 
-function monthlyOrdinalWeekdaySign(
+export function monthlyOrdinalWeekdayParts(
   context: HpsgClauseContext,
   start: number
-): HpsgSign | undefined {
+): { members: Token[]; weekday: FhirDayOfWeek; ordinal: 1 | 2 | 3 | 4 | -1 } | undefined {
   let cursor = start;
   const members: Token[] = [];
   const take = (expected?: string): Token | undefined => {
@@ -327,13 +322,19 @@ function monthlyOrdinalWeekdaySign(
 
   const recurrenceToken = context.tokens[cursor];
   const recurrence = recurrenceToken ? normalizeTokenLower(recurrenceToken) : "";
-  if ((recurrence !== "each" && recurrence !== "every") || !take()) return undefined;
+  if (!EVERY_INTERVAL_TOKENS.has(recurrence) || !take()) return undefined;
   const monthToken = context.tokens[cursor];
-  if (!monthToken || !/^months?$/u.test(normalizeTokenLower(monthToken)) || !take()) {
+  if (!monthToken || mapIntervalUnit(normalizeTokenLower(monthToken)) !== FhirPeriodUnit.Month || !take()) {
     return undefined;
   }
 
-  const weekday = weekdays[0];
+  return { members, weekday: weekdays[0], ordinal };
+}
+
+function monthlyOrdinalWeekdaySign(context: HpsgClauseContext, start: number): HpsgSign | undefined {
+  const parts = monthlyOrdinalWeekdayParts(context, start);
+  if (!parts) return undefined;
+  const { members, weekday, ordinal } = parts;
   return lexicalSign({
     type: "schedule-sign",
     rule: `hpsg.lex.schedule.monthlyOrdinalWeekday.${ordinal === -1 ? "last" : ordinal}`,
@@ -454,7 +455,7 @@ export function compactIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const lower = normalizeTokenLower(token);
-    const compactFrequencyRange = lower.match(/^([0-9]+(?:\.[0-9]+)?)-([0-9]+(?:\.[0-9]+)?)x\/(day|d|week|wk|w|month|mo|hour|h)$/);
+    const compactFrequencyRange = lower.match(/^([0-9]+(?:\.[0-9]+)?)-([0-9]+(?:\.[0-9]+)?)x\/([^\s/]+)$/u);
     if (compactFrequencyRange) {
       const unit = mapIntervalUnit(compactFrequencyRange[3]);
       const low = parseFloat(compactFrequencyRange[1]);
@@ -473,7 +474,7 @@ export function compactIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: 16
       })];
     }
-    const compactFrequency = lower.match(/^([0-9]+(?:\.[0-9]+)?)x\/(day|d|week|wk|w|month|mo|hour|h)$/);
+    const compactFrequency = lower.match(/^([0-9]+(?:\.[0-9]+)?)x\/([^\s/]+)$/u);
     if (compactFrequency) {
       const unit = mapIntervalUnit(compactFrequency[2]);
       const frequency = parseFloat(compactFrequency[1]);
@@ -1670,7 +1671,7 @@ function daypartMealRelationSign(
       previous &&
       (
         LIST_SEPARATORS.has(normalizeTokenLower(previous)) ||
-        isThaiDaypartListSeparator(previous, beforePrevious, context.tokens[start]) ||
+        isCompactDaypartListSeparator(previous, beforePrevious, context.tokens[start]) ||
         previousConnectorKind !== "unknown"
       ) &&
       beforePreviousEvent && mealAnchorForDaypart(beforePreviousEvent)
@@ -1701,7 +1702,7 @@ function daypartMealRelationSign(
       : "unknown";
     const joinsDayparts = Boolean(separator && (
       LIST_SEPARATORS.has(normalizeTokenLower(separator)) ||
-      isThaiDaypartListSeparator(separator, token, next) ||
+      isCompactDaypartListSeparator(separator, token, next) ||
       separatorKind === "conjunction"
     ));
     if (
@@ -1814,7 +1815,7 @@ function coordinatedRelatedEventsAt(
     const separatorLower = separator ? normalizeTokenLower(separator) : "";
     if (separator && !context.state.consumed.has(separator.index) &&
         (LIST_SEPARATORS.has(separatorLower) ||
-         isThaiDaypartListSeparator(separator, members[members.length - 1], context.tokens[tailStart + 1]))) {
+         isCompactDaypartListSeparator(separator, members[members.length - 1], context.tokens[tailStart + 1]))) {
       if (coordinationConnectorKind(separatorLower) === "disjunction") break;
       connectors.push(separator);
       tailStart += 1;
@@ -2923,7 +2924,7 @@ export function durationNominalAt(
     start + 1, compactPrefixed.value, courseDurationUnit(compactPrefixed.unitSurface),
     "hpsg.lex.schedule.duration.compactQuantity", 20
   );
-  const compact = lower.match(/^[x*]([0-9]+(?:\.[0-9]+)?)(min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|wk|w|week|weeks|mo|month|months)$/);
+  const compact = lower.match(/^[x*]([0-9]+(?:\.[0-9]+)?)([\p{L}-]+)$/u);
   if (compact) return make(
     start + 1, Number(compact[1]), courseDurationUnit(compact[2]),
     "hpsg.lex.schedule.duration.compact", 8
@@ -3313,12 +3314,8 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
       }
     }
   }
-  if (
-    /^\d+(?:\.\d+)?x\/(?:day|d|week|wk|w|month|mo|hour|h)$/.test(lower) ||
-    /^\d+(?:\.\d+)?-\d+(?:\.\d+)?x\/(?:day|d|week|wk|w|month|mo|hour|h)$/.test(lower)
-  ) {
-    return true;
-  }
+  const compactFrequency = /^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?x\/([^\s/]+)$/u.exec(lower);
+  if (compactFrequency && mapIntervalUnit(compactFrequency[1])) return true;
   if (
     TIMING_ABBREVIATIONS[lower] ||
     WORD_FREQUENCIES[lower] ||
@@ -3367,17 +3364,13 @@ interface OpenEndedMarkerMatch {
   date: MedicationDateListMatch;
 }
 
-function openEndedMarkerEnd(tokens: readonly Token[], index: number): number | undefined {
-  const first = tokens[index];
-  if (!first) return undefined;
-  const surface = first.lower.replace(/^[.,;:]+|[.,;:]+$/gu, '');
-  if (OPEN_ENDED_WORDS.has(surface)) return first.sourceEnd;
-  const second = tokens[index + 1];
-  const secondSurface = second?.lower.replace(/^[.,;:]+|[.,;:]+$/gu, '');
-  if ((surface === 'เป็นต้น' || surface === 'ต่อ') && second && secondSurface === 'ไป') return second.sourceEnd;
-  const previous = tokens[index - 1];
-  const previousSurface = previous?.lower.replace(/^[.,;:]+|[.,;:]+$/gu, '');
-  if (surface === 'ไป' && previousSurface !== 'ต่อ' && previousSurface !== 'เป็นต้น') return first.sourceEnd;
+function openEndedMarkerEnd(tokens: readonly Token[], index: number): { end: number; requiresStartRelation?: boolean } | undefined {
+  const surface = (offset: number) => tokens[offset] && normalizeTokenLower(tokens[offset]).replace(/^[.,;:]+|[.,;:]+$/gu, '');
+  for (const marker of OPEN_ENDED_MARKERS) {
+    if ((marker.excludedPredecessors?.indexOf(surface(index - 1) ?? '') ?? -1) >= 0) continue;
+    if (marker.parts.every((part, offset) => surface(index + offset) === part))
+      return { end: tokens[index + marker.parts.length - 1].sourceEnd, requiresStartRelation: marker.requiresStartRelation };
+  }
   return undefined;
 }
 
@@ -3395,15 +3388,15 @@ function resolveOpenEndedMarkers(
 ): OpenEndedMarkerMatch[] {
   const output: OpenEndedMarkerMatch[] = [];
   for (let index = 0; index < tokens.length; index++) {
-    const end = openEndedMarkerEnd(tokens, index);
-    if (end === undefined) continue;
+    const marker = openEndedMarkerEnd(tokens, index);
+    if (!marker) continue;
+    const end = marker.end;
     const markerStart = tokens[index].sourceStart;
     const date = [...spans]
       .filter(span => span.end <= markerStart && !openEndedHasBlockingBoundary(tokens, span.end, markerStart))
       .sort((left, right) => right.end - left.end)[0];
     if (!date) continue;
-    const surface = tokens[index].lower.replace(/^[.,;:]+|[.,;:]+$/gu, '');
-    if (surface === 'ไป' && date.relation !== 'start-inclusive' && date.relation !== 'start-exclusive') continue;
+    if (marker.requiresStartRelation && date.relation !== 'start-inclusive' && date.relation !== 'start-exclusive') continue;
     const event = date.events.length === 1 && !date.unresolved ? date.events[0] : undefined;
     if (!event || (date.relation !== 'event' && date.relation !== 'start-inclusive')) continue;
     output.push({ start: date.start, markerStart, end, date });
@@ -3773,9 +3766,6 @@ export interface CycleSchedule {
   /** Selected HPSG phrase reused by chart ownership and schedule projection. */
   sign?: HpsgSign;
 }
-const CYCLE_DAY_LIST = `${CYCLE_WORDS.dayPart}(?:${CYCLE_WORDS.listSeparator}${CYCLE_WORDS.dayPart})*`;
-const CYCLE_NAMED_DAY_LEAD = `(?:${CYCLE_WORDS.startLead}\\s+)?(?:\\bon\\s+)?${CYCLE_WORDS.name}\\s+days?\\s+`;
-const CYCLE_DAY_FRAME = `(?:(${CYCLE_NAMED_DAY_LEAD})|${CYCLE_WORDS.dayLead})(${CYCLE_DAY_LIST})(?:\\s+(?:of\\s+)?${CYCLE_WORDS.periodLead}(\\d{1,3})\\s*[-–]?\\s*${CYCLE_WORDS.periodUnit}(?:\\s+cycles?\\b)?)?(?:\\s+(of\\s+(?:the\\s+)?${CYCLE_WORDS.name}))?`;
 /** Project the already-composed HPSG course phrase into the shared cycle
  * inventory. This adapter assigns no grammatical meaning from source text. */
 function recurringCycles(
@@ -3811,16 +3801,17 @@ export function recognizeCycles(
 ): CycleSchedule[] {
   const tokens = sourceTokens ?? annotateLexTokens(lexInput(input));
   const result = recurringCycles(input, tokens, options);
-  if (!/(?:days?\b|\bD\d|วันที่ของรอบ)/iu.test(input)) return result;
-  const pattern = new RegExp(CYCLE_DAY_FRAME, 'giu');
+  const cycle = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input)).calendar.cycle;
+  if (!cycle.cue.test(input)) return result;
+  const pattern = new RegExp(cycle.frame, 'giu');
   for (let match = pattern.exec(input); match; match = pattern.exec(input)) {
     const [, namedLead, list, periodValue, namedTail] = match;
     let end = match.index + match[0].length;
-    const lead = new RegExp(`^\\s+${CYCLE_WORDS.startLead}\\s*`, 'iu').exec(input.slice(end));
-    const anchorMatch = lead ? parseMedicationDateListAt(`on ${input.slice(end + lead[0].length)}`, 0,
-      { ...options, locale: inferMedicationLocale(input, options?.locale ?? 'en') }) : undefined;
-    if (lead) end += lead[0].length + (anchorMatch ? anchorMatch.end - 3 : 0);
-    const countMatch = new RegExp(`^\\s+${CYCLE_WORDS.repeatCount}`, 'iu').exec(input.slice(end));
+    const lead = cycle.startLead.exec(input.slice(end));
+    const anchorMatch = lead ? parseMedicationDateListAt(input.slice(end + lead[0].length), 0,
+      { ...options, locale: inferMedicationLocale(input, options?.locale ?? 'en') }, true) : undefined;
+    if (lead) end += lead[0].length + (anchorMatch ? anchorMatch.end : 0);
+    const countMatch = cycle.repeatCount.exec(input.slice(end));
     const count = countMatch?.[1];
     if (countMatch) end += countMatch[0].length;
     // A named cycle head licenses its complete day-ordinal constituent even

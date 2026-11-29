@@ -1,5 +1,9 @@
+import meaningVocabulary from "./lexer/meaning-terminology.json";
+import lexicalSource from "./hpsg/lexical-classes.json";
+import type { MedicationConditionLexicalFeatures } from "./medication-condition";
 import { baseLanguageTag } from "./localization";
 import {
+  type FhirDayOfWeek,
   AdviceFrame,
   AdviceModality,
   AdvicePolarity
@@ -16,6 +20,9 @@ export interface AdviceLocaleRealizationInput {
 
 export interface AdviceLocaleAdapter {
   locale: string;
+  medicationConditions?: MedicationConditionLexicalFeatures;
+  referentIdentity?(text: string): string;
+  siteCoordination?(text: string): { left: string; right: string; connector: string } | undefined;
   realizeModality(modality: AdviceModality | undefined): string | undefined;
   siteArgument(text: string): string;
   joinArguments(texts: string[]): string | undefined;
@@ -38,6 +45,108 @@ function capitalizeSentence(value: string): string {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
 }
 
+const CYCLE_WORDS = lexicalSource.cycleWords;
+const CYCLE_DAY_LIST = `${CYCLE_WORDS.dayPart}(?:${CYCLE_WORDS.listSeparator}${CYCLE_WORDS.dayPart})*`;
+const CYCLE_NAMED_DAY_LEAD = `(?:${CYCLE_WORDS.startLead}\\s+)?(?:\\bon\\s+)?${CYCLE_WORDS.name}\\s+days?\\s+`;
+const CYCLE_DAY_FRAME = `(?:(${CYCLE_NAMED_DAY_LEAD})|${CYCLE_WORDS.dayLead})(${CYCLE_DAY_LIST})(?:\\s+(?:of\\s+)?${CYCLE_WORDS.periodLead}(\\d{1,3})\\s*[-–]?\\s*${CYCLE_WORDS.periodUnit}(?:\\s+cycles?\\b)?)?(?:\\s+(of\\s+(?:the\\s+)?${CYCLE_WORDS.name}))?`;
+
+const STOCK_MEDICATION_CONDITIONS: MedicationConditionLexicalFeatures = (() => {
+const conditionLexicon = lexicalSource.medicationConditionLexicon;
+const OPERATOR_MEANINGS = conditionLexicon.operators.map(entry => ({
+  operation: entry.operation as "ge" | "le" | "gt" | "lt", pattern: new RegExp(entry.pattern, "iu")
+}));
+const STATE_LEADS = conditionLexicon.stateLeads.map(pattern => new RegExp(pattern, "iu"));
+const MEASUREMENT_COPULA = new RegExp(conditionLexicon.measurementCopula, "iu");
+const STATE_NOISE = new RegExp(conditionLexicon.stateNoise, "iu");
+const APPROVAL_PREDICATE = new RegExp(conditionLexicon.approvalPredicate, "u");
+const NEGATION_PREFIX = new RegExp(conditionLexicon.negationPrefix, "iu");
+const UNLESS_LEAD = new RegExp(conditionLexicon.unlessLead, "iu");
+const CONDITION_DISJUNCTION = new RegExp(conditionLexicon.disjunction, "iu");
+const MEDICATION_GUARD_TOKEN_CUE = new RegExp(conditionLexicon.tokenCue, "iu");
+
+// Bare "if" is a guard when its clause contains an explicit numeric
+// measurement comparison. Bare "if pain" retains the existing PRN grammar.
+const GUARD_LEAD = new RegExp(conditionLexicon.guardLead, "iu");
+// A no-dose consequent may be followed by another coordinated instruction.
+// Only the hold/skip constituent belongs to the guard's source ownership;
+// later advice remains available to the shared procedural grammar.
+const OTHERWISE_HOLD = new RegExp(conditionLexicon.otherwiseHold, "iu");
+const NUMBER = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)`;
+const OPERATOR = conditionLexicon.operator;
+// The guard lead and its measurement daughter share one comparison grammar.
+// Otherwise a valid operator (e.g. "under") can be consumed as mere advice.
+const NUMERIC_IF_GUARD = new RegExp(
+  String.raw`(?:${conditionLexicon.bareLead})(?=[^,;]*?(?:${OPERATOR}|${conditionLexicon.changeLead})\s*${NUMBER})`, "iu"
+);
+// Qualified day membership (e.g. a named treatment/work day) is a
+// context-dependent condition, not a recurrence or a symptom PRN phrase.
+// The caller supplies membership; this lexical constituent invents no dates.
+// Daily recurrence is not a named calendar-day condition. This applies
+// regardless of whether a PRN reason precedes the cadence ("if pain each day").
+const CONTEXT_DAY_IF_GUARD = new RegExp(conditionLexicon.contextDayGuard, "iu");
+const CONTEXT_DAY_NOMINAL = new RegExp(conditionLexicon.contextDayNominal, "iu");
+const MEASUREMENT_UNIT = conditionLexicon.measurementUnit;
+const MEASUREMENT = new RegExp(`^(.+?)\\s*(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
+const HEADLESS_MEASUREMENT = new RegExp(`^(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
+// A change observation and its lookback duration are one conditional
+// constituent, not an administration amount followed by a treatment course.
+const MEASUREMENT_CHANGE = new RegExp(
+  String.raw`^(.+?)\s+${conditionLexicon.changeLead}\s*${NUMBER}\s*${MEASUREMENT_UNIT}$`, "iu"
+);
+const OBSERVATION_WINDOW = new RegExp(
+  String.raw`^(.+?)\s+${conditionLexicon.observationLead}\s+${NUMBER}\s*${conditionLexicon.observationUnits}$`, "iu"
+);
+const ALTERNATE_CUE = new RegExp(conditionLexicon.alternative, "iu");
+
+const CIRCUMSTANTIAL_GUARD_LEAD = new RegExp(
+  "\\b(?:" + lexicalSource.circumstantialConditionLeads.map(parts => parts.join("\\s+")).join("|") + ")\\s+", "iu"
+);
+const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
+
+  return {
+    operators: OPERATOR_MEANINGS,
+    stateLeads: STATE_LEADS,
+    measurementCopula: MEASUREMENT_COPULA,
+    stateNoise: STATE_NOISE,
+    approvalPredicate: APPROVAL_PREDICATE,
+    negationPrefix: NEGATION_PREFIX,
+    unlessLead: UNLESS_LEAD,
+    disjunction: CONDITION_DISJUNCTION,
+    tokenCue: MEDICATION_GUARD_TOKEN_CUE,
+    sourceCue: new RegExp(conditionLexicon.sourceCue, "iu"),
+    calendar: {
+      cycle: { cue: new RegExp(lexicalSource.cycleDayCue, "iu"), frame: CYCLE_DAY_FRAME,
+        startLead: new RegExp(`^\\s+${CYCLE_WORDS.startLead}\\s*`, "iu"),
+        repeatCount: new RegExp(`^\\s+${CYCLE_WORDS.repeatCount}`, "iu") },
+      cue: new RegExp(lexicalSource.calendarExclusionCue, "iu"),
+      weekdays: lexicalSource.calendarWeekdayLexemes.map(entry => ({
+        day: entry.day as FhirDayOfWeek,
+        patterns: entry.exclusionPatterns.map(pattern => new RegExp(pattern.source, pattern.flags))
+      })),
+      groups: lexicalSource.calendarWeekdayGroups.map(form => ({
+        pattern: new RegExp("\\b" + form.replace(/[.*+?^$(){}|[\]\\]/gu, "\\$&") + "\\b", "giu"),
+        days: meaningVocabulary.dayGroups[form as keyof typeof meaningVocabulary.dayGroups] as FhirDayOfWeek[]
+      })),
+      connectors: new RegExp(lexicalSource.calendarDayListConnectors, "giu"),
+      universalQuantifiers: new Set(lexicalSource.calendarUniversalDayQuantifiers),
+      dayHeads: new Set(lexicalSource.calendarExclusionDayHeads)
+    },
+    guardLead: GUARD_LEAD,
+    numericGuard: NUMERIC_IF_GUARD,
+    contextDayGuard: CONTEXT_DAY_IF_GUARD,
+    contextDayNominal: CONTEXT_DAY_NOMINAL,
+    measurement: MEASUREMENT,
+    headlessMeasurement: HEADLESS_MEASUREMENT,
+    measurementChange: MEASUREMENT_CHANGE,
+    observationWindow: OBSERVATION_WINDOW,
+    circumstantialGuard: CIRCUMSTANTIAL_GUARD_LEAD,
+    bareLead: BARE_CONDITIONAL_LEAD,
+    connectors: new RegExp(conditionLexicon.connectors, "giu"),
+    boundaries: { frontedLead: new RegExp("^\\s*(?:" + GUARD_LEAD.source + ")", GUARD_LEAD.flags),
+      alternative: ALTERNATE_CUE, noDoseConsequent: OTHERWISE_HOLD }
+  };
+})();
+
 const EN_MODALITY: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "May",
   [AdviceModality.Can]: "Can",
@@ -49,6 +158,12 @@ const EN_MODALITY: Partial<Record<AdviceModality, string>> = {
 
 const EN_ADAPTER: AdviceLocaleAdapter = {
   locale: "en",
+  medicationConditions: STOCK_MEDICATION_CONDITIONS,
+  referentIdentity: text => text.replace(/^(?:the|an?|some)\s+/u, ""),
+  siteCoordination(text) {
+    const match = text.match(/^(.+?)\s+(and|or)\s+(.+)$/iu);
+    return match ? { left: match[1], right: match[3], connector: match[2].toLowerCase() } : undefined;
+  },
   realizeModality(modality) { return modality ? EN_MODALITY[modality] ?? capitalizeSentence(modality) : undefined; },
   siteArgument(text) { return text; },
   joinArguments(texts) {
@@ -87,6 +202,7 @@ const TH_MODALITY: Partial<Record<AdviceModality, string>> = {
 
 const TH_ADAPTER: AdviceLocaleAdapter = {
   locale: "th",
+  medicationConditions: STOCK_MEDICATION_CONDITIONS,
   realizeModality(modality) { return modality ? TH_MODALITY[modality] ?? modality : undefined; },
   siteArgument(text) { return /^บริเวณ/u.test(text) ? text : `บริเวณ${text}`; },
   joinArguments(texts) {

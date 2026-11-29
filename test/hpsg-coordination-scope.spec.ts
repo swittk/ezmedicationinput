@@ -1,5 +1,5 @@
 import { parseAdditionalInstructions } from "../src/advice";
-import { CALENDAR_WEEKDAY_LEXEMES } from "../src/hpsg/lexical-classes";
+import { medicationConditionLexicalFeatures } from "../src/medication-condition";
 import { siteLexicalRule } from "../src/hpsg/rules/site-rules";
 import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, AdviceFrame, EventTiming, FhirDayOfWeek, RouteCode } from "../src/types";
 import { parseSigSegments as parseHpsgSegments } from "../src/hpsg/segmenter";
@@ -3919,7 +3919,7 @@ describe("registered weekday and hard-delimiter vocabulary", () => {
   });
 
   it("keeps the word thus outside registered weekday vocabulary", () => {
-    const thursday = CALENDAR_WEEKDAY_LEXEMES.find(entry => entry.day === "thu")!;
+    const thursday = medicationConditionLexicalFeatures("en").calendar.weekdays.find(entry => entry.day === "thu")!;
     expect(thursday.patterns.some(pattern => new RegExp(pattern.source, "iu").test("thus"))).toBe(false);
   });
 
@@ -5121,18 +5121,18 @@ describe("reviewed explicit clock and canonical connector ownership", () => {
       const members = course.stages.flatMap(stage => stage.administrations);
       const guarded = members.filter(member => member.predicate);
       expect(guarded.flatMap(member => member.schedule?.recurrence?.clocks ?? [])).toEqual(
-        target === "PM" ? ["18:00:00", "20:00:00"] : ["20:00:00"]);
+        target === "PM" ? [] : ["20:00:00"]);
       for (const member of members) {
         expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
         expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       }
-      for (const member of guarded) expect(member.predicate).toMatchObject(target === "PM"
-        ? { kind: "text", text: source }
-        : { kind: "not", condition: { kind: "state", name: "dizzy", expected: true } });
-      expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toEqual(target === "PM" ? [] : [
+      for (const member of guarded) expect(member.predicate).toMatchObject(
+        { kind: "not", condition: { kind: "state", name: "dizzy", expected: true } });
+      expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toEqual(target === "PM" ? [
+        "2026-11-22T18:00:00+00:00", "2026-11-22T20:00:00+00:00"] : [
         "2026-11-22T18:00:00+00:00", "2026-11-23T18:00:00+00:00"]);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d", evaluateCondition: () => false }))
-        .toMatchObject({ totalUnits: target === "PM" ? 0 : 1, unit: "tab" });
+        .toMatchObject({ totalUnits: target === "PM" ? 2 : 1, unit: "tab" });
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -5447,7 +5447,10 @@ describe("review b03 complete guard and consequent boundaries", () => {
         }
       } else {
         // A daily cadence alone does not bind an authored morning-dose target.
-        expect(member.predicate).toEqual({ kind: "text", text: source });
+        expect(member.predicate).toBeUndefined();
+        expect(course.instruction).toBe(source);
+        expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.conditionTarget?.condition)
+          .toMatchObject({ kind: "not", condition: { kind: "measurement", name: "sbp", value: 100 } });
       }
       expect(member.asNeeded).not.toBe(true);
       const graph = member.syntax!.instructionGraph!;

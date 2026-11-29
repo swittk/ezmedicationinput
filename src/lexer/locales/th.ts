@@ -519,6 +519,30 @@ function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): Le
   return result;
 }
 
+const THAI_EXCLUDED_WEEKDAY = new RegExp("^เว้น\\s*วัน\\s*(" +
+  Object.keys(DAY_OF_WEEK_TOKENS).filter(key => /^[\u0E00-\u0E7F]/u.test(key))
+    .sort((a, b) => b.length - a.length).map(key => key.replace(/\./gu, "\\.")).join("|") + ")", "u");
+
+/** ICU may split inside the short exclusion cue. The registered weekday
+ * licenses these two lexical constituents; source boundaries remain exact. */
+function excludedWeekdayAt(tokens: readonly LexToken[], start: number, input: string):
+  { tokens: LexToken[]; length: number } | undefined {
+  const first = tokens[start];
+  if (!input.startsWith("เว้น", first.sourceStart)) return undefined;
+  const match = THAI_EXCLUDED_WEEKDAY.exec(input.slice(first.sourceStart));
+  if (!match) return undefined;
+  const end = first.sourceStart + match[0].length;
+  let last = start;
+  while (last + 1 < tokens.length && tokens[last].sourceEnd < end) last++;
+  if (tokens[last].sourceEnd !== end) return undefined;
+  const span = mergeSourceSpan(tokens, start, last, input);
+  const cueEnd = first.sourceStart + "เว้น".length;
+  const dayStart = cueEnd + input.slice(cueEnd, end).search(/\S/u);
+  const cue = { ...fragmentToken(span, input, first.sourceStart, cueEnd), canonical: "except" };
+  const day = { ...fragmentToken(span, input, dayStart, end), canonical: DAY_OF_WEEK_TOKENS[match[1]] };
+  return { tokens: [cue, day], length: last - start + 1 };
+}
+
 function knownDomainCompoundAt(
   tokens: readonly LexToken[],
   start: number,
@@ -872,6 +896,12 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
   let cursor = 0;
 
   while (cursor < prepared.length) {
+    const exclusion = excludedWeekdayAt(prepared, cursor, input);
+    if (exclusion) {
+      normalized.push(...exclusion.tokens);
+      cursor += exclusion.length;
+      continue;
+    }
     const knownCompound = knownDomainCompoundAt(prepared, cursor, input);
     if (knownCompound) {
       normalized.push(knownCompound.token);
@@ -912,6 +942,7 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
   for (let index = 0; index < normalized.length; index += 1) {
     const token = normalized[index], dot = normalized[index + 1];
     token.index = index;
+    if (/[\u0E00-\u0E7F]/u.test(token.original)) token.compactEventCoordination = true;
     if (dot?.original === "." && token.sourceEnd === dot.sourceStart) {
       const dotted = canonicalLocaleLexeme(token.lower + ".");
       if (dotted) token.dottedCanonical = dotted;

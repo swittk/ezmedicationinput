@@ -612,3 +612,32 @@ describe("current coded patch Apply wording", () => {
     expect(row).toEqual(original);
   });
 });
+
+
+describe("weekday exclusion source and lexical ownership", () => {
+  it.each([
+    ["เว้นวันจันทร์", 1], ["เว้นวันจ.", 1], ["เว้นวันพุธ", 3], ["เว้นวันพฤ.", 4],
+    ["ยกเว้นวันจันทร์", 1], ["except Mondays", 1]
+  ])("excludes the authored weekday: %s", async (tail, weekday) => {
+    const api = await import("../src/index");
+    const source = `รับประทานครั้งละ 1 เม็ด ทุกวัน เวลา 08:00 ${tail}`;
+    const parsed = api.parseSig(source, { locale: "th" });
+    const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 6 };
+    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(dosage);
+      const due = api.nextDueDoses(dosage, query);
+      expect(due).toHaveLength(6);
+      expect(due.every(value => new Date(value).getUTCDay() !== weekday && value.includes("T08:00:00"))).toBe(true);
+      expect(api.calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 6, unit: "tab" });
+      expect(api.importCanonicalCourse(dosage).instruction).toBe(source);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each([["ทุกวัน", 7], ["วันเว้นวัน", 4]])("preserves ordinary cadence: %s", async (cadence, total) => {
+    const api = await import("../src/index");
+    const parsed = api.parseSig(`รับประทานครั้งละ 1 เม็ด ${cadence} เวลา 08:00`, { locale: "th" });
+    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      expect(api.calculateTotalUnits({ dosage, orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(total);
+    }
+  });
+});

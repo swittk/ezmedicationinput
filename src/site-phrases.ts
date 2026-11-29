@@ -1,3 +1,4 @@
+import lexicalSource from "./hpsg/lexical-classes.json";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   EVENT_TIMING_TOKENS,
@@ -50,48 +51,20 @@ export interface SitePhraseCandidate {
   source: "explicit" | "residual";
 }
 
-function getInferableDefaultRouteHint(
-  canonical: string,
-  definition: BodySiteDefinition | undefined
-): RouteCode | undefined {
-  const routeHint = definition?.routeHint;
-  if (!routeHint) {
-    return undefined;
-  }
+const SITE_PHRASE_LEXICON = lexicalSource.sitePhraseLexicalFeatures;
+const SITE_ROUTE_SCOPES = new Map<RouteCode, { contains?: string[]; exact?: string[]; prefixes?: string[] }>();
+for (const name of Object.keys(SITE_PHRASE_LEXICON.defaultRouteScopes)) {
+  SITE_ROUTE_SCOPES.set(RouteCode[name as keyof typeof RouteCode],
+    SITE_PHRASE_LEXICON.defaultRouteScopes[name as keyof typeof SITE_PHRASE_LEXICON.defaultRouteScopes]);
+}
 
-  switch (routeHint) {
-    case RouteCode["Ophthalmic route"]:
-      return canonical.includes("eye") || canonical.includes("eyelid")
-        ? routeHint
-        : undefined;
-    case RouteCode["Otic route"]:
-      return canonical.includes("ear") ? routeHint : undefined;
-    case RouteCode["Nasal route"]:
-      return canonical.includes("nostril") ||
-        canonical.includes("naris") ||
-        canonical.includes("nares") ||
-        canonical === "nose"
-        ? routeHint
-        : undefined;
-    case RouteCode["Oral route"]:
-      return canonical === "mouth" ? routeHint : undefined;
-    case RouteCode["Sublingual route"]:
-      return canonical.includes("tongue") ? routeHint : undefined;
-    case RouteCode["Buccal route"]:
-      return canonical.includes("cheek") ? routeHint : undefined;
-    case RouteCode["Intravenous route"]:
-      return canonical.includes("vein") ? routeHint : undefined;
-    case RouteCode["Per vagina"]:
-      return canonical.includes("vagina") ? routeHint : undefined;
-    case RouteCode["Per rectum"]:
-      return canonical.includes("rectum") || canonical === "anus"
-        ? routeHint
-        : undefined;
-    case RouteCode["Topical route"]:
-      return canonical.startsWith("affected ") ? routeHint : undefined;
-    default:
-      return undefined;
-  }
+function getInferableDefaultRouteHint(
+  canonical: string, definition: BodySiteDefinition | undefined
+): RouteCode | undefined {
+  const route = definition?.routeHint, scope = route && SITE_ROUTE_SCOPES.get(route);
+  return scope && (scope.contains?.some(part => canonical.includes(part)) ||
+    scope.exact?.some(part => canonical === part) || scope.prefixes?.some(part => canonical.startsWith(part)))
+    ? route : undefined;
 }
 
 function mergeBodySiteRouteHint(
@@ -144,7 +117,7 @@ function isExplicitSiteBoundaryToken(
   if (isApplicationVerbWord(lower)) {
     return true;
   }
-  if (lower === "prn" || lower === "as" || lower === "needed" || lower === "for") {
+  if (SITE_PHRASE_LEXICON.prnBoundary.indexOf(lower) >= 0) {
     return true;
   }
   if (services.isNumericToken(lower) && !services.isOrdinalToken(lower)) {
@@ -268,9 +241,9 @@ export function extractExplicitSiteCandidate(
       continue;
     }
     if (isExplicitSiteBoundaryToken(lower, options, services)) {
-      if (lower === "top") {
+      if (SITE_PHRASE_LEXICON.ambiguousPartitiveHeads.indexOf(lower) >= 0) {
         const nextToken = services.getNextActiveToken(cursor);
-        if (nextToken && services.normalizeTokenLower(nextToken) === "of") {
+        if (nextToken && SITE_PHRASE_LEXICON.partitiveConnectors.indexOf(services.normalizeTokenLower(nextToken)) >= 0) {
           collected.push(candidate.index);
           candidateTextParts.push(candidate.original);
           contentWords.push(lower);
@@ -307,8 +280,8 @@ export function extractExplicitSiteCandidate(
   if (
     !hasSiteHint &&
     contentWords.length === 1 &&
-    contentWords[0] !== "area" &&
-    anchorLower === "in"
+    SITE_PHRASE_LEXICON.genericNominalHeads.indexOf(contentWords[0]) < 0 &&
+    SITE_PHRASE_LEXICON.requiresHintRelations.indexOf(anchorLower) >= 0
   ) {
     return undefined;
   }

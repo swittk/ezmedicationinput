@@ -1,3 +1,4 @@
+import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish } from "./locales/clause/en";
 import { bodySiteTextConflictsWithCoding, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { joinLocalizedList } from "./utils/text";
 import type { CourseLanguage } from "./localization";
@@ -6,7 +7,7 @@ import { THAI_COURSE, THAI_CLAUSE_TIMING, THAI_DAY_NAMES } from "./locales/cours
 export type { CourseLanguage } from "./localization";
 import { localizedValue, quantityComparatorText } from "./localization";
 import {
-  formatDoseEnglish, timingCodeMatchesRecurrence, timingPreviewCadenceCode,
+  timingCodeMatchesRecurrence, timingPreviewCadenceCode,
   timingEventPreviewSchedule, independentTimingText, doseUnitUsesTargetScope,
   formatDurationShort as formatDurationShortThai, alternateDayEvent, standaloneOccurrenceCount,
   describeDuration, describeAdministrationDuration, type DurationWording,
@@ -197,13 +198,15 @@ const THAI_ADMINISTRATION_WINDOW_TRANSLATIONS = new Map(
 );
 
 interface NativeClauseRendering {
-  long?: typeof formatLongThai;
-  short?: typeof formatShortThai;
+  long: typeof formatLongEnglish;
+  short: typeof formatShortEnglish;
   timing: typeof ENGLISH_CLAUSE_TIMING;
 }
 const NATIVE_CLAUSE_RENDERING = Symbol("native-clause-rendering");
 type NativeLocalization = SigLocalization & { [NATIVE_CLAUSE_RENDERING]?: NativeClauseRendering };
-const ENGLISH_NATIVE_RENDERING: NativeClauseRendering = { timing: ENGLISH_CLAUSE_TIMING };
+const ENGLISH_NATIVE_RENDERING: NativeClauseRendering = {
+  long: formatLongEnglish, short: formatShortEnglish, timing: ENGLISH_CLAUSE_TIMING
+};
 const REGISTERED_LOCALIZATIONS = new Map<string, {
   localization: SigLocalization;
   native?: NativeClauseRendering;

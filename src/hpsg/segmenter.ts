@@ -1,3 +1,4 @@
+import { coordinationConnectorKind } from "./lexical-classes";
 import { lexInput } from "../lexer/lex";
 import { annotateLexTokens } from "../lexer/meaning";
 import { Token } from "../parser-state";
@@ -524,8 +525,7 @@ export function parseSigSegments(input: string, options?: ParseOptions): HpsgSig
     );
     const dateListSeparator = tokenInsideDateList && (
       token.original === "," ||
-      normalizeSegmentLexeme(token) === "and" ||
-      normalizeSegmentLexeme(token) === "และ"
+      coordinationConnectorKind(normalizeSegmentLexeme(token)) === "conjunction"
     );
     if (dateListSeparator) {
       scannedOffset = token.sourceEnd;

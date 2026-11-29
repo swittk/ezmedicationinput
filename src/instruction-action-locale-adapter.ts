@@ -1,8 +1,10 @@
+import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import {
   getAdviceRelationDefinition,
+  getBodySiteRelationRealization,
   getUniqueAdviceRelationByGrammarFeature,
   localizeAdviceRelation,
   relationHasGrammarFeature,
@@ -15,6 +17,7 @@ import { resolveMedicationInstructionConcept } from "./instruction-concept-termi
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
 import { THAI_COURSE, THAI_DAY_NAMES } from "./locales/course/th";
 import {
+  type BodySiteRestriction,
   AdviceArgument,
   AdviceArgumentRole,
   AdviceFrame,
@@ -52,6 +55,14 @@ export interface InstructionActionRealizationInput {
   translateQuantity: (quantity: NonNullable<AdviceArgument["quantity"]>) => string;
 }
 
+export interface BodySiteRestrictionRealizationInput {
+  restriction: BodySiteRestriction;
+  relation: string;
+  predicateTranslation?: string;
+  conditionTranslation?: string;
+  symptomTranslation?: string;
+}
+
 export interface InstructionActionLocaleAdapter {
   locale: string;
   // A language can select its verb form from an already typed complement.
@@ -68,12 +79,29 @@ export interface InstructionActionLocaleAdapter {
   continuationText(text: string, understood: boolean): string;
   withAuthoredDirections?(current: string, source: string): string;
   directTime?(time: string): string;
+  /** Language-owned completeness decision for an opaque nominal complement.
+   * The graph retains responsibility for polarity, modality and source scope. */
+  prefersAuthoredAction?(frame: AdviceFrame, locale: string,
+    translateArgument: (argument: AdviceArgument, locale: string) => string): boolean;
+  fallbackConceptDisplay?(display: string): string;
+  removeAmountLinker?(text: string): string;
+  hasContrastiveNominal?(text: string): boolean;
+  composeAttributiveSite?(head: string, qualifiers: readonly string[], source: string): string;
+  bodySiteRestriction?(input: BodySiteRestrictionRealizationInput): string | undefined;
+  bodySiteObject?(features: BodySiteFeatureStructure): string;
+  bodySiteDisplay?(features: BodySiteFeatureStructure): string;
+  bodySiteLaterality?(text: string, laterality: "left" | "right" | "both"): string;
+  bodySiteSpatialText?(relation: string, target: string, kind: "locative" | "modifier"): string;
 }
 
 const ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
 
 export function registerInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
   ADAPTERS.set(baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase(), adapter);
+}
+
+export function registeredInstructionActionLocaleAdapters(): IterableIterator<InstructionActionLocaleAdapter> {
+  return ADAPTERS.values();
 }
 
 export function getInstructionActionLocaleAdapter(locale: string): InstructionActionLocaleAdapter {
@@ -765,8 +793,92 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
   }
 }
 
+const BODY_SITE_PLURALS: Record<string, string> = {
+  foot: "feet",
+  goosefoot: "goosefeet",
+  index: "indices",
+  tooth: "teeth"
+};
+
+function pluralizeBodySiteText(text: string): string {
+  const normalized = text.trim();
+  const irregular = BODY_SITE_PLURALS[normalized];
+  if (irregular) {
+    return irregular;
+  }
+  if (/[^aeiou]y$/i.test(normalized)) {
+    return `${normalized.slice(0, -1)}ies`;
+  }
+  if (/(s|x|z|ch|sh)$/i.test(normalized)) {
+    return `${normalized}es`;
+  }
+  return `${normalized}s`;
+}
+
+
+function renderNominalObject(features: Extract<BodySiteFeatureStructure, { kind: "nominal" }>): string {
+  return features.article === "bare" ? features.text : `the ${features.text}`;
+}
+
+function renderBodySiteObject(
+  features: BodySiteFeatureStructure
+): string {
+  switch (features.kind) {
+    case "locative": {
+      const surface = getBodySiteRelationRealization(features.relation, "en")?.surface ?? features.relation;
+      return `${surface} ${renderBodySiteObject(features.target)}`;
+    }
+    case "partitive":
+      if (features.attributive) {
+        const side = features.part.split(/\s+/u)[0] ?? features.part;
+        return features.whole.article === "bare"
+          ? `${side} ${features.whole.text}`
+          : `the ${side} ${features.whole.text}`;
+      }
+      return `${
+        features.part.startsWith("both") || features.part.startsWith("bilateral")
+          ? features.part
+          : `the ${features.part}`
+      } of ${renderNominalObject(features.whole)}`;
+    case "nominal":
+      return renderNominalObject(features);
+  }
+}
+
+function featureDisplayText(features: BodySiteFeatureStructure): string {
+  switch (features.kind) {
+    case "locative":
+      return `${features.relation} ${featureDisplayText(features.target)}`;
+    case "partitive":
+      return features.attributive
+        ? `${features.part.split(/\s+/u)[0] ?? features.part} ${features.whole.text}`
+        : `${features.part} of ${features.whole.text}`;
+    case "nominal":
+      return features.text;
+  }
+}
+
 const EN_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "en",
+  removeAmountLinker: text => text.replace(/^\s*of\s+/i, ""),
+  hasContrastiveNominal: text => /\b(?:new|replacement|another|fresh)\b/i.test(text),
+  composeAttributiveSite: (_head, _qualifiers, source) => source,
+  bodySiteObject: renderBodySiteObject,
+  bodySiteDisplay: featureDisplayText,
+  bodySiteLaterality: (text, laterality) => laterality === "both"
+    ? `both ${pluralizeBodySiteText(text)}` : `${laterality} ${text}`,
+  bodySiteSpatialText(relation, target, kind) {
+    const direct = kind === "modifier" ? relation === "above" || relation === "below"
+      : ["above", "around", "behind", "below", "beneath", "between", "inside", "near", "outside", "under"].indexOf(relation) >= 0;
+    return direct ? `${relation} ${target}` : `${relation} of ${target}`;
+  },
+  bodySiteRestriction({ restriction, relation, predicateTranslation, conditionTranslation }) {
+    const normalized = restriction.predicate.form !== "existential"
+      ? predicateTranslation ?? conditionTranslation : undefined;
+    return normalized ? `${relation} ${normalized}`
+      : restriction.sourceText.trim() || `${relation} ${restriction.predicate.text}`;
+  },
+  fallbackConceptDisplay: lowerInitial,
   directTime: englishDirectTime,
   withAuthoredDirections: ENGLISH_COURSE.withAuthoredDirections,
   selectLexicalRealization(input) {
@@ -856,6 +968,24 @@ export function selectThaiApplyLabel(
 
 const TH_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "th",
+  composeAttributiveSite: (head, qualifiers) => `${head}ที่${qualifiers.join("และ")}`,
+  bodySiteRestriction({ restriction, relation, predicateTranslation, conditionTranslation, symptomTranslation }) {
+    const predicate = restriction.predicate;
+    const localized = predicateTranslation ?? conditionTranslation ?? symptomTranslation ??
+      (/^[\u0E00-\u0E7F]/u.test(predicate.text.trim()) ? predicate.text.trim() : undefined);
+    const lead = predicate.form === "existential" && localized !== conditionTranslation &&
+      !localized?.startsWith("มี") ? "มี" : "";
+    return localized ? `${relation}${lead}${localized}` : undefined;
+  },
+  prefersAuthoredAction(frame, locale, translateArgument) {
+    return frame.args.some(argument => {
+      if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) return false;
+      if (argument.quantity || localizedValue(argument.i18n, locale)) return false;
+      const source = (argument.text ?? argument.normalized ?? "").trim();
+      if (!source || !/[A-Za-z]/u.test(source) || inferMedicationLocale(source, "en") === "th") return false;
+      return translateArgument(argument, locale) === (argument.normalized ?? argument.text);
+    });
+  },
   directTime: thaiDirectTime,
   withAuthoredDirections: THAI_COURSE.withAuthoredDirections,
   selectLexicalRealization(input) {

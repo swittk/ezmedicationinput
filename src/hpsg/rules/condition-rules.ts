@@ -1,3 +1,6 @@
+import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
+import { inferMedicationLocale } from "../../locale-detection";
+import { CALENDAR_EXCLUSION_TOKENS } from "../lexical-classes";
 import { medicationGuardLeadLexeme, CIRCUMSTANTIAL_CONDITION_HEADS } from "../../medication-condition";
 import { registeredActivityDayAt, isProceduralInstructionFrame } from "./instruction-rules";
 import { frameActionDefinition } from "../../instruction-graph";
@@ -17,7 +20,7 @@ import {
 } from "../../relation-terminology";
 import { getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, isConditionalAdviceFrame, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
-import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_WEEKDAY_LEXEMES, CALENDAR_WEEKDAY_GROUPS, CALENDAR_DAY_LIST_CONNECTORS, CALENDAR_EXCLUSION_CUE, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_SLOT_HEADS } from "../lexical-classes";
+import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_SLOT_HEADS } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { countAndDurationRule, countFrequencyRule, timingLexicalRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum } from "./timing-rules";
@@ -60,54 +63,54 @@ export interface CalendarExclusion {
   dates: string[];
 }
 
-export function containsCalendarExclusionCue(source: string): boolean {
-  return CALENDAR_EXCLUSION_CUE.test(source);
+export function containsCalendarExclusionCue(source: string, locale?: string): boolean {
+  return medicationConditionLexicalFeatures(locale ?? inferMedicationLocale(source)).calendar.cue.test(source);
 }
 
 /** A universal weekday quantifier denotes the existing complete weekday
  * domain. It is NOT a post-parse schedule veto; the typed exclusion carries
  * all seven members and is editable alongside the original positive cadence.
  */
-function universalDayScope(source: string): boolean {
+function universalDayScope(source: string, lexicon: MedicationConditionLexicalFeatures["calendar"]): boolean {
   const words = source.trim().toLowerCase().split(/\s+/u);
   return words.length === 2 &&
-    CALENDAR_UNIVERSAL_DAY_QUANTIFIERS.has(words[0]) &&
-    CALENDAR_EXCLUSION_DAY_HEADS.has(words[1]);
+    lexicon.universalQuantifiers.has(words[0]) &&
+    lexicon.dayHeads.has(words[1]);
 }
 
-function uniqueDays(source: string): FhirDayOfWeek[] {
+function uniqueDays(source: string, lexicon: MedicationConditionLexicalFeatures["calendar"]): FhirDayOfWeek[] {
   const values = new Set<FhirDayOfWeek>();
-  if (universalDayScope(source)) {
+  if (universalDayScope(source, lexicon)) {
     for (const day of DAYS) values.add(day);
   }
-  for (const definition of CALENDAR_WEEKDAY_LEXEMES) {
+  for (const definition of lexicon.weekdays) {
     if (definition.patterns.some(pattern => {
       pattern.lastIndex = 0;
       return pattern.test(source);
     })) values.add(definition.day);
   }
-  for (const group of CALENDAR_WEEKDAY_GROUPS) {
+  for (const group of lexicon.groups) {
     group.pattern.lastIndex = 0;
     if (group.pattern.test(source)) for (const day of group.days) values.add(day);
   }
   return DAYS.filter((day) => values.has(day));
 }
 
-function isOnlyWeekdays(source: string): boolean {
+function isOnlyWeekdays(source: string, lexicon: MedicationConditionLexicalFeatures["calendar"]): boolean {
   const phrase = source.trim().replace(/[.!?]+$/u, "").trim();
-  if (universalDayScope(phrase)) return true;
+  if (universalDayScope(phrase, lexicon)) return true;
   let remainder = phrase;
-  for (const group of CALENDAR_WEEKDAY_GROUPS) {
+  for (const group of lexicon.groups) {
     group.pattern.lastIndex = 0;
     remainder = remainder.replace(group.pattern, " ");
   }
-  for (const definition of CALENDAR_WEEKDAY_LEXEMES) {
+  for (const definition of lexicon.weekdays) {
     for (const pattern of definition.patterns) {
       pattern.lastIndex = 0;
       remainder = remainder.replace(pattern, " ");
     }
   }
-  remainder = remainder.replace(CALENDAR_DAY_LIST_CONNECTORS, "");
+  remainder = remainder.replace(lexicon.connectors, "");
   return remainder.length === 0;
 }
 
@@ -121,7 +124,8 @@ export function matchCalendarExclusion(
 ): CalendarExclusion | undefined {
   // Match from the lexical sign's own source offset. Another earlier
   // exclusion is a separate constituent, never this sign's payload.
-  const cue = CALENDAR_EXCLUSION_CUE.exec(source.slice(from));
+  const lexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(source)).calendar;
+  const cue = lexicon.cue.exec(source.slice(from));
   if (!cue) return undefined;
   const cueStart = cue.index + from;
   const clauseEnd = source.indexOf(";", cueStart) >= 0
@@ -137,9 +141,8 @@ export function matchCalendarExclusion(
   const excluded: FhirDayOfWeek[] = [];
   let residual = suffix;
   const dates: string[] = [];
-  const prefixed = "on " + suffix.replace(/^on\s+/iu, "");
-  const whole = parseMedicationDateListAt(prefixed, 0, options);
-  if (whole && !whole.unresolved && whole.end === prefixed.length && whole.events.length) {
+  const whole = parseMedicationDateListAt(suffix, 0, options, true);
+  if (whole && !whole.unresolved && whole.end === suffix.length && whole.events.length) {
     for (const event of whole.events) dates.push(event.isoDate);
     residual = "";
   } else {
@@ -167,9 +170,9 @@ export function matchCalendarExclusion(
     }
     return value;
   });
-  const weekdayValues = uniqueDays(residual);
+  const weekdayValues = uniqueDays(residual, lexicon);
   if (weekdayValues.length) excluded.push(...weekdayValues);
-  if (residual.trim() && !isOnlyWeekdays(residual)) return undefined;
+  if (residual.trim() && !isOnlyWeekdays(residual, lexicon)) return undefined;
   if (!excluded.length && !dates.length) return undefined;
   return { start: cueStart, end, excluded, dates: [...new Set(dates)].sort() };
 }
@@ -608,7 +611,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
   const word = normalizeTokenLower(lead);
   const action = resolveMedicationInstructionAction(word, context.options);
   const relation = resolveActionRelationSurface(word);
-  const isExclusion = CALENDAR_EXCLUSION_CUE.test(lead.original);
+  const isExclusion = CALENDAR_EXCLUSION_TOKENS.has(word) || medicationConditionLexicalFeatures(context.options?.locale).calendar.cue.test(lead.original);
   const negativeLead = NEGATIVE_ACTION_DIRECTIVE_LEADS.has(word);
   if (!isExclusion && !action?.argumentParserConfig?.medicationConditionEffect &&
       !action?.primaryAdministrationHead && relation !== AdviceRelation.On && !negativeLead) return undefined;
@@ -736,7 +739,7 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
   return lexicalRule("hpsg.lex.clinical.calendar-exclusion", (context, start) => {
     const lead = context.tokens[start];
     if (!lead || context.state.consumed.has(lead.index) ||
-        !CALENDAR_EXCLUSION_CUE.test(lead.sourceText ?? lead.original)) {
+        !CALENDAR_EXCLUSION_TOKENS.has(normalizeTokenLower(lead)) && !medicationConditionLexicalFeatures(context.options?.locale).calendar.cue.test(lead.sourceText ?? lead.original)) {
       return [];
     }
     const clauseBoundary = context.tokens.find((token, index) => {

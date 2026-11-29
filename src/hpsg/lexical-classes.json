@@ -1,8 +1,21 @@
 {
-  "clockSuffixSequences": [["น", "."]],
+  "clockSuffixSequences": [
+    [
+      "น",
+      "."
+    ]
+  ],
   "clinicalWeekdayAbbreviations": {
-    "mwf": ["mon", "wed", "fri"],
-    "m/w/f": ["mon", "wed", "fri"]
+    "mwf": [
+      "mon",
+      "wed",
+      "fri"
+    ],
+    "m/w/f": [
+      "mon",
+      "wed",
+      "fri"
+    ]
   },
   "cycleCountHeads": [
     "cycle",
@@ -24,7 +37,9 @@
     "ทั้งสอง": "both"
   },
   "doseTargetEventMembers": {
-    "MORN.early": ["MORN.early"],
+    "MORN.early": [
+      "MORN.early"
+    ],
     "MORN": [
       "MORN",
       "MORN.early",
@@ -750,11 +765,155 @@
     "full"
   ],
   "doseComparatorWordings": {
-    "~": [["about"], ["approximately"], ["approx"], ["around"], ["roughly"], ["ประมาณ"], ["ราว"]],
-    ">=": [["at", "least"], ["no", "less", "than"], ["not", "less", "than"], ["greater", "than", "or", "equal", "to"], ["more", "than", "or", "equal", "to"], ["อย่างน้อย"], ["อย่าง", "น้อย"], ["ไม่ต่ำกว่า"], ["ไม่", "ต่ำ", "กว่า"]],
-    "<=": [["at", "most"], ["no", "more", "than"], ["no", "greater", "than"], ["not", "greater", "than"], ["not", "more", "than"], ["less", "than", "or", "equal", "to"], ["up", "to"], ["ไม่เกิน"], ["ไม่", "เกิน"], ["อย่างมาก"], ["อย่าง", "มาก"]],
-    ">": [["greater", "than"], ["more", "than"], ["มากกว่า"], ["มาก", "กว่า"]],
-    "<": [["less", "than"], ["น้อยกว่า"], ["น้อย", "กว่า"]]
+    "~": [
+      [
+        "about"
+      ],
+      [
+        "approximately"
+      ],
+      [
+        "approx"
+      ],
+      [
+        "around"
+      ],
+      [
+        "roughly"
+      ],
+      [
+        "ประมาณ"
+      ],
+      [
+        "ราว"
+      ]
+    ],
+    ">=": [
+      [
+        "at",
+        "least"
+      ],
+      [
+        "no",
+        "less",
+        "than"
+      ],
+      [
+        "not",
+        "less",
+        "than"
+      ],
+      [
+        "greater",
+        "than",
+        "or",
+        "equal",
+        "to"
+      ],
+      [
+        "more",
+        "than",
+        "or",
+        "equal",
+        "to"
+      ],
+      [
+        "อย่างน้อย"
+      ],
+      [
+        "อย่าง",
+        "น้อย"
+      ],
+      [
+        "ไม่ต่ำกว่า"
+      ],
+      [
+        "ไม่",
+        "ต่ำ",
+        "กว่า"
+      ]
+    ],
+    "<=": [
+      [
+        "at",
+        "most"
+      ],
+      [
+        "no",
+        "more",
+        "than"
+      ],
+      [
+        "no",
+        "greater",
+        "than"
+      ],
+      [
+        "not",
+        "greater",
+        "than"
+      ],
+      [
+        "not",
+        "more",
+        "than"
+      ],
+      [
+        "less",
+        "than",
+        "or",
+        "equal",
+        "to"
+      ],
+      [
+        "up",
+        "to"
+      ],
+      [
+        "ไม่เกิน"
+      ],
+      [
+        "ไม่",
+        "เกิน"
+      ],
+      [
+        "อย่างมาก"
+      ],
+      [
+        "อย่าง",
+        "มาก"
+      ]
+    ],
+    ">": [
+      [
+        "greater",
+        "than"
+      ],
+      [
+        "more",
+        "than"
+      ],
+      [
+        "มากกว่า"
+      ],
+      [
+        "มาก",
+        "กว่า"
+      ]
+    ],
+    "<": [
+      [
+        "less",
+        "than"
+      ],
+      [
+        "น้อยกว่า"
+      ],
+      [
+        "น้อย",
+        "กว่า"
+      ]
+    ]
   },
   "quantityComparatorPrefixes": {
     "en": {
@@ -775,7 +934,14 @@
     }
   },
   "doseComparatorSymbols": {
-    "~": "~", "≈": "~", ">=": ">=", "≥": ">=", "<=": "<=", "≤": "<=", ">": ">", "<": "<"
+    "~": "~",
+    "≈": "~",
+    ">=": ">=",
+    "≥": ">=",
+    "<=": "<=",
+    "≤": "<=",
+    ">": ">",
+    "<": "<"
   },
   "millionDoseMultiplierTokens": [
     "m",
@@ -904,11 +1070,19 @@
   ],
   "maximumPeriodPrepositions": {
     "in": {},
-    "within": { "rolling": true },
+    "within": {
+      "rolling": true
+    },
     "over": {},
-    "per": { "unitDenominator": true },
-    "/": { "unitDenominator": true },
-    "a": { "unitDenominator": true }
+    "per": {
+      "unitDenominator": true
+    },
+    "/": {
+      "unitDenominator": true
+    },
+    "a": {
+      "unitDenominator": true
+    }
   },
   "maximumPeriodModifiers": [
     "rolling",
@@ -1012,7 +1186,10 @@
   "calendarWeekdayLexemes": [
     {
       "day": "mon",
-      "recurringEn": ["mondays", "mons"],
+      "recurringEn": [
+        "mondays",
+        "mons"
+      ],
       "en": [
         "monday",
         "mondays",
@@ -1026,11 +1203,23 @@
       "thContextual": [
         "จ",
         "จัน"
+      ],
+      "exclusionPatterns": [
+        {
+          "source": "\\b(?:monday|mondays|mon|mons|mond)\\b\\.?",
+          "flags": "giu"
+        },
+        {
+          "source": "(?:วัน)?(?:จันทร์)|วัน(?:จัน|จ)\\.?(?![\\u0E00-\\u0E7F])",
+          "flags": "gu"
+        }
       ]
     },
     {
       "day": "tue",
-      "recurringEn": ["tuesdays"],
+      "recurringEn": [
+        "tuesdays"
+      ],
       "en": [
         "tuesday",
         "tuesdays",
@@ -1043,11 +1232,24 @@
       "thContextual": [
         "อ",
         "อัง"
+      ],
+      "exclusionPatterns": [
+        {
+          "source": "\\b(?:tuesday|tuesdays|tue|tues)\\b\\.?",
+          "flags": "giu"
+        },
+        {
+          "source": "(?:วัน)?(?:อังคาร)|วัน(?:อัง|อ)\\.?(?![\\u0E00-\\u0E7F])",
+          "flags": "gu"
+        }
       ]
     },
     {
       "day": "wed",
-      "recurringEn": ["wednesdays", "weds"],
+      "recurringEn": [
+        "wednesdays",
+        "weds"
+      ],
       "en": [
         "wednesday",
         "wednesdays",
@@ -1059,11 +1261,23 @@
       ],
       "thContextual": [
         "พ"
+      ],
+      "exclusionPatterns": [
+        {
+          "source": "\\b(?:wednesday|wednesdays|wed|weds)\\b\\.?",
+          "flags": "giu"
+        },
+        {
+          "source": "(?:วัน)?(?:พุธ)|วัน(?:พ)\\.?(?![\\u0E00-\\u0E7F])",
+          "flags": "gu"
+        }
       ]
     },
     {
       "day": "thu",
-      "recurringEn": ["thursdays"],
+      "recurringEn": [
+        "thursdays"
+      ],
       "en": [
         "thursday",
         "thursdays",
@@ -1077,11 +1291,24 @@
       ],
       "thContextual": [
         "พฤ"
+      ],
+      "exclusionPatterns": [
+        {
+          "source": "\\b(?:thursday|thursdays|thu|thur|thurs)\\b\\.?",
+          "flags": "giu"
+        },
+        {
+          "source": "(?:วัน)?(?:พฤหัสบดี|พฤหัส)|วัน(?:พฤ)\\.?(?![\\u0E00-\\u0E7F])",
+          "flags": "gu"
+        }
       ]
     },
     {
       "day": "fri",
-      "recurringEn": ["fridays", "fris"],
+      "recurringEn": [
+        "fridays",
+        "fris"
+      ],
       "en": [
         "friday",
         "fridays",
@@ -1094,11 +1321,24 @@
       "thContextual": [
         "ศ",
         "ศุก"
+      ],
+      "exclusionPatterns": [
+        {
+          "source": "\\b(?:friday|fridays|fri|fris)\\b\\.?",
+          "flags": "giu"
+        },
+        {
+          "source": "(?:วัน)?(?:ศุกร์)|วัน(?:ศุก|ศ)\\.?(?![\\u0E00-\\u0E7F])",
+          "flags": "gu"
+        }
       ]
     },
     {
       "day": "sat",
-      "recurringEn": ["saturdays", "sats"],
+      "recurringEn": [
+        "saturdays",
+        "sats"
+      ],
       "en": [
         "saturday",
         "saturdays",
@@ -1111,11 +1351,24 @@
       "thContextual": [
         "ส",
         "เสา"
+      ],
+      "exclusionPatterns": [
+        {
+          "source": "\\b(?:saturday|saturdays|sat|sats)\\b\\.?",
+          "flags": "giu"
+        },
+        {
+          "source": "(?:วัน)?(?:เสาร์)|วัน(?:เสา|ส)\\.?(?![\\u0E00-\\u0E7F])",
+          "flags": "gu"
+        }
       ]
     },
     {
       "day": "sun",
-      "recurringEn": ["sundays", "suns"],
+      "recurringEn": [
+        "sundays",
+        "suns"
+      ],
       "en": [
         "sunday",
         "sundays",
@@ -1128,6 +1381,16 @@
       "thContextual": [
         "อา",
         "อาท"
+      ],
+      "exclusionPatterns": [
+        {
+          "source": "\\b(?:sunday|sundays|sun|suns)\\b\\.?",
+          "flags": "giu"
+        },
+        {
+          "source": "(?:วัน)?(?:อาทิตย์)|วัน(?:อาท|อา)\\.?(?![\\u0E00-\\u0E7F])",
+          "flags": "gu"
+        }
       ]
     }
   ],
@@ -1139,7 +1402,7 @@
     "weekdays"
   ],
   "calendarDayListConnectors": "\\b(?:and|or|on|the|every|each)\\b|(?:และ|หรือ|วัน|ทุก)|[\\s,\\/&+]+",
-  "calendarExclusionCue": "\\b(?:except|excluding)\\b|ยกเว้น(?!\\s*กรณี)",
+  "calendarExclusionCue": "\\b(?:except|excluding)\\b|ยกเว้น(?!\\s*กรณี)|เว้น(?=\\s*วัน\\s*(?:พฤหัสบดี|อาทิตย์|จันทร์|อังคาร|พฤหัส|ศุกร์|เสาร์|จัน|อัง|พุธ|ศุก|เสา|อาท|พฤ|อา|จ|อ|พ|ศ|ส))",
   "calendarExclusionWeekdayCue": "เว้น",
   "calendarExclusionDayHeads": [
     "day",
@@ -1293,7 +1556,10 @@
     "monthly": "Month",
     "hourly": "Hour"
   },
-  "daypartIntervalTokens": ["night", "nights"],
+  "daypartIntervalTokens": [
+    "night",
+    "nights"
+  ],
   "intervalUnitTokens": {
     "min": "Minute",
     "mins": "Minute",
@@ -1366,7 +1632,7 @@
     ",",
     "and"
   ],
-  "thaiDaypartListSeparators": [
+  "compactDaypartListSeparators": [
     "-",
     "/"
   ],
@@ -1422,7 +1688,10 @@
     "administer": "give",
     "give": "give"
   },
-  "medicationObjectModifiers": ["this", "same"],
+  "medicationObjectModifiers": [
+    "this",
+    "same"
+  ],
   "medicationObjectFillers": [
     "medication",
     "medicine",
@@ -1534,7 +1803,9 @@
     "-",
     "ถึง"
   ],
-  "rangeHeadConnectors": { "between": "and" },
+  "rangeHeadConnectors": {
+    "between": "and"
+  },
   "rangeConnectors": [
     "to",
     "through",
@@ -1981,20 +2252,32 @@
   "productExternalModifiers": [
     "external"
   ],
-  "actionDirectiveSubjects": ["you"],
+  "actionDirectiveSubjects": [
+    "you"
+  ],
   "actionDirectivePrefixes": [
     {
-      "parts": ["ระวัง", "อย่า", "do"],
+      "parts": [
+        "ระวัง",
+        "อย่า",
+        "do"
+      ],
       "polarity": "negate",
       "complement": "contact-clause"
     },
     {
-      "parts": ["อย่า", "do"],
+      "parts": [
+        "อย่า",
+        "do"
+      ],
       "polarity": "negate",
       "complement": "contact-clause"
     },
     {
-      "parts": ["avoid", "do"],
+      "parts": [
+        "avoid",
+        "do"
+      ],
       "polarity": "negate",
       "complement": "contact-clause"
     },
@@ -2026,25 +2309,37 @@
       "polarity": "negate"
     },
     {
-      "parts": ["may", "not"],
+      "parts": [
+        "may",
+        "not"
+      ],
       "polarity": "negate",
       "modality": "may",
       "force": "warning"
     },
     {
-      "parts": ["might", "not"],
+      "parts": [
+        "might",
+        "not"
+      ],
       "polarity": "negate",
       "modality": "might",
       "force": "warning"
     },
     {
-      "parts": ["can", "not"],
+      "parts": [
+        "can",
+        "not"
+      ],
       "polarity": "negate",
       "modality": "can",
       "force": "warning"
     },
     {
-      "parts": ["could", "not"],
+      "parts": [
+        "could",
+        "not"
+      ],
       "polarity": "negate",
       "modality": "could",
       "force": "warning"
@@ -2103,22 +2398,30 @@
       "modality": "must"
     },
     {
-      "parts": ["may"],
+      "parts": [
+        "may"
+      ],
       "modality": "may",
       "force": "warning"
     },
     {
-      "parts": ["can"],
+      "parts": [
+        "can"
+      ],
       "modality": "can",
       "force": "warning"
     },
     {
-      "parts": ["might"],
+      "parts": [
+        "might"
+      ],
       "modality": "might",
       "force": "warning"
     },
     {
-      "parts": ["could"],
+      "parts": [
+        "could"
+      ],
       "modality": "could",
       "force": "warning"
     },
@@ -2128,8 +2431,17 @@
       ]
     }
   ],
-  "courseDurationUnits": ["min", "h", "d", "wk", "mo", "a"],
-  "dottedDoseUnitAbbreviations": { "ml": "mL" },
+  "courseDurationUnits": [
+    "min",
+    "h",
+    "d",
+    "wk",
+    "mo",
+    "a"
+  ],
+  "dottedDoseUnitAbbreviations": {
+    "ml": "mL"
+  },
   "instructionDurationUnits": {
     "second": "s",
     "seconds": "s",
@@ -2565,11 +2877,31 @@
     "dose",
     "doses"
   ],
-  "relativeTimeEndLeads": ["until", "through", "till", "before", "by"],
-  "nextDayModifiers": ["next", "following"],
-  "nextDayHeads": ["day", "morning", "afternoon", "evening", "night"],
-  "nextDayStartLeads": ["from", "starting"],
-  "nextDayPrepositions": ["on"],
+  "relativeTimeEndLeads": [
+    "until",
+    "through",
+    "till",
+    "before",
+    "by"
+  ],
+  "nextDayModifiers": [
+    "next",
+    "following"
+  ],
+  "nextDayHeads": [
+    "day",
+    "morning",
+    "afternoon",
+    "evening",
+    "night"
+  ],
+  "nextDayStartLeads": [
+    "from",
+    "starting"
+  ],
+  "nextDayPrepositions": [
+    "on"
+  ],
   "treatmentPeriodStartLeads": [
     "from",
     "starting",
@@ -2825,5 +3157,2085 @@
       "&",
       "และ"
     ]
+  },
+  "medicationConditionLexicon": {
+    "guardLead": "\\bonly\\s+if\\b|\\bunless\\b|เฉพาะ(?:เมื่อ|หาก)|เว้นแต่|ยกเว้นกรณี(?:ที่)?",
+    "otherwiseHold": "(?:[,;]\\s*|\\s+)\\b(?:otherwise|else)\\s+(?:hold|do\\s+not\\s+take|skip)\\b(?=\\s*(?:$|[.,;!?])|\\s+(?:and|then)\\b)|(?:มิฉะนั้น|ไม่เช่นนั้น)\\s*(?:งด|หยุด|ไม่ต้อง)(?:ยา|กิน|รับประทาน)?(?=\\s*(?:$|[.,;!?]|และ|แล้ว|จากนั้น))",
+    "contextDayGuard": "\\bif\\s+(?=(?:(?:it\\s+is\\s+)?(?:an?|the)\\s+)?(?!(?:[\\p{L}-]+\\s+)?(?:every|each)\\s+days?\\b)(?:[\\p{L}-]+\\s+){1,2}days?\\b\\s*(?:[,;.!?]|$))|(?:หาก|ถ้า|เมื่อ)\\s*(?=(?:เป็น)?วัน[^\\d,;.!?]+(?:[,;.!?]|$))",
+    "contextDayNominal": "^(?:(?:(?:it\\s+is\\s+)?(?:an?|the)\\s+)?(?!(?:[\\p{L}-]+\\s+)?(?:every|each)\\s+days?\\b)(?:[\\p{L}-]+\\s+){1,2}days?|(?:เป็น)?วัน[^\\d,;.!?]+)$",
+    "alternative": "(?:[,;]\\s*|\\s+)\\b(?:otherwise|else)\\b|(?:มิฉะนั้น|ไม่เช่นนั้น)",
+    "bareLead": "\\bif\\s+|(?:หาก|ถ้า|เมื่อ)\\s*",
+    "operator": "(?:>=|<=|>|<|==|=|\\b(?:not\\s+less\\s+than|not\\s+below|not\\s+under|not\\s+more\\s+than|not\\s+greater\\s+than|not\\s+above|not\\s+over|greater\\s+than|exceeds?|at\\s+least|no\\s+less\\s+than|above|over|less\\s+than|at\\s+most|below|under|no\\s+more\\s+than|equal\\s+to|equals?)\\b|ไม่น้อยกว่า|ไม่มากกว่า|ไม่สูงกว่า|มากกว่า|สูงกว่า|ตั้งแต่|อย่างน้อย|ไม่ต่ำกว่า|ต่ำกว่า|น้อยกว่า|ไม่เกิน|เท่ากับ)",
+    "measurementUnit": "(?:%|mmhg|mg/dl|mmol/l|bpm|kg|lbs?|°c|c|องศา)",
+    "changeLead": "\\b(?:increases?|decreases?|rises?|falls?|gains?|drops?)\\s+by",
+    "observationLead": "(?:in|over|within|during)",
+    "observationUnits": "(?:hours?|hrs?|h|days?|d|weeks?|wk|minutes?|mins?|min)",
+    "unlessLead": "^(?:unless|เว้นแต่|ยกเว้นกรณี)",
+    "stateLeads": [
+      "^(?:the\\s+)?(?:patient\\s+)?(?:has|have|is|experiences|develops)\\s+",
+      "^(?:มีอาการ|มี)\\s*"
+    ],
+    "measurementCopula": "\\s+(?:is|are)$",
+    "stateNoise": "^(?:the|and|or|then|only|when|if)$",
+    "approvalPredicate": "\\b(?:approves?|decides?|allowed|requested|instructed|told|agrees?)\\b|อนุญาต|สั่งโดย",
+    "negationPrefix": "^(?:not\\s+|no\\s+|ไม่มี|ไม่)",
+    "connectors": "\\s+or\\s+|\\s*หรือ\\s*|\\s+and\\s+|\\s*และ\\s*",
+    "disjunction": "^(?:or|หรือ)$",
+    "tokenCue": "(?:\\bonly\\b|\\bunless\\b|\\bif\\b|เฉพาะ|เว้นแต่|ยกเว้น|หาก|ถ้า|เมื่อ)",
+    "operators": [
+      {
+        "operation": "ge",
+        "pattern": "^(?:>=|at least|no less than|not less than|not below|not under|ตั้งแต่|อย่างน้อย|ไม่ต่ำกว่า|ไม่น้อยกว่า)$"
+      },
+      {
+        "operation": "le",
+        "pattern": "^(?:<=|at most|no more than|not more than|not greater than|not above|not over|ไม่เกิน|ไม่มากกว่า|ไม่สูงกว่า)$"
+      },
+      {
+        "operation": "gt",
+        "pattern": "^(?:>|above|over|greater than|exceeds?|มากกว่า|สูงกว่า)$"
+      },
+      {
+        "operation": "lt",
+        "pattern": "^(?:<|below|under|less than|ต่ำกว่า|น้อยกว่า)$"
+      }
+    ],
+    "sourceCue": "\\b(?:only\\s+if|unless|if)\\b|เฉพาะ(?:เมื่อ|หาก)|เว้นแต่|ยกเว้น\\s*กรณี|หาก|ถ้า|เมื่อ"
+  },
+  "cycleWords": {
+    "name": "(?:menstrual\\s+)?cycle\\b",
+    "dayLead": "(?:\\bon\\s+days?\\s+|\\bdays?\\s+|\\bD(?=\\d)|วันที่ของรอบ\\s*)",
+    "dayPart": "\\d{1,3}(?:\\s*[-–]\\s*\\d{1,3})?",
+    "listSeparator": "\\s*(?:,\\s*(?:and\\s+|และ\\s*)?|and\\s+|และ\\s*)",
+    "periodLead": "(?:each\\s+|every\\s+|q\\s*|ทุก\\s*)",
+    "periodUnit": "(?:days?\\b|d\\b|วัน)",
+    "startLead": "(?:starting(?:\\s+on)?|from|เริ่ม(?:วันที่)?|ตั้งแต่วันที่)",
+    "repeatCount": "(?:for\\s+|x\\s*|จำนวน\\s*)(\\d{1,3})\\s*(?:cycles?\\b|รอบ)"
+  },
+  "temporalDateRelations": {
+    "startInclusive": "(?:\\bfrom\\b\\s+|\\bsince\\b\\s+|\\bas\\s+(?:of|from)\\b\\s+|\\beffective(?:\\s+(?:from|as\\s+of))?\\b\\s+|\\b(?:starting|beginning|commencing|commence)(?:\\s+(?:on|from))?\\b\\s+|(?:มี\\s*ผล\\s*ตั้งแต่|ตั้งแต่|นับ\\s*(?:ตั้งแต่|จาก|แต่)|เริ่ม(?:\\s*(?:ตั้งแต่|ใช้))?)(?:\\s*วัน(?:ที่)?)?\\s*)",
+    "startExclusive": "(?:\\bafter\\b\\s+|หลัง(?:\\s*จาก)?(?:\\s*วัน(?:ที่)?)?\\s*)",
+    "endInclusive": "(?:\\b(?:until|through|till)\\b\\s+|(?:จน\\s*)?ถึง(?:\\s*วัน(?:ที่)?)?\\s*)",
+    "endExclusive": "(?:\\bbefore\\b\\s+|\\bprior(?:\\s+to)?\\b\\s+|ก่อน(?:\\s*ถึง)?(?:\\s*วัน(?:ที่)?)?\\s*)"
+  },
+  "temporalRelationLeadWords": [
+    "from",
+    "since",
+    "as",
+    "effective",
+    "starting",
+    "beginning",
+    "commencing",
+    "commence",
+    "after",
+    "before",
+    "prior",
+    "until",
+    "through",
+    "till",
+    "ตั้งแต่",
+    "นับ",
+    "นับตั้งแต่",
+    "นับจาก",
+    "เริ่ม",
+    "มี",
+    "หลัง",
+    "ก่อน",
+    "ถึง",
+    "จน",
+    "จนถึง"
+  ],
+  "calendarDateLexicon": {
+    "months": [
+      {
+        "month": 1,
+        "forms": [
+          "jan",
+          "january"
+        ]
+      },
+      {
+        "month": 2,
+        "forms": [
+          "feb",
+          "february"
+        ]
+      },
+      {
+        "month": 3,
+        "forms": [
+          "mar",
+          "march"
+        ]
+      },
+      {
+        "month": 4,
+        "forms": [
+          "apr",
+          "april"
+        ]
+      },
+      {
+        "month": 5,
+        "forms": [
+          "may"
+        ]
+      },
+      {
+        "month": 6,
+        "forms": [
+          "jun",
+          "june"
+        ]
+      },
+      {
+        "month": 7,
+        "forms": [
+          "jul",
+          "july"
+        ]
+      },
+      {
+        "month": 8,
+        "forms": [
+          "aug",
+          "august"
+        ]
+      },
+      {
+        "month": 9,
+        "forms": [
+          "sep",
+          "sept",
+          "september"
+        ]
+      },
+      {
+        "month": 10,
+        "forms": [
+          "oct",
+          "october"
+        ]
+      },
+      {
+        "month": 11,
+        "forms": [
+          "nov",
+          "november"
+        ]
+      },
+      {
+        "month": 12,
+        "forms": [
+          "dec",
+          "december"
+        ]
+      }
+    ],
+    "listSeparator": "\\s*(?:,|และ|and)\\s*",
+    "eventLead": "(?:\\bon\\b\\s+|วันที่\\s*)",
+    "endInclusiveExtra": "\\bup\\s+to\\b\\s*"
+  },
+  "calendarExclusionTokens": [
+    "except",
+    "excluding"
+  ],
+  "openEndedMarkers": [
+    {
+      "parts": [
+        "onward"
+      ]
+    },
+    {
+      "parts": [
+        "onwards"
+      ]
+    },
+    {
+      "parts": [
+        "forward"
+      ]
+    },
+    {
+      "parts": [
+        "forwards"
+      ]
+    },
+    {
+      "parts": [
+        "ต่อไป"
+      ]
+    },
+    {
+      "parts": [
+        "เป็นต้น",
+        "ไป"
+      ]
+    },
+    {
+      "parts": [
+        "ต่อ",
+        "ไป"
+      ]
+    },
+    {
+      "parts": [
+        "ไป"
+      ],
+      "requiresStartRelation": true,
+      "excludedPredecessors": [
+        "ต่อ",
+        "เป็นต้น"
+      ]
+    }
+  ],
+  "cycleDayCue": "(?:days?\\b|\\bD\\d|วันที่ของรอบ)",
+  "bodySiteSpatialHeads": [
+    "area",
+    "region"
+  ],
+  "bodySitePartitiveHeadLemmas": {
+    "sides": "side"
+  },
+  "bodySiteAttributiveLaterality": {
+    "left": "left side",
+    "right": "right side"
+  },
+  "routeLexicon": {
+    "text": {
+      "6064005": "topical",
+      "10547007": "otic",
+      "12130007": "intra-articular",
+      "16857009": "vaginal",
+      "26643006": "by mouth",
+      "34206005": "subcutaneous",
+      "37161004": "rectal",
+      "37737002": "intraluminal",
+      "37839007": "sublingual",
+      "38239002": "intraperitoneal",
+      "45890007": "transdermal",
+      "46713006": "intranasal",
+      "47625008": "intravenous",
+      "54471007": "buccal",
+      "54485002": "ophthalmic",
+      "58100008": "intra-arterial",
+      "60213007": "intramedullary",
+      "62226000": "intrauterine",
+      "72607000": "intrathecal",
+      "78421000": "intramuscular",
+      "90028008": "urethral",
+      "127490009": "gastrostomy",
+      "127491008": "jejunostomy",
+      "127492001": "nasogastric",
+      "372449004": "dental",
+      "372450004": "endocervical",
+      "372451000": "endosinusial",
+      "372452007": "endotracheopulmonary",
+      "372453002": "extra-amniotic",
+      "372454008": "gastroenteral",
+      "372457001": "gingival",
+      "372458006": "intraamniotic",
+      "372459003": "intrabursal",
+      "372460008": "intracardiac",
+      "372461007": "intracavernous",
+      "372462000": "intracervical",
+      "372463005": "intracoronary",
+      "372464004": "intradermal",
+      "372465003": "intradiscal",
+      "372466002": "intralesional",
+      "372467006": "intralymphatic",
+      "372468001": "intraocular",
+      "372469009": "intrapleural",
+      "372470005": "intrasternal",
+      "372471009": "intravesical",
+      "372472002": "ocular",
+      "372473007": "oromucosal",
+      "372474001": "periarticular",
+      "372475000": "perineural",
+      "372476004": "subconjunctival",
+      "404815008": "transmucosal",
+      "404818005": "intratracheal",
+      "404819002": "intrabiliary",
+      "404820008": "epidural",
+      "416174007": "suborbital",
+      "417070009": "caudal",
+      "417255000": "intraosseous",
+      "417950001": "intrathoracic",
+      "417985001": "enteral",
+      "417989007": "intraductal",
+      "418091004": "intratympanic",
+      "418114005": "intravenous central",
+      "418133000": "intramyometrial",
+      "418136008": "gastro-intestinal stoma",
+      "418162004": "colostomy",
+      "418204005": "periurethral",
+      "418287000": "intracoronal",
+      "418321004": "retrobulbar",
+      "418331006": "intracartilaginous",
+      "418401004": "intravitreal",
+      "418418000": "intraspinal",
+      "418441008": "orogastric",
+      "418511008": "transurethral",
+      "418586008": "intratendinous",
+      "418608002": "intracorneal",
+      "418664002": "oropharyngeal",
+      "418722009": "peribulbar",
+      "418730005": "nasojejunal",
+      "418743005": "fistula",
+      "418813001": "surgical drain",
+      "418821007": "intracameral",
+      "418851001": "paracervical",
+      "418877009": "intrasynovial",
+      "418887008": "intraduodenal",
+      "418892005": "intracisternal",
+      "418947002": "intratesticular",
+      "418987007": "intracranial",
+      "419021003": "tumour cavity",
+      "419165009": "paravertebral",
+      "419231003": "intrasinal",
+      "419243002": "transcervical",
+      "419320008": "subtendinous",
+      "419396008": "intraabdominal",
+      "419601003": "subgingival",
+      "419631009": "intraovarian",
+      "419684008": "ureteral",
+      "419762003": "peritendinous",
+      "419778001": "intrabronchial",
+      "419810008": "intraprostatic",
+      "419874009": "submucosal",
+      "419894000": "surgical cavity",
+      "419954003": "ileostomy",
+      "419993007": "intravenous peripheral",
+      "420047004": "periosteal",
+      "420163009": "esophagostomy",
+      "420168000": "urostomy",
+      "420185003": "laryngeal",
+      "420201002": "intrapulmonary",
+      "420204005": "mucous fistula",
+      "420218003": "nasoduodenal",
+      "420254004": "a that begins within a non-pathologic hollow cavity, such as that of the abdominal cavity or uterus.",
+      "420287000": "intraventricular - cardiac",
+      "420719007": "intracerebroventricular",
+      "428191002": "percutaneous",
+      "429817007": "interstitial",
+      "445752009": "intraesophageal",
+      "445754005": "intragingival",
+      "445755006": "intravascular",
+      "445756007": "intradural",
+      "445768003": "intragastric",
+      "445771006": "intrapericardial",
+      "445913005": "intralingual",
+      "445941009": "intrahepatic",
+      "446105004": "conjunctival",
+      "446407004": "intraepicardial",
+      "446435000": "transendocardial",
+      "446442000": "transplacental",
+      "446540005": "intracerebral",
+      "447026006": "intraileal",
+      "447052000": "periodontal",
+      "447080003": "peridural",
+      "447081004": "lower respiratory tract",
+      "447121004": "intramammary",
+      "447122006": "intratumor",
+      "447227007": "transtympanic",
+      "447229005": "transtracheal",
+      "447694001": "inhalation",
+      "447964005": "digestive tract",
+      "448077001": "intraepidermal",
+      "448491004": "intrajejunal",
+      "448492006": "intracolonic",
+      "448598008": "cutaneous",
+      "697971008": "arteriovenous fistula",
+      "711360002": "intraneural",
+      "711378007": "intramural",
+      "714743009": "extracorporeal",
+      "718329006": "infiltration",
+      "764723001": "epilesional",
+      "766790006": "extracorporeal hemodialysis",
+      "876824003": "intradialytic",
+      "1078280005": "intracatheter instillation",
+      "1254769004": "suprachoroidal",
+      "1259221004": "intracorporus cavernosum",
+      "1611000175109": "sublesional",
+      "58731000052100": "intestinal",
+      "58751000052109": "intraglandular",
+      "58761000052107": "intracholangiopancreatic",
+      "58771000052103": "intraportal",
+      "58811000052103": "peritumoral",
+      "58821000052106": "posterior juxtascleral",
+      "58831000052108": "subretinal",
+      "66621000052103": "sublabial"
+    },
+    "synonyms": [
+      {
+        "code": "26643006",
+        "forms": [
+          "po",
+          "oral",
+          "orally",
+          "by mouth",
+          "per os",
+          "oral route"
+        ]
+      },
+      {
+        "code": "37839007",
+        "forms": [
+          "sl",
+          "s.l.",
+          "s l",
+          "sublingual",
+          "sublingually",
+          "sublingual route"
+        ]
+      },
+      {
+        "code": "54471007",
+        "forms": [
+          "buccal",
+          "buccally",
+          "buccal route"
+        ]
+      },
+      {
+        "code": "447694001",
+        "forms": [
+          "inh",
+          "inhalation",
+          "inhalationly",
+          "inhaled",
+          "inhaledly",
+          "respiratory tract route (qualifier value)",
+          "respiratory tract route qualifier value",
+          "respiratory tract route",
+          "respiratory tract"
+        ]
+      },
+      {
+        "code": "47625008",
+        "forms": [
+          "iv",
+          "ivp",
+          "ivpb",
+          "ivpbly",
+          "iv push",
+          "iv bolus",
+          "iv drip",
+          "intravenous",
+          "intravenously",
+          "intravenous route"
+        ]
+      },
+      {
+        "code": "78421000",
+        "forms": [
+          "im",
+          "im injection",
+          "intramuscular",
+          "intramuscularly",
+          "intramuscular route"
+        ]
+      },
+      {
+        "code": "34206005",
+        "forms": [
+          "sc",
+          "sq",
+          "subq",
+          "subqly",
+          "subcut",
+          "subcutly",
+          "subcutaneous",
+          "subcutaneously",
+          "ใต้ผิวหนัง",
+          "เข้าใต้ผิวหนัง",
+          "subcutaneous route"
+        ]
+      },
+      {
+        "code": "46713006",
+        "forms": [
+          "in",
+          "intranasal",
+          "intranasally",
+          "nasal",
+          "nasally",
+          "nasal route"
+        ]
+      },
+      {
+        "code": "6064005",
+        "forms": [
+          "top",
+          "topical",
+          "topically",
+          "topical route"
+        ]
+      },
+      {
+        "code": "45890007",
+        "forms": [
+          "td",
+          "patch",
+          "patchly",
+          "transdermal",
+          "transdermally",
+          "transdermal route"
+        ]
+      },
+      {
+        "code": "37161004",
+        "forms": [
+          "pr",
+          "rectal",
+          "rectally",
+          "supp",
+          "supply",
+          "suppo",
+          "suppoly",
+          "suppository",
+          "suppositoryly",
+          "suppositories",
+          "suppositoriesly",
+          "ทางทวารหนัก",
+          "per rectum",
+          "rectum",
+          "rectumly"
+        ]
+      },
+      {
+        "code": "16857009",
+        "forms": [
+          "pv",
+          "vaginal",
+          "vaginally",
+          "ทางช่องคลอด",
+          "per vagina",
+          "vagina",
+          "vaginaly"
+        ]
+      },
+      {
+        "code": "54485002",
+        "forms": [
+          "oph",
+          "ophth",
+          "ophthly",
+          "ophthalmic",
+          "ophthalmically",
+          "ocular",
+          "ocularly",
+          "ophthalmic route"
+        ]
+      },
+      {
+        "code": "418401004",
+        "forms": [
+          "intravitreal",
+          "intravitreal injection",
+          "ivt",
+          "intravitreal route (qualifier value)",
+          "intravitreal route qualifier value",
+          "intravitreal route"
+        ]
+      },
+      {
+        "code": "10547007",
+        "forms": [
+          "otic route",
+          "otic",
+          "otically"
+        ]
+      },
+      {
+        "code": "12130007",
+        "forms": [
+          "intra-articular route",
+          "intra articular route",
+          "intra-articular",
+          "intra articular"
+        ]
+      },
+      {
+        "code": "37737002",
+        "forms": [
+          "intraluminal route",
+          "intraluminal",
+          "intraluminally"
+        ]
+      },
+      {
+        "code": "38239002",
+        "forms": [
+          "intraperitoneal route",
+          "intraperitoneal"
+        ]
+      },
+      {
+        "code": "58100008",
+        "forms": [
+          "intra-arterial route",
+          "intra arterial route",
+          "intra-arterial",
+          "intra arterial"
+        ]
+      },
+      {
+        "code": "60213007",
+        "forms": [
+          "intramedullary route",
+          "intramedullary",
+          "intramedullaryly"
+        ]
+      },
+      {
+        "code": "62226000",
+        "forms": [
+          "intrauterine route",
+          "intrauterine",
+          "intrauterinely"
+        ]
+      },
+      {
+        "code": "72607000",
+        "forms": [
+          "intrathecal route",
+          "intrathecal",
+          "intrathecally"
+        ]
+      },
+      {
+        "code": "90028008",
+        "forms": [
+          "urethral route",
+          "urethral",
+          "urethrally"
+        ]
+      },
+      {
+        "code": "127490009",
+        "forms": [
+          "gastrostomy route",
+          "gastrostomy",
+          "gastrostomyly"
+        ]
+      },
+      {
+        "code": "127491008",
+        "forms": [
+          "jejunostomy route",
+          "jejunostomy",
+          "jejunostomyly"
+        ]
+      },
+      {
+        "code": "127492001",
+        "forms": [
+          "nasogastric route",
+          "nasogastric",
+          "nasogastrically"
+        ]
+      },
+      {
+        "code": "372449004",
+        "forms": [
+          "dental use",
+          "dental",
+          "dentally"
+        ]
+      },
+      {
+        "code": "372450004",
+        "forms": [
+          "endocervical use",
+          "endocervical",
+          "endocervically"
+        ]
+      },
+      {
+        "code": "372451000",
+        "forms": [
+          "endosinusial use",
+          "endosinusial",
+          "endosinusially"
+        ]
+      },
+      {
+        "code": "372452007",
+        "forms": [
+          "endotracheopulmonary use",
+          "endotracheopulmonary",
+          "endotracheopulmonaryly"
+        ]
+      },
+      {
+        "code": "372453002",
+        "forms": [
+          "extra-amniotic use",
+          "extra amniotic use",
+          "extra-amniotic",
+          "extra amniotic"
+        ]
+      },
+      {
+        "code": "372454008",
+        "forms": [
+          "gastroenteral use",
+          "gastroenteral",
+          "gastroenterally"
+        ]
+      },
+      {
+        "code": "372457001",
+        "forms": [
+          "gingival use",
+          "gingival",
+          "gingivally"
+        ]
+      },
+      {
+        "code": "372458006",
+        "forms": [
+          "intraamniotic use",
+          "intraamniotic",
+          "intraamniotically"
+        ]
+      },
+      {
+        "code": "372459003",
+        "forms": [
+          "intrabursal use",
+          "intrabursal",
+          "intrabursally"
+        ]
+      },
+      {
+        "code": "372460008",
+        "forms": [
+          "intracardiac use",
+          "intracardiac",
+          "intracardiacly"
+        ]
+      },
+      {
+        "code": "372461007",
+        "forms": [
+          "intracavernous use",
+          "intracavernous",
+          "intracavernously"
+        ]
+      },
+      {
+        "code": "372462000",
+        "forms": [
+          "intracervical route (qualifier value)",
+          "intracervical route qualifier value",
+          "intracervical route",
+          "intracervical",
+          "intracervically"
+        ]
+      },
+      {
+        "code": "372463005",
+        "forms": [
+          "intracoronary use",
+          "intracoronary",
+          "intracoronaryly"
+        ]
+      },
+      {
+        "code": "372464004",
+        "forms": [
+          "intradermal use",
+          "intradermal",
+          "intradermally"
+        ]
+      },
+      {
+        "code": "372465003",
+        "forms": [
+          "intradiscal use",
+          "intradiscal",
+          "intradiscally"
+        ]
+      },
+      {
+        "code": "372466002",
+        "forms": [
+          "intralesional use",
+          "intralesional",
+          "intralesionally"
+        ]
+      },
+      {
+        "code": "372467006",
+        "forms": [
+          "intralymphatic use",
+          "intralymphatic",
+          "intralymphatically"
+        ]
+      },
+      {
+        "code": "372468001",
+        "forms": [
+          "intraocular use",
+          "intraocular",
+          "intraocularly"
+        ]
+      },
+      {
+        "code": "372469009",
+        "forms": [
+          "intrapleural use",
+          "intrapleural",
+          "intrapleurally"
+        ]
+      },
+      {
+        "code": "372470005",
+        "forms": [
+          "intrasternal use",
+          "intrasternal",
+          "intrasternally"
+        ]
+      },
+      {
+        "code": "372471009",
+        "forms": [
+          "intravesical use",
+          "intravesical",
+          "intravesically"
+        ]
+      },
+      {
+        "code": "372472002",
+        "forms": [
+          "ocular route (qualifier value)",
+          "ocular route qualifier value",
+          "ocular route"
+        ]
+      },
+      {
+        "code": "372473007",
+        "forms": [
+          "oromucosal use",
+          "oromucosal",
+          "oromucosally"
+        ]
+      },
+      {
+        "code": "372474001",
+        "forms": [
+          "periarticular use",
+          "periarticular",
+          "periarticularly"
+        ]
+      },
+      {
+        "code": "372475000",
+        "forms": [
+          "perineural use",
+          "perineural",
+          "perineurally"
+        ]
+      },
+      {
+        "code": "372476004",
+        "forms": [
+          "subconjunctival use",
+          "subconjunctival",
+          "subconjunctivally"
+        ]
+      },
+      {
+        "code": "404815008",
+        "forms": [
+          "transmucosal route (qualifier value)",
+          "transmucosal route qualifier value",
+          "transmucosal route",
+          "transmucosal",
+          "transmucosally"
+        ]
+      },
+      {
+        "code": "404818005",
+        "forms": [
+          "intratracheal route (qualifier value)",
+          "intratracheal route qualifier value",
+          "intratracheal route",
+          "intratracheal"
+        ]
+      },
+      {
+        "code": "404819002",
+        "forms": [
+          "intrabiliary route (qualifier value)",
+          "intrabiliary route qualifier value",
+          "intrabiliary route",
+          "intrabiliary",
+          "intrabiliaryly"
+        ]
+      },
+      {
+        "code": "404820008",
+        "forms": [
+          "epidural route (qualifier value)",
+          "epidural route qualifier value",
+          "epidural route",
+          "epidural",
+          "epidurally"
+        ]
+      },
+      {
+        "code": "416174007",
+        "forms": [
+          "suborbital route (qualifier value)",
+          "suborbital route qualifier value",
+          "suborbital route",
+          "suborbital",
+          "suborbitally"
+        ]
+      },
+      {
+        "code": "417070009",
+        "forms": [
+          "caudal route (qualifier value)",
+          "caudal route qualifier value",
+          "caudal route",
+          "caudal",
+          "caudally"
+        ]
+      },
+      {
+        "code": "417255000",
+        "forms": [
+          "intraosseous route (qualifier value)",
+          "intraosseous route qualifier value",
+          "intraosseous route",
+          "intraosseous",
+          "intraosseously"
+        ]
+      },
+      {
+        "code": "417950001",
+        "forms": [
+          "intrathoracic route (qualifier value)",
+          "intrathoracic route qualifier value",
+          "intrathoracic route",
+          "intrathoracic",
+          "intrathoracically"
+        ]
+      },
+      {
+        "code": "417985001",
+        "forms": [
+          "enteral route (qualifier value)",
+          "enteral route qualifier value",
+          "enteral route",
+          "enteral",
+          "enterally"
+        ]
+      },
+      {
+        "code": "417989007",
+        "forms": [
+          "intraductal route (qualifier value)",
+          "intraductal route qualifier value",
+          "intraductal route",
+          "intraductal",
+          "intraductally"
+        ]
+      },
+      {
+        "code": "418091004",
+        "forms": [
+          "intratympanic route (qualifier value)",
+          "intratympanic route qualifier value",
+          "intratympanic route",
+          "intratympanic",
+          "intratympanically"
+        ]
+      },
+      {
+        "code": "418114005",
+        "forms": [
+          "intravenous central route (qualifier value)",
+          "intravenous central route qualifier value",
+          "intravenous central route",
+          "intravenous central"
+        ]
+      },
+      {
+        "code": "418133000",
+        "forms": [
+          "intramyometrial route (qualifier value)",
+          "intramyometrial route qualifier value",
+          "intramyometrial route",
+          "intramyometrial",
+          "intramyometrially"
+        ]
+      },
+      {
+        "code": "418136008",
+        "forms": [
+          "gastro-intestinal stoma route (qualifier value)",
+          "gastro-intestinal stoma route qualifier value",
+          "gastro intestinal stoma route qualifier value",
+          "gastro-intestinal stoma route",
+          "gastro intestinal stoma route",
+          "gastro-intestinal stoma",
+          "gastro intestinal stoma"
+        ]
+      },
+      {
+        "code": "418162004",
+        "forms": [
+          "colostomy route (qualifier value)",
+          "colostomy route qualifier value",
+          "colostomy route",
+          "colostomy",
+          "colostomyly"
+        ]
+      },
+      {
+        "code": "418204005",
+        "forms": [
+          "periurethral route (qualifier value)",
+          "periurethral route qualifier value",
+          "periurethral route",
+          "periurethral",
+          "periurethrally"
+        ]
+      },
+      {
+        "code": "418287000",
+        "forms": [
+          "intracoronal route (qualifier value)",
+          "intracoronal route qualifier value",
+          "intracoronal route",
+          "intracoronal",
+          "intracoronally"
+        ]
+      },
+      {
+        "code": "418321004",
+        "forms": [
+          "retrobulbar route (qualifier value)",
+          "retrobulbar route qualifier value",
+          "retrobulbar route",
+          "retrobulbar",
+          "retrobulbarly"
+        ]
+      },
+      {
+        "code": "418331006",
+        "forms": [
+          "intracartilaginous route (qualifier value)",
+          "intracartilaginous route qualifier value",
+          "intracartilaginous route",
+          "intracartilaginous",
+          "intracartilaginously"
+        ]
+      },
+      {
+        "code": "418418000",
+        "forms": [
+          "intraspinal route (qualifier value)",
+          "intraspinal route qualifier value",
+          "intraspinal route",
+          "intraspinal",
+          "intraspinally"
+        ]
+      },
+      {
+        "code": "418441008",
+        "forms": [
+          "orogastric route (qualifier value)",
+          "orogastric route qualifier value",
+          "orogastric route",
+          "orogastric",
+          "orogastrically"
+        ]
+      },
+      {
+        "code": "418511008",
+        "forms": [
+          "transurethral route (qualifier value)",
+          "transurethral route qualifier value",
+          "transurethral route",
+          "transurethral",
+          "transurethrally"
+        ]
+      },
+      {
+        "code": "418586008",
+        "forms": [
+          "intratendinous route (qualifier value)",
+          "intratendinous route qualifier value",
+          "intratendinous route",
+          "intratendinous",
+          "intratendinously"
+        ]
+      },
+      {
+        "code": "418608002",
+        "forms": [
+          "intracorneal route (qualifier value)",
+          "intracorneal route qualifier value",
+          "intracorneal route",
+          "intracorneal"
+        ]
+      },
+      {
+        "code": "418664002",
+        "forms": [
+          "oropharyngeal route (qualifier value)",
+          "oropharyngeal route qualifier value",
+          "oropharyngeal route",
+          "oropharyngeal"
+        ]
+      },
+      {
+        "code": "418722009",
+        "forms": [
+          "peribulbar route (qualifier value)",
+          "peribulbar route qualifier value",
+          "peribulbar route",
+          "peribulbar",
+          "peribulbarly"
+        ]
+      },
+      {
+        "code": "418730005",
+        "forms": [
+          "nasojejunal route (qualifier value)",
+          "nasojejunal route qualifier value",
+          "nasojejunal route",
+          "nasojejunal",
+          "nasojejunally"
+        ]
+      },
+      {
+        "code": "418743005",
+        "forms": [
+          "fistula route (qualifier value)",
+          "fistula route qualifier value",
+          "fistula route",
+          "fistula",
+          "fistulaly"
+        ]
+      },
+      {
+        "code": "418813001",
+        "forms": [
+          "surgical drain route (qualifier value)",
+          "surgical drain route qualifier value",
+          "surgical drain route",
+          "surgical drain"
+        ]
+      },
+      {
+        "code": "418821007",
+        "forms": [
+          "intracameral route (qualifier value)",
+          "intracameral route qualifier value",
+          "intracameral route",
+          "intracameral",
+          "intracamerally"
+        ]
+      },
+      {
+        "code": "418851001",
+        "forms": [
+          "paracervical route (qualifier value)",
+          "paracervical route qualifier value",
+          "paracervical route",
+          "paracervical",
+          "paracervically"
+        ]
+      },
+      {
+        "code": "418877009",
+        "forms": [
+          "intrasynovial route (qualifier value)",
+          "intrasynovial route qualifier value",
+          "intrasynovial route",
+          "intrasynovial",
+          "intrasynovially"
+        ]
+      },
+      {
+        "code": "418887008",
+        "forms": [
+          "intraduodenal route (qualifier value)",
+          "intraduodenal route qualifier value",
+          "intraduodenal route",
+          "intraduodenal",
+          "intraduodenally"
+        ]
+      },
+      {
+        "code": "418892005",
+        "forms": [
+          "intracisternal route (qualifier value)",
+          "intracisternal route qualifier value",
+          "intracisternal route",
+          "intracisternal",
+          "intracisternally"
+        ]
+      },
+      {
+        "code": "418947002",
+        "forms": [
+          "intratesticular route (qualifier value)",
+          "intratesticular route qualifier value",
+          "intratesticular route",
+          "intratesticular",
+          "intratesticularly"
+        ]
+      },
+      {
+        "code": "418987007",
+        "forms": [
+          "intracranial route (qualifier value)",
+          "intracranial route qualifier value",
+          "intracranial route",
+          "intracranial",
+          "intracranially"
+        ]
+      },
+      {
+        "code": "419021003",
+        "forms": [
+          "tumour cavity route",
+          "tumour cavity"
+        ]
+      },
+      {
+        "code": "419165009",
+        "forms": [
+          "paravertebral route (qualifier value)",
+          "paravertebral route qualifier value",
+          "paravertebral route",
+          "paravertebral",
+          "paravertebrally"
+        ]
+      },
+      {
+        "code": "419231003",
+        "forms": [
+          "intrasinal route (qualifier value)",
+          "intrasinal route qualifier value",
+          "intrasinal route",
+          "intrasinal",
+          "intrasinally"
+        ]
+      },
+      {
+        "code": "419243002",
+        "forms": [
+          "transcervical route (qualifier value)",
+          "transcervical route qualifier value",
+          "transcervical route",
+          "transcervical",
+          "transcervically"
+        ]
+      },
+      {
+        "code": "419320008",
+        "forms": [
+          "subtendinous route (qualifier value)",
+          "subtendinous route qualifier value",
+          "subtendinous route",
+          "subtendinous",
+          "subtendinously"
+        ]
+      },
+      {
+        "code": "419396008",
+        "forms": [
+          "intraabdominal route (qualifier value)",
+          "intraabdominal route qualifier value",
+          "intraabdominal route",
+          "intraabdominal",
+          "intraabdominally"
+        ]
+      },
+      {
+        "code": "419601003",
+        "forms": [
+          "subgingival route (qualifier value)",
+          "subgingival route qualifier value",
+          "subgingival route",
+          "subgingival",
+          "subgingivally"
+        ]
+      },
+      {
+        "code": "419631009",
+        "forms": [
+          "intraovarian route (qualifier value)",
+          "intraovarian route qualifier value",
+          "intraovarian route",
+          "intraovarian",
+          "intraovarianly"
+        ]
+      },
+      {
+        "code": "419684008",
+        "forms": [
+          "ureteral route (qualifier value)",
+          "ureteral route qualifier value",
+          "ureteral route",
+          "ureteral",
+          "ureterally"
+        ]
+      },
+      {
+        "code": "419762003",
+        "forms": [
+          "peritendinous route (qualifier value)",
+          "peritendinous route qualifier value",
+          "peritendinous route",
+          "peritendinous",
+          "peritendinously"
+        ]
+      },
+      {
+        "code": "419778001",
+        "forms": [
+          "intrabronchial route (qualifier value)",
+          "intrabronchial route qualifier value",
+          "intrabronchial route",
+          "intrabronchial",
+          "intrabronchially"
+        ]
+      },
+      {
+        "code": "419810008",
+        "forms": [
+          "intraprostatic route (qualifier value)",
+          "intraprostatic route qualifier value",
+          "intraprostatic route",
+          "intraprostatic",
+          "intraprostatically"
+        ]
+      },
+      {
+        "code": "419874009",
+        "forms": [
+          "submucosal route (qualifier value)",
+          "submucosal route qualifier value",
+          "submucosal route",
+          "submucosal",
+          "submucosally"
+        ]
+      },
+      {
+        "code": "419894000",
+        "forms": [
+          "surgical cavity route (qualifier value)",
+          "surgical cavity route qualifier value",
+          "surgical cavity route",
+          "surgical cavity"
+        ]
+      },
+      {
+        "code": "419954003",
+        "forms": [
+          "ileostomy route (qualifier value)",
+          "ileostomy route qualifier value",
+          "ileostomy route",
+          "ileostomy",
+          "ileostomyly"
+        ]
+      },
+      {
+        "code": "419993007",
+        "forms": [
+          "intravenous peripheral route (qualifier value)",
+          "intravenous peripheral route qualifier value",
+          "intravenous peripheral route",
+          "intravenous peripheral"
+        ]
+      },
+      {
+        "code": "420047004",
+        "forms": [
+          "periosteal route (qualifier value)",
+          "periosteal route qualifier value",
+          "periosteal route",
+          "periosteal"
+        ]
+      },
+      {
+        "code": "420163009",
+        "forms": [
+          "esophagostomy route",
+          "esophagostomy",
+          "esophagostomyly"
+        ]
+      },
+      {
+        "code": "420168000",
+        "forms": [
+          "urostomy route (qualifier value)",
+          "urostomy route qualifier value",
+          "urostomy route",
+          "urostomy",
+          "urostomyly"
+        ]
+      },
+      {
+        "code": "420185003",
+        "forms": [
+          "laryngeal route (qualifier value)",
+          "laryngeal route qualifier value",
+          "laryngeal route",
+          "laryngeal"
+        ]
+      },
+      {
+        "code": "420201002",
+        "forms": [
+          "intrapulmonary route (qualifier value)",
+          "intrapulmonary route qualifier value",
+          "intrapulmonary route",
+          "intrapulmonary",
+          "intrapulmonaryly"
+        ]
+      },
+      {
+        "code": "420204005",
+        "forms": [
+          "mucous fistula route (qualifier value)",
+          "mucous fistula route qualifier value",
+          "mucous fistula route",
+          "mucous fistula"
+        ]
+      },
+      {
+        "code": "420218003",
+        "forms": [
+          "nasoduodenal route (qualifier value)",
+          "nasoduodenal route qualifier value",
+          "nasoduodenal route",
+          "nasoduodenal",
+          "nasoduodenally"
+        ]
+      },
+      {
+        "code": "420254004",
+        "forms": [
+          "body cavity route",
+          "body cavity",
+          "a route that begins within a non-pathologic hollow cavity, such as that of the abdominal cavity or uterus.",
+          "a route that begins within a non-pathologic hollow cavity such as that of the abdominal cavity or uterus.",
+          "a route that begins within a non pathologic hollow cavity such as that of the abdominal cavity or uterus",
+          "a that begins within a non-pathologic hollow cavity, such as that of the abdominal cavity or uterus.",
+          "a that begins within a non-pathologic hollow cavity such as that of the abdominal cavity or uterus.",
+          "a that begins within a non pathologic hollow cavity such as that of the abdominal cavity or uterus"
+        ]
+      },
+      {
+        "code": "420287000",
+        "forms": [
+          "intraventricular route - cardiac (qualifier value)",
+          "intraventricular route - cardiac qualifier value",
+          "intraventricular route cardiac qualifier value",
+          "intraventricular route - cardiac",
+          "intraventricular route cardiac",
+          "intraventricular - cardiac",
+          "intraventricular cardiac"
+        ]
+      },
+      {
+        "code": "420719007",
+        "forms": [
+          "intracerebroventricular route (qualifier value)",
+          "intracerebroventricular route qualifier value",
+          "intracerebroventricular route",
+          "intracerebroventricular",
+          "intracerebroventricularly"
+        ]
+      },
+      {
+        "code": "428191002",
+        "forms": [
+          "percutaneous route (qualifier value)",
+          "percutaneous route qualifier value",
+          "percutaneous route",
+          "percutaneous",
+          "percutaneously"
+        ]
+      },
+      {
+        "code": "429817007",
+        "forms": [
+          "interstitial route (qualifier value)",
+          "interstitial route qualifier value",
+          "interstitial route",
+          "interstitial",
+          "interstitially"
+        ]
+      },
+      {
+        "code": "445752009",
+        "forms": [
+          "intraesophageal route (qualifier value)",
+          "intraesophageal route qualifier value",
+          "intraesophageal route",
+          "intraesophageal"
+        ]
+      },
+      {
+        "code": "445754005",
+        "forms": [
+          "intragingival route (qualifier value)",
+          "intragingival route qualifier value",
+          "intragingival route",
+          "intragingival",
+          "intragingivally"
+        ]
+      },
+      {
+        "code": "445755006",
+        "forms": [
+          "intravascular route (qualifier value)",
+          "intravascular route qualifier value",
+          "intravascular route",
+          "intravascular",
+          "intravascularly"
+        ]
+      },
+      {
+        "code": "445756007",
+        "forms": [
+          "intradural route (qualifier value)",
+          "intradural route qualifier value",
+          "intradural route",
+          "intradural",
+          "intradurally"
+        ]
+      },
+      {
+        "code": "445768003",
+        "forms": [
+          "intragastric route (qualifier value)",
+          "intragastric route qualifier value",
+          "intragastric route",
+          "intragastric",
+          "intragastrically"
+        ]
+      },
+      {
+        "code": "445771006",
+        "forms": [
+          "intrapericardial route (qualifier value)",
+          "intrapericardial route qualifier value",
+          "intrapericardial route",
+          "intrapericardial",
+          "intrapericardially"
+        ]
+      },
+      {
+        "code": "445913005",
+        "forms": [
+          "intralingual route (qualifier value)",
+          "intralingual route qualifier value",
+          "intralingual route",
+          "intralingual",
+          "intralingually"
+        ]
+      },
+      {
+        "code": "445941009",
+        "forms": [
+          "intrahepatic route (qualifier value)",
+          "intrahepatic route qualifier value",
+          "intrahepatic route",
+          "intrahepatic",
+          "intrahepatically"
+        ]
+      },
+      {
+        "code": "446105004",
+        "forms": [
+          "conjunctival route (qualifier value)",
+          "conjunctival route qualifier value",
+          "conjunctival route",
+          "conjunctival",
+          "conjunctivally"
+        ]
+      },
+      {
+        "code": "446407004",
+        "forms": [
+          "intraepicardial route (qualifier value)",
+          "intraepicardial route qualifier value",
+          "intraepicardial route",
+          "intraepicardial",
+          "intraepicardially"
+        ]
+      },
+      {
+        "code": "446435000",
+        "forms": [
+          "transendocardial route (qualifier value)",
+          "transendocardial route qualifier value",
+          "transendocardial route",
+          "transendocardial",
+          "transendocardially"
+        ]
+      },
+      {
+        "code": "446442000",
+        "forms": [
+          "transplacental route (qualifier value)",
+          "transplacental route qualifier value",
+          "transplacental route",
+          "transplacental",
+          "transplacentally"
+        ]
+      },
+      {
+        "code": "446540005",
+        "forms": [
+          "intracerebral route (qualifier value)",
+          "intracerebral route qualifier value",
+          "intracerebral route",
+          "intracerebral",
+          "intracerebrally"
+        ]
+      },
+      {
+        "code": "447026006",
+        "forms": [
+          "intraileal route (qualifier value)",
+          "intraileal route qualifier value",
+          "intraileal route",
+          "intraileal"
+        ]
+      },
+      {
+        "code": "447052000",
+        "forms": [
+          "periodontal route (qualifier value)",
+          "periodontal route qualifier value",
+          "periodontal route",
+          "periodontal",
+          "periodontally"
+        ]
+      },
+      {
+        "code": "447080003",
+        "forms": [
+          "peridural route (qualifier value)",
+          "peridural route qualifier value",
+          "peridural route",
+          "peridural",
+          "peridurally"
+        ]
+      },
+      {
+        "code": "447081004",
+        "forms": [
+          "lower respiratory tract route (qualifier value)",
+          "lower respiratory tract route qualifier value",
+          "lower respiratory tract route",
+          "lower respiratory tract"
+        ]
+      },
+      {
+        "code": "447121004",
+        "forms": [
+          "intramammary route (qualifier value)",
+          "intramammary route qualifier value",
+          "intramammary route",
+          "intramammary",
+          "intramammaryly"
+        ]
+      },
+      {
+        "code": "447122006",
+        "forms": [
+          "intratumor route (qualifier value)",
+          "intratumor route qualifier value",
+          "intratumor route",
+          "intratumor",
+          "intratumorly"
+        ]
+      },
+      {
+        "code": "447227007",
+        "forms": [
+          "transtympanic route (qualifier value)",
+          "transtympanic route qualifier value",
+          "transtympanic route",
+          "transtympanic",
+          "transtympanically"
+        ]
+      },
+      {
+        "code": "447229005",
+        "forms": [
+          "transtracheal route (qualifier value)",
+          "transtracheal route qualifier value",
+          "transtracheal route",
+          "transtracheal"
+        ]
+      },
+      {
+        "code": "447964005",
+        "forms": [
+          "digestive tract route (qualifier value)",
+          "digestive tract route qualifier value",
+          "digestive tract route",
+          "digestive tract"
+        ]
+      },
+      {
+        "code": "448077001",
+        "forms": [
+          "intraepidermal route (qualifier value)",
+          "intraepidermal route qualifier value",
+          "intraepidermal route",
+          "intraepidermal",
+          "intraepidermally"
+        ]
+      },
+      {
+        "code": "448491004",
+        "forms": [
+          "intrajejunal route (qualifier value)",
+          "intrajejunal route qualifier value",
+          "intrajejunal route",
+          "intrajejunal",
+          "intrajejunally"
+        ]
+      },
+      {
+        "code": "448492006",
+        "forms": [
+          "intracolonic route (qualifier value)",
+          "intracolonic route qualifier value",
+          "intracolonic route",
+          "intracolonic",
+          "intracolonically"
+        ]
+      },
+      {
+        "code": "448598008",
+        "forms": [
+          "cutaneous route (qualifier value)",
+          "cutaneous route qualifier value",
+          "cutaneous route",
+          "cutaneous",
+          "cutaneously"
+        ]
+      },
+      {
+        "code": "697971008",
+        "forms": [
+          "arteriovenous fistula route (qualifier value)",
+          "arteriovenous fistula route qualifier value",
+          "arteriovenous fistula route",
+          "arteriovenous fistula"
+        ]
+      },
+      {
+        "code": "711360002",
+        "forms": [
+          "intraneural route (qualifier value)",
+          "intraneural route qualifier value",
+          "intraneural route",
+          "intraneural",
+          "intraneurally"
+        ]
+      },
+      {
+        "code": "711378007",
+        "forms": [
+          "intramural route (qualifier value)",
+          "intramural route qualifier value",
+          "intramural route",
+          "intramural",
+          "intramurally"
+        ]
+      },
+      {
+        "code": "714743009",
+        "forms": [
+          "extracorporeal route (qualifier value)",
+          "extracorporeal route qualifier value",
+          "extracorporeal route",
+          "extracorporeal"
+        ]
+      },
+      {
+        "code": "718329006",
+        "forms": [
+          "infiltration route (qualifier value)",
+          "infiltration route qualifier value",
+          "infiltration route",
+          "infiltration",
+          "infiltrationly"
+        ]
+      },
+      {
+        "code": "764723001",
+        "forms": [
+          "epilesional route (qualifier value)",
+          "epilesional route qualifier value",
+          "epilesional route",
+          "epilesional",
+          "epilesionally"
+        ]
+      },
+      {
+        "code": "766790006",
+        "forms": [
+          "extracorporeal hemodialysis route (qualifier value)",
+          "extracorporeal hemodialysis route qualifier value",
+          "extracorporeal hemodialysis route",
+          "extracorporeal hemodialysis"
+        ]
+      },
+      {
+        "code": "876824003",
+        "forms": [
+          "intradialytic route",
+          "intradialytic",
+          "intradialytically"
+        ]
+      },
+      {
+        "code": "1078280005",
+        "forms": [
+          "intracatheter instillation route (qualifier value)",
+          "intracatheter instillation route qualifier value",
+          "intracatheter instillation route",
+          "intracatheter instillation"
+        ]
+      },
+      {
+        "code": "1254769004",
+        "forms": [
+          "suprachoroidal route",
+          "suprachoroidal",
+          "suprachoroidally"
+        ]
+      },
+      {
+        "code": "1259221004",
+        "forms": [
+          "intracorporus cavernosum route (qualifier value)",
+          "intracorporus cavernosum route qualifier value",
+          "intracorporus cavernosum route",
+          "intracorporus cavernosum"
+        ]
+      },
+      {
+        "code": "1611000175109",
+        "forms": [
+          "sublesional route (qualifier value)",
+          "sublesional route qualifier value",
+          "sublesional route",
+          "sublesional",
+          "sublesionally"
+        ]
+      },
+      {
+        "code": "58731000052100",
+        "forms": [
+          "intestinal route (qualifier value)",
+          "intestinal route qualifier value",
+          "intestinal route",
+          "intestinal",
+          "intestinally"
+        ]
+      },
+      {
+        "code": "58751000052109",
+        "forms": [
+          "intraglandular route (qualifier value)",
+          "intraglandular route qualifier value",
+          "intraglandular route",
+          "intraglandular",
+          "intraglandularly"
+        ]
+      },
+      {
+        "code": "58761000052107",
+        "forms": [
+          "intracholangiopancreatic route",
+          "intracholangiopancreatic",
+          "intracholangiopancreatically"
+        ]
+      },
+      {
+        "code": "58771000052103",
+        "forms": [
+          "intraportal route",
+          "intraportal",
+          "intraportally"
+        ]
+      },
+      {
+        "code": "58811000052103",
+        "forms": [
+          "peritumoral route (qualifier value)",
+          "peritumoral route qualifier value",
+          "peritumoral route",
+          "peritumoral",
+          "peritumorally"
+        ]
+      },
+      {
+        "code": "58821000052106",
+        "forms": [
+          "posterior juxtascleral route (qualifier value)",
+          "posterior juxtascleral route qualifier value",
+          "posterior juxtascleral route",
+          "posterior juxtascleral"
+        ]
+      },
+      {
+        "code": "58831000052108",
+        "forms": [
+          "subretinal route (qualifier value)",
+          "subretinal route qualifier value",
+          "subretinal route",
+          "subretinal",
+          "subretinally"
+        ]
+      },
+      {
+        "code": "66621000052103",
+        "forms": [
+          "sublabial use",
+          "sublabial",
+          "sublabially"
+        ]
+      }
+    ]
+  },
+  "compactLexicalFeatures": {
+    "perSlashUnits": [
+      "d",
+      "day",
+      "days",
+      "wk",
+      "w",
+      "week",
+      "weeks",
+      "mo",
+      "month",
+      "months",
+      "hr",
+      "hrs",
+      "hour",
+      "hours",
+      "h",
+      "min",
+      "mins",
+      "minute",
+      "minutes"
+    ],
+    "discreteUnits": "^(tab|tabs|tablet|tablets|cap|caps|capsule|capsules|mg|mcg|ml|g|drops|drop|gtt|gtts|eyedrop|eyedrops|puff|puffs|spray|sprays|pump|pumps|ftu|ftus|patch|patches|ring|rings|tube|tubes|bottle|bottles|container|containers|palm|palms|handprint|handprints|click|clicks|vial|vials|ampule|ampules|packet|packets|sachet|sachets|stick-pack|stick-packs|pea-sized)$",
+    "ordinalSuffixes": [
+      "st",
+      "nd",
+      "rd",
+      "th"
+    ]
+  },
+  "monthlyWeekdayOrdinals": {
+    "first": 1,
+    "second": 2,
+    "third": 3,
+    "fourth": 4,
+    "last": -1
+  },
+  "sitePhraseLexicalFeatures": {
+    "prnBoundary": [
+      "prn",
+      "as",
+      "needed",
+      "for"
+    ],
+    "ambiguousPartitiveHeads": [
+      "top"
+    ],
+    "partitiveConnectors": [
+      "of"
+    ],
+    "genericNominalHeads": [
+      "area"
+    ],
+    "requiresHintRelations": [
+      "in"
+    ],
+    "defaultRouteScopes": {
+      "Ophthalmic route": {
+        "contains": [
+          "eye",
+          "eyelid"
+        ]
+      },
+      "Otic route": {
+        "contains": [
+          "ear"
+        ]
+      },
+      "Nasal route": {
+        "contains": [
+          "nostril",
+          "naris",
+          "nares"
+        ],
+        "exact": [
+          "nose"
+        ]
+      },
+      "Oral route": {
+        "exact": [
+          "mouth"
+        ]
+      },
+      "Sublingual route": {
+        "contains": [
+          "tongue"
+        ]
+      },
+      "Buccal route": {
+        "contains": [
+          "cheek"
+        ]
+      },
+      "Intravenous route": {
+        "contains": [
+          "vein"
+        ]
+      },
+      "Per vagina": {
+        "contains": [
+          "vagina"
+        ]
+      },
+      "Per rectum": {
+        "contains": [
+          "rectum"
+        ],
+        "exact": [
+          "anus"
+        ]
+      },
+      "Topical route": {
+        "prefixes": [
+          "affected "
+        ]
+      }
+    }
   }
 }
