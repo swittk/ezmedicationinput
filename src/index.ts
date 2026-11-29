@@ -1174,11 +1174,13 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
       (primary?.rateQuantity || primary?.rateRatio || primary?.rateRange ||
        primary?.doseExpression || primary?.rateExpression || dosage.maxDosePerPeriod?.length ||
        dosage.maxDosePerAdministration || dosage.maxDosePerLifetime || dosage.safety ||
-       primary?.doseQuantity?.unit?.includes("/kg") || dosage.excludedDates?.length ||
-       dosage.condition?.length ||
-       dosage.extension?.some(extension => extension.url === DOSAGE_EXCLUDED_WEEKDAYS_R5_URL) ||
-       dosage.modifierExtension?.some(extension =>
-         extension.url === DOSAGE_CONDITION_R5_URL || extension.url === DOSAGE_EXCLUDED_DATES_R5_URL))) return true;
+       dosage.condition?.length || dosage.modifierExtension?.some(extension =>
+         extension.url === DOSAGE_CONDITION_R5_URL) ||
+       // The projected weight dose does not retain its period-total derivation.
+       // Keep that established source policy when a calendar qualifier coexists.
+       !primary?.doseQuantity?.unit?.includes("/kg") && (dosage.excludedDates?.length ||
+         dosage.extension?.some(extension => extension.url === DOSAGE_EXCLUDED_WEEKDAYS_R5_URL) ||
+         dosage.modifierExtension?.some(extension => extension.url === DOSAGE_EXCLUDED_DATES_R5_URL)))) return true;
   const range = primary?.doseRange;
   return Boolean(range && (getQuantityComparator(range.low) || getQuantityComparator(range.high) ||
     range.low?.value !== undefined && range.high?.value !== undefined &&
@@ -1271,8 +1273,9 @@ export function formatSig(
       resolveCourseLanguage(options?.locale,options?.i18n,localization));
   }
   const quantity = dosage.doseAndRate?.[0];
-  // Explicit source replay retains the prescriber's richer statement.
-  // Normalized quantities and restrictions use the native owner above.
+  // Retain source wording for weight-based amounts whose projected dose
+  // no longer carries an authored period total or division derivation.
+  // Other rich facts select native normalization or explicit source replay.
   if (dosage.text && (
     quantity?.rateQuantity || quantity?.rateRatio || quantity?.rateRange ||
     quantity?.doseExpression || quantity?.rateExpression ||

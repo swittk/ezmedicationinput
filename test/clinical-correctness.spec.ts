@@ -728,10 +728,10 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(getDosageExcludedDates(original[0])).toEqual(dates);
   });
 
-  it("retains original weekday exceptions when formatting R5 Dosage for patients", () => {
+  it("retains original weekday exceptions in explicit R5 source replay", () => {
     const original = "1 tab daily except Mondays and Wednesdays";
     const parsed = parseSig(original);
-    expect(formatSig(parsed.fhir)).toBe(original);
+    expect(formatSig(parsed.fhir, "short", { realizationMode: "roundtrip" })).toBe(original);
   });
 
   it("schedules the understood cadence while retaining an unknown exclusion", () => {
@@ -2369,7 +2369,7 @@ describe("source-less FHIR weekday exclusions remain visible in dosage text", ()
   it("keeps exact authored source text instead of adding duplicate exclusions", () => {
     const source = "Take 1 tab twice daily except Sunday";
     const parsed = parseSig(source);
-    expect(formatSig(parsed.fhir, "long")).toBe(source);
+    expect(formatSig(parsed.fhir, "long", { realizationMode: "roundtrip" })).toBe(source);
   });
 });
 

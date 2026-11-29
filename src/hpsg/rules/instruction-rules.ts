@@ -32,6 +32,7 @@ import { mapIntervalUnit } from "../timing-lexicon";
 import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
+  coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
   ACTIVITY_DAY_ADJUNCTS,
@@ -949,6 +950,10 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       cursor += 1;
     }
     const sequenceLead = context.tokens[cursor];
+    // Conjunction and the following scheduled administration remain chart
+    // daughters; they are not the beginning of a detached prose fragment.
+    if (sequenceLead && coordinationConnectorKind(normalizeTokenLower(sequenceLead)) === "conjunction" &&
+        startsScheduledAdministration(context, cursor + 1)) return [];
     if (
       consumed.length > 0 &&
       sequenceLead &&
@@ -1012,8 +1017,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: 18 + tokens.length + frame.args.length * 2
       })];
     }
+    // A sentence connector does not split an administration head from
+    // its typed timing complement into a bare free-text instruction.
     if (
-      !consumed.length &&
       firstBodyAction &&
       !firstBodyAction.procedural &&
       isMedicationAdministrationMethod(firstBodyLower, context.options) &&

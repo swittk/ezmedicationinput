@@ -7010,7 +7010,7 @@ it.each([
 });
 
 
-describe("normalized R5 previews with structured restrictions and weight-based quantities", () => {
+describe("normalized R5 previews with structured calendar restrictions", () => {
   it.each([
     { source: "Instill 1 drop in both eyes at 08:00 and 20:00; skip the drops in both eyes on Fridays.",
       start: "หยอดตาทั้งสองข้าง", detail: "ยกเว้นวันศุกร์", unit: "drop", friday: 0, saturday: 4,
@@ -7021,9 +7021,6 @@ describe("normalized R5 previews with structured restrictions and weight-based q
     { source: "Take 1 tablet daily at 08:00 except on January 9, 2026.",
       start: "รับประทาน", detail: "ยกเว้นวันที่ 2026-01-09", unit: "tab", friday: 0, saturday: 1,
       due: ["2026-01-10T08:00:00+00:00", "2026-01-11T08:00:00+00:00"] },
-    { source: "Take 2 mg/kg daily at 08:00.",
-      start: "รับประทาน", detail: "2 mg/kg", unit: "mg", friday: 20, saturday: 20,
-      due: ["2026-01-09T08:00:00+00:00", "2026-01-10T08:00:00+00:00"] },
   ])("uses the shared native realization for $source", ({ source, start, detail, unit, friday, saturday, due }) => {
     const parsed = parseSig(source), rows = JSON.parse(JSON.stringify(parsed.fhir));
     expect(rows).toHaveLength(1);
@@ -7048,4 +7045,35 @@ describe("normalized R5 previews with structured restrictions and weight-based q
     for (const input of [rows[0], rows])
       expect(formatSig(input, "long", { locale: "th", realizationMode: "roundtrip" })).toBe(source);
   });
+});
+
+it.each(["", " except Fridays"])("retains a divided daily total's authored framing with %s", tail => {
+  const source = "10 mg/kg/day divided into 3 doses" + tail, parsed = parseSig(source);
+  const clock = { orderedAt: "2026-01-09T00:00:00Z", from: "2026-01-09T00:00:00Z", timeZone: "UTC",
+    patientWeightKg: 10, limit: 3, frequencyDefaults: { byFrequency: {
+      "freq:3/d": ["08:00", "12:00", "20:00"], "freq:3/per:1d": ["08:00", "12:00", "20:00"]
+    } } };
+  const rows = JSON.parse(JSON.stringify(parsed.fhir));
+  for (const input of [rows[0], rows]) {
+    expect(formatSig(input, "short")).toBe(source);
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(source);
+    expect(formatSig(input, "long", { realizationMode: "roundtrip" })).toBe(source);
+  }
+  for (const input of [parsed.meta.canonical.course!, rows, JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const before = structuredClone(input), course = importCanonicalCourse(input);
+    const member = course.stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity?.value).toBeCloseTo(10 / 3);
+    expect(member.amounts?.[0].quantity?.unit).toBe("mg/kg");
+    const day = tail ? "10" : "09";
+    expect(nextDueDoses(input, clock)).toEqual([
+      "2026-01-" + day + "T08:00:00+00:00", "2026-01-" + day + "T12:00:00+00:00", "2026-01-" + day + "T20:00:00+00:00"
+    ]);
+    const supply = calculateTotalUnits({ ...clock, dosage: input, durationValue: 1, durationUnit: "d" });
+    expect(supply.totalUnits).toBeCloseTo(tail ? 0 : 100);
+    expect(supply.unit).toBe("mg");
+    expect(calculateTotalUnits({ ...clock, from: "2026-01-10T00:00:00Z",
+      dosage: input, durationValue: 1, durationUnit: "d" }).totalUnits).toBeCloseTo(100);
+    expect(course.instruction).toBe(source);
+    expect(input).toEqual(before);
+  }
 });

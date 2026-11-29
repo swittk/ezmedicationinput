@@ -16862,3 +16862,10 @@ new rate-range execution are not introduced by this correction.
 - Completed the existing native-preview selection for supported weekday/date exclusions and weight-normalized doses. Explicit normalized or default output now uses the same canonical realization as native and fresh R6 views; explicit source replay retains the authored text.
 - Four ordinary clinical regressions cover a bilateral Friday hold, a daily Friday exclusion, a dated exclusion, and a 2 mg/kg dose. They check single-row and batch R5, native and fresh R6 previews, actual due instants and weighted supply, source retention, and immutability.
 - The four controls reproduced the older source fallback before the change; all 17 focused neighboring controls and strict TypeScript pass after it. Full exact-head qualification follows the source commit.
+
+## 2026-11-29 — Calendar preview and instruction ownership follow-up
+
+- The first complete normalization candidate exposed 16 older display assertions. Calendar previews now use canonical realization in all forms; explicit source-retention assertions select roundtrip. All original clinical fixtures and execution assertions remain.
+- Retained the existing R5 source policy for weight-based quantities, including calendar-qualified divided totals. The wire per-dose amount does not carry the authored period-total derivation, so forcing it through native normalization exposed an unrounded calculated amount. The broader dispatch change was withdrawn; original weight preview assertions remain.
+- Corrected the HPSG instruction fallback at its existing boundary: sentence punctuation or conjunction does not split an administration head from a typed schedule complement. Complete meal/clock directions no longer acquire dangling source fragments, while water accompaniment and negative instructions remain independent.
+- Thirty focused controls and strict TypeScript pass, including exact divided-total clocks and weighted supply, source retention and immutability across native/fresh R5/fresh R6. Added the explicit one-tablet STAT supply assertion. Adverse full-suite and intermediate conjunction results remain retained.

@@ -5524,19 +5524,15 @@ describe("registered dotted weekday exclusion scope", () => {
         .toMatchObject({ totalUnits: total, unit: "tab", quantityKind: "scheduled" });
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      if (Array.isArray(input)) {
-        // Fresh R5 retains its supplied complete text in both locale previews.
-        expect(english).toBe(source);
-        expect(thai).toBe(source);
-      } else {
-        expect(english).toContain("except Monday");
-        expect(thai).toContain("ยกเว้นวันจันทร์");
-        if (excluded.indexOf("wed") >= 0) { expect(english).toContain("Wednesday"); expect(thai).toContain("วันพุธ"); }
-        if (tail.endsWith("Take with food.")) {
-          expect(english).toContain("with meals");
-          expect(thai).toContain("พร้อมอาหาร");
-        }
+      expect(english).toContain("except Monday");
+      expect(thai).toContain("ยกเว้นวันจันทร์");
+      if (excluded.indexOf("wed") >= 0) { expect(english).toContain("Wednesday"); expect(thai).toContain("วันพุธ"); }
+      if (tail.endsWith("Take with food.")) {
+        expect(english).toContain("with meals");
+        expect(thai).toContain("พร้อมอาหาร");
       }
+      if (Array.isArray(input))
+        expect(formatSig(input, "long", { realizationMode: "roundtrip" })).toBe(source);
       if (tail.endsWith("Take with food.")) expect(members[0].schedule?.recurrence?.anchors).toEqual([EventTiming.Meal]);
       expect(course.instruction).toBe(source);
       expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
@@ -5626,13 +5622,10 @@ describe("weekday exclusion sentence continuation boundary", () => {
       expect(nextDueDoses(input, query)).toEqual(dates.map(day => "2026-03-" + (day < 10 ? "0" : "") + day + "T08:00:00+00:00"));
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
         .toMatchObject({ totalUnits: total, unit: "tab", quantityKind: "scheduled" });
-      if (Array.isArray(input)) {
-        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source);
-        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(source);
-      } else {
-        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("with meals");
-        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("พร้อมอาหาร");
-      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("with meals");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("พร้อมอาหาร");
+      if (Array.isArray(input))
+        expect(formatSig(input, "long", { realizationMode: "roundtrip" })).toBe(source);
       expect(course.instruction).toBe(source);
       expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -5840,6 +5833,8 @@ describe("typed calendar, guard and event ownership after full review", () => {
       const before = structuredClone(dosage), course = importCanonicalCourse(dosage);
       expect(course.stages[0].administrations[0].schedule?.recurrence?.anchors).toEqual([EventTiming.Immediate]);
       expect(nextDueDoses(dosage, query).map(value => new Date(value).toISOString())).toEqual(["2026-01-05T00:00:00.000Z"]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
       expect(course.instruction).toBe(source);
       expect(dosage).toEqual(before);
     }
@@ -6072,4 +6067,49 @@ it.each(["right eye", "in the right eye", "OD"])("leaves the complete conditiona
     expect(course.instruction).toBe(source);
     expect(dosage).toEqual(before);
   }
+});
+
+
+describe("administration heads with typed timing complements after sentence connectors", () => {
+  it.each([
+    ["Take 1 tablet daily. Take with food.", "with meals", "พร้อมอาหาร"],
+    ["Take 1 tablet daily. And take with food.", "with meals", "พร้อมอาหาร"],
+    ["Take 1 tablet daily. Take after meals.", "after meals", "หลังอาหาร"],
+    ["Take 1 tablet daily. Take at 08:00.", "8:00 am", "08:00"],
+  ])("keeps the whole head-complement constituent in %s", (source, english, thai) => {
+    const parsed = parsePublicSig(source);
+    const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC",
+      limit: 2, eventClock: { C: "08:00", PC: "08:00" } };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain(english);
+      expect(en).not.toMatch(/\.\s*(?:And\s+)?Take\./iu);
+      expect(th).toContain(thai);
+      expect(th).not.toMatch(/\bTake\b/iu);
+      expect(nextDueDoses(input, query)).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-06T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+  it.each([
+    ["Take 1 tablet daily. Take with water.", "with water", "น้ำ"],
+    ["Take 1 tablet daily. Do not crush.", "Do not crush", "ห้ามบด"],
+    ["Take 1 tablet daily. Do not take with food.", "not take", "ห้าม"],
+  ])("retains an independent instruction in %s", (source, english, thai) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(english);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(thai);
+      expect(course.stages[0].administrations[0].schedule?.recurrence?.anchors).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
 });
