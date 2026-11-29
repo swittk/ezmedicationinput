@@ -72,7 +72,8 @@ export function getLocalizedCanonicalPrnReasonText(
   reason: CanonicalPrnReasonExpr | undefined,
   reasons: CanonicalPrnReasonExpr[] | undefined,
   locale: string,
-  conjunction?: string
+  conjunction?: string,
+  realizeReason?: (reason: CanonicalPrnReasonExpr, localizedText: string | undefined) => string | undefined
 ): string | undefined {
   const targetLocale = baseLanguageTag(locale) ?? locale.toLowerCase();
   const localized = (item: CanonicalPrnReasonExpr | undefined): string | undefined => {
@@ -87,7 +88,8 @@ export function getLocalizedCanonicalPrnReasonText(
   };
   const list = reasons?.length ? reasons : reason ? [reason] : [];
   if (!list.length) return undefined;
-  const texts = list.map(localized).filter((value): value is string => Boolean(value?.trim()));
+  const texts = list.map(realizeReason ? item => realizeReason(item, localized(item)) : localized)
+    .filter((value): value is string => Boolean(value?.trim()));
   if (!texts.length) return undefined;
   if (texts.length === 1) return texts[0];
   const joiner = conjunction ?? localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";

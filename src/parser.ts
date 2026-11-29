@@ -5,6 +5,7 @@ import { findMedicationDateListSpans } from "./date-interpretation";
 import { applyHpsgDefaultConstraints } from "./hpsg/defaults";
 import { buildTranslationPrimitiveElement, mergeI18nRecords } from "./fhir-translations";
 import { lexInput } from "./lexer/lex";
+import { localeKeys } from "./localization";
 import { annotateLexTokens } from "./lexer/meaning";
 import {
   DEFAULT_BODY_SITE_SNOMED,
@@ -368,10 +369,16 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
       ? realizeInstructionAction(warning, "en", graph)
       : sourceText.charAt(0).toUpperCase() + sourceText.slice(1);
     if (!text.trim()) continue;
-    const translated = realizeSelected ? realizeInstructionAction(warning, "th", graph) : undefined;
     const selected: CanonicalAdditionalInstructionExpr = previous
       ? { ...previous, text, frames: [warning] } : { text, frames: [warning] };
-    if (translated) selected.i18n = { ...previous?.i18n, th: translated };
+    if (realizeSelected) {
+      let labels: Record<string, string> | undefined;
+      for (const locale of localeKeys(warning.predicate.i18n, ...warning.args.map(argument => argument.i18n))) {
+        const translated = realizeInstructionAction(warning, locale, graph);
+        if (translated) (labels ??= { ...previous?.i18n })[locale] = translated;
+      }
+      if (labels) selected.i18n = labels;
+    }
     if (previous) instructions![rowIndex] = selected;
     else (instructions ??= clause.additionalInstructions = []).push(selected);
   }

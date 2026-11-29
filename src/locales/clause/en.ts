@@ -1,6 +1,9 @@
 
 
-import { ROUTE_TEXT } from "../../maps";
+import { ROUTE_TEXT, findPrnReasonDefinitionByCoding } from "../../maps";
+import { getBodySiteText } from "../../body-site-lookup";
+import { parseSnomedFindingSitePostcoordinationCode } from "../../snomed-postcoordination";
+import { SNOMED_SYSTEM } from "../../snomed";
 import { joinLocalizedList } from "../../utils/text";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, routeCodeFromDisplayText } from "../../locales/course/en";
 import type { CourseLanguage } from "../../localization";
@@ -19,8 +22,8 @@ import { getMedicationInstructionConcept } from "../../instruction-concept-termi
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction } from "../../body-site-grammar";
 import { resolveBodySiteSpatialTargetText } from "../../body-site-target";
-import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
-import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, RouteCode } from "../../types";
+import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
+import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, RouteCode } from "../../types";
 import { isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
 import { scheduleOf, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 
@@ -672,6 +675,37 @@ function renderSpatialSiteEnglish(
   return `${target} ${realization.surface}`;
 }
 
+/** Authored reason text is already complete; only missing wording is composed. */
+function realizeGeneratedPrnReasonEnglish(reason: CanonicalPrnReasonExpr, localizedText: string | undefined): string | undefined {
+  if (reason.text || !reason.spatialRelation && localizedText) return localizedText;
+  const coding = reason.coding;
+  const system = coding?.system ?? SNOMED_SYSTEM;
+  const findingSite = system === SNOMED_SYSTEM ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
+  const definition = coding?.code ? findPrnReasonDefinitionByCoding(system, findingSite?.focusCode ?? coding.code) : undefined;
+  const display = definition?.text ?? definition?.coding?.display;
+  const text = localizedText ?? (display ? display.charAt(0).toLowerCase() + display.slice(1) : undefined);
+  if (!text) return undefined;
+  const spatial = reason.spatialRelation;
+  let site = spatial?.sourceText ?? renderSpatialSiteEnglish(spatial, DEFAULT_ROUTE_GRAMMAR, undefined, ENGLISH_COURSE);
+  if (!site && spatial) {
+    const relation = resolveActionRelationSurface(spatial.relationText);
+    if (relation && relationHasSemanticClass(relation, "locative")) {
+      const target = resolveBodySiteSpatialTargetText(spatial);
+      const surface = spatial.relationText.toLowerCase();
+      const lead = (getAdviceRelationDefinition(relation)?.actionSurfaces.indexOf(surface) ?? -1) !== -1
+        ? surface : localizeAdviceRelation(relation, "en");
+      if (target && lead) site = `${lead} ${target}`;
+    }
+  }
+  if (!site && findingSite) {
+    const target = getBodySiteText({ system: SNOMED_SYSTEM, code: findingSite.siteCode });
+    if (target) site = `at ${target}`;
+  }
+  // A supplied concept display can already name the complete finding site.
+  if (!site || text.toLowerCase().endsWith(` ${site.toLowerCase()}`)) return text;
+  return site.toLowerCase().startsWith(`${text.toLowerCase()} `) ? site : `${text} ${site}`;
+}
+
 function appendSiteRestrictionsEnglish(
   clause: CanonicalSigClause,
   sitePhrase: string
@@ -1023,7 +1057,10 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   const clockWindow = describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING);
   if (clockWindow) parts.push(clockWindow);
   if (clause.prn?.enabled) {
-    const reason = getPreferredCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons);
+    const needsGeneratedReason = clause.prn.reasons?.some(reason => !reason.text) ?? !clause.prn.reason?.text;
+    const reason = needsGeneratedReason
+      ? getLocalizedCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons, locale, undefined, realizeGeneratedPrnReasonEnglish)
+      : getPreferredCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons);
     if (reason) {
       parts.push(`PRN ${reason}`);
     } else {
@@ -1135,11 +1172,11 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const administrationDurationPart = describeAdministrationDuration(schedule, false, words, ENGLISH_DURATION_WORDING);
   const durationPart = describeDuration(schedule, words, ENGLISH_DURATION_WORDING);
   const occurrenceCapPart = describeOccurrenceCapEnglish(schedule);
-  const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, locale);
+  const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, locale, undefined, realizeGeneratedPrnReasonEnglish);
   const triggerReason = clause.prn?.reasons?.find((candidate) => candidate.triggerPhase === "onset") ??
     (clause.prn?.reason?.triggerPhase === "onset" ? clause.prn.reason : undefined);
   const onsetReason = triggerReason
-    ? getLocalizedCanonicalPrnReasonText(triggerReason, undefined, locale)
+    ? getLocalizedCanonicalPrnReasonText(triggerReason, undefined, locale, undefined, realizeGeneratedPrnReasonEnglish)
     : undefined;
   const asNeededPart = clause.prn?.enabled
     ? onsetReason ? `at onset of ${onsetReason}`

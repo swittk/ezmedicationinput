@@ -1,3 +1,5 @@
+import { realizeInstructionAction } from "../src/instruction-graph";
+import { getPrimitiveTranslation } from "../src/fhir-translations";
 import { describe, expect, it } from "vitest";
 import { resolveSigLocalization } from "../src/i18n";
 import {
@@ -20,6 +22,13 @@ import {
   projectCanonicalCourse,
   registerSigLocalization,
   getInstructionActionLocaleAdapter,
+  getMedicationInstructionAction,
+  parseInstructionActions,
+  formatSig,
+  buildBodySiteSpatialRelationExtension,
+  buildSnomedFindingSitePostcoordinationCode,
+  toDosageDetails,
+  toFhirR5Dosages,
   getMedicationLexerLocalePack,
   getSuggestLocaleAdapter,
   inferMedicationLocale,
@@ -299,4 +308,154 @@ describe("locale-extensible language architecture", () => {
     expect(suggestions).not.toContain("paint to affected area");
   });
 
+});
+
+
+describe("review89 typed language realization ownership", () => {
+  it.each([
+    ["Rinse with the bottle.", "Rinse with bottle", "ล้างด้วยขวด"],
+    ["Rinse the bottle with water.", "Rinse bottle with water", "ล้างขวดด้วยน้ำ"],
+    ["Rinse with water.", "Rinse with water", "ล้างด้วยน้ำ"],
+    ["Rinse without the bottle.", "Rinse without bottle", "ล้างโดยไม่ใช้ขวด"],
+    ["Do not rinse with the bottle.", "Do not rinse with bottle", "ห้ามล้างด้วยขวด"],
+    ["Rinse the bottle without water.", "Rinse bottle without water", "ล้างขวดโดยไม่ใช้น้ำ"]
+  ])("keeps the rinse object and instrument in their selected slots: %s", (source, english, thai) => {
+    const frame = parseInstructionActions(source)[0];
+    if (source === "Rinse with the bottle.") expect(frame.args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Container, relation: AdviceRelation.With, normalized: "bottle"
+    }));
+    for (const [locale, expected] of [["en", english], ["th", thai]]) {
+      expect(realizeInstructionAction(frame, locale)).toBe(expected);
+      const parsed = parseSig(source);
+      for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        if (source === "Do not rinse with the bottle." && locale === "en")
+          expect(preview).toMatch(/^Do not rinse with (?:the )?bottle\.$/u);
+        else expect(preview).toBe(`${expected}.`);
+      }
+    }
+  });
+
+  it("exports a registered locale on a generated shared warning without blocking authored modal labels", () => {
+    const english = getInstructionActionLocaleAdapter("en"), previous = getInstructionActionLocaleAdapter("qv");
+    const cover = getMedicationInstructionAction("cover")!, cause = getMedicationInstructionAction("cause")!;
+    registerInstructionActionLocaleAdapter({ ...english, locale: "qv",
+      renderNegated: input => `QV prohibit ${input.label} ${input.theme ?? input.site ?? ""}`.trim() });
+    try {
+      const options = { locale: "en", instructionActionMap: {
+        cover: { ...cover, i18n: { ...cover.i18n, qv: "COVER" } },
+        cause: { ...cause, i18n: { ...cause.i18n, qv: "CAUSE" } }
+      } };
+      const parsed = parseSig("Take 1 tablet daily. Do not apply or cover the patch.", options);
+      const instructions = parsed.meta.canonical.clauses[0].additionalInstructions!;
+      const warning = instructions.find(row => row.frames?.[0].predicate.lemma === "cover")!;
+      expect(warning.frames?.[0]).toMatchObject({ polarity: "negate", polaritySource: "shared" });
+      expect(warning.i18n?.qv).toBe("QV prohibit COVER patch");
+      for (const rows of [parsed.fhir[0].additionalInstruction, parsed.fhirNext.step![0].component[0].additionalInstruction,
+        toFhirR5Dosages(JSON.parse(JSON.stringify(parsed.fhirNext)))[0].additionalInstruction]) {
+        expect(getPrimitiveTranslation(rows?.find(row => row.text === "Do not cover patch")?._text, "qv"))
+          .toBe("QV prohibit COVER patch");
+      }
+      const authored = parseSig("Take 1 tablet daily. Might cause dizziness.", options);
+      for (const rows of [authored.fhir[0].additionalInstruction, authored.fhirNext.step![0].component[0].additionalInstruction]) {
+        expect(getPrimitiveTranslation(rows?.[0]._text, "qv")).toBe("Might cAUSE dizziness");
+      }
+    } finally { registerInstructionActionLocaleAdapter({ ...previous, locale: "qv" }); }
+  });
+
+  it("uses registered replacement-nominal recognition while retaining product-form admission", () => {
+    const original = getInstructionActionLocaleAdapter("en");
+    try {
+      registerInstructionActionLocaleAdapter({ ...original,
+        hasContrastiveNominal: text => /\bunused\b/i.test(text) || Boolean(original.hasContrastiveNominal?.(text)) });
+      for (const source of ["Apply an unused patch daily", "Apply a new patch daily"]) {
+        const parsed = parseSig(source);
+        const action = parsed.meta.canonical.clauses[0].instructionGraph?.actions[0];
+        expect(action).toBeDefined();
+        expect(action!.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object,
+          text: source.includes("unused") ? "an unused patch" : "a new patch" }));
+        for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+          JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+            .toContain(source.includes("unused") ? "unused patch" : "new patch");
+        }
+      }
+      expect(parseSig("Apply an unused bowl daily").meta.canonical.clauses[0].instructionGraph?.actions).toEqual([]);
+      registerInstructionActionLocaleAdapter({ ...original, hasContrastiveNominal: () => false });
+      expect(parseSig("Apply a new patch daily").meta.canonical.clauses[0].instructionGraph?.actions ?? []).toEqual([]);
+    } finally { registerInstructionActionLocaleAdapter(original); }
+  });
+});
+
+
+describe("review89 generated spatial PRN locale ownership", () => {
+  const system = "http://snomed.info/sct";
+  const relation = { relationText: "behind", targetCoding: { system, code: "117590005" } };
+  const extension = buildBodySiteSpatialRelationExtension(relation)!;
+
+  it.each([undefined, "Pain"])("passes a text-absent coded spatial reason to locale realization (display=%s)", display => {
+    const row: FhirDosage = { asNeeded: true, asNeededFor: [{
+      coding: [{ system, code: "22253000", ...(display ? { display } : {}) }], extension: [extension]
+    }] };
+    const before = JSON.stringify(row);
+    const r6 = toDosageDetails([row]);
+    const original = resolveSigLocalization("en")!;
+    let calls = 0;
+    try {
+      registerSigLocalization({ ...original, formatLong: context => {
+        calls++;
+        const reason = context.clause.prn?.reasons?.[0] ?? context.clause.prn?.reason;
+        expect(reason?.text).toBeUndefined();
+        expect(reason?.coding).toMatchObject({ system, code: "22253000" });
+        expect(reason?.spatialRelation).toMatchObject(relation);
+        return context.defaultText;
+      } });
+      for (const input of [[row], JSON.parse(JSON.stringify(r6))]) {
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe("Use the medication as needed for pain behind the ear.");
+        expect(formatSig(input, "short", { locale: "en" })).toBe("PRN pain behind the ear");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toBe("ใช้ยาเมื่อปวดด้านหลังหู.");
+      }
+    } finally { registerSigLocalization(original); }
+    expect(calls).toBe(2);
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it("preserves authored and generated reasons together, including authored display and opaque fields", () => {
+    const authored = { text: "authored headache wording", coding: [{ system: "urn:clinic", code: "headache",
+      display: "Clinic headache", extension: [{ url: "urn:clinic:note", valueString: "keep" }] }] };
+    const generated = { coding: [{ system, code: "22253000", display: "Clinic pain" }], extension: [extension] };
+    const row: FhirDosage = { asNeeded: true, asNeededFor: [generated, authored] };
+    const before = JSON.stringify(row);
+    for (const input of [[row], JSON.parse(JSON.stringify(toDosageDetails([row])))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Use the medication as needed for clinic pain behind the ear or authored headache wording.");
+      expect(formatSig(input, "short", { locale: "en" }))
+        .toBe("PRN clinic pain behind the ear or authored headache wording");
+      const roundtrip = toFhirR5Dosages(input)[0].asNeededFor!;
+      expect(roundtrip[0].text).toBeUndefined();
+      expect(roundtrip[0].coding).toEqual(generated.coding);
+      expect(roundtrip[1]).toMatchObject(authored);
+    }
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it("keeps authored spatial wording and coded finding-site wording through the existing English provider", () => {
+    const authored: FhirDosage = { asNeeded: true, asNeededFor: [{
+      text: "pain at the patient's chosen ear site", coding: [{ system, code: "22253000", display: "Pain" }],
+      extension: [extension]
+    }] };
+    const coded: FhirDosage = { asNeeded: true, asNeededFor: [{ coding: [{
+      system, code: buildSnomedFindingSitePostcoordinationCode("22253000", "117590005")
+    }] }] };
+    for (const input of [[authored], JSON.parse(JSON.stringify(toDosageDetails([authored])))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Use the medication as needed for pain at the patient's chosen ear site.");
+      expect(toFhirR5Dosages(input)[0].asNeededFor?.[0].text).toBe(authored.asNeededFor?.[0].text);
+    }
+    expect(formatSig([coded], "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Use the medication as needed for pain at ear.");
+  });
 });

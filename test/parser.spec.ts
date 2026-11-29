@@ -1885,11 +1885,15 @@ describe("parseSig core scenarios", () => {
       expect(roundTripped.fhir.asNeededFor?.[0]?.text).toBe(reason);
       expect(roundTripped.meta.normalized.prnReason?.text).toBe(reason);
       expect(roundTripped.longText).toBe(`Take 1 tablet orally as needed for ${reason}.`);
-      expect(codeOnlyRoundTripped.meta.normalized.prnReason?.text).toBe(reason);
+      // The supplied concept has no authored text; the locale provider owns its generated wording.
+      expect(codeOnlyRoundTripped.meta.normalized.prnReason?.text).toBeUndefined();
+      expect(codeOnlyRoundTripped.meta.normalized.prnReason?.coding?.code).toBe(code);
       expect(codeOnlyRoundTripped.longText).toBe(`Take 1 tablet orally as needed for ${reason}.`);
-      expect(extensionOnlyRoundTripped.meta.normalized.prnReason?.text).toBe(reason);
+      expect(extensionOnlyRoundTripped.meta.normalized.prnReason?.text).toBeUndefined();
+      expect(extensionOnlyRoundTripped.meta.normalized.prnReason?.coding?.code).toBe(code);
+      // Generated site wording follows the existing English clause provider's article grammar.
       expect(extensionOnlyRoundTripped.longText).toBe(
-        `Take 1 tablet orally as needed for ${reason}.`
+        `Take 1 tablet orally as needed for ${reason.replace("pain at ", "pain at the ")}.`
       );
     }
   });

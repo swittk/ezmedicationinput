@@ -80,13 +80,13 @@ const GENERIC_ADAPTER: SuggestLocaleAdapter = {
 function directTimeSuggestions(input: string, limit: number, locale = "en"): string[] | undefined {
   const normalized = input.trim().replace(/\s+/gu, " ");
   const match = normalized.match(locale === "th"
-    ? /^(.*?)(?:เวลา|at|@)\s*(\d{1,2})(?::(\d{0,2}))?$/iu
-    : /^(.*?)(?:at|@)\s*(\d{1,2})(?::(\d{0,2}))?$/i);
+    ? /^(.*?)(เวลา|at|@)\s*(\d{1,2})(?::(\d{0,2}))?$/iu
+    : /^(.*?)(at|@)\s*(\d{1,2})(?::(\d{0,2}))?$/i);
   if (!match) return undefined;
   const leading = (match[1] ?? "").trim().replace(/\s+/gu, " ");
-  const hour = Number.parseInt(match[2], 10);
+  const hour = Number.parseInt(match[3], 10);
   if (!Number.isFinite(hour) || hour < 0 || hour > 23) return [];
-  const rawMinute = match[3];
+  const rawMinute = match[4];
   const minute = rawMinute === undefined || rawMinute === ""
     ? "00"
     : rawMinute.length === 1
@@ -94,7 +94,7 @@ function directTimeSuggestions(input: string, limit: number, locale = "en"): str
       : rawMinute;
   if (Number.parseInt(minute, 10) > 59) return [];
   const lead = leading ? `${leading} ` : "";
-  if (locale === "th")
+  if (locale === "th" && match[2].toLowerCase() !== "at")
     return [`${lead}เวลา ${hour < 10 ? `0${hour}` : String(hour)}:${minute}`].slice(0, limit);
   if (hour >= 1 && hour <= 12) {
     return [`${lead}at ${hour}:${minute} am`, `${lead}at ${hour}:${minute} pm`].slice(0, limit);
@@ -212,7 +212,8 @@ const EN_ADAPTER: SuggestLocaleAdapter = {
 function resolveEnglishSuggestAdapter(adapter: SuggestLocaleAdapter): SuggestLocaleAdapter {
   const resolved: SuggestLocaleAdapter = {
     ...adapter,
-    directTimeSuggestions: adapter.directTimeSuggestions ?? EN_ADAPTER.directTimeSuggestions
+    directTimeSuggestions: adapter.directTimeSuggestions ?? EN_ADAPTER.directTimeSuggestions,
+    directRelationSuggestions: adapter.directRelationSuggestions ?? EN_ADAPTER.directRelationSuggestions
   };
   const complete = adapter.directPrnCompletion;
   if (complete !== EN_ADAPTER.directPrnCompletion) {
@@ -224,13 +225,21 @@ function resolveEnglishSuggestAdapter(adapter: SuggestLocaleAdapter): SuggestLoc
   return resolved;
 }
 
+/** Choose the final unfinished PRN lead before choosing its vocabulary. */
+function activeThaiPrnMarker(input: string): number {
+  const markerIndex = input.lastIndexOf("เมื่อ");
+  if (markerIndex < 0) return markerIndex;
+  const english = englishPrnLead(input);
+  return english && english[1].length > markerIndex ? -1 : markerIndex;
+}
+
 const TH_ADAPTER: SuggestLocaleAdapter = {
   ...GENERIC_ADAPTER,
   locale: "th",
   directTimeSuggestions: (input, limit) => directTimeSuggestions(input, limit, "th"),
   acceptsSurface: (surface) => THAI_SCRIPT.test(surface),
   allowsAdjacentArgument: (action) => THAI_SCRIPT.test(action),
-  prnReasonLocale: (input) => input.includes("เมื่อ") ? "th" : EN_ADAPTER.prnReasonLocale?.(input),
+  prnReasonLocale: (input) => activeThaiPrnMarker(input) >= 0 ? "th" : EN_ADAPTER.prnReasonLocale?.(input),
   unitSuggestionUsesLocaleLexemes: true,
   preferRawSiteMapSurfaces: true,
   compactRelationSuggestions: true,
@@ -245,7 +254,7 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
     const normalized = input.trim().replace(/\s+/gu, " ");
     const marker = "เมื่อ";
     const symptomLeadText = "มีอาการ";
-    const markerIndex = normalized.lastIndexOf(marker);
+    const markerIndex = activeThaiPrnMarker(normalized);
     if (markerIndex < 0) return EN_ADAPTER.directPrnCompletion(input, reasons, limit);
     const before = normalized.slice(0, markerIndex + marker.length);
     let tail = normalized.slice(markerIndex + marker.length);

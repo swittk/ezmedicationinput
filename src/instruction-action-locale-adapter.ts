@@ -184,7 +184,9 @@ export function instructionSiteRelation(
 function siteRelationObject(input: InstructionActionRealizationInput): string | undefined {
   if (input.theme && input.site)
     return joinLocalizedTokens(input.locale, [input.theme, instructionSiteRelation(input), input.site]);
-  const object = input.site ?? input.theme ?? input.container;
+  const container = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Container);
+  const object = input.site ?? input.theme ??
+    (relationHasSemanticClass(container?.relation, "accompaniment") ? undefined : input.container);
   return object ? joinLocalizedTokens(input.locale, [instructionSiteRelation(input), object]) : undefined;
 }
 

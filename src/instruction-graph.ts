@@ -3558,12 +3558,9 @@ function actionAddsStructuredMeaning(frame: AdviceFrame): boolean {
 function actionAddsPrimaryObjectMeaning(frame: AdviceFrame, options?: ParseOptions): boolean {
   return frame.args.some((arg) => {
     if (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme) return false;
+    if (!getInstructionActionLocaleAdapter(inferMedicationLocale(arg.text)).hasContrastiveNominal?.(arg.text)) return false;
     const normalized = normalizeActionSurface(arg.normalized ?? arg.text);
     const words = normalized.split(/\s+/).filter(Boolean);
-    const hasReplacementModifier = words.some((word) =>
-      ["new", "replacement", "another", "fresh"].indexOf(word) >= 0
-    );
-    if (!hasReplacementModifier) return false;
     return words.some((word) =>
       Boolean(normalizeUnit(word, options) || PRODUCT_FORM_HINTS[word]?.routeHint)
     );

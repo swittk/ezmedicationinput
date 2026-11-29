@@ -518,7 +518,7 @@ describe("review suggestion provider replacement ownership", () => {
       });
       registerSuggestLocaleAdapter(replacement);
       const resolved = getSuggestLocaleAdapter(locale);
-      expect(resolved.directRelationSuggestions).toBeUndefined();
+      expect(resolved.directRelationSuggestions).toBe(locale === "en" ? original.directRelationSuggestions : undefined);
       expect(resolved.actionDisplay).toBeUndefined();
       expect(resolved.allowsAdjacentArgument).toBeUndefined();
       expect(resolved.prnReasonLocale).toBeUndefined();
@@ -588,4 +588,85 @@ describe("review suggestion provider replacement ownership", () => {
       expect(getSuggestLocaleAdapter("qv").directPrnCompletion(prnInput, ["pain"], 2)).toBeUndefined();
     } finally { registerSuggestLocaleAdapter({ ...original, locale: "qv" }); }
   });
+});
+
+
+describe("review89 language completion ownership", () => {
+  it.each(["custom", "empty", "declined"])("fills an omitted legacy English relation hook independently of prior %s registration", previous => {
+    const original = getSuggestLocaleAdapter("en");
+    const { directRelationSuggestions: _relation, ...legacy } = original;
+    try {
+      registerSuggestLocaleAdapter({ ...original, directRelationSuggestions: () =>
+        previous === "custom" ? ["prior relation"] : previous === "empty" ? [] : undefined });
+      registerSuggestLocaleAdapter({ ...legacy, locale: "en-GB", unitSurface: () => "tablet" });
+      expect(suggestSig("Take 1 tablet before bre", { locale: "en-GB", limit: 5 }))
+        .toContain("Take 1 tablet before breakfast");
+      expect(suggestSig("Take 1 tablet before b", { locale: "en-GB", limit: 5 }))
+        .toEqual(["Take 1 tablet before bed", "Take 1 tablet before bedtime", "Take 1 tablet before breakfast"]);
+      expect(suggestSig("Take 1 tablet bef", { locale: "en-GB", limit: 20 }))
+        .toContain("Take 1 tablet before breakfast");
+    } finally { registerSuggestLocaleAdapter(original); }
+  });
+
+  it.each([undefined, [], ["clinic relation"]] as (string[] | undefined)[])(
+    "preserves an explicitly supplied English relation hook returning %s", result => {
+    const original = getSuggestLocaleAdapter("en");
+    const relation = () => result;
+    try {
+      registerSuggestLocaleAdapter({ ...original, directRelationSuggestions: relation });
+      const resolved = getSuggestLocaleAdapter("en");
+      expect(resolved.directRelationSuggestions).toBe(relation);
+      expect(resolved.directRelationSuggestions?.("Take 1 tablet before b", ["breakfast"], () => true, 5)).toBe(result);
+    } finally { registerSuggestLocaleAdapter(original); }
+  });
+
+  it.each([undefined, "th"])("retains both readings after English at in Thai input (locale=%s)", locale => {
+    expect(suggestSig("รับประทาน 1 เม็ด at 8", { locale, limit: 2 }))
+      .toEqual(["รับประทาน 1 เม็ด at 8:00 am", "รับประทาน 1 เม็ด at 8:00 pm"]);
+    expect(suggestSig("รับประทาน 1 เม็ด AT 8:3", { locale, limit: 2 }))
+      .toEqual(["รับประทาน 1 เม็ด at 8:30 am", "รับประทาน 1 เม็ด at 8:30 pm"]);
+    for (const lead of ["เวลา", "@"]) expect(suggestSig(`รับประทาน 1 เม็ด ${lead}8`, { locale, limit: 2 }))
+      .toEqual(["รับประทาน 1 เม็ด เวลา 08:00"]);
+    expect(suggestSig("รับประทาน 1 เม็ด at 20", { locale, limit: 2 }))
+      .toEqual(["รับประทาน 1 เม็ด at 20:00"]);
+  });
+
+  it.each([undefined, "th"])("uses the active final PRN lead and vocabulary together (locale=%s)", locale => {
+    for (const lead of ["PRN", "as needed for"]) {
+      const prefix = `รับประทาน 1 เม็ด เมื่อปวด; 1 tab ${lead}`;
+      expect(suggestSig(`${prefix} hea`, { locale, prnReasons: ["headache"], limit: 5 }))
+        .toContain(`${prefix} headache`);
+    }
+    const thaiPrefix = "1 tab PRN pain; รับประทาน 1 เม็ด เมื่อมีอาการ";
+    expect(suggestSig(`${thaiPrefix}ปว`, { locale, prnReasons: ["ปวด"], limit: 5 }))
+      .toContain(`${thaiPrefix}ปวด`);
+    const repeated = "รับประทาน 1 เม็ด เมื่อปวด; รับประทาน 1 เม็ด เมื่อ";
+    expect(suggestSig(`${repeated}คั`, { locale, prnReasons: ["คัน"], limit: 5 }))
+      .toContain(`${repeated}คัน`);
+  });
+});
+
+
+it("review89 honors the registered PRN vocabulary selector and uses explicit locale only as its fallback", () => {
+  const original = getSuggestLocaleAdapter("th");
+  let supplied: string[] = [];
+  const complete = (_input: string, reasons: string[]) => {
+    supplied = reasons;
+    return ["clinic PRN completion"];
+  };
+  try {
+    registerSuggestLocaleAdapter({ ...original, prnReasonLocale: () => "en", directPrnCompletion: complete });
+    expect(getSuggestLocaleAdapter("th").directPrnCompletion).toBe(complete);
+    expect(suggestSig("รับประทาน 1 เม็ด PRN hea", {
+      locale: "th", prnReasons: ["headache", "ปวด"], limit: 5
+    })).toEqual(["clinic PRN completion"]);
+    expect(supplied).toContain("headache");
+    expect(supplied).not.toContain("ปวด");
+    registerSuggestLocaleAdapter({ ...original, prnReasonLocale: () => undefined, directPrnCompletion: complete });
+    expect(suggestSig("รับประทาน 1 เม็ด เมื่อปว", {
+      locale: "th", prnReasons: ["headache", "ปวด"], limit: 5
+    })).toEqual(["clinic PRN completion"]);
+    expect(supplied).toContain("ปวด");
+    expect(supplied).not.toContain("headache");
+  } finally { registerSuggestLocaleAdapter(original); }
 });

@@ -376,7 +376,7 @@ describe("round78 saved action and cycle locale ownership", () => {
     const sourceText = relation === AdviceRelation.On ? "Apply patch at 08:00" : relation === AdviceRelation.Before
       ? "Apply patch before 08:00" : "Apply patch in the morning";
     const graph: CanonicalInstructionGraph = { sourceText,
-      sourceLocale: "en", actions: [{ ...frame, sourceText, span: { start: 0, end: sourceText.length }, relation, args: [{
+      sourceLocale: "en", actions: [{ ...frame, sourceText, span: { start: 0, end: sourceText.length }, relation: undefined, args: [{
         role: AdviceArgumentRole.Time, text: clocked ? "08:00" : "morning", normalized: clocked ? "08:00" : "MORN",
         ...(clocked ? { relation } : { i18n: { en: "the morning", th: "ตอนเช้า" } })
       }] }] };
@@ -390,7 +390,7 @@ describe("round78 saved action and cycle locale ownership", () => {
         .toBe(relation === AdviceRelation.On ? "แปะ เวลา 08:00." : relation === AdviceRelation.Before
           ? "แปะก่อน08:00." : "แปะตอนเช้า.");
       expect(parseInstructionGraphExtension(toFhirR5Dosages(input)[0].extension)?.actions[0].args[0])
-        .toMatchObject({ role: AdviceArgumentRole.Time, text: clocked ? "08:00" : "morning" });
+        .toMatchObject({ role: AdviceArgumentRole.Time, text: clocked ? "08:00" : "morning", relation });
     }
   });
 
@@ -402,7 +402,7 @@ describe("round78 saved action and cycle locale ownership", () => {
     const sourceText = relation === AdviceRelation.On ? "Apply the patch at 08:00" : relation === AdviceRelation.Before
       ? "Apply the patch before 08:00" : "Apply the patch in the morning";
     const graph: CanonicalInstructionGraph = { sourceText, sourceLocale: "en", actions: [{
-      ...frame, sourceText, span: { start: 0, end: sourceText.length }, relation,
+      ...frame, sourceText, span: { start: 0, end: sourceText.length }, relation: undefined,
       args: [object, { role: AdviceArgumentRole.Time, text: clocked ? "08:00" : "morning",
         normalized: clocked ? "08:00" : "MORN",
         ...(clocked ? { relation } : { i18n: { en: "the morning", th: "ตอนเช้า" } }) }]
@@ -421,7 +421,7 @@ describe("round78 saved action and cycle locale ownership", () => {
       expect(args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object,
         normalized: "patch", i18n: { en: "patch", th: "แผ่นแปะ" } }));
       expect(args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time,
-        text: clocked ? "08:00" : "morning" }));
+        text: clocked ? "08:00" : "morning", relation }));
       expect(JSON.stringify(input)).toBe(before);
     }
   });
