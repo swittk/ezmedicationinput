@@ -157,7 +157,7 @@ function applySchedule(
     state.maxDosePerPeriod = schedule.maxDosePerPeriod.map((maximum) => ({ ...maximum }));
   }
   if (schedule.maxDosePerAdministration?.length) {
-    state.maxDosePerAdministration = schedule.maxDosePerAdministration.map(maximum => ({ ...maximum }));
+    state.maxDosePerAdministration = schedule.maxDosePerAdministration;
   }
   if (schedule.clockWindow) {
     const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});

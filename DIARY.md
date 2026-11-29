@@ -17200,3 +17200,8 @@ Ordinary mg/kg maximums were visible in source previews but absent from structur
 Standalone R5 source rows and complete-course projections use the existing retained-field writer for facts that a single R5 maximum cannot hold, including simultaneous normalized and absolute maxima. The ordinary unit path avoids dimensional string work, and the source projection's existing metadata scan handles the richer limit case.
 
 The initial 16 regression controls reproduced 14 failures. Eighteen final focused controls preserve authored ranges, explicit clocks and untimed allowances, daily versus per-dose budgets, both limit dimensions, standalone R5 rows and neighboring-dose scope. All 1,880 tests across the three affected owner files pass; strict source TypeScript validation passes. No engine change, raw-text execution repair or conflicting-fixed-dose veto is part of this correction.
+
+
+## 2026-11-30 — Reuse immutable administration maximum syntax
+
+The newly added per-administration maximum list is produced by lexical composition and unification, then read or reassigned by projection and coordination. Neither boundary mutates its entries. Reuse the existing field reference at those two boundaries instead of adding redundant per-entry copies. This keeps the supported quantity and scope correction while avoiding speculative isolation work on the parser path. The existing quantity, coordination and FHIR retention controls cover behavior.

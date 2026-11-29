@@ -232,8 +232,9 @@ function cloneScheduleField(
   if (field === 'calendarEvents') {
     return schedule.calendarEvents?.map(item => ({ ...item }));
   }
-  if (field === 'maxDosePerPeriod' || field === 'maxDosePerAdministration') {
-    return schedule[field]?.map(item => ({ ...item }));
+  if (field === 'maxDosePerAdministration') return value;
+  if (field === 'maxDosePerPeriod') {
+    return schedule.maxDosePerPeriod?.map(item => ({ ...item }));
   }
   return [...value];
 }
