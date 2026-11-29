@@ -490,6 +490,19 @@ export const RANGE_CONNECTORS = setOf(source.rangeConnectors);
 const RANGE_HEAD_CONNECTORS = new Map<string, string>(objectEntries(source.rangeHeadConnectors));
 export const DURATION_LEAD_TOKENS = getAdviceRelationCanonicalSetByGrammarFeature("durationLead");
 
+/** Compact count-per-period notation, distinct from a compound dose unit.
+ * Canonical lexer aliases and the schedule rule use this same lexical fact. */
+export function compactFrequencyParts(surface: string): {
+  frequency: number; frequencyMax?: number; unitSurface: string;
+} | undefined {
+  const match = /^([0-9]+(?:\.[0-9]+)?)(?:[-–—]([0-9]+(?:\.[0-9]+)?))?x\/([^\s/]+)$/iu.exec(surface);
+  const unitSurface = match?.[3].toLowerCase();
+  return match && unitSurface && INTERVAL_UNIT_TOKENS_DATA.has(unitSurface) ? {
+    frequency: Number(match[1]),
+    ...(match[2] === undefined ? {} : { frequencyMax: Number(match[2]) }), unitSurface
+  } : undefined;
+}
+
 /** Complete compact interval token shared by grammar and timing preview.
  * Consumers retain the existing unit admission and cadence normalization. */
 export function compactIntervalParts(surface: string): {

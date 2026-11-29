@@ -66,7 +66,7 @@ import {
   NEXT_DAY_SCHEDULE_RULE,
   NEXT_DAY_ONSET_RULE,
   compactDurationParts,
-  compactIntervalParts,
+  compactFrequencyParts, compactIntervalParts,
   EVENT_ARTICLE_TOKENS,
   INSTRUCTION_NOMINAL_ARTICLES,
   EVENT_OFFSET_ARTICLES,
@@ -455,45 +455,27 @@ export function compactIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const lower = normalizeTokenLower(token);
-    const compactFrequencyRange = lower.match(/^([0-9]+(?:\.[0-9]+)?)-([0-9]+(?:\.[0-9]+)?)x\/([^\s/]+)$/u);
-    if (compactFrequencyRange) {
-      const unit = mapIntervalUnit(compactFrequencyRange[3]);
-      const low = parseFloat(compactFrequencyRange[1]);
-      const high = parseFloat(compactFrequencyRange[2]);
-      if (!unit || low < 0 || high <= 0 || high < low) return [];
-      const normalizedPeriod = normalizePeriodValue(1, unit);
-      return [lexicalSign({
-        type: "schedule-sign",
-        rule: "hpsg.lex.schedule.compactFrequencyRange",
-        tokens,
-        synsem: {
-          head: { schedule: { frequency: low, frequencyMax: high, period: normalizedPeriod.value, periodUnit: normalizedPeriod.unit } },
-          valence: {},
-          cont: { clauseKind: "administration" }
-        },
-        score: 16
-      })];
-    }
-    const compactFrequency = lower.match(/^([0-9]+(?:\.[0-9]+)?)x\/([^\s/]+)$/u);
+    const compactFrequency = compactFrequencyParts(lower);
     if (compactFrequency) {
-      const unit = mapIntervalUnit(compactFrequency[2]);
-      const frequency = parseFloat(compactFrequency[1]);
-      if (!unit || frequency <= 0) return [];
+      const { frequency, frequencyMax, unitSurface } = compactFrequency;
+      const unit = mapIntervalUnit(unitSurface);
+      if (!unit || (frequencyMax === undefined ? frequency <= 0
+        : frequency < 0 || frequencyMax <= 0 || frequencyMax < frequency)) return [];
       const normalizedPeriod = normalizePeriodValue(1, unit);
       return [lexicalSign({
         type: "schedule-sign",
-        rule: "hpsg.lex.schedule.compactFrequency",
+        rule: frequencyMax === undefined ? "hpsg.lex.schedule.compactFrequency" : "hpsg.lex.schedule.compactFrequencyRange",
         tokens,
         synsem: {
           head: { schedule: {
-            frequency, period: normalizedPeriod.value, periodUnit: normalizedPeriod.unit,
-            timingCode: normalizedPeriod.value === 1 && normalizedPeriod.unit === FhirPeriodUnit.Day
-              ? timingCodeForDailyFrequency(frequency) : undefined
+            frequency, ...(frequencyMax === undefined ? {} : { frequencyMax }),
+            period: normalizedPeriod.value, periodUnit: normalizedPeriod.unit,
+            ...(frequencyMax === undefined ? { timingCode: normalizedPeriod.value === 1 && normalizedPeriod.unit === FhirPeriodUnit.Day
+              ? timingCodeForDailyFrequency(frequency) : undefined } : {})
           } },
-          valence: {},
-          cont: { clauseKind: "administration" }
+          valence: {}, cont: { clauseKind: "administration" }
         },
-        score: 15
+        score: frequencyMax === undefined ? 15 : 16
       })];
     }
     const interval = compactIntervalParts(lower);
@@ -3314,8 +3296,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
       }
     }
   }
-  const compactFrequency = /^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?x\/([^\s/]+)$/u.exec(lower);
-  if (compactFrequency && mapIntervalUnit(compactFrequency[1])) return true;
+  if (compactFrequencyParts(lower)) return true;
   if (
     TIMING_ABBREVIATIONS[lower] ||
     WORD_FREQUENCIES[lower] ||

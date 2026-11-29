@@ -16814,3 +16814,9 @@ Shared quantity caps also retain each fixed or ranged member's actual amount.
 Only a genuinely variable dose, including one derived from rate and duration,
 enters range allocation. Independent duration ranges beside fixed volumes do not
 make supply variable; fixed-only long courses retain chronological execution.
+
+
+Full-suite qualification exposed compact frequency notation being split as a
+compound-unit dose range. The lexer and timing grammar now share the existing
+lexical layer's count-per-period recognition. This preserves zero lower frequency
+bounds and compound dose/rate units without a phrase-specific parser branch.

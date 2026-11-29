@@ -1,6 +1,6 @@
 import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
-import { doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
+import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN } from "../hpsg/lexical-classes";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { scanSurfaceTokens } from "./surface";
@@ -328,6 +328,7 @@ function tryNumericRangeToken(
   const end = surfaces[index + 2];
 
   if (isSurfaceText(start) && start.original.indexOf('/') >= 0) {
+    if (compactFrequencyParts(start.original)) return undefined;
     const compact = /^([0-9]+(?:\.[0-9]+)?|\.[0-9]+)([-–—])(.+)$/u.exec(start.original);
     const parts = compact && splitNumericRangeEndpoint(compact[3]);
     if (compact && parts && parts.length > 1 && isNumericText(parts[0])) {
