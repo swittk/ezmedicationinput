@@ -125,7 +125,7 @@ export function routeCodeFromDisplayText(text: string | undefined, includeOtic: 
   if (!text) {
     return undefined;
   }
-  const normalized = text.trim().toLowerCase();
+  const normalized = text.trim().toLowerCase().replace(/\s+/gu, " ");
   if (!normalized) {
     return undefined;
   }

@@ -6859,6 +6859,22 @@ describe("reviewed native and FHIR quantity, annotation and wording invariants",
       expect(input).toEqual(before);
     }
   });
+  it.each(["Oral  inhalation", "  ORAL  INHALATION  ", "Oral\tinhalation via nebulizer"])(
+    "keeps inhalation identity across ordinary route-label whitespace: %s", text => {
+      const raw: FhirDosage[] = [{ route: { text }, doseAndRate: [{ doseQuantity: { value: 1, unit: "puff" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } } }];
+      for (const input of views(importCanonicalCourse(raw))) {
+        const before = structuredClone(input);
+        expect(formatSig(input, "long", { locale: "en" })).toContain("via inhalation");
+        expect(formatSig(input, "long", { locale: "th" })).toMatch(/^สูด/u);
+        const projection = projectCanonicalCourse(importCanonicalCourse(input));
+        expect(projection.fhir[0].route).toEqual({ text });
+        expect(projection.fhirNext.step![0].component[0].route).toEqual({ text });
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(1);
+        expect(input).toEqual(before);
+      }
+    }
+  );
   it.each(["Topical to nasal bridge", "intranasal", "clinic-specific application"])("respects the route head in %s", text => {
     const raw: FhirDosage[] = [{ route: { text }, doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
       timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } } }];
