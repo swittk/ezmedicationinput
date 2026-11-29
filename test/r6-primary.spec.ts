@@ -5340,7 +5340,7 @@ describe("code-only compact interval previews", () => {
       for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
         const cadence = locale === "th" ? thai : style === "short" ? code : english;
         const rendered = formatSig(dosage, style, { locale, realizationMode: "normalized" });
-        expect(rendered.split(code)).toHaveLength(2);
+        if (cadence !== code) expect(rendered).not.toContain(code);
         expect(rendered.split(cadence)).toHaveLength(2);
       }
       const saved = projectCanonicalCourse(current);

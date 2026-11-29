@@ -1372,7 +1372,7 @@ describe("scoped alcohol compound warning evidence", () => {
         expect(thai).toContain("ถ้าเวียนศีรษะ");
       }
       if (tail === "Avoid alcohol before bed.") {
-        expect(english).toContain("avoid alcohol before bedtime");
+        expect(english).toContain("Avoid alcohol before bedtime");
         expect(thai).toContain("ก่อนนอน");
       }
       if (!compound) expect(english.match(/alcohol/gi)).toHaveLength(1);

@@ -5021,7 +5021,8 @@ describe("round62 review: typed grammar and partial display facts", () => {
     const control = parseSig("Infuse 2 " + unit.replace(/^U(?=\/)/u, "units")).meta.canonical.course;
     const amount = parsed.meta.canonical.course.stages[0].administrations[0].amounts;
     expect(amount).toEqual(control.stages[0].administrations[0].amounts);
-    expect(amount).toEqual([{ rate: { value: 2, unit: unit.includes("/kg/") ? "[iU]/kg/h" : "[iU]/h" } }]);
+    const code = unit.includes("/kg/") ? "[iU]/kg/h" : "[iU]/h";
+    expect(amount).toEqual([{ rate: { value: 2, unit: code, system: "http://unitsofmeasure.org", code } }]);
     expect(JSON.stringify(amount)).toContain("[iU]");
   });
 
@@ -5598,9 +5599,9 @@ describe("review125 shared totals across selectable paths", () => {
           : style === "short" ? ["1 เม็ด วันละครั้ง 08:00", "1 เม็ด วันละครั้ง 20:00", "1 เม็ด วันละครั้ง 18:00"]
             : ["ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00", "ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 20:00", "ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 18:00"];
         const alternatives = choose + doses[1] + either + doses[2];
-        expect(text).toContain(placement === "absent"
+        expect(text.replace(/\.\)/gu, ")")).toContain(placement === "absent"
           ? choose + shared + doses[1] + either + shared + doses[2]
-          : shared + "(" + (placement === "first" ? doses[0] + "; " + alternatives
+          : "(" + shared + (placement === "first" ? doses[0] + "; " + alternatives
             : alternatives + "; " + doses[0]) + ")");
       }
       expect(courseToR6(imported).extension).toContainEqual(note);

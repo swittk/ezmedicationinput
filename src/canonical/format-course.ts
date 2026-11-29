@@ -393,8 +393,8 @@ export function formatCourseChoices<T>(
         const group = groups.get(slot.group)!;
         const body = joinMembers(group);
         const shared = !memberFormatOverride && slot.group !== outerGroup ? sharedCounts?.get(slot.group) : undefined;
-        const grouped = group.length > 1 ? "(" + (shared ? body.replace(/[.!?]+$/u, "") : body) + ")" : body;
-        output.push(shared ? formatSharedAdministration(grouped, shared, localization) : grouped);
+        const labelled = shared ? formatSharedAdministration(body, shared, localization) : body;
+        output.push(group.length > 1 ? "(" + labelled + ")" : labelled);
       }
     }
     return output;

@@ -697,11 +697,11 @@ describe("selected anatomical laterality retains its administration count", () =
     const input = version === "R5" ? [row] : wire, before = JSON.stringify(input);
     const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
     for (const current of [native, projected.fhir, projected.fhirNext]) {
-      expect(calculateTotalUnits({ dosage: current, ...query, durationValue: 1, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: current, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: value.expected, unit: "drop" });
     }
     expect(projected.fhir[0].site).toEqual(site);
-    expect(projected.fhirNext.step[0].component[0].site?.concept).toEqual(site);
+    expect(projected.fhirNext.step![0].component[0].site?.concept).toEqual(site);
     expect(JSON.stringify(input)).toBe(before);
   });
 });
@@ -764,8 +764,10 @@ describe("equivalent unscoped alcohol prohibitions", () => {
     const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
-      const codes = rows.flatMap(row => (row.additionalInstruction ?? []).flatMap(concept => (concept.coding ?? []).map(coding => coding.code)));
-      expect(codes.includes("418914006")).toBe(expected);
+      const codes: Array<string | undefined> = [];
+      for (const row of rows) for (const concept of row.additionalInstruction ?? [])
+        for (const coding of concept.coding ?? []) codes.push(coding.code);
+      expect(codes.indexOf("418914006") >= 0).toBe(expected);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);

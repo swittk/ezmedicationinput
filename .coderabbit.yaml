@@ -31,6 +31,9 @@ reviews:
     - "!test/generation-roundtrip.spec.ts"
     - "!test/instruction-graph.spec.ts"
     - "!test/r6-primary.spec.ts"
+    # Unchanged state-adapter checks remain in the complete local suite;
+    # current clinical import/export suites remain selected.
+    - "!test/parser-state.spec.ts"
     # This aggregate exceeds the service per-file limit; its full local
     # clinical qualification remains required.
     - "!test/opd-dogfood.spec.ts"

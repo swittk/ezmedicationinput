@@ -3074,7 +3074,7 @@ describe("round42 infusion arguments and saved action lookup", () => {
     expect(clause.clinicalQuantity?.projectedDose).toBeUndefined();
     expect(parsed.meta.canonical.course?.stages[0].administrations[0].amounts).toEqual([{
       range: { low: { value: 500, unit: "mL" }, high: { value: 1000, unit: "mL" } },
-      rate: { value: 100, unit: "mL/h" }
+      rate: { value: 100, unit: "mL/h", system: "http://unitsofmeasure.org", code: "mL/h" }
     }]);
     for (const row of [parsed.fhir[0], parsed.fhirNext.step[0].component[0], toFhirR5Dosages(parsed.fhirNext)[0]]) {
       expect(row.doseAndRate?.[0].doseRange).toMatchObject({

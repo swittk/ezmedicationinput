@@ -1511,7 +1511,8 @@ function administrationToWire(
   a: CanonicalAdministration,
   target: "r5" | "r6",
   options?: FhirProjectionOptions,
-  currentSyntax?: CanonicalSigClause
+  currentSyntax?: CanonicalSigClause,
+  phaseSequence = 1
 ): FhirDosage | FhirR6Dosage {
   // The fresh parser construction passes its current, already-scoped clause
   // explicitly for coding/source annotations. Edited/imported public courses
@@ -1543,7 +1544,7 @@ function administrationToWire(
     const { sequence, _sequence: primitive } = a.provenance.data as FhirDosage;
     // External ordering labels need not be dense stage positions. The same
     // carrier retains sparse labels and primitive annotations through R6.
-    const retain = sequence !== undefined && sequence !== 1 || primitive !== undefined;
+    const retain = sequence !== undefined && sequence !== phaseSequence || primitive !== undefined;
     const extensions = output.extension as FhirExtension[] | undefined;
     const retained = extensions?.find(item => item.url === DOSAGE_RETAINED_R5_SEQUENCE_URL);
     if (retain ? retained?.valueDecimal !== sequence ||
@@ -2249,9 +2250,10 @@ function administrationToWire(
 export function administrationToR6(
   a: CanonicalAdministration,
   options?: FhirProjectionOptions,
-  currentSyntax?: CanonicalSigClause
+  currentSyntax?: CanonicalSigClause,
+  phaseSequence = 1
 ): FhirR6Dosage {
-  return administrationToWire(a, "r6", options, currentSyntax) as FhirR6Dosage;
+  return administrationToWire(a, "r6", options, currentSyntax, phaseSequence) as FhirR6Dosage;
 }
 /** Direct native-to-R5 component writer. No R6 component is constructed. */
 export function administrationToR5(
@@ -2260,7 +2262,7 @@ export function administrationToR5(
   options?: FhirProjectionOptions,
   currentSyntax?: CanonicalSigClause
 ): FhirDosage {
-  const row = administrationToWire(a, "r5", options, currentSyntax) as FhirDosage;
+  const row = administrationToWire(a, "r5", options, currentSyntax, sequence) as FhirDosage;
   if (sequence !== undefined) row.sequence = sequence;
   return row;
 }
@@ -2403,7 +2405,7 @@ function projectCourseToR6(
     }
     const component: FhirR6Dosage[] = [];
     for (const a of stage.administrations)
-      component.push(administrationToR6(a, options, freshlyCompiled ? a.syntax : undefined));
+      component.push(administrationToR6(a, options, freshlyCompiled ? a.syntax : undefined, index + 1));
     const metadata = stageMetadataToWire(stage);
     // An empty edited stage is retained as source, not an invalid active
     // component. Its authored end still anchors an implicit successor.

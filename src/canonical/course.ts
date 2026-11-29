@@ -361,7 +361,8 @@ export function earliestCalendarOpening(administrations: readonly CanonicalAdmin
       if (start === undefined || event < start) start = event;
     }
     if (!start) continue;
-    const deferred = Boolean(administration.delayMinutes) || administrationHasDatedSelectedStart(administration);
+    const deferred = Boolean(administration.delayMinutes) ||
+      start.length === 10 && administrationHasDatedSelectedStart(administration);
     if (!opening || start < opening.start) opening = { start, deferred };
     else if (start === opening.start && !deferred) opening.deferred = false;
   }

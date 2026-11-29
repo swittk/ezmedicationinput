@@ -3032,7 +3032,8 @@ function datedSuccessorBoundary(
       precedingStart && getLocalDayNumber(bounds.start, zone) < getLocalDayNumber(precedingStart, zone)) return undefined;
   // A precise timestamp already owns its cutoff; only a calendar date
   // needs its selected recurrence to refine that opening.
-  if (!administrationHasDatedSelectedStart(successor)) return bounds.start;
+  if (recurrence.calendarWindow!.start!.length !== 10 ||
+      !administrationHasDatedSelectedStart(successor)) return bounds.start;
   const execution = { ...successor, phaseOrigin: undefined, phaseStart: undefined, phaseEnd: undefined,
     phaseOriginIssue: undefined, phasePredecessors: undefined, predicate: undefined };
   const first = nextDueDoses(execution, {
@@ -6715,7 +6716,7 @@ function visitClockOccurrences(
   const frequency = repeat.periodUnit === DurationUnit.Week &&
     (enforceDayFilter || calendarDays !== undefined)
     ? positiveInteger(repeat.frequency) : undefined;
-  const wholeWeeks = positiveInteger(repeat.period ?? 1);
+  const wholeWeeks = enforceDayFilter ? positiveInteger(repeat.period ?? 1) : undefined;
   const frequencyPeriodDays = (wholeWeeks ?? 1) * 7;
   const fullPeriodFrequency = frequency !== undefined && wholeWeeks !== undefined;
   const periodFrequency = frequency !== undefined &&
@@ -9429,7 +9430,7 @@ function finiteAdministrationCompletion(
 function occurrenceDurationEnd(last: Date, value: number, unit: DurationUnit, zone: string): Date | undefined {
   const seconds = INFUSION_TIME_SECONDS[unit];
   return seconds ? new Date(last.getTime() + value * seconds * 1000)
-    : createIntervalStepper({ period: value, periodUnit: unit }, zone)?.(last);
+    : createIntervalStepper({ period: value, periodUnit: unit }, zone)?.(last) ?? undefined;
 }
 
 /** The occurrence's duration extends its final accepted point. Both local

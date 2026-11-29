@@ -16763,3 +16763,10 @@ reuse the existing phase-opening and predecessor-boundary owners.
 
 Regression coverage includes clinical outcomes, late queries, daylight-saving
 transitions, source retention, fresh R5/R6 inputs, and complete custom formatter defaults.
+
+Integration qualification preserves dense phase labels without redundant source
+carriers, exact timestamp cutoffs and existing calendar-selector cadence.
+Generated independent warning rows retain their typed coverage through import,
+including localized nominal prohibitions. Occurrence-duration controls now compare
+elapsed administration lengths, preserving authored endpoints and unresolved
+successors while leaving civil course lengths and recurrence unchanged.
