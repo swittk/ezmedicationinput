@@ -10,6 +10,8 @@ import type { HpsgSigSegment } from '../hpsg/segmenter';
 import { ParserState } from '../parser-state';
 import type {
   CanonicalEvidence,
+  CanonicalScheduleExpr,
+  CanonicalScheduleSemanticField,
   CanonicalSigClause,
   CanonicalSourceSpan,
   FhirQuantity,
@@ -310,10 +312,42 @@ export function scopeDelayedTargetAdministrations(
     recipient.dose = recipient.dose ?? cloneInheritedValue(donor.dose, donorStart, recipientStart);
     recipient.method = recipient.method ?? cloneInheritedValue(donor.method, donorStart, recipientStart);
     recipient.route = recipient.route ?? cloneInheritedValue(donor.route, donorStart, recipientStart);
+    const localSchedule = recipient.schedule;
+    const authoredCount = localSchedule?.count !== undefined && !hasImplicitSingleCount(recipient);
     recipient.schedule = {
       ...cloneInheritedValue(donor.schedule, donorStart, recipientStart),
       administrationOffsetMinutes: (donor.schedule.administrationOffsetMinutes ?? 0) + dependency.delayMinutes
     };
+    if (localSchedule) {
+      // The selected recipient keeps its local features; the donor supplies
+      // missing schedule semantics. Undefined/default fields own no feature.
+      const localFields = new Set<CanonicalScheduleSemanticField>();
+      const writable = recipient.schedule as unknown as Record<string, unknown>;
+      for (const field of Object.keys(localSchedule) as (keyof CanonicalScheduleExpr)[]) {
+        if (field === "evidence" || field === "count" && !authoredCount) continue;
+        const value = localSchedule[field];
+        if (value === undefined || Array.isArray(value) && !value.length) continue;
+        writable[field] = value;
+        if (field !== "timingTextIsLiteral" && field !== "openEndedStart") localFields.add(field);
+      }
+      if (authoredCount || localSchedule.countMax !== undefined || localSchedule.sharedCount) {
+        // A local occurrence bound owns the entire group, including absent endpoints.
+        recipient.schedule.count = authoredCount ? localSchedule.count : undefined;
+        recipient.schedule.countMax = localSchedule.countMax;
+        recipient.schedule.sharedCount = localSchedule.sharedCount;
+        localFields.add("count").add("countMax").add("sharedCount");
+      }
+      if (localFields.size || localSchedule.evidence?.length) {
+        const evidence: CanonicalEvidence[] = [];
+        for (const item of recipient.schedule.evidence ?? []) {
+          const fields = item.scheduleFields?.filter(field => !localFields.has(field));
+          if (!fields || fields.length === item.scheduleFields?.length) evidence.push(item);
+          else if (fields.length) evidence.push({ ...item, scheduleFields: fields });
+        }
+        for (const item of localSchedule.evidence ?? []) appendEvidence(evidence, item);
+        recipient.schedule.evidence = evidence;
+      }
+    }
     appendEvidence(recipient.evidence, {
       rule: "hpsg.regimen.delayed-target-administration", spans: [],
       note: "The target inherits this administration's arguments and base schedule with the explicit intervening wait."

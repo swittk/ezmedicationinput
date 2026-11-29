@@ -524,7 +524,28 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('left.terminal-wait', f => terminalAdministrationDelay(f.left.clause) !== undefined),
     // The recipient may name a new amount or an elliptical cardinal; a
     // separate dose does not cancel an explicit inter-administration wait.
-    constraint('right.target-without-independent-timing', f => f.right.hasTargets && !f.right.hasSchedule),
+    constraint('right.target-without-independent-timing', f => {
+      if (!f.right.hasTargets) return false;
+      if (!f.right.hasSchedule) return true;
+      const clause = f.right.clause, schedule = clause.schedule;
+      // An authored occurrence bound can use the delayed donor cadence; an
+      // independently located or timed administration keeps its own schedule.
+      return !!schedule && (
+        schedule.count !== undefined && !hasImplicitSingleCount(clause) ||
+        schedule.countMax !== undefined || !!schedule.sharedCount
+      ) && !hasRecurringSchedule(schedule) &&
+        !schedule.timingCode && !schedule.clockWindow && !schedule.eventWindow &&
+        !schedule.activityTiming?.length && schedule.timingReference === undefined &&
+        schedule.duration === undefined && schedule.durationMax === undefined &&
+        schedule.durationUnit === undefined && schedule.boundsStart === undefined &&
+        schedule.boundsEnd === undefined && schedule.treatmentStartOffsetDays === undefined &&
+        schedule.phaseStartReference === undefined && schedule.administrationOffsetMinutes === undefined &&
+        schedule.administrationDuration === undefined && schedule.administrationDurationMax === undefined &&
+        schedule.administrationDurationUnit === undefined && schedule.administrationDurationComparator === undefined &&
+        schedule.administrationDurationRange === undefined &&
+        schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
+        !schedule.maxDosePerPeriod?.length;
+    }),
     constraint('targets.distinct', f => targetSetsDiffer(f.left.targets, f.right.targets)),
     constraint('right.complete', f => f.right.complete)
   ] },

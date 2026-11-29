@@ -6327,3 +6327,184 @@ describe("source relationships after selective clock expansion", () => {
     expect(parsed).toStrictEqual(saved);
   });
 });
+
+
+describe("independently bounded delayed target administrations", () => {
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 12 };
+  const rightDates = [
+    "2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00",
+    "2026-12-03T08:00:00+00:00", "2026-12-04T08:00:00+00:00"
+  ];
+  const leftDates = ["2026-12-01T08:05:00+00:00", "2026-12-02T08:05:00+00:00"];
+  it.each([
+    { bound: "for 2 doses", field: "count", count: 2, countMax: undefined },
+    { bound: "up to 2 doses", field: "countMax", count: undefined, countMax: 2 }
+  ] as const)("keeps the recipient's $bound while inheriting the explicit wait", data => {
+    const source = "Instill 1 drop right eye at 08:00 daily for 4 doses, wait 5 minutes, then 2 drops left eye " + data.bound;
+    const parsed = parseSig(source), savedParsed = structuredClone(parsed);
+    const native = importCanonicalCourse(parsed), projected = projectCanonicalCourse(native);
+    const expected = [...rightDates, ...leftDates].sort();
+    for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = structuredClone(input);
+      expect(nextDueDoses(input, query)).toEqual(expected);
+      const current = importCanonicalCourse(input);
+      expect(current.stages).toHaveLength(1);
+      const members = current.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      const right = members.find(member => member.target?.coding?.some(code => code.code === "1290032005"))!;
+      const left = members.find(member => member.target?.coding?.some(code => code.code === "1290031003"))!;
+      expect(right.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(left.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "drop" });
+      expect(right.schedule?.recurrence?.count).toBe(4);
+      expect(right.schedule?.recurrence?.countMax).toBeUndefined();
+      expect(left.schedule?.recurrence?.count).toBe(data.count);
+      expect(left.schedule?.recurrence?.countMax).toBe(data.countMax);
+      expect(left.delayMinutes).toBe(5);
+      for (const member of members) {
+        expect(member.schedule?.recurrence).toMatchObject({
+          frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"]
+        });
+        expect(member.schedule?.recurrence?.sharedCount).toBeUndefined();
+      }
+      expect(nextDueDoses(right, query)).toEqual(rightDates);
+      expect(nextDueDoses(left, query)).toEqual(leftDates);
+      for (const days of [4, 7]) expect(calculateTotalUnits({
+        dosage: input, ...query, durationValue: days, durationUnit: Unit.Day
+      })).toMatchObject({ totalUnits: 8, unit: "drop" });
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 3, unit: "drop" });
+      const late = { ...query, from: "2026-12-02T00:00:00Z" };
+      expect(nextDueDoses(input, late)).toEqual([...rightDates.slice(1), ...leftDates.slice(1)].sort());
+      expect(calculateTotalUnits({ dosage: input, ...late, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 5, unit: "drop" });
+      const afterRecipient = { ...query, from: "2026-12-03T00:00:00Z" };
+      expect(nextDueDoses(input, afterRecipient)).toEqual(rightDates.slice(2));
+      expect(calculateTotalUnits({ dosage: input, ...afterRecipient, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "drop" });
+      expect(current.instruction).toBe(source);
+      expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    const leftSyntax = native.stages[0].administrations.find(member =>
+      member.target?.coding?.some(code => code.code === "1290031003"))!.syntax?.schedule;
+    const boundEvidence = leftSyntax?.evidence?.filter(item =>
+      item.scheduleFields?.some(field => field === "count" || field === "countMax")) ?? [];
+    expect(boundEvidence.some(item => item.scheduleFields?.includes(data.field) &&
+      item.spans.some(span => span.text === data.bound))).toBe(true);
+    expect(boundEvidence.some(item => item.spans.some(span => span.text === "for 4 doses"))).toBe(false);
+    expect(leftSyntax?.evidence?.some(item => item.scheduleFields?.includes("timeOfDay") &&
+      item.spans.some(span => span.text === "08:00"))).toBe(true);
+    expect(parsed.input).toBe(source);
+    expect(parsed).toStrictEqual(savedParsed);
+  });
+
+
+  it.each([
+    { bound: "for 2 doses ", count: 2,
+      left: ["2026-12-01T08:05:00+00:00", "2026-12-02T08:05:00+00:00"],
+      total: 8, late: 4, remaining: [] as string[], remainingTotal: 0 },
+    { bound: "", count: 4,
+      left: ["2026-12-01T08:05:00+00:00", "2026-12-02T08:05:00+00:00",
+        "2026-12-03T08:05:00+00:00", "2026-12-04T08:05:00+00:00"],
+      total: 12, late: 8,
+      remaining: ["2026-12-03T08:05:00+00:00", "2026-12-04T08:05:00+00:00"], remainingTotal: 4 }
+  ])("retains the recipient's once-daily ceiling with bound '$bound'", data => {
+    const source = "Instill 1 drop right eye at 08:00 and 20:00 for 4 doses, wait 5 minutes, then 2 drops left eye " +
+      data.bound + "no more than once a day";
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    const native = importCanonicalCourse(parsed), projected = projectCanonicalCourse(native);
+    const right = [
+      "2026-12-01T08:00:00+00:00", "2026-12-01T20:00:00+00:00",
+      "2026-12-02T08:00:00+00:00", "2026-12-02T20:00:00+00:00"
+    ];
+    const left = data.left;
+    for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = structuredClone(input);
+      expect(nextDueDoses(input, query)).toEqual([...right, ...left].sort());
+      const current = importCanonicalCourse(input);
+      expect(current.stages).toHaveLength(1);
+      const members = current.stages[0].administrations;
+      expect(members).toHaveLength(2);
+      const donor = members.find(member => member.target?.coding?.some(code => code.code === "1290032005"))!;
+      const recipient = members.find(member => member.target?.coding?.some(code => code.code === "1290031003"))!;
+      expect(donor.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(recipient.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "drop" });
+      expect(donor.schedule?.recurrence).toMatchObject({ count: 4, clocks: ["08:00:00", "20:00:00"] });
+      expect(donor.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+      expect(recipient.schedule?.recurrence).toMatchObject({
+        count: data.count, clocks: ["08:00:00", "20:00:00"],
+        occurrenceCap: { max: 1, period: 1, periodUnit: Unit.Day }
+      });
+      expect(recipient.schedule?.recurrence?.countMax).toBeUndefined();
+      expect(members.every(member => member.schedule?.recurrence?.sharedCount === undefined)).toBe(true);
+      expect(recipient.delayMinutes).toBe(5);
+      expect(nextDueDoses(donor, query)).toEqual(right);
+      expect(nextDueDoses(recipient, query)).toEqual(left);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 4, unit: "drop" });
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: data.total, unit: "drop" });
+      const late = { ...query, from: "2026-12-02T00:00:00Z" };
+      expect(nextDueDoses(input, late)).toEqual([...right.slice(2), ...left.slice(1)].sort());
+      expect(calculateTotalUnits({ dosage: input, ...late, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: data.late, unit: "drop" });
+      const afterDonor = { ...query, from: "2026-12-03T00:00:00Z" };
+      expect(nextDueDoses(input, afterDonor)).toEqual(data.remaining);
+      expect(calculateTotalUnits({ dosage: input, ...afterDonor, durationValue: 7, durationUnit: Unit.Day }).totalUnits)
+        .toBe(data.remainingTotal);
+      expect(current.instruction).toBe(source);
+      expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    const syntax = native.stages[0].administrations.find(member =>
+      member.target?.coding?.some(code => code.code === "1290031003"))!.syntax?.schedule;
+    expect(syntax?.evidence?.some(item => item.scheduleFields?.includes("occurrenceCap") &&
+      item.spans.some(span => span.text === "no more than once a day"))).toBe(true);
+    expect(syntax?.evidence?.some(item => item.scheduleFields?.includes("count") &&
+      item.spans.some(span => span.text === "for 2 doses"))).toBe(Boolean(data.bound));
+    expect(syntax?.evidence?.some(item => item.scheduleFields?.includes("count") &&
+      item.spans.some(span => span.text === "for 4 doses"))).toBe(!data.bound);
+    expect(parsed.input).toBe(source);
+    expect(parsed).toStrictEqual(saved);
+  });
+
+
+  it.each([
+    {
+      source: "Instill 1 drop right eye at 08:00 daily for 4 doses, wait 5 minutes, then 2 drops left eye at 09:00 for 2 doses",
+      doses: [1, 2], unit: "drop", total: 8,
+      repeats: [{ count: 4, clocks: ["08:00:00"] }, { count: 2, clocks: ["09:00:00"] }],
+      dates: ["2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00",
+        "2026-12-03T08:00:00+00:00", "2026-12-04T08:00:00+00:00",
+        "2026-12-04T09:00:00+00:00", "2026-12-05T09:00:00+00:00"]
+    },
+    {
+      source: "Infuse 50 mL over 30 min, then infuse 25 mL over 60 min",
+      doses: [50, 25], unit: "mL", total: 75,
+      repeats: [{ count: 1, occurrenceDuration: 30, occurrenceDurationUnit: Unit.Minute },
+        { count: 1, occurrenceDuration: 60, occurrenceDurationUnit: Unit.Minute }],
+      dates: ["2026-12-01T00:00:00+00:00", "2026-12-01T00:30:00+00:00"]
+    }
+  ])("preserves the independently timed recipient: $source", data => {
+    const parsed = parseSig(data.source), saved = structuredClone(parsed);
+    const native = importCanonicalCourse(parsed), projected = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = structuredClone(input), current = importCanonicalCourse(input);
+      expect(current.stages).toHaveLength(2);
+      const members = current.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      for (const [index, member] of members.entries()) {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: data.doses[index], unit: data.unit });
+        expect(member.schedule?.recurrence).toMatchObject(data.repeats[index]);
+        expect(member.delayMinutes).toBeUndefined();
+      }
+      expect(nextDueDoses(input, query)).toEqual(data.dates);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: data.total, unit: data.unit });
+      expect(current.instruction).toBe(data.source);
+      expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(data.source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});
