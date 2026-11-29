@@ -7151,3 +7151,40 @@ describe("shared execution policy for qualified limits and authored opportunitie
     }
   });
 });
+
+
+describe("shared occurrence ranges use each administration's endpoints", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 6 };
+  it.each([
+    { label: "ascending", a: [1, 2], b: [2, 3], caps: [5, 5], count: 2, shared: true, total: 5, long: 6 },
+    { label: "descending", a: [2, 3], b: [1, 2], caps: [5, 5], count: 2, shared: true, total: 5, long: 6 },
+    { label: "tighter later cap", a: [2, 3], b: [1, 2], caps: [5, 3], count: 2, shared: true, total: 3, long: 6 },
+    { label: "uniform", a: [1, 2], b: [1, 2], caps: [5, 5], count: 2, shared: true, total: 4, long: 4 },
+    { label: "uncapped", a: [1, 2], b: [2, 3], caps: [], count: 2, shared: true, total: 5, long: 6 },
+    { label: "independent", a: [1, 2], b: [2, 3], caps: [5, 5], count: 2, shared: false, total: 5, long: 5 },
+    { label: "one-use later maximum", a: [1, 2], b: [2, 3], caps: [5, 5], count: 1, shared: true, total: 3, long: 3 },
+    { label: "one-use earlier maximum", a: [2, 3], b: [1, 2], caps: [5, 5], count: 1, shared: true, total: 3, long: 3 }
+  ])("retains member bounds through chronological admission and allocation: $label", config => {
+    const members = [config.a, config.b].map((values, index): CanonicalAdministration => ({
+      kind: "administration", sourceMember: index,
+      amounts: [{ range: { low: { value: values[0], unit: "tab" }, high: { value: values[1], unit: "tab" } } }],
+      schedule: { recurrence: { clocks: [index ? "20:00:00" : "08:00:00"], count: 1,
+        ...(config.shared ? { sharedCount: { groupId: "two-doses", countMax: config.count } } : {}) } },
+      ...(config.caps[index] === undefined ? {} : { limits: [{ scope: "period", amount: { value: config.caps[index], unit: "tab" },
+        period: { value: 24, unit: "h" } }] })
+    }));
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: members }] };
+    const projected = projectCanonicalCourse(course);
+    for (const dosage of [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const before = structuredClone(dosage);
+      expect(nextDueDoses(dosage, query)).toEqual((config.count === 1 ? ["08"] : ["08", "20"])
+        .map(hour => `2026-01-05T${hour}:00:00+00:00`));
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(config.total);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 30, durationUnit: "d" }).totalUnits).toBe(config.long);
+      const retained = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(retained.map(member => member.amounts[0].range)).toMatchObject(members.map(member => member.amounts[0].range));
+      expect(retained.map(member => member.limits?.[0].amount?.value)).toEqual(config.caps.length ? config.caps : [undefined, undefined]);
+      expect(dosage).toEqual(before);
+    }
+  });
+});

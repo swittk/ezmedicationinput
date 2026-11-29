@@ -1731,14 +1731,17 @@ interface QuantityDifferenceEdge { from: number; to: number; value: number; stri
 function fixedCapacityQuantities(
   times: readonly number[], caps: readonly ExecutableQuantityCap[],
   prior: readonly SupplyAllocation[], range: ExecutableDoseRange, zone: string, objectiveStart = 0,
-  capsAt?: (index: number) => readonly ExecutableQuantityCap[]
+  rangeAt?: (index: number) => ExecutableDoseRange
 ): { quantity: number; values: number[]; attained: boolean } | undefined {
   const edges: QuantityDifferenceEdge[] = [];
   let hasStrict = range.strictLow || range.strictHigh;
   for (let index = 1; index <= times.length; index++) {
-    edges.push({ from: index - 1, to: index, value: range.high, strict: range.strictHigh });
-    edges.push({ from: index, to: index - 1, value: -range.low, strict: range.strictLow });
-    for (const cap of capsAt?.(index - 1) ?? caps) {
+    const bounds = rangeAt?.(index - 1) ?? range;
+    const strictLow = bounds.strictLow || Boolean(rangeAt && bounds.low === 0);
+    edges.push({ from: index - 1, to: index, value: bounds.high, strict: bounds.strictHigh });
+    edges.push({ from: index, to: index - 1, value: -bounds.low, strict: strictLow });
+    hasStrict ||= strictLow || bounds.strictHigh;
+    for (const cap of rangeAt ? bounds.caps : caps) {
       const since = quantityCapWindowStart(new Date(times[index - 1]), cap, zone);
       let first = 0;
       while (first < index && times[first] <= since) first++;
@@ -2356,7 +2359,7 @@ interface ExecutableDoseRange {
  * while a one-tablet ceiling still permits the range's one-tablet dose. */
 function executableDoseRange(
   dosage: CanonicalAdministration, context?: MedicationContext, requireExactPeriod = false,
-  maximum?: number
+  maximum?: number, retainUncapped = false
 ): ExecutableDoseRange | undefined {
   const amount = dosage.amounts?.length === 1 ? dosage.amounts[0] : undefined;
   let range = amount?.range;
@@ -2379,7 +2382,7 @@ function executableDoseRange(
   const strictLow = range.low?.comparator === ">";
   const caps = executableQuantityCaps(dosage, context, true, requireExactPeriod).filter(cap =>
     strictLow || cap.strict ? cap.max > low : cap.max >= low);
-  if (!caps.length && maximum === undefined) return undefined;
+  if (!caps.length && maximum === undefined && !retainUncapped) return undefined;
   const multiplier = getAdministrationTargetMultiplier(dosage, context);
   return { low, high: high.value, strictLow, strictHigh: highOperator === "<",
     multiplier, caps, maximum: maximum === undefined ? undefined : maximum / multiplier };
@@ -3513,6 +3516,8 @@ interface SharedCycleCountAllowance extends CycleCountAllowance {
   members: CycleEventQuota[];
   hasActualHistory?: true;
   lastRecordedAt?: number;
+  /** Initial remaining count for the query, independent of later plan selection. */
+  rangeCapacity?: number;
   /** A sufficient uniform maximum, proved by separated eligible opportunities. */
   rangeWitness?: { remaining: number; quantity: number; maximum: number; historyAfter: number; after?: number } | null;
 }
@@ -4004,7 +4009,7 @@ function cycleOrdinalNearQuery(
 interface ChronologicalCapPolicy {
   caps: ExecutableQuantityCap[];
   heads: number[];
-  quantityCaps?: ExecutableQuantityCap[];
+  range?: ExecutableDoseRange;
 }
 interface ChronologicalCapLedger {
   caps: ExecutableQuantityCap[];
@@ -4012,7 +4017,7 @@ interface ChronologicalCapLedger {
   heads: number[];
   /** Member period policies share the committed history and group count. */
   memberCaps?: Map<string, ChronologicalCapPolicy>;
-  mixedRangeCaps?: boolean;
+  mixedRangePolicy?: boolean;
   range?: ExecutableDoseRange;
   rangePlan?: TimedRangeLedger;
   quantityPrefix?: number[];
@@ -4050,7 +4055,7 @@ interface ChronologicalAcceptor {
 function maximumTimedRangePlan(
   ledger: TimedRangeLedger, sourceRange: ExecutableDoseRange, priorTimes: readonly number[],
   zone: string, from: number,
-  capsFor?: (event: UncommittedCycleEvent) => readonly ExecutableQuantityCap[]
+  rangeFor?: (event: UncommittedCycleEvent) => ExecutableDoseRange
 ): UncommittedCycleEvent[] {
   const candidates = ledger.candidates;
   if (!candidates.length) return [];
@@ -4058,7 +4063,7 @@ function maximumTimedRangePlan(
   const assign = (events: readonly UncommittedCycleEvent[], values: readonly number[]) => {
     const result: UncommittedCycleEvent[] = [];
     for (let index = 0; index < events.length; index++) {
-      events[index].quantity = values[index] * range.multiplier;
+      events[index].quantity = values[index] * (rangeFor?.(events[index]) ?? range).multiplier;
       if (events[index].at >= from) result.push(events[index]);
     }
     return result;
@@ -4071,7 +4076,7 @@ function maximumTimedRangePlan(
   // With only a lifetime allowance, accepted complete-dose slots already
   // attain the count bound. Prove their uniform amount before preparing
   // rolling-window partitions or search state; selected events are chronological.
-  if (lifetimeUpper !== undefined && !capsFor && !range.caps.length && !authoredOccurrence && !priorTimes.length &&
+  if (lifetimeUpper !== undefined && !rangeFor && !range.caps.length && !authoredOccurrence && !priorTimes.length &&
       (!ledger.selected.length || ledger.selected[0].at >= from)) {
     const uniform = uniformRangeQuantity(ledger.selected.length, range, lifetimeUpper);
     if (uniform && uniform.count === ledger.selected.length)
@@ -4092,7 +4097,7 @@ function maximumTimedRangePlan(
   const capPartitions: Array<{ width: number; maximum: number; bucket: number; slots: number; last: number; total: number }> = [];
   // A member-specific cap constrains its own event, not every event in the
   // group. Only a common policy can provide this global partition bound.
-  for (const cap of capsFor ? [] : range.caps) {
+  for (const cap of rangeFor ? [] : range.caps) {
     const width = elapsedPeriodMilliseconds(cap);
     if (width) capPartitions.push({ width, maximum: cap.max, bucket: 0, slots: 0, last: 0, total: 0 });
   }
@@ -4181,8 +4186,12 @@ function maximumTimedRangePlan(
     const times = ledger.selected.map(event => event.at);
     for (let index = 0; index < times.length && feasible; index++) {
       const at = times[index];
+      const bounds = rangeFor?.(ledger.selected[index]) ?? range;
+      if (!rangeDoseFits(value, bounds) || (bounds.strictHigh ? value >= bounds.high : value > bounds.high)) {
+        feasible = false; break;
+      }
       if (at >= from) quantity += value;
-      for (const cap of capsFor?.(ledger.selected[index]) ?? range.caps) {
+      for (const cap of bounds.caps) {
         const since = quantityCapWindowStart(new Date(at), cap, zone);
         const used = (index + 1 - upperBoundTimestamp(times, since)) * value +
           (upperBoundTimestamp(priorTimes, at) - upperBoundTimestamp(priorTimes, since)) * range.high;
@@ -4200,7 +4209,7 @@ function maximumTimedRangePlan(
     let objectiveStart = 0;
     while (objectiveStart < times.length && times[objectiveStart] < from) objectiveStart++;
     const plan = fixedCapacityQuantities(times, range.caps, prior, range, zone, objectiveStart,
-      capsFor ? index => capsFor(events[index]) : undefined);
+      rangeFor ? index => rangeFor(events[index]) : undefined);
     if (!plan) return undefined;
     const counts = new Map<CycleCountAllowance, number>();
     let requiredCount = 0;
@@ -4271,7 +4280,7 @@ function chronologicalCapAcceptor(
         if (lifetime) maximum = remainingLifetimeSupply(event.member, { context }, lifetime, strength,
           prior.length, lifetimeUsage?.get(event.key));
       }
-      const range = executableDoseRange(event.member, context, requireExactPeriod, maximum);
+      const range = executableDoseRange(event.member, context, requireExactPeriod, maximum, Boolean(event.quota.shared));
       if (range && optimizeRanges) hasRanges = true;
       let caps = range?.caps ?? executableQuantityCaps(event.member, context, false, requireExactPeriod);
       const occurrence = getTimingOccurrenceCap(event.member.schedule?.recurrence);
@@ -4300,33 +4309,51 @@ function chronologicalCapAcceptor(
         priorByBucket,
       };
       if (event.quota.shared)
-        state.memberCaps = new Map([[event.key, { caps, heads: state.heads, quantityCaps: range?.caps }]]);
+        state.memberCaps = new Map([[event.key, { caps, heads: state.heads, range }]]);
       ledgers.set(key, state);
     }
     return state;
   };
+  const memberPolicy = (event: UncommittedCycleEvent, state: ChronologicalCapLedger): ChronologicalCapPolicy => {
+    if (!state.memberCaps) return state;
+    let policy = state.memberCaps.get(event.key);
+    if (policy) return policy;
+    const range = state.range ? executableDoseRange(event.member, context, requireExactPeriod,
+      undefined, true) : undefined;
+    const quantityCaps = range?.caps ?? executableQuantityCaps(event.member, context, false, requireExactPeriod);
+    const caps = elapsedOccurrencePeriod(state.occurrence) ? [...quantityCaps, state.occurrence!] : quantityCaps;
+    policy = { caps, heads: new Array(caps.length).fill(0), range };
+    state.memberCaps.set(event.key, policy);
+    if (range && state.range) {
+      const priorRange = state.range;
+      const differentBounds = range.low !== priorRange.low || range.high !== priorRange.high ||
+        range.strictLow !== priorRange.strictLow || range.strictHigh !== priorRange.strictHigh ||
+        range.multiplier !== priorRange.multiplier;
+      state.mixedRangePolicy ||= differentBounds || range.caps.length !== priorRange.caps.length ||
+        range.caps.some((cap, index) => {
+          const original = priorRange.caps[index];
+          return cap.max !== original.max || cap.period !== original.period ||
+            cap.periodUnit !== original.periodUnit || cap.strict !== original.strict;
+        });
+      if (differentBounds) {
+        // This envelope supplies only a group upper bound. Admission and the
+        // quantity solver always consume each event's original endpoints.
+        state.range = { ...priorRange, low: Math.min(priorRange.low, range.low),
+          high: Math.max(priorRange.high, range.high),
+          strictLow: priorRange.low < range.low ? priorRange.strictLow : range.low < priorRange.low
+            ? range.strictLow : priorRange.strictLow && range.strictLow,
+          strictHigh: priorRange.high > range.high ? priorRange.strictHigh : range.high > priorRange.high
+            ? range.strictHigh : priorRange.strictHigh && range.strictHigh };
+        if (event.quota.shared) event.quota.shared.rangeWitness = undefined;
+      }
+    }
+    return policy;
+  };
   const accept = (event: UncommittedCycleEvent): boolean => {
     const state = ensureState(event), allowance = cycleCountAllowance(event.quota);
-    let caps = state.caps, heads = state.heads, quantityCaps = state.range?.caps;
-    if (state.memberCaps) {
-      let policy = state.memberCaps.get(event.key);
-      if (!policy) {
-        const rangeCaps = state.range ? executableDoseRange(event.member, context, requireExactPeriod)?.caps ?? [] : undefined;
-        const quantityCaps = rangeCaps ?? executableQuantityCaps(event.member, context, false, requireExactPeriod);
-        const caps = elapsedOccurrencePeriod(state.occurrence) ? [...quantityCaps, state.occurrence!] : quantityCaps;
-        policy = { caps, heads: new Array(caps.length).fill(0), quantityCaps: rangeCaps };
-        state.memberCaps.set(event.key, policy);
-        if (rangeCaps && !state.mixedRangeCaps) state.mixedRangeCaps = rangeCaps.length !== state.range!.caps.length ||
-          rangeCaps.some((cap, index) => {
-            const original = state.range!.caps[index];
-            return cap.max !== original.max || cap.period !== original.period ||
-              cap.periodUnit !== original.periodUnit || cap.strict !== original.strict;
-          });
-      }
-      caps = policy.caps;
-      heads = policy.heads;
-      quantityCaps = policy.quantityCaps;
-    }
+    const policy = memberPolicy(event, state);
+    const { caps, heads } = policy, memberRange = policy.range;
+    const quantityCaps = memberRange?.caps;
     if (state.rangePlan) {
       state.rangePlan.candidates.push(event);
       if (!state.rangePlan.quotas.has(allowance))
@@ -4338,7 +4365,7 @@ function chronologicalCapAcceptor(
           // Prove the count/range upper bound with actual opportunities. Each
           // member's own policy must admit its witness quantity against the
           // common history; an unseen member cannot inherit the first cap.
-          const available = allowance.remaining;
+          const available = shared.rangeCapacity ??= allowance.remaining;
           const count = available === undefined ? undefined : range.maximum === undefined ? available :
             Math.min(available, rangeDoseCapacity(range.maximum, range));
           const upper = count === undefined ? undefined : Math.min(count * range.high, range.maximum ?? Infinity);
@@ -4355,7 +4382,9 @@ function chronologicalCapAcceptor(
         if (witness && witness.remaining > 0) {
           const at = new Date(event.at), after = witness.after ?? -Infinity;
           const occurrence = state.occurrence;
-          if ((quantityCaps ?? []).every(cap => {
+          if (memberRange && rangeDoseFits(witness.quantity, memberRange) &&
+              (memberRange.strictHigh ? witness.quantity < memberRange.high : witness.quantity <= memberRange.high) &&
+              (quantityCaps ?? []).every(cap => {
                 const since = quantityCapWindowStart(at, cap, zone);
                 const fits = cap.strict ? witness.quantity < cap.max - 1e-10 : witness.quantity <= cap.max + 1e-9;
                 const allFit = cap.strict ? witness.maximum < cap.max - 1e-10 : witness.maximum <= cap.max + 1e-9;
@@ -4373,9 +4402,9 @@ function chronologicalCapAcceptor(
     }
     if (allowance.remaining !== undefined && allowance.remaining <= 0) return false;
     const at = event.at;
-    const quantity = state.range?.low;
-    if (state.range && state.remainingQuantity !== undefined && at >= from &&
-        !rangeDoseFits(state.remainingQuantity, state.range)) return false;
+    const quantity = memberRange?.low;
+    if (memberRange && state.remainingQuantity !== undefined && at >= from &&
+        !rangeDoseFits(state.remainingQuantity, memberRange)) return false;
     const occurrence = state.occurrence;
     const rollingOccurrence = elapsedOccurrencePeriod(occurrence);
     const date = caps.length || occurrence ? new Date(at) : undefined;
@@ -4395,12 +4424,12 @@ function chronologicalCapAcceptor(
       const previously = prior.length
         ? upperBoundTimestamp(prior, at) - upperBoundTimestamp(prior, since)
         : 0;
-      if (state.range && state.quantityPrefix && cap !== occurrence) {
+      if (memberRange && state.quantityPrefix && cap !== occurrence) {
         const used = state.quantityPrefix[state.times.length] - state.quantityPrefix[head] +
-          previously * state.range.high;
+          previously * memberRange.high;
         const available = cap.max - used;
-        if (cap.strict || state.range.strictLow || state.range.low === 0
-          ? available <= state.range.low + 1e-10 : available < state.range.low - 1e-10) return false;
+        if (cap.strict || memberRange.strictLow || memberRange.low === 0
+          ? available <= memberRange.low + 1e-10 : available < memberRange.low - 1e-10) return false;
       } else if (state.times.length - head + previously >= cap.max) return false;
     }
     if (occurrence && !rollingOccurrence) {
@@ -4448,15 +4477,17 @@ function chronologicalCapAcceptor(
     return true;
   };
   return Object.assign(accept, { wantsRangeCandidate(event: UncommittedCycleEvent): boolean {
-    const plan = ensureState(event).rangePlan;
-    return (plan?.quotas.get(cycleCountAllowance(event.quota)) ?? 0) > 0 &&
-      event.quota.shared?.rangeWitness?.remaining !== 0;
+    const state = ensureState(event);
+    memberPolicy(event, state);
+    return (state.rangePlan?.quotas.get(cycleCountAllowance(event.quota)) ?? 0) > 0 &&
+      (event.quota.shared?.rangeWitness?.remaining !== 0 ||
+        Boolean(state.memberCaps && event.quota.shared && state.memberCaps.size < event.quota.shared.members.length));
   }, finish(events: UncommittedCycleEvent[], from: number) {
     if (!hasRanges) return events;
     const selected = events.filter(event => !ledgers.get(event.quota.shared?.key ?? event.key)?.rangePlan && event.at >= from);
     for (const state of ledgers.values()) if (state.rangePlan)
       selected.push(...maximumTimedRangePlan(state.rangePlan, state.range!, prior, zone, from,
-        state.mixedRangeCaps ? event => state.memberCaps!.get(event.key)!.quantityCaps! : undefined));
+        state.mixedRangePolicy ? event => state.memberCaps!.get(event.key)!.range! : undefined));
     selected.sort((a, b) => a.at - b.at || a.serial - b.serial);
     return selected;
   } });
