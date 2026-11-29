@@ -1543,7 +1543,7 @@ function fromFhirDosageInternal(
       count: nativeStage?.count, countUnresolved: nativeStage?.countUnresolved }],
   } : undefined;
   if (unverified && native?.provenance) native.provenance.sourceTextVerified = false;
-  if (unverified && nativeCourse && !native)
+  if (unverified && nativeCourse)
     (nativeCourse.provenance ??= { format: "r5", data: {} }).sourceTextVerified = false;
   const hasMaximumDose = hasMaximumDoseForDisplay(dosage);
   const maximumDoseSource = !unverified && hasMaximumDose &&

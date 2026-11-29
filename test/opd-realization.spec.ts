@@ -3261,12 +3261,12 @@ describe("round51 saved dilution and patch facts", () => {
         expect(th.match(/ก่อนอาหารเช้า/gu)).toHaveLength(1);
         if (dose !== undefined) {
           expect(en.match(/(?:^|[^0-9.])2 patch(?:es)?(?=[^a-z]|$)/gu)).toHaveLength(1);
-          expect(th.match(/(?:^|[^0-9.])2 patch(?=[^a-z]|$)/gu)).toHaveLength(1);
+          expect(th.match(/(?:^|[^0-9.])2 แผ่นแปะ/gu)).toHaveLength(1);
           expect(en).not.toMatch(/(?:^|[^0-9.])1 patch/u);
-          expect(th).not.toMatch(/(?:^|[^0-9.])1 patch/u);
+          expect(th).not.toMatch(/(?:^|[^0-9.])1 (?:patch|แผ่นแปะ)/u);
         } else {
           expect(en).not.toMatch(/(?:^|[^0-9.])[12] patch/u);
-          expect(th).not.toMatch(/(?:^|[^0-9.])[12] patch/u);
+          expect(th).not.toMatch(/(?:^|[^0-9.])[12] (?:patch|แผ่นแปะ)/u);
         }
         if (site) {
           expect(en.match(/right forearm/gu)).toHaveLength(1);
@@ -3519,8 +3519,8 @@ describe("round55: current clinical facts and independent graph meaning", () => 
         // The primary object and its explicit numeric-dose annotation are distinct spans.
         expect(english.match(/\(1 patch\)/gu)).toHaveLength(1);
         expect(english.replace("(1 patch)", "").match(/\bpatch\b/gu)).toHaveLength(1);
-        expect(thai.match(/\b1 patch\b/gu)).toHaveLength(1);
-        expect(thai.replace("1 patch", "").match(/แผ่นแปะ/gu)).toHaveLength(1);
+        expect(thai.match(/(?:^|[^0-9.])1 แผ่นแปะ/gu)).toHaveLength(1);
+        expect(thai.replace("1 แผ่นแปะ", "").match(/แผ่นแปะ/gu)).toHaveLength(1);
       }
     expect(JSON.stringify(raw)).toBe(before);
   });

@@ -9077,3 +9077,42 @@ describe("reviewed sole authored course header", () => {
     expect(fromFhirDosage(rows[0], { locale, realizationMode: "normalized" }).longText).toContain(input.renderedInstruction);
   });
 });
+
+
+describe("reviewed fresh authored and structured display context", () => {
+  it("retains an unfamiliar modifier beside the current facts of an ordinary fresh row", () => {
+    const row: FhirDosage = {
+      text: "Take one tablet twice daily; external safety instruction requires review",
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      modifierExtension: [{ url: "urn:example:external-hold", valueBoolean: true }]
+    };
+    const before = structuredClone(row);
+    for (const realizationMode of ["normalized", "roundtrip"] as const) {
+      const options = { locale: "en", realizationMode }, imported = fromFhirDosage(row, options);
+      expect(imported.longText).toBe(formatSig(row, "long", options));
+      expect(imported.longText).toContain("Use 1 tablet twice daily");
+      expect(imported.longText.split(row.text!).length - 1).toBe(1);
+      expect(imported.fhir).toEqual(before);
+    }
+    expect(row).toEqual(before);
+  });
+  it.each(["en", "th"] as const)("retains current facts beside generic authored directions in %s", locale => {
+    const row: FhirDosage = { text: "Swallow tablets whole.",
+      doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }],
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+    const before = structuredClone(row);
+    for (const realizationMode of ["normalized", "roundtrip"] as const) {
+      const options = { locale, realizationMode }, imported = fromFhirDosage(row, options);
+      for (const style of ["short", "long"] as const) {
+        const actual = style === "short" ? imported.shortText : imported.longText;
+        expect(actual).toBe(formatSig(row, style, options));
+        expect(actual).toContain("2");
+        expect(actual).toMatch(locale === "en" ? /twice daily|2 times|2x\/d|BID/iu : /วันละ ?2/u);
+        expect(actual.split(row.text!).length - 1).toBe(1);
+      }
+      expect(imported.fhir).toEqual(row);
+    }
+    expect(row).toEqual(before);
+  });
+});
