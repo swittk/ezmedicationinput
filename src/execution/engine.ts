@@ -4325,11 +4325,37 @@ function maximumTimedRangePlan(
   // A larger graph is still polynomial; subset search remains limited to 32.
   if (ledger.selected.length <= 512) consider(ledger.selected);
   if (bestQuantity >= upper - 1e-9) return assign(best, bestValues);
-  if (candidates.length > MAX_CAPACITY_SLOTS) capacityComplexity();
   const chosen: UncommittedCycleEvent[] = [];
   const usedQuota = new Map<CycleCountAllowance, number>(), usedBucket = new Map<string, number>();
+  // A prefix's maximum cannot increase when later rolling constraints are
+  // added. Remaining count and source-calendar slots bound all future supply,
+  // without enumerating interchangeable clocks in already spent periods.
+  const remainingSlotUpper = (start: number): number => {
+    const counts = new Map<CycleCountAllowance, number>();
+    const calendars = new Map<CycleCountAllowance, number>();
+    let otherSlots = 0;
+    for (let index = start; index < candidates.length; index++) {
+      const event = candidates[index];
+      if (event.at < from) continue;
+      const quota = cycleCountAllowance(event.quota);
+      counts.set(quota, (counts.get(quota) ?? 0) + 1);
+      if (event.calendarAllowance)
+        calendars.set(event.calendarAllowance, (calendars.get(event.calendarAllowance) ?? 0) + 1);
+      else otherSlots++;
+    }
+    const available = (quota: CycleCountAllowance, count: number) => Math.min(count,
+      Math.max(0, (ledger.quotas.get(quota) ?? Infinity) - (usedQuota.get(quota) ?? 0)));
+    let slots = 0;
+    for (const [quota, count] of counts) slots += available(quota, count);
+    if (calendars.size) {
+      let calendarSlots = otherSlots;
+      for (const [quota, count] of calendars) calendarSlots += available(quota, count);
+      slots = Math.min(slots, calendarSlots);
+    }
+    return slots * range.high;
+  };
   let states = 0;
-  const explore = (start: number): void => {
+  const explore = (start: number, singlePath = false): void => {
     for (let index = start; index < candidates.length; index++) {
       if (++states > MAX_CAPACITY_STATES) capacityComplexity();
       const event = candidates[index], quota = cycleCountAllowance(event.quota), quotaCount = usedQuota.get(quota) ?? 0;
@@ -4348,13 +4374,25 @@ function maximumTimedRangePlan(
           (!authoredOccurrence || occurrenceUsed < authoredOccurrence.max)) {
         chosen.push(event); usedQuota.set(quota, quotaCount + 1); usedBucket.set(bucket, bucketCount + 1);
         if (calendar) usedQuota.set(calendar, calendarCount + 1);
-        if (consider(chosen) && bestQuantity < upper - 1e-9) explore(index + 1);
+        const plan = consider(chosen);
+        const canImprove = plan && bestQuantity < upper - 1e-9 &&
+          plan.quantity + remainingSlotUpper(index + 1) > bestQuantity + 1e-9;
+        if (canImprove) explore(index + 1, singlePath);
         chosen.pop(); usedQuota.set(quota, quotaCount); usedBucket.set(bucket, bucketCount);
         if (calendar) usedQuota.set(calendar, calendarCount);
+        if (singlePath && canImprove) return;
       }
       if (bestQuantity >= upper - 1e-9 || required.has(event)) return;
     }
   };
+  // Above the subset limit, one chronological branch may still prove the
+  // exact upper bound. It uses the same bounded convex plan as the all-slot
+  // proof, with no backtracking; unresolved interactions keep both limits.
+  if (candidates.length > MAX_CAPACITY_SLOTS && candidates.length <= 512) {
+    explore(0, true);
+    if (bestQuantity >= upper - 1e-9) return assign(best, bestValues);
+  }
+  if (candidates.length > MAX_CAPACITY_SLOTS) capacityComplexity();
   explore(0);
   if (supremum > bestQuantity + 1e-9)
     throw new MedicationQuantityCalculationError("ranged-capacity-open-maximum",
@@ -5774,6 +5812,11 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
     }
   }
   let priorCount = priorCountInput !== undefined ? Math.floor(priorCountInput) : 0;
+  // PRN calendars reserve supplied administrations, never unused nominal
+  // opportunities. Keep that history available through cap wrappers.
+  if (dosage.asNeeded && !(options as PhaseCountOptions).countedActualTimes && options.priorDoseTimes?.length)
+    options = { ...options, countedActualTimes: new Set(options.priorDoseTimes.map(
+      value => coerceDate(value, "priorDoseTimes").getTime())) } as PhaseCountOptions;
   const providedConfig = options.config;
   const timeZone = options.timeZone ?? providedConfig?.timeZone;
   if (!timeZone) {
@@ -6058,7 +6101,7 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
           return results.length >= effectiveLimit;
         }, structuralOpening, clockOrigin, calendarEligibility,
         (options as PhaseCountOptions).deferredCalendarAllowances,
-        (options as PhaseCountOptions).countedActualTimes);
+        (options as PhaseCountOptions).countedActualTimes, !dosage.asNeeded);
       return results.slice(0, effectiveLimit);
     }
   }
@@ -6094,6 +6137,7 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
       calendarEligibility,
       deferredCalendarAllowances: (options as PhaseCountOptions).deferredCalendarAllowances,
       countedActualTimes: (options as PhaseCountOptions).countedActualTimes,
+      inferPast: !dosage.asNeeded,
       limit: effectiveLimit,
       defaultClock: inferredLocalClock(baseTime, timeZone),
       calendarDays,
@@ -6833,6 +6877,7 @@ type DayFilteredPeriodSeriesOptions = {
   calendarEligibility?: (date: Date) => boolean;
   deferredCalendarAllowances?: Map<number, CycleCountAllowance>;
   countedActualTimes?: ReadonlySet<number>;
+  inferPast?: boolean;
   limit: number;
   defaultClock?: string;
   calendarDays?: CalendarDaySelection;
@@ -6854,7 +6899,8 @@ type DayFilteredPeriodSeriesOptions = {
  */
 function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions): string[] {
   const { recurrence: repeat, timeZone, dayFilter, anchorDay, from, to,
-    orderedAt, eligibleFrom, calendarEligibility, deferredCalendarAllowances, countedActualTimes, limit, defaultClock, calendarDays } = options;
+    orderedAt, eligibleFrom, calendarEligibility, deferredCalendarAllowances, countedActualTimes,
+    inferPast, limit, defaultClock, calendarDays } = options;
   if (limit <= 0) return [];
   const results: string[] = [];
   const seen = new Set<string>();
@@ -6864,7 +6910,7 @@ function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions
       const iso = formatZonedIso(at, timeZone);
       if (!seen.has(iso)) { seen.add(iso); results.push(iso); }
       return results.length >= limit;
-    }, eligibleFrom, undefined, calendarEligibility, deferredCalendarAllowances, countedActualTimes);
+    }, eligibleFrom, undefined, calendarEligibility, deferredCalendarAllowances, countedActualTimes, inferPast);
   return results;
 }
 /** Resolved clock entries are sorted by dayShift. The last entry determines
@@ -6900,7 +6946,7 @@ function visitClockOccurrences(
   calendarDays: CalendarDaySelection | undefined, emit: (at: Date) => boolean,
   eligibleFrom?: Date, clockOrigin?: Date, calendarEligibility?: (date: Date) => boolean,
   deferredCalendarAllowances?: Map<number, CycleCountAllowance>,
-  countedActualTimes?: ReadonlySet<number>
+  countedActualTimes?: ReadonlySet<number>, inferPast = true
 ): void {
   const fromTime = from.getTime();
   const orderedTime = orderedAt?.getTime();
@@ -6938,6 +6984,7 @@ function visitClockOccurrences(
   const pending = firstShift !== expanded[expanded.length - 1].dayShift || elapsedRange?.differingOffsets
     ? new ChronologicalQueue<{ at: number; date: Date; serial: number; allowance?: Set<number> }>() : undefined;
   const admit = (date: Date, at: number, allowance?: Set<number>): boolean => {
+    if (!inferPast && at < fromTime && !countedActualTimes?.has(at)) return false;
     if (allowance) {
       if (allowance.has(at) || !deferredCalendarAllowances && allowance.size >= periodFrequency!) return false;
       if (calendarEligibility && !calendarEligibility(date)) return false;
@@ -7052,7 +7099,8 @@ function countScheduleEvents(
   explicitPriorCount = 0,
   derivePriorCount = true,
   eligibleFrom?: Date,
-  clockOrigin?: Date
+  clockOrigin?: Date,
+  countedActualTimes?: ReadonlySet<number>
 ): number {
   const timing = dosage.schedule;
   const repeat = executionRecurrence(timing, config);
@@ -7156,7 +7204,7 @@ function countScheduleEvents(
         timeZone, hardLimit, dayFilter, enforceDayFilter, calendarDays, at => {
           recordCandidate(at);
           return count >= countLimit;
-        }, eligibleFrom, clockOrigin);
+        }, eligibleFrom, clockOrigin, undefined, undefined, countedActualTimes, !dosage.asNeeded);
       return count;
     }
   }
@@ -7199,6 +7247,8 @@ function countScheduleEvents(
       to,
       orderedAt,
       eligibleFrom,
+      countedActualTimes,
+      inferPast: !dosage.asNeeded,
       limit: hardLimit,
       defaultClock: inferredLocalClock(baseTime, timeZone),
       calendarDays,
@@ -8374,7 +8424,10 @@ function calculateTotalUnitsSingle(
             options.priorCount === undefined ? Math.max(activityPriorCount, recordedPriorCount ?? 0) : suppliedPriorCount,
             derivePriorCount && !unresolvedOneTimeActivity,
             (options as PhaseCountOptions).eligibleFrom,
-            (options as PhaseCountOptions).clockOrigin
+            (options as PhaseCountOptions).clockOrigin,
+            (options as PhaseCountOptions).countedActualTimes ??
+              (dosage.asNeeded && options.priorDoseTimes?.length ? new Set(options.priorDoseTimes.map(
+                value => coerceDate(value, "priorDoseTimes").getTime())) : undefined)
           );
   }
   if (countOnlyRange) {

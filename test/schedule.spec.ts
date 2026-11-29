@@ -7596,3 +7596,106 @@ describe("review runtime weekly allowance and counted pause ownership", () => {
     }
   });
 });
+
+describe("review runtime long weekly capacity and PRN history", () => {
+  const origin = "2026-01-05T00:00:00Z";
+  const forms = ["ordinary", "course-cycle", "stage-repeat", "shared-count"] as const;
+  type Form = typeof forms[number];
+  const courseFor = (form: Form, weeks: number, cap = 3, asNeeded = false, scalar = false): CanonicalCourse => ({
+    kind: "course",
+    ...(form === "course-cycle" ? { cycleInterval: { value: 7, unit: "d" }, cycleCount: weeks } : {}),
+    stages: [{
+      ...(form !== "ordinary" ? { end: { anchor: "treatment-start" as const,
+        displacement: { value: form === "shared-count" ? weeks * 7 : 7, unit: "d" } } } : {}),
+      ...(form === "stage-repeat" ? { count: weeks } : {}),
+      administrations: [{
+        kind: "administration", asNeeded,
+        amounts: [scalar ? { quantity: { value: 2, unit: "tab" } } :
+          { range: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }],
+        limits: [{ scope: "period", amount: { value: cap, unit: "tab" }, period: { value: 48, unit: "h" } }],
+        schedule: { recurrence: { frequency: 1, period: 1, periodUnit: Unit.Week,
+          dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], clocks: ["09:00:00"],
+          ...(form === "shared-count" ? { sharedCount: { groupId: "weekly", count: weeks } } : {})
+        } }
+      }]
+    }]
+  });
+  const views = (course: CanonicalCourse) => {
+    const projected = projectCanonicalCourse(course);
+    return [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)];
+  };
+  it.each([12, 16, 17, 26].flatMap(weeks => forms.map(form => ({ weeks, form }))))(
+    "proves the $form weekly upper bound at $weeks weeks without subset enumeration", ({ weeks, form }) => {
+      const course = courseFor(form, weeks);
+      for (const dosage of views(course)) {
+        const before = structuredClone(dosage);
+        // At most one two-tablet administration per week bounds supply by 2N.
+        // Thursday Jan 8 followed by Mondays attains 2N: every gap is at least
+        // 96 hours, including separation from the recorded Sunday dose.
+        expect(calculateTotalUnits({ dosage, from: origin, orderedAt: origin,
+          durationValue: weeks * 7, durationUnit: Unit.Day, timeZone: "UTC",
+          priorDoseTimes: ["2026-01-04T09:00:00Z"] }))
+          .toMatchObject({ totalUnits: 2 * weeks, unit: "tab", quantityKind: "maximum" });
+        expect(dosage).toEqual(before);
+      }
+    }
+  );
+  it.each([
+    { cap: 2, recorded: true, scalar: false },
+    { cap: 3, recorded: false, scalar: false },
+    { cap: 3, recorded: true, scalar: true }
+  ])("retains the opposing long-window admission control: %j", ({ cap, recorded, scalar }) => {
+    for (const dosage of views(courseFor("ordinary", 12, cap, false, scalar))) {
+      expect(calculateTotalUnits({ dosage, from: origin, orderedAt: origin,
+        durationValue: 84, durationUnit: Unit.Day, timeZone: "UTC",
+        priorDoseTimes: recorded ? ["2026-01-04T09:00:00Z"] : [] }).totalUnits).toBe(24);
+    }
+  });
+  it.each(forms.flatMap(form => [false, true].flatMap(asNeeded =>
+    ["none", "sunday", "monday"].map(history => ({ form, asNeeded, history })))))(
+    "spends only the appropriate prior weekly slot: $form PRN=$asNeeded history=$history",
+    ({ form, asNeeded, history }) => {
+      const priorDoseTimes = history === "none" ? [] :
+        [history === "sunday" ? "2026-01-04T09:00:00Z" : "2026-01-05T09:00:00Z"];
+      // A recorded Monday spends the current weekly slot. Scheduled Monday
+      // is inferred only without actual history; an unused PRN opportunity is
+      // not an administration. Sunday's rolling cap rejects scheduled Monday.
+      const available = history !== "monday" && (asNeeded || history === "sunday");
+      for (const dosage of views(courseFor(form, 2, 2, asNeeded))) {
+        const before = structuredClone(dosage);
+        const options = { from: "2026-01-08T00:00:00Z", orderedAt: origin,
+          timeZone: "UTC", priorDoseTimes, limit: 1 };
+        expect(calculateTotalUnits({ dosage, ...options, durationValue: 3, durationUnit: Unit.Day }).totalUnits)
+          .toBe(available ? 2 : 0);
+        expect(nextDueDoses(dosage, options)).toEqual([
+          available ? "2026-01-08T09:00:00+00:00" : "2026-01-12T09:00:00+00:00"
+        ]);
+        expect(dosage).toEqual(before);
+      }
+    }
+  );
+
+  it.each([false, true].flatMap(scalar => [false, true].flatMap(explicitClock =>
+    [false, true].flatMap(capped => [false, true].map(recorded =>
+      ({ scalar, explicitClock, capped, recorded }))))))(
+    "shares PRN history across concrete and default clock consumers: %j",
+    ({ scalar, explicitClock, capped, recorded }) => {
+      const course = courseFor("ordinary", 2, 2, true, scalar);
+      const member = course.stages[0].administrations[0];
+      if (!capped) member.limits = undefined;
+      if (!explicitClock) member.schedule!.recurrence!.clocks = undefined;
+      const clock = explicitClock ? "09:00:00" : "00:00:00";
+      const options = { from: "2026-01-08T00:00:00Z", orderedAt: origin, timeZone: "UTC",
+        priorDoseTimes: recorded ? ["2026-01-05T" + clock + "Z"] : [], limit: 1 };
+      for (const dosage of views(course)) {
+        const before = structuredClone(dosage);
+        expect(calculateTotalUnits({ dosage, ...options, durationValue: 3, durationUnit: Unit.Day }).totalUnits)
+          .toBe(recorded ? 0 : 2);
+        expect(nextDueDoses(dosage, options)).toEqual([
+          (recorded ? "2026-01-12T" : "2026-01-08T") + clock + "+00:00"
+        ]);
+        expect(dosage).toEqual(before);
+      }
+    }
+  );
+});
