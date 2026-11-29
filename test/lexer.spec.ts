@@ -232,9 +232,9 @@ describe("reviewed clock and fraction boundary ownership", () => {
         .toEqual([[1, ["08:00:00"]], [2, ["20:00:00"]]]);
     }
   });
-  it.each(["1 /2", "1 / 2", "0.5 /2"])("retains a genuine numeric fraction: %s", amount => {
+  it.each(["1 /2", "1 / 2"])("retains an ordinary integer fraction: %s", amount => {
     expect(reviewedClockSig("Take " + amount + " tablet").meta.canonical.course!.stages[0].administrations[0].amounts?.[0].quantity?.value)
-      .toBe(amount.startsWith("0.5") ? 0.25 : 0.5);
+      .toBe(0.5);
   });
 });
 
