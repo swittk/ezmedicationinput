@@ -6243,11 +6243,13 @@ describe("weighted ranges with explicit period division", () => {
   });
 
   it.each([
-    { source: "30–60 mg/kg/day", unit: "mg/kg/d", period: 1, periodUnit: FhirPeriodUnit.Day },
-    { source: "30–60 mg/kg/12h", unit: "mg/kg/12h", period: 12, periodUnit: FhirPeriodUnit.Hour }
-  ])("preserves the undivided authored range and denominator: $source", ({ source, unit, period, periodUnit }) => {
+    { source: "30–60 mg/kg/day", unit: "mg/kg/d", period: 1, periodUnit: FhirPeriodUnit.Day,
+      representation: "dose", status: "incomplete" },
+    { source: "30–60 mg/kg/12h", unit: "mg/kg/12h", period: 12, periodUnit: FhirPeriodUnit.Hour,
+      representation: "rate-quantity", status: "resolved" }
+  ])("preserves the undivided authored range and denominator: $source", ({ source, unit, period, periodUnit, representation, status }) => {
     const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
-    expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({ status: "incomplete",
+    expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({ representation, status,
       numerator: { range: { low: 30, high: 60 }, unit: "mg" },
       denominators: [{ value: 1, unit: "kg", dimension: "patient-mass" },
         { value: period, unit: periodUnit, dimension: "time" }] });
@@ -7383,21 +7385,21 @@ describe("reviewed selected method duration licenses", () => {
 
 describe("review 89 quantity ownership", () => {
   it.each([
-    ["0.05 mcg/kg/min", false, "min"],
-    ["0.05–0.1 mcg/kg/min", true, "min"],
-    ["0.05 to 0.1 mcg/kg/min", true, "min"],
-    ["between 0.05 and 0.1 mcg/kg/min", true, "min"],
-    ["0.05 mcg/kg/h", false, "h"],
-    ["0.05–0.1 mcg/kg/h", true, "h"],
+    ["0.05 mcg/kg/min", false, "min", true],
+    ["0.05–0.1 mcg/kg/min", true, "min", true],
+    ["0.05 to 0.1 mcg/kg/min", true, "min", true],
+    ["between 0.05 and 0.1 mcg/kg/min", true, "min", true],
+    ["0.05 mcg/kg/h", false, "h", true],
+    ["0.05–0.1 mcg/kg/h", true, "h", true],
     ["Infuse at 0.05 to 0.1 mcg/kg/min", true, "min"]
-  ] as const)("keeps the elapsed weight rate classification for %s", (source, ranged, periodUnit) => {
+  ] as const)("keeps the elapsed weight rate classification for %s", (source, ranged, periodUnit, periodTotal) => {
     const parsed = parsePublicSig(source), before = structuredClone(parsed);
     const quantity = parsed.meta.canonical.clauses[0].clinicalQuantity!;
     expect(quantity).toMatchObject({ representation: "rate-quantity", status: "resolved",
       numerator: { ...(ranged ? { range: { low: 0.05, high: 0.1 } } : { value: 0.05 }), unit: "ug" },
       denominators: [{ value: 1, unit: "kg", dimension: "patient-mass" },
         { value: 1, unit: periodUnit, dimension: "time" }], requiresPatientWeight: true });
-    expect(quantity.dailyTotal).toBeUndefined();
+    expect(quantity.dailyTotal).toBe(periodTotal);
     expect(quantity.projectedDose).toBeUndefined();
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const saved = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
@@ -7443,5 +7445,167 @@ describe("review 89 quantity ownership", () => {
     expect(explicitDoseLexicalEnd(tokenize("Apply 2 FTU at 08:00"), 1)).toBe(3);
     expect(explicitDoseLexicalEnd(tokenize("Apply 1 to 2 fingertip units at 08:00"), 1)).toBe(6);
     expect(explicitDoseLexicalEnd(tokenize("Apply ~2 fingertip units daily"), 1, undefined, 3)).toBeUndefined();
+  });
+});
+
+
+describe("review89 shared weight denominator classification", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const families = [
+    { unit: "mcg/kg/min", numeratorUnit: "ug", low: 0.05, high: 0.1, period: 1, periodUnit: "min" },
+    { unit: "mg/kg/h", numeratorUnit: "mg", low: 1, high: 2, period: 1, periodUnit: "h" },
+    { unit: "mg/kg/30min", numeratorUnit: "mg", low: 1, high: 2, period: 30, periodUnit: "min" },
+    { unit: "mg/kg/day", numeratorUnit: "mg", low: 10, high: 20, period: 1, periodUnit: "d" }
+  ] as const;
+  const cases = families.flatMap(family => [false, true].flatMap(ranged =>
+    ["bare", "infuse", "at", "iv"].map(head => {
+      const amount = (ranged ? family.low + "-" + family.high : String(family.low)) + " " + family.unit;
+      return { ...family, ranged, source: head === "infuse" ? "Infuse " + amount : head === "at"
+        ? "at " + amount : head === "iv" ? amount + " IV" : amount,
+        rate: family.periodUnit !== "d" || head !== "bare", periodTotal: head === "bare" };
+    })
+  ));
+  it.each(cases)("keeps scalar and range denominator ownership for $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), before = fresh(parsed);
+    const quantity = parsed.meta.canonical.clauses[0].clinicalQuantity!;
+    expect(quantity).toMatchObject({
+      representation: fixture.rate ? "rate-quantity" : "dose",
+      status: fixture.rate ? "resolved" : "incomplete",
+      numerator: { ...(fixture.ranged ? { range: { low: fixture.low, high: fixture.high } } : { value: fixture.low }),
+        unit: fixture.numeratorUnit },
+      denominators: [{ value: 1, unit: "kg", dimension: "patient-mass" },
+        { value: fixture.period, unit: fixture.periodUnit, dimension: "time" }]
+    });
+    expect(quantity.dailyTotal).toBe(fixture.periodTotal ? true : undefined);
+    expect(quantity.projectedDose).toBeUndefined();
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const saved = fresh(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toHaveLength(1);
+      const amount = member.amounts![0];
+      if (fixture.ranged) {
+        const unit = fixture.numeratorUnit + "/kg/" + (fixture.period === 1 ? "" : fixture.period) + fixture.periodUnit;
+        expect(amount.rateRange).toMatchObject({ low: { value: fixture.low, unit }, high: { value: fixture.high, unit } });
+      } else expect(amount.rate).toMatchObject({ value: fixture.low / fixture.period,
+        unit: fixture.numeratorUnit + "/kg/" + fixture.periodUnit });
+      expect(amount.quantity).toBeUndefined();
+      expect(amount.range).toBeUndefined();
+      expect(input).toEqual(saved);
+    }
+    expect(parsed).toEqual(before);
+  });
+
+  it.each(["mg/kg", "mg/kg/dose"].flatMap(unit => [false, true].map(ranged => ({ unit, ranged }))))
+  ("keeps a $unit $ranged dose without a time denominator", ({ unit, ranged }) => {
+    const parsed = parsePublicSig((ranged ? "10-20" : "10") + " " + unit);
+    expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
+      representation: "dose", status: "resolved", denominators: [{ value: 1, unit: "kg", dimension: "patient-mass" }]
+    });
+    expect(parsed.meta.canonical.clauses[0].clinicalQuantity?.dailyTotal).toBeUndefined();
+    expect(parsed.meta.canonical.clauses[0].dose).toMatchObject(
+      ranged ? { range: { low: 10, high: 20 }, unit: "mg/kg" } : { value: 10, unit: "mg/kg" });
+  });
+
+  it.each([false, true])("keeps the explicit divided daily total for range=%s", ranged => {
+    const parsed = parsePublicSig((ranged ? "10-20" : "10") + " mg/kg/day in 2 divided doses");
+    expect(parsed.meta.canonical.clauses[0]).toMatchObject({
+      dose: { ...(ranged ? { range: { low: 5, high: 10 } } : { value: 5 }), unit: "mg/kg" },
+      clinicalQuantity: { representation: "dose", status: "resolved", dividedDoseCount: 2 },
+      schedule: { frequency: 2, period: 1, periodUnit: "d" }
+    });
+  });
+
+  it.each([".5h", "2h", "12h", "24h", "week"])("shares an admitted numeric or calendar denominator /%s", period => {
+    for (const amount of ["1", "1-2"]) {
+      const parsed = parsePublicSig(amount + " mg/kg/" + period);
+      expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
+        representation: "rate-quantity", status: "resolved", requiresPatientWeight: true, dailyTotal: true
+      });
+      expect(parsed.meta.leftoverText).toBeUndefined();
+    }
+  });
+
+  const runtimes = [
+    { amount: "0.05", range: "0.05-0.1", unit: "mcg/kg/min", total: 420, totalUnit: "ug" },
+    { amount: "1", range: "1-2", unit: "mg/kg/30min", total: 280, totalUnit: "mg" },
+    { amount: "10", range: "10-20", unit: "mg/kg/day", total: 700 / 12, totalUnit: "mg" }
+  ] as const;
+  it.each(runtimes.flatMap(fixture => [false, true].flatMap(ranged => [false, true].map(headed => ({
+    ...fixture, ranged, headed, source: (headed ? "Infuse " : "") +
+      (ranged ? fixture.range : fixture.amount) + " " + fixture.unit + " for 2 hours"
+  })))))
+  ("retains the administration duration or daily-total course bound for $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), before = fresh(parsed);
+    const rate = fixture.headed || fixture.unit !== "mg/kg/day";
+    const query = { from: "2027-01-05T00:00:00Z", orderedAt: "2027-01-05T00:00:00Z",
+      timeZone: "UTC", durationValue: 4, durationUnit: FhirPeriodUnit.Hour, patientWeightKg: 70 };
+    for (const row of [parsed.fhir[0], parsed.fhirNext.step[0].component[0]]) {
+      if (rate) {
+        expect(row.timing?.repeat).toMatchObject({ count: 1, duration: 2, durationUnit: "h" });
+        expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      } else {
+        expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: 2, code: "h" });
+        expect(row.timing?.repeat?.duration).toBeUndefined();
+        expect(row.timing?.repeat?.count).toBeUndefined();
+      }
+    }
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const saved = fresh(input), recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+      if (rate) {
+        expect(recurrence).toMatchObject({ count: 1, occurrenceDuration: 2, occurrenceDurationUnit: "h" });
+        expect(recurrence?.courseLength).toBeUndefined();
+        if (fixture.ranged)
+          expect(() => calculateTotalUnits({ dosage: input, ...query })).toThrow(/administered dose is not a single known positive quantity/u);
+        else {
+          const supply = calculateTotalUnits({ dosage: input, ...query });
+          expect(supply.totalUnits).toBeCloseTo(fixture.total, 10);
+          expect(supply.unit).toBe(fixture.totalUnit);
+        }
+      } else {
+        expect(recurrence?.courseLength?.value).toBe(2);
+        expect(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe("h");
+        expect(recurrence?.occurrenceDuration).toBeUndefined();
+      }
+      expect(input).toEqual(saved);
+    }
+    expect(parsed).toEqual(before);
+  });
+
+  it.each([
+    { source: "Infuse 30 mcg/kg/min in 3 divided doses", ranged: false },
+    { source: "at 30 mcg/kg/min in 3 divided doses", ranged: false },
+    { source: "at 30–60 mcg/kg/min in 3 divided doses", ranged: true }
+  ])("does not divide the separately licensed rate in $source", ({ source, ranged }) => {
+    const parsed = parsePublicSig(source), before = fresh(parsed);
+    expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
+      representation: "rate-quantity", status: "resolved",
+      numerator: { ...(ranged ? { range: { low: 30, high: 60 } } : { value: 30 }), unit: "ug" }
+    });
+    expect(parsed.meta.canonical.clauses[0].clinicalQuantity?.dailyTotal).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const saved = fresh(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      if (ranged) expect(member.amounts?.[0].rateRange).toMatchObject({
+        low: { value: 30, unit: "ug/kg/min" }, high: { value: 60, unit: "ug/kg/min" }
+      });
+      else expect(member.amounts?.[0].rate).toMatchObject({ value: 30, unit: "ug/kg/min" });
+      expect(member.amounts?.[0].quantity).toBeUndefined();
+      expect(member.amounts?.[0].range).toBeUndefined();
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(member.schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+      expect(input).toEqual(saved);
+    }
+    expect(parsed).toEqual(before);
+  });
+
+  it("uses the selected action's existing rate license for either daily numerator shape", () => {
+    const stock = getMedicationInstructionAction("infuse")!;
+    const options = { instructionActionMap: { infuse: { ...stock, administrationDurationIntroducers: [] } } };
+    for (const amount of ["10", "10-20"]) {
+      const source = "Infuse " + amount + " mg/kg/day";
+      expect(parsePublicSig(source, options).meta.canonical.clauses[0].clinicalQuantity)
+        .toMatchObject({ representation: "dose", status: "incomplete", dailyTotal: true });
+      expect(parsePublicSig(source).meta.canonical.clauses[0].clinicalQuantity)
+        .toMatchObject({ representation: "rate-quantity", status: "resolved" });
+    }
   });
 });

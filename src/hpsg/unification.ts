@@ -534,8 +534,7 @@ function mergeDose(
     // an explicit infusion/AT rate; a separate amount or duration keeps its
     // independent rate unchanged, whichever daughter arrives first.
     const dividedPeriodTotal = clinicalQuantity.representation === "rate-quantity" &&
-      (clinicalQuantity.dailyTotal || clinicalQuantity.requiresPatientWeight &&
-        !("range" in clinicalQuantity.numerator)) &&
+      clinicalQuantity.dailyTotal &&
       !clinicalQuantity.projectedDose && value === undefined && range === undefined &&
       !clinicalQuantity.administrationDuration;
     const independentRate = clinicalQuantity.representation === "rate-quantity" && !dividedPeriodTotal;

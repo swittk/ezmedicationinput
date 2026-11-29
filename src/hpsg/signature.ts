@@ -296,6 +296,7 @@ export interface HpsgClinicalQuantityFeature {
   /** Source-backed vehicle NP scoped to the carrier volume, not the active drug.
    * It is descriptive and uncoded unless terminology separately confirms it. */
   carrierMaterial?: { text: string; range?: TextRange };
+  /** Positive license for explicit period-total division; the legacy name is not limited to days. */
   dailyTotal?: boolean;
   dividedDoseCount?: number;
   administrationDuration?: { value: number; unit: FhirPeriodUnit;

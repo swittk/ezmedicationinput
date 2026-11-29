@@ -515,6 +515,12 @@ function weightQuantity(
     });
   }
 
+  // As for fixed-time quantities, an unheaded period amount licenses an
+  // explicit division. Only an unheaded one-day total is otherwise incomplete.
+  const periodTotal = Boolean(denominator &&
+    !clinicalRateHeadAt(context, phraseStart, expression.end, false, denominator.value).rateSpecific);
+  const total = periodTotal && periodUnit === FhirPeriodUnit.Day && periodValue === 1;
+
   if (range) {
     if (!denominator || perDose) {
       return clinicalSign(context,
@@ -524,11 +530,6 @@ function weightQuantity(
           requiresPatientWeight: true
         }, { range: { ...range }, unit: `${scalar.unit}/kg` }, undefined, WEIGHT_WARNING);
     }
-    // Per-unit elapsed denominators license a weight rate for either numerator
-    // shape. Longer/calendar totals retain their explicit division daughter;
-    // an independent rate head can still own those denominators as an infusion.
-    const unitRate = denominator.value === 1 && clinicalRatePeriodUnit(denominator.unit);
-    const total = !unitRate && !clinicalRateHeadAt(context, phraseStart, expression.end, false, denominator.value).rateSpecific;
     const duration = total ? undefined : durationAfter(context, expression.end);
     if (duration) indices.push(...duration.indices);
     return clinicalSign(context, "hpsg.lex.clinicalQuantity.weightRangeTotal", indices, {
@@ -537,12 +538,13 @@ function weightQuantity(
       numerator, denominators: [bodyMass, denominator],
       ...(duration ? { administrationDuration: { value: duration.value, unit: duration.unit,
         ...(duration.comparator ? { comparator: duration.comparator } : {}) } } : {}),
-      ...(total ? { dailyTotal: true, reviewReason: "incomplete-weight-based-dose" as const } : {}),
+      ...(periodTotal ? { dailyTotal: true } : {}),
+      ...(total ? { reviewReason: "incomplete-weight-based-dose" as const } : {}),
       requiresPatientWeight: true
     }, total ? { unit: `${scalar.unit}/kg` } : undefined);
   }
 
-  const rateTime = periodUnit !== FhirPeriodUnit.Day || periodValue !== 1 ? periodUnit : undefined;
+  const rateTime = total ? undefined : periodUnit;
   if (rateTime) {
     const duration = durationAfter(context, expression.end);
     if (duration) indices.push(...duration.indices);
@@ -556,6 +558,7 @@ function weightQuantity(
       ],
       administrationDuration: duration ? { value: duration.value, unit: duration.unit,
         ...(duration.comparator ? { comparator: duration.comparator } : {}) } : undefined,
+      ...(periodTotal ? { dailyTotal: true } : {}),
       requiresPatientWeight: true
     }, undefined, undefined, WEIGHT_RATE_WARNING);
   }
