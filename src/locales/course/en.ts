@@ -120,6 +120,10 @@ export const ENGLISH_CLAUSE_TIMING = {
     : Math.abs(days) + (days < 0 ? " days earlier" : " days later")
 };
 
+// These abbreviations are also ordinary English positional words. Only an
+// exact label licenses their route meaning; a longer phrase retains its text.
+const EXACT_ONLY_ROUTE_ABBREVIATIONS = new Set(["in", "top"]);
+
 /** English route labels retain their existing lexical specificity in every locale. */
 export function routeCodeFromDisplayText(text: string | undefined, includeOtic: boolean): RouteCode | undefined {
   if (!text) {
@@ -134,7 +138,9 @@ export function routeCodeFromDisplayText(text: string | undefined, includeOtic: 
   // Match the route head of a qualified label; anatomical modifiers cannot
   // replace it with another route. Longest registered heads retain specificity.
   for (let end = normalized.lastIndexOf(" "); end > 0; end = normalized.lastIndexOf(" ", end - 1)) {
-    const code = DEFAULT_ROUTE_SYNONYMS[normalized.slice(0, end)]?.code;
+    const head = normalized.slice(0, end);
+    if (EXACT_ONLY_ROUTE_ABBREVIATIONS.has(head)) continue;
+    const code = DEFAULT_ROUTE_SYNONYMS[head]?.code;
     if (code) return includeOtic || code !== RouteCode["Otic route"] ? code : undefined;
   }
   return undefined;

@@ -20,7 +20,7 @@ import {
   type HpsgFeatureValue
 } from "../src/hpsg/type-system";
 import { parseSig } from "./helpers/r5-parser";
-import { formatSig, fromFhirDosage, toDosageDetails, toFhirR5Dosages } from "../src/index";
+import { formatSig, fromFhirDosage, toDosageDetails, toFhirR5Dosages, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/index";
 
 function featureGraphHasType(
   value: HpsgFeatureValue,
@@ -430,5 +430,86 @@ describe("standards-accurate middle versus median body-site qualifier", () => {
       .toMatchObject({ code: "C25569", display: "Middle" });
     expect(formatSig(parsed.fhir, "long", { locale: "th" })).toContain("กลาง");
     expect(parsed.longText).toContain("middle of the forearm");
+  });
+});
+
+
+describe("review semantic site identity and route labels", () => {
+  it.each([
+    ["both heels", "56459004:272741003=51440002", "both heels"],
+    ["heel", "56459004:272741003=51440002", "both heels"],
+    ["left heel", "56459004:272741003=7771000", "left heel"],
+    ["right heel", "56459004:272741003=24028007", "right heel"],
+    ["left heel", "56459004:272741003=24028007", "right foot"],
+    ["right heel", "56459004:272741003=7771000", "left foot"]
+  ])("compares the registered anatomy and laterality of %s with %s", (text, code, expected) => {
+    const row = { site: { text, coding: [{ system: "http://snomed.info/sct", code }] },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }] };
+    const before = JSON.stringify(row), r6 = toDosageDetails([row]);
+    for (const candidate of [row, ...toFhirR5Dosages(r6)]) {
+      expect(canonicalFromFhir(candidate).site?.text).toBe(expected);
+      expect(candidate.site?.coding?.[0]?.code).toBe(code);
+    }
+    for (const candidate of [row, r6, toFhirR5Dosages(r6)]) {
+      expect(formatSig(candidate, "long", { locale: "en" })).toContain(expected);
+    }
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it("compares encoded laterality independently of the provider's chosen site label", () => {
+    const stock = getInstructionActionLocaleAdapter("en");
+    registerInstructionActionLocaleAdapter({ ...stock, bodySiteLaterality: (text, side) => `${text} (${side})` });
+    try {
+      const matching = { site: { text: "both heels", coding: [{ system: "http://snomed.info/sct",
+        code: "56459004:272741003=51440002" }] } };
+      const conflicting = { site: { text: "left heel", coding: [{ system: "http://snomed.info/sct",
+        code: "56459004:272741003=24028007" }] } };
+      expect(canonicalFromFhir(matching).site?.text).toBe("both heels");
+      expect(canonicalFromFhir(conflicting).site?.text).toBe("foot (right)");
+    } finally { registerInstructionActionLocaleAdapter(stock); }
+  });
+
+  it("keeps typed partitive target coding when a provider changes display wording", () => {
+    const stock = getInstructionActionLocaleAdapter("en");
+    const customSites = { "back of knee": { text: "back of knee", i18n: { en: "back of knee" } } };
+    const coded = resolveBodySitePhrase("below back of head")!;
+    const uncoded = resolveBodySitePhrase("below back of knee", customSites)!;
+    expect(coded.spatialRelation?.targetCoding?.code).toBe("182322006");
+    expect(uncoded.spatialRelation?.targetCoding).toBeUndefined();
+    registerInstructionActionLocaleAdapter({ ...stock, bodySiteDisplay: features => features.kind === "partitive"
+      ? `back region of the ${features.whole.text}` : stock.bodySiteDisplay!(features) });
+    try {
+      const changed = resolveBodySitePhrase("below back of head")!;
+      expect(changed.spatialRelation?.targetText).toBe("back region of the head");
+      expect(changed.spatialRelation?.targetCoding).toEqual(coded.spatialRelation?.targetCoding);
+      const changedUncoded = resolveBodySitePhrase("below back of knee", customSites)!;
+      expect(changedUncoded.spatialRelation?.targetText).toBe("back region of the knee");
+      expect(changedUncoded.spatialRelation?.targetCoding).toBeUndefined();
+      expect(resolveBodySitePhrase("below head")?.spatialRelation?.targetCoding?.code).toBe("69536005");
+    } finally { registerInstructionActionLocaleAdapter(stock); }
+  });
+
+  it.each(["in the left eye", "in the right ear", "top of the left foot"])(
+    "preserves the complete unrecognized route phrase %s", text => {
+      const row = { route: { text }, doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }] };
+      const before = JSON.stringify(row), r6 = toDosageDetails([row]);
+      for (const input of [row, r6, toFhirR5Dosages(r6)]) for (const locale of ["en", "th"]) {
+        const rendered = formatSig(input, "long", { locale });
+        expect(rendered).toContain(text);
+        expect(rendered).not.toMatch(/nasal route|ทางจมูก|บริเวณผิวหนัง/u);
+      }
+      expect(JSON.stringify(row)).toBe(before);
+    });
+
+  it.each([
+    ["IN", "nasal route", "ทางจมูก"],
+    ["TOP", "topically", "บริเวณผิวหนัง"],
+    ["intranasal spray", "nasal route", "ทางจมูก"],
+    ["ophthalmic left eye", "in the eye", "ตา"],
+    ["intravenous central line", "intravenous", "intravenous central line"]
+  ])("retains exact abbreviations and qualified full route heads: %s", (text, en, th) => {
+    const row = { route: { text }, doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }] };
+    expect(formatSig(row, "long", { locale: "en" })).toContain(en);
+    expect(formatSig(row, "long", { locale: "th" })).toContain(th);
   });
 });

@@ -124,13 +124,6 @@ function refinesBodySite(code: string, broader: string): boolean {
   return false;
 }
 
-function bodySiteCodeForComparison(coding: Pick<FhirCoding, "system" | "code">): string | undefined {
-  if (!coding.code) return undefined;
-  const postcoordinated = parseSnomedBodySiteLateralityPostcoordinationCode(coding.code);
-  const text = postcoordinated ? getBodySiteText(coding as BodySiteCode) : undefined;
-  return text ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)]?.coding?.code ?? coding.code : coding.code;
-}
-
 function combinedBodySiteRefinement(textCode: string, codedCode: string | undefined): string | undefined {
   for (const code in BODY_SITE_REFINEMENTS) {
     const refinement = BODY_SITE_REFINEMENTS[code];
@@ -160,23 +153,31 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding, "system" 
   }
   if (!textCode?.code || !coding?.code || textCode.code === coding.code ||
       (textCode.system ?? SNOMED_SYSTEM) !== (coding.system ?? SNOMED_SYSTEM)) return text;
-  const codedCode = bodySiteCodeForComparison(coding)!;
+  const codedIdentity = parseSnomedBodySiteLateralityPostcoordinationCode(coding.code);
+  const codedCode = codedIdentity?.siteCode ?? coding.code;
   const canonical = definition.text ?? key;
   const textLaterality = splitBodySiteLaterality(canonical);
   const codedText = getBodySiteText(coding as BodySiteCode);
-  const codedLaterality = codedText ? splitBodySiteLaterality(codedText) : undefined;
+  // A postcoordinated identity supplies anatomy and laterality directly;
+  // provider wording is only used to present the selected site.
+  const registeredLaterality = !codedIdentity && codedText ? splitBodySiteLaterality(codedText) : undefined;
+  const codedLaterality = codedIdentity?.lateralityCode ?? registeredLaterality?.lateralityCode;
   if (textLaterality && codedLaterality &&
-      textLaterality.lateralityCode !== codedLaterality.lateralityCode) return undefined;
+      textLaterality.lateralityCode !== codedLaterality) return undefined;
   if (textCode.code === codedCode) return codedLaterality && !textLaterality ? codedText : text;
   const combined = combinedBodySiteRefinement(textCode.code, codedCode);
   if (combined) return getBodySiteText({ code: combined, system: coding.system }) ?? text;
   const textRefinement = BODY_SITE_REFINEMENTS[textCode.code];
   const codedRefinement = BODY_SITE_REFINEMENTS[codedCode];
-  if (refinesBodySite(textCode.code, codedCode)) return text;
-  if (textRefinement && !textRefinement.lateralized && !textLaterality) {
-    const parent = codedLaterality ? DEFAULT_BODY_SITE_SNOMED[codedLaterality.baseText]?.coding : undefined;
-    if (parent?.code && refinesBodySite(textCode.code, parent.code)) {
-      const refined = bodySiteTextWithLaterality(definition.text ?? text, codedLaterality!.lateralityCode);
+  if (refinesBodySite(textCode.code, codedCode)) {
+    return codedLaterality && !textLaterality
+      ? bodySiteTextWithLaterality(definition.text ?? text, codedLaterality) ?? text : text;
+  }
+  if (textRefinement && !textRefinement.lateralized && !textLaterality && codedLaterality) {
+    const parentCode = codedIdentity?.siteCode ?? (registeredLaterality
+      ? DEFAULT_BODY_SITE_SNOMED[registeredLaterality.baseText]?.coding?.code : undefined);
+    if (parentCode && refinesBodySite(textCode.code, parentCode)) {
+      const refined = bodySiteTextWithLaterality(definition.text ?? text, codedLaterality);
       if (refined) return refined;
     }
   }

@@ -76,6 +76,7 @@ export interface BodySiteNominalFeatures {
 
 export interface BodySitePartitiveFeatures {
   kind: "partitive";
+  canonical: string;
   part: string;
   relationKey?: string;
   whole: BodySiteNominalFeatures;
@@ -589,6 +590,7 @@ function parseBodySiteFeatures(
     const wholeText = words.slice(2).join(" ");
     return {
       kind: "partitive",
+      canonical: normalized,
       part: firstWord,
       relationKey: firstWord,
       whole: buildNominalFeatures(wholeText, normalizeBodySiteKey(wholeText), undefined, customSiteMap)
@@ -608,6 +610,7 @@ function parseBodySiteFeatures(
     const wholeText = words.slice(3).join(" ");
     return {
       kind: "partitive",
+      canonical: normalized,
       part: `${firstWord} ${words[1]}`,
       relationKey: head,
       whole: buildNominalFeatures(wholeText, normalizeBodySiteKey(wholeText), undefined, customSiteMap)
@@ -626,7 +629,7 @@ function parseBodySiteFeatures(
     const wholeCanonical = normalizeBodySiteKey(wholeText);
     const wholeDefinition = lookupDefinitionForCanonical(wholeCanonical, customSiteMap);
     if (wholeDefinition?.coding?.code) return {
-      kind: "partitive", part: partRelation, relationKey: partRelation,
+      kind: "partitive", canonical: normalized, part: partRelation, relationKey: partRelation,
       whole: buildNominalFeatures(wholeText, wholeCanonical, undefined, customSiteMap),
       attributive: true
     };
@@ -646,6 +649,7 @@ function parseBodySiteFeatures(
         finer?.kind === "partitive" && finer.attributive && finer.whole.coding?.code) {
       return {
         kind: "partitive",
+        canonical: normalized,
         part: BODY_SITE_ATTRIBUTIVE_LATERALITY.get(firstWord)!,
         relationKey: "side",
         whole: buildNominalFeatures(wholeText, wholeCanonical, undefined, customSiteMap),
@@ -669,21 +673,12 @@ function resolveFeatureCoding(
   features: BodySiteFeatureStructure,
   customSiteMap?: Record<string, BodySiteDefinition>
 ): BodySiteCode | undefined {
-  const direct = lookupDefinitionForCanonical(
-    normalizeBodySiteKey(featureDisplayText(features)),
-    customSiteMap
-  );
-  if (direct) {
-    return cloneBodySiteCode(direct.coding);
-  }
-  switch (features.kind) {
-    case "locative":
-      return resolveFeatureCoding(features.target, customSiteMap);
-    case "partitive":
-      return cloneBodySiteCode(features.whole.coding);
-    case "nominal":
-      return cloneBodySiteCode(features.coding);
-  }
+  if (features.kind === "locative") return resolveFeatureCoding(features.target, customSiteMap);
+  const direct = lookupDefinitionForCanonical(features.canonical, customSiteMap);
+  // A registered, deliberately uncoded target stays uncoded. Display wording
+  // cannot change that identity or replace a finer coded part with its whole.
+  if (direct) return cloneBodySiteCode(direct.coding);
+  return cloneBodySiteCode(features.kind === "partitive" ? features.whole.coding : features.coding);
 }
 
 function buildSpatialRelation(

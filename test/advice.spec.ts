@@ -1,3 +1,4 @@
+import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { describe, expect, it } from "vitest";
 import { parseSig } from "./helpers/r5-parser";
 import { formatSig, fromFhirDosage, parseSig as parsePublicSig, nextDueDoses, calculateTotalUnits, FhirPeriodUnit } from "../src/index";
@@ -2057,5 +2058,39 @@ describe("conditional advice localization ownership", () => {
       expect(preview).toContain("ถ้าเวียนศีรษะห้ามขับรถ");
       expect(preview.split("; ข้อความเดิม:")[0]).not.toContain("If dizzy");
     }
+  });
+});
+
+
+describe("review semantic mixed-language site coordination", () => {
+  it.each(["eye and mouth", "ตา and mouth", "mouth and ตา", "ตา or mouth"])(
+    "recognizes registered connector capabilities independently of %s", target => {
+      const source = `Do not apply to ${target}`;
+      const frame = parseAdditionalInstructions(source, { start: 0, end: source.length })[0].frames[0];
+      expect(frame.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Site, text: target }));
+      expect(frame.args.some(arg => arg.role === AdviceArgumentRole.Object)).toBe(false);
+      expect(frame.sourceText).toBe(source);
+    });
+
+  it("uses a registered connector provider even when both anatomical nouns use another language", () => {
+    const stock = getAdviceLocaleAdapter("en");
+    registerAdviceLocaleAdapter({ ...stock, siteCoordination(text) {
+      const match = text.match(/^(.+?) และ (.+)$/u);
+      return match ? { left: match[1], right: match[2], connector: "and" } : stock.siteCoordination?.(text);
+    } });
+    try {
+      const source = "Do not apply to eye และ mouth";
+      expect(parseAdditionalInstructions(source, { start: 0, end: source.length })[0].frames[0].args)
+        .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Site, text: "eye และ mouth" }));
+      const mixed = "Do not apply to ตา and mouth";
+      expect(parseAdditionalInstructions(mixed, { start: 0, end: mixed.length })[0].frames[0].args)
+        .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Site, text: "ตา and mouth" }));
+    } finally { registerAdviceLocaleAdapter(stock); }
+  });
+
+  it("does not turn an unregistered noun into an anatomical coordination", () => {
+    const source = "Do not apply to eye and the container";
+    expect(parseAdditionalInstructions(source, { start: 0, end: source.length })[0].frames[0].args)
+      .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object, text: "eye and the container" }));
   });
 });

@@ -9317,3 +9317,99 @@ describe("typed action locale complements", () => {
     expect(realizeInstructionGraph(graph, "th")).toContain("เคี้ยว 2 เม็ด" + (manner ? "อย่างช้าๆ" : ""));
   });
 });
+
+
+describe("review semantic action relations and resolved site counts", () => {
+  it.each([AdviceRelation.Then, AdviceRelation.Before, AdviceRelation.After])(
+    "retains a complete technique for a linked %s action edge", kind => {
+      const actions = parseInstructionActions("Swish 10 mL then spit out");
+      const clause = { instructionGraph: { actions, relations: [{ kind, fromActionIndex: 0, toActionIndex: 1 }] } };
+      const before = JSON.stringify(clause);
+      expect(instructionGraphAdministrationTechnique(clause)?.route?.coding)
+        .toContainEqual(expect.objectContaining({ code: "SWISHSPIT" }));
+      const restored = parseInstructionGraphExtension([buildInstructionGraphExtension(clause.instructionGraph)!])!;
+      expect(instructionGraphAdministrationTechnique({ instructionGraph: restored })?.route?.coding)
+        .toContainEqual(expect.objectContaining({ code: "SWISHSPIT" }));
+      expect(JSON.stringify(clause)).toBe(before);
+    });
+
+  it.each([AdviceRelation.Before, AdviceRelation.After, AdviceRelation.If, AdviceRelation.Unless])(
+    "keeps an external %s condition ineligible for unconditional technique coding", kind => {
+      const actions = parseInstructionActions("Swish 10 mL then spit out");
+      expect(instructionGraphAdministrationTechnique({ instructionGraph: { actions,
+        relations: [{ kind, toActionIndex: 1, text: `${kind} instructed` }] } })).toBeUndefined();
+    });
+
+  it("does not select an ordered technique with a negated or optional component", () => {
+    for (const qualifier of [{ polarity: AdvicePolarity.Negate }, { modality: AdviceModality.May }]) {
+      const actions = parseInstructionActions("Swish 10 mL then spit out");
+      actions[1] = { ...actions[1], ...qualifier };
+      expect(instructionGraphAdministrationTechnique({ instructionGraph: { actions,
+        relations: [{ kind: AdviceRelation.Before, fromActionIndex: 0, toActionIndex: 1 }] } })).toBeUndefined();
+    }
+  });
+
+  it("attaches chained postposed conditions to the same action through the locale provider", () => {
+    const source = "Swallow 1 tablet if awake unless vomiting";
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+      actions: parseInstructionActions("Swallow 1 tablet"), relations: [
+        { kind: AdviceRelation.If, toActionIndex: 0, text: "if awake", span: { start: 17, end: 25 } },
+        { kind: AdviceRelation.Unless, toActionIndex: 0, text: "unless vomiting", span: { start: 26, end: source.length } }
+      ] };
+    const before = JSON.stringify(graph);
+    const restored = parseInstructionGraphExtension([buildInstructionGraphExtension(graph)!])!;
+    for (const candidate of [graph, restored]) {
+      expect(realizeInstructionGraph(candidate, "en")).toBe(source);
+      expect(realizeInstructionGraph(candidate, "th")).toBe("กลืน 1 เม็ด if awake เว้นแต่อาเจียน");
+      const single = { ...candidate, relations: candidate.relations!.slice(0, 1) };
+      expect(realizeInstructionGraph(single, "en")).toBe("Swallow 1 tablet if awake");
+    }
+    const stock = getInstructionActionLocaleAdapter("en"), joined: string[] = [];
+    registerInstructionActionLocaleAdapter({ ...stock, postposedCondition(text) {
+      joined.push(text); return ` [${text}]`;
+    } });
+    try {
+      expect(realizeInstructionGraph(graph, "en")).toBe("Swallow 1 tablet [if awake] [unless vomiting]");
+      expect(joined).toEqual(["if awake", "unless vomiting"]);
+    } finally { registerInstructionActionLocaleAdapter(stock); }
+    expect(JSON.stringify(graph)).toBe(before);
+  });
+
+  it("keeps a following action's antecedent separate from the prior postposed condition", () => {
+    const source = "Swallow 1 tablet if awake; unless vomiting drink water";
+    const swallow = parseInstructionActions("Swallow 1 tablet")[0];
+    const drink = parseInstructionActions("drink water")[0];
+    const offset = source.indexOf("drink water");
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+      actions: [swallow, { ...drink, span: { start: offset, end: source.length },
+        args: drink.args.map(arg => ({ ...arg, span: arg.span ? { start: arg.span.start + offset, end: arg.span.end + offset } : undefined })) }],
+      relations: [
+        { kind: AdviceRelation.If, toActionIndex: 0, text: "if awake", span: { start: 17, end: 25 } },
+        { kind: AdviceRelation.Unless, toActionIndex: 1, text: "unless vomiting", span: { start: 27, end: offset - 1 } }
+      ] };
+    expect(realizeInstructionGraph(graph, "en")).toMatch(/Swallow 1 tablet if awake; unless vomiting,? drink water/u);
+  });
+
+  it.each([["both ear canals", 2], ["ear canal", undefined]] as const)(
+    "retains the registered target count from semantic proposal %s", (site, count) => {
+      const source = "medicate selected locations";
+      const parsed = parsePublicSig(source, {
+        instructionActionMap: { sitecare: { code: "sitecare", semanticClass: "administration", display: "Treat", procedural: true } },
+        instructionSemanticResolvers: request => ({ actions: [{ action: "sitecare",
+          range: { start: 0, end: request.sourceText.length },
+          args: [{ role: "site", concept: site, range: { start: 9, end: request.sourceText.length } }] }] })
+      });
+      const original = parsed.meta.canonical.clauses[0].instructionGraph!;
+      const graphs = [original,
+        parseInstructionGraphExtension([buildInstructionGraphExtension(original)!])!,
+        fromFhirDosage(JSON.parse(JSON.stringify(parsed.fhir[0]))).meta.canonical.clauses[0].instructionGraph!,
+        parseInstructionGraphExtension(JSON.parse(JSON.stringify(parsed.fhirNext)).step[0].component[0].extension)!];
+      for (const graph of graphs) {
+        const siteArgument = graph.actions[0].args.find(arg => arg.role === AdviceArgumentRole.Site)!;
+        expect(siteArgument.coding?.code).toBe("181178004");
+        expect(siteArgument.administrationTargetCount).toBe(count);
+        if (count === undefined) expect(siteArgument).not.toHaveProperty("administrationTargetCount");
+        expect(siteArgument.text).toBe("selected locations");
+      }
+    });
+});

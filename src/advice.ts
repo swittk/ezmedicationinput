@@ -23,7 +23,7 @@ import { resolveSymptomDefinition } from "./symptom-terminology";
 import { getMedicationInstructionAction, medicationInstructionActionCodings, resolveMedicationInstructionAction } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { composeLocalizedRecords, localizedValue } from "./localization";
-import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
+import { getAdviceLocaleAdapter, matchAdviceSiteCoordination } from "./advice-locale-adapter";
 import { joinLocalizedTokens } from "./locale-realization";
 import { ACTION_COORDINATION_CONNECTOR_I18N, INSTRUCTION_NOMINAL_ARTICLES } from "./hpsg/lexical-classes";
 import {
@@ -1441,7 +1441,7 @@ function bodySiteAdviceArgument(text: string): AdviceArgument | undefined {
       i18n: { en: cleaned }
     };
   }
-  const match = getAdviceLocaleAdapter(inferMedicationLocale(withoutArticle)).siteCoordination?.(withoutArticle);
+  const match = matchAdviceSiteCoordination(withoutArticle, inferMedicationLocale(withoutArticle));
   if (!match) return undefined;
   const left = resolveOne(withoutNominalArticle(match.left));
   const right = resolveOne(withoutNominalArticle(match.right));

@@ -120,6 +120,8 @@ function buildBodySiteArgument(
     conceptId: resolved.canonical,
     coding: resolved.coding,
     codings: resolved.coding ? [resolved.coding] : undefined,
+    ...(resolved.definition?.administrationTargetCount !== undefined
+      ? { administrationTargetCount: resolved.definition.administrationTargetCount } : {}),
     i18n: withMedicationSourceI18n(sourceText, {
       en: resolved.englishObjectText,
       ...(resolved.definition?.i18n ?? {})

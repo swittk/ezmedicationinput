@@ -4364,7 +4364,7 @@ export function instructionGraphAdministrationTechnique(
   const unqualified = (action: AdviceFrame, index: number) =>
     action.polarity !== AdvicePolarity.Negate && action.modality === undefined &&
     !(action.relation && relationHasGrammarFeature(action.relation, "conditionScope")) &&
-    !graph?.relations?.some(relation => relation.toActionIndex === index &&
+    !graph?.relations?.some(relation => relation.fromActionIndex === undefined && relation.toActionIndex === index &&
       relationHasGrammarFeature(relation.kind, "conditionScope"));
   const occlusiveTopical = clause.route?.code === "6064005" &&
     clause.method?.coding?.code === "738991002" && actions.some((action, index) =>
@@ -6410,6 +6410,7 @@ function realizeInstructionGraphInternal(
     understood: boolean;
     actionIndex?: number;
     conditionTargetActionIndex?: number;
+    postposedCondition?: true;
     warning?: boolean;
     sourceReplayed?: boolean;
     completeAction?: boolean;
@@ -6778,8 +6779,9 @@ function realizeInstructionGraphInternal(
             relation.toActionIndex === node.actionIndex &&
             relation.span?.start === previous!.start && relation.span?.end === previous!.end)
         : undefined;
-      const postposedConditional = previous.understood && !node.understood &&
-        node.conditionTargetActionIndex === previous.actionIndex;
+      const postposedConditional = !node.understood && node.conditionTargetActionIndex !== undefined &&
+        (previous.understood ? node.conditionTargetActionIndex === previous.actionIndex
+          : previous.postposedCondition && node.conditionTargetActionIndex === previous.conditionTargetActionIndex);
       const discourseConnector = !previous.understood && node.understood &&
         ACTION_DISCOURSE_CONNECTORS.has(normalizedInstructionSurface(previous.text)) &&
         !graph.sourceText.slice(previous.end, node.start).trim();
@@ -6789,8 +6791,10 @@ function realizeInstructionGraphInternal(
           ? getInstructionActionLocaleAdapter(sourceLocale) : localeAdapter;
         output += adapter.conditionalContinuation(node.text,
           Boolean(target && !target.modality && target.polarity !== AdvicePolarity.Negate), previous.text);
-      } else if (postposedConditional) output += localeAdapter.postposedCondition(node.text, previous.text);
-      else if (discourseConnector) output += " " + localeAdapter.continuationText(node.text, true);
+      } else if (postposedConditional) {
+        output += localeAdapter.postposedCondition(node.text, previous.text);
+        node.postposedCondition = true;
+      } else if (discourseConnector) output += " " + localeAdapter.continuationText(node.text, true);
       else {
         const explicitRelation = previous.understood && node.understood
           ? graph.relations?.find(relation => relation.fromActionIndex === previous!.actionIndex &&

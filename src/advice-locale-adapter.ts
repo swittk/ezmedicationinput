@@ -48,6 +48,19 @@ export function getAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {
   return ADAPTERS.get(key) ?? ADAPTERS.get("en")!;
 }
 
+/** Recognize a connector independently of the languages of its two nouns. */
+export function matchAdviceSiteCoordination(text: string, locale: string): ReturnType<NonNullable<AdviceLocaleAdapter["siteCoordination"]>> {
+  const preferred = getAdviceLocaleAdapter(locale);
+  const direct = preferred.siteCoordination?.(text);
+  if (direct) return direct;
+  for (const adapter of ADAPTERS.values()) {
+    if (adapter === preferred) continue;
+    const match = adapter.siteCoordination?.(text);
+    if (match) return match;
+  }
+  return undefined;
+}
+
 function capitalizeSentence(value: string): string {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
 }

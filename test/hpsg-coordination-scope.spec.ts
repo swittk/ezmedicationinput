@@ -3205,6 +3205,19 @@ describe("quantified withholding target ownership", () => {
           expect(single).not.toMatch(/10 (?:mL|มิลลิลิตร)/u);
         }
       }
+      if (tail.includes("5 mL at 20:00")) {
+        expect(graph!.actions.filter(action => action.polarity === "negate").map(action => ({
+          amount: action.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity,
+          clock: action.args.find(arg => arg.role === AdviceArgumentRole.Time)?.normalized
+        }))).toEqual([
+          { amount: { value: 5, unit: "mL" }, clock: "20:00:00" },
+          { amount: { value: 10, unit: "mL" }, clock: "08:00:00" }
+        ]);
+        expect(english).toContain("If dizzy, do not take 5 mL at 20:00");
+        expect(english).toContain("If dizzy, do not take 10 mL at 08:00");
+        expect(english).not.toContain("do not take 5 mL at 08:00");
+        expect(english).not.toContain("do not take 10 mL at 20:00");
+      }
       if (tail.includes(", and")) {
         expect(english).toMatch(/If dizzy, do not take[^;]+; If dizzy, do not take/u);
         expect(english).not.toContain("then do not take");
