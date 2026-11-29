@@ -935,18 +935,7 @@ function explicitScalarDoseLexicalEnd(
       : "";
     if (DOSE_FRACTION_DENOMINATOR_WORDS.has(denominatorLower)) cursor += 1;
   }
-  while (cursor < limit) {
-    const connector = tokens[cursor];
-    const connectorLower = connector
-      ? normalizeTokenLower(connector).replace(/^[.,;:]+|[.,;:]+$/gu, "")
-      : "";
-    if (!DOSE_UNIT_CONNECTORS.has(connectorLower)) break;
-    cursor += 1;
-  }
-  if (cursor >= limit) return undefined;
-  const unitToken = tokens[cursor];
-  const unitLower = normalizeTokenLower(unitToken).replace(/^[.,;:]+|[.,;:]+$/gu, "");
-  return normalizeUnit(unitLower, options) ? cursor + 1 : undefined;
+  return directDoseUnitAfter({ tokens, options, limit }, cursor)?.end;
 }
 
 /**

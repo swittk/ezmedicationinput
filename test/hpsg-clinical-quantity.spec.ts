@@ -7609,3 +7609,54 @@ describe("review89 shared weight denominator classification", () => {
     }
   });
 });
+
+
+describe("review89 compound dose boundary ownership", () => {
+  const units = [
+    { first: "fingertip unit", second: "fingertip units", unit: "FTU", verb: "Apply" },
+    { first: "cm ribbon", second: "cm ribbons", unit: "cm ribbon", verb: "Apply" },
+    { first: "eye drop", second: "eye drops", unit: "drop", verb: "Instill" },
+    { first: "FTU", second: "FTU", unit: "FTU", verb: "Apply" },
+    { first: "FTU", second: "fingertip units", unit: "FTU", verb: "Apply" }
+  ];
+  const qualifiers = [
+    { text: "at most ", comparator: "<=" }, { text: "at least ", comparator: ">=" },
+    { text: "up to ", comparator: "<=" }, { text: "approximately ", comparator: "~" },
+    { text: "", comparator: undefined }
+  ];
+  const cases = units.flatMap(unit => qualifiers.flatMap(qualifier => ["", ","].map(separator => ({
+    ...unit, ...qualifier,
+    source: unit.verb + " 1 " + unit.first + " in the morning" + separator + " " + qualifier.text + "2 " + unit.second + " at night"
+  }))));
+  it.each(cases)("keeps both complete quantities and their schedules in $source", fixture => {
+    const parsed = parsePublicSig(fixture.source);
+    expect(parsed.meta.canonical.clauses.filter(clause => clause.dose).map(clause => clause.dose)).toEqual([
+      { value: 1, unit: fixture.unit },
+      { value: 2, unit: fixture.unit, ...(fixture.comparator ? { comparator: fixture.comparator } : {}) }
+    ]);
+    expect(parsed.fhir.map(dosage => dosage.timing?.repeat?.when)).toEqual([["MORN"], ["NIGHT"]]);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const saved = structuredClone(input), course = importCanonicalCourse(input);
+      const amounts = course.stages.flatMap(stage => stage.administrations.flatMap(member => member.amounts ?? []));
+      expect(amounts.map(amount => amount.quantity)).toMatchObject([
+        { value: 1, unit: fixture.unit },
+        { value: 2, unit: fixture.unit, ...(fixture.comparator ? { comparator: fixture.comparator } : {}) }
+      ]);
+      expect(input).toEqual(saved);
+    }
+  });
+  it.each([
+    { amount: "half a fingertip unit", value: 0.5, unit: "FTU", second: "fingertip units" },
+    { amount: "one and a half fingertip units", value: 1.5, unit: "FTU", second: "fingertip units" },
+    { amount: "1/2 fingertip unit", value: 0.5, unit: "FTU", second: "fingertip units" },
+    { amount: "one half cm ribbon", value: 0.5, unit: "cm ribbon", second: "cm ribbons" }
+  ])("keeps the complete fraction $amount beside its next dose", fixture => {
+    const parsed = parsePublicSig("Apply " + fixture.amount + " in the morning 2 " + fixture.second + " at night");
+    expect(parsed.meta.canonical.clauses.filter(clause => clause.dose).map(clause => clause.dose)).toEqual([
+      { value: fixture.value, unit: fixture.unit }, { value: 2, unit: fixture.unit }
+    ]);
+    expect(parsed.fhir.map(dosage => dosage.timing?.repeat?.when)).toEqual([["MORN"], ["NIGHT"]]);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+  });
+});
