@@ -923,7 +923,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     return persists ? `ยัง${body}` : body;
   },
   joinConditionLead(lead, body) { return `${lead}${body}`.trim(); },
-  conditionalContinuation(text, imperative) { return `${imperative ? "ให้" : ""}${text}`; },
+  conditionalContinuation(text, imperative) {
+    return `${imperative && !text.trim().startsWith("ให้") ? "ให้" : ""}${text}`;
+  },
   postposedCondition(text, precedingText) {
     // The realized action head owns joining even when its tail is a clock or
     // opaque material; a Latin fallback action still needs a word boundary.

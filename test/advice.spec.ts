@@ -10,7 +10,7 @@ import {
   parseAdditionalInstructions,
   realizeAdviceFramesText
 } from "../src/advice";
-import { parseInstructionActions, instructionGraphAdviceAssociation } from "../src/instruction-graph";
+import { parseInstructionActions, instructionGraphAdviceAssociation, realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
 import { importCanonicalCourse, projectCanonicalCourse } from "../src/index";
 import {
   AdviceArgumentRole,
@@ -1969,5 +1969,83 @@ describe("selected calendar argument refinement retains one warning occurrence",
       expect(input).toStrictEqual(before);
     }
     expect(current).toStrictEqual(saved);
+  });
+});
+
+
+describe("conditional advice localization ownership", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+  const forms = (course: CanonicalCourse) => {
+    const projected = projectCanonicalCourse(course);
+    return [course, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))];
+  };
+  it.each([
+    "If it causes nausea, you may take it with food.",
+    "If nausea occurs, you may take it with food.",
+    "If nauseated, take it with food."
+  ])("keeps a complete conditional phrase when localization is partial: %s", advice => {
+    const source = "Take 1 tablet daily at 09:00. " + advice;
+    const course = importCanonicalCourse(parsePublicSig(source));
+    const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+    const expected = advice.replace(/[.!?]+$/u, "");
+    expect(realizeInstructionAction(graph.actions[0], "th", graph)).toBe(expected);
+    expect(realizeInstructionGraph(graph, "th")).toContain(expected);
+    for (const input of forms(course)) {
+      const before = JSON.stringify(input);
+      const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(preview).toContain(expected);
+      expect(preview.split("; ข้อความเดิม:")[0].split(expected)).toHaveLength(2);
+      const current = importCanonicalCourse(input);
+      expect(current.instruction).toBe(source);
+      expect(current.stages).toHaveLength(1);
+      expect(current.stages[0].administrations[0].predicate).toBeUndefined();
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([
+        "2026-01-05T09:00:00+00:00", "2026-01-06T09:00:00+00:00", "2026-01-07T09:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 3, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each([false, true])("keeps fallback advice with its own phase (after successor %s)", after => {
+    const advice = "If it causes nausea, you may take it with food.";
+    const first = "Take 1 tablet daily at 09:00 for 3 days.";
+    const second = "Then take 2 tablets daily at 09:00 for 3 days.";
+    const source = after ? `${first} ${second} ${advice}` : `${first} ${advice} ${second}`;
+    const course = importCanonicalCourse(parsePublicSig(source));
+    for (const input of forms(course)) {
+      const before = JSON.stringify(input), current = importCanonicalCourse(input);
+      expect(current.stages.map(stage => stage.administrations[0].amounts![0].quantity!.value)).toEqual([1, 2]);
+      expect(current.stages.every(stage => stage.administrations[0].predicate === undefined)).toBe(true);
+      const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(preview).toContain(advice.replace(/\.$/u, ""));
+      expect(nextDueDoses(input, { ...query, limit: 8 })).toEqual([
+        "2026-01-05T09:00:00+00:00", "2026-01-06T09:00:00+00:00", "2026-01-07T09:00:00+00:00",
+        "2026-01-08T09:00:00+00:00", "2026-01-09T09:00:00+00:00", "2026-01-10T09:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 10, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 9, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each(["th", "th-TH"])("joins an authored Thai directive once in %s", locale => {
+    const source = "Take 1 tablet daily at 09:00. หากคลื่นไส้ ให้รับประทานพร้อมอาหาร";
+    const course = importCanonicalCourse(parsePublicSig(source));
+    const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+    expect(realizeInstructionAction(graph.actions[0], locale, graph)).toBe("หากคลื่นไส้ ให้รับประทานพร้อมอาหาร");
+    for (const input of forms(course)) {
+      const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+      expect(preview).toContain("หากคลื่นไส้ให้รับประทานพร้อมอาหาร");
+      expect(preview).not.toContain("ให้ให้");
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+    }
+  });
+  it("continues to localize a completely understood warning", () => {
+    const course = importCanonicalCourse(parsePublicSig("Take 1 tablet daily at 09:00. If dizzy, do not drive."));
+    for (const input of forms(course)) {
+      const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(preview).toContain("ถ้าเวียนศีรษะห้ามขับรถ");
+      expect(preview.split("; ข้อความเดิม:")[0]).not.toContain("If dizzy");
+    }
   });
 });

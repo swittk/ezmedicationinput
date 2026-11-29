@@ -4942,7 +4942,10 @@ function realizeAction(
 export function realizeInstructionAction(
   frame: AdviceFrame, locale = "en", graph?: CanonicalInstructionGraph
 ): string {
-  const text = realizeAction(frame, locale);
+  const sourceLocale = graph?.sourceLocale ?? "en";
+  const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
+  const targetLanguage = baseLanguageTag(locale) ?? locale.toLowerCase();
+  const actionLocale = locale;
   let actionIndex = graph?.relations?.length ? graph.actions.indexOf(frame) : -1;
   if (graph?.relations?.length && actionIndex < 0) {
     for (let index = 0; index < graph.actions.length; index++) {
@@ -4955,17 +4958,21 @@ export function realizeInstructionAction(
       actionIndex = index;
     }
   }
-  const inline = inlineInstructionCondition(frame, graph?.sourceLocale ?? "en", locale,
+  const inline = inlineInstructionCondition(frame, sourceLocale, actionLocale,
     graph?.relations, actionIndex >= 0 ? actionIndex : undefined);
-  if (!graph?.relations?.length || actionIndex < 0)
-    return inline ? attachInstructionGraphPrimaryConditions(text, [inline], locale) : text;
   const conditions: InstructionGraphPrimaryCondition[] = inline ? [inline] : [];
-  for (const relation of graph.relations) {
+  if (actionIndex >= 0) for (const relation of graph!.relations!) {
     if (relation.fromActionIndex !== undefined || relation.toActionIndex !== actionIndex) continue;
-    const condition = instructionGraphCondition(relation, frame, graph.sourceLocale ?? "en", locale);
+    const condition = instructionGraphCondition(relation, frame, sourceLocale, actionLocale);
     if (condition) conditions.push(condition);
   }
-  return attachInstructionGraphPrimaryConditions(text, conditions, locale);
+  // An untranslated condition and its action form one editable source phrase.
+  // Reuse the same typed realization so inherited modality/polarity survives.
+  if (sourceLanguage !== targetLanguage && frame.polarity !== AdvicePolarity.Negate &&
+      frame.polaritySource !== "shared" && hasUntranslatedThaiArgument(frame, locale) &&
+      conditions.some(condition => condition.sourceLocale !== undefined))
+    return realizeInstructionAction(frame, sourceLocale, graph);
+  return attachInstructionGraphPrimaryConditions(realizeAction(frame, actionLocale), conditions, actionLocale);
 }
 
 /** A rich source action can carry its own Manner/Time but no Amount because a
@@ -5780,7 +5787,7 @@ function localizeConditionRelationText(
   const targetLanguage = baseLanguageTag(targetLocale) ?? targetLocale.toLowerCase();
   if (sourceLanguage === targetLanguage) return text;
   const rawBody = conditionRelationBody(text, relation.kind);
-  if (!rawBody) return text;
+  if (!rawBody) return undefined;
   const sourceAdapter = getInstructionActionLocaleAdapter(sourceLocale);
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   const parsed = sourceAdapter.parseConditionPersistence(rawBody);
@@ -5789,18 +5796,18 @@ function localizeConditionRelationText(
   if (definition) {
     const symptom = localizedValue(definition.i18n, targetLocale) ??
       definition.text ?? definition.coding?.display;
-    if (!symptom) return text;
+    if (!symptom) return undefined;
     const conditionForm = localizedValue(definition.conditionI18n, targetLocale);
     body = targetAdapter.renderConditionBody(symptom, conditionForm, parsed.persists);
   } else {
     const concept = resolveMedicationInstructionConcept(parsed.body);
     const action = concept ? undefined : resolveMedicationInstructionAction(parsed.body);
-    if (!concept && !action) return text;
+    if (!concept && !action) return undefined;
     body = localizedValue(concept?.i18n, targetLocale) ??
       localizedValue(action?.i18n, targetLocale) ??
       concept?.display ?? action?.display;
   }
-  if (!body) return text;
+  if (!body) return undefined;
   const lead = localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind;
   return targetAdapter.joinConditionLead(lead, body);
 }
@@ -5811,6 +5818,8 @@ export interface InstructionGraphPrimaryCondition {
   position: "pre" | "post";
   start: number;
   imperative: boolean;
+  /** Present only when this condition retains untranslated source wording. */
+  sourceLocale?: string;
 }
 
 /** A negated action's inline condition uses the same condition realizer as edges.
@@ -5862,9 +5871,11 @@ function instructionGraphCondition(
           arg.role === AdviceArgumentRole.Free && arg.text.trim() === body)) return undefined;
     }
   }
-  const text = localizeConditionRelationText(relation, sourceLocale, targetLocale);
+  const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale);
+  const text = localized ?? trimSemanticText(relation.text);
   return text ? {
     text,
+    ...(localized === undefined ? { sourceLocale } : {}),
     position: relation.span && relation.span.end <= target.span.start ? "pre" : "post",
     start: relation.span?.start ?? target.span.end,
     imperative: !target.modality && target.polarity !== AdvicePolarity.Negate
@@ -6262,10 +6273,23 @@ function realizeInstructionGraphInternal(
     ? graph.primaryOwnership.administrationActionIndex ?? -1
     : primary ? graph.actions.findIndex(frame =>
       frame.span.start <= primary.start && primary.end <= frame.span.end) : -1;
+  const targetLanguage = baseLanguageTag(locale) ?? locale.toLowerCase();
+  const sourceLocale = graph.sourceLocale ?? "en";
+  const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
+  let sourceScopedActions: Set<number> | undefined;
   const temporalEdges = new Map<number, number[]>();
   let temporalOrderDiffersFromSource = false;
   for (const relation of graph.relations ?? []) {
-    if (relation.fromActionIndex === undefined) continue;
+    if (relation.fromActionIndex === undefined) {
+      if (sourceLanguage !== targetLanguage && relation.text && relation.toActionIndex !== undefined &&
+          relationHasGrammarFeature(relation.kind, "conditionScope") &&
+          localizeConditionRelationText(relation, sourceLocale, locale) === undefined &&
+          graph.actions[relation.toActionIndex]?.polarity !== AdvicePolarity.Negate &&
+          graph.actions[relation.toActionIndex]?.polaritySource !== "shared" &&
+          hasUntranslatedThaiArgument(graph.actions[relation.toActionIndex], locale))
+        (sourceScopedActions ??= new Set()).add(relation.toActionIndex);
+      continue;
+    }
     const from = relation.kind === AdviceRelation.After ? relation.toActionIndex : relation.fromActionIndex;
     const to = relation.kind === AdviceRelation.After ? relation.fromActionIndex : relation.toActionIndex;
     if (relation.kind !== AdviceRelation.After && relation.kind !== AdviceRelation.Before &&
@@ -6391,9 +6415,6 @@ function realizeInstructionGraphInternal(
     completeAction?: boolean;
     rowIndex?: number;
   }> = [];
-  const targetLanguage = baseLanguageTag(locale) ?? locale.toLowerCase();
-  const sourceLocale = graph.sourceLocale ?? "en";
-  const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
   for (const actionIndex of frames) {
     const sourceFrame = conditionTargets.get(actionIndex)!;
     const localizedOwner = localizedOwnerByAction?.get(actionIndex);
@@ -6451,11 +6472,15 @@ function realizeInstructionGraphInternal(
       (frame.span.end <= graph.primaryAdministrationSpan.start ||
        frame.span.start >= graph.primaryAdministrationSpan.end)
     );
+    // An opaque nominal and an untranslated condition retain a complete
+    // source phrase. Understood arguments and scoped prohibitions keep the
+    // existing compositional realizer. Whole-advice translations win above.
+    const actionLocale = sourceScopedActions?.has(actionIndex) ? sourceLocale : locale;
     const sourceFaithful = !editedPrimary && (
       options?.preferSourceText || secondaryAdministration ||
       frame.polarity === AdvicePolarity.Negate
     ) && frame.polaritySource !== "shared" &&
-      targetLanguage === sourceLanguage && sourceTextCoversFrameMeaning(frame)
+      (targetLanguage === sourceLanguage || actionLocale === sourceLocale) && sourceTextCoversFrameMeaning(frame)
       ? trimSemanticText(frame.sourceText)
       : undefined;
     const bindings = rowByAction?.get(actionIndex);
@@ -6514,10 +6539,10 @@ function realizeInstructionGraphInternal(
     }
     const direct = explicitWording ?? (binding && !graphOwnsWording
       ? preview!.render(binding.instruction) : undefined);
-    let graphText = direct ? undefined : sourceFaithful || realizeAction(frame, locale, options?.roundtripSafe === true);
+    let graphText = direct ? undefined : sourceFaithful || realizeAction(frame, actionLocale, options?.roundtripSafe === true);
     if (graphText && !sourceFaithful) {
-      const inline = inlineInstructionCondition(frame, graph.sourceLocale ?? "en", locale, graph.relations, actionIndex);
-      if (inline) graphText = attachInstructionGraphPrimaryConditions(graphText, [inline], locale);
+      const inline = inlineInstructionCondition(frame, sourceLocale, actionLocale, graph.relations, actionIndex);
+      if (inline) graphText = attachInstructionGraphPrimaryConditions(graphText, [inline], actionLocale);
     }
     const text = direct ? direct.trim().replace(/[.!?]+$/u, "") : graphText;
     if (text) {
@@ -6558,7 +6583,8 @@ function realizeInstructionGraphInternal(
       target.span.start <= relation.span.start && relation.span.end <= target.span.end);
     const targetNode = !relation.span || mayReplayCondition
       ? nodes.find(node => node.actionIndex === relation.toActionIndex) : undefined;
-    const condition = instructionGraphCondition(relation, target, graph.sourceLocale ?? "en", locale,
+    const conditionLocale = sourceScopedActions?.has(relation.toActionIndex) ? sourceLocale : locale;
+    const condition = instructionGraphCondition(relation, target, sourceLocale, conditionLocale,
       targetNode?.sourceReplayed);
     if (!condition) {
       if (targetNode?.sourceReplayed) {
@@ -6759,7 +6785,9 @@ function realizeInstructionGraphInternal(
         !graph.sourceText.slice(previous.end, node.start).trim();
       if (conditional) {
         const target = conditionTargets.get(node.actionIndex);
-        output += localeAdapter.conditionalContinuation(node.text,
+        const adapter = node.actionIndex !== undefined && sourceScopedActions?.has(node.actionIndex)
+          ? getInstructionActionLocaleAdapter(sourceLocale) : localeAdapter;
+        output += adapter.conditionalContinuation(node.text,
           Boolean(target && !target.modality && target.polarity !== AdvicePolarity.Negate));
       } else if (postposedConditional) output += localeAdapter.postposedCondition(node.text, previous.text);
       else if (discourseConnector) output += " " + localeAdapter.continuationText(node.text, true);
