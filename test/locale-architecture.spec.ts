@@ -9,12 +9,16 @@ import {
   resolveMedicationInstructionAction
 } from "../src/instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../src/instruction-concept-terminology";
-import { AdviceArgumentRole, AdviceRelation, RouteCode } from "../src/types";
+import { AdviceArgumentRole, AdviceRelation, RouteCode, type FhirDosage } from "../src/types";
 import { suggestSig } from "../src/suggest";
 import { localizeAdviceRelation } from "../src/relation-terminology";
 import { shouldJoinAdjacentSourceTokens } from "../src/locale-detection";
 import {
   getAdviceLocaleAdapter,
+  importCanonicalCourse,
+  parseSig,
+  projectCanonicalCourse,
+  registerSigLocalization,
   getInstructionActionLocaleAdapter,
   getMedicationLexerLocalePack,
   getSuggestLocaleAdapter,
@@ -30,6 +34,75 @@ import {
 } from "../src/index";
 
 describe("locale-extensible language architecture", () => {
+
+  it("uses the registered default course provider for generated wire durations while retaining authored labels", () => {
+    const original = resolveSigLocalization("en")!;
+    const scalar = parseSig("Take 1 tablet daily for 2 days");
+    expect(scalar.fhir[0].timing?.repeat?.boundsDuration).toMatchObject({
+      value: 2, unit: "days", code: "d", system: "http://unitsofmeasure.org"
+    });
+    try {
+      registerSigLocalization({
+        ...original,
+        course: {
+          ...original.course!,
+          timeUnit: (unit, value) => `registered-${unit}-${value}`
+        }
+      });
+      for (const source of [
+        "Take 1 tablet daily for 2 days",
+        "Take 1 tablet daily from 1 January 2027 for 2 days"
+      ]) {
+        const parsed = parseSig(source);
+        for (const row of [parsed.fhir[0], parsed.fhirNext.step![0].component![0]]) {
+          const duration = row.timing?.repeat?.boundsDuration ??
+            row.modifierExtension?.find(extension =>
+              extension.url === "urn:ezmedicationinput:StructureDefinition:medication-anchored-course-duration"
+            )?.valueQuantity;
+          expect(duration).toMatchObject({
+            value: 2, unit: "registered-d-2", code: "d", system: "http://unitsofmeasure.org"
+          });
+        }
+      }
+      const ranged = parseSig("Take 1 tablet daily for 1-2 weeks");
+      for (const row of [ranged.fhir[0], ranged.fhirNext.step![0].component![0]]) {
+        expect(row.timing?.repeat?.boundsRange).toMatchObject({
+          low: { value: 1, unit: "registered-wk-2", code: "wk", system: "http://unitsofmeasure.org" },
+          high: { value: 2, unit: "registered-wk-2", code: "wk", system: "http://unitsofmeasure.org" }
+        });
+      }
+      const authored: FhirDosage = {
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: {
+          frequency: 1, period: 1, periodUnit: "d",
+          boundsRange: {
+            low: { value: 1, unit: "authored lower day", code: "d", system: "http://unitsofmeasure.org" },
+            high: { value: 2, unit: "authored upper days", code: "d", system: "http://unitsofmeasure.org" }
+          }
+        } }
+      };
+      const before = JSON.stringify(authored);
+      const projected = projectCanonicalCourse(importCanonicalCourse(authored));
+      for (const row of [projected.fhir[0], projected.fhirNext.step![0].component![0]]) {
+        const range = row.modifierExtension?.find(extension =>
+          extension.url === "urn:ezmedicationinput:StructureDefinition:medication-anchored-course-duration"
+        );
+        expect(range?.extension?.find(endpoint => endpoint.url === "low")?.valueQuantity)
+          .toEqual(authored.timing!.repeat!.boundsRange!.low);
+        expect(range?.extension?.find(endpoint => endpoint.url === "high")?.valueQuantity)
+          .toEqual(authored.timing!.repeat!.boundsRange!.high);
+      }
+      for (const wire of [projected.fhir, projected.fhirNext]) {
+        const fresh = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+        expect(fresh.stages[0].administrations[0].schedule?.recurrence?.courseLengthRange)
+          .toEqual(authored.timing!.repeat!.boundsRange);
+      }
+      expect(JSON.stringify(authored)).toBe(before);
+    } finally {
+      registerSigLocalization(original);
+    }
+  });
+
   it("uses arbitrary BCP-47-ish locale keys with base-language fallback", () => {
     expect(localizedValue({ ja: "日本語", lo: "ລາວ" }, "ja-JP")).toBe("日本語");
     expect(localizedValue({ ja: "日本語", lo: "ລາວ" }, "lo-LA")).toBe("ລາວ");

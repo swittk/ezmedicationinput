@@ -1,4 +1,4 @@
-import { ENGLISH_COURSE } from "../locales/course/en";
+import { resolveCourseLanguage } from "../i18n";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationExtension,
   bodySiteSpatialRelationForWire, parseBodySiteSpatialRelationExtension } from "../body-site-spatial";
@@ -2290,7 +2290,7 @@ function serializeDuration(q: CanonicalMeasure): FhirR6Quantity {
   const unit = q.code ?? q.unit ?? "";
   return {
     ...q,
-    unit: ENGLISH_COURSE.timeUnit(unit, q.value ?? 2) ?? q.unit,
+    unit: resolveCourseLanguage().timeUnit(unit, q.value ?? 2) ?? q.unit,
     system: q.system ?? "http://unitsofmeasure.org",
     code: unit,
   };

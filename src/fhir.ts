@@ -1,4 +1,4 @@
-import { ENGLISH_COURSE } from "./locales/course/en";
+import { resolveCourseLanguage } from "./i18n";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity } from "./canonical/compile";
 import { resolveBodySiteRestrictionPredicate } from "./body-site-grammar";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
@@ -1338,7 +1338,7 @@ function buildFhirDoseRange(range: CanonicalDoseRange, unit: string | undefined)
 }
 
 function describeDurationUnit(unit: FhirPeriodUnit, value: number | undefined): string {
-  return ENGLISH_COURSE.timeUnit(unit, value ?? 2) ?? unit;
+  return resolveCourseLanguage().timeUnit(unit, value ?? 2) ?? unit;
 }
 
 function extensionChild(
