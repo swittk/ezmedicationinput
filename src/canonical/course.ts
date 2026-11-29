@@ -396,12 +396,12 @@ export function numericAdministrationLimits(
   for (const limit of a.limits ?? []) {
     if (limit.scope !== "administration" && limit.scope !== "lifetime") continue;
     const bound = limit.amount;
-    // An open administration ceiling can be compared with a fixed dose or
-    // bound a range; selecting the constraint does not replace the dose.
-    const strictAdministrationMaximum = limit.scope === "administration" && bound?.comparator === "<";
+    // Open upper bounds retain their operator; the execution owner decides
+    // which complete administrations fit without replacing the authored dose.
+    const strictMaximum = bound?.comparator === "<";
     if (limit.period || limit.expression || bound?.value === undefined ||
         !Number.isFinite(bound.value) || bound.value < 0 ||
-        (bound.comparator && bound.comparator !== "~" && bound.comparator !== "<=" && !strictAdministrationMaximum)) {
+        (bound.comparator && bound.comparator !== "~" && bound.comparator !== "<=" && !strictMaximum)) {
       multiple = true;
       continue;
     }
@@ -428,12 +428,14 @@ export function numericAdministrationLimits(
     }
     if (limit.scope === "administration") {
       administrationUnit ??= target;
-      if (value < administrationValue || value === administrationValue && strictAdministrationMaximum && administration?.comparator !== "<") {
+      if (value < administrationValue || value === administrationValue && strictMaximum && administration?.comparator !== "<") {
         administration = bound; administrationValue = value;
       }
     } else {
       lifetimeUnit ??= target;
-      if (value < lifetimeValue) { lifetime = bound; lifetimeValue = value; }
+      if (value < lifetimeValue || value === lifetimeValue && strictMaximum && lifetime?.comparator !== "<") {
+        lifetime = bound; lifetimeValue = value;
+      }
     }
   }
   return { administration, lifetime, multiple };

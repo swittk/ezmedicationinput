@@ -1,3 +1,4 @@
+import { getQuantityComparator } from "../src/fhir-quantity-operator";
 import type { MedicationCondition } from "../src/types";
 import { describe, expect, it } from "vitest";
 import { parseSig as parsePublicSig, nextDueDoses, calculateTotalUnits, evaluateMedicationCondition, toDosageDetails, toFhirR5Dosages, formatSig, formatParseBatch } from "../src/index";
@@ -7021,5 +7022,132 @@ describe("RelativeTime exact unitless zero boundaries", () => {
       expect(JSON.stringify(dosage)).toBe(before);
     }
     expect(JSON.stringify(current)).toBe(original);
+  });
+});
+
+
+describe("shared execution policy for qualified limits and authored opportunities", () => {
+  const quantity = (value: number) => ({ value, unit: "tab" });
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 9 };
+  const views = (input: CanonicalCourse | FhirR6DosageInstruction | FhirDosage[]) => {
+    const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    return [native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)];
+  };
+
+  it.each([
+    { operator: "<" as const, dose: 1, limit: 4, prior: 0, expected: 3 },
+    { operator: "<=" as const, dose: 1, limit: 4, prior: 0, expected: 4 },
+    { operator: "<" as const, dose: 1, limit: 4, prior: 1, expected: 2 },
+    { operator: "<=" as const, dose: 1, limit: 4, prior: 1, expected: 3 },
+    { operator: "<" as const, dose: 2, limit: 5, prior: 0, expected: 4 },
+    { operator: "<" as const, dose: 2, limit: 4, prior: 0, expected: 2 }
+  ])("counts whole fixed doses below lifetime $operator $limit with $prior prior administrations", ({ operator, dose, limit, prior, expected }) => {
+    const note = { url: "urn:clinic:lifetime-note", valueString: "authored limit" };
+    const cap = { value: limit, unit: "tab", comparator: operator, extension: [note] };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: quantity(dose) }],
+      timing: { repeat: { count: 5, frequency: 1, period: 1, periodUnit: Unit.Day, timeOfDay: ["09:00:00"] } },
+      safety: { doseLimit: [{ scope: "lifetime", valueQuantity: cap }] }
+    }] }] };
+    for (const input of views(source)) {
+      const before = structuredClone(input);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 5, durationUnit: "d",
+        ...(prior ? { priorDoseTimes: ["2026-01-04T09:00:00Z"] } : {}) }).totalUnits).toBe(expected);
+      // A supply allowance does not add a new lifetime scheduling veto.
+      expect(nextDueDoses(input, query)).toHaveLength(5);
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(projected.fhirNext.step![0].component[0].safety!.doseLimit![0].valueQuantity).toEqual(cap);
+      const strictCap = projected.fhir[0].maxDosePerLifetime!;
+      expect(strictCap).toMatchObject({ value: limit, unit: "tab" });
+      expect(strictCap.comparator).toBeUndefined();
+      expect(getQuantityComparator(strictCap)).toBe(operator);
+      expect(strictCap.extension).toContainEqual(note);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each([false, true])("uses the same alternate-day grid for weekly and daily QOD forms, authored clock=%s", authoredClock => {
+    const from = "2026-01-05T12:00:00Z";
+    const options = { ...query, from, orderedAt: from, frequencyDefaults: { byCode: { QOD: ["09:00"] } } };
+    const expected = [7, 9, 11, 13, 15, 17, 19, 21, 23].map(day => `2026-01-${String(day).padStart(2, "0")}T09:00:00+00:00`);
+    for (const [period, periodUnit] of [[14, Unit.Day], [2, Unit.Week]] as const) {
+      const recurrence = { frequency: 7, period, periodUnit, ...(authoredClock ? { clocks: ["09:00:00"] } : {}) };
+      const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ kind: "administration",
+        amounts: [{ quantity: quantity(1) }], schedule: { recurrence,
+          code: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QOD" }] } }
+      }] }] };
+      for (const input of views(course)) {
+        const before = structuredClone(input);
+        expect(nextDueDoses(input, options)).toEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 16, durationUnit: "d" }).totalUnits).toBe(8);
+        expect(importCanonicalCourse(input).stages[0].administrations[0].schedule!.recurrence).toMatchObject(recurrence);
+        expect(input).toEqual(before);
+      }
+    }
+  });
+
+  it.each([
+    { morning: 4, evening: 1, countMax: 2, oneDay: 2, nextDay: true },
+    { morning: 4, evening: 3, countMax: 2, oneDay: 3, nextDay: false },
+    { morning: 4, evening: 4, countMax: 2, oneDay: 4, nextDay: false },
+    { morning: 1, evening: 4, countMax: 2, oneDay: 3, nextDay: false },
+    { morning: 1, evening: 4, countMax: 1, oneDay: 2, nextDay: false }
+  ])("uses each shared ranged member's own rolling cap: $morning/$evening, count $countMax", ({ morning, evening, countMax, oneDay, nextDay }) => {
+    const member = (clock: string, cap: number): CanonicalAdministration => ({ kind: "administration",
+      amounts: [{ range: { low: quantity(1), high: quantity(2) } }],
+      schedule: { recurrence: { clocks: [clock], sharedCount: { groupId: "morning-evening", countMax } } },
+      limits: [{ scope: "period", amount: quantity(cap), period: { value: 24, unit: "h" } }] });
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [member("08:00:00", morning), member("20:00:00", evening)] }] };
+    for (const input of views(course)) {
+      const before = structuredClone(input);
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual(countMax === 1
+        ? ["2026-01-05T08:00:00+00:00"]
+        : ["2026-01-05T08:00:00+00:00", nextDay ? "2026-01-06T08:00:00+00:00" : "2026-01-05T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(oneDay);
+      // Later eligible opportunities may attain the full count/range bound.
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 30, durationUnit: "d" }).totalUnits).toBe(countMax * 2);
+      expect(importCanonicalCourse(input).stages[0].administrations.map(a => a.limits![0].amount!.value)).toEqual([morning, evening]);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each(["fixed", "range", "capped-range", "shared-course", "unanchored"] as const)("keeps the meal opportunity set in the %s upper-frequency supply plan", kind => {
+    const anchored = kind !== "unanchored", ranged = kind === "range" || kind === "capped-range";
+    const source: FhirDosage = {
+      doseAndRate: [ranged ? { doseRange: { low: quantity(1), high: quantity(2) } } : { doseQuantity: quantity(1) }],
+      timing: { repeat: { frequency: 1, frequencyMax: 2, period: 1, periodUnit: Unit.Day,
+        ...(anchored ? { when: [EventTiming["Before Breakfast"]] } : {}) } },
+      ...(kind === "capped-range" ? { maxDosePerPeriod: [{ numerator: quantity(4), denominator: { value: 24, unit: "h" } }] } : {})
+    };
+    const native: CanonicalCourse = kind === "shared-course" ? {
+      kind: "course", stages: [{ administrations: [EventTiming["Before Breakfast"], EventTiming["Before Lunch"]].map(anchor => ({
+        kind: "administration", amounts: [{ quantity: quantity(1) }], schedule: { recurrence: {
+          frequency: 1, frequencyMax: 2, period: 1, periodUnit: Unit.Day, anchors: [anchor],
+          sharedCount: { groupId: "meals", countMax: 2 }
+        } }
+      })) }]
+    } : importCanonicalCourse([source]);
+    const options = { ...query, eventClock: { ACM: "07:30", ACD: "11:30", ACV: "17:30" } };
+    for (const input of views(native)) {
+      const before = structuredClone(input);
+      expect(calculateTotalUnits({ dosage: input, ...options, from: "2026-01-05T08:00:00Z", durationValue: 1, durationUnit: "h" }).totalUnits).toBe(anchored ? 0 : 1);
+      expect(calculateTotalUnits({ dosage: input, ...options, from: "2026-01-05T07:00:00Z", durationValue: 1, durationUnit: "h" }).totalUnits).toBe(anchored ? ranged ? 2 : 1 : 0);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each([{ days: 3, pause: true, start: 10, total: 14 }, { days: 2, pause: true, start: 9, total: 12 },
+    { days: 3, pause: false, start: 8, total: 14 }])("starts after the complete coordinated phase and its pause: $days/$pause", ({ days, pause, start, total }) => {
+    const sig = `1 tablet at 08:00 daily for 2 days and 2 tablets at 20:00 daily for ${days} days, ${pause ? "then stop for 2 days, " : ""}then 3 tablets daily at 08:00 for 2 days`;
+    const parsed = parsePublicSig(sig);
+    for (const input of views(importCanonicalCourse(parsed))) {
+      const before = structuredClone(input), expectedStart = `2026-01-${String(start).padStart(2, "0")}T08:00:00+00:00`;
+      const due = nextDueDoses(input, { ...query, limit: 12 });
+      expect(due.slice(-2)).toEqual([expectedStart, `2026-01-${String(start + 1).padStart(2, "0")}T08:00:00+00:00`]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 9, durationUnit: "d" }).totalUnits).toBe(total);
+      if (pause) expect(calculateTotalUnits({ dosage: input, ...query, from: `2026-01-${String(days + 5).padStart(2, "0")}T00:00:00Z`, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(0);
+      expect(importCanonicalCourse(input).instruction).toBe(sig);
+      expect(input).toEqual(before);
+    }
   });
 });

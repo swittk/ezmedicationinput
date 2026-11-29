@@ -632,7 +632,7 @@ export function scopeSequentialPhaseSemantics(
           lengths.every((value): value is number => value !== undefined)) {
         const phaseStart = priorStart + Math.max(...lengths) + phasePauseDays;
         relativePhaseStarts.set(edge.to, phaseStart);
-        if (phasePauseDays && lengths.every(length => length === lengths[0])) {
+        if (phasePauseDays) {
           for (const member of next) {
             const clause = states[member]?.primaryClause;
             const schedule = clause?.schedule;
