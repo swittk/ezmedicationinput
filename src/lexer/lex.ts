@@ -1,10 +1,12 @@
 import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
-  RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, parseClockToken } from "../hpsg/lexical-classes";
+  RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS,
+  COMPACT_LIST_SEPARATORS, parseClockToken, coordinationConnectorKind } from "../hpsg/lexical-classes";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { scanSurfaceTokens } from "./surface";
 import { applyLocaleLexicon } from "./locale";
+import { hasPrecedingMedicationAmount } from "../hpsg/quantity-lexicon";
 
 const PER_SLASH_UNITS = new Set(lexicalVocabulary.compactLexicalFeatures.perSlashUnits);
 
@@ -407,21 +409,38 @@ function trySlashUnitExpansion(
 function tryNumericSlashToken(
   surfaces: SurfaceToken[],
   index: number,
-  input: string
+  input: string,
+  preceding: readonly LexToken[]
 ): { tokens: LexToken[]; nextIndex: number } | undefined {
   const left = surfaces[index];
   const slash = surfaces[index + 1];
   const right = surfaces[index + 2];
 
-  // Only the clock/fraction ambiguity asks the registered lexer pack for its
-  // preceding lexical head. Ordinary numeric fractions keep their cheap path.
+  // A complete preceding amount licenses the same bare clock as HPSG. Ask
+  // the shared amount owner only at the clock/fraction ambiguity, before a
+  // fraction could consume the clock and following administration together.
   const lead = surfaces[index - 1];
   if (isSurfaceText(left) && lead && slash?.original.startsWith("/") &&
       parseClockToken(buildToken(left.original, [left], input))) {
     const head = buildToken(lead.original, [lead], input);
     const canonicalHead = CLOCK_LEAD_TOKENS.has(head.lower) ? head :
       applyLocaleLexicon([head], input)[0];
-    if (canonicalHead && CLOCK_LEAD_TOKENS.has(canonicalHead.canonical ?? canonicalHead.lower)) {
+    let clock = canonicalHead && CLOCK_LEAD_TOKENS.has(canonicalHead.canonical ?? canonicalHead.lower);
+    if (!clock) {
+      const prefix = applyLocaleLexicon(preceding, input);
+      // A new coordinated quantity retains its numeric numerator. A period
+      // can still belong to the preceding unit or qualifier abbreviation.
+      let start = prefix.length;
+      while (start > 0) {
+        const token = prefix[start - 1], lower = token.canonical ?? token.lower;
+        if (coordinationConnectorKind(lower) !== "unknown" || COMPACT_LIST_SEPARATORS.has(lower) ||
+            (token.kind === LexKind.Separator && lower !== ".")) break;
+        start--;
+      }
+      const tokens = start ? prefix.slice(start) : prefix;
+      clock = hasPrecedingMedicationAmount({ tokens }, tokens.length);
+    }
+    if (clock) {
       return { tokens: [{ ...buildToken(left.original, [left], input), kind: LexKind.TimeLike }], nextIndex: index + 1 };
     }
   }
@@ -645,7 +664,7 @@ export function lexInput(input: string): LexToken[] {
       continue;
     }
 
-    const fraction = tryNumericSlashToken(surfaces, index, input);
+    const fraction = tryNumericSlashToken(surfaces, index, input, output);
     if (fraction) {
       output.push(...fraction.tokens);
       index = fraction.nextIndex;

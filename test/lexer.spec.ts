@@ -261,3 +261,90 @@ describe("reviewed locale clock fraction ownership", () => {
     } finally { registerReviewedClockPack(previous); }
   });
 });
+
+
+describe("complete quantity ownership before slash-coordinated clocks", () => {
+  const heads = [
+    { name: "English immediate", prefix: "Take 1 tablet at ", suffix: " tablets at 22:00" },
+    { name: "English bare", prefix: "Take 1 tablet ", suffix: " tablets at 22:00" },
+    { name: "English qualified about", prefix: "Take 1 tablet at about ", suffix: " tablets at 22:00" },
+    { name: "English qualified around", prefix: "Take 1 tablet at around ", suffix: " tablets at 22:00" },
+    { name: "Thai immediate", prefix: "รับประทาน 1 เม็ด เวลา ", suffix: " เม็ด เวลา 22:00" },
+    { name: "Thai bare", prefix: "รับประทาน 1 เม็ด ", suffix: " เม็ด เวลา 22:00" }
+  ];
+  it.each(heads.flatMap(head => ["08.00", "20.00"].flatMap(clock =>
+    ["/2", "/ 2"].map(slash => ({ ...head, clock, slash })))))(
+    "keeps $name $clock before $slash as a complete clock", ({ prefix, suffix, clock, slash }) => {
+      const source = prefix + clock + " " + slash + suffix;
+      const tokens = lexInput(source);
+      expect(tokens.find(token => token.sourceText === clock)).toMatchObject({
+        kind: LexKind.TimeLike, sourceStart: prefix.length, sourceEnd: prefix.length + clock.length
+      });
+      expect(tokens.some(token => token.sourceText?.includes(clock) && token.sourceText.includes("/"))).toBe(false);
+      const parsed = reviewedClockSig(source);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members.map(member => [member.amounts?.[0].quantity?.value, member.schedule?.recurrence?.clocks]))
+          .toEqual([[1, [clock.replace(".", ":") + ":00"]], [2, ["22:00:00"]]]);
+      }
+    }
+  );
+  it.each(["1.25", "0.50", "08.00"].flatMap(numerator =>
+    ["/2", " /2", " / 2"].map(slash => ({ numerator, slash }))))(
+    "retains the complete decimal fraction $numerator$slash", ({ numerator, slash }) => {
+      const source = "Take " + numerator + slash + " tablets";
+      const fraction = lexInput(source).find(token => token.sourceText === numerator + slash);
+      expect(fraction).toMatchObject({ kind: LexKind.Number, value: Number(numerator) / 2,
+        sourceStart: 5, sourceEnd: 5 + numerator.length + slash.length });
+      const parsed = reviewedClockSig(source);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.[0].quantity?.value).toBe(Number(numerator) / 2);
+        expect(members[0].schedule?.recurrence?.clocks ?? []).toEqual([]);
+      }
+    }
+  );
+  it.each([
+    { amount: "1.25 to 2.50 mL", low: 1.25, high: 2.5 },
+    { amount: "between 1 and 2 mL", low: 1, high: 2 }
+  ].flatMap(amount => ["/5", "/ 5"].map(slash => ({ ...amount, slash }))))(
+    "uses the complete preceding range $amount before $slash", ({ amount, low, high, slash }) => {
+      const parsed = reviewedClockSig("Take " + amount + " 08.00 " + slash + " mL at 22:00");
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(2);
+        expect(members[0].amounts?.[0].range).toMatchObject({ low: { value: low, unit: "mL" }, high: { value: high, unit: "mL" } });
+        expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+        expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+        expect(members[1].schedule?.recurrence?.clocks).toEqual(["22:00:00"]);
+      }
+    }
+  );
+  it.each(["Take 1 tablet and ", "Take 1 tablet then ", "Take 1 tablet; ", "Take 1 tablet; take ", "Take 1 tablet at 08:00 / "])(
+    "keeps a new quantity constituent after %s numeric", prefix => {
+      for (const amount of ["1.25 /2", "0.50 / 2"]) {
+        const source = prefix + amount + " tablets at 22:00";
+        expect(lexInput(source).find(token => token.sourceText === amount)).toMatchObject({
+          kind: LexKind.Number, value: amount.startsWith("1.25") ? 0.625 : 0.25,
+          sourceStart: prefix.length, sourceEnd: prefix.length + amount.length
+        });
+      }
+    }
+  );
+
+  it("uses the registered unit meaning for a preceding complete amount", () => {
+    const previous = reviewedClockPack("th")!;
+    registerReviewedClockPack({ ...previous, apply: (tokens, input) => previous.apply(tokens, input)
+      .map(token => token.lower === "clinicportion" ? { ...token, canonical: "tab" } : token) });
+    try {
+      const parsed = reviewedClockSig("รับประทาน 1 clinicportion 08.00 /2 clinicportion เวลา 22:00");
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        expect(reviewedClockCourse(input).stages.flatMap(stage => stage.administrations)
+          .map(member => [member.amounts?.[0].quantity?.value, member.schedule?.recurrence?.clocks]))
+          .toEqual([[1, ["08:00:00"]], [2, ["22:00:00"]]]);
+      }
+    } finally { registerReviewedClockPack(previous); }
+  });
+
+});

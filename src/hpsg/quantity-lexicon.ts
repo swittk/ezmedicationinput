@@ -1,0 +1,144 @@
+import { LexKind } from "../lexer/token-types";
+import type { Token } from "../parser-state";
+import type { ParseOptions } from "../types";
+import { normalizeUnit } from "../unit-lexicon";
+import { isMedicationAdministrationMethod } from "./method-lexicon";
+import type { HpsgSign } from "./signature";
+import {
+  normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
+  additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt,
+  DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_UNIT_CONNECTORS, COMPOUND_DOSE_UNITS,
+  ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, coordinationConnectorKind
+} from "./lexical-classes";
+
+/** Complete amount morphology is available before grammar construction. The
+ * optional admitted signs preserve the richer HPSG lookahead's ownership. */
+export interface QuantityLexicalContext {
+  tokens: readonly Token[];
+  options?: ParseOptions;
+  limit?: number;
+  state?: { consumed: ReadonlySet<number> };
+  clinicalCache?: { quantityLookahead?: ReadonlyMap<number, readonly HpsgSign[]> };
+}
+
+export function quantityTokenAvailable(context: QuantityLexicalContext, index: number): boolean {
+  const token = context.tokens[index];
+  return Boolean(token && index < (context.limit ?? context.tokens.length) &&
+    !context.state?.consumed.has(token.index));
+}
+
+export function doseNumberValue(token: Token | undefined): number | undefined {
+  if (!token) return undefined;
+  return token.kind === LexKind.Number && token.value !== undefined
+    ? token.value
+    : DOSE_NUMBER_WORDS.get(normalizeTokenLower(token));
+}
+
+/** One plain numeric daughter shared by active amounts, carrier volumes and limits. */
+export function plainClinicalNumberAt(context: QuantityLexicalContext, start: number, initial?: number) {
+  const token = context.tokens[start];
+  if (!token || !quantityTokenAvailable(context, start)) return undefined;
+  const limit = context.limit ?? context.tokens.length;
+  const value = initial ?? doseNumberValue(token) ?? DOSE_FRACTION_WORDS.get(normalizeTokenLower(token));
+  if (value === undefined) return undefined;
+  const mixed = additiveDoseNumberAt(context.tokens, start, limit, value);
+  const fraction = mixed ? undefined : fractionalDoseNumberAt(context.tokens, start, limit, value);
+  const complete = mixed ?? fraction ?? millionDoseNumberAt(context.tokens, start, limit, value);
+  const numericIndex = complete?.numericIndex ?? start;
+  for (let index = start + 1; index <= numericIndex; index++)
+    if (!quantityTokenAvailable(context, index)) return undefined;
+  return { value: complete?.value ?? value, numericIndex, mixed: Boolean(mixed), fractional: Boolean(mixed || fraction) };
+}
+
+/** The optional article or partitive belongs to the following medication unit. */
+export function doseUnitIndexAfter(context: QuantityLexicalContext, start: number): number | undefined {
+  let cursor = start;
+  while (quantityTokenAvailable(context, cursor) &&
+      DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
+  return quantityTokenAvailable(context, cursor) ? cursor : undefined;
+}
+
+const compoundDoseUnitsByHead = new Map<string, typeof COMPOUND_DOSE_UNITS>();
+for (const definition of COMPOUND_DOSE_UNITS) {
+  const definitions = compoundDoseUnitsByHead.get(definition.head) ?? [];
+  definitions.push(definition);
+  compoundDoseUnitsByHead.set(definition.head, definitions);
+}
+
+/** Explicit compound medication units share one declared lexical span. Context-
+ * licensed bare units remain the responsibility of their admitting construction. */
+export function compoundDoseUnitAt(
+  context: QuantityLexicalContext, start: number
+): { unit: string; end: number } | undefined {
+  if (!quantityTokenAvailable(context, start)) return undefined;
+  const definitions = compoundDoseUnitsByHead.get(normalizeTokenLower(context.tokens[start]));
+  if (!definitions) return undefined;
+  for (const definition of definitions) {
+    for (const sequence of definition.tailSequences ?? []) {
+      let end = start + 1;
+      for (const word of sequence) {
+        if (!quantityTokenAvailable(context, end) || normalizeTokenLower(context.tokens[end]) !== word) break;
+        end++;
+      }
+      if (end === start + 1 + sequence.length) return { unit: definition.unit, end };
+    }
+    const next = start + 1;
+    if (quantityTokenAvailable(context, next) &&
+        definition.tails.indexOf(normalizeTokenLower(context.tokens[next])) !== -1)
+      return { unit: definition.unit, end: next + 1 };
+  }
+  return undefined;
+}
+
+export function directDoseUnitAfter(
+  context: QuantityLexicalContext, start: number
+): { unit: string; end: number } | undefined {
+  const cursor = doseUnitIndexAfter(context, start);
+  if (cursor === undefined) return undefined;
+  const compound = compoundDoseUnitAt(context, cursor);
+  if (compound) return compound;
+  const unit = normalizeUnit(normalizeTokenLower(context.tokens[cursor]), context.options);
+  return unit ? { unit, end: cursor + 1 } : undefined;
+}
+
+/** A complete medication amount owns its numeric daughters, connectors and unit.
+ * Consumers use the same bounded end before considering another constituent. */
+export function medicationAmountAt(
+  context: QuantityLexicalContext, index: number
+): { end: number } | undefined {
+  const token = context.tokens[index];
+  if (!token || !quantityTokenAvailable(context, index)) return undefined;
+  // Reuse an admitted dimensional daughter before ordinary amount morphology.
+  const quantities = context.clinicalCache?.quantityLookahead?.get(index);
+  if (quantities) for (const sign of quantities)
+    if (sign.synsem.head.dose?.clinicalQuantity?.representation === "dose") return { end: sign.span.end };
+  const limit = context.limit ?? context.tokens.length;
+  const range = doseRangeNumberAt(context.tokens, index, limit);
+  const number = range ? undefined : plainClinicalNumberAt(context, index);
+  if (range || number) {
+    const numericIndex = range?.numericIndex ?? number!.numericIndex;
+    for (let cursor = index + 1; cursor <= numericIndex; cursor++)
+      if (!quantityTokenAvailable(context, cursor)) return undefined;
+    return directDoseUnitAfter(context, numericIndex + 1);
+  }
+  if (token.kind !== LexKind.Word) return undefined;
+  const lower = normalizeTokenLower(token);
+  const qualified = doseComparatorNumberAt(context.tokens, index, limit, lower);
+  const attached = qualified ? undefined : attachedNumberUnitAt(lower);
+  const rawUnit = qualified?.rawUnit ?? attached?.rawUnit;
+  if (rawUnit) return normalizeUnit(rawUnit, context.options)
+    ? { end: (qualified?.numericIndex ?? index) + 1 } : undefined;
+  return qualified ? directDoseUnitAfter(context, qualified.numericIndex + 1) : undefined;
+}
+
+export function hasPrecedingMedicationAmount(context: QuantityLexicalContext, before: number): boolean {
+  for (let index = before - 1; index >= 0; index--) {
+    const lower = normalizeTokenLower(context.tokens[index]);
+    if (ACTION_SEQUENCE_MARKERS.has(lower) || HARD_SEGMENT_BOUNDARY_TOKENS.has(lower) ||
+        coordinationConnectorKind(lower) === "disjunction" ||
+        isMedicationAdministrationMethod(lower, context.options)) return false;
+    if (medicationAmountAt(context, index)) return true;
+  }
+  return false;
+}
+
