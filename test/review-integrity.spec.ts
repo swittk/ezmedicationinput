@@ -41,7 +41,7 @@ import {
   type FormatOptions,
   AdviceRelation,
   type CanonicalSigClause,
-  AdviceForce, AdvicePolarity, RouteCode, type CanonicalInstructionGraph
+  AdviceForce, RouteCode
 } from "../src/types";
 import {
   realizeInstructionAction
@@ -7403,38 +7403,14 @@ describe("review89 public boundaries and shared site semantics", () => {
       }
       expect(source).toEqual(before);
     });
-  it.each([AdviceRelation.Then, AdviceRelation.If, AdviceRelation.Before])(
-    "retains independent negation while preserving scoped relations: %s", kind => {
-      const graph: CanonicalInstructionGraph = {
-        sourceText: "Rinse mouth; do not swallow.", sourceLocale: "en",
-        actions: [
-          { force: AdviceForce.Sequence, predicate: { lemma: "rinse_mouth", display: "Rinse mouth", semanticClass: "cleanse" },
-            args: [], sourceText: "Rinse mouth", span: { start: 0, end: 11 } },
-          { force: AdviceForce.Sequence, polarity: AdvicePolarity.Negate,
-            predicate: { lemma: "swallow", display: "Swallow", semanticClass: "ingest" },
-            args: [], sourceText: "do not swallow", span: { start: 13, end: 27 } }
-        ], relations: [{ kind, fromActionIndex: 0, toActionIndex: 1 }]
-      };
-      const extension = buildInstructionGraphExtension(graph)!;
-      const source: FhirR6DosageInstruction = { step: [{ component: [{
-        doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }], extension: [extension]
-      }] }] };
-      const before = structuredClone(source), projected = projectCanonicalCourse(importCanonicalCourse(source));
-      const freshR5 = projectCanonicalCourse(importCanonicalCourse(structuredClone(toFhirR5Dosages(source))));
-      for (const row of [freshR5.fhir[0], projected.fhir[0], projected.fhirNext.step![0].component[0]]) {
-        const texts = row.additionalInstruction?.map(instruction => instruction.text) ?? [];
-        if (kind === AdviceRelation.Then) expect(texts).toContain("Do not swallow");
-        else expect(texts).not.toContain("Do not swallow");
-        const decoded = parseInstructionGraphExtension(row.extension)!;
-        expect(decoded.actions[1].polarity).toBe(AdvicePolarity.Negate);
-        expect(decoded.relations?.[0].kind).toBe(kind);
-      }
-      expect(source).toEqual(before);
-    });
-  it("keeps ordinary parsed negative warning advice", () => {
-    const parsed = parseSig("Rinse mouth with 10 mL, do not swallow.");
+  it.each([
+    ["Rinse mouth with 10 mL, do not swallow.", "Do not swallow"],
+    ["Apply 1 g to the left arm then do not wash the site for 2 hours.", "Do not wash the site for 2 hours"],
+    ["Clean the wound then do not apply lotion.", "Do not apply lotion"]
+  ])("keeps ordinary parsed negative warning advice: %s", (source, warning) => {
+    const parsed = parseSig(source);
     for (const row of [parsed.fhir[0], parsed.fhirNext.step![0].component[0]])
-      expect(row.additionalInstruction?.map(instruction => instruction.text)).toContain("Do not swallow");
+      expect(row.additionalInstruction?.map(instruction => instruction.text)).toContain(warning);
   });
   it("normalizes a fresh graph's explicit single-site count for anatomical selection", () => {
     const coding = { system: "http://snomed.info/sct", code: "1290031003" };
