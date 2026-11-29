@@ -7188,3 +7188,65 @@ describe("shared occurrence ranges use each administration's endpoints", () => {
     }
   });
 });
+
+
+describe("shared quantities retain exact fixed member bounds", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 6 };
+  it.each([
+    { label: "fixed first", amounts: [1, [2, 3]], total: 4 },
+    { label: "fixed last", amounts: [[2, 3], 1], total: 4 },
+    { label: "fixed between ranges", amounts: [[1, 2], 5, [2, 3]], total: 8 },
+    { label: "all fixed", amounts: [1, 5, 2], total: 6 },
+    { label: "all ranged", amounts: [[1, 2], [2, 3]], total: 5 }
+  ])("admits and allocates the actual quantities: $label", ({ amounts, total }) => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: amounts.map((amount, index) => ({
+      kind: "administration", sourceMember: index,
+      amounts: [typeof amount === "number" ? { quantity: { value: amount, unit: "tab" } }
+        : { range: { low: { value: amount[0], unit: "tab" }, high: { value: amount[1], unit: "tab" } } }],
+      schedule: { recurrence: { clocks: [["08:00:00", "14:00:00", "20:00:00"][index]], count: 1,
+        sharedCount: { groupId: "two-uses", countMax: 2 } } },
+      limits: [{ scope: "period", amount: { value: 9, unit: "tab" }, period: { value: 24, unit: "h" } }]
+    })) }] };
+    const projected = projectCanonicalCourse(course);
+    for (const dosage of [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const before = structuredClone(dosage);
+      expect(nextDueDoses(dosage, query)).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-05T14:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(total);
+      expect(importCanonicalCourse(dosage).stages[0].administrations.map(member => member.amounts))
+        .toMatchObject(course.stages[0].administrations.map(member => member.amounts));
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each([15, 17, 30])("retains fixed-only supply over %s days", days => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [1, 2].map((value, index) => ({
+      kind: "administration", amounts: [{ quantity: { value, unit: "tab" } }],
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: Unit.Day,
+        clocks: [index ? "20:00:00" : "08:00:00"],
+        sharedCount: { groupId: "fixed-course", countMax: days * 2 } } }
+    })) }] };
+    const projected = projectCanonicalCourse(course);
+    for (const dosage of [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const before = structuredClone(dosage);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: days, durationUnit: "d" }).totalUnits).toBe(days * 3);
+      expect(nextDueDoses(dosage, { ...query, limit: days * 2 })).toHaveLength(days * 2);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each([true, false])("keeps fixed volume independent of a duration range: %s", ranged => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [100, 200].map((value, index) => ({
+      kind: "administration", amounts: [{ quantity: { value, unit: "mL" } }],
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: Unit.Day,
+        clocks: [index ? "20:00:00" : "08:00:00"], sharedCount: { groupId: "infusion-course", countMax: 30 },
+        ...(ranged ? { occurrenceDurationRange: { low: { value: 1, unit: "h" }, high: { value: 2, unit: "h" } } }
+          : { occurrenceDuration: 1, occurrenceDurationUnit: Unit.Hour }) } }
+    })) }] };
+    const projected = projectCanonicalCourse(course);
+    for (const dosage of [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const before = structuredClone(dosage);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 15, durationUnit: "d" }).totalUnits).toBe(4500);
+      expect(nextDueDoses(dosage, { ...query, limit: 30 })).toHaveLength(30);
+      expect(dosage).toEqual(before);
+    }
+  });
+
+});

@@ -2354,18 +2354,30 @@ interface ExecutableDoseRange {
   /** Remaining supply allowance in the same per-target unit as low/high. */
   maximum?: number;
 }
+/** Only a rate-based amount derives quantity variability from duration. */
+function hasAuthoredQuantityRange(dosage: CanonicalAdministration): boolean {
+  const amount = dosage.amounts?.length === 1 ? dosage.amounts[0] : undefined;
+  return Boolean(amount?.range || amount && !amount.quantity && (amount.rate || amount.rateRatio) &&
+    dosage.schedule?.recurrence?.occurrenceDurationRange);
+}
+
 /** Scheduling admits feasible range doses; supply also maximizes their
  * real quantities. A 1–2 tablet range with a 3-tablet ceiling can admit 2+1,
  * while a one-tablet ceiling still permits the range's one-tablet dose. */
 function executableDoseRange(
   dosage: CanonicalAdministration, context?: MedicationContext, requireExactPeriod = false,
-  maximum?: number, retainUncapped = false
+  maximum?: number, retainUncapped = false, allowScalar = false
 ): ExecutableDoseRange | undefined {
   const amount = dosage.amounts?.length === 1 ? dosage.amounts[0] : undefined;
   let range = amount?.range;
+  // Shared quantity ledgers use exact scalar bounds too. Every member must
+  // contribute its own amount to the common history and allocation problem.
+  const scalar = amount?.quantity;
+  if (!range && allowScalar && scalar &&
+      (!getQuantityComparator(scalar) || getQuantityComparator(scalar) === "~"))
+    range = { low: scalar, high: scalar };
   const recurrence = dosage.schedule?.recurrence;
-  if (!range && amount && !amount.quantity && (amount.rate || amount.rateRatio) &&
-      recurrence?.occurrenceDurationRange) {
+  if (!range && amount && recurrence && hasAuthoredQuantityRange(dosage)) {
     range = measuredRateDurationRange(amount, recurrence);
     if (!range) return undefined;
     dosage = { ...dosage, amounts: [{ ...amount, range }] };
@@ -4265,7 +4277,7 @@ function maximumTimedRangePlan(
 function chronologicalCapAcceptor(
   prior: number[], zone: string, context?: MedicationContext, requireExactPeriod = false,
   optimizeRanges = true, from = -Infinity,
-  remainingMaximum?: number, lifetimeUsage?: LifetimeCycleUsage
+  remainingMaximum?: number, lifetimeUsage?: LifetimeCycleUsage, rangedSharedGroups?: ReadonlySet<string>
 ): ChronologicalAcceptor {
   const ledgers = new Map<string, ChronologicalCapLedger>();
   let hasRanges = false;
@@ -4280,8 +4292,11 @@ function chronologicalCapAcceptor(
         if (lifetime) maximum = remainingLifetimeSupply(event.member, { context }, lifetime, strength,
           prior.length, lifetimeUsage?.get(event.key));
       }
-      const range = executableDoseRange(event.member, context, requireExactPeriod, maximum, Boolean(event.quota.shared));
-      if (range && optimizeRanges) hasRanges = true;
+      const range = executableDoseRange(event.member, context, requireExactPeriod, maximum,
+        Boolean(event.quota.shared), Boolean(event.quota.shared));
+      const optimizeGroup = optimizeRanges && (!event.quota.shared ||
+        rangedSharedGroups?.has(event.member.schedule?.recurrence?.sharedCount?.groupId ?? ""));
+      if (range && optimizeGroup) hasRanges = true;
       let caps = range?.caps ?? executableQuantityCaps(event.member, context, false, requireExactPeriod);
       const occurrence = getTimingOccurrenceCap(event.member.schedule?.recurrence);
       const rollingOccurrence = elapsedOccurrencePeriod(occurrence);
@@ -4301,7 +4316,7 @@ function chronologicalCapAcceptor(
         times: [],
         heads: new Array(caps.length).fill(0),
         range,
-        rangePlan: range && optimizeRanges ? { candidates: [], selected: [], quotas: new Map() } : undefined,
+        rangePlan: range && optimizeGroup ? { candidates: [], selected: [], quotas: new Map() } : undefined,
         quantityPrefix: range ? [0] : undefined,
         remainingQuantity: range?.maximum,
         occurrence,
@@ -4319,7 +4334,7 @@ function chronologicalCapAcceptor(
     let policy = state.memberCaps.get(event.key);
     if (policy) return policy;
     const range = state.range ? executableDoseRange(event.member, context, requireExactPeriod,
-      undefined, true) : undefined;
+      undefined, true, true) : undefined;
     const quantityCaps = range?.caps ?? executableQuantityCaps(event.member, context, false, requireExactPeriod);
     const caps = elapsedOccurrencePeriod(state.occurrence) ? [...quantityCaps, state.occurrence!] : quantityCaps;
     policy = { caps, heads: new Array(caps.length).fill(0), range };
@@ -4601,8 +4616,18 @@ function chronologicalRepeatedEvents(
     return queuedActual;
   };
   const quantityEstimation = (options as PhaseCountOptions).quantityEstimation === true;
+  // A shared ledger needs quantity bounds from its first opportunity, even
+  // when that opportunity is fixed and a later member has an authored range.
+  // Fixed-only groups retain chronological supply; exact scalar quantities
+  // still occupy their common quantity-cap ledger.
+  let rangedSharedGroups: Set<string> | undefined;
+  for (const stage of course.stages) for (const member of stage.administrations) {
+    const group = member.schedule?.recurrence?.sharedCount?.groupId;
+    if (group && hasAuthoredQuantityRange(member))
+      (rangedSharedGroups ??= new Set()).add(group);
+  }
   const accept = chronologicalCapAcceptor(prior, zone, context, !quantityEstimation, quantityEstimation,
-    from.getTime(), undefined, lifetimeUsage);
+    from.getTime(), undefined, lifetimeUsage, rangedSharedGroups);
   const drain = (before: number): void => {
     let next = queue.first();
     while (next && next.at < before) {
