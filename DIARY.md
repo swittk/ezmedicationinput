@@ -16847,3 +16847,11 @@ schedules do not request a conversion that their timing does not need. Shared
 fixed/ranged mass and volume controls cover both unit orders, actual due times,
 supply, a one-use choice and fresh R5/R6 preservation. This is the same shared
 quantity owner, without a new unit interpreter or execution policy.
+
+The scalar admission path also consumes the existing measured administration
+quantity for a fixed rate/ratio and elapsed duration, just as cap conversion does.
+Equivalent explicit 100/500 mL amounts and one-hour 100/500 mL/h infusions now
+share the same 900 mL daily allowance and 600 mL supply. Variable-duration rate
+amounts keep their established bounded quantity path; independent duration
+ranges beside fixed volumes remain fixed. Unsupported rate expressions and
+new rate-range execution are not introduced by this correction.

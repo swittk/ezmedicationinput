@@ -2249,6 +2249,14 @@ function measuredRateQuantity(
   return { value, unit, ...(code ? { code } : {}), ...(system ? { system } : {}),
     ...(comparator ? { comparator } : {}) };
 }
+/** Existing exact scalar quantity owner shared by cap conversion and
+ * shared-ledger admission. A fixed rate needs its elapsed administration. */
+function measuredAdministrationQuantity(
+  amount: CanonicalAmount | undefined, recurrence: CanonicalRecurrence | undefined
+): CanonicalMeasure | undefined {
+  return amount?.quantity ?? (amount && !amount.expression && !amount.rateExpression &&
+    (amount.rate || amount.rateRatio) ? measuredRateQuantity(amount, recurrence) : undefined);
+}
 /** Multiply each authored infusion endpoint in its own time unit. This range
  * exists only in execution; authored duration values and labels stay intact. */
 function measuredRateDurationRange(
@@ -2285,9 +2293,7 @@ function executableQuantityCaps(
       // Retained lifetime/per-administration/expression limits do not.
       const first = dosage.amounts?.length === 1 ? dosage.amounts[0] : undefined;
       dose = first?.quantity ?? (asQuantity ? first?.range?.high : undefined) ??
-        (first && !first.expression && !first.rateExpression &&
-          (first.rate || first.rateRatio)
-          ? measuredRateQuantity(first, dosage.schedule?.recurrence) : undefined);
+        measuredAdministrationQuantity(first, dosage.schedule?.recurrence);
       const doseOperator = getQuantityComparator(dose);
       // Approximate amounts deliberately use their authored nominal values.
       // An inequality does not determine a unique dose-count conversion.
@@ -2374,11 +2380,12 @@ function executableDoseRange(
   let range = amount?.range;
   // Shared quantity ledgers use exact scalar bounds too. Every member must
   // contribute its own amount to the common history and allocation problem.
-  const scalar = amount?.quantity;
+  const recurrence = dosage.schedule?.recurrence;
+  const scalar = amount?.quantity ?? (!range && allowScalar && !recurrence?.occurrenceDurationRange
+    ? measuredAdministrationQuantity(amount, recurrence) : undefined);
   if (!range && allowScalar && scalar &&
       (!getQuantityComparator(scalar) || getQuantityComparator(scalar) === "~"))
     range = { low: scalar, high: scalar };
-  const recurrence = dosage.schedule?.recurrence;
   if (!range && amount && recurrence && hasAuthoredQuantityRange(dosage)) {
     range = measuredRateDurationRange(amount, recurrence);
     if (!range) return undefined;

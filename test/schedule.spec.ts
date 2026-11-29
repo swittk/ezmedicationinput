@@ -7297,3 +7297,34 @@ describe("shared quantity comparison units", () => {
       expect(nextDueDoses(dosage, query)).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00"]);
   });
 });
+
+
+describe("shared measured infusion quantities", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 2 };
+  it.each(["rate", "ratio", "fixed-then-rate", "variable-duration"] as const)(
+    "shares the existing measured quantity for %s", form => {
+      const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [100, 500].map((value, index) => {
+        const unit = index && form !== "rate" ? "L" : "mL", scale = unit === "L" ? 0.001 : 1;
+        const amount = form === "fixed-then-rate" && !index ? { quantity: { value, unit } }
+          : form === "ratio" ? { rateRatio: { numerator: { value: value * scale, unit }, denominator: { value: 1, unit: "h" } } }
+          : { rate: { value: value * scale, unit: unit + "/h" } };
+        return { kind: "administration", amounts: [amount],
+          schedule: { recurrence: { clocks: [index ? "20:00:00" : "08:00:00"], count: 1,
+            sharedCount: { groupId: "two-infusions", countMax: 2 },
+            ...(form === "variable-duration" ? { occurrenceDurationRange: { low: { value: 1, unit: "h" }, high: { value: 2, unit: "h" } } }
+              : { occurrenceDuration: 1, occurrenceDurationUnit: Unit.Hour }) } },
+          limits: [{ scope: "period", amount: { value: 900, unit: "mL" }, period: { value: 24, unit: "h" } }] };
+      }) }] };
+      const wire = projectCanonicalCourse(course);
+      for (const dosage of [course, JSON.parse(JSON.stringify(wire.fhir)), JSON.parse(JSON.stringify(wire.fhirNext))]) {
+        const before = JSON.stringify(dosage);
+        expect(nextDueDoses(dosage, query)).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00"]);
+        const supply = calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: "d" });
+        expect(supply.totalUnits).toBeCloseTo(form === "variable-duration" ? 900 : 600, 9);
+        expect(supply.unit).toBe("mL");
+        expect(importCanonicalCourse(dosage).stages[0].administrations.map(member => member.amounts))
+          .toMatchObject(course.stages[0].administrations.map(member => member.amounts));
+        expect(JSON.stringify(dosage)).toBe(before);
+      }
+    });
+});
