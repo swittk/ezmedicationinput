@@ -150,7 +150,8 @@ export interface ConditionSourceLexeme {
 export function conditionSourceLexemes(source: string, start: number, end: number, lexicon = medicationConditionLexicalFeatures()): ConditionSourceLexeme[] {
   const result: ConditionSourceLexeme[] = [];
   const text = source.slice(start, end);
-  const connectors = new RegExp(lexicon.connectors.source, lexicon.connectors.flags);
+  const flags = lexicon.connectors.flags;
+  const connectors = new RegExp(lexicon.connectors.source, flags.includes("g") ? flags : flags + "g");
   let cursor = 0;
   const appendAtom = (from: number, to: number) => {
     while (from < to && /\s/u.test(text[from])) from++;

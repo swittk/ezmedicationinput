@@ -82,7 +82,8 @@ export function bodySiteSelectionIncludes(target: CanonicalSiteExpr, member: Can
   const targetIdentity = bodySiteSelectionIdentity(target), memberIdentity = bodySiteSelectionIdentity(member);
   if (!targetIdentity || !memberIdentity || targetIdentity.siteCode !== memberIdentity.siteCode) return false;
   if (targetIdentity.lateralityCode === memberIdentity.lateralityCode)
-    return target.administrationTargetCount === member.administrationTargetCount;
+    return normalizeAdministrationTargetCount(target.administrationTargetCount) ===
+      normalizeAdministrationTargetCount(member.administrationTargetCount);
   return targetIdentity.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE &&
     (target.administrationTargetCount === undefined || target.administrationTargetCount === 2) &&
     (memberIdentity.lateralityCode === SNOMED_CT_LEFT_QUALIFIER_CODE ||
@@ -259,7 +260,9 @@ export function resolveBodySiteTargetText(
 /** Realization may use a retained equivalent Coding's label without changing
  * the selected anatomical identity or materializing text into its wire carrier. */
 export function resolveBodySiteSpatialTargetText(relation: BodySiteSpatialRelation): string | undefined {
-  return relation.targetText ?? relation.targetCoding?.display ??
+  return (relation.targetText !== undefined && relation.targetCoding
+    ? resolveBodySiteTargetText({ text: relation.targetText, coding: relation.targetCoding })
+    : relation.targetText) ?? relation.targetCoding?.display ??
     resolveBodySiteTargetText({ coding: relation.targetCoding }) ?? relation.targetConcept?.text ??
     relation.targetConcept?.coding?.find(coding => coding.display)?.display;
 }

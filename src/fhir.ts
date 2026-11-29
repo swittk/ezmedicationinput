@@ -1,3 +1,4 @@
+import { relationHasGrammarFeature } from "./relation-terminology";
 import { resolveCourseLanguage } from "./i18n";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity } from "./canonical/compile";
 import { resolveBodySiteRestrictionPredicate } from "./body-site-grammar";
@@ -1957,6 +1958,8 @@ export function independentGraphWarningAdvice(
       if (!referenced) {
         referenced = new Set();
         for (const relation of graph.relations) {
+          // Default sequencing does not make an independently negative action conditional.
+          if (relationHasGrammarFeature(relation.kind, "defaultSequenceRelation")) continue;
           referenced.add(relation.toActionIndex);
           if (relation.fromActionIndex !== undefined) referenced.add(relation.fromActionIndex);
         }

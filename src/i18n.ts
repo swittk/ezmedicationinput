@@ -1141,7 +1141,9 @@ function perTargetSiteThai(clause: CanonicalSigClause): string | undefined {
   if (!doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit)) return undefined;
   const text = clause.site?.text?.trim() || clause.site?.coding?.display?.trim();
   if (!text) return undefined;
-  return resolveBodySitePhrase(text)?.definition?.perTargetI18n?.th;
+  const resolved = resolveBodySitePhrase(text);
+  const perTarget = resolved?.definition?.perTargetI18n?.th;
+  return perTarget && resolved?.nominalModifiers?.some(modifier => modifier === "only") ? `เฉพาะ${perTarget}` : perTarget;
 }
 
 function formatUnitThai(unit: string, _value: number, style: "short" | "long"): string {

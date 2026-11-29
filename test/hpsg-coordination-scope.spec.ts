@@ -5871,8 +5871,7 @@ describe("typed calendar, guard and event ownership after full review", () => {
     const source = `Take 1 tablet BID${days} at 08:00 and 20:00 for 7 days`;
     const parsed = parsePublicSig(source);
     for (const timing of [parsed.fhir[0].timing, parsed.fhirNext.step![0].component[0].timing]) {
-      if (days) expect(timing?.code?.coding?.some(code => code.system === "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation" && code.code === "BID") ?? false).toBe(false);
-      else expect(timing?.code?.coding).toContainEqual(expect.objectContaining({ code: "BID" }));
+      expect(timing?.code?.coding).toEqual([{ system: "urn:ezmedicationinput:CodeSystem:timing-shorthand", code: "BID" }]);
     }
     for (const dosage of forms(source)) {
       const before = structuredClone(dosage);
@@ -5883,6 +5882,11 @@ describe("typed calendar, guard and event ownership after full review", () => {
       expect(importCanonicalCourse(dosage).instruction).toBe(source);
       expect(dosage).toEqual(before);
     }
+  });
+  it("uses standard BID coding only for the unrestricted shorthand recurrence", () => {
+    const parsed = parsePublicSig("Take 1 tablet BID for 7 days");
+    for (const timing of [parsed.fhir[0].timing, parsed.fhirNext.step![0].component[0].timing])
+      expect(timing?.code?.coding).toEqual([{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "BID" }]);
   });
   it("binds both conjunctive eye administrations without multiplying a selected target twice", () => {
     const source = "Instill 1 drop in the right eye and left eye daily at 09:00 for 2 days; skip both doses if the eyes are irritated";

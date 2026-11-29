@@ -3,7 +3,7 @@ import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { courseFromR5 } from "./adapters/r5-course";
 import { projectNativeR5Course } from "./adapters/r5-course";
-import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration, prefersSourceInstruction,
+import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
   rateRangePreview } from "./canonical/format-course";
@@ -74,7 +74,17 @@ export type { CanonicalCourse, CanonicalStage, CanonicalAdministration,
   CanonicalDoseLimit, CanonicalMeasure, CanonicalRange, CanonicalRatio,
   CanonicalScheduleInput, CanonicalSupplyOptions } from "./canonical/course";
 export { importCanonicalCourse } from "./adapters/canonical-course";
-export { formatCanonicalAdministration } from "./canonical/format-course";
+/** Apply the same normalized default as the other public formatting entry points. */
+export function formatCanonicalAdministration(
+  administration: CanonicalAdministration,
+  style: "short" | "long" = "long",
+  options?: FormatOptions,
+  compiled?: ReadonlyMap<CanonicalAdministration, CanonicalSigClause>,
+  authored?: Parameters<typeof formatNativeAdministration>[4],
+  stageSafety?: Parameters<typeof formatNativeAdministration>[5]
+): string {
+  return formatNativeAdministration(administration, style, defaultFormatOptions(options), compiled, authored, stageSafety);
+}
 /** Select current header wording at the same public boundary for native and raw R6 inputs. */
 function selectedCourseHeaderTranslation(primitive: FhirR6PrimitiveElement | undefined, options?: FormatOptions): string | undefined {
   return getPrimitiveTranslation(primitive,
@@ -1210,7 +1220,7 @@ export function formatSig(
   if ("kind" in input && input.kind === "course")
     return formatCanonicalCourse(input, style, options);
   if ("kind" in input && input.kind === "administration")
-    return formatCanonicalAdministration(input, style, options);
+    return formatNativeAdministration(input, style, options);
   const oneOrCourse = input as FhirDosage | FhirR6DosageInstructionInput;
   if (isR6DosageInstruction(oneOrCourse)) {
     const source = unchangedR6SourceDisplay(oneOrCourse, options);
@@ -1418,8 +1428,8 @@ export function fromFhir(
     const projection = r5Rows[row++];
     items.push({
       fhir: projection,
-      shortText: formatCanonicalAdministration(administration, "short", options, compiled, undefined, stage.safety),
-      longText: formatCanonicalAdministration(administration, "long", options, compiled, undefined, stage.safety),
+      shortText: formatNativeAdministration(administration, "short", options, compiled, undefined, stage.safety),
+      longText: formatNativeAdministration(administration, "long", options, compiled, undefined, stage.safety),
       warnings: clause.warnings ?? [],
       meta: { consumedTokens: [],
         normalized: buildNormalizedMetaFromClause(clause, projection, options),
@@ -1566,13 +1576,13 @@ function fromFhirDosageInternal(
   const longAuthored = authored ? { text: authored, rendered: false } : undefined;
   let shortText = replacementText ?? (nativeDisplayCourse
     ? formatCanonicalCourse(nativeDisplayCourse, "short", options, compiled, shortAuthored)
-    : native ? formatCanonicalAdministration(native, "short", options, compiled, shortAuthored, nativeStage?.safety)
+    : native ? formatNativeAdministration(native, "short", options, compiled, shortAuthored, nativeStage?.safety)
     : nativeCourse ? formatCanonicalCourse(nativeCourse, "short", options, undefined, shortAuthored) : suppressMaximumDisplay
     ? provisionalFhirDisplay(dosage, clause, "short", localization, options, false)
     : exactSource ?? formatCanonicalClause(clause, "short", localization, options));
   let computedLong = replacementText ?? (nativeDisplayCourse
     ? formatCanonicalCourse(nativeDisplayCourse, "long", options, compiled, longAuthored)
-    : native ? formatCanonicalAdministration(native, "long", options, compiled, longAuthored, nativeStage?.safety)
+    : native ? formatNativeAdministration(native, "long", options, compiled, longAuthored, nativeStage?.safety)
     : nativeCourse ? formatCanonicalCourse(nativeCourse, "long", options, undefined, longAuthored) : suppressMaximumDisplay
     ? provisionalFhirDisplay(dosage, clause, "long", localization, options, false)
     : exactSource ?? formatCanonicalClause(clause, "long", localization, options));

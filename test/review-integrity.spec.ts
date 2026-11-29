@@ -1,3 +1,4 @@
+import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { parseBodySiteSpatialRelationExtension, buildBodySiteSpatialRelationExtension, BODY_SITE_SPATIAL_RELATION_EXTENSION_URL } from "../src/body-site-spatial";
 import { FhirDayOfWeek, type FhirR6Extension } from "../src/types";
 import r6SnapshotContract from "../fhir/r6/official-snapshot1-20261113-contract.json";
@@ -40,7 +41,7 @@ import {
   type FormatOptions,
   AdviceRelation,
   type CanonicalSigClause,
-  AdviceForce
+  AdviceForce, AdvicePolarity, RouteCode, type CanonicalInstructionGraph
 } from "../src/types";
 import {
   realizeInstructionAction
@@ -64,6 +65,7 @@ import {
   parseSig, parseSigAsync, lintSig, fromFhir, fromFhirDosage, toDosageDetails, toFhirR5Dosages,
   calculateTotalUnits, nextDueDoses, formatSig, getDosageCondition, FhirPeriodUnit, evaluateMedicationCondition,
   getDosageAlternativeChoice, importCanonicalCourse, projectCanonicalCourse, parseInstructionActions,
+  formatCanonicalAdministration, formatCanonicalCourse,
   type FhirDosage, type FhirR6DosageInstruction, type EzDosage, type FhirExtension
 } from "../src";
 import {
@@ -81,7 +83,7 @@ import { courseFromParallel } from "../src/canonical/compile";
 import type { BoundaryPlan } from "../src/hpsg/signature";
 import type { HpsgSigSegment } from "../src/hpsg/segmenter";
 import { BODY_SITE_RESTRICTION_EXTENSION_URL } from "../src/fhir";
-import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
+import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteSelectionIncludes } from "../src/body-site-target";
 
 const beginning = "2026-10-19T08:00:00+07:00";
 const scheduler = {
@@ -7097,7 +7099,11 @@ describe("fresh structured import meaning and annotations", () => {
       doseAndRate: [{ doseQuantity: { value: 1, unit: "patch" } }], site: { extension: [spatial] }
     }] }] };
     const before = structuredClone(source), course = importCanonicalCourse(source), projected = projectCanonicalCourse(course);
-    expect(course.stages[0].administrations[0].siteSpatialRelation?.targetText).toBe("upper arm");
+    expect(course.stages[0].administrations[0].siteSpatialRelation?.targetText).toBe(supplied ? "left upper arm" : "upper arm");
+    for (const input of [course, importCanonicalCourse(structuredClone(projected.fhir)), importCanonicalCourse(structuredClone(projected.fhirNext))]) {
+      const preview = formatCanonicalCourse(input, "long", { realizationMode: "normalized", locale: "en" });
+      expect(preview).toContain(supplied ? "below the left arm" : "below the arm");
+    }
     for (const site of [projected.fhir[0].site, projected.fhirNext.step![0].component[0].site]) {
       const nodes = site!.extension!.find(item => item.url === BODY_SITE_SPATIAL_RELATION_EXTENSION_URL)!.extension!;
       expect(nodes.find(item => item.url === "target")).toEqual(target);
@@ -7356,5 +7362,117 @@ describe("review 89 strength-equivalent quantity limits", () => {
         expect(member).toEqual(before);
       }
     }
+  });
+});
+
+describe("review89 public boundaries and shared site semantics", () => {
+  it.each([undefined, "normalized"] as const)("normalizes public administration formatting by default: %s", realizationMode => {
+    const administration = parseSig("Infuse 50 mL/h").meta.canonical.course!.stages[0].administrations[0];
+    const formatLong = vi.fn(() => "Clinic rate");
+    expect(formatCanonicalAdministration(administration, "long", {
+      realizationMode, i18n: { locale: "en", formatLong }
+    })).toBe("Clinic rate");
+    expect(formatLong).toHaveBeenCalledTimes(1);
+    expect(administration.amounts[0].rate?.value).toBe(50);
+  });
+  it("retains explicit roundtrip administration wording", () => {
+    const administration = parseSig("Infuse 50 mL/h").meta.canonical.course!.stages[0].administrations[0];
+    const formatLong = vi.fn(() => "Clinic rate");
+    expect(formatCanonicalAdministration(administration, "long", {
+      realizationMode: "roundtrip", i18n: { locale: "en", formatLong }
+    })).toBe("Infuse 50 mL/h");
+    expect(formatLong).not.toHaveBeenCalled();
+  });
+  it.each(["both nostrils", "both nostrils only", "only both nostrils"])(
+    "retains focus modifiers in per-target previews: %s", text => {
+      const source: FhirDosage[] = [{
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "spray" } }],
+        route: { coding: [{ system: "http://snomed.info/sct", code: RouteCode["Nasal route"] }] },
+        site: { text }, timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }
+      }];
+      const before = structuredClone(source), course = importCanonicalCourse(source), projected = projectCanonicalCourse(course);
+      const only = text.includes("only");
+      for (const input of [course, importCanonicalCourse(structuredClone(projected.fhir)), importCanonicalCourse(structuredClone(projected.fhirNext))]) {
+        const english = formatCanonicalCourse(input, "long", { locale: "en", realizationMode: "normalized" });
+        const thai = formatCanonicalCourse(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(english).toContain(only ? "each nostril only" : "each nostril");
+        expect(thai).toContain(only ? "เฉพาะรูจมูกข้างละ" : "รูจมูกข้างละ");
+        if (!only) { expect(english).not.toContain("only"); expect(thai).not.toContain("เฉพาะ"); }
+        expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+          from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(4);
+      }
+      expect(source).toEqual(before);
+    });
+  it.each([AdviceRelation.Then, AdviceRelation.If, AdviceRelation.Before])(
+    "retains independent negation while preserving scoped relations: %s", kind => {
+      const graph: CanonicalInstructionGraph = {
+        sourceText: "Rinse mouth; do not swallow.", sourceLocale: "en",
+        actions: [
+          { force: AdviceForce.Sequence, predicate: { lemma: "rinse_mouth", display: "Rinse mouth", semanticClass: "cleanse" },
+            args: [], sourceText: "Rinse mouth", span: { start: 0, end: 11 } },
+          { force: AdviceForce.Sequence, polarity: AdvicePolarity.Negate,
+            predicate: { lemma: "swallow", display: "Swallow", semanticClass: "ingest" },
+            args: [], sourceText: "do not swallow", span: { start: 13, end: 27 } }
+        ], relations: [{ kind, fromActionIndex: 0, toActionIndex: 1 }]
+      };
+      const extension = buildInstructionGraphExtension(graph)!;
+      const source: FhirR6DosageInstruction = { step: [{ component: [{
+        doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }], extension: [extension]
+      }] }] };
+      const before = structuredClone(source), projected = projectCanonicalCourse(importCanonicalCourse(source));
+      const freshR5 = projectCanonicalCourse(importCanonicalCourse(structuredClone(toFhirR5Dosages(source))));
+      for (const row of [freshR5.fhir[0], projected.fhir[0], projected.fhirNext.step![0].component[0]]) {
+        const texts = row.additionalInstruction?.map(instruction => instruction.text) ?? [];
+        if (kind === AdviceRelation.Then) expect(texts).toContain("Do not swallow");
+        else expect(texts).not.toContain("Do not swallow");
+        const decoded = parseInstructionGraphExtension(row.extension)!;
+        expect(decoded.actions[1].polarity).toBe(AdvicePolarity.Negate);
+        expect(decoded.relations?.[0].kind).toBe(kind);
+      }
+      expect(source).toEqual(before);
+    });
+  it("keeps ordinary parsed negative warning advice", () => {
+    const parsed = parseSig("Rinse mouth with 10 mL, do not swallow.");
+    for (const row of [parsed.fhir[0], parsed.fhirNext.step![0].component[0]])
+      expect(row.additionalInstruction?.map(instruction => instruction.text)).toContain("Do not swallow");
+  });
+  it("normalizes a fresh graph's explicit single-site count for anatomical selection", () => {
+    const coding = { system: "http://snomed.info/sct", code: "1290031003" };
+    const extension = buildInstructionGraphExtension({
+      sourceText: "Stop the left eye dose",
+      actions: [{ force: AdviceForce.Sequence, predicate: { lemma: "stop", display: "Stop", semanticClass: "administration" },
+        args: [{ role: AdviceArgumentRole.Site, text: "left eye", coding, administrationTargetCount: 1 }],
+        span: { start: 0, end: 22 }, sourceText: "Stop the left eye dose" }]
+    })!;
+    const before = structuredClone(extension), target = parseInstructionGraphExtension([extension])!.actions[0].args[0];
+    const member = { text: "left eye", coding };
+    expect(target.administrationTargetCount).toBe(1);
+    expect(bodySiteSelectionIncludes(target, member)).toBe(true);
+    expect(bodySiteSelectionIncludes(member, target)).toBe(true);
+    expect(bodySiteSelectionIncludes(target, { ...member, administrationTargetCount: 2 })).toBe(false);
+    expect(bodySiteSelectionIncludes(target, { text: "right eye", coding: { system: coding.system, code: "1290034006" } })).toBe(false);
+    expect(extension).toEqual(before);
+  });
+});
+
+describe("review89 registered condition connector iteration", () => {
+  it.each(["iu", "giu"])("uses a local advancing iterator with provider flags %s", flags => {
+    const original = getAdviceLocaleAdapter("en");
+    const connectors = new RegExp("\\b(?:and|or)\\b", flags);
+    connectors.lastIndex = 7;
+    registerAdviceLocaleAdapter({ ...original, medicationConditions: { ...original.medicationConditions!, connectors } });
+    try {
+      for (const operator of ["or", "and"] as const) {
+        const parsed = parseSig("Take 1 tablet only if SBP > 160 " + operator + " pulse > 100");
+        const condition = getDosageCondition(parsed.fhir[0])!;
+        expect(condition).toBeDefined();
+        for (const [sbp, pulse] of [[160, 100], [161, 100], [160, 101], [161, 101]]) {
+          const expected = operator === "or" ? sbp > 160 || pulse > 100 : sbp > 160 && pulse > 100;
+          expect(evaluateMedicationCondition(condition, { sbp, pulse })).toBe(expected);
+        }
+      }
+      expect(connectors.flags).toBe(flags);
+      expect(connectors.lastIndex).toBe(7);
+    } finally { registerAdviceLocaleAdapter(original); }
   });
 });

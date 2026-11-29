@@ -133,6 +133,8 @@ export interface FhirR6Extension extends Omit<FhirExtension, "extension" | "valu
   valueReference?: FhirR6Reference;
   valueIdentifier?: FhirR6Reference["identifier"];
   valueCodeableReference?: FhirR6CodeableReference;
+  /** R6-only content retained without interpreting virtual service metadata. */
+  valueVirtualServiceDetail?: unknown;
   /** Retained ContactPoint content is opaque to medication semantics. */
   valueContactPoint?: Record<string, unknown>;
 }

@@ -6325,3 +6325,28 @@ describe("reviewed period supplied-field preservation", () => {
     expect(input).toEqual(before);
   });
 });
+
+
+describe("review89 declared R6 opaque extension choice", () => {
+  it("accepts and preserves VirtualServiceDetail only in the R6 type contract", () => {
+    const extension: FhirR6Extension = { url: "urn:clinic:virtual-service",
+      valueVirtualServiceDetail: { channelType: { code: "video" }, addressUrl: "https://example.test/consult" } };
+    // R5 Extension.value[x] does not declare this R6-only choice.
+    // @ts-expect-error VirtualServiceDetail is an R6 choice.
+    const invalidR5: FhirExtension = { url: "urn:clinic:virtual-service", valueVirtualServiceDetail: {} };
+    expect(invalidR5.url).toBe(extension.url);
+    const source: FhirR6DosageInstruction = { renderedInstruction: "Take 1 tablet daily.",
+      _renderedInstruction: { extension: [extension] },
+      step: [{ component: [{ extension: [extension],
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }
+      }] }] };
+    const before = structuredClone(source), course = importCanonicalCourse(source), projection = projectCanonicalCourse(course);
+    for (const projected of [projection, projectCanonicalCourse(importCanonicalCourse(structuredClone(projection.fhir))),
+      projectCanonicalCourse(importCanonicalCourse(structuredClone(projection.fhirNext)))]) {
+      expect(projected.fhirNext._renderedInstruction?.extension).toContainEqual(extension);
+      expect(projected.fhirNext.step![0].component[0].extension).toContainEqual(extension);
+    }
+    expect(source).toEqual(before);
+  });
+});

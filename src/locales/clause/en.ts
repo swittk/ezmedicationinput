@@ -770,6 +770,7 @@ function formatSite(
   const perTargetNoun = doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit)
     ? resolvedSite?.definition?.perTargetText : undefined;
   let noun = perTargetNoun ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
+  if (perTargetNoun && resolvedSite?.nominalModifiers?.length) noun += " " + resolvedSite.nominalModifiers.join(" ");
   const count = clause.site?.administrationTargetCount;
   if (count !== undefined && count > 1 && count !== resolvedSite?.definition?.administrationTargetCount)
     noun += " (" + words.applicationSites(count) + ")";

@@ -258,7 +258,7 @@ export function parseBodySiteSpatialRelationExtension(
   const relationText=relationTextNode?.valueString??relationCoding?.display??"";
   const targetConcept=targetNode?.valueCodeableConcept;
   const targetCoding=selectPreferredSiteCoding(targetConcept);
-  const targetText=targetConcept?.text??targetTextNode?.valueString;
+  const targetText = targetTextNode?.valueString ?? targetConcept?.text;
   const sourceText=sourceNode?.valueString;
   const textSources: Pick<BodySiteSpatialRelation,
     "relationTextSource" | "targetTextSource" | "sourceTextSource"> = {};
