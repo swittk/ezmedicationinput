@@ -16833,3 +16833,17 @@ the semantic owner. Native and fresh R5/R6 checks assert the authored tablet dos
 zero/lower and upper frequency, daily/weekly period, source, and absence of an
 invented ophthalmic dose. Existing independent compound-unit/rate tests remain
 the distinction controls; no consumer, exporter or second parser repair.
+
+### Shared quantity ledgers use a comparison unit — 2026-11-29
+
+Valid shared administrations expressed in compatible authored units exposed a
+remaining ledger defect: 100 mg followed by 0.2 g could skip the latter under a
+500 mg daily cap. Ranged quantities also used inconsistent numbers in allocation.
+The execution range now carries its comparison basis; each member's bounds and
+quantity caps use the existing unit comparator once before entering shared
+history, and selected supply returns to that member's authored unit. No native
+quantity, FHIR value, display, code, annotation or source is rewritten. Count-only
+schedules do not request a conversion that their timing does not need. Shared
+fixed/ranged mass and volume controls cover both unit orders, actual due times,
+supply, a one-use choice and fresh R5/R6 preservation. This is the same shared
+quantity owner, without a new unit interpreter or execution policy.

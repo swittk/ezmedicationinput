@@ -2345,6 +2345,8 @@ function executableQuantityCaps(
   return caps;
 }
 interface ExecutableDoseRange {
+  /** Comparison basis only; authored quantities remain on the administration. */
+  unit: CanonicalMeasure;
   low: number;
   high: number;
   strictLow: boolean;
@@ -2396,8 +2398,25 @@ function executableDoseRange(
     strictLow || cap.strict ? cap.max > low : cap.max >= low);
   if (!caps.length && maximum === undefined && !retainUncapped) return undefined;
   const multiplier = getAdministrationTargetMultiplier(dosage, context);
-  return { low, high: high.value, strictLow, strictHigh: highOperator === "<",
+  return { unit: high, low, high: high.value, strictLow, strictHigh: highOperator === "<",
     multiplier, caps, maximum: maximum === undefined ? undefined : maximum / multiplier };
+}
+/** Shared history and allocation use one comparison unit. The multiplier
+ * returns selected quantities to the member's authored unit for aggregation. */
+function rangeInComparisonUnit(
+  range: ExecutableDoseRange, unit: CanonicalMeasure, context?: MedicationContext
+): ExecutableDoseRange {
+  if (range.unit === unit || range.unit.unit === unit.unit &&
+      range.unit.code === unit.code && range.unit.system === unit.system) return range;
+  const scale = convertQuantityValue(1, range.unit, unit, measuredStrengthRatio(context));
+  if (scale === null)
+    throw new MedicationQuantityCalculationError("incompatible-dose-units",
+      "Cannot compare shared medication quantities without a product strength or equivalent unit conversion. The authored doses and limits remain unchanged.");
+  if (scale === 1) return range;
+  return { ...range, unit, low: range.low * scale, high: range.high * scale,
+    caps: range.caps.map(cap => ({ ...cap, max: cap.max * scale })),
+    maximum: range.maximum === undefined ? undefined : range.maximum * scale,
+    multiplier: range.multiplier / scale };
 }
 function rangeDoseFits(value: number, range: ExecutableDoseRange, strictMaximum = false): boolean {
   return value > 0 && (strictMaximum ? value > range.low + 1e-10
@@ -4277,7 +4296,8 @@ function maximumTimedRangePlan(
 function chronologicalCapAcceptor(
   prior: number[], zone: string, context?: MedicationContext, requireExactPeriod = false,
   optimizeRanges = true, from = -Infinity,
-  remainingMaximum?: number, lifetimeUsage?: LifetimeCycleUsage, rangedSharedGroups?: ReadonlySet<string>
+  remainingMaximum?: number, lifetimeUsage?: LifetimeCycleUsage, rangedSharedGroups?: ReadonlySet<string>,
+  quantitySharedGroups?: ReadonlySet<string>
 ): ChronologicalAcceptor {
   const ledgers = new Map<string, ChronologicalCapLedger>();
   let hasRanges = false;
@@ -4292,8 +4312,10 @@ function chronologicalCapAcceptor(
         if (lifetime) maximum = remainingLifetimeSupply(event.member, { context }, lifetime, strength,
           prior.length, lifetimeUsage?.get(event.key));
       }
+      const sharedQuantity = Boolean(event.quota.shared && quantitySharedGroups?.has(
+        event.member.schedule?.recurrence?.sharedCount?.groupId ?? ""));
       const range = executableDoseRange(event.member, context, requireExactPeriod, maximum,
-        Boolean(event.quota.shared), Boolean(event.quota.shared));
+        sharedQuantity, sharedQuantity);
       const optimizeGroup = optimizeRanges && (!event.quota.shared ||
         rangedSharedGroups?.has(event.member.schedule?.recurrence?.sharedCount?.groupId ?? ""));
       if (range && optimizeGroup) hasRanges = true;
@@ -4333,8 +4355,10 @@ function chronologicalCapAcceptor(
     if (!state.memberCaps) return state;
     let policy = state.memberCaps.get(event.key);
     if (policy) return policy;
-    const range = state.range ? executableDoseRange(event.member, context, requireExactPeriod,
+    const authoredRange = state.range ? executableDoseRange(event.member, context, requireExactPeriod,
       undefined, true, true) : undefined;
+    const range = authoredRange && state.range
+      ? rangeInComparisonUnit(authoredRange, state.range.unit, context) : authoredRange;
     const quantityCaps = range?.caps ?? executableQuantityCaps(event.member, context, false, requireExactPeriod);
     const caps = elapsedOccurrencePeriod(state.occurrence) ? [...quantityCaps, state.occurrence!] : quantityCaps;
     policy = { caps, heads: new Array(caps.length).fill(0), range };
@@ -4621,13 +4645,19 @@ function chronologicalRepeatedEvents(
   // Fixed-only groups retain chronological supply; exact scalar quantities
   // still occupy their common quantity-cap ledger.
   let rangedSharedGroups: Set<string> | undefined;
+  let quantitySharedGroups: Set<string> | undefined;
   for (const stage of course.stages) for (const member of stage.administrations) {
     const group = member.schedule?.recurrence?.sharedCount?.groupId;
-    if (group && hasAuthoredQuantityRange(member))
-      (rangedSharedGroups ??= new Set()).add(group);
+    if (!group) continue;
+    const ranged = hasAuthoredQuantityRange(member);
+    if (ranged) (rangedSharedGroups ??= new Set()).add(group);
+    // Count-only timestamps need no unit conversion. Quantity history is
+    // required by a member's period cap or the group's ranged supply plan.
+    if (hasPeriodLimits(member) || quantityEstimation && ranged)
+      (quantitySharedGroups ??= new Set()).add(group);
   }
   const accept = chronologicalCapAcceptor(prior, zone, context, !quantityEstimation, quantityEstimation,
-    from.getTime(), undefined, lifetimeUsage, rangedSharedGroups);
+    from.getTime(), undefined, lifetimeUsage, rangedSharedGroups, quantitySharedGroups);
   const drain = (before: number): void => {
     let next = queue.first();
     while (next && next.at < before) {

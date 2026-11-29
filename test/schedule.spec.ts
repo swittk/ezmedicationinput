@@ -7250,3 +7250,50 @@ describe("shared quantities retain exact fixed member bounds", () => {
   });
 
 });
+
+
+describe("shared quantity comparison units", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 2 };
+  it.each([
+    { label: "fixed mg and g", low: [100, 0.2], high: undefined, units: ["mg", "g"], cap: 500, capUnit: "mg", total: 300, unit: "mg", count: 2 },
+    { label: "fixed g and mg", low: [0.2, 100], high: undefined, units: ["g", "mg"], cap: 0.5, capUnit: "g", total: 0.3, unit: "g", count: 2 },
+    { label: "ranged mg and g", low: [100, 0.2], high: [200, 0.3], units: ["mg", "g"], cap: 400, capUnit: "mg", total: 400, unit: "mg", count: 2 },
+    { label: "ranged g and mg", low: [0.1, 200], high: [0.2, 300], units: ["g", "mg"], cap: 0.4, capUnit: "g", total: 0.4, unit: "g", count: 2 },
+    { label: "fixed then ranged", low: [100, 0.2], high: [undefined, 0.3], units: ["mg", "g"], cap: 400, capUnit: "mg", total: 400, unit: "mg", count: 2 },
+    { label: "one-use largest actual amount", low: [100, 0.2], high: [undefined, 0.3], units: ["mg", "g"], cap: 400, capUnit: "mg", total: 0.3, unit: "g", count: 1 },
+    { label: "fixed mL and L", low: [100, 0.2], high: undefined, units: ["mL", "L"], cap: 500, capUnit: "mL", total: 300, unit: "mL", count: 2 }
+  ])("compares quantities without rewriting authored units: $label", config => {
+    const course: CanonicalCourse = { kind: "course", instruction: config.label, stages: [{ administrations: config.low.map((value, index) => {
+      const quantity = { value, unit: config.units[index] }, high = config.high?.[index];
+      return { kind: "administration", amounts: [high === undefined ? { quantity }
+        : { range: { low: quantity, high: { value: high, unit: config.units[index] } } }],
+        schedule: { recurrence: { clocks: [index ? "20:00:00" : "08:00:00"], count: 1,
+          sharedCount: { groupId: "two-quantities", countMax: config.count } } },
+        limits: [{ scope: "period", amount: { value: config.cap, unit: config.capUnit }, period: { value: 24, unit: "h" } }] };
+    }) }] };
+    const wire = projectCanonicalCourse(course);
+    for (const dosage of [course, JSON.parse(JSON.stringify(wire.fhir)), JSON.parse(JSON.stringify(wire.fhirNext))]) {
+      const before = JSON.stringify(dosage);
+      expect(nextDueDoses(dosage, query)).toEqual((config.count === 1 ? ["08"] : ["08", "20"])
+        .map(hour => `2026-01-05T${hour}:00:00+00:00`));
+      const supply = calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: "d" });
+      expect(supply.totalUnits).toBeCloseTo(config.total, 9);
+      expect(supply.unit).toBe(config.unit);
+      const restored = importCanonicalCourse(dosage);
+      expect(restored.stages[0].administrations.map(member => member.amounts))
+        .toMatchObject(course.stages[0].administrations.map(member => member.amounts));
+      expect(restored.instruction).toBe(config.label);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  it("keeps uncapped count-only timestamps independent of product-strength conversion", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: ["tab", "mL"].map((unit, index) => ({
+      kind: "administration", amounts: [{ quantity: { value: 1, unit } }],
+      schedule: { recurrence: { clocks: [index ? "20:00:00" : "08:00:00"], count: 1,
+        sharedCount: { groupId: "two-uses", countMax: 2 } } }
+    })) }] };
+    const wire = projectCanonicalCourse(course);
+    for (const dosage of [course, JSON.parse(JSON.stringify(wire.fhir)), JSON.parse(JSON.stringify(wire.fhirNext))])
+      expect(nextDueDoses(dosage, query)).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00"]);
+  });
+});
