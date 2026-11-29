@@ -16890,3 +16890,20 @@ daughter. The original clinical controls remain. Updated the old infusion
 evidence assertion to its typed runtime producer and kept test code compatible
 with the existing TypeScript library target. The failed candidate was not
 published or reviewed, and its complete receipts remain preserved.
+
+
+## 2026-11-29 — Dotted withholding clocks retain selective targets
+
+A withholding dose nominal can contain either a complete dose quantity or a clock.
+The lexical numeric category also contains dotted clock spellings, so that category
+cannot veto the shared clock recognizer. The target construction now retains dotted,
+colon and meridiem clocks while the already typed dose and its registered unit keep
+clock-shaped decimal quantities from becoming temporal targets. Native and fresh
+R5/R6 controls assert the retained evening administration and actual daily supply
+for both equal and different morning/evening amounts.
+
+The adjacent dated weight-based total already retains its explicit two-per-day
+division frequency in all three representations. Controls verify that quantity,
+frequency and date remain intact, with only the one or two authored clocks executing.
+It needs no additional lifetime count or fabricated administration time. Nineteen
+focused controls and strict compilation with library checks pass.

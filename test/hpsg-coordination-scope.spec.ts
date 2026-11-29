@@ -6154,7 +6154,7 @@ describe("typed administration boundaries in guarded and modal clauses", () => {
       }
     }
   );
-  it.each(["the 2.50 mL dose", "any 2.50 mL dose", "08:00 dose"])(
+  it.each(["the 2.50 mL dose", "any 2.50 mL dose", "08:00 dose", "the 08.00 dose", "the 8 am dose", "the 8.00 am dose"])(
     "binds a withholding target by its typed quantity or clock: %s", target => {
       const source = `Take 2.5 mL at 08:00 and 5 mL at 20:00 daily. If dizzy, skip ${target}.`;
       const parsed = parsePublicSig(source);
@@ -6190,6 +6190,29 @@ describe("typed administration boundaries in guarded and modal clauses", () => {
       expect(member.schedule?.recurrence).toMatchObject({ period: 8, periodUnit: "h" });
       expect(member.asNeeded).toBe(true);
       expect(member.additionalInstructions ?? []).toEqual([]);
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+});
+
+
+describe("selective withholding of equal doses by authored clocks", () => {
+  it.each(["08.00", "08:00", "8 am", "8.00am"])("retains the other daily dose when withholding %s", clock => {
+    const source = `Take 1 tablet at 08:00 and 20:00 daily. If dizzy, skip the ${clock} dose.`;
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      for (const dizzy of [false, true]) {
+        const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { dizzy });
+        const options = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 2, evaluateCondition };
+        expect(nextDueDoses(input, options).filter(at => at.startsWith("2026-01-05"))).toEqual(dizzy
+          ? ["2026-01-05T20:00:00+00:00"]
+          : ["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: dizzy ? 1 : 2, unit: "tab" });
+      }
       expect(course.instruction).toBe(source);
       expect(input).toEqual(before);
     }

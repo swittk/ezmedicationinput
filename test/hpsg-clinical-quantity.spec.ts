@@ -7027,3 +7027,28 @@ describe("explicit infusion duration ownership", () => {
     }
   });
 });
+
+
+describe("dated weighted totals retain their daily division frequency", () => {
+  it.each(["08:00", "08:00 and 20:00"])("preserves two divisions with only the authored clocks: %s", clocks => {
+    const source = `10 mg/kg/day divided into 2 doses on January 5, 2026 at ${clocks}`;
+    const parsed = parsePublicSig(source);
+    const expected = clocks.includes("and")
+      ? ["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00"]
+      : ["2026-01-05T08:00:00+00:00"];
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mg/kg" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.count).toBeUndefined();
+      expect(member.schedule?.explicitEvents).toEqual(["2026-01-05"]);
+      expect(member.schedule?.recurrence?.clocks).toEqual(clocks.includes("and") ? ["08:00:00", "20:00:00"] : ["08:00:00"]);
+      const options = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 4, patientWeightKg: 10 };
+      expect(nextDueDoses(input, options)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: expected.length * 50, unit: "mg" });
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+});

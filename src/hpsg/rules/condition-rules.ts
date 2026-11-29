@@ -39,7 +39,6 @@ import {
   maximumCountLeadAt,
   normalizeTokenLower,
   parseClockToken,
-  isAmPmLower,
   startsMedicationGuard,
   isMedicationGuardMarker
 } from "../rule-context";
@@ -441,9 +440,12 @@ function withholdingDoseTarget(
       }
       const following = context.tokens[index + 1];
       const next = following && following.sourceEnd <= span.end ? following : undefined;
-      const clock = token.kind === LexKind.TimeLike || next && isAmPmLower(normalizeTokenLower(next))
-        ? parseClockToken(token, next) : undefined;
-      if (clock) {
+      // Dotted clocks also have numeric lexical kind. Let the shared clock
+      // recognizer decide, except when the typed dose owns this number/unit.
+      const clock = parseClockToken(token, next);
+      const doseOwnsNumber = clock && target.dose?.unit && next &&
+        normalizeUnit(normalizeTokenLower(next), context.options) === target.dose.unit;
+      if (clock && !doseOwnsNumber) {
         target.timeOfDay = [...new Set([...(target.timeOfDay ?? []), clock.value])];
         for (let offset = 0; offset < clock.tokens.length; offset++) eventTokens.add(index + offset);
         continue;
