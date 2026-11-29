@@ -5702,3 +5702,104 @@ describe("reviewed whole-clause callback punctuation", () => {
     }
   });
 });
+
+
+describe("review 89b execution timing: phase preview qualification", () => {
+  it.each([-2, 0, 2])("preserves an external %s-day phase start before a successor", offset => {
+    const component: FhirR6Dosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }
+    };
+    for (const final of [false, true]) {
+      const start = { contextCode: { text: "follow-up visit", coding: [{ system: "urn:clinic:event", code: "followup" }] },
+        offsetDuration: { value: offset, unit: "d", code: "d" } };
+      const wire: FhirR6DosageInstruction = { step: [{ start, component: [component] },
+        ...(final ? [] : [{ component: [{ ...component, doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }] }] }])] };
+      const native = importCanonicalCourse(wire), projected = projectCanonicalCourse(native);
+      for (const input of [native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(text).toContain("follow-up visit");
+          expect(text).toContain(locale === "en" ? `${Math.abs(offset)} days ${offset < 0 ? "before" : "after"}`
+            : `${Math.abs(offset)} วัน${offset < 0 ? "ก่อน" : "หลัง"}`);
+          expect(text).toContain(locale === "en" ? "requires review" : "ต้องตรวจสอบช่วงเวลา");
+          if (final) expect(text).toContain(locale === "en" ? "onward" : "เป็นต้นไป");
+          else expect(text).not.toContain(locale === "en" ? "onward" : "เป็นต้นไป");
+        }
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].start).toEqual(start);
+        expect(() => nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 }))
+          .toThrow(/RelativeTime/);
+      }
+    }
+  });
+
+  it("preserves the qualified range of an external nonfinal phase start", () => {
+    const start = { contextCode: { text: "follow-up visit" },
+      offsetRange: { low: { value: 2, code: "d" }, high: { value: 3, code: "d" } } };
+    const wire: FhirR6DosageInstruction = { step: [
+      { start, component: [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] }] },
+      { component: [{ doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }] }] }
+    ] };
+    const native = importCanonicalCourse(wire), projected = projectCanonicalCourse(native);
+    for (const input of [native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("2 days – 3 days after follow-up visit");
+      expect(text).toContain("requires review");
+      expect(text).not.toContain("onward");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].start).toEqual(start);
+    }
+  });
+
+  it("keeps a known nonfinal treatment-relative start executable and unqualified", () => {
+    const parsed = parsePublicSig("Take 1 tablet in 6 hours every 6 hours for 1 day then take 2 tablets every 6 hours");
+    for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("6 hours");
+      expect(text).not.toContain("requires review");
+      expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 5 }))
+        .toEqual(["2027-01-01T06:00:00+00:00", "2027-01-01T12:00:00+00:00", "2027-01-01T18:00:00+00:00", "2027-01-02T00:00:00+00:00", "2027-01-02T06:00:00+00:00"]);
+    }
+  });
+});
+
+describe("review 89b execution timing: distinct event and clock opportunities", () => {
+  it.each([EventTiming.Night, EventTiming.Morning])("renders an independent clock alongside alternate %s", anchor => {
+    const clock = anchor === EventTiming.Night ? "09:00:00" : "21:00:00";
+    for (const explicitClock of [false, true]) {
+      const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ kind: "administration",
+        amounts: [{ quantity: { value: 1, unit: "tab" } }], schedule: { recurrence: {
+          period: 2, periodUnit: "d", anchors: [anchor], ...(explicitClock ? { clocks: [clock] } : {})
+        } }
+      }] }] };
+      const projected = projectCanonicalCourse(course);
+      for (const input of [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+        const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        if (explicitClock) {
+          expect(english).not.toMatch(/every other night|every other morning/u);
+          expect(english).toContain(anchor === EventTiming.Night ? "night" : "morning");
+          expect(english).toContain(anchor === EventTiming.Night ? "9:00 am" : "9:00 pm");
+          expect(thai).not.toMatch(/วันเว้นคืน|เช้าเว้นเช้า/u);
+          expect(thai).toContain(anchor === EventTiming.Night ? "กลางคืน" : "เช้า");
+          expect(thai).toContain(clock.slice(0, 5));
+        } else {
+          expect(english).toContain(anchor === EventTiming.Night ? "every other night" : "every other morning");
+          expect(thai).toContain(anchor === EventTiming.Night ? "วันเว้นคืน" : "เช้าเว้นเช้า");
+        }
+        const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          eventClock: { [EventTiming.Morning]: "08:00", [EventTiming.Night]: "22:00" } };
+        const expected = explicitClock
+          ? anchor === EventTiming.Night
+            ? ["2027-01-01T09:00:00+00:00", "2027-01-01T22:00:00+00:00", "2027-01-03T09:00:00+00:00", "2027-01-03T22:00:00+00:00"]
+            : ["2027-01-01T08:00:00+00:00", "2027-01-01T21:00:00+00:00", "2027-01-03T08:00:00+00:00", "2027-01-03T21:00:00+00:00"]
+          : [1, 3].map(day => `2027-01-0${day}T${anchor === EventTiming.Night ? "22" : "08"}:00:00+00:00`);
+        expect(nextDueDoses(input, { ...options, limit: expected.length })).toEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: explicitClock ? 4 : 2, unit: "tab" });
+        const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+        expect(recurrence?.anchors).toEqual([anchor]);
+        expect(recurrence?.clocks).toEqual(explicitClock ? [clock] : undefined);
+      }
+    }
+  });
+});

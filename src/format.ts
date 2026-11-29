@@ -43,6 +43,7 @@ export function alternateDayEvent(
     schedule?.period !== 2 || schedule.periodUnit !== FhirPeriodUnit.Day ||
     (schedule.periodMax !== undefined && schedule.periodMax !== 2) ||
     schedule.when?.length !== 1 || schedule.frequency !== undefined || schedule.frequencyMax !== undefined ||
+    schedule.timeOfDay?.length ||
     schedule.offset !== undefined || schedule.offsetMin !== undefined || schedule.offsetMax !== undefined
   ) return undefined;
   const event = schedule.when[0];

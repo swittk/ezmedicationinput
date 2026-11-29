@@ -6508,3 +6508,69 @@ describe("reviewed fronted guard opposing scopes", () => {
     expect(right.primaryClause.schedule?.timeOfDay).toEqual(["20:00:00"]);
   });
 });
+
+
+describe("review 89b execution timing: selected guarded administration", () => {
+  it.each([
+    "Only if SBP > 160 take at bedtime.",
+    "Only if SBP > 160, take at bedtime.",
+    "Only if SBP > 160: take at bedtime.",
+    "Only if SBP > 160, you should take at bedtime."
+  ])("retains the selected undosed timing in %s", text => {
+    const parsed = parsePublicSig(text);
+    for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toBeUndefined();
+      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+      expect(members[0].schedule?.recurrence?.anchors).toEqual([EventTiming["Before Sleep"]]);
+    }
+    expect(parseMedicationGuard(text)?.condition).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+  });
+
+  it.each([[";", ","], [";", ":"], [".", ","], [".", ":"]])(
+    "keeps the %s / %s predicate local to the subsequent administration", (boundary, delimiter) => {
+    const parsed = parsePublicSig(`Take 1 tablet every morning${boundary} only if SBP > 160${delimiter} take at bedtime.`);
+    for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].predicate).toBeUndefined();
+      expect(members[0].schedule?.recurrence?.anchors).toEqual([EventTiming.Morning]);
+      expect(members[1].amounts).toBeUndefined();
+      expect(members[1].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+      expect(members[1].schedule?.recurrence?.anchors).toEqual([EventTiming["Before Sleep"]]);
+    }
+  });
+
+  it("keeps a fronted guarded timing separate from the next unconditional dose", () => {
+    const parsed = parsePublicSig("Only if SBP > 160, take at bedtime; take 1 tablet every morning.");
+    for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].amounts).toBeUndefined();
+      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+      expect(members[0].schedule?.recurrence?.anchors).toEqual([EventTiming["Before Sleep"]]);
+      expect(members[1].predicate).toBeUndefined();
+      expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[1].schedule?.recurrence?.anchors).toEqual([EventTiming.Morning]);
+    }
+  });
+
+  it("preserves the explicit-dose administration and its complete predicate", () => {
+    const parsed = parsePublicSig("Only if SBP > 160, take 1 tablet at bedtime.");
+    const member = parsed.meta.canonical.course.stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(member.predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+    expect(member.schedule?.recurrence?.anchors).toEqual([EventTiming["Before Sleep"]]);
+  });
+
+  it("keeps a timed call-clinic consequent as advice instead of medication timing", () => {
+    const parsed = parsePublicSig("Only if SBP > 160, call clinic at bedtime.");
+    const member = parsed.meta.canonical.course.stages[0].administrations[0];
+    expect(member.amounts).toBeUndefined();
+    expect(member.predicate).toBeUndefined();
+    expect(member.schedule).toBeUndefined();
+    expect(formatSig(parsed.meta.canonical.course, "long", { locale: "en", realizationMode: "normalized" })).toContain("call clinic at bedtime");
+  });
+});

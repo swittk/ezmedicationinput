@@ -7808,3 +7808,68 @@ describe("review runtime long weekly capacity and PRN history", () => {
     }
   });
 });
+
+
+describe("review 89b execution timing: delayed predecessor terminal pause", () => {
+  it.each([
+    { length: "1 day", days: 1, doses: 4 },
+    { length: "1 week", days: 7, doses: 28 },
+    { length: "1.5 days", days: 1.5, doses: 6 }
+  ])("starts the terminal pause at actual $length completion", ({ length, days, doses }) => {
+    for (const delay of [0, 6]) {
+      const parsed = parsePublicSig(`Take 1 tablet ${delay ? "in 6 hours " : ""}every 6 hours for ${length}, then stop for 2 days, then take 2 tablets every 6 hours`);
+      const origin = Date.parse("2027-01-01T00:00:00Z");
+      const end = origin + delay * 3600000 + days * 86400000;
+      const successor = end + 2 * 86400000;
+      const iso = (time: number) => new Date(time).toISOString().replace(".000Z", "+00:00");
+      const expected = Array.from({ length: doses }, (_, index) => iso(origin + (delay + index * 6) * 3600000))
+        .concat([iso(successor), iso(successor + 6 * 3600000)]);
+      const windowDays = Math.ceil(days) + 3;
+      const finalPhaseDoses = Math.ceil((origin + windowDays * 86400000 - successor) / (6 * 3600000));
+      for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const options = { ...BASE_OPTIONS, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z" };
+        expect(nextDueDoses(input, { ...options, limit: expected.length })).toEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: windowDays, durationUnit: Unit.Day }))
+          .toMatchObject({ totalUnits: doses + 2 * finalPhaseDoses, unit: "tab" });
+        // Query during the pause: it must not move the predecessor's origin.
+        const from = iso(successor - 6 * 3600000);
+        expect(nextDueDoses(input, { ...options, from, limit: 2 })).toEqual([iso(successor), iso(successor + 6 * 3600000)]);
+        expect(calculateTotalUnits({ dosage: input, ...options, from, durationValue: 1, durationUnit: Unit.Day }))
+          .toMatchObject({ totalUnits: 6, unit: "tab" });
+      }
+    }
+  });
+
+  it.each(["fronted", "trailing"])("uses actual completion for a delayed %s dated predecessor", position => {
+    for (const delay of [0, 6]) {
+      const first = `take 1 tablet ${delay ? "in 6 hours " : ""}every 6 hours`;
+      const text = position === "fronted"
+        ? `Starting 2027-01-01, ${first} for 1 day, then stop for 2 days, then take 2 tablets every 6 hours`
+        : `${first} starting 2027-01-01 for 1 day, then stop for 2 days, then take 2 tablets every 6 hours`;
+      const parsed = parsePublicSig(text);
+      const firstDoses = [0, 6, 12, 18].map(hour => new Date(Date.parse("2027-01-01T00:00:00Z") + (hour + delay) * 3600000)
+        .toISOString().replace(".000Z", "+00:00"));
+      const resumed = delay ? "2027-01-04T06:00:00+00:00" : "2027-01-04T00:00:00+00:00";
+      for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const options = { ...BASE_OPTIONS, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z" };
+        expect(nextDueDoses(input, { ...options, limit: 5 })).toEqual([...firstDoses, resumed]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: Unit.Day }))
+          .toMatchObject({ totalUnits: delay ? 10 : 12, unit: "tab" });
+        expect(nextDueDoses(input, { ...options, from: "2027-01-04T00:00:00Z", limit: 1 })).toEqual([resumed]);
+      }
+    }
+  });
+
+  it("retains the counted predecessor's exclusive completion before its pause", () => {
+    const parsed = parsePublicSig("Take 1 tablet in 6 hours every 6 hours for 3 doses, then stop for 2 days, then take 2 tablets every 6 hours");
+    for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const options = { ...BASE_OPTIONS, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z" };
+      expect(nextDueDoses(input, { ...options, limit: 5 })).toEqual([
+        "2027-01-01T06:00:00+00:00", "2027-01-01T12:00:00+00:00", "2027-01-01T18:00:00+00:00",
+        "2027-01-03T18:00:00.001+00:00", "2027-01-04T00:00:00.001+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 13, unit: "tab" });
+    }
+  });
+});

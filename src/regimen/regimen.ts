@@ -162,9 +162,10 @@ function exactPhaseDurationDays(schedule: CanonicalSigClause["schedule"]): numbe
   if (!hasExactScheduleDuration(schedule)) return undefined;
   const days = schedule.durationUnit === "d" ? schedule.duration :
     schedule.durationUnit === "wk" ? schedule.duration * 7 : undefined;
-  // Only whole local days compose with a civil-day pause. Fractional days
-  // retain their elapsed endpoint through the existing predecessor-end owner.
-  return days !== undefined && Number.isInteger(days) ? days : undefined;
+  // Only undisplaced whole local days compose with a civil-day pause.
+  // Delayed and fractional phases retain their actual elapsed completion
+  // through the existing predecessor-end owner.
+  return !schedule.administrationOffsetMinutes && days !== undefined && Number.isInteger(days) ? days : undefined;
 }
 
 /** Half-open phase endpoint derived from explicit dates, end bounds, or anchored duration. */
@@ -613,8 +614,9 @@ export function scopeSequentialPhaseSemantics(
       // The same source onset also belongs to the succeeding step's start.
       // Do not erase it after bounding the predecessor: R6/R5 lowering must
       // still emit the exact treatment-relative date on the next phase.
-    } else if (start && phasePauseDays) {
-      // A dated completion owns its terminal pause independently of the order.
+    } else if (start && phasePauseDays && !schedules.some(schedule => schedule?.administrationOffsetMinutes)) {
+      // An undisplaced dated completion owns its pause independently of the order.
+      // A delayed endpoint stays with the shared execution completion below.
       // Preserve a successor's explicit onset instead of replacing that owner.
       relativePhaseStarts.set(edge.to, null);
       for (const member of next) {

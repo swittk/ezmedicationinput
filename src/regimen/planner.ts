@@ -565,9 +565,12 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   const ordinalWeekStageByToken = new Map(
     ordinalWeekStageSequence(tokens).slice(1).map(header => [header.tokenStart, header] as const)
   );
-  // The conditional grammar is the sole producer of ELSE scope. Ask for it
-  // only when the lexical scan already found a plausible multi-clause seam.
-  const hasCoordinationCandidate = sites.some(site => site.kind === 'coordination');
+  // The conditional grammar owns both alternative scope and a fronted
+  // administration after a sentence boundary. Reuse the existing boundary scan.
+  const frontedGuardLead = medicationConditionLexicalFeatures(options?.locale).boundaries.frontedLead;
+  const hasGuardBoundaryCandidate = sites.some(site => site.kind === 'coordination' ||
+    site.kind === 'punctuation' && (site.surface === ';' || site.surface === '.') &&
+    frontedGuardLead.test(input.slice(tokens[site.rightIndex]?.sourceStart ?? input.length)));
   let guardEvaluated = false;
   let guard: ReturnType<typeof parseMedicationGuard>;
   const guardForInput = () => {
@@ -577,7 +580,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     }
     return guard;
   };
-  const clinicalGuard = hasCoordinationCandidate
+  const clinicalGuard = hasGuardBoundaryCandidate
     ? guardForInput()
     : medicationGuardWithMultipleDoseCandidates(sites, guardForInput);
   const alternative = clinicalGuard?.alternative;
@@ -885,9 +888,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     });
   }
   let frontedConditionalHeader: { start: number; tokenEnd: number } | undefined;
-  const frontedGuard = clinicalGuard ??
-    (medicationConditionLexicalFeatures(options?.locale).boundaries.frontedLead.test(input)
-      ? guardForInput() : undefined);
+  const frontedGuard = clinicalGuard ?? (frontedGuardLead.test(input) ? guardForInput() : undefined);
+  const frontedAdministration = frontedGuard?.administrationStart === undefined ? undefined
+    : tokens.find(token => token.sourceStart === frontedGuard.administrationStart);
   if (frontedGuard && frontedGuard.end < input.length) {
     let clauseStart = 0;
     for (const boundary of sites) {
@@ -1044,14 +1047,15 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       ] });
     } else if (site.kind === 'punctuation') {
       // A sentence/semicolon mark is an independent instruction boundary ONLY when the
-      // succeeding constituent is a complete, independently dosed
-      // administration. Keep punctuation inside a procedure or one dosage.
+      // succeeding constituent is a complete independent administration:
+      // an explicit dose or a selected guarded timing. Keep procedures local.
       const rightStart = tokens[site.rightIndex]?.sourceStart ?? input.length;
       if ((site.surface === ';' || site.surface === '.') && rightStart < input.length) {
         const followingCourse = followingCourseDurationHeaderAt(tokens, site.rightIndex);
         // The comma after a fronted duration is internal to that adjunct;
         // probe the administration after it, not just the isolated header.
-        const conditionalHeadEnd = frontedConditionalHeader?.start === rightStart
+        const conditionalHeadEnd = frontedGuard?.start === rightStart && frontedAdministration
+          ? frontedAdministration.index : frontedConditionalHeader?.start === rightStart
           ? frontedConditionalHeader.tokenEnd : undefined;
         const rightEnd = probeEnd(conditionalHeadEnd ?? followingCourse?.tokenEnd ?? site.rightIndex);
         // A separately dosed administration must have both dose and timing
@@ -1070,12 +1074,16 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             resolveActionRelationSurface(lexeme(token)) !== undefined)
         );
         const adjustment = phaseAdjustmentAt(tokens, site.rightIndex);
-        const conditionalAdministration = clinicalGuard &&
-          clinicalGuard.start >= rightStart && clinicalGuard.end <= rightEnd;
-        if ((rightHasTiming || adjustment || conditionalAdministration) && hasUnit(site.rightIndex, rightEnd)) {
+        const conditionalAdministration = frontedGuard &&
+          frontedGuard.start >= rightStart && frontedGuard.end <= rightEnd;
+        const selectedGuardedAdministration = conditionalAdministration && frontedAdministration &&
+          frontedAdministration.sourceStart < rightEnd;
+        if ((rightHasTiming || adjustment || conditionalAdministration) &&
+            (selectedGuardedAdministration || hasUnit(site.rightIndex, rightEnd))) {
           const right = evidence.probe(rightStart, rightEnd);
           const rightAdjunct = hasAdministrationAdjunct(right.clause);
-          if (right.complete && (right.hasHead || rightAdjunct) && right.hasDose &&
+          if (right.complete && (right.hasHead || rightAdjunct) &&
+              (right.hasDose || selectedGuardedAdministration && right.method && right.hasSchedule && right.clause.clinicalAdjuncts?.condition) &&
               (right.hasSchedule || right.clause.clinicalAdjuncts?.condition || rightAdjunct || right.method)) {
             // Preparation is not a preceding medication administration:
             // "Shake bottle. Take 5 mL BID" remains one dosed instruction.
@@ -1093,7 +1101,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
                 semanticLicense: phaseChange || (rightAdjunct || right.clause.schedule?.timingReference) && !right.method ? 'dose-continuation' : undefined,
                 evidence: [
                   { feature: 'left.established-administration', value: true },
-                  { feature: 'right.complete-dosed-administration', value: true }
+                  { feature: right.hasDose ? 'right.complete-dosed-administration' : 'right.guarded-timed-administration', value: true }
                 ] });
             }
           }

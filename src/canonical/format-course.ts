@@ -1394,6 +1394,7 @@ export function formatCanonicalCourse(
       rendered = appendDoseLimits(rendered, step.safety.limits, words, "stage", step.safety.ifExceeded);
     if (!rendered.trim() && !step.start && !step.end && step.count === undefined && !step.countUnresolved) continue;
     let timing = "";
+    let timingRequiresReview = false;
     if (step.start || displayEnd || index > 0) {
       const previous = !step.start && !choiceDependentStart && !datedStart && index > 0
         ? oneOrCourse.stages[index - 1] : undefined;
@@ -1445,10 +1446,10 @@ export function formatCanonicalCourse(
             const unresolvedEnd = Boolean(displayEnd && !end);
             const window = unresolvedEnd ? [start, words.reviewTiming(undefined, "end")].filter(Boolean).join("; ")
               : words.calendarWindow(start, end);
-            timing = unresolvedEnd ? window : (contextualStart || contextualEnd) &&
+            timingRequiresReview = !unresolvedEnd && !((contextualStart || contextualEnd) &&
               (!step.start || startQuantity || startRange || contextualStart) &&
-              (!displayEnd || endQuantity || endRange || contextualEnd)
-              ? window : words.reviewTiming(window || undefined);
+              (!displayEnd || endQuantity || endRange || contextualEnd));
+            timing = timingRequiresReview ? words.reviewTiming(window || undefined) : window;
             if (index > 0 && !step.start && !startQuantity)
               timing = words.afterPreviousPhase + "; " + timing;
           }
@@ -1487,7 +1488,7 @@ export function formatCanonicalCourse(
       const point = treatmentBoundaryRangeText(step.start, words, cycleStart) ??
         courseBoundaryPoint(quantity, startAnchor, words, cycleStart) ??
         boundaryEventText(step.start, words, cycleStart);
-      if (point) timing = point;
+      if (point) timing = timingRequiresReview ? words.reviewTiming(point) : point;
     }
     if (datedEnd && step.end) {
       const point = treatmentBoundaryRangeText(step.end, words, cycleStart) ??

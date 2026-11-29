@@ -581,6 +581,8 @@ export interface ParsedMedicationGuard {
   start: number;
   markerEnd: number;
   end: number;
+  /** Administration head already selected by the guard's consequent construction. */
+  administrationStart?: number;
   text: string;
   otherwiseHold: boolean;
   otherwise?: { start: number; end: number };
@@ -877,6 +879,7 @@ export function parseMedicationGuard(
     synsem: { head: {}, valence: {}, cont: { guard: { marker: lead.marker } } }, score: 1 });
   const prefix = source.slice(0, lead.start).trim();
   let scopedGuard: HpsgSign | undefined;
+  let administrationStart: number | undefined;
   if (scope?.end === undefined && (!prefix || /[.;!?]$/u.test(prefix))) {
     const comma = tail.search(/[,;:]/u);
     end = Math.min(end, lead.end + (comma >= 0 ? comma : tail.length));
@@ -910,6 +913,7 @@ export function parseMedicationGuard(
           ...(withholdingConsequent ? { withholdingConsequent } : {}) };
         const predicate = guardPredicateConstituent(context, tokens, lead.end, end);
         scopedGuard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
+        if (scopedGuard) administrationStart = tokens[next].sourceStart;
         const condition = scopedGuard?.synsem.cont.clinicalAdjunct?.condition;
         delimitedFallback = Boolean(condition && !predicate?.synsem.cont.guard?.licensesBareIf &&
           !guardHasMeasurement(condition));
@@ -961,6 +965,7 @@ export function parseMedicationGuard(
       if ((delimitedConsequent || doseEnd === undefined && !timedConsequent) && !licensedObservation) continue;
       end = consequentStart;
       scopedGuard = guard;
+      administrationStart = token.sourceStart;
       break;
     }
   } else if (scope?.end === undefined) {
@@ -1004,6 +1009,7 @@ export function parseMedicationGuard(
   const sign = scopedGuard ?? (predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate));
   const condition = sign?.synsem.cont.clinicalAdjunct?.condition;
   return sign && condition ? { condition, start: lead.start, markerEnd: lead.end, end, text: source.slice(lead.start, end),
+    ...(administrationStart !== undefined ? { administrationStart } : {}),
     otherwiseHold: Boolean(otherwise), ...(otherwise ? { otherwise } : {}),
     ...(alternative ? { alternative } : {}), sign } : undefined;
 }

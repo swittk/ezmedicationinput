@@ -113,14 +113,18 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     if (undosedAction && !procedural) {
       // A dose nominal can precede its verb in a fronted conditional. It is
       // still an administration daughter, not part of the condition/advice.
-      const headIndex = context.tokens.findIndex(candidate => candidate.sourceStart >= frame.span.start);
+      const guardedHeadStart = ownsGuardMarker && guard.administrationStart !== undefined &&
+        frame.span.start <= guard.administrationStart && guard.administrationStart < frame.span.end
+        ? guard.administrationStart : undefined;
+      const headIndex = context.tokens.findIndex(candidate => candidate.sourceStart >= (guardedHeadStart ?? frame.span.start));
       const head = definition?.primaryAdministrationHead || definition?.definesDose && definition.administrationMethod
         ? actionMatchAt(context.tokens, headIndex, context.options) : undefined;
       const doseEnd = head && contextualDoseLexicalEnd(context.tokens, headIndex + head.length, context.options);
       if (doseEnd !== undefined && context.tokens[doseEnd - 1].sourceEnd <= frame.span.end) continue;
       // The shared guard construction already selected this administration
-      // boundary, including explicit guards with a typed timing and no dose.
-      if (head && ownsGuardMarker && guard.end === frame.span.start) continue;
+      // boundary, including an undosed timing and registered directive prefixes
+      // whose modal frame starts before the administration head.
+      if (head && ownsGuardMarker && (guardedHeadStart !== undefined || guard.end === frame.span.start)) continue;
       let clauseStart = 0;
       for (const boundary of context.tokens) {
         if (boundary.sourceEnd > frame.span.start) break;
