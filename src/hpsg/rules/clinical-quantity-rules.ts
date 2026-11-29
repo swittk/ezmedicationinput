@@ -632,6 +632,9 @@ function fixedTimeQuantity(
   const scalar = volumeOrMassTerm(value, parts[0]);
   const denominator = clinicalTimeDenominator(parts[1], doseQuantityPeriodUnit);
   if (!scalar || !denominator) return undefined;
+  // Calendar-denominated maximums remain cumulative dose limits, even when
+  // an infusion method independently licenses an unqualified daily flow.
+  if (maximum && !clinicalRatePeriodUnit(denominator.unit)) return undefined;
   const numerator = range
     ? { range: { ...range }, unit: scalar.unit, dimension: scalar.dimension }
     : scalar;

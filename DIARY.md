@@ -16880,3 +16880,13 @@ new rate-range execution are not introduced by this correction.
 - Strengthened clinical oracles for actual alternate-day dates, right-eye IOP binding, and left-eye/ear omission. Native and fresh R5/R6 checks cover the new scheduling, quantity, projection, preview, source-retention and immutability cases.
 - An additional ordinary Thai continuation exposed a completed weekday list being absorbed into the next meal phrase. The existing calendar boundary scan now recognizes the full typed event phrase and its optional administration head. Spaced, newline and sentence-separated variants preserve both exclusions and five weekly administrations.
 - Focused clinical and neighboring warning checks pass (57), Thai calendar controls pass (18), strict TypeScript passes, and nine private replacement/provider observations pass. Earlier failing probes and representation assumptions remain recorded. Complete exact-head qualification follows this source commit.
+
+The complete suite then identified two adjacent ownership regressions: an
+infusion-local daily cumulative maximum acquired a competing rate, and a spaced
+hour-plus-meridiem withholding target lost its clock. The quantity owner now
+distinguishes cumulative calendar limits from unqualified daily infusion flow;
+the clock target accepts a typed clock or an explicitly registered meridiem
+daughter. The original clinical controls remain. Updated the old infusion
+evidence assertion to its typed runtime producer and kept test code compatible
+with the existing TypeScript library target. The failed candidate was not
+published or reviewed, and its complete receipts remain preserved.

@@ -145,8 +145,8 @@ describe("typed calendar and relative timing composition", () => {
     expect(state.primaryClause.schedule?.duration).toBeUndefined();
     expect(state.primaryClause.schedule?.administrationOffsetMinutes).toBeUndefined();
     expect(state.primaryClause.schedule?.evidence?.some(evidence =>
-      evidence.scheduleFields?.includes("duration") &&
-      evidence.spans.some(span => span.text === "30 minutes")
+      evidence.scheduleFields?.includes("administrationDuration") &&
+      evidence.spans.some(span => span.text === "in 30 minutes")
     )).toBe(true);
     expect(parseSig(source).items[0]?.fhir.timing?.repeat).toMatchObject({
       period: 8,

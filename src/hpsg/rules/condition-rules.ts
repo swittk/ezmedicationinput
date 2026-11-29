@@ -39,6 +39,7 @@ import {
   maximumCountLeadAt,
   normalizeTokenLower,
   parseClockToken,
+  isAmPmLower,
   startsMedicationGuard,
   isMedicationGuardMarker
 } from "../rule-context";
@@ -438,9 +439,10 @@ function withholdingDoseTarget(
           break;
         }
       }
-      const next = context.tokens[index + 1];
-      const clock = token.kind === LexKind.TimeLike
-        ? parseClockToken(token, next && next.sourceEnd <= span.end ? next : undefined) : undefined;
+      const following = context.tokens[index + 1];
+      const next = following && following.sourceEnd <= span.end ? following : undefined;
+      const clock = token.kind === LexKind.TimeLike || next && isAmPmLower(normalizeTokenLower(next))
+        ? parseClockToken(token, next) : undefined;
       if (clock) {
         target.timeOfDay = [...new Set([...(target.timeOfDay ?? []), clock.value])];
         for (let offset = 0; offset < clock.tokens.length; offset++) eventTokens.add(index + offset);

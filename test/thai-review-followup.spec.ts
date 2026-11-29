@@ -643,7 +643,7 @@ describe("weekday exclusion source and lexical ownership", () => {
       const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
       const days = total === 4 ? [5, 7, 9, 11] : [5, 6, 7, 8, 9, 10, 11];
       expect(api.nextDueDoses(dosage, { ...query, limit: total }).map(value => new Date(value).toISOString()))
-        .toEqual(days.map(day => `2026-01-${String(day).padStart(2, "0")}T08:00:00.000Z`));
+        .toEqual(days.map(day => `2026-01-${("0" + day).slice(-2)}T08:00:00.000Z`));
       expect(api.calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(total);
     }
   });
@@ -669,7 +669,7 @@ describe("completed weekday exclusions before a following meal constituent", () 
       expect(member.excludedWeekdays).toEqual(["mon", "wed"]);
       expect(member.schedule?.recurrence?.anchors).toContain(event);
       expect(api.nextDueDoses(dosage, query)).toEqual([6, 8, 9, 10, 11]
-        .map(day => `2026-01-${String(day).padStart(2, "0")}T${clock}+00:00`));
+        .map(day => `2026-01-${("0" + day).slice(-2)}T${clock}+00:00`));
       expect(api.calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 5, unit: "tab" });
       expect(course.instruction).toBe(source);
