@@ -682,7 +682,8 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
         periodUnit:(limit.period.code??limit.period.unit) as NonNullable<typeof schedule.periodUnit>,periodComparator:limit.period.comparator});
     }
     schedule.maxDosePerPeriod=limits;
-    schedule.maxDosePerAdministration=administrationLimits;
+    if (administrationLimits) schedule.maxDosePerAdministration=administrationLimits;
+    else delete schedule.maxDosePerAdministration;
     const coding = preferredTimingCoding(a.schedule);
     const displayOnly = !coding && a.schedule.code?.text === undefined ? codeLessTimingDisplay(a.schedule) : undefined;
     const literalTimingText = coding ? !isPreviewTimingCoding(coding) : displayOnly !== undefined;
