@@ -473,10 +473,9 @@ function formatMealDashAmount(value: number): string {
 }
 
 function expandMealDashSegment(
-  segment: HpsgSigSegment,
-  options?: ParseOptions
+  segment: HpsgSigSegment
 ): HpsgSigSegment[] {
-  const tokens = tokenize(segment.text, options);
+  const tokens = tokenize(segment.text);
   if (tokens.length === 0) {
     return [segment];
   }
@@ -541,7 +540,7 @@ function expandMealDashSegments(
   }
   const expanded: HpsgSigSegment[] = [];
   for (const segment of segments) {
-    expanded.push(...expandMealDashSegment(segment, options));
+    expanded.push(...expandMealDashSegment(segment));
   }
   return expanded;
 }

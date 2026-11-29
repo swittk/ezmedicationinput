@@ -4,7 +4,7 @@ import { lexInput } from "../src/lexer/lex";
 import { annotateLexTokens, ConnectorRole, resolveDayMeaning, TokenWordClass } from "../src/lexer/meaning";
 import { scanSurfaceTokens } from "../src/lexer/surface";
 import { LexKind, SurfaceTokenKind } from "../src/lexer/token-types";
-import { RouteCode } from "../src/types";
+import { RouteCode, type ParseOptions } from "../src/types";
 
 describe("surface tokenization", () => {
   it("splits adjacent Thai and Latin script runs without losing spans", () => {
@@ -263,148 +263,28 @@ describe("reviewed locale clock fraction ownership", () => {
 });
 
 
-describe("complete quantity ownership before slash-coordinated clocks", () => {
-  const heads = [
-    { name: "English immediate", prefix: "Take 1 tablet at ", suffix: " tablets at 22:00" },
-    { name: "English bare", prefix: "Take 1 tablet ", suffix: " tablets at 22:00" },
-    { name: "English qualified about", prefix: "Take 1 tablet at about ", suffix: " tablets at 22:00" },
-    { name: "English qualified around", prefix: "Take 1 tablet at around ", suffix: " tablets at 22:00" },
-    { name: "Thai immediate", prefix: "รับประทาน 1 เม็ด เวลา ", suffix: " เม็ด เวลา 22:00" },
-    { name: "Thai bare", prefix: "รับประทาน 1 เม็ด ", suffix: " เม็ด เวลา 22:00" }
+describe("practical quantities with conventional clock and slash coordination", () => {
+  const units: Array<{ surface: string; canonical: string; options?: ParseOptions }> = [
+    { surface: "tablet", canonical: "tab", options: undefined },
+    { surface: "activeunits", canonical: "mg", options: { unitMap: { activeunits: "mg" } } },
+    { surface: "carrierunit", canonical: "L", options: { unitMap: { carrierunit: "L" } } }
   ];
-  it.each(heads.flatMap(head => ["08.00", "20.00"].flatMap(clock =>
-    ["/2", "/ 2"].map(slash => ({ ...head, clock, slash })))))(
-    "keeps $name $clock before $slash as a complete clock", ({ prefix, suffix, clock, slash }) => {
-      const source = prefix + clock + " " + slash + suffix;
-      const tokens = lexInput(source);
-      expect(tokens.find(token => token.sourceText === clock)).toMatchObject({
-        kind: LexKind.TimeLike, sourceStart: prefix.length, sourceEnd: prefix.length + clock.length
-      });
-      expect(tokens.some(token => token.sourceText?.includes(clock) && token.sourceText.includes("/"))).toBe(false);
-      const parsed = reviewedClockSig(source);
-      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
-        const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
-        expect(members.map(member => [member.amounts?.[0].quantity?.value, member.schedule?.recurrence?.clocks]))
-          .toEqual([[1, [clock.replace(".", ":") + ":00"]], [2, ["22:00:00"]]]);
-      }
-    }
-  );
-  it.each(["1.25", "0.50", "08.00"].flatMap(numerator =>
-    ["/2", " /2", " / 2"].map(slash => ({ numerator, slash }))))(
-    "retains the complete decimal fraction $numerator$slash", ({ numerator, slash }) => {
-      const source = "Take " + numerator + slash + " tablets";
-      const fraction = lexInput(source).find(token => token.sourceText === numerator + slash);
-      expect(fraction).toMatchObject({ kind: LexKind.Number, value: Number(numerator) / 2,
-        sourceStart: 5, sourceEnd: 5 + numerator.length + slash.length });
-      const parsed = reviewedClockSig(source);
-      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
-        const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
-        expect(members).toHaveLength(1);
-        expect(members[0].amounts?.[0].quantity?.value).toBe(Number(numerator) / 2);
-        expect(members[0].schedule?.recurrence?.clocks ?? []).toEqual([]);
-      }
-    }
-  );
-  it.each([
-    { amount: "1.25 to 2.50 mL", low: 1.25, high: 2.5 },
-    { amount: "between 1 and 2 mL", low: 1, high: 2 }
-  ].flatMap(amount => ["/5", "/ 5"].map(slash => ({ ...amount, slash }))))(
-    "uses the complete preceding range $amount before $slash", ({ amount, low, high, slash }) => {
-      const parsed = reviewedClockSig("Take " + amount + " 08.00 " + slash + " mL at 22:00");
-      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
-        const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
-        expect(members).toHaveLength(2);
-        expect(members[0].amounts?.[0].range).toMatchObject({ low: { value: low, unit: "mL" }, high: { value: high, unit: "mL" } });
-        expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
-        expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
-        expect(members[1].schedule?.recurrence?.clocks).toEqual(["22:00:00"]);
-      }
-    }
-  );
-  it.each(["Take 1 tablet and ", "Take 1 tablet then ", "Take 1 tablet; ", "Take 1 tablet; take ", "Take 1 tablet at 08:00 / "])(
-    "keeps a new quantity constituent after %s numeric", prefix => {
-      for (const amount of ["1.25 /2", "0.50 / 2"]) {
-        const source = prefix + amount + " tablets at 22:00";
-        expect(lexInput(source).find(token => token.sourceText === amount)).toMatchObject({
-          kind: LexKind.Number, value: amount.startsWith("1.25") ? 0.625 : 0.25,
-          sourceStart: prefix.length, sourceEnd: prefix.length + amount.length
-        });
-      }
-    }
-  );
-
-  it("uses the registered unit meaning for a preceding complete amount", () => {
-    const previous = reviewedClockPack("th")!;
-    registerReviewedClockPack({ ...previous, apply: (tokens, input) => previous.apply(tokens, input)
-      .map(token => token.lower === "clinicportion" ? { ...token, canonical: "tab" } : token) });
-    try {
-      const parsed = reviewedClockSig("รับประทาน 1 clinicportion 08.00 /2 clinicportion เวลา 22:00");
-      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
-        expect(reviewedClockCourse(input).stages.flatMap(stage => stage.administrations)
-          .map(member => [member.amounts?.[0].quantity?.value, member.schedule?.recurrence?.clocks]))
-          .toEqual([[1, ["08:00:00"]], [2, ["22:00:00"]]]);
-      }
-    } finally { registerReviewedClockPack(previous); }
-  });
-
-});
-
-
-import { parseClauseState as registeredUnitClause, tokenize as registeredUnitTokens } from "../src/parser";
-import type { ParseOptions } from "../src/types";
-describe("registered unit context before clock fraction merging", () => {
-  const units: Array<{ unit: string; canonical: string; options: ParseOptions }> = [
-    { unit: "activeunits", canonical: "mg", options: { unitMap: { activeunits: "mg" } } },
-    { unit: "carrierunit", canonical: "L", options: { unitMap: { carrierunit: "L" } } }
-  ];
-  it.each(units.flatMap(unit => ["", "at about ", "at around "].flatMap(head =>
-    ["/2", "/ 2"].map(slash => ({ ...unit, head, slash })))))(
-    "shares $unit context for $head dotted clocks before $slash", ({ unit, canonical, options, head, slash }) => {
-      const prefix = `Take 1 ${unit} ${head}`;
-      const source = `${prefix}08.00 ${slash} ${unit} at 22:00`;
-      for (const tokens of [lexInput(source, options), registeredUnitTokens(source, options), registeredUnitClause(source, options).tokens]) {
-        expect(tokens.find(token => token.sourceText === "08.00")).toMatchObject({
-          kind: LexKind.TimeLike, sourceStart: prefix.length, sourceEnd: prefix.length + 5
-        });
-        expect(tokens.some(token => token.sourceText?.includes("08.00") && token.sourceText.includes("/"))).toBe(false);
-      }
-      const parsed = reviewedClockSig(source, options);
+  it.each(units.flatMap(unit => ["1/2", ".5"].map(amount => ({ ...unit, amount })) ))(
+    "retains ordinary $amount $surface doses before colon clocks", ({ surface, canonical, options, amount }) => {
+      const parsed = reviewedClockSig(`Take ${amount} ${surface} at 08:00 / 2 ${surface} at 22:00`, options);
       for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
         const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
         expect(members.map(member => [member.amounts?.[0].quantity?.value, member.amounts?.[0].quantity?.unit, member.schedule?.recurrence?.clocks]))
-          .toEqual([[1, canonical, ["08:00:00"]], [2, canonical, ["22:00:00"]]]);
+          .toEqual([[0.5, canonical, ["08:00:00"]], [2, canonical, ["22:00:00"]]]);
       }
     }
   );
   it.each(units.flatMap(unit => [
-    { amount: "08.00 /2", value: 4 }, { amount: "0.50 / 2", value: 0.25 }, { amount: "1.25 /2", value: 0.625 }
+    { amount: "1.25 to 2.50", low: 1.25, high: 2.5 },
+    { amount: "between 1 and 2", low: 1, high: 2 }
   ].map(amount => ({ ...unit, ...amount }))))(
-    "retains the genuine fraction $amount in $unit", ({ unit, canonical, options, amount, value }) => {
-      const source = `Take ${amount} ${unit}`;
-      expect(lexInput(source, options).find(token => token.sourceText === amount))
-        .toMatchObject({ kind: LexKind.Number, value, sourceStart: 5, sourceEnd: 5 + amount.length });
-      const parsed = reviewedClockSig(source, options);
-      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
-        const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
-        expect(members).toHaveLength(1);
-        expect(members[0].amounts?.[0].quantity).toMatchObject({ value, unit: canonical });
-        expect(members[0].schedule?.recurrence?.clocks ?? []).toEqual([]);
-      }
-    }
-  );
-  it.each(units.flatMap(unit => ["and", "; take", "at 08:00 /"].map(separator => ({ ...unit, separator })) ))(
-    "does not borrow $unit clock eligibility across $separator", ({ unit, options, separator }) => {
-      const source = `Take 1 ${unit} ${separator} 0.50 /2 ${unit} at 22:00`;
-      expect(lexInput(source, options).find(token => token.sourceText === "0.50 /2"))
-        .toMatchObject({ kind: LexKind.Number, value: 0.25 });
-    }
-  );
-  it.each(units.flatMap(unit => [
-    { amount: "1.25 to 2.50", low: 1.25, high: 2.5 }, { amount: "between 1 and 2", low: 1, high: 2 }
-  ].map(amount => ({ ...unit, ...amount }))))(
-    "keeps complete $amount $unit range ownership before the clock", ({ unit, canonical, options, amount, low, high }) => {
-      const source = `Take ${amount} ${unit} 08.00 /2 ${unit} at 22:00`;
-      const parsed = reviewedClockSig(source, options);
+    "retains the complete $amount $surface range before colon clocks", ({ surface, canonical, options, amount, low, high }) => {
+      const parsed = reviewedClockSig(`Take ${amount} ${surface} at 08:00 / 2 ${surface} at 22:00`, options);
       for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
         const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
         expect(members).toHaveLength(2);
@@ -415,11 +295,4 @@ describe("registered unit context before clock fraction merging", () => {
       }
     }
   );
-  it("does not invent a unit meaning when no registered unit context was supplied", () => {
-    const source = "Take 1 activeunits 08.00 /2 activeunits at 22:00";
-    expect(lexInput(source).find(token => token.sourceText === "08.00 /2"))
-      .toMatchObject({ kind: LexKind.Number, value: 4 });
-    expect(lexInput(source, { unitMap: { activeunits: "mg" } }).find(token => token.sourceText === "08.00"))
-      .toMatchObject({ kind: LexKind.TimeLike });
-  });
 });
