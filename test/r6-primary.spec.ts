@@ -2691,7 +2691,11 @@ describe("nested SNOMED finding sites", () => {
     const plain = { ...parsed.fhir[0], text: undefined,
       asNeededFor: [{ coding: [{ system: "http://snomed.info/sct", code: expression }] }] };
     const imported = canonicalFromFhir(plain);
-    expect(imported.prn?.reason?.text).toContain(display);
+    expect(imported.prn?.reason?.text).toBeUndefined();
+    const native = importCanonicalCourse(plain), projected = projectCanonicalCourse(native);
+    for (const input of [native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      expect(formatCanonicalCourse(importCanonicalCourse(input), "long", { locale: "en" })).toContain(display);
+    }
     expect(canonicalToFhir(imported).asNeededFor?.[0].coding?.[0]?.code).toBe(expression);
     expect(getBodySiteText(expression, { postcoordination: false })).toBeUndefined();
   });
@@ -2703,7 +2707,11 @@ it("imports a finding whose explicit site expression has a topographical modifie
   expect(getBodySiteText(expression)).toBe("top of head");
   const row = { asNeededFor: [{ coding: [{ system: "http://snomed.info/sct", code: expression }] }] };
   const clause = canonicalFromFhir(row);
-  expect(clause.prn?.reason?.text).toContain("top of head");
+  expect(clause.prn?.reason?.text).toBeUndefined();
+  const native = importCanonicalCourse(row), projected = projectCanonicalCourse(native);
+  for (const input of [native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+    expect(formatCanonicalCourse(importCanonicalCourse(input), "long", { locale: "en" })).toContain("top of head");
+  }
   expect(canonicalToFhir(clause).asNeededFor?.[0].coding?.[0]?.code).toBe(expression);
 });
 
@@ -6084,7 +6092,7 @@ describe("current FHIR primitive and phase annotations", () => {
     expect(supplied).toEqual(before);
   });
 
-  it.each([undefined, "supplied left eye"])("preserves the spatial target fallback without replacing supplied text: %s", text => {
+  it.each([undefined, "supplied left eye"])("preserves explicit spatial target text beside supplied concept text: %s", text => {
     const target = { id: "authored-target", ...(text === undefined ? {} : { text }), coding: [
       { system: "http://snomed.info/sct", code: "1290031003" },
       { system: "urn:clinic:body-site", code: "eye-left" }
@@ -6094,11 +6102,11 @@ describe("current FHIR primitive and phase annotations", () => {
       { url: "targetText", valueString: "authored fallback left eye" }
     ] }] };
     const relation = parseBodySiteSpatialRelationExtension(supplied)!;
-    expect(relation.targetText).toBe(text ?? "authored fallback left eye");
+    expect(relation.targetText).toBe("authored fallback left eye");
     const rebuilt = buildBodySiteSpatialRelationExtension(relation)!;
     expect(rebuilt.extension!.find(item => item.url === "target")!.valueCodeableConcept).toEqual(target);
     expect(parseBodySiteSpatialRelationExtension({ extension: [rebuilt] })!.targetText)
-      .toBe(text ?? "authored fallback left eye");
+      .toBe("authored fallback left eye");
   });
 
   it("keeps an unknown normalized argument value at its original active field", () => {

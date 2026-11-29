@@ -725,7 +725,7 @@ describe("authored spatial text annotations", () => {
     const decoded = parseBodySiteSpatialRelationExtension({ extension: [supplied] })!;
     const rebuilt = buildBodySiteSpatialRelationExtension(decoded)!;
     expect(rebuilt).toEqual(supplied);
-    expect(decoded.targetText).toBe(conceptText ?? "lower eyelid");
+    expect(decoded.targetText).toBe("lower eyelid");
     expect(JSON.stringify(supplied)).toBe(before);
   });
 });
