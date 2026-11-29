@@ -17205,3 +17205,10 @@ The initial 16 regression controls reproduced 14 failures. Eighteen final focuse
 ## 2026-11-30 — Reuse immutable administration maximum syntax
 
 The newly added per-administration maximum list is produced by lexical composition and unification, then read or reassigned by projection and coordination. Neither boundary mutates its entries. Reuse the existing field reference at those two boundaries instead of adding redundant per-entry copies. This keeps the supported quantity and scope correction while avoiding speculative isolation work on the parser path. The existing quantity, coordination and FHIR retention controls cover behavior.
+
+
+## 2026-11-30 — Retain every independent medication guard
+
+The source guard collector stopped when its first guard had no alternative, so later fronted guarded administrations could lose their condition. When an alternative did exist after several independent guarded instructions, the guard parser selected the last instruction and dropped earlier fronted scopes. Continue from each complete predicate or branch marker, and close an earlier scope before a later independently guarded administration using the existing typed action-head boundary. This retains each condition and keeps a later fallback with its own instruction. No new predicate parser or automatic choice selection is introduced.
+
+Added eleven meaningful source controls across native, fresh R5 and R6 forms: postposed/fronted combinations, multiple fronted guards, compound predicates, a preceding unconditional dose, and fallback ownership after earlier fronted guards. Twenty focused controls moved from fourteen passes and six failures to twenty passes. All 1,891 tests across clinical correctness, primary R6 and advanced composition pass, as does strict TypeScript checking with skipLibCheck false.

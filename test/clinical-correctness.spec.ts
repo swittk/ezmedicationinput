@@ -4814,6 +4814,11 @@ describe("independent guarded alternative scopes", () => {
   it.each([
     { name: "single choice", source: choice, selected: 0, fallback: 1 },
     { name: "earlier guard", source: independent + "; " + choice, selected: 1, fallback: 2, independent: 0 },
+    { name: "earlier fronted guard", source: "Only if systolic BP > 120, take 1 tablet in the morning; " + choice,
+      selected: 1, fallback: 2, independent: 0 },
+    { name: "two fronted guards before fallback", source: "Only if systolic BP > 120, take 1 tablet in the morning; " +
+      "Only if systolic BP > 100, take 2 tablets at bedtime; otherwise take 1 tablet at bedtime",
+      selected: 1, fallback: 2, independent: 0 },
     ...["hold", "skip", "do not take"].map(verb => ({
       name: "earlier " + verb, source: independent + "; otherwise " + verb + "; " + choice,
       selected: 1, fallback: 2, independent: 0
@@ -4969,5 +4974,45 @@ describe("weight-normalized maximum quantity ownership", () => {
     expect(parsed.meta.canonical.course.stages[0].administrations[0].limits).toBeUndefined();
     expect(calculateTotalUnits({ dosage: parsed.meta.canonical.course, ...query, patientWeightKg: 20 }).totalUnits).toBe(40);
     expect(calculateTotalUnits({ dosage: parsed.meta.canonical.course, ...query }).unit).toBe("mg/kg");
+  });
+});
+
+describe("independent fronted guard scopes without alternatives", () => {
+  const p1 = "Take 1 tablet in the morning only if systolic BP > 120";
+  const f1 = "Only if systolic BP > 120, take 1 tablet in the morning";
+  const p2 = "Take 2 tablets at bedtime only if systolic BP > 100";
+  const f2 = "Only if systolic BP > 100, take 2 tablets at bedtime";
+  it.each([
+    { name: "two postposed", source: p1 + "; " + p2, amounts: [1, 2], expected: [0, 0, 2, 3, 3, 0] },
+    { name: "later fronted", source: p1 + "; " + f2, amounts: [1, 2], expected: [0, 0, 2, 3, 3, 0] },
+    { name: "earlier fronted", source: f1 + "; " + p2, amounts: [1, 2], expected: [0, 0, 2, 3, 3, 0] },
+    { name: "two fronted", source: f1 + "; " + f2, amounts: [1, 2], expected: [0, 0, 2, 3, 3, 0] },
+    { name: "later compound fronted", source: p1 + "; Only if systolic BP > 100 and systolic BP < 140, take 2 tablets at bedtime",
+      amounts: [1, 2], expected: [0, 0, 2, 3, 1, 0] },
+    { name: "three fronted", source: f1 + "; " + f2 + "; Only if systolic BP > 140, take 0.5 tablet at noon",
+      amounts: [1, 2, 0.5], expected: [0, 0, 2, 3, 3.5, 0] },
+    { name: "single fronted", source: f2, amounts: [2], expected: [0, 0, 2, 2, 2, 0] },
+    { name: "after withholding", source: p1 + "; otherwise hold; " + f2,
+      amounts: [1, 2], expected: [0, 0, 2, 3, 3, 0] },
+    { name: "unconditional prefix", source: "Take 1 tablet in the morning; " + f2,
+      amounts: [1, 2], unguarded: 0, expected: [1, 1, 3, 3, 3, 1] }
+  ])("keeps every independent predicate for $name", ({ source, amounts, expected, unguarded }) => {
+    const parsed = parseBatch(source);
+    for (const dosage of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(dosage);
+      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual(amounts);
+      for (const [index, member] of members.entries()) {
+        expect(member.choice).toBeUndefined();
+        expect(Boolean(member.predicate)).toBe(index !== unguarded);
+      }
+      for (const [index, bp] of [90, 100, 110, 130, 150, undefined].entries()) {
+        expect(calculateTotalUnits({ dosage, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+          durationValue: 1, durationUnit: "d", timeZone: "UTC",
+          evaluateCondition: condition => evaluateMedicationCondition(condition, bp === undefined ? {} : { "systolic bp": bp })
+        }).totalUnits).toBe(expected[index]);
+      }
+      expect(dosage).toEqual(before);
+    }
   });
 });

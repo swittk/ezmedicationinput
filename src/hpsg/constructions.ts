@@ -859,8 +859,8 @@ export function parseMedicationGuard(
   return parseMedicationGuardAt(source, existingTokens, withholdingConsequent, options, scope, 0);
 }
 
-/** Each explicit branch closes one guard scope. Continue through the same typed
- * grammar after that branch marker so later independent guards retain ownership. */
+/** Continue through each selected guard and branch in the same typed grammar
+ * so every independent administration retains its own condition scope. */
 export function parseMedicationGuards(
   source: string, tokens: Token[], options?: ParseOptions
 ): ParsedMedicationGuard[] {
@@ -871,8 +871,7 @@ export function parseMedicationGuards(
     if (!guard) break;
     guards.push(guard);
     const closing = guard.otherwise ?? guard.alternative;
-    if (!closing) break;
-    start = closing.end;
+    start = closing?.end ?? guard.end;
   }
   return guards;
 }
@@ -907,18 +906,18 @@ function parseMedicationGuardAt(
   };
   let end = scope?.end ?? source.length, tail = source.slice(lead.end, end);
   const alternateCue = lexicon.boundaries.alternative.exec(tail);
-  const alternative = alternateCue ? { start: lead.end + alternateCue.index,
+  let alternative = alternateCue ? { start: lead.end + alternateCue.index,
     end: lead.end + alternateCue.index + alternateCue[0].length } : undefined;
   const noDose = lexicon.boundaries.noDoseConsequent.exec(tail);
   // A withholding cue belongs to this branch only when it is the first
   // alternative. A later independent instruction cannot replace an earlier ELSE.
-  const otherwise = noDose && (!alternateCue || noDose.index <= alternateCue.index)
+  let otherwise = noDose && (!alternateCue || noDose.index <= alternateCue.index)
     ? { start: lead.end + noDose.index, end: lead.end + noDose.index + noDose[0].length } : undefined;
   if (otherwise || alternative) {
     end = (otherwise ?? alternative)!.start;
-    // An alternative belongs to the nearest independent guarded administration.
-    // Scan each bounded clause once, using the already annotated action heads;
-    // a continued predicate without a new administration does not take ownership.
+    // A later independently guarded administration owns its own alternative.
+    // Close this guard before that instruction, retaining both source scopes.
+    // A continued predicate without a new administration keeps its ownership.
     if (!scope) {
       let cursor = lead.end + medicationGuardClauseBoundary(source.slice(lead.end, end)) + 1;
       let tokenIndex = 0;
@@ -948,7 +947,12 @@ function parseMedicationGuardAt(
             independent = Boolean(match && tokens[index].sourceStart < end && (!match.definition.procedural ||
               contextualDoseLexicalEnd(tokens, index + match.length, options) !== undefined));
           }
-          if (independent) lead = { ...next, start: markerStart, end: markerEnd };
+          if (independent) {
+            end = cursor;
+            alternative = undefined;
+            otherwise = undefined;
+            break;
+          }
         }
         cursor = clauseEnd + 1;
       }
