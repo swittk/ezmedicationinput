@@ -1194,9 +1194,10 @@ describe("round28 live interchange authority and retained clinical identity", ()
     let wire = course({ modifierExtension: persist(raw.modifierExtension) });
     for (let save = 0; save < 3; save++) {
       const current = importCanonicalCourse(wire).stages[0].administrations[0].predicate!;
-      expect(current).toEqual(save === 0 ? predicate : { ...predicate, name: "sbp", unit: undefined });
-      expect(evaluateMedicationCondition(current, { [save === 0 ? "SBP" : "sbp"]: 170 })).toBe(true);
-      expect(evaluateMedicationCondition(current, { [save === 0 ? "SBP" : "sbp"]: 160 })).toBe(false);
+      // A compatible authored name remains the caller's observation key on every import.
+      expect(current).toEqual(save === 0 ? predicate : { ...predicate, unit: undefined });
+      expect(evaluateMedicationCondition(current, { SBP: 170 })).toBe(true);
+      expect(evaluateMedicationCondition(current, { SBP: 160 })).toBe(false);
       wire = r6Save(wire);
       expect(wire.step![0].component[0].condition).toHaveLength(1);
       expect(JSON.stringify(wire)).toContain("external-condition-source");
