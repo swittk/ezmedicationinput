@@ -52,6 +52,12 @@ const BODY_SITE_REFINEMENTS: Readonly<Record<string, { broader: string; laterali
   "6685009": { broader: "344001", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right ankle -> ankle.
   "722011002": { broader: "392262008", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left eyebrow -> eyebrow.
   "722012009": { broader: "392262008", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right eyebrow -> eyebrow.
+  "40927001": { broader: "362793004", lateralized: true, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Both lower legs.
+  "213384005": { broader: "362793004", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Entire left lower leg.
+  "213289002": { broader: "362793004", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Entire right lower leg.
+  "63762007": { broader: "76752008", lateralized: true, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Both breasts.
+  "80248007": { broader: "76752008", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left breast structure.
+  "73056007": { broader: "76752008", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right breast structure.
   "34338003": { broader: "117590005", lateralized: true, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Both ears.
   "40638003": { broader: "81745001", lateralized: true, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Both eyes.
   "1290031003": { broader: "81745001", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left eye.

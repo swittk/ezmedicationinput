@@ -836,7 +836,9 @@ describe("review65 anatomical selection and spatial carriers", () => {
     { one: "elbow", many: "elbows", parent: "127949000", both: "127949000:272741003=51440002", left: "368148009", right: "368149001" },
     { one: "knee", many: "knees", parent: "72696002", both: "36701003", left: "82169009", right: "6757004" },
     { one: "ankle", many: "ankles", parent: "344001", both: "69948000", left: "51636004", right: "6685009" },
-    { one: "eyebrow", many: "eyebrows", parent: "392262008", both: "392262008:272741003=51440002", left: "722011002", right: "722012009" }
+    { one: "eyebrow", many: "eyebrows", parent: "392262008", both: "392262008:272741003=51440002", left: "722011002", right: "722012009" },
+    { one: "leg", many: "legs", parent: "362793004", both: "40927001", left: "213384005", right: "213289002" },
+    { one: "breast", many: "breasts", parent: "76752008", both: "63762007", left: "80248007", right: "73056007" }
   ];
   for (const family of pairedSites) for (const side of ["left", "right"] as const) it.each([
     { postTarget: false, postMember: false }, { postTarget: true, postMember: false },
