@@ -8386,6 +8386,13 @@ describe("finite untimed allowances across repeated capacity windows", () => {
         }
       }
     );
+    it("renews an explicitly repeated identified source with course cycles=" + cycle, () => {
+      const administration = { ...member(), sourceMember: 0, phaseOrigin: { value: 0, unit: "d" } };
+      for (const dosage of views(course(cycle, administration))) {
+        expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(2);
+        expect(nextDueDoses(dosage, { ...query, limit: 4 })).toEqual([]);
+      }
+    });
     it("respects binding rolling limits and per-window actual use with course cycles=" + cycle, () => {
       const administration = member();
       administration.limits![0].period = { value: 2, unit: "d" };
@@ -8425,4 +8432,57 @@ describe("finite untimed allowances across repeated capacity windows", () => {
       }
     });
   }
+});
+
+
+describe("finite untimed allowances across unrelated source cuts", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+    durationValue: 2, durationUnit: "d", timeZone: "UTC" } as const;
+  const prefix = "Instill 1 drop OD once as needed for pain";
+  const suffix = "; instill 1 drop OS daily for 1 day then 2 drops OS daily";
+  const views = (source: string) => {
+    const parsed = parsePublicSig(source);
+    return [parsed.meta!.canonical!.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))] as const;
+  };
+  it.each([
+    { name: "capped", source: prefix + ", maximum 1 drop per day" + suffix, expected: 4 },
+    { name: "uncapped", source: prefix + suffix, expected: 4 },
+    { name: "range", source: "Instill 1–2 drops OD once as needed for pain, maximum 2 drops per day" + suffix, expected: 5 },
+    { name: "timed once", source: "Instill 1 drop OD once" + suffix, expected: 4, timed: true },
+    { name: "no unrelated cut", source: prefix + ", maximum 1 drop per day; instill 1 drop OS daily", expected: 3 },
+  ])("counts the original $name allowance once", ({ source, expected, timed }) => {
+    for (const dosage of views(source)) {
+      const before = JSON.stringify(dosage);
+      expect(calculateTotalUnits({ dosage, ...query }).totalUnits, Array.isArray(dosage) ? "R5" : "stages" in dosage ? "native" : "R6").toBe(expected);
+      expect(nextDueDoses(dosage, { ...query, limit: timed ? 3 : 2 })).toEqual([
+        ...(timed ? ["2027-01-01T00:00:00+00:00"] : []),
+        "2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"
+      ]);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  it.each([false, true])("keeps unused later-only capacity and respects actual consumption, capped=%s", capped => {
+    for (const dosage of views(prefix + (capped ? ", maximum 1 drop per day" : "") + suffix)) {
+      const later = { ...query, from: "2027-01-02T00:00:00Z", durationValue: 1 };
+      expect(calculateTotalUnits({ dosage, ...query, priorCount: 0 }).totalUnits).toBe(4);
+      expect(calculateTotalUnits({ dosage, ...query, priorDoseTimes: ["2026-12-31T12:00:00Z"] }).totalUnits).toBe(4);
+      expect(calculateTotalUnits({ dosage, ...later }).totalUnits).toBe(3);
+      expect(calculateTotalUnits({ dosage, ...later, priorDoseTimes: ["2027-01-01T12:00:00Z"] }).totalUnits).toBe(2);
+      expect(calculateTotalUnits({ dosage, ...later, priorCount: 1 }).totalUnits).toBe(2);
+      expect(nextDueDoses(dosage, { ...later, limit: 1 })).toEqual(["2027-01-02T09:00:00+00:00"]);
+    }
+  });
+  it("renews the original allowance in each explicit course cycle", () => {
+    const native = parsePublicSig(prefix + ", maximum 1 drop per day" + suffix).meta.canonical.course;
+    const source = { ...native, cycleInterval: { value: 2, unit: "d" }, cycleCount: 2 };
+    const projected = projectCanonicalCourse(source);
+    for (const dosage of [source, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))])
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 4 }).totalUnits).toBe(8);
+  });
+  it("keeps independent original allowances separate", () => {
+    const source = prefix + ", maximum 1 drop per day; instill 2 drops OU once as needed for pain" + suffix;
+    for (const dosage of views(source))
+      expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(8);
+  });
 });

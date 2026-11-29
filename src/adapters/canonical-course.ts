@@ -680,8 +680,8 @@ function baseAdministration(
       case PARALLEL_COMPONENT_PHASE_ORIGIN_URL:
         if (seenOrigin) phaseOriginIssue = true;
         seenOrigin = true;
-        // Identity is sparse: only members of a real dependency carry it.
-        // Original source member IDs must survive wire reorder and deletion.
+        // Dependency and finite-count identities survive source phase cuts,
+        // as well as wire reorder and deletion.
         for (const child of e.extension ?? []) {
           if (child.url === "sourceMember" && child.valueInteger !== undefined)
             sourceMember = child.valueInteger;
@@ -694,10 +694,12 @@ function baseAdministration(
         }
         if (e.valueQuantity) phaseOrigin = measureFromWire(e.valueQuantity);
         else {
+          const origin = e.extension?.find(child => child.url === "origin")?.valueQuantity;
+          if (origin) phaseOrigin = measureFromWire(origin);
           const fields = decodeR6SourceMetadata(e, "step");
           phaseStart = boundaryFromR6(fields?.start as FhirR6RelativeTime | undefined);
           phaseEnd = boundaryFromR6(fields?.end as FhirR6RelativeTime | undefined);
-          if (!phaseStart && !phaseEnd && sourceMember === undefined) phaseOriginIssue = true;
+          if (!phaseOrigin && !phaseStart && !phaseEnd && sourceMember === undefined) phaseOriginIssue = true;
         }
         break;
       case ANCHORED_COURSE_DURATION_EXTENSION_URL:
@@ -1990,7 +1992,8 @@ function administrationToWire(
     if (!found && a.cycleDays) modifiers.push(cycleDayConstraintExtension(a.cycleDays));
     output.modifierExtension = modifiers.length ? modifiers : undefined;
   }
-  const phaseParticipant = a.phasePredecessors !== undefined && a.sourceMember !== undefined;
+  const phaseParticipant = a.sourceMember !== undefined && (a.phasePredecessors !== undefined ||
+    a.schedule?.recurrence?.count !== undefined || a.schedule?.recurrence?.countMax !== undefined);
   if (
     a.phaseOrigin || a.phaseStart || a.phaseEnd || phaseParticipant ||
     (source &&
@@ -1998,25 +2001,30 @@ function administrationToWire(
       source.modifierExtension?.some((e) => e.url === PARALLEL_COMPONENT_PHASE_ORIGIN_URL))
   ) {
     const existing = (output.modifierExtension as FhirDosage["modifierExtension"]) ?? [];
+    const phaseOrigin = simpleQuantityForR5(a.phaseOrigin);
     const withPhaseIdentity = (marker: FhirExtension): FhirExtension => {
       if (!phaseParticipant) return marker;
       const children = marker.extension ?? [];
       const identity = children.find(child => child.url === "sourceMember");
       const predecessors = children.filter(child => child.url === "predecessor");
-      if (identity?.valueInteger === a.sourceMember && predecessors.length === a.phasePredecessors!.length &&
-          predecessors.every((child, index) => child.valueInteger === a.phasePredecessors![index])) return marker;
-      const retained = children.filter(child => child.url !== "sourceMember" && child.url !== "predecessor");
+      const origin = children.find(child => child.url === "origin");
+      if (!marker.valueQuantity && identity?.valueInteger === a.sourceMember &&
+          predecessors.length === (a.phasePredecessors?.length ?? 0) &&
+          predecessors.every((child, index) => child.valueInteger === a.phasePredecessors![index]) &&
+          equalStructuredValues(origin?.valueQuantity, phaseOrigin)) return marker;
+      const retained = children.filter(child => child.url !== "sourceMember" && child.url !== "predecessor" && child.url !== "origin");
+      if (phaseOrigin) retained.push({ ...origin, url: "origin", valueQuantity: phaseOrigin });
       retained.push({ ...identity, url: "sourceMember", valueInteger: a.sourceMember });
-      for (let index = 0; index < a.phasePredecessors!.length; index++)
+      for (let index = 0; index < (a.phasePredecessors?.length ?? 0); index++)
         retained.push({ ...predecessors[index], url: "predecessor", valueInteger: a.phasePredecessors![index] });
-      return { ...marker, extension: retained };
+      const { valueQuantity: _scalarOrigin, ...metadata } = marker;
+      return { ...metadata, extension: retained };
     };
-    const phaseOrigin = simpleQuantityForR5(a.phaseOrigin);
-    // A member interval uses the existing relative step fields. Convert its
-    // scalar origin to the equivalent start when an end or a newly generated
-    // dependency identity needs children. Preserve imported legacy scalar markers.
+    // Identity needs child extensions, so retain an original scalar origin as
+    // its own quantity child. Turning it into a later phase start would renew
+    // finite count history at an unrelated global cut.
     const phaseStart = a.phaseStart ? boundaryToWire(a.phaseStart)
-      : (a.phaseEnd || phaseParticipant && !source) && a.phaseOrigin
+      : a.phaseEnd && !phaseParticipant && a.phaseOrigin
         ? boundaryToWire({ anchor: "treatment-start", displacement: a.phaseOrigin }) : undefined;
     const phaseEnd = a.phaseEnd ? boundaryToWire(a.phaseEnd) : undefined;
     let generatedInterval: FhirExtension | undefined;
@@ -2634,7 +2642,8 @@ function draftCompletionBoundary(boundary: FhirR6RelativeTime | undefined): obje
 function draftMemberPhase(value: FhirR6Dosage): object | undefined {
   const marker = value.modifierExtension?.find(item => item.url === PARALLEL_COMPONENT_PHASE_ORIGIN_URL);
   if (!marker) return undefined;
-  const origin = draftCompletionQuantity(marker.valueQuantity);
+  const origin = draftCompletionQuantity(marker.valueQuantity ??
+    marker.extension?.find(child => child.url === "origin")?.valueQuantity);
   const fields = origin ? undefined : decodeR6SourceMetadata(marker, "step");
   const start = draftCompletionBoundary(fields?.start as FhirR6RelativeTime | undefined);
   const end = draftCompletionBoundary(fields?.end as FhirR6RelativeTime | undefined);

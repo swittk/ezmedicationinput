@@ -1645,7 +1645,7 @@ interface SupplyCapacityInterval { start: number; end: number; quota?: string }
 interface SupplyCapacityWindow {
   start: number;
   end: number;
-  quota?: { id: string; maximum: number; start: number; end: number };
+  quota?: { id: string; maximum: number; start: number; end: number; priorCount?: number };
 }
 function maximumCapacityWithRollingLimits(
   intervals: readonly SupplyCapacityInterval[],
@@ -2065,8 +2065,8 @@ function maximumUnscheduledCapCount(
   for (const window of activeWindows ?? [{ start: +from, end: +end }]) {
     const quota = window.quota;
     if (quota && !quotaLimits?.has(quota.id)) {
-      let used = 0;
-      for (const stamp of options.priorDoseTimes ?? []) {
+      let used = quota.priorCount ?? 0;
+      if (quota.priorCount === undefined) for (const stamp of options.priorDoseTimes ?? []) {
         const at = coerceDate(stamp, "priorDoseTimes").getTime();
         if (at >= quota.start && at < quota.end) used++;
       }
@@ -3666,6 +3666,18 @@ function hasSharedAdministrationCount(course: CanonicalCourse): boolean {
   for (const stage of course.stages)
     for (const member of stage.administrations)
       if (member.schedule?.recurrence?.sharedCount) return true;
+  return false;
+}
+function hasContinuingUntimedAllowance(course: CanonicalCourse): boolean {
+  if (course.stages.length < 2) return false;
+  let sourceMembers: Set<number> | undefined;
+  for (const stage of course.stages) for (const member of stage.administrations) {
+    const repeat = member.schedule?.recurrence;
+    if (member.sourceMember === undefined || !repeat || repeatOccurrenceCap(repeat) === undefined ||
+        !hasUntimedSupplyCapacity(member)) continue;
+    if (sourceMembers?.has(member.sourceMember)) return true;
+    (sourceMembers ??= new Set()).add(member.sourceMember);
+  }
   return false;
 }
 type EmitCycleOpportunity = (
@@ -9055,11 +9067,11 @@ function calculateCourseTotalUnits(
 ): TotalUnitsResult {
   if (!(options as PhaseCountOptions).quantityEstimation)
     options = { ...options, quantityEstimation: true } as CanonicalSupplyOptions & PhaseCountOptions;
-  if (capacityOnly && !capacityWindows) {
+  if (!capacityWindows && (capacityOnly || hasContinuingUntimedAllowance(course))) {
     const collected = new Map<string, UnscheduledWindowPlan>();
     const ordinaryUnit: SupplyUnitResult = {};
     const ordinary = calculateCourseTotalUnits(course, { ...options, roundToMultiple: undefined },
-      cycleDefaultEnd, cycleIndex, sourceClock, rollingUsage, lifetimeUsage, rangeUsage, true, collected, ordinaryUnit);
+      cycleDefaultEnd, cycleIndex, sourceClock, rollingUsage, lifetimeUsage, rangeUsage, capacityOnly, collected, ordinaryUnit);
     const entries: SupplyEntry[] = [{ total: ordinary, unit: ordinaryUnit.unit }];
     for (const [key, plan] of collected) {
       plan.windows.sort((a, b) => a.start - b.start);
@@ -9352,7 +9364,7 @@ function calculateCourseTotalUnits(
       // A pooled capacity plan keeps every resolved cycle/step count as a
       // separate quota, including finite allowances with no occurrence cap.
       // Clearing the recurrence count below never removes these window quotas.
-      if (capacityWindows && !dosage.delayMinutes) {
+      if (capacityWindows && hasUntimedSupplyCapacity(dosage) && !dosage.delayMinutes) {
         const repeat = dosage.schedule?.recurrence;
         const count = repeat ? repeatOccurrenceCap(repeat) : undefined;
         const cap = unscheduledOccurrenceCapacity(dosage);
@@ -9361,17 +9373,25 @@ function calculateCourseTotalUnits(
           ? Math.ceil((end.getTime() - begin.getTime()) / rollingOccurrence)
           : occurrenceCapBucketIndex(new Date(end.getTime() - 1), cap, zone) -
             occurrenceCapBucketIndex(begin, cap, zone) + 1;
-        if (count === undefined || (options.priorCount === undefined &&
+        const sourceAllowance = dosage.sourceMember !== undefined && count !== undefined;
+        if (sourceAllowance || count === undefined || (options.priorCount === undefined &&
             ((dosage.amounts?.[0]?.range && hasPeriodLimits(dosage)) ||
              (!options.priorDoseTimes?.length && (!cap || buckets * cap.max <= count))))) {
-          const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex);
+          const key = dosage.sourceMember === undefined
+            ? rollingCycleKey(index, member.sourceIndex ?? memberIndex) : "source:" + dosage.sourceMember;
           let plan = capacityWindows.get(key);
           if (!plan) capacityWindows.set(key, plan = { dosage, windows: [] });
+          // An unrelated global cut does not open another original-source
+          // allowance. Explicit step repetition still opens a distinct quota.
+          const originalSource = sourceAllowance && !(course.stages[index].count! > 1);
+          const quotaStart = originalSource
+            ? (member.countEligibilityStart ?? member.recurrenceOrigin).getTime()
+            : Math.max(member.eligibleFrom.getTime(), treatmentStart.getTime());
           plan.windows.push({ start: Math.max(begin.getTime(), queryStart.getTime()), end: end.getTime(),
             ...(count === undefined ? {} : { quota: {
-              id: (cycleIndex ?? 0) + ":" + window.start.getTime(), maximum: count,
-              start: Math.max(member.eligibleFrom.getTime(), treatmentStart.getTime()),
-              end: nativeEnd?.getTime() ?? cycleDefaultEnd?.getTime() ?? Infinity,
+              id: (cycleIndex ?? 0) + ":" + (originalSource ? quotaStart : window.start.getTime()),
+              maximum: count, priorCount: member.priorCount, start: quotaStart,
+              end: (originalSource ? member.endExclusive : nativeEnd)?.getTime() ?? cycleDefaultEnd?.getTime() ?? Infinity,
             } }) });
           continue;
         }
