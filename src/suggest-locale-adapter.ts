@@ -45,8 +45,7 @@ const ADAPTERS = new Map<string, SuggestLocaleAdapter>();
 
 export function registerSuggestLocaleAdapter(adapter: SuggestLocaleAdapter): void {
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
-  // Replacing wording retains omitted optional capabilities of that locale.
-  ADAPTERS.set(locale, { ...ADAPTERS.get(locale), ...adapter });
+  ADAPTERS.set(locale, locale === "en" ? resolveEnglishSuggestAdapter(adapter) : adapter);
 }
 
 export function getSuggestLocaleAdapter(locale: string): SuggestLocaleAdapter {
@@ -208,6 +207,23 @@ const EN_ADAPTER: SuggestLocaleAdapter = {
   appendPrn: (base, reason) => `${base} as needed for ${reason}`
 };
 
+/** Resolve legacy English completion against the fixed English defaults.
+ * The registered capability owns its complete behavior when reused elsewhere. */
+function resolveEnglishSuggestAdapter(adapter: SuggestLocaleAdapter): SuggestLocaleAdapter {
+  const resolved: SuggestLocaleAdapter = {
+    ...adapter,
+    directTimeSuggestions: adapter.directTimeSuggestions ?? EN_ADAPTER.directTimeSuggestions
+  };
+  const complete = adapter.directPrnCompletion;
+  if (complete !== EN_ADAPTER.directPrnCompletion) {
+    resolved.directPrnCompletion = function (input, reasons, limit) {
+      const result = complete.call(this, input, reasons, limit);
+      return result?.length ? result : EN_ADAPTER.directPrnCompletion(input, reasons, limit);
+    };
+  }
+  return resolved;
+}
+
 const TH_ADAPTER: SuggestLocaleAdapter = {
   ...GENERIC_ADAPTER,
   locale: "th",
@@ -288,16 +304,6 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
     return `${base}เมื่อ${symptom}`;
   }
 };
-
-/** A registered English completer can decline while keeping the stock fallback. */
-export function completeSuggestPrn(
-  adapter: SuggestLocaleAdapter, input: string, reasons: string[], limit: number
-): string[] | undefined {
-  const result = adapter.directPrnCompletion(input, reasons, limit);
-  if (result?.length || adapter.directPrnCompletion === EN_ADAPTER.directPrnCompletion ||
-      baseLanguageTag(adapter.locale) !== "en") return result;
-  return EN_ADAPTER.directPrnCompletion(input, reasons, limit);
-}
 
 registerSuggestLocaleAdapter(GENERIC_ADAPTER);
 registerSuggestLocaleAdapter(EN_ADAPTER);

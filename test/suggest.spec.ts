@@ -484,3 +484,108 @@ describe("review language suggestion provider completion", () => {
       .toEqual(["1 tab po at 7:00 am", "1 tab po at 7:00 pm"]);
   });
 });
+
+describe("review suggestion provider replacement ownership", () => {
+  const clockInput = "1 tab po at 7:";
+  const stockClocks = ["1 tab po at 7:00 am", "1 tab po at 7:00 pm"];
+  const prnInput = "1 tab po prn pai";
+
+  it.each([
+    ["custom", () => ["previous clinic clock"]],
+    ["empty", () => []],
+    ["declined", () => undefined]
+  ] as const)("resolves the same English replacement after a %s clock provider", (_name, previousClock) => {
+    const original = getSuggestLocaleAdapter("en");
+    const { directTimeSuggestions: _clock, ...replacement } = original;
+    try {
+      registerSuggestLocaleAdapter({ ...original, directTimeSuggestions: previousClock });
+      registerSuggestLocaleAdapter({ ...replacement, defaultDirections: () => ["replacement directions"] });
+      expect(getSuggestLocaleAdapter("en").directTimeSuggestions?.(clockInput, 2)).toEqual(stockClocks);
+      expect(suggestSig(clockInput, { locale: "en", limit: 2 })).toEqual(stockClocks);
+    } finally { registerSuggestLocaleAdapter(original); }
+  });
+
+  it.each(["en", "th", "xy"])("drops omitted prior optional capabilities when replacing %s", locale => {
+    const original = getSuggestLocaleAdapter(locale);
+    const replacement = { ...getSuggestLocaleAdapter("generic"), locale };
+    try {
+      registerSuggestLocaleAdapter({ ...replacement,
+        directTimeSuggestions: () => ["previous clock"],
+        directRelationSuggestions: () => ["previous relation"],
+        actionDisplay: () => "previous action",
+        allowsAdjacentArgument: () => true,
+        prnReasonLocale: () => "previous locale"
+      });
+      registerSuggestLocaleAdapter(replacement);
+      const resolved = getSuggestLocaleAdapter(locale);
+      expect(resolved.directRelationSuggestions).toBeUndefined();
+      expect(resolved.actionDisplay).toBeUndefined();
+      expect(resolved.allowsAdjacentArgument).toBeUndefined();
+      expect(resolved.prnReasonLocale).toBeUndefined();
+      if (locale === "en") expect(resolved.directTimeSuggestions?.(clockInput, 2)).toEqual(stockClocks);
+      else expect(resolved.directTimeSuggestions).toBeUndefined();
+    } finally { registerSuggestLocaleAdapter({ ...original, locale }); }
+  });
+
+  it.each([undefined, []] as (string[] | undefined)[])(
+    "keeps an explicitly supplied English clock hook authoritative when returning %s", result => {
+    const original = getSuggestLocaleAdapter("en");
+    const clock = () => result;
+    try {
+      registerSuggestLocaleAdapter({ ...original, directTimeSuggestions: clock });
+      const resolved = getSuggestLocaleAdapter("en");
+      expect(resolved.directTimeSuggestions).toBe(clock);
+      expect(resolved.directTimeSuggestions?.(clockInput, 2)).toBe(result);
+    } finally { registerSuggestLocaleAdapter(original); }
+  });
+
+  it.each([undefined, []] as (string[] | undefined)[])(
+    "resolves a declining English PRN provider into a portable capability: %s", declined => {
+    const original = getSuggestLocaleAdapter("en"), external = getSuggestLocaleAdapter("qv");
+    let calls = 0;
+    try {
+      registerSuggestLocaleAdapter({ ...original, directPrnCompletion: () => { calls++; return declined; } });
+      const resolved = getSuggestLocaleAdapter("en");
+      expect(resolved.directPrnCompletion(prnInput, ["pain"], 2)).toEqual(["1 tab po prn pain"]);
+      expect(calls).toBe(1);
+      registerSuggestLocaleAdapter({ ...resolved, locale: "qv" });
+      expect(getSuggestLocaleAdapter("qv").directPrnCompletion(prnInput, ["pain"], 2))
+        .toEqual(["1 tab po prn pain"]);
+      expect(calls).toBe(2);
+      const english = suggestSig(prnInput, { locale: "en", prnReasons: ["pain"], limit: 2 });
+      const portable = suggestSig(prnInput, { locale: "qv", prnReasons: ["pain"], limit: 2 });
+      expect(english).toContain("1 tab po prn pain");
+      expect(portable).toEqual(english);
+      expect(calls).toBe(4);
+    } finally {
+      registerSuggestLocaleAdapter(original);
+      registerSuggestLocaleAdapter({ ...external, locale: "qv" });
+    }
+  });
+
+  it("preserves a successful custom PRN completion inside the resolved portable provider", () => {
+    const original = getSuggestLocaleAdapter("en"), external = getSuggestLocaleAdapter("qv");
+    let calls = 0;
+    try {
+      registerSuggestLocaleAdapter({ ...original, directPrnCompletion: () => { calls++; return ["custom PRN"]; } });
+      const resolved = getSuggestLocaleAdapter("en");
+      expect(resolved.directPrnCompletion(prnInput, ["pain"], 2)).toEqual(["custom PRN"]);
+      registerSuggestLocaleAdapter({ ...resolved, locale: "qv" });
+      expect(suggestSig(prnInput, { locale: "qv", prnReasons: ["pain"], limit: 2 })).toEqual(["custom PRN"]);
+      expect(calls).toBe(2);
+    } finally {
+      registerSuggestLocaleAdapter(original);
+      registerSuggestLocaleAdapter({ ...external, locale: "qv" });
+    }
+  });
+
+  it("leaves a declining external provider's callback unchanged", () => {
+    const original = getSuggestLocaleAdapter("qv");
+    const decline = () => undefined;
+    try {
+      registerSuggestLocaleAdapter({ ...getSuggestLocaleAdapter("generic"), locale: "qv", directPrnCompletion: decline });
+      expect(getSuggestLocaleAdapter("qv").directPrnCompletion).toBe(decline);
+      expect(getSuggestLocaleAdapter("qv").directPrnCompletion(prnInput, ["pain"], 2)).toBeUndefined();
+    } finally { registerSuggestLocaleAdapter({ ...original, locale: "qv" }); }
+  });
+});
