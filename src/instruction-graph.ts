@@ -4353,18 +4353,56 @@ export function buildInstructionGraph(
 }
 
 
+/** Explicit action precedence shared by technique selection and realization.
+ * After reverses the relation endpoints; unrelated actions keep source order. */
+function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
+  let edges: Map<number, number[]> | undefined;
+  let differsFromSource = false;
+  for (const relation of graph.relations ?? []) {
+    if (relation.fromActionIndex === undefined ||
+        relation.kind !== AdviceRelation.After && relation.kind !== AdviceRelation.Before &&
+        relation.kind !== AdviceRelation.Then) continue;
+    const from = relation.kind === AdviceRelation.After ? relation.toActionIndex : relation.fromActionIndex;
+    const to = relation.kind === AdviceRelation.After ? relation.fromActionIndex : relation.toActionIndex;
+    edges ??= new Map();
+    const targets = edges.get(from) ?? [];
+    targets.push(to); edges.set(from, targets);
+    if (graph.actions[from]?.span.start >= graph.actions[to]?.span.start) differsFromSource = true;
+  }
+  if (!edges) return undefined;
+  const temporalEdges = edges;
+  const precedes = (from: number, to: number): boolean => {
+    const targets = temporalEdges.get(from);
+    if (!targets?.length) return false;
+    const pending = targets.slice();
+    const visited = new Set<number>();
+    while (pending.length) {
+      const next = pending.pop()!;
+      if (next === to) return true;
+      if (visited.has(next)) continue;
+      visited.add(next); pending.push(...(temporalEdges.get(next) ?? []));
+    }
+    return false;
+  };
+  return { edges: temporalEdges, differsFromSource, compare(from: number, to: number): number {
+    const before = precedes(from, to);
+    const after = precedes(to, from);
+    return before === after ? 0 : before ? -1 : 1;
+  } };
+}
+
 /** Select complete administration techniques from the already-composed clause
  * and action program. Interchange only projects these selected codings. */
 export function instructionGraphAdministrationTechnique(
   clause: CanonicalSigClause
 ): { route?: FhirCodeableConcept; method?: FhirCodeableConcept } | undefined {
   const graph = clause.instructionGraph;
-  const actions = graph?.actions;
-  if (!actions?.length) return undefined;
+  if (!graph?.actions.length) return undefined;
+  const actions = graph.actions;
   const unqualified = (action: AdviceFrame, index: number) =>
     action.polarity !== AdvicePolarity.Negate && action.modality === undefined &&
     !(action.relation && relationHasGrammarFeature(action.relation, "conditionScope")) &&
-    !graph?.relations?.some(relation => relation.fromActionIndex === undefined && relation.toActionIndex === index &&
+    !graph.relations?.some(relation => relation.fromActionIndex === undefined && relation.toActionIndex === index &&
       relationHasGrammarFeature(relation.kind, "conditionScope"));
   const occlusiveTopical = clause.route?.code === "6064005" &&
     clause.method?.coding?.code === "738991002" && actions.some((action, index) =>
@@ -4383,17 +4421,23 @@ export function instructionGraphAdministrationTechnique(
   // administered tablet or lotion does not acquire the rinse's route.
   const swishIndex = actions.findIndex((action, index) =>
     action.predicate.lemma === "swish" && unqualified(action, index));
-  const swishSpit = swishIndex >= 0 && !clause.route?.code && !clause.method?.coding?.code &&
+  if (swishIndex < 0) return undefined;
+  const temporalOrder = instructionGraphTemporalOrder(graph);
+  const followsSwish = (index: number): boolean => {
+    const order = temporalOrder?.compare(swishIndex, index) ?? 0;
+    return order ? order < 0 : index > swishIndex;
+  };
+  const swishSpit = !clause.route?.code && !clause.method?.coding?.code &&
     !actions.some(action => action.predicate.lemma === "swallow" && action.polarity !== AdvicePolarity.Negate) &&
-    actions.some((action, index) => index > swishIndex && action.predicate.lemma === "spit" &&
-      unqualified(action, index));
-  const swishSwallow = swishIndex >= 0 && !swishSpit &&
+    actions.some((action, index) => action.predicate.lemma === "spit" &&
+      unqualified(action, index) && followsSwish(index));
+  const swishSwallow = !swishSpit &&
     clause.route?.code === "26643006" && clause.method?.coding?.code === "738995006" &&
     clause.dose?.unit === "mL" &&
     !actions.some(action => action.predicate.lemma === "spit" && action.polarity !== AdvicePolarity.Negate) &&
-    actions.some((action, index) => index > swishIndex && action.predicate.lemma === "swallow" &&
+    actions.some((action, index) => action.predicate.lemma === "swallow" &&
       unqualified(action, index) && !action.args.some(arg =>
-        arg.conceptId === "medication-tablet" || arg.conceptId === "medication-capsule"));
+        arg.conceptId === "medication-tablet" || arg.conceptId === "medication-capsule") && followsSwish(index));
   if (!swishSpit && !swishSwallow) return undefined;
   const techniqueCoding = {
     system: "http://terminology.hl7.org/CodeSystem/v3-RouteOfAdministration",
@@ -6277,45 +6321,21 @@ function realizeInstructionGraphInternal(
   const sourceLocale = graph.sourceLocale ?? "en";
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
   let sourceScopedActions: Set<number> | undefined;
-  const temporalEdges = new Map<number, number[]>();
-  let temporalOrderDiffersFromSource = false;
-  for (const relation of graph.relations ?? []) {
-    if (relation.fromActionIndex === undefined) {
-      if (sourceLanguage !== targetLanguage && relation.text && relation.toActionIndex !== undefined &&
-          relationHasGrammarFeature(relation.kind, "conditionScope") &&
-          localizeConditionRelationText(relation, sourceLocale, locale) === undefined &&
-          graph.actions[relation.toActionIndex]?.polarity !== AdvicePolarity.Negate &&
-          graph.actions[relation.toActionIndex]?.polaritySource !== "shared" &&
-          prefersAuthoredAction(graph.actions[relation.toActionIndex], locale))
-        (sourceScopedActions ??= new Set()).add(relation.toActionIndex);
-      continue;
-    }
-    const from = relation.kind === AdviceRelation.After ? relation.toActionIndex : relation.fromActionIndex;
-    const to = relation.kind === AdviceRelation.After ? relation.fromActionIndex : relation.toActionIndex;
-    if (relation.kind !== AdviceRelation.After && relation.kind !== AdviceRelation.Before &&
-        relation.kind !== AdviceRelation.Then) continue;
-    const targets = temporalEdges.get(from) ?? [];
-    targets.push(to); temporalEdges.set(from, targets);
-    if (graph.actions[from]?.span.start >= graph.actions[to]?.span.start)
-      temporalOrderDiffersFromSource = true;
+  const temporalOrder = instructionGraphTemporalOrder(graph);
+  if (sourceLanguage !== targetLanguage) for (const relation of graph.relations ?? []) {
+    if (relation.fromActionIndex === undefined && relation.text && relation.toActionIndex !== undefined &&
+        relationHasGrammarFeature(relation.kind, "conditionScope") &&
+        localizeConditionRelationText(relation, sourceLocale, locale) === undefined &&
+        graph.actions[relation.toActionIndex]?.polarity !== AdvicePolarity.Negate &&
+        graph.actions[relation.toActionIndex]?.polaritySource !== "shared" &&
+        prefersAuthoredAction(graph.actions[relation.toActionIndex], locale))
+      (sourceScopedActions ??= new Set()).add(relation.toActionIndex);
   }
-  const precedes = (from: number, to: number): boolean => {
-    const pending = [...(temporalEdges.get(from) ?? [])];
-    const visited = new Set<number>();
-    while (pending.length) {
-      const next = pending.pop()!;
-      if (next === to) return true;
-      if (visited.has(next)) continue;
-      visited.add(next); pending.push(...(temporalEdges.get(next) ?? []));
-    }
-    return false;
-  };
   const inRequestedPosition = (start: number, end: number, actionIndex?: number): boolean => {
     if (!primary || position === "all") return true;
     if (primaryAction >= 0 && actionIndex !== undefined && actionIndex !== primaryAction) {
-      const before = precedes(actionIndex, primaryAction);
-      const after = precedes(primaryAction, actionIndex);
-      if (before !== after) return position === "pre" ? before : after;
+      const order = temporalOrder?.compare(actionIndex, primaryAction) ?? 0;
+      if (order) return position === "pre" ? order < 0 : order > 0;
     }
     if (position === "pre") return end <= primary.start;
     return start >= primary.start;
@@ -6704,7 +6724,7 @@ function realizeInstructionGraphInternal(
     return (leftOwner?.span.start ?? left.start) - (rightOwner?.span.start ?? right.start) ||
       left.start - right.start || (left.rowIndex ?? Number.MAX_SAFE_INTEGER) - (right.rowIndex ?? Number.MAX_SAFE_INTEGER);
   });
-  if (temporalOrderDiffersFromSource && nodes.length > 1) {
+  if (temporalOrder?.differsFromSource && nodes.length > 1) {
     // Include omitted actions in the edge walk so their predecessors still
     // precede their successors. Emit each condition with its owning action.
     type Group = { start: number; nodes: typeof nodes; before: Group[] };
@@ -6723,7 +6743,7 @@ function realizeInstructionGraphInternal(
         group.nodes.push(node);
       } else groups.push({ start: node.start, nodes: [node], before: [] });
     }
-    for (const [from, targets] of temporalEdges) {
+    for (const [from, targets] of temporalOrder.edges) {
       for (const to of targets) actions.get(to)!.before.push(actions.get(from)!);
     }
     groups.sort((left, right) => left.start - right.start);
@@ -6761,11 +6781,9 @@ function realizeInstructionGraphInternal(
     const owner = ownerIndex === undefined ? undefined : graph.actions[ownerIndex];
     let beforePrimary = false;
     if (preview && primary) {
-      const before = ownerIndex !== undefined && primaryAction >= 0 && ownerIndex !== primaryAction
-        ? precedes(ownerIndex, primaryAction) : false;
-      const after = ownerIndex !== undefined && primaryAction >= 0 && ownerIndex !== primaryAction
-        ? precedes(primaryAction, ownerIndex) : false;
-      beforePrimary = before !== after ? before : (owner?.span.end ?? node.end) <= primary.start;
+      const order = ownerIndex !== undefined && primaryAction >= 0 && ownerIndex !== primaryAction
+        ? temporalOrder?.compare(ownerIndex, primaryAction) ?? 0 : 0;
+      beforePrimary = order ? order < 0 : (owner?.span.end ?? node.end) <= primary.start;
       output = beforePrimary ? preOutput : postOutput;
       previous = beforePrimary ? prePrevious : postPrevious;
     }

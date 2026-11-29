@@ -9326,10 +9326,12 @@ describe("typed action locale complements", () => {
 
 
 describe("review semantic action relations and resolved site counts", () => {
-  it.each([AdviceRelation.Then, AdviceRelation.Before, AdviceRelation.After])(
-    "retains a complete technique for a linked %s action edge", kind => {
+  it.each([
+    [AdviceRelation.Then, 0, 1], [AdviceRelation.Before, 0, 1], [AdviceRelation.After, 1, 0]
+  ] as const)(
+    "retains a complete technique for a linked %s action edge (%s to %s)", (kind, fromActionIndex, toActionIndex) => {
       const actions = parseInstructionActions("Swish 10 mL then spit out");
-      const clause = { instructionGraph: { actions, relations: [{ kind, fromActionIndex: 0, toActionIndex: 1 }] } };
+      const clause = { instructionGraph: { actions, relations: [{ kind, fromActionIndex, toActionIndex }] } };
       const before = JSON.stringify(clause);
       expect(instructionGraphAdministrationTechnique(clause)?.route?.coding)
         .toContainEqual(expect.objectContaining({ code: "SWISHSPIT" }));
@@ -9435,5 +9437,113 @@ describe("review language modal directive meaning", () => {
       expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toContain(expected);
       expect(JSON.stringify(view)).toBe(before);
     }
+  });
+});
+
+describe("typed temporal precedence selects complete administration techniques", () => {
+  const terminals = ["spit out", "swallow"] as const;
+  const orders = ["source", "reversed"] as const;
+  const edges = [
+    [AdviceRelation.Then, 0, 1], [AdviceRelation.Before, 0, 1], [AdviceRelation.After, 1, 0],
+    [AdviceRelation.After, 0, 1], [AdviceRelation.Before, 1, 0], [AdviceRelation.Then, 1, 0]
+  ] as const;
+
+  function fixture(terminal: typeof terminals[number], order: typeof orders[number]) {
+    const parsed = parsePublicSig(`Swish 10 mL then ${terminal}`);
+    const clause = structuredClone(parsed.meta.canonical.clauses[0]);
+    const actions = clause.instructionGraph!.actions;
+    const graph: CanonicalInstructionGraph = {
+      sourceText: "", actions: order === "source" ? actions : actions.slice().reverse(),
+      sourceId: "typed-technique",
+      sourceExtensions: [{ url: "urn:clinic:technique-note", valueString: "Retain typed action order." }]
+    };
+    clause.instructionGraph = graph;
+    delete clause.patientInstruction;
+    const course = structuredClone(parsed.meta.canonical.course!);
+    for (const stage of course.stages) for (const administration of stage.administrations) {
+      administration.syntax = clause;
+      delete administration.provenance;
+      delete administration.patientInstruction;
+      delete administration.text;
+    }
+    delete course.provenance;
+    delete course.instruction;
+    return { clause, graph, course, code: terminal === "spit out" ? "SWISHSPIT" : "SWISHSWAL" };
+  }
+
+  function expectTechnique(current: ReturnType<typeof fixture>, expected: boolean) {
+    const before = structuredClone(current);
+    expect(instructionGraphAdministrationTechnique(current.clause)?.route?.coding?.some(coding =>
+      coding.code === current.code) ?? false).toBe(expected);
+    const projected = projectCanonicalCourse(current.course);
+    const r6 = projected.fhirNext.step.flatMap(step => step.component ?? []);
+    for (const row of [...projected.fhir, ...r6]) {
+      expect(row.route?.coding?.some(coding => coding.code === current.code) ?? false).toBe(expected);
+      expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 10, unit: "mL" });
+      const restored = parseInstructionGraphExtension(row.extension)!;
+      expect(restored.actions.map(action => action.predicate.lemma))
+        .toEqual(current.graph.actions.map(action => action.predicate.lemma));
+      expect(restored.relations?.map(({ kind, fromActionIndex, toActionIndex }) =>
+        ({ kind, fromActionIndex, toActionIndex })))
+        .toEqual(current.graph.relations?.map(({ kind, fromActionIndex, toActionIndex }) =>
+          ({ kind, fromActionIndex, toActionIndex })));
+      expect(restored.sourceExtensions).toContainEqual(current.graph.sourceExtensions![0]);
+    }
+    for (const input of [JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const imported = importCanonicalCourse(input);
+      const fresh = projectCanonicalCourse(imported);
+      expect(fresh.fhir[0].route?.coding?.some(coding => coding.code === current.code) ?? false).toBe(expected);
+      expect(fresh.fhirNext.step[0].component[0].route?.coding?.some(coding => coding.code === current.code) ?? false)
+        .toBe(expected);
+    }
+    expect(current).toStrictEqual(before);
+  }
+
+  it.each(terminals.flatMap(terminal => orders.flatMap(order => edges.map(([kind, from, to]) =>
+    ({ terminal, order, kind, from, to })))))
+  ("follows $kind $from to $to for $terminal in $order array order", ({ terminal, order, kind, from, to }) => {
+    const current = fixture(terminal, order);
+    current.graph.relations = [{ kind, fromActionIndex: from, toActionIndex: to }];
+    const temporalFrom = kind === AdviceRelation.After ? to : from;
+    const expected = current.graph.actions[temporalFrom].predicate.lemma === "swish";
+    expectTechnique(current, expected);
+    const preview = realizeInstructionGraph(current.graph, "en")!.toLowerCase();
+    expect(preview.indexOf("swish") < preview.indexOf(terminal === "spit out" ? "spit" : "swallow"))
+      .toBe(expected);
+  });
+
+  it.each(terminals.flatMap(terminal => [true, false].map(forward => ({ terminal, forward }))))
+  ("follows a transitive path through a wait action for $terminal (forward $forward)", ({ terminal, forward }) => {
+    const current = fixture(terminal, "reversed");
+    const wait = parseInstructionActions("Wait 30 seconds")[0];
+    current.graph.actions.splice(1, 0, wait);
+    current.graph.relations = forward ? [
+      { kind: AdviceRelation.Before, fromActionIndex: 2, toActionIndex: 1 },
+      { kind: AdviceRelation.After, fromActionIndex: 0, toActionIndex: 1 }
+    ] : [
+      { kind: AdviceRelation.Before, fromActionIndex: 0, toActionIndex: 1 },
+      { kind: AdviceRelation.After, fromActionIndex: 2, toActionIndex: 1 }
+    ];
+    expectTechnique(current, forward);
+    const preview = realizeInstructionGraph(current.graph, "en")!.toLowerCase();
+    expect(preview.indexOf("swish") < preview.indexOf(terminal === "spit out" ? "spit" : "swallow"))
+      .toBe(forward);
+  });
+
+  it.each(terminals.flatMap(terminal => orders.map(order => ({ terminal, order }))))
+  ("retains the existing unordered action fallback for $terminal in $order order", ({ terminal, order }) => {
+    expectTechnique(fixture(terminal, order), order === "source");
+  });
+
+  it.each(terminals.flatMap(terminal => [0, 1].flatMap(target =>
+    ["if", "unless", "optional", "negated"].map(qualifier => ({ terminal, target, qualifier })))))
+  ("does not turn $qualifier action $target into unconditional $terminal technique", ({ terminal, target, qualifier }) => {
+    const current = fixture(terminal, "reversed");
+    current.graph.relations = [{ kind: AdviceRelation.After, fromActionIndex: 0, toActionIndex: 1 }];
+    if (qualifier === "optional") current.graph.actions[target].modality = AdviceModality.May;
+    else if (qualifier === "negated") current.graph.actions[target].polarity = AdvicePolarity.Negate;
+    else current.graph.relations.push({ kind: qualifier === "if" ? AdviceRelation.If : AdviceRelation.Unless,
+      toActionIndex: target, text: `${qualifier} instructed` });
+    expectTechnique(current, false);
   });
 });
