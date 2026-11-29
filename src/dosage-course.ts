@@ -755,7 +755,9 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
   let name: string | undefined;
   for (const coding of value.code?.coding ?? []) {
     if (coding.system !== "http://loinc.org" || !coding.code) continue;
-    name = CONDITION_MEASUREMENT_NAMES.get(coding.code);
+    const suppliedName = value.code?.text;
+    name = suppliedName && CONDITION_MEASUREMENT_CODES[suppliedName.toLowerCase()]?.code === coding.code
+      ? suppliedName : CONDITION_MEASUREMENT_NAMES.get(coding.code);
     if (name !== undefined) break;
   }
   name ??= value.code?.text ?? value.code?.coding?.find(coding => coding.display)?.display ?? label;

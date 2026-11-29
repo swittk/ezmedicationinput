@@ -651,18 +651,18 @@ describe("weekday exclusion source and lexical ownership", () => {
 
 describe("completed weekday exclusions before a following meal constituent", () => {
   it.each([
-    [" กินพร้อมอาหาร", "C", "08:00:00"],
-    [" พร้อมอาหาร", "C", "08:00:00"],
-    ["\nกินพร้อมอาหาร", "C", "08:00:00"],
-    [". กินพร้อมอาหาร", "C", "08:00:00"],
-    [" กินหลังอาหาร", "PC", "08:30:00"],
-    [" หลังอาหาร", "PC", "08:30:00"],
+    [" กินพร้อมอาหาร", "C", "07:45:00"],
+    [" พร้อมอาหาร", "C", "07:45:00"],
+    ["\nกินพร้อมอาหาร", "C", "07:45:00"],
+    [". กินพร้อมอาหาร", "C", "07:45:00"],
+    [" กินหลังอาหาร", "PC", "09:15:00"],
+    [" หลังอาหาร", "PC", "09:15:00"],
   ])("keeps both exclusions before %s", async (tail, event, clock) => {
     const api = await import("../src/index");
     const source = `กินยา 1 เม็ด ทุกวันยกเว้นวันจันทร์และวันพุธ${tail}`;
     const parsed = api.parseSig(source, { locale: "th" });
     const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC",
-      whenMap: { C: ["08:00"], PC: ["08:30"] }, limit: 5 };
+      eventClock: { C: "07:45", PC: "09:15" }, limit: 5 };
     for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const before = structuredClone(dosage), course = api.importCanonicalCourse(dosage);
       const member = course.stages[0].administrations[0];

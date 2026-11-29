@@ -1,3 +1,4 @@
+import { inferMedicationLocale } from "../locale-detection";
 import { lexInput } from '../lexer/lex';
 import { containsCalendarExclusionCue, matchCalendarExclusion } from '../hpsg/rules/condition-rules';
 import { medicationConditionLexicalFeatures } from '../medication-condition';
@@ -567,7 +568,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   );
   // The conditional grammar owns both alternative scope and a fronted
   // administration after a sentence boundary. Reuse the existing boundary scan.
-  const frontedGuardLead = medicationConditionLexicalFeatures(options?.locale).boundaries.frontedLead;
+  const frontedGuardLead = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input)).boundaries.frontedLead;
   const hasGuardBoundaryCandidate = sites.some(site => site.kind === 'coordination' ||
     site.kind === 'punctuation' && (site.surface === ';' || site.surface === '.') &&
     frontedGuardLead.test(input.slice(tokens[site.rightIndex]?.sourceStart ?? input.length)));

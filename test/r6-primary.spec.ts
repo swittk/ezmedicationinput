@@ -7635,7 +7635,7 @@ describe("review814 primary quantity and precise clock-window previews", () => {
       expect(row.doseAndRate![0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(row.doseAndRate![0].extension).toContainEqual(note);
       expect(row.additionalInstruction![0].text).toBe("Otherwise hold.");
-      expect(getDosageCondition(row)).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+      expect(getDosageCondition(row)).toMatchObject({ kind: "measurement", name: "SBP", operation: "gt", value: 160 });
     }
     expect(JSON.stringify(input)).toBe(before);
   });
@@ -7655,7 +7655,7 @@ describe("review814 primary quantity and precise clock-window previews", () => {
       th: "ปัจจุบัน: ใช้; ขนาดยา (ordered): ครั้งละ 1 เม็ด เฉพาะเมื่อ SBP > 160. Otherwise hold; ข้อความเดิม: Take 1 tablet."
     };
     for (const [view, name] of [[course, "SBP"], [fresh([row]), "SBP"],
-      [fresh(projectCanonicalCourse(course).fhirNext), "sbp"]] as const) {
+      [fresh(projectCanonicalCourse(course).fhirNext), "SBP"]] as const) {
       const snapshot = JSON.stringify(view);
       for (const locale of ["en", "th"] as const)
         expect(formatSig(view, "long", { locale, realizationMode: "normalized" })).toBe(expected[locale]);

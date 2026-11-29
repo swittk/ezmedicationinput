@@ -6,7 +6,8 @@ import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, Advice
 import { describe, expect, it } from 'vitest';
 import {
   calculateTotalUnits, evaluateMedicationCondition, getDosageCondition, getDosageExcludedDates, getDosageExcludedWeekdays,
-  formatSig, importCanonicalCourse, projectCanonicalCourse, lintSig, nextDueDoses, toDosageDetails, toFhirR5Dosages, getMedicationInstructionAction, parseSig as parsePublicSig
+  formatSig, importCanonicalCourse, projectCanonicalCourse, lintSig, nextDueDoses, toDosageDetails, toFhirR5Dosages, getMedicationInstructionAction, parseSig as parsePublicSig,
+  getAdviceLocaleAdapter, registerAdviceLocaleAdapter, registerMedicationLocaleDetector
 } from '../src/index';
 import { canonicalToFhir } from '../src/fhir';
 import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
@@ -5927,6 +5928,10 @@ it("retains terminology lookup evidence on both clock daughters of a selected gu
     for (const member of members) {
       expect(member.target?.coding).toContainEqual(expect.objectContaining({ code: "FOREARM" }));
       expect(member.asNeeded).toBe(true);
+      const clock = member.schedule?.recurrence?.clocks?.[0];
+      expect(["08:00:00", "20:00:00"]).toContain(clock);
+      if (clock === "08:00:00") expect(member.predicate).toBeUndefined();
+      else expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "irritated", expected: true } });
     }
     for (const row of projectCanonicalCourse(course).fhir)
       expect(row.asNeededFor?.[0].coding).toContainEqual(expect.objectContaining({ code: "ACHE" }));
@@ -6600,5 +6605,66 @@ describe("review 89b followup timing: separated frequency daypart", () => {
     expect(parsed.meta.canonical.course.stages[0].administrations[0].schedule?.recurrence)
       .toMatchObject({ frequency: 1, frequencyMax: 2, period: 1, periodUnit: "d" });
     expect(parsed.fhir[0].timing?.repeat?.when).toBeUndefined();
+  });
+});
+
+
+describe("review65 runtime: nearest guarded alternative and detected providers", () => {
+  it.each([
+    { earlier: true, fronted: false, compound: false },
+    { earlier: false, fronted: false, compound: false },
+    { earlier: true, fronted: true, compound: false },
+    { earlier: true, fronted: false, compound: true }
+  ])("keeps an alternative with its own guarded administration: %j", ({ earlier, fronted, compound }) => {
+    const condition = `systolic BP > 100${compound ? " and heart rate > 60" : ""}`;
+    const source = `${earlier ? "Take 1 tablet in the morning only if systolic BP > 120; " : ""}${fronted
+      ? `only if ${condition}, take 2 tablets at bedtime` : `take 2 tablets at bedtime only if ${condition}`}; otherwise take 1 tablet at bedtime`;
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(earlier ? 3 : 2);
+      const selected = members[earlier ? 1 : 0], alternative = members[earlier ? 2 : 1];
+      expect(selected.amounts?.[0].quantity?.value).toBe(2);
+      expect(selected.schedule?.recurrence?.anchors).toEqual([EventTiming["Before Sleep"]]);
+      expect(alternative.amounts?.[0].quantity?.value).toBe(1);
+      expect(alternative.predicate).toEqual({ kind: "not", condition: selected.predicate });
+      expect(selected.predicate?.kind).toBe(compound ? "all" : "measurement");
+      for (const [bp, hr] of [[90, 70], [110, 70], [130, 70], [110, 50]]) {
+        const observations = { "systolic bp": bp, sbp: bp, "heart rate": hr, hr };
+        const eligible = bp > 100 && (!compound || hr > 60);
+        expect(evaluateMedicationCondition(selected.predicate!, observations)).toBe(eligible);
+        expect(evaluateMedicationCondition(alternative.predicate!, observations)).toBe(!eligible);
+        if (earlier) expect(evaluateMedicationCondition(members[0].predicate!, observations)).toBe(bp > 120);
+      }
+      expect(input).toEqual(before);
+    }
+  });
+  it("uses the detected provider for a separate dose-less guarded administration", () => {
+    const base = getAdviceLocaleAdapter("en"), features = base.medicationConditions!;
+    const locale = "zx";
+    registerAdviceLocaleAdapter({ ...base, locale, medicationConditions: { ...features,
+      guardLead: /\bguardwhen\b/iu, tokenCue: /^guardwhen$/iu, sourceCue: /\bguardwhen\b/iu,
+      boundaries: { ...features.boundaries, frontedLead: /^\s*guardwhen\b/iu } } });
+    registerMedicationLocaleDetector({ locale, priority: 1000, test: input => /\bguardwhen\b/iu.test(input) });
+    try {
+      const source = "Take 1 tablet in the morning; guardwhen systolic BP > 100, take at bedtime";
+      for (const options of [undefined, { locale }]) {
+        const parsed = parsePublicSig(source, options);
+        expect(parsed.meta.canonical.clauses).toHaveLength(2);
+        for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+          const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+          expect(members).toHaveLength(2);
+          expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(members[0].predicate).toBeUndefined();
+          expect(members[1].amounts).toBeUndefined();
+          expect(members[1].schedule?.recurrence?.anchors).toEqual([EventTiming["Before Sleep"]]);
+          expect(members[1].predicate).toMatchObject({ kind: "measurement", operation: "gt", value: 100 });
+        }
+      }
+      const stock = parsePublicSig("Take 1 tablet in the morning; only if systolic BP > 100, take at bedtime");
+      expect(stock.meta.canonical.course!.stages[0].administrations).toHaveLength(2);
+      expect(stock.meta.canonical.course!.stages[0].administrations[1].predicate)
+        .toMatchObject({ kind: "measurement", operation: "gt", value: 100 });
+    } finally { registerMedicationLocaleDetector({ locale, test: () => false }); }
   });
 });

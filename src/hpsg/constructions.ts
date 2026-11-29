@@ -857,10 +857,28 @@ export function parseMedicationGuard(
   scope?: { relation: AdviceRelation; start: number; markerEnd: number; end?: number }
 ): ParsedMedicationGuard | undefined {
   const lexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(source));
-  const lead = scope ? { start: scope.start, end: scope.markerEnd,
+  let lead = scope ? { start: scope.start, end: scope.markerEnd,
     marker: scope.relation === AdviceRelation.Unless ? "unless" as const : "if" as const }
     : medicationGuardLeadLexeme(source, withholdingConsequent, lexicon);
   if (!lead) return undefined;
+  const tokens = existingTokens ?? annotateLexTokens(lexInput(source));
+  const administrationAt = (index: number) => {
+    if (index < 0 || index >= tokens.length) return undefined;
+    const match = actionMatchAt(tokens, index, options), action = match?.definition;
+    return match && (action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod)
+      ? match : undefined;
+  };
+  const consequentIndexAt = (index: number): number => {
+    if (index >= 0 && ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[index]))) index++;
+    for (const directive of ACTION_DIRECTIVE_PREFIXES) {
+      if (index >= 0 && index + directive.parts.length <= tokens.length &&
+          directive.parts.every((part, offset) => normalizeTokenLower(tokens[index + offset]) === part)) {
+        index += directive.parts.length;
+        break;
+      }
+    }
+    return index;
+  };
   let end = scope?.end ?? source.length, tail = source.slice(lead.end, end);
   const alternateCue = lexicon.boundaries.alternative.exec(tail);
   const alternative = alternateCue ? { start: lead.end + alternateCue.index,
@@ -870,9 +888,45 @@ export function parseMedicationGuard(
     end: lead.end + noDose.index + noDose[0].length } : undefined;
   if (otherwise || alternative) {
     end = (otherwise ?? alternative)!.start;
+    // An alternative belongs to the nearest independent guarded administration.
+    // Scan each bounded clause once, using the already annotated action heads;
+    // a continued predicate without a new administration does not take ownership.
+    if (!scope) {
+      let cursor = lead.end + medicationGuardClauseBoundary(source.slice(lead.end, end)) + 1;
+      let tokenIndex = 0;
+      while (cursor < end) {
+        const clauseEnd = cursor + medicationGuardClauseBoundary(source.slice(cursor, end));
+        const clause = source.slice(cursor, clauseEnd);
+        const next = medicationGuardLeadLexeme(clause, withholdingConsequent, lexicon);
+        while (tokenIndex < tokens.length && tokens[tokenIndex].sourceStart < cursor) tokenIndex++;
+        if (next) {
+          const markerStart = cursor + next.start, markerEnd = cursor + next.end;
+          let independent = false;
+          const fronted = !clause.slice(0, next.start).trim();
+          for (let index = tokenIndex; index < tokens.length && tokens[index].sourceStart < clauseEnd; index++) {
+            if (fronted ? tokens[index].sourceStart < markerEnd : tokens[index].sourceStart >= markerStart) continue;
+            const match = administrationAt(index);
+            if (match && (!match.definition.procedural ||
+                contextualDoseLexicalEnd(tokens, index + match.length, options) !== undefined)) {
+              independent = true;
+              break;
+            }
+          }
+          if (!independent && fronted && clauseEnd < end) {
+            let index = tokenIndex;
+            while (index < tokens.length && tokens[index].sourceStart <= clauseEnd) index++;
+            index = consequentIndexAt(index < tokens.length ? index : -1);
+            const match = administrationAt(index);
+            independent = Boolean(match && tokens[index].sourceStart < end && (!match.definition.procedural ||
+              contextualDoseLexicalEnd(tokens, index + match.length, options) !== undefined));
+          }
+          if (independent) lead = { ...next, start: markerStart, end: markerEnd };
+        }
+        cursor = clauseEnd + 1;
+      }
+    }
     tail = source.slice(lead.end, end);
   }
-  const tokens = existingTokens ?? annotateLexTokens(lexInput(source));
   const markerTokens = tokens.filter(token => token.sourceStart < lead.end && lead.start < token.sourceEnd);
   if (!markerTokens.length) return undefined;
   const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,
@@ -885,24 +939,10 @@ export function parseMedicationGuard(
     end = Math.min(end, lead.end + (comma >= 0 ? comma : tail.length));
     // Registered administration heads and their directive prefixes delimit the
     // consequent. Locale lexing supplies their canonical tokens and source spans.
-    const administrationAt = (index: number) => {
-      if (index < 0 || index >= tokens.length) return undefined;
-      const match = actionMatchAt(tokens, index, options), action = match?.definition;
-      return match && (action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod)
-        ? match : undefined;
-    };
     let delimitedConsequent = false;
     let delimitedFallback = false;
     if (comma >= 0) {
-      let next = tokens.findIndex(token => token.sourceStart >= end + 1);
-      if (next >= 0 && ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[next]))) next++;
-      for (const directive of ACTION_DIRECTIVE_PREFIXES) {
-        if (next >= 0 && next + directive.parts.length <= tokens.length &&
-            directive.parts.every((part, offset) => normalizeTokenLower(tokens[next + offset]) === part)) {
-          next += directive.parts.length;
-          break;
-        }
-      }
+      const next = consequentIndexAt(tokens.findIndex(token => token.sourceStart >= end + 1));
       // A complete consequent after the delimiter licenses an antecedent
       // containing its own activity, including a quantified ability predicate.
       const match = administrationAt(next);

@@ -4372,8 +4372,13 @@ describe("current preview bounds and authored headers", () => {
           } else expect(body).toContain(locale === "th" ? "วันเว้นวัน" : style === "short" ? "QOD" : "every other day");
           expect(preview).toContain(source);
         }
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
-        .toMatchObject({ totalUnits: 1, unit: "tab", quantityKind: fixture.maximum ? "maximum" : "scheduled" });
+      const supply = () => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day });
+      // An upper-only interval does not bound maximum supply. A compatible
+      // timing code independently supplies its exact cadence; the uncoded
+      // constraint remains useful for preview without inventing a minimum.
+      if (fixture.maximum && !fixture.code)
+        expect(supply).toThrow(expect.objectContaining({ code: "timing-required" }));
+      else expect(supply()).toMatchObject({ totalUnits: 1, unit: "tab", quantityKind: fixture.maximum ? "maximum" : "scheduled" });
       if (fixture.code) expect(nextDueDoses(input, query)).toEqual([
         "2026-12-07T09:00:00+00:00", "2026-12-09T09:00:00+00:00",
         "2026-12-11T09:00:00+00:00", "2026-12-13T09:00:00+00:00"

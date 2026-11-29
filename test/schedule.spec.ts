@@ -6396,14 +6396,16 @@ describe("review814 current finite allowances and supplied cadence endpoints", (
     }
   });
 
-  it.each([false, true])("uses an authored sole period endpoint in both due dates and supply (clock=%s)", clock => {
+  it.each([false, true])("retains the upper-only interval preview without claiming maximum supply (clock=%s)", clock => {
     const repeat = { frequency: 1, periodMax: 2, periodUnit: Unit.Day, ...(clock ? { clocks: ["09:00:00"] } : {}) };
     const native = course(member(repeat));
     for (const dosage of forms(native)) {
       const before = JSON.stringify(dosage), suffix = clock ? "09:00:00" : "00:00:00";
       expect(nextDueDoses(dosage, { ...query, limit: 3 })).toEqual([1, 3, 5].map(day => `2026-01-0${day}T${suffix}+00:00`));
-      expect(calculateTotalUnits({ dosage, ...query, durationValue: 3, durationUnit: Unit.Day }))
-        .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "maximum" });
+      // The endpoint still provides its existing useful due preview, but an
+      // absent lower interval cannot establish a maximum number of doses.
+      expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 3, durationUnit: Unit.Day }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
       const retained = importCanonicalCourse(dosage).stages[0].administrations[0];
       expect(retained.schedule?.recurrence).toMatchObject(repeat);
       expect(retained.schedule?.recurrence?.period).toBeUndefined();
@@ -8058,6 +8060,199 @@ describe("review 89b followup timing: eligible calendar slices after a duration 
     for (const input of [structuredClone(raw), native, structuredClone(projected.fhir)]) {
       expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-08T23:50:00Z",
         timeZone: "UTC", durationValue: 10, durationUnit: Unit.Minute })).toMatchObject({ totalUnits: 0, unit: "mL" });
+    }
+  });
+});
+
+
+describe("review65 runtime: supplied names and calendar phase ownership", () => {
+  const views = (course: CanonicalCourse) => {
+    const projected = projectCanonicalCourse(course);
+    return [course, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))];
+  };
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 8 };
+  it.each([
+    { text: "heart rate", expected: "heart rate" }, { text: "hr", expected: "hr" },
+    { text: "Heart rate", expected: "Heart rate" }, { text: undefined, expected: "hr" },
+    { text: "sbp", expected: "hr" }
+  ])("preserves a compatible supplied measurement key: $text", ({ text, expected }) => {
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      condition: [{ code: { ...(text === undefined ? {} : { text }), coding: [{ system: "http://loinc.org", code: "8867-4" }] },
+        operation: "lt", valueQuantity: { value: 60 } }],
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: Unit.Day, timeOfDay: ["08:00:00"] } }
+    }] }] };
+    const before = structuredClone(input);
+    for (const dosage of [input, ...views(importCanonicalCourse(input))]) {
+      const condition = importCanonicalCourse(dosage).stages[0].administrations[0].predicate!;
+      expect(condition).toMatchObject({ kind: "measurement", name: expected, operation: "lt", value: 60 });
+      const evaluateCondition = (value: MedicationCondition) => evaluateMedicationCondition(value, { [expected]: 55 });
+      expect(evaluateCondition(condition)).toBe(true);
+      expect(calculateTotalUnits({ dosage, ...query, evaluateCondition, durationValue: 1, durationUnit: Unit.Day }).totalUnits).toBe(1);
+    }
+    expect(input).toEqual(before);
+  });
+  it.each([false, true])("keeps a clockless optional date from erasing a finite recurrence (PRN=%s)", prn => {
+    const source = `Take 1 tablet daily for 7 days, then take 2 tablets on January 3, 2027${prn ? " as needed for pain" : ""}`;
+    const parsed = parsePublicSig(source);
+    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(dosage);
+      expect(calculateTotalUnits({ dosage, ...query, from: "2027-01-04T00:00:00Z", durationValue: 1, durationUnit: Unit.Day }).totalUnits).toBe(prn ? 1 : 0);
+      expect(nextDueDoses(dosage, { ...query, from: "2027-01-04T00:00:00Z", limit: 1 })).toEqual(prn ? ["2027-01-04T09:00:00+00:00"] : []);
+      expect(importCanonicalCourse(dosage).instruction).toBe(source);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it("uses a later unconditional opening beside an earlier optional member", () => {
+    const parsed = parsePublicSig("Take 1 tablet daily for 7 days, then take 2 tablets on January 3, 2027 as needed for pain and take 3 tablets on January 5, 2027");
+    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      expect(importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence?.calendarWindow?.end).toBe("2027-01-04");
+      for (const [from, total] of [["2027-01-04T00:00:00Z", 1], ["2027-01-05T00:00:00Z", 3], ["2027-01-06T00:00:00Z", 0]] as const)
+        expect(calculateTotalUnits({ dosage, ...query, from, durationValue: 1, durationUnit: Unit.Day }).totalUnits).toBe(total);
+    }
+  });
+  it.each([false, true])("opens the next dose at actual delayed completion (dated=%s)", dated => {
+    const source = `${dated ? "Starting January 1, 2027, " : ""}instill 1 drop OD in 6 hours every 6 hours for 1 day, then instill 2 drops OD every 6 hours`;
+    const parsed = parsePublicSig(source);
+    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(dosage);
+      for (const [hour, total] of [["00", 1], ["06", 2]] as const)
+        expect(calculateTotalUnits({ dosage, ...query, from: `2027-01-02T${hour}:00:00Z`, durationValue: 1, durationUnit: Unit.Hour }).totalUnits).toBe(total);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each([false, true].flatMap(dated => [0, 6].flatMap(delay => ["", " through January 1, 2027",
+    " until January 1, 2027", " for 1 day", " through January 3, 2027"].map(ending => ({ dated, delay, ending })))))
+    ("keeps a parallel replacement cut independent of predecessor displacement: %j", ({ dated, delay, ending }) => {
+    const source = `${dated ? "Starting January 1, 2027, " : ""}instill 1 drop OD${delay ? " in 6 hours" : ""} every 6 hours${ending}, then instill 2 drops OD starting January 2, 2027 every 6 hours; instill 1 drop OS daily`;
+    const parsed = parsePublicSig(source);
+    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(dosage);
+      expect(calculateTotalUnits({ dosage, ...query, from: "2027-01-01T18:00:00Z", durationValue: 1, durationUnit: Unit.Hour }).totalUnits).toBe(1);
+      for (const from of ["2027-01-02T00:00:00Z", "2027-01-02T06:00:00Z"])
+        expect(calculateTotalUnits({ dosage, ...query, from, durationValue: 1, durationUnit: Unit.Hour }).totalUnits).toBe(2);
+      expect(calculateTotalUnits({ dosage, ...query, from: "2027-01-02T09:00:00Z", durationValue: 1, durationUnit: Unit.Hour }).totalUnits).toBe(1);
+      expect(dosage).toEqual(before);
+    }
+  });
+});
+
+
+describe("review65 runtime: bounded conditional supply", () => {
+  const views = (course: CanonicalCourse) => { const p = projectCanonicalCourse(course);
+    return [course, JSON.parse(JSON.stringify(p.fhir)), JSON.parse(JSON.stringify(p.fhirNext))]; };
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  it.each([false, true])("retains an untimed PRN allowance with its condition (guard=%s)", guarded => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ kind: "administration", asNeeded: true,
+      ...(guarded ? { predicate: { kind: "state" as const, name: "symptoms persist", expected: true, text: "symptoms persist" } } : {}),
+      amounts: [{ quantity: { value: 1, unit: "tab" } }], schedule: { recurrence: { count: 1 } }
+    }] }] };
+    for (const dosage of views(course)) {
+      const before = structuredClone(dosage), options = { ...query, from: "2027-01-01T12:00:00Z", dosage, durationValue: 1, durationUnit: Unit.Day };
+      expect(nextDueDoses(dosage, options)).toEqual([]);
+      expect(calculateTotalUnits(options)).toMatchObject({ totalUnits: 1, unit: "tab", quantityKind: "maximum" });
+      expect(calculateTotalUnits({ ...options, priorCount: 1 }).totalUnits).toBe(0);
+      expect(calculateTotalUnits({ ...options, priorDoseTimes: ["2027-01-01T09:00:00Z"] }).totalUnits).toBe(0);
+      if (guarded) expect(calculateTotalUnits({ ...options, evaluateCondition: () => false }).totalUnits).toBe(0);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each([
+    { from: "2027-01-01T12:00:00Z", duration: 1, maximum: 2, expected: 0 },
+    { from: "2027-01-01T08:50:00Z", duration: 1, maximum: 2, expected: undefined },
+    { from: "2027-01-01T08:50:00Z", duration: 1, maximum: undefined, expected: 10 },
+    { from: "2027-01-01T08:50:00Z", duration: 2, maximum: undefined, expected: 0 },
+    { from: "2027-01-02T12:00:00Z", duration: 1, maximum: 2, expected: 0 }
+  ])("retains uncertainty outside a proven fixed-clock gap: %j", ({ from, duration, maximum, expected }) => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ kind: "administration",
+      amounts: [{ rate: { value: 10, unit: "mL/h" } }], schedule: { recurrence: { count: 1, clocks: ["07:30:00"],
+        occurrenceDuration: duration, occurrenceDurationMax: maximum, occurrenceDurationUnit: Unit.Hour } } }] },
+      { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 10, unit: "mL" } }],
+        schedule: { recurrence: { frequency: 1, period: 1, periodUnit: Unit.Day, clocks: ["09:00:00"] } } }] }] };
+    for (const dosage of views(course)) {
+      const before = structuredClone(dosage), options = { ...query, dosage, from, durationValue: 20, durationUnit: Unit.Minute };
+      if (expected === undefined) expect(() => calculateTotalUnits(options)).toThrow(expect.objectContaining({ code: "course-duration-unresolved" }));
+      else expect(calculateTotalUnits(options)).toMatchObject({ totalUnits: expected, unit: "mL" });
+      expect(dosage).toEqual(before);
+    }
+  });
+});
+
+
+describe("review65 runtime: displaced event history owns its source period", () => {
+  const origin = "2026-01-05T00:00:00Z";
+  const forms = ["ordinary", "counted", "course-cycle", "stage-repeat", "shared-count"] as const;
+  it.each(forms.flatMap(form => [false, true].map(range => ({ form, range }))))(
+    "reserves a matched prior opportunity once for $form range=$range", ({ form, range }) => {
+      const course: CanonicalCourse = { kind: "course",
+        ...(form === "course-cycle" ? { cycleInterval: { value: 21, unit: "d" }, cycleCount: 2 } : {}),
+        stages: [{ ...(form === "course-cycle" || form === "stage-repeat" ? {
+          end: { anchor: "treatment-start" as const, displacement: { value: 21, unit: "d" } } } : {}),
+          ...(form === "stage-repeat" ? { count: 2 } : {}), administrations: [{ kind: "administration", asNeeded: true,
+            amounts: [range ? { range: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }
+              : { quantity: { value: 1, unit: "tab" } }],
+            schedule: { recurrence: { frequency: 1, period: 1, periodUnit: Unit.Week,
+              dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], anchors: [EventTiming["Before Sleep"]], offset: 30,
+              ...(form === "counted" ? { count: 6 } : {}),
+              ...(form === "shared-count" ? { sharedCount: { groupId: "review65-event-weekly", count: 6 } } : {})
+            } } }] }] };
+      const projected = projectCanonicalCourse(course);
+      for (const dosage of [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+        const before = structuredClone(dosage);
+        const query = { dosage, orderedAt: origin, from: "2026-01-13T00:00:00Z", timeZone: "UTC", limit: 1,
+          eventClock: { HS: "00:15" }, priorDoseTimes: ["2026-01-11T23:45:00Z"] };
+        expect(nextDueDoses(dosage, query)).toEqual(["2026-01-18T23:45:00+00:00"]);
+        expect(calculateTotalUnits({ ...query, durationValue: 4, durationUnit: Unit.Day }).totalUnits).toBe(0);
+        expect(dosage).toEqual(before);
+      }
+    });
+  it.each([
+    { name: "unused opportunity", clock: "00:15", history: [], next: "2026-01-14T23:45:00+00:00", total: 1 },
+    { name: "prior period", clock: "00:15", history: ["2026-01-07T23:45:00Z"], next: "2026-01-14T23:45:00+00:00", total: 1 },
+    { name: "unmatched actual Sunday", clock: "00:15", history: ["2026-01-11T22:00:00Z"], next: "2026-01-14T23:45:00+00:00", total: 1 },
+    { name: "unmatched actual Monday", clock: "00:15", history: ["2026-01-12T10:00:00Z"], next: "2026-01-18T23:45:00+00:00", total: 0 },
+    { name: "same-day matched use", clock: "22:00", history: ["2026-01-12T21:30:00Z"], next: "2026-01-19T21:30:00+00:00", total: 0 }
+  ])("retains the existing history policy for $name", ({ clock, history, next, total }) => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ kind: "administration", asNeeded: true,
+      amounts: [{ quantity: { value: 1, unit: "tab" } }], schedule: { recurrence: { frequency: 1, period: 1, periodUnit: Unit.Week,
+        dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], anchors: [EventTiming["Before Sleep"]], offset: 30 } } }] }] };
+    const projected = projectCanonicalCourse(course);
+    for (const dosage of [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const query = { dosage, orderedAt: origin, from: "2026-01-13T00:00:00Z", timeZone: "UTC", limit: 1,
+        eventClock: { HS: clock }, priorDoseTimes: history };
+      expect(nextDueDoses(dosage, query)).toEqual([next]);
+      expect(calculateTotalUnits({ ...query, durationValue: 4, durationUnit: Unit.Day }).totalUnits).toBe(total);
+    }
+  });
+});
+
+
+describe("review65 runtime: bounded dated event offset ranges", () => {
+  it.each([
+    { name: "known breakfast gap", anchor: EventTiming["Before Breakfast"], clock: "08:00", from: "2027-01-01T12:00:00Z", total: 0 },
+    { name: "possible breakfast range", anchor: EventTiming["Before Breakfast"], clock: "08:00", from: "2027-01-01T07:10:00Z", total: undefined },
+    { name: "inclusive high endpoint", anchor: EventTiming["Before Breakfast"], clock: "08:00", from: "2027-01-01T07:30:00Z", total: undefined },
+    { name: "after the high endpoint", anchor: EventTiming["Before Breakfast"], clock: "08:00", from: "2027-01-01T07:31:00Z", total: 0 },
+    { name: "custom event excludes default range", anchor: EventTiming["Before Breakfast"], clock: "11:00", from: "2027-01-01T07:10:00Z", total: 0 },
+    { name: "custom event retains its range", anchor: EventTiming["Before Breakfast"], clock: "11:00", from: "2027-01-01T10:10:00Z", total: undefined },
+    { name: "prior-day range", anchor: EventTiming["Before Breakfast"], clock: "00:15", from: "2026-12-31T23:30:00Z", total: undefined },
+    { name: "after prior-day range", anchor: EventTiming["Before Breakfast"], clock: "00:15", from: "2027-01-01T00:00:00Z", total: 0 },
+    { name: "after-event direction gap", anchor: EventTiming["After Breakfast"], clock: "08:00", from: "2027-01-01T07:30:00Z", total: 0 },
+    { name: "after-event direction range", anchor: EventTiming["After Breakfast"], clock: "08:00", from: "2027-01-01T08:40:00Z", total: undefined },
+    { name: "exact before-event offset", anchor: EventTiming["Before Breakfast"], clock: "08:00", from: "2027-01-01T07:20:00Z", total: 1, exact: true }
+  ])("retains the supplied event bounds for $name", ({ anchor, clock, from, total, exact }) => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ kind: "administration",
+      amounts: [{ quantity: { value: 1, unit: "tab" } }], schedule: { explicitEvents: ["2027-01-01"],
+        recurrence: { anchors: [anchor], ...(exact ? { offset: 30 } : { offsetMin: 30, offsetMax: 60 }) } } }] }] };
+    const p = projectCanonicalCourse(course);
+    for (const dosage of [course, structuredClone(p.fhir), structuredClone(p.fhirNext)]) {
+      const before = structuredClone(dosage), options = { dosage, from, orderedAt: "2026-12-31T00:00:00Z", timeZone: "UTC",
+        eventClock: { CM: clock }, durationValue: 20, durationUnit: Unit.Minute };
+      if (total === undefined) expect(() => calculateTotalUnits(options)).toThrow(expect.objectContaining({ code: "timing-required" }));
+      else expect(calculateTotalUnits(options)).toMatchObject({ totalUnits: total, unit: "tab" });
+      expect(importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence)
+        .toMatchObject(exact ? { anchors: [anchor], offset: 30 } : { anchors: [anchor], offsetMin: 30, offsetMax: 60 });
+      expect(dosage).toEqual(before);
     }
   });
 });

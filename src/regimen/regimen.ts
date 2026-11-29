@@ -170,7 +170,9 @@ function exactPhaseDurationDays(schedule: CanonicalSigClause["schedule"]): numbe
 
 /** Half-open phase endpoint derived from explicit dates, end bounds, or anchored duration. */
 function phaseEndExclusive(schedule: CanonicalSigClause['schedule']): string | undefined {
-  if (!schedule) return undefined;
+  // A displaced completion is an instant, not this date-only summary. The
+  // existing native phase resolver retains that dependency for the successor.
+  if (!schedule || schedule.administrationOffsetMinutes) return undefined;
   let endpoint = schedule.boundsEnd ? advanceDate(schedule.boundsEnd) : undefined;
   const inclusiveDurationEnd = anchoredScheduleDurationEnd(schedule);
   const durationEnd = inclusiveDurationEnd ? advanceDate(inclusiveDurationEnd) : undefined;

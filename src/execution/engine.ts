@@ -1071,9 +1071,25 @@ function exactTimingEventOccurrences(
   const begin = orderedAt && orderedAt > queryFrom ? orderedAt : queryFrom;
   // Only prove disjointness from known calendar bounds. These widened bounds
   // are possibilities, never selected administration instants.
-  const offsetRangeMayIntersect = (start: Date | null, end: Date | null): boolean => {
+  const rangeClocks = unresolvedOffset && repeat?.offsetMin !== undefined && repeat.offsetMax !== undefined
+    ? whenCodes.filter(code => code !== TimingEvent.Immediate).map(code => {
+      const a = signedEventOffset(code, repeat.offsetMin!), b = signedEventOffset(code, repeat.offsetMax!);
+      return { low: Math.min(a, b), high: Math.max(a, b),
+        clocks: expandTiming(code, config, { ...repeat, offset: 0, offsetMin: undefined, offsetMax: undefined }) };
+    }) : undefined;
+  const offsetRangeMayIntersect = (start: Date | null, end: Date | null, dated = false): boolean => {
     if (queryEnd && begin >= queryEnd) return false;
     if (!start || !end || repeat?.offsetMin === undefined || repeat.offsetMax === undefined) return true;
+    if (dated && rangeClocks?.length && rangeClocks.every(entry => entry.clocks.length)) {
+      for (const entry of rangeClocks) for (const clock of entry.clocks) {
+        const anchor = resolveExpandedTime(start, clock, timeZone);
+        if (!anchor) continue;
+        const opening = anchor.getTime() + entry.low * 60000;
+        const closing = anchor.getTime() + entry.high * 60000;
+        if (closing >= begin.getTime() && (!queryEnd || opening < queryEnd.getTime())) return true;
+      }
+      return false;
+    }
     let low = Number.POSITIVE_INFINITY, high = Number.NEGATIVE_INFINITY;
     for (const code of whenCodes) {
       if (code === TimingEvent.Immediate) continue;
@@ -1152,7 +1168,7 @@ function exactTimingEventOccurrences(
       );
       if (!day) continue;
       if (unresolvedOffset) unresolvedOffsetEvent ||= offsetRangeMayIntersect(day,
-        startOfLocalDay(addLocalDays(day, 1, timeZone), timeZone));
+        startOfLocalDay(addLocalDays(day, 1, timeZone), timeZone), true);
       if (expanded.length) {
         for (const entry of expanded) {
           const target = resolveExpandedTime(day, entry, timeZone);
@@ -7013,7 +7029,29 @@ function visitClockOccurrences(
       if (orderedTime !== undefined && at < orderedTime ||
           eligibleTime !== undefined && at < eligibleTime ||
           endTime !== undefined && at >= endTime) continue;
-      const period = periodOf(getLocalDayNumber(new Date(at), timeZone));
+      const actualDay = startOfLocalDay(new Date(at), timeZone);
+      let matchedPeriod: number | undefined;
+      // Only an exact known displaced opportunity establishes a different
+      // source period. Unmatched actual use retains its actual-day policy.
+      if (elapsedRange || firstShift !== 0 || expanded[expanded.length - 1].dayShift !== 0) {
+        for (const entry of expanded) {
+          const nominalDay = entry.eventTime !== undefined
+            ? startOfLocalDay(new Date(at - entry.elapsedOffsetMinutes! * 60000), timeZone)
+            : entry.dayShift ? addLocalDays(actualDay, -entry.dayShift, timeZone) : actualDay;
+          const sourceDay = getLocalDayNumber(nominalDay, timeZone);
+          if (!matchesCalendarDay(nominalDay, dayFilter, enforceDayFilter, calendarDays, timeZone) ||
+              (fullPeriodFrequency ? sourceDay < anchorNumber
+                : !clockCadenceEligible(nominalDay, cadenceAnchor, repeat, timeZone, enforceDayFilter)) ||
+              resolveExpandedTime(nominalDay, entry, timeZone)?.getTime() !== at) continue;
+          const candidate = periodOf(sourceDay);
+          if (matchedPeriod !== undefined && matchedPeriod !== candidate) {
+            matchedPeriod = undefined;
+            break;
+          }
+          matchedPeriod = candidate;
+        }
+      }
+      const period = matchedPeriod ?? periodOf(getLocalDayNumber(actualDay, timeZone));
       if (period < 0) continue;
       let times = actualPeriods.get(period);
       if (!times) actualPeriods.set(period, times = new Set());
@@ -7507,11 +7545,19 @@ function prepareMaximumSupplyTiming(dosage: CanonicalAdministration, preserveCad
   }
   const period = positiveNumber(repeat.period);
   const periodMax = positiveNumber(repeat.periodMax);
-  if (periodMax && (!period || periodMax >= period) && periodMax !== period) {
-    // The lower/shorter period produces the maximum number of opportunities.
-    // If only the upper endpoint is executable, it is still more useful than
-    // discarding the entire cadence.
-    if (!preserveCadence || !period) nextRepeat = { ...nextRepeat, period: period ?? periodMax, periodMax: undefined };
+  if (periodMax && (!period || periodMax >= period) && periodMax !== period &&
+      !dosage.schedule?.explicitEvents?.length) {
+    // Only a lower interval endpoint bounds maximum supply. A compatible
+    // declared timing code can independently supply that exact cadence; an
+    // upper-only constraint remains preserved without selecting its endpoint.
+    const coded = !period && dosage.schedule?.code
+      ? prepareTimingCodeCadence({ ...dosage, schedule: { ...dosage.schedule,
+        recurrence: { ...nextRepeat, periodMax: undefined } } }).schedule?.recurrence : undefined;
+    const minimum = period ?? positiveNumber(coded?.period);
+    if (!minimum) throw new MedicationQuantityCalculationError("timing-required",
+      "The upper interval bound does not establish a minimum interval for maximum supply calculation.");
+    if (!preserveCadence || !period) nextRepeat = { ...nextRepeat, period: minimum,
+      periodUnit: repeat.periodUnit ?? coded?.periodUnit, periodMax: undefined };
     periodMinimum = true;
   }
   const first = dosage.amounts?.length === 1 ? dosage.amounts[0] : undefined;
@@ -8346,7 +8392,10 @@ function calculateTotalUnitsSingle(
   endDay = minDate(endDay, resolveRepeatDurationCapEnd(dosage, baseTime, timeZone, undefined, admissionDisplacement));
   endDay = minDate(endDay, boundsPeriod.end);
   const needsFilteredEnumeration =
-    conditional ||
+    // An unevaluated predicate does not give an untimed PRN allowance a clock.
+    // The existing count owner retains that unused supply capacity and history.
+    conditional && !(dosage.asNeeded && !options.evaluateCondition && repeat &&
+      isSingleAdministrationAllowance(repeat, dosage.schedule?.explicitEvents)) ||
     excludedDates.length ||
     excludedWeekdays.length ||
     hasPeriodLimits(dosage) ||
@@ -9209,7 +9258,23 @@ function calculateCourseTotalUnits(
               // Distinct endpoint dates can straddle the window even when neither
               // endpoint itself lands inside it. Do not silently choose one bound.
               if (previous !== undefined && previous !== at &&
-                  Math.min(previous, at) < queryEnd.getTime() && Math.max(previous, at) >= queryStart.getTime()) throw unresolved();
+                  Math.min(previous, at) < queryEnd.getTime() && Math.max(previous, at) >= queryStart.getTime()) {
+                // A complete explicit clock set can prove a gap within one
+                // civil day without choosing a completion or enumerating phases.
+                // All other straddles keep the existing conservative diagnostic.
+                const clockRepeat = current.schedule?.recurrence;
+                const delay = (getAdministrationOffsetMinutes(current) ?? 0) * 60000;
+                const nominalFrom = new Date(queryStart.getTime() - delay);
+                const nominalEnd = new Date(end.getTime() - delay);
+                const day = startOfLocalDay(nominalFrom, zone);
+                const emptyClockGap = clockRepeat?.clocks?.length && !clockRepeat.anchors?.length &&
+                  !current.schedule?.explicitEvents?.length && nominalEnd <= addLocalDays(day, 1, zone) &&
+                  clockRepeat.clocks.every(clock => {
+                    const possible = resolveExpandedTime(day, { time: normalizeClock(clock), dayShift: 0 }, zone);
+                    return !possible || possible < nominalFrom || possible >= nominalEnd;
+                  });
+                if (!emptyClockGap) throw unresolved();
+              }
             }
             if (at >= queryStart.getTime() && at < end.getTime()) throw unresolved();
             if (at < queryStart.getTime() && end > queryStart) {

@@ -332,6 +332,11 @@ export function buildCanonicalParallelRegimen(
         const normalized = calendarPhaseMembers(phases[index].members,
           phases[index + 1]?.members, choices);
         if (typeof normalized === "string") return partialParallelRegimen(trackPhases, clauses, choices, normalized);
+        // A replacement date owns its cut independently of the predecessor's
+        // displacement. Preserve that track dependency for the existing phase
+        // resolver instead of flattening it into a displaced calendar end.
+        if (phases[index + 1] && normalized.some(item => item.clause.schedule?.administrationOffsetMinutes))
+          return partialParallelRegimen(trackPhases, clauses, choices, "parallel-regimen-displaced-calendar-cut");
         phases[index] = { ...phases[index], members: normalized };
       }
       tracks.push({ phases });
