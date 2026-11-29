@@ -1,5 +1,17 @@
 # Explainable regimen experiment
 
+## Historical reproduction
+
+The recorded comparisons use baseline `e63ca7b255d222034f6ac4b896d8b7ff99863838`
+and the initial experiment at `c9fe4fddafe2fd995057d334546ed3b195085778`.
+Reproduce those measurements from their recorded revisions. The current production
+boundary planner now owns the former segmenter entry point; the retired duplicate
+algorithm has been removed. Running this historical harness from the current head
+would therefore not measure the recorded legacy segmentation baseline. Retained
+reports, failed attempts, benchmark fixtures and result files remain unchanged.
+
+## Original experiment instructions
+
 This is a development-only alternative to the production 0.1.66 pipeline.
 Production `src/`, published exports, and npm package behavior remain unchanged.
 The experiment now covers boundary planning, typed inter-clause phases, finite

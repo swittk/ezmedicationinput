@@ -3,7 +3,6 @@ import { parseAdditionalInstructions } from "../src/advice";
 import { medicationConditionLexicalFeatures } from "../src/medication-condition";
 import { siteLexicalRule } from "../src/hpsg/rules/site-rules";
 import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, AdviceFrame, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../src/types";
-import { parseSigSegments as parseHpsgSegments } from "../src/hpsg/segmenter";
 import { describe, expect, it } from 'vitest';
 import {
   calculateTotalUnits, evaluateMedicationCondition, getDosageCondition, getDosageExcludedDates, getDosageExcludedWeekdays,
@@ -1773,7 +1772,7 @@ describe("round65 selected procedural comma ownership", () => {
     const source = "Rinse the skin, apply 1 g to the rash";
     const options = { instructionActionMap: { flush: { code: "rinse", procedural: false, display: "Flush" } } };
     for (const supplied of [undefined, options])
-      expect(parseHpsgSegments(source, supplied)).toEqual([{ text: source, start: 0, end: source.length }]);
+      expect(createBoundaryPlan(source, supplied).segments).toEqual([{ text: source, start: 0, end: source.length }]);
   });
   it("keeps an internal wait-argument comma despite a custom code collision", () => {
     const source = "Take 1 tablet on empty stomach with water; wait 30 minutes before food, drink, or other meds";
