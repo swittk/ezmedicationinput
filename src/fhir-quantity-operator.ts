@@ -17,7 +17,7 @@
 export const DOSAGE_RECONCILIATION_SOURCE_URL =
   "urn:ezmedicationinput:StructureDefinition:medication-course-reconciliation-source";
 import type { FhirQuantity, FhirR6Quantity, FhirSimpleQuantity,
-  FhirR6SimpleQuantity, FhirR6Period, FhirR6Range, FhirR6Timing, FhirR6TimingRepeat, FhirR6Coding, FhirR6CodeableConcept, FhirR6Reference, FhirR6Extension, FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
+  FhirR6SimpleQuantity, FhirR6Period, FhirR6Range, FhirR6Timing, FhirR6TimingRepeat, FhirR6Coding, FhirR6CodeableConcept, FhirR6Reference, FhirR6Expression, FhirR6Extension, FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
 
 export const EMA_QUANTITY_COMPARATOR_EXTENSION_URL =
   "http://ema.europa.eu/fhir/extension/comparator";
@@ -123,8 +123,8 @@ function editedOperator(
   } };
 }
 
-/** Quantity/Duration, Ratio/Range, Period, Reference/CodeableReference, Coding/Concept
- * and their declared primitive annotations share the existing operator bridge.
+/** Quantity/Duration, Ratio/Range, Period, Reference/CodeableReference, Identifier,
+ * Expression, Coding/Concept and their declared primitive annotations share the operator bridge.
  * Other Extension value choices remain opaque. */
 const codingPrimitiveFields = ["_system", "_version", "_code", "_display", "_userSelected"] as const;
 const extensionPrimitiveFields = [
@@ -163,6 +163,8 @@ export function quantityAnnotationExtensions(
     const coding = quantityCodingForWire(item.valueCoding, target);
     const concept = quantityConceptForWire(item.valueCodeableConcept, target);
     const directReference = quantityReferenceForWire(item.valueReference, target);
+    const identifier = item.valueIdentifier && quantityIdentifierForWire(item.valueIdentifier, target);
+    const expression = item.valueExpression && quantityExpressionForWire(item.valueExpression, target);
     let reference = item.valueCodeableReference;
     if (reference) {
       const concept = quantityConceptForWire(reference.concept, target);
@@ -178,7 +180,8 @@ export function quantityAnnotationExtensions(
     const children = item.extension ? quantityAnnotationExtensions(item.extension, target) : undefined;
     let current = quantity === item.valueQuantity && duration === item.valueDuration && ratio === item.valueRatio &&
       range === item.valueRange && timing === item.valueTiming && period === item.valuePeriod && coding === item.valueCoding && concept === item.valueCodeableConcept &&
-      directReference === item.valueReference && reference === item.valueCodeableReference && children === item.extension ? item : {
+      directReference === item.valueReference && identifier === item.valueIdentifier && expression === item.valueExpression &&
+      reference === item.valueCodeableReference && children === item.extension ? item : {
       ...item, ...(quantity !== item.valueQuantity ? { valueQuantity: quantity } : {}),
       ...(duration !== item.valueDuration ? { valueDuration: duration } : {}),
       ...(ratio !== item.valueRatio ? { valueRatio: ratio } : {}),
@@ -188,6 +191,8 @@ export function quantityAnnotationExtensions(
       ...(coding !== item.valueCoding ? { valueCoding: coding } : {}),
       ...(concept !== item.valueCodeableConcept ? { valueCodeableConcept: concept } : {}),
       ...(directReference !== item.valueReference ? { valueReference: directReference } : {}),
+      ...(identifier !== item.valueIdentifier ? { valueIdentifier: identifier } : {}),
+      ...(expression !== item.valueExpression ? { valueExpression: expression } : {}),
       ...(reference !== item.valueCodeableReference ? { valueCodeableReference: reference } : {}),
       ...(children !== item.extension ? { extension: children } : {}),
     };
@@ -297,30 +302,51 @@ function quantityReferenceForWire(
     if (result === reference) result = { ...reference };
     result[field] = primitive;
   }
-  const identifier = reference.identifier;
-  if (identifier) {
-    const extension = identifier.extension ? quantityAnnotationExtensions(identifier.extension, target) : undefined;
-    const type = quantityConceptForWire(identifier.type, target);
-    const assigner = quantityReferenceForWire(identifier.assigner, target);
-    const period = quantityPeriodForWire(identifier.period, target);
-    let current = extension === identifier.extension && type === identifier.type &&
-      assigner === identifier.assigner && period === identifier.period ? identifier : {
-      ...identifier,
-      ...(extension !== identifier.extension ? { extension } : {}),
-      ...(type !== identifier.type ? { type } : {}),
-      ...(assigner !== identifier.assigner ? { assigner } : {}),
-      ...(period !== identifier.period ? { period } : {})
-    };
-    for (const field of ["_use", "_system", "_value"] as const) {
-      const primitive = quantityPrimitiveForWire(identifier[field], target);
-      if (primitive === identifier[field]) continue;
-      if (current === identifier) current = { ...identifier };
-      current[field] = primitive;
-    }
-    if (current !== identifier) {
-      if (result === reference) result = { ...reference };
-      result.identifier = current;
-    }
+  const identifier = quantityIdentifierForWire(reference.identifier, target);
+  if (identifier !== reference.identifier) {
+    if (result === reference) result = { ...reference };
+    result.identifier = identifier;
+  }
+  return result;
+}
+/** Standalone and Reference-owned Identifiers share their declared carriers. */
+function quantityIdentifierForWire(
+  identifier: FhirR6Reference["identifier"], target: "r5" | "r6"
+): FhirR6Reference["identifier"] {
+  if (!identifier || !identifier.extension && !identifier.type && !identifier.assigner && !identifier.period &&
+      !identifier._use && !identifier._system && !identifier._value) return identifier;
+  const extension = identifier.extension ? quantityAnnotationExtensions(identifier.extension, target) : undefined;
+  const type = quantityConceptForWire(identifier.type, target);
+  const assigner = quantityReferenceForWire(identifier.assigner, target);
+  const period = quantityPeriodForWire(identifier.period, target);
+  let result = extension === identifier.extension && type === identifier.type &&
+    assigner === identifier.assigner && period === identifier.period ? identifier : {
+    ...identifier,
+    ...(extension !== identifier.extension ? { extension } : {}),
+    ...(type !== identifier.type ? { type } : {}),
+    ...(assigner !== identifier.assigner ? { assigner } : {}),
+    ...(period !== identifier.period ? { period } : {})
+  };
+  for (const field of ["_use", "_system", "_value"] as const) {
+    const primitive = quantityPrimitiveForWire(identifier[field], target);
+    if (primitive === identifier[field]) continue;
+    if (result === identifier) result = { ...identifier };
+    result[field] = primitive;
+  }
+  return result;
+}
+function quantityExpressionForWire(
+  expression: FhirR6Expression, target: "r5" | "r6"
+): FhirR6Expression {
+  if (!expression.extension && !expression._description && !expression._name && !expression._language &&
+      !expression._expression && !expression._reference) return expression;
+  const extension = expression.extension ? quantityAnnotationExtensions(expression.extension, target) : undefined;
+  let result = extension === expression.extension ? expression : { ...expression, extension };
+  for (const field of ["_description", "_name", "_language", "_expression", "_reference"] as const) {
+    const primitive = quantityPrimitiveForWire(expression[field], target);
+    if (primitive === expression[field]) continue;
+    if (result === expression) result = { ...expression };
+    result[field] = primitive;
   }
   return result;
 }

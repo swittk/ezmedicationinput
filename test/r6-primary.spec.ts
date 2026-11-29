@@ -8849,3 +8849,102 @@ describe("declared live quantity annotations across wire projections", () => {
     );
   }
 });
+
+
+describe("declared Expression and Identifier quantity annotations", () => {
+  const note = { url: "urn:test:annotation-note", valueString: "Keep the supplied label" };
+  const quantityUrl = "urn:test:quantity-estimate";
+  type Element = { extension?: FhirR6Extension[] };
+  type Identifier = NonNullable<FhirR6Extension["valueIdentifier"]>;
+  type Expression = NonNullable<FhirR6Extension["valueExpression"]>;
+  type Shape = "Expression" | "Identifier" | "Reference identifier" | "CodeableReference identifier";
+  const shapes: Shape[] = ["Expression", "Identifier", "Reference identifier", "CodeableReference identifier"];
+
+  const identifierCarriers = (value: Identifier): Element[] => [
+    value, value._use!, value._system!, value._value!, value.type!, value.type!._text!,
+    value.type!.coding![0], value.type!.coding![0]._code!, value.period!,
+    value.period!._start!, value.period!._end!, value.assigner!, value.assigner!._reference!,
+    value.assigner!._type!, value.assigner!._display!, value.assigner!.identifier!
+  ];
+  const expressionCarriers = (value: Expression): Element[] => [
+    value, value._description!, value._name!, value._language!, value._expression!, value._reference!
+  ];
+  const choice = (value: FhirR6Extension, shape: Shape): Expression | Identifier =>
+    shape === "Expression" ? value.valueExpression! : shape === "Identifier" ? value.valueIdentifier!
+      : shape === "Reference identifier" ? value.valueReference!.identifier!
+      : value.valueCodeableReference!.reference!.identifier!;
+
+  for (const approximate of [false, true]) it.each(shapes)(
+    `preserves all declared %s carriers (approximate=${approximate})`, shape => {
+      const quantity = { id: "supplied-estimate", value: 2, unit: "authored millilitres",
+        system: "http://unitsofmeasure.org", code: "mL",
+        ...(approximate ? { comparator: "~" as const } : {}),
+        _value: { id: "measured-value", extension: [note] }, extension: [note] };
+      const metadata = () => ({ extension: [{ url: quantityUrl, valueQuantity: quantity }] });
+      const identifier: Identifier = {
+        ...metadata(), id: "identifier", use: "official", _use: metadata(),
+        system: "urn:test:measurement", _system: metadata(), value: "measurement-42", _value: metadata(),
+        type: { ...metadata(), text: "measurement", _text: metadata(), coding: [{
+          ...metadata(), system: "urn:test:identifier-type", code: "measured", _code: metadata()
+        }] },
+        period: { ...metadata(), start: "2026-01-05", _start: metadata(), end: "2026-01-10", _end: metadata() },
+        assigner: { ...metadata(), reference: "Organization/example", _reference: metadata(),
+          type: "Organization", _type: metadata(), display: "Laboratory", _display: metadata(),
+          identifier: { ...metadata(), system: "urn:test:organization", value: "laboratory-1" } }
+      };
+      const expression: Expression = {
+        ...metadata(), id: "expression", description: "Authored calculation", _description: metadata(),
+        name: "measurement", _name: metadata(), language: "text/fhirpath", _language: metadata(),
+        expression: "Observation.value", _expression: metadata(),
+        reference: "urn:test:expression", _reference: metadata()
+      };
+      const extension: FhirR6Extension = { id: "authored-wrapper", url: "urn:test:measurement-context",
+        ...(shape === "Expression" ? { valueExpression: expression }
+          : shape === "Identifier" ? { valueIdentifier: identifier }
+          : shape === "Reference identifier" ? { valueReference: { reference: "Observation/42", identifier } }
+          : { valueCodeableReference: { reference: { reference: "Observation/42", identifier } } }) };
+      const input: FhirR6DosageInstruction = { step: [{ component: [{
+        extension: [extension], doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+      }] }] };
+      const before = structuredClone(input), native = importCanonicalCourse(input);
+      const projection = projectCanonicalCourse(native);
+      for (const row of [toFhirR5Dosages(input)[0], projection.fhir[0]]) {
+        const emitted = row.extension!.find(item => item.url === extension.url)!;
+        expect(emitted.id).toBe(extension.id);
+        const projected = choice(emitted, shape);
+        const carriers = shape === "Expression" ? expressionCarriers(projected as Expression)
+          : identifierCarriers(projected as Identifier);
+        for (const carrier of carriers) {
+          const actual = carrier.extension!.find(item => item.url === quantityUrl)!.valueQuantity!;
+          expect(actual).toMatchObject({ id: quantity.id, value: 2, unit: quantity.unit,
+            system: quantity.system, code: quantity.code, _value: quantity._value });
+          expect(actual.extension).toContainEqual(note);
+          expect(actual.comparator).toBeUndefined();
+          expect(getEmaQuantityComparator(actual)).toBe(approximate ? "~" : undefined);
+        }
+        expect(quantityAnnotationExtensions([emitted], "r6")[0]).toEqual(extension);
+      }
+      expect(projection.fhirNext.step[0].component[0].extension).toEqual([extension]);
+      if (!approximate) {
+        const annotations = [extension];
+        expect(quantityAnnotationExtensions(annotations, "r5")).toBe(annotations);
+        expect(quantityAnnotationExtensions(annotations, "r6")).toBe(annotations);
+      }
+      expect(input).toEqual(before);
+    }
+  );
+
+  it("keeps opaque contact points and retired source payloads literal", () => {
+    const quantity = { value: 2, unit: "mL", comparator: "~" as const };
+    const opaque = { url: "urn:test:contact", valueContactPoint: { system: "other",
+      value: "contact", extension: [{ url: quantityUrl, valueQuantity: quantity }] } };
+    const retired = { url: "urn:ezmedicationinput:StructureDefinition:medication-course-reconciliation-source",
+      extension: [{ url: "urn:test:old-identifier", valueIdentifier: {
+        system: "urn:test:measurement", value: "old", extension: [{ url: quantityUrl, valueQuantity: quantity }]
+      } }] };
+    const source = [opaque, retired];
+    expect(quantityAnnotationExtensions(source, "r5")).toBe(source);
+    expect(source[0]).toBe(opaque);
+    expect(source[1]).toBe(retired);
+  });
+});
