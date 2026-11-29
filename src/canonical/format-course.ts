@@ -15,7 +15,7 @@ import type {
   CanonicalSafety,
   RegimenPosition,
 } from "./course";
-import { measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, administrationHasAmountFacts, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor } from "./course";
+import { measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, administrationHasAmountFacts, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
@@ -470,10 +470,20 @@ export function formatCourseChoices<T>(
 type PreviewChoiceGroups = Map<string, { branches: Set<string>; stages: Set<number> }>;
 /** Branch labels are stable across stage headings. The choice is made once
  * for the course, while each stage retains its own timing and dose wording. */
-function previewChoiceGroups(course: CanonicalCourse): PreviewChoiceGroups {
+type PreviewSharedGroups = Map<string, {
+  shared: NonNullable<CanonicalScheduleExpr["sharedCount"]>; firstStage: number; acrossStages: boolean
+}>;
+function previewChoiceGroups(course: CanonicalCourse, sharedGroups?: PreviewSharedGroups): PreviewChoiceGroups {
   const groups: PreviewChoiceGroups = new Map();
   for (let index = 0; index < course.stages.length; index++) {
-    for (const member of course.stages[index].administrations) {
+    const stage = course.stages[index];
+    for (const member of stage.administrations) {
+      const shared = member.schedule?.recurrence?.sharedCount;
+      if (sharedGroups && shared && !stageRepeatsSharedAllowance(stage)) {
+        const group = sharedGroups.get(shared.groupId);
+        if (group) group.acrossStages ||= group.firstStage !== index;
+        else sharedGroups.set(shared.groupId, { shared, firstStage: index, acrossStages: false });
+      }
       const choice = member.choice;
       if (!choice) continue;
       let group = groups.get(choice.groupId);
@@ -1025,6 +1035,7 @@ export function formatCanonicalCourse(
     oneOrCourse.cycleCount === undefined &&
     !oneOrCourse.cycleCountUnresolved &&
     !administration.phaseStart && !administration.phaseEnd && !administration.phaseOrigin?.value &&
+    !administration.phasePredecessors?.length &&
     !administration.choice
   ) {
     const recurrence = administration.schedule?.recurrence;
@@ -1053,7 +1064,9 @@ export function formatCanonicalCourse(
   }
   // Rendering needs each component's projection, not a persisted copy of
   // the whole course plus edit markers on every component.
-  const groups = previewChoiceGroups(oneOrCourse);
+  const sharedGroups: PreviewSharedGroups | undefined = !customFormatter && oneOrCourse.stages.length > 1
+    ? new Map() : undefined;
+  const groups = previewChoiceGroups(oneOrCourse, sharedGroups);
   const labels = new Map<string, Map<string, string>>();
   const stages: string[] = [];
   let labelIndex = 1;
@@ -1064,9 +1077,18 @@ export function formatCanonicalCourse(
     labels.set(groupId, branches);
     stages.push(words.choicePrefix + [...branches.values()].map(label => "(" + label + ")").join(words.anySeparator) + ".");
   }
+  let sharedLabels: Map<string, string> | undefined;
+  const sharedPreambles: string[] = [];
+  for (const [groupId, group] of sharedGroups ?? []) {
+    if (!group.acrossStages) continue;
+    const label = String(labelIndex++);
+    (sharedLabels ??= new Map()).set(groupId, label);
+    sharedPreambles.push(formatSharedAdministration("(" + label + ")", group.shared, environment.localization) + ".");
+  }
   const { windows, activeWindows, hasTimedStages, gapAnchor, mixedGapOrigins } = previewCourseWindows(oneOrCourse, groups);
   for (let index = 0; index < oneOrCourse.stages.length; index++) {
     const step = oneOrCourse.stages[index];
+    const stageSharedLabels = stageRepeatsSharedAllowance(step) ? undefined : sharedLabels;
     const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = windows[index];
     const displayEnd = datedEnd ? undefined : step.end;
     // Each standalone/default callback view stays complete. Only this ordinary
@@ -1077,6 +1099,8 @@ export function formatCanonicalCourse(
     let rendered = formatCourseChoices(
       step.administrations,
       (component, sharedCountAlreadyDisplayed) => {
+        const groupId = component.schedule?.recurrence?.sharedCount?.groupId;
+        const sharedLabel = groupId === undefined ? undefined : stageSharedLabels?.get(groupId);
         const clause = compiled?.get(component) ?? clauseForAdministration(component, options);
         const nativeDefault = (style: "short" | "long"): string => {
           const repeat = component.schedule?.recurrence;
@@ -1295,7 +1319,7 @@ export function formatCanonicalCourse(
             component,
             authored,
             deferredDirections,
-            sharedCountAlreadyDisplayed && !customFormatter,
+            (sharedLabel !== undefined || sharedCountAlreadyDisplayed) && !customFormatter,
             instructionDisplay
           );
           if (instructionView && instructionDisplay?.rendered) sharedInstructions!.push(instructionView);
@@ -1351,13 +1375,17 @@ export function formatCanonicalCourse(
           }
           return memberTiming ? memberTiming + ": " + body : body;
         };
-        return formatCanonicalClause(clause, style, environment.localization, options, nativeDefault);
+        const rendered = formatCanonicalClause(clause, style, environment.localization, options, nativeDefault);
+        return sharedLabel === undefined ? rendered : "(" + sharedLabel + ") " + rendered;
       },
       (member) => member.choice,
       words,
       options?.separator,
       labels,
-      (member) => member.schedule?.recurrence?.sharedCount,
+      (member) => {
+        const shared = member.schedule?.recurrence?.sharedCount;
+        return shared && stageSharedLabels?.has(shared.groupId) ? undefined : shared;
+      },
       customFormatter,
       environment.localization
     );
@@ -1495,9 +1523,9 @@ export function formatCanonicalCourse(
   }
   const repetition = formatCourseRepetition(oneOrCourse, words);
   if (repetition) stages.push(repetition);
-  const rendered = stages.join(options?.separator ??
+  const rendered = [...sharedPreambles, stages.join(options?.separator ??
     (hasTimedStages || oneOrCourse.cycleInterval || oneOrCourse.cycleCount !== undefined || oneOrCourse.cycleCountUnresolved
-      ? " " : words.stageSeparator));
+      ? " " : words.stageSeparator))].join(" ");
   const current = oneOrCourse.safety
     ? appendDoseLimits(rendered, oneOrCourse.safety.limits, words, "course", oneOrCourse.safety.ifExceeded)
     : rendered;

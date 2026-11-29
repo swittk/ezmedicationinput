@@ -4682,3 +4682,76 @@ describe("shared administration totals in current previews", () => {
       expect(formatSig(input, "long", { locale: "en" })).toBe("Use 1 tablet once daily at 8:00 am; Use 2 tablets once daily at 12:00 pm for 2 doses.");
   });
 });
+
+
+describe("phase dependencies and shared allowances in standalone and course previews", () => {
+  const daily = (clock: string): CanonicalAdministration => ({ kind: "administration",
+    amounts: [{ quantity: { value: 1, unit: "tab" } }],
+    schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, clocks: [clock] } } });
+  const views = (course: CanonicalCourse) => {
+    const wire = projectCanonicalCourse(course);
+    return [course, structuredClone(wire.fhir), structuredClone(wire.fhirNext)];
+  };
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 8 };
+
+  it.each([true, false])("keeps a standalone successor's explicit predecessor context: %s", linked => {
+    const first = daily("08:00:00"), next = daily("20:00:00");
+    first.schedule!.recurrence!.count = 1; next.schedule!.recurrence!.count = 2;
+    if (linked) { first.sourceMember = 0; first.phasePredecessors = []; next.sourceMember = 1; next.phasePredecessors = [0]; }
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [first, next] }] };
+    for (const input of views(course)) {
+      const before = structuredClone(input), current = importCanonicalCourse(input);
+      for (const locale of ["en", "th"] as const) {
+        const phrase = locale === "en" ? "After the previous phase" : "หลังขั้นตอนก่อนหน้า";
+        const standalone = formatSig(current.stages[0].administrations[1], "long", { locale });
+        expect(standalone.includes(phrase)).toBe(linked);
+        expect(formatSig(input, "long", { locale }).includes(phrase)).toBe(linked);
+        expect(standalone).not.toMatch(/January|มกราคม/u);
+      }
+      expect(input).toEqual(before);
+    }
+    const imported = fromFhir(structuredClone(projectCanonicalCourse(course).fhirNext));
+    expect(imported.items[1].longText.includes("After the previous phase")).toBe(linked);
+  });
+
+  it.each([true, false])("distinguishes shared and independent allowances across stage cuts: %s", shared => {
+    const first = daily("08:00:00"), next = daily("20:00:00");
+    first.schedule!.recurrence!.sharedCount = { groupId: "pair", countMax: 2 };
+    first.schedule!.recurrence!.courseLength = { value: 1, unit: "d" };
+    next.schedule!.recurrence!.sharedCount = { groupId: shared ? "pair" : "separate", countMax: 2 };
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [first] }, { administrations: [next] }] };
+    for (const input of views(course)) {
+      const before = structuredClone(input);
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const total = locale === "en" ? /up to 2 administrations/gu : /ไม่เกิน 2 ครั้งรวมทั้งชุด/gu;
+        expect(text.match(total)).toHaveLength(shared ? 1 : 2);
+        if (shared) {
+          expect(text.match(/\(1\)/gu)).toHaveLength(3);
+          expect(text).toContain(locale === "en" ? "(1) Use 1 tablet once daily at 8:00 am" : "(1) ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00");
+          expect(text).toContain(locale === "en" ? "(1) Use 1 tablet once daily at 8:00 pm" : "(1) ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 20:00");
+        }
+      }
+      expect(nextDueDoses(input, query)).toEqual(shared
+        ? ["2026-01-05T08:00:00+00:00", "2026-01-06T20:00:00+00:00"]
+        : ["2026-01-05T08:00:00+00:00", "2026-01-06T20:00:00+00:00", "2026-01-07T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }).totalUnits).toBe(shared ? 2 : 3);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("keeps a repeated stage's renewed allowance separate from the continuing course allowance", () => {
+    const first = daily("08:00:00"), next = daily("20:00:00");
+    for (const member of [first, next]) member.schedule!.recurrence!.sharedCount = { groupId: "pair", countMax: 2 };
+    first.schedule!.recurrence!.courseLength = { value: 1, unit: "d" };
+    const course: CanonicalCourse = { kind: "course", stages: [{ count: 2, administrations: [first] }, { administrations: [next] }] };
+    for (const input of views(course)) {
+      const before = structuredClone(input);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.match(/up to 2 administrations/gu)).toHaveLength(2);
+      expect(text).not.toContain("(1)");
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 5, durationUnit: "d" }).totalUnits).toBe(4);
+      expect(input).toEqual(before);
+    }
+  });
+});

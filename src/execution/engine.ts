@@ -31,6 +31,7 @@ import {
 import {
   DurationUnit,
   isPreviousPhaseAnchor,
+  stageRepeatsSharedAllowance,
   TimingEvent,
   numericAdministrationLimits,
   administrationHasDatedStart,
@@ -3796,7 +3797,7 @@ function scheduleTreatmentRelativeCourse(
           // The group owns one allowance through unrelated global stage cuts.
           // This map is local to a complete course cycle; only an explicitly
           // repeated stage opens another occurrence within that cycle.
-          const group = `${shared.groupId}:${(stage.count ?? 1) > 1 ? window.start.getTime() : 0}`;
+          const group = `${shared.groupId}:${stageRepeatsSharedAllowance(stage) ? window.start.getTime() : 0}`;
           let allowance = sharedCounts?.get(group);
           if (!allowance) {
             const maximum = repeatOccurrenceCap(originalRepeat!);

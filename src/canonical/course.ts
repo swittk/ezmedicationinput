@@ -264,6 +264,12 @@ export interface CanonicalStage {
   safety?: CanonicalSafety;
   provenance?: Record<string, unknown>;
 }
+/** A shared count belongs to the course cycle unless an explicit stage
+ * repetition opens a new local allowance. Rendering and execution agree. */
+export function stageRepeatsSharedAllowance(stage: Pick<CanonicalStage, "count">): boolean {
+  return (stage.count ?? 1) > 1;
+}
+
 export interface CanonicalCourse {
   kind: "course";
   stages: CanonicalStage[];
