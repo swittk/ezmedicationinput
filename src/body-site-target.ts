@@ -58,6 +58,9 @@ const BODY_SITE_REFINEMENTS: Readonly<Record<string, { broader: string; laterali
   "63762007": { broader: "76752008", lateralized: true, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Both breasts.
   "80248007": { broader: "76752008", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left breast structure.
   "73056007": { broader: "76752008", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right breast structure.
+  "69273007": { broader: "40983000", lateralized: true, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Both upper arms.
+  "368208006": { broader: "40983000", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left upper arm structure.
+  "368209003": { broader: "40983000", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right upper arm structure.
   "34338003": { broader: "117590005", lateralized: true, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Both ears.
   "40638003": { broader: "81745001", lateralized: true, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Both eyes.
   "1290031003": { broader: "81745001", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left eye.

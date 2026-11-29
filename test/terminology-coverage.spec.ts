@@ -838,7 +838,8 @@ describe("review65 anatomical selection and spatial carriers", () => {
     { one: "ankle", many: "ankles", parent: "344001", both: "69948000", left: "51636004", right: "6685009" },
     { one: "eyebrow", many: "eyebrows", parent: "392262008", both: "392262008:272741003=51440002", left: "722011002", right: "722012009" },
     { one: "leg", many: "legs", parent: "362793004", both: "40927001", left: "213384005", right: "213289002" },
-    { one: "breast", many: "breasts", parent: "76752008", both: "63762007", left: "80248007", right: "73056007" }
+    { one: "breast", many: "breasts", parent: "76752008", both: "63762007", left: "80248007", right: "73056007" },
+    { one: "arm", many: "arms", parent: "40983000", both: "69273007", left: "368208006", right: "368209003" }
   ];
   for (const family of pairedSites) for (const side of ["left", "right"] as const) it.each([
     { postTarget: false, postMember: false }, { postTarget: true, postMember: false },
@@ -881,6 +882,25 @@ describe("review65 anatomical selection and spatial carriers", () => {
     expect(parsed.fhir).toHaveLength(1);
     expect(parsed.fhir[0].site?.coding?.[0].code).toBe(both);
     expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+  });
+
+  it.each(["left", "right"])("keeps entire upper arm distinct from stock %s upper arm structure", side => {
+    const code = "302538001:272741003=51440002";
+    const options: ParseOptions = { siteCodeMap: {
+      "both arms": { text: "both arms", coding: { system: SNOMED, code } }
+    } };
+    const beforeOptions = JSON.stringify(options);
+    const source = "Apply to both arms daily; skip the " + side + "-arm dose on Fridays";
+    const parsed = parsePublicSig(source, options);
+    expect(parsePublicSig("Apply to arm daily").fhir[0].site?.coding?.[0].code).toBe("302538001");
+    for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].site?.coding?.[0].code).toBe(code);
+      expect(rows[0].timing?.repeat?.dayOfWeek).toBeUndefined();
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(options)).toBe(beforeOptions);
   });
 
   it.each([

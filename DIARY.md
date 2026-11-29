@@ -17180,3 +17180,9 @@ Compatible scalar and ranged maxima, prior counts, actual history, pre-order win
 A later withholding cue could replace an earlier explicit alternative's condition, while an earlier withholding clause prevented a later choice from retaining branch metadata. The existing HPSG guard construction now closes at the first alternative and continues from that boundary using the same typed grammar and original source coordinates. The regimen planner consumes each selected guard for branch complements, predicate ownership and fronted consequent boundaries. Ordinary inputs still enter through the existing lexical boundary gates.
 
 Added positive and opposing controls for both clause orders, hold/skip/do-not-take, fronted guards, two independent explicit choices, unknown observations and withholding-only orders across native, R5 and R6 forms. Explicit branch selection remains required; inputs remain unchanged. The new regression group first failed six of nine tests and then passed; all 1,884 tests in the three affected owner files and strict source TypeScript validation passed.
+
+## 2026-11-30 — Stock upper-arm structure selection
+
+Added the declared bilateral and left/right upper-arm structure codes to the existing selection identity table under Upper arm structure. Entire upper arm remains a separate concept; its stock generic code and entire-arm postcoordination are not aliased to the lateral structure codes. The existing anatomy owner handles splitting and selective exclusions without grammar or runtime changes.
+
+The focused stock/postcoordinated left/right matrix reproduced eight failures before the table entries and passed all 16 selected controls afterward. Opposing public controls retain an entire-upper-arm target unchanged, across native and fresh R5/R6 forms.
