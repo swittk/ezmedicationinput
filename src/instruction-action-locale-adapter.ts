@@ -657,7 +657,11 @@ function renderThaiRelationDuration(c: InstructionActionRealizationInput): strin
     `${thaiAsciiSeparated(c.manner)}${target ? `${relation ?? ""}${thaiAsciiSeparated(target)}` : ""}${time ?? ""}`;
 }
 
-function thaiDirectTime(time: string): string {
+function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string {
+  const authoredWeekday = selected && relation === AdviceRelation.On && localizedValue(selected.i18n, locale) === undefined
+    ? localizedWeekdayArgument(selected.text, "th") : undefined;
+  if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
+    return `ทุก${authoredWeekday}`;
   const weekday = localizedWeekdayArgument(time, "th");
   if (weekday) return joinLocalizedTokens("th", [
     localizeAdviceRelation(AdviceRelation.On, "th", "temporal"), weekday
@@ -1021,7 +1025,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   renderNegated(c, completeAction) {
     const object = c.site ?? c.theme ?? c.substance ?? c.material;
     const relationTarget = c.activity ?? c.time;
-    const prefix = (c.frame.modality && TH_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "ห้าม";
+    // Descriptive effects express possibility; a directed negation denies permission.
+    const prefix = c.frame.modality === AdviceModality.May && c.frame.predicate.semanticClass !== "effect"
+      ? "ห้าม" : (c.frame.modality && TH_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "ห้าม";
     if (completeAction) return prefix + completeAction;
     const objectRelation = object ? instructionFrameSiteRelation(c.frame) : undefined;
     if (objectRelation && relationHasGrammarFeature(objectRelation, "negatedObjectAttachment")) {

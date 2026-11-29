@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { suggestSig } from "../src";
+import { suggestSig, getSuggestLocaleAdapter, registerSuggestLocaleAdapter } from "../src";
 import { parseSig } from "./helpers/r5-parser";
 import { RouteCode } from "../src/types";
 
@@ -445,4 +445,42 @@ describe("suggestSig", () => {
     expect(parseSig("take 1 tab daily x21d then 7 days off").meta.leftoverText).toBeUndefined();
   });
 
+});
+
+
+describe("review language suggestion provider completion", () => {
+  it("retains omitted registered English clock completion and honors a supplied override", () => {
+    const original = getSuggestLocaleAdapter("en");
+    const { directTimeSuggestions: _clock, ...directionsOnly } = original;
+    try {
+      registerSuggestLocaleAdapter({ ...directionsOnly, defaultDirections: () => ["custom directions"] });
+      expect(suggestSig("1 tab po at 7:", { locale: "en", limit: 2 }))
+        .toEqual(["1 tab po at 7:00 am", "1 tab po at 7:00 pm"]);
+      registerSuggestLocaleAdapter({ ...original, directTimeSuggestions: () => ["custom clock"] });
+      expect(suggestSig("1 tab po at 7:", { locale: "en", limit: 2 })).toEqual(["custom clock"]);
+    } finally { registerSuggestLocaleAdapter(original); }
+  });
+
+  it.each([undefined, []] as (string[] | undefined)[])(
+    "uses the English provider fallback when a custom PRN completion declines with %s", declined => {
+    const original = getSuggestLocaleAdapter("en");
+    try {
+      registerSuggestLocaleAdapter({ ...original, directPrnCompletion: () => declined });
+      expect(suggestSig("1 tab po prn pai", { locale: "en", prnReasons: ["pain"], limit: 2 }))
+        .toContain("1 tab po prn pain");
+      registerSuggestLocaleAdapter({ ...original, directPrnCompletion: () => ["custom PRN"] });
+      expect(suggestSig("1 tab po prn pai", { locale: "en", prnReasons: ["pain"], limit: 2 }))
+        .toEqual(["custom PRN"]);
+    } finally { registerSuggestLocaleAdapter(original); }
+  });
+
+  it.each([
+    ["รับประทาน 1 เม็ด @17:", "รับประทาน 1 เม็ด เวลา 17:00"],
+    ["รับประทาน 1 เม็ด @7:", "รับประทาน 1 เม็ด เวลา 07:00"],
+    ["รับประทาน 1 เม็ด เวลา 17:", "รับประทาน 1 เม็ด เวลา 17:00"]
+  ])("keeps a Thai fixed-clock completion in Thai: %s", (source, expected) => {
+    expect(suggestSig(source, { locale: "th", limit: 2 })).toEqual([expected]);
+    expect(suggestSig("1 tab po at 7:", { locale: "en", limit: 2 }))
+      .toEqual(["1 tab po at 7:00 am", "1 tab po at 7:00 pm"]);
+  });
 });

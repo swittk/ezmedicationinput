@@ -89,6 +89,8 @@ interface FrequencyDisplay {
 /** Select the independent cadence label; a selected event owns its own identity. */
 export function timingPreviewCadenceCode(code: string, schedule: CanonicalScheduleExpr): string | undefined {
   const descriptor = timingPreviewDescriptor(code);
+  if (descriptor?.when?.length && (schedule.offset !== undefined ||
+      schedule.offsetMin !== undefined || schedule.offsetMax !== undefined)) return undefined;
   if (schedule.when?.length === 1 && schedule.when[0] === code &&
       descriptor?.when?.length === 1 && descriptor.when[0] === code) return undefined;
   return !schedule.when?.length && !schedule.timeOfDay?.length

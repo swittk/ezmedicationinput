@@ -1,7 +1,7 @@
 import { inferUnitFromContext } from "./context";
 import { baseLanguageTag, localizedConfig, localizedValue } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
-import { getSuggestLocaleAdapter, type SuggestLocaleAdapter } from "./suggest-locale-adapter";
+import { completeSuggestPrn, getSuggestLocaleAdapter, type SuggestLocaleAdapter } from "./suggest-locale-adapter";
 import { listSupportedBodySiteText } from "./body-site-lookup";
 import { listMedicationInstructionActions, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { listMedicationLocaleLexemes, medicationLexerLocalePackRevision } from "./lexer/locale";
@@ -578,7 +578,7 @@ function directLocalePrnReasonSuggestions(
 ): string[] | undefined {
   const normalized = normalizeSpacing(input);
   const reasonLocale = options?.locale ? locale : adapter.prnReasonLocale?.(normalized) ?? locale;
-  return adapter.directPrnCompletion(normalized, buildPrnReasons({ ...options, locale: reasonLocale }), limit);
+  return completeSuggestPrn(adapter, normalized, buildPrnReasons({ ...options, locale: reasonLocale }), limit);
 }
 
 function localeLexemeByCanonical(locale: string, canonical: string, preferred?: string): string | undefined {

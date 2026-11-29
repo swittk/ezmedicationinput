@@ -44,7 +44,9 @@ export interface SuggestLocaleAdapter {
 const ADAPTERS = new Map<string, SuggestLocaleAdapter>();
 
 export function registerSuggestLocaleAdapter(adapter: SuggestLocaleAdapter): void {
-  ADAPTERS.set(baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase(), adapter);
+  const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
+  // Replacing wording retains omitted optional capabilities of that locale.
+  ADAPTERS.set(locale, { ...ADAPTERS.get(locale), ...adapter });
 }
 
 export function getSuggestLocaleAdapter(locale: string): SuggestLocaleAdapter {
@@ -76,9 +78,11 @@ const GENERIC_ADAPTER: SuggestLocaleAdapter = {
   appendPrn: (base) => base
 };
 
-function directTimeSuggestions(input: string, limit: number): string[] | undefined {
+function directTimeSuggestions(input: string, limit: number, locale = "en"): string[] | undefined {
   const normalized = input.trim().replace(/\s+/gu, " ");
-  const match = normalized.match(/^(.*?)(?:at|@)\s*(\d{1,2})(?::(\d{0,2}))?$/i);
+  const match = normalized.match(locale === "th"
+    ? /^(.*?)(?:เวลา|at|@)\s*(\d{1,2})(?::(\d{0,2}))?$/iu
+    : /^(.*?)(?:at|@)\s*(\d{1,2})(?::(\d{0,2}))?$/i);
   if (!match) return undefined;
   const leading = (match[1] ?? "").trim().replace(/\s+/gu, " ");
   const hour = Number.parseInt(match[2], 10);
@@ -91,6 +95,8 @@ function directTimeSuggestions(input: string, limit: number): string[] | undefin
       : rawMinute;
   if (Number.parseInt(minute, 10) > 59) return [];
   const lead = leading ? `${leading} ` : "";
+  if (locale === "th")
+    return [`${lead}เวลา ${hour < 10 ? `0${hour}` : String(hour)}:${minute}`].slice(0, limit);
   if (hour >= 1 && hour <= 12) {
     return [`${lead}at ${hour}:${minute} am`, `${lead}at ${hour}:${minute} pm`].slice(0, limit);
   }
@@ -205,7 +211,7 @@ const EN_ADAPTER: SuggestLocaleAdapter = {
 const TH_ADAPTER: SuggestLocaleAdapter = {
   ...GENERIC_ADAPTER,
   locale: "th",
-  directTimeSuggestions,
+  directTimeSuggestions: (input, limit) => directTimeSuggestions(input, limit, "th"),
   acceptsSurface: (surface) => THAI_SCRIPT.test(surface),
   allowsAdjacentArgument: (action) => THAI_SCRIPT.test(action),
   prnReasonLocale: (input) => input.includes("เมื่อ") ? "th" : EN_ADAPTER.prnReasonLocale?.(input),
@@ -282,6 +288,16 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
     return `${base}เมื่อ${symptom}`;
   }
 };
+
+/** A registered English completer can decline while keeping the stock fallback. */
+export function completeSuggestPrn(
+  adapter: SuggestLocaleAdapter, input: string, reasons: string[], limit: number
+): string[] | undefined {
+  const result = adapter.directPrnCompletion(input, reasons, limit);
+  if (result?.length || adapter.directPrnCompletion === EN_ADAPTER.directPrnCompletion ||
+      baseLanguageTag(adapter.locale) !== "en") return result;
+  return EN_ADAPTER.directPrnCompletion(input, reasons, limit);
+}
 
 registerSuggestLocaleAdapter(GENERIC_ADAPTER);
 registerSuggestLocaleAdapter(EN_ADAPTER);

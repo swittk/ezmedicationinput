@@ -2488,6 +2488,12 @@
     "around"
   ],
   "instructionQuantityUnitLabels": {
+    "patch": {
+      "locales": {
+        "en": { "one": "patch", "other": "patches" },
+        "th": { "one": "แผ่นแปะ", "other": "แผ่นแปะ" }
+      }
+    },
     "tab": {
       "locales": {
         "en": {

@@ -4445,7 +4445,7 @@ describe("short timing labels retain selected event ownership", () => {
   const note = { url: "https://example.test/current-event-note", valueString: "Keep current timing annotation" };
   const options = {
     orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 2,
-    eventClock: { MORN: "07:15", AFT: "14:45", EVE: "19:45" },
+    eventClock: { MORN: "07:15", AFT: "14:45", EVE: "19:45", HS: "22:00" },
     frequencyDefaults: { byCode: { AM: ["10:15"], PM: ["15:30"] } }
   };
   const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -4462,7 +4462,7 @@ describe("short timing labels retain selected event ownership", () => {
       repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [EventTiming.Morning] },
       clock: "07:15", en: "1 tab 1x/d MORN", th: "1 เม็ด วันละครั้ง ตอนเช้า" },
     { name: "offset morning", code: "AM", repeat: { when: [EventTiming.Morning], offset: 30 },
-      clock: "07:45", en: "1 tab 30 minutes in the morning", th: "1 เม็ด ตอนเช้า 30 นาที" },
+      clock: "07:45", en: "1 tab 30 minutes after the scheduled morning time", th: "1 เม็ด หลังเวลาเช้า 30 นาที" },
     { name: "code-only AM", code: "AM", clock: "10:15", en: "1 tab QD MORN", th: "1 เม็ด วันละครั้ง ตอนเช้า" },
     { name: "code-only PM", code: "PM", clock: "15:30", en: "1 tab QD AFT", th: "1 เม็ด วันละครั้ง ตอนบ่าย" },
     { name: "PM with independent evening", code: "PM", repeat: { when: [EventTiming.Evening] },
@@ -4478,7 +4478,14 @@ describe("short timing labels retain selected event ownership", () => {
       repeat: { frequency: 1, period: 2, periodUnit: FhirPeriodUnit.Day, when: [EventTiming.Morning] },
       clock: "07:15", period: 2, en: "1 tab Q2D MORN", th: "1 เม็ด วันเว้นวัน ตอนเช้า" },
     { name: "offset event alone", repeat: { when: [EventTiming.Morning], offset: 30 },
-      clock: "07:45", en: "1 tab 30 minutes in the morning", th: "1 เม็ด ตอนเช้า 30 นาที" }
+      clock: "07:45", en: "1 tab 30 minutes after the scheduled morning time", th: "1 เม็ด หลังเวลาเช้า 30 นาที" },
+    { name: "unshifted bedtime shorthand", code: "BED", repeat: { when: [EventTiming["Before Sleep"]] },
+      clock: "22:00", en: "1 tab BED HS", th: "1 เม็ด BED ก่อนนอน" },
+    { name: "shifted bedtime shorthand", code: "BED", repeat: { when: [EventTiming["Before Sleep"]], offset: 30 },
+      clock: "21:30", en: "1 tab 30 minutes before bedtime", th: "1 เม็ด ก่อนนอน 30 นาที" },
+    { name: "shifted bedtime with independent daily cadence", code: "BED",
+      repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [EventTiming["Before Sleep"]], offset: 30 },
+      clock: "21:30", en: "1 tab 1x/d 30 minutes before bedtime", th: "1 เม็ด วันละครั้ง ก่อนนอน 30 นาที" }
   ];
 
   it.each(cases)("keeps the complete timing and event for $name", fixture => {
@@ -4762,5 +4769,33 @@ describe("whole-course R5 sequence restoration", () => {
       expect(input).toEqual(before);
     }
     expect(rows).toEqual(source);
+  });
+});
+
+
+describe("review language event offset direction", () => {
+  it.each([
+    [EventTiming.Morning, "after the scheduled morning time", "หลังเวลาเช้า"],
+    [EventTiming.Afternoon, "after the scheduled afternoon time", "หลังเวลาบ่าย"],
+    [EventTiming.Noon, "after noon", "หลังเที่ยง"],
+    [EventTiming.Evening, "after the scheduled evening time", "หลังเวลาเย็น"],
+    [EventTiming.Night, "after the scheduled night time", "หลังเวลากลางคืน"],
+    [EventTiming["Before Breakfast"], "before breakfast", "ก่อนอาหารเช้า"],
+    [EventTiming["After Breakfast"], "after breakfast", "หลังอาหารเช้า"],
+    [EventTiming.Wake, "after waking", "หลังตื่นนอน"],
+    [EventTiming["Before Sleep"], "before bedtime", "ก่อนนอน"]
+  ] as const)("states the direction for a selected %s event", (event, english, thai) => {
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { when: [event], offset: 30 } }
+    }] }] };
+    for (const view of [r6, importCanonicalCourse(r6), toFhirR5Dosages(r6)]) {
+      const before = JSON.stringify(view);
+      for (const style of ["short", "long"] as const) {
+        expect(formatSig(view, style, { locale: "en", realizationMode: "normalized" })).toContain("30 minutes " + english);
+        expect(formatSig(view, style, { locale: "th", realizationMode: "normalized" })).toContain(thai + " 30 นาที");
+      }
+      expect(JSON.stringify(view)).toBe(before);
+    }
   });
 });

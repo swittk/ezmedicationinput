@@ -4019,8 +4019,9 @@ describe("round57 independent graph and calendar meaning", () => {
     const before = fresh(row);
     for (const input of views(row)) for (const locale of ["en", "th"]) {
       const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
-      expect(preview.match(/\b2 patch\b/gu)).toHaveLength(1);
-      expect(preview).not.toMatch(/\b1 patch\b/u);
+      const patchUnit = locale === "th" ? "แผ่นแปะ" : "patches";
+      expect(preview.split("2 " + patchUnit)).toHaveLength(2);
+      expect(preview).not.toContain(locale === "th" ? "1 แผ่นแปะ" : "1 patch");
       expect(preview).toContain("estradiol");
       if (independent) expect(preview).toContain("20 mg");
     }
@@ -6672,7 +6673,7 @@ describe("complete typed action participants", () => {
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain("On Mondays, do not take the 1-tablet morning dose");
-      expect(th).toContain("เมื่อวันจันทร์");
+      expect(th).toContain("ทุกวันจันทร์");
       expect(th).not.toContain("ตอนเช้าMondays");
       expect(JSON.stringify(value)).toBe(before);
     }
@@ -6766,7 +6767,7 @@ describe("current graph realization families", () => {
   it.each([
     { name: "weekday and site", relation: AdviceRelation.On, time: "Mondays", site: true,
       en: "Withhold the drops in the left eye on Mondays",
-      th: "งดการให้ยายาหยอดในตาซ้ายเมื่อวันจันทร์" },
+      th: "งดการให้ยายาหยอดในตาซ้ายทุกวันจันทร์" },
     { name: "clock", relation: AdviceRelation.On, time: "08:00",
       en: "Withhold the drops at 08:00",
       th: "งดการให้ยายาหยอด เวลา 08:00" },
@@ -8274,7 +8275,12 @@ describe("complete modal directive boundaries", () => {
 
 
 describe("review 5682 selected weekday recurrence", () => {
-  it.each(["Monday", "Mondays"])("retains the selected weekday form for an ordinary action: %s", day => {
+  it.each([
+    { day: "Monday", normalized: "mon", thai: "เมื่อวันจันทร์" },
+    { day: "Mondays", normalized: "mon", thai: "ทุกวันจันทร์" },
+    { day: "Friday", normalized: "fri", thai: "เมื่อวันศุกร์" },
+    { day: "Fridays", normalized: "fri", thai: "ทุกวันศุกร์" }
+  ])("retains the selected weekday form for an ordinary action: $day", ({ day, normalized, thai }) => {
     const source = `Wash hair out on ${day}.`, parsed = parsePublicSig(source);
     for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -8282,12 +8288,12 @@ describe("review 5682 selected weekday recurrence", () => {
       const action = course.stages[0].administrations[0].syntax?.instructionGraph?.actions[0];
       expect(action?.predicate.lemma).toBe("wash-hair-out");
       expect(action?.args).toContainEqual(expect.objectContaining({
-        role: AdviceArgumentRole.Time, text: day, normalized: "mon", relation: AdviceRelation.On
+        role: AdviceArgumentRole.Time, text: day, normalized, relation: AdviceRelation.On
       }));
       expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe(`Wash out on ${day}.`);
       expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("สระออกเมื่อวันจันทร์.");
+        .toBe(`สระออก${thai}.`);
       expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
       expect(JSON.stringify(view)).toBe(before);
     }
@@ -9412,4 +9418,22 @@ describe("review semantic action relations and resolved site counts", () => {
         expect(siteArgument.text).toBe("selected locations");
       }
     });
+});
+
+describe("review language modal directive meaning", () => {
+  it.each([
+    ["You may not drive.", "ห้ามขับรถ"],
+    ["May not drive.", "ห้ามขับรถ"],
+    ["You may not apply 2 patches.", "ห้ามแปะ 2 แผ่นแปะ"],
+    ["You may drive.", "อาจขับรถ"],
+    ["May not cause drowsiness.", "อาจไม่ทำให้เกิด"]
+  ])("preserves directive permission and descriptive possibility for %s", (source, expected) => {
+    const parsed = parsePublicSig(source);
+    for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(view);
+      expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toContain(expected);
+      expect(JSON.stringify(view)).toBe(before);
+    }
+  });
 });

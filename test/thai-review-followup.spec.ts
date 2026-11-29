@@ -499,16 +499,16 @@ describe("review814 quantified patch wording across conditional orders", () => {
   it.each([
     { source: "If skin irritation occurs, do not apply more than 1 patch before 08:00",
       value: 1, comparator: ">" as const, relation: AdviceRelation.Before, condition: "If skin irritation occurs,",
-      thai: "If skin irritation occurs ห้ามแปะ มากกว่า 1 patchก่อน08:00:00." },
+      thai: "If skin irritation occurs ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00." },
     { source: "Do not apply more than 1 patch before 08:00 if skin irritation occurs",
       value: 1, comparator: ">" as const, relation: AdviceRelation.Before, condition: "if skin irritation occurs",
-      thai: "ห้ามแปะ มากกว่า 1 patchก่อน08:00:00 if skin irritation occurs." },
+      thai: "ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00 if skin irritation occurs." },
     { source: "If dizzy, do not apply 2 patches at 08:00",
       value: 2, comparator: undefined, relation: AdviceRelation.On, condition: "If dizzy,",
-      thai: "ถ้าเวียนศีรษะห้ามแปะ 2 patch เวลา 08:00:00." },
+      thai: "ถ้าเวียนศีรษะห้ามแปะ 2 แผ่นแปะ เวลา 08:00:00." },
     { source: "Do not apply 2 patches at 08:00 if dizzy",
       value: 2, comparator: undefined, relation: AdviceRelation.On, condition: "if dizzy",
-      thai: "ห้ามแปะ 2 patch เวลา 08:00:00ถ้าเวียนศีรษะ." }
+      thai: "ห้ามแปะ 2 แผ่นแปะ เวลา 08:00:00ถ้าเวียนศีรษะ." }
   ])("keeps the selected patch amount, clock and condition in $source", fixture => {
     const parsed = parsePublicSig(fixture.source), before = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {

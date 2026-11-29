@@ -71,6 +71,22 @@ const WHEN_TEXT: Partial<Record<EventTiming, string>> = {
   [EventTiming.Immediate]: "immediately"
 };
 
+const EVENT_OFFSET_TEXT: Partial<Record<EventTiming, string>> = {
+  [EventTiming["Before Sleep"]]: "before bedtime",
+  [EventTiming.Morning]: "after the scheduled morning time",
+  [EventTiming["Early Morning"]]: "after the scheduled early morning time",
+  [EventTiming["Late Morning"]]: "after the scheduled late morning time",
+  [EventTiming.Noon]: "after noon",
+  [EventTiming.Afternoon]: "after the scheduled afternoon time",
+  [EventTiming["Early Afternoon"]]: "after the scheduled early afternoon time",
+  [EventTiming["Late Afternoon"]]: "after the scheduled late afternoon time",
+  [EventTiming.Evening]: "after the scheduled evening time",
+  [EventTiming["Early Evening"]]: "after the scheduled early evening time",
+  [EventTiming["Late Evening"]]: "after the scheduled late evening time",
+  [EventTiming.Night]: "after the scheduled night time",
+  [EventTiming.Immediate]: "after the immediate dose time"
+};
+
 export const DAY_NAMES: Record<string, string> = ENGLISH_DAY_NAMES;
 
 const EN_TIMES_PER_DAY: Record<number, string> = {
@@ -524,7 +540,7 @@ function formatEventOffsetEnglish(
   schedule: CanonicalScheduleExpr,
   event?: EventTiming
 ): string {
-  if (event === EventTiming["Before Sleep"]) eventText = "before bedtime";
+  if (event) eventText = EVENT_OFFSET_TEXT[event] ?? eventText;
   if (schedule.offsetMin !== undefined && schedule.offsetMax !== undefined)
     return `${formatEventOffsetQuantityEnglish(schedule.offsetMin, schedule.offsetMax)} ${eventText}`;
   const value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;

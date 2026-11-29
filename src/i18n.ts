@@ -436,6 +436,21 @@ const WHEN_TEXT_THAI: Partial<Record<EventTiming, string>> = {
   [EventTiming.Immediate]: "ทันที"
 };
 
+const EVENT_OFFSET_TEXT_THAI: Partial<Record<EventTiming, string>> = {
+  [EventTiming.Morning]: "หลังเวลาเช้า",
+  [EventTiming["Early Morning"]]: "หลังเวลาเช้าตรู่",
+  [EventTiming["Late Morning"]]: "หลังเวลาสาย",
+  [EventTiming.Noon]: "หลังเที่ยง",
+  [EventTiming.Afternoon]: "หลังเวลาบ่าย",
+  [EventTiming["Early Afternoon"]]: "หลังเวลาบ่ายต้น",
+  [EventTiming["Late Afternoon"]]: "หลังเวลาบ่ายแก่",
+  [EventTiming.Evening]: "หลังเวลาเย็น",
+  [EventTiming["Early Evening"]]: "หลังเวลาหัวค่ำ",
+  [EventTiming["Late Evening"]]: "หลังเวลาดึก",
+  [EventTiming.Night]: "หลังเวลากลางคืน",
+  [EventTiming.Immediate]: "หลังเวลาที่ให้ยาทันที"
+};
+
 export const DAY_NAMES_THAI: Record<string, string> = THAI_DAY_NAMES;
 
 const TH_TIMES_PER_DAY: Record<number, string> = {
@@ -1347,8 +1362,10 @@ function formatActivityTimingThai(schedule: CanonicalScheduleExpr | undefined): 
 
 function formatEventOffsetThai(
   eventText: string,
-  schedule: CanonicalScheduleExpr
+  schedule: CanonicalScheduleExpr,
+  event?: EventTiming
 ): string {
+  if (event) eventText = EVENT_OFFSET_TEXT_THAI[event] ?? eventText;
   if (schedule.offsetMin !== undefined && schedule.offsetMax !== undefined)
     return `${eventText} ${formatEventOffsetQuantityThai(schedule.offsetMin, schedule.offsetMax)}`;
   const value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
