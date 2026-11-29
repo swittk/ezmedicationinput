@@ -3,7 +3,7 @@ import type { Token } from "../parser-state";
 import type { ParseOptions } from "../types";
 import { normalizeUnit } from "../unit-lexicon";
 import { isMedicationAdministrationMethod } from "./method-lexicon";
-import type { HpsgSign } from "./signature";
+import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
   normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt,
@@ -97,6 +97,33 @@ export function compoundDoseUnitAt(
   return undefined;
 }
 
+export function clinicalMassTerm(value: number, raw: string): HpsgDimensionalQuantityTerm | undefined {
+  const normalized = raw.toLowerCase().replace(/[μµ]/gu, "u");
+  if (normalized === "mcg" || normalized === "ug") {
+    return { value, unit: "ug", dimension: "mass" };
+  }
+  if (normalized === "mg" || normalized === "g") {
+    return { value, unit: normalized, dimension: "mass" };
+  }
+  if (/^(?:u|iu|\[iu\]|unit|units)$/u.test(normalized)) {
+    return { value, unit: "[iU]", dimension: "biologic-activity" };
+  }
+  return undefined;
+}
+
+/** The same patient-mass denominator qualifies administered amounts and
+ * quantity ceilings. Cadence remains owned by the selecting construction. */
+export function normalizeClinicalDoseUnit(raw: string, options?: ParseOptions): string | undefined {
+  if (raw.indexOf("/") >= 0) {
+    const parts = raw.toLowerCase().replace(/[μµ]/gu, "u").split("/");
+    if (parts.length === 2 && parts[1] === "kg") {
+      const numerator = clinicalMassTerm(1, parts[0]);
+      if (numerator) return numerator.unit + "/kg";
+    }
+  }
+  return normalizeUnit(raw, options);
+}
+
 export function directDoseUnitAfter(
   context: QuantityLexicalContext, start: number,
   terminalUnit?: (index: number, surface: string) => string | undefined
@@ -105,7 +132,15 @@ export function directDoseUnitAfter(
   if (cursor === undefined) return undefined;
   const compound = compoundDoseUnitAt(context, cursor, terminalUnit);
   if (compound) return compound;
-  const unit = normalizeUnit(normalizeTokenLower(context.tokens[cursor]), context.options);
+  const lower = normalizeTokenLower(context.tokens[cursor]);
+  const unit = normalizeClinicalDoseUnit(terminalUnit?.(cursor, lower) ?? lower, context.options);
+  if (unit && quantityTokenAvailable(context, cursor + 1) && quantityTokenAvailable(context, cursor + 2) &&
+      (context.tokens[cursor + 1].original === "/" || normalizeTokenLower(context.tokens[cursor + 1]) === "per")) {
+    const denominator = normalizeTokenLower(context.tokens[cursor + 2]);
+    const selected = terminalUnit?.(cursor + 2, denominator) ?? denominator;
+    const numerator = selected === "kg" ? clinicalMassTerm(1, unit) : undefined;
+    if (numerator) return { unit: numerator.unit + "/kg", end: cursor + 3 };
+  }
   return unit ? { unit, end: cursor + 1 } : undefined;
 }
 
@@ -134,7 +169,7 @@ export function medicationAmountAt(
   const qualified = doseComparatorNumberAt(context.tokens, index, limit, lower);
   const attached = qualified ? undefined : attachedNumberUnitAt(lower);
   const rawUnit = qualified?.rawUnit ?? attached?.rawUnit;
-  if (rawUnit) return normalizeUnit(rawUnit, context.options)
+  if (rawUnit) return normalizeClinicalDoseUnit(rawUnit, context.options)
     ? { end: (qualified?.numericIndex ?? index) + 1 } : undefined;
   return qualified ? directDoseUnitAfter(context, qualified.numericIndex + 1) : undefined;
 }

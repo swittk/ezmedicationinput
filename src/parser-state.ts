@@ -331,6 +331,14 @@ export class ParserState {
     this.ensureSchedule().maxDosePerPeriod = value;
   }
 
+  get maxDosePerAdministration() {
+    return this.clause.schedule?.maxDosePerAdministration;
+  }
+
+  set maxDosePerAdministration(value) {
+    this.ensureSchedule().maxDosePerAdministration = value;
+  }
+
   get timingCode(): string | undefined {
     return this.clause.schedule?.timingCode;
   }

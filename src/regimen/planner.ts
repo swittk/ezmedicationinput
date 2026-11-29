@@ -1125,6 +1125,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         const hasTimeDenominator = probe.clause.clinicalQuantity?.denominators.some(term => term.dimension === 'time');
         for (const item of probe.clause.evidence) {
           const maximum = (item.scheduleFields?.indexOf('maxDosePerPeriod') ?? -1) >= 0 ||
+            (item.scheduleFields?.indexOf('maxDosePerAdministration') ?? -1) >= 0 ||
             item.rule === 'hpsg.lex.instruction.maximumPerDaypart';
           const clinicalQuantity = item.lexicalCategory === 'dose' && (hasTimeDenominator ||
             (item.scheduleFields?.indexOf('frequency') ?? -1) >= 0 &&

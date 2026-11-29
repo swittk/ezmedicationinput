@@ -1,6 +1,6 @@
 import {
   type QuantityLexicalContext, quantityTokenAvailable, plainClinicalNumberAt,
-  doseUnitIndexAfter, directDoseUnitAfter, hasPrecedingMedicationAmount
+  doseUnitIndexAfter, directDoseUnitAfter, normalizeClinicalDoseUnit, hasPrecedingMedicationAmount
 } from "./quantity-lexicon";
 export {
   quantityTokenAvailable, doseNumberValue, plainClinicalNumberAt, doseUnitIndexAfter,
@@ -402,6 +402,7 @@ export function occurrenceCapPeriodAt(
 type MaximumDosePeriod = (
   | { tokens: Token[]; period: number; periodUnit: FhirPeriodUnit }
   | { tokens: Token[]; daypart: true }
+  | { tokens: Token[]; administration: true }
 ) & { unitDenominator?: boolean; numericWindow?: true; rolling?: true };
 
 /** The existing compact maximum denominator is shared by quantity and count nouns. */
@@ -409,6 +410,8 @@ export function compactMaximumPeriodAt(
   context: QuantityLexicalContext, unitIndex: number, unitSurface: string
 ): { unitSurface: string; period: MaximumDosePeriod } | undefined {
   const compactUnitPeriod = unitSurface.match(/^(.+?)\/([^/]+)$/u);
+  if (compactUnitPeriod && OCCURRENCE_COUNT_WORDS.has(compactUnitPeriod[2]))
+    return { unitSurface: compactUnitPeriod[1], period: { tokens: [], administration: true, unitDenominator: true } };
   const compactAmount = compactUnitPeriod ? attachedNumberUnitAt(compactUnitPeriod[2]) : undefined;
   const hybridValue = compactUnitPeriod && /^(?:\d+(?:\.\d+)?|\.\d+)$/u.test(compactUnitPeriod[2])
     ? Number(compactUnitPeriod[2]) : undefined;
@@ -456,6 +459,8 @@ export function maximumDosePeriodAt(
   const lower = normalizeTokenLower(value);
   const bareUnit = mapIntervalUnit(lower);
   const unitDenominator = Boolean(connectorFeatures.unitDenominator);
+  if (unitDenominator && OCCURRENCE_COUNT_WORDS.has(lower))
+    return { tokens: context.tokens.slice(start, cursor + 1), administration: true, unitDenominator };
   // An article supplies the same one-unit interval as PER, A or /.
   // Explicit numeric periods use the single number/unit reader below.
   if (bareUnit && (article || unitDenominator)) {
@@ -535,7 +540,7 @@ export function maximumDosePerPeriodAt(
   // Occurrence nouns keep their own count and period constituent, including
   // daypart maxima that remain complete authored instructions.
   if (OCCURRENCE_COUNT_WORDS.has(compact?.unitSurface ?? unitSurface)) return undefined;
-  const unit = completeUnit?.unit ?? normalizeUnit(compact?.unitSurface ?? unitSurface, context.options);
+  const unit = completeUnit?.unit ?? normalizeClinicalDoseUnit(compact?.unitSurface ?? unitSurface, context.options);
   if (!unit) return undefined;
   matched.push(...quantityTokens);
   cursor = unitEnd;
@@ -551,7 +556,7 @@ export function maximumDosePerPeriodAt(
   if (!periodFirst) matched.push(...period.tokens);
   // Explicit noncomparative numeric windows are cumulative maxima. A bare
   // unit denominator or comparative flow constraint retains rate admission.
-  const rateDenominator = Boolean(period.unitDenominator && (comparative || !period.numericWindow));
+  const rateDenominator = Boolean(!("administration" in period) && period.unitDenominator && (comparative || !period.numericWindow));
   return { tokens: matched, amount, unit, period, headStart, comparative, rateDenominator };
 }
 

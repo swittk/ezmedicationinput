@@ -2,7 +2,7 @@ import { getPrimitiveTranslation } from "./fhir-translations";
 import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { courseFromR5 } from "./adapters/r5-course";
-import { projectNativeR5Course } from "./adapters/r5-course";
+import { projectNativeR5Course, projectNativeR5Administration } from "./adapters/r5-course";
 import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
@@ -677,10 +677,11 @@ function buildWholeCourseResult(
   });
   // The established editable R5 persistence contract is an OUTPUT adapter.
   // Neither canonical course construction nor native execution consumes it.
-  const typedSteps = !parallel && canonical.stages.some(stage => stage.start || stage.end || stage.count !== undefined ||
+  const nativeR5Metadata = !parallel && canonical.stages.some(stage => stage.start || stage.end || stage.count !== undefined ||
     stage.administrations.some(a => a.phaseStart || a.phaseEnd || a.phaseOrigin ||
+      a.syntax?.schedule?.maxDosePerAdministration?.length ||
       a.schedule?.recurrence?.calendarWindow?.end !== a.syntax?.schedule?.boundsEnd));
-  const courseProjection = typedRepeatCycle || typedSteps || parallel
+  const courseProjection = typedRepeatCycle || nativeR5Metadata || parallel
     ? projectNativeR5Course(canonical, {
       bodySitePostcoordination:options?.bodySitePostcoordination,
       includeTranslationExtensions:Boolean(options?.locale||options?.i18n)
@@ -1822,7 +1823,7 @@ function buildParseResult(
   const useOriginalText = clause.sourceProjectionVerified !== false && Boolean(
     clause.clinicalQuantity ||
     (adjunct?.localRanges?.length && !guardRenderedByInstruction) ||
-    clause.schedule?.maxDosePerPeriod?.length ||
+    clause.schedule?.maxDosePerPeriod?.length || clause.schedule?.maxDosePerAdministration?.length ||
     hasUnrealizedTypedConditionSource ||
     hasUnrealizedLexicalTail
   );
@@ -1853,7 +1854,10 @@ function buildParseResult(
       if (useOriginalText && !excludedDates.length) longText = formatCanonicalClause(clause, "long", localization, options);
     }
   }
-  const administration = compileStandaloneAdministration || choice
+  // Branch identity and administration-scoped maxima already have a complete
+  // native R5 lowering owner, including retained multiple-limit metadata.
+  const nativeProjection = Boolean(choice || clause.schedule?.maxDosePerAdministration?.length);
+  const administration = compileStandaloneAdministration || nativeProjection
     ? administrationFromClause(clause, longText, sequence) : undefined;
   if (choice) administration!.choice = choice;
   const projectionOptions = {
@@ -1861,8 +1865,8 @@ function buildParseResult(
     bodySitePostcoordination: options?.bodySitePostcoordination,
     includeTranslationExtensions: Boolean(options?.locale || options?.i18n)
   };
-  const fhir = choice
-    ? administrationToR5(administration!, sequence, projectionOptions, clause)
+  const fhir = nativeProjection
+    ? projectNativeR5Administration(administration!, sequence, projectionOptions, clause)
     : canonicalToFhir(clause, longText, projectionOptions);
   // Mark immutable parser-origin source ownership. Defaulted amounts still
   // do not prove graph authorship; fresh submitted copies use persisted proof.

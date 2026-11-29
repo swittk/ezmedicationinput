@@ -748,7 +748,8 @@ function mergeSchedule(
     activityTiming: appendUniqueStructured(left.activityTiming, right.activityTiming),
     eventWindow: left.eventWindow ?? right.eventWindow,
     occurrenceCap: left.occurrenceCap ?? right.occurrenceCap,
-    maxDosePerPeriod: appendUniqueStructured(left.maxDosePerPeriod, right.maxDosePerPeriod)
+    maxDosePerPeriod: appendUniqueStructured(left.maxDosePerPeriod, right.maxDosePerPeriod),
+    maxDosePerAdministration: appendUniqueStructured(left.maxDosePerAdministration, right.maxDosePerAdministration)
   };
 }
 

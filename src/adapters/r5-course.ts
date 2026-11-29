@@ -14,6 +14,7 @@ import type {
   FhirR6Dosage,
   FhirR6DosageStep,
   FhirR6DoseAndRate,
+  CanonicalSigClause,
 } from "../types";
 import type { CanonicalCourse, CanonicalAdministration, CanonicalMeasure } from "../canonical/course";
 import { administrationHasAmountFacts } from "../canonical/course";
@@ -258,6 +259,21 @@ function retentionForAdministration(
     ? { ...(changed ? { component } : {}), ...(timingOffsets ? { timingOffsets } : {}), baseline }
     : {};
 }
+/** A standalone source component uses the same native facts and retained-field
+ * writer as a complete course, without inventing surrounding stages. */
+export function projectNativeR5Administration(
+  administration: CanonicalAdministration,
+  sequence: number | undefined,
+  options?: FhirProjectionOptions,
+  currentSyntax?: CanonicalSigClause
+): FhirDosage {
+  const row = administrationToR5(administration, sequence, options, currentSyntax);
+  const delta = retentionForAdministration(administration, row, false, Boolean(currentSyntax));
+  if (delta.component || delta.timingOffsets)
+    attachR5RetainedRow(row, { rowIndex: 0, sequence: sequence ?? 1, stepCount: 1, ...delta });
+  return row;
+}
+
 /** Native course metadata is serialized once into its FINAL R5 extension
  * header. Step/member loops write direct rows and their local retained fields.
  * No R6 object is built, flattened, imported, or used as an adapter input. */

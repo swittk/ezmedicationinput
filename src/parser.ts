@@ -281,7 +281,7 @@ function cleanupClause(state: ParserState): void {
       !schedule.activityTiming?.length &&
       schedule.eventWindow === undefined &&
       schedule.occurrenceCap === undefined &&
-      !schedule.maxDosePerPeriod?.length &&
+      !schedule.maxDosePerPeriod?.length && !schedule.maxDosePerAdministration?.length &&
       !schedule.dayOfMonth?.length &&
       schedule.weekdayOrdinal === undefined &&
       schedule.clockWindow === undefined &&

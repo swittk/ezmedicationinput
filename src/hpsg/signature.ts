@@ -377,6 +377,7 @@ export interface HpsgScheduleFeature {
   eventWindow?: { start: EventTiming; end: EventTiming };
   occurrenceCap?: CanonicalOccurrenceCapExpr;
   maxDosePerPeriod?: CanonicalDosePeriodMaximumExpr[];
+  maxDosePerAdministration?: CanonicalScheduleExpr["maxDosePerAdministration"];
 }
 
 export interface HpsgSynsem {

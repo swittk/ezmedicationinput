@@ -1,3 +1,4 @@
+import { clinicalMassTerm as massTerm } from "../quantity-lexicon";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveActionRelationSurface } from "../../relation-terminology";
 import { routeLexicalRule } from "./core-rules";
@@ -141,19 +142,6 @@ function compactUnitExpression(
   return result;
 }
 
-function massTerm(value: number, raw: string): HpsgDimensionalQuantityTerm | undefined {
-  const normalized = raw.toLowerCase().replace(/[μµ]/gu, "u");
-  if (normalized === "mcg" || normalized === "ug") {
-    return { value, unit: "ug", dimension: "mass" };
-  }
-  if (normalized === "mg" || normalized === "g") {
-    return { value, unit: normalized, dimension: "mass" };
-  }
-  if (/^(?:u|iu|\[iu\]|unit|units)$/u.test(normalized)) {
-    return { value, unit: "[iU]", dimension: "biologic-activity" };
-  }
-  return undefined;
-}
 
 export function volumeOrMassTerm(value: number, raw: string): HpsgDimensionalQuantityTerm | undefined {
   const mass = massTerm(value, raw);

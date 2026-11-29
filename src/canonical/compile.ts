@@ -229,6 +229,13 @@ export function administrationFromClause(
         ...(clause.site.coding ? { coding: [clause.site.coding] } : {}),
       }
     : undefined;
+  let limits: CanonicalAdministration["limits"] = s?.maxDosePerPeriod?.map(limit => ({
+    scope: "period",
+    amount: quantity(limit.amount, limit.unit, limit.amountComparator),
+    period: quantity(limit.period, limit.periodUnit, limit.periodComparator)
+  }));
+  for (const limit of s?.maxDosePerAdministration ?? [])
+    (limits ??= []).push({ scope: "administration", amount: quantity(limit.amount, limit.unit, limit.amountComparator) });
   const administration: CanonicalAdministration = {
     kind: "administration",
     stageOrdinal,
@@ -276,12 +283,8 @@ export function administrationFromClause(
     delayMinutes: s?.administrationOffsetMinutes,
     cycleDays: s?.cycleDayConstraint,
     anchoredLength,
-    ...(s?.maxDosePerPeriod?.length ? { safety: { maximaDeclared: true } } : {}),
-    limits: s?.maxDosePerPeriod?.map((limit) => ({
-      scope: "period",
-      amount: quantity(limit.amount, limit.unit, limit.amountComparator),
-      period: quantity(limit.period, limit.periodUnit, limit.periodComparator),
-    })),
+    ...(limits?.length ? { safety: { maximaDeclared: true } } : {}),
+    limits,
   };
   if (clause.site?.spatialRelation) administration.siteSpatialRelation = clause.site.spatialRelation;
   if (text !== undefined && clause.instructionGraph?.actions.length && !administrationHasAmountFacts(administration))
@@ -667,13 +670,19 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     schedule.occurrenceCap=r?.occurrenceCap;schedule.offset=r?.offset;schedule.offsetMin=r?.offsetMin;schedule.offsetMax=r?.offsetMax;
     schedule.administrationOffsetMinutes=a.delayMinutes;schedule.cycleDayConstraint=a.cycleDays;
     let limits:NonNullable<typeof schedule.maxDosePerPeriod>|undefined;
+    let administrationLimits: typeof schedule.maxDosePerAdministration;
     for(const limit of a.limits??[]){
+      if (limit.scope === "administration" && limit.amount) {
+        (administrationLimits ??= []).push({ amount: limit.amount.value!, unit: limit.amount.unit ?? limit.amount.code ?? "",
+          amountComparator: limit.amount.comparator });
+      }
       if(limit.scope!=="period"||!limit.amount||!limit.period)continue;
       (limits??=[]).push({amount:limit.amount.value!,unit:limit.amount.unit??limit.amount.code??"",
         amountComparator:limit.amount.comparator,period:limit.period.value!,
         periodUnit:(limit.period.code??limit.period.unit) as NonNullable<typeof schedule.periodUnit>,periodComparator:limit.period.comparator});
     }
     schedule.maxDosePerPeriod=limits;
+    schedule.maxDosePerAdministration=administrationLimits;
     const coding = preferredTimingCoding(a.schedule);
     const displayOnly = !coding && a.schedule.code?.text === undefined ? codeLessTimingDisplay(a.schedule) : undefined;
     const literalTimingText = coding ? !isPreviewTimingCoding(coding) : displayOnly !== undefined;

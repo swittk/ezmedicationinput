@@ -2646,7 +2646,7 @@ export function maximumDosePerPeriodRule(): HpsgLexicalRule<HpsgClauseContext> {
     const { tokens: matched, amount, unit, period, headStart, comparative } = maximum;
     // An explicit maximum with a numeric window is a cumulative ceiling.
     // Comparative infusion constraints retain their existing licensed owner.
-    const rateHead = maximum.rateDenominator && !("daypart" in period) && (period.period === 1 || comparative) &&
+    const rateHead = maximum.rateDenominator && !("daypart" in period) && !("administration" in period) && (period.period === 1 || comparative) &&
       clinicalRatePeriodUnit(period.periodUnit) && volumeOrMassTerm(amount, unit)
       ? clinicalRateHeadAt(context, headStart, headStart + matched.length,
           comparative && period.period <= 1, period.period) : undefined;
@@ -2672,12 +2672,9 @@ export function maximumDosePerPeriodRule(): HpsgLexicalRule<HpsgClauseContext> {
       synsem: {
         head: {
           schedule: {
-            maxDosePerPeriod: [{
-              amount,
-              unit,
-              period: period.period,
-              periodUnit: period.periodUnit
-            }]
+            ...("administration" in period
+              ? { maxDosePerAdministration: [{ amount, unit }] }
+              : { maxDosePerPeriod: [{ amount, unit, period: period.period, periodUnit: period.periodUnit }] })
           }
         },
         valence: {},
@@ -3060,7 +3057,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     const maximum = maximumHead ? maximumOccurrenceAt(context, start, maximumHead) : undefined;
     if (maximum?.headStart === start) {
       const { tokens: matched, count: countValue, period } = maximum;
-      if (period && ("daypart" in period || period.rolling &&
+      if (period && ("daypart" in period || "administration" in period || period.rolling &&
           period.periodUnit !== FhirPeriodUnit.Hour && period.periodUnit !== FhirPeriodUnit.Minute &&
           period.periodUnit !== FhirPeriodUnit.Second)) {
         // Elapsed-unit occurrence caps use the existing rolling ledger. Dayparts

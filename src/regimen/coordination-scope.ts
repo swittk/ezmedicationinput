@@ -166,7 +166,7 @@ const SCHEDULE_FEATURE_GROUPS = {
   recurrence: [
     'timingCode', 'timingText', 'count', 'countMax', 'sharedCount', 'frequency', 'frequencyMax',
     'period', 'periodMax', 'periodUnit', 'dayOfWeek', 'dayOfMonth', 'timeOfDay',
-    'occurrenceCap', 'maxDosePerPeriod', 'eventWindow', 'clockWindow', 'weekdayOrdinal'
+    'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration', 'eventWindow', 'clockWindow', 'weekdayOrdinal'
   ],
   eventAnchor: ['when', 'offset', 'offsetMin', 'offsetMax', 'activityTiming'],
   courseBounds: ['duration', 'durationMax', 'durationIsRange', 'durationUnit', 'durationMaxUnit', 'durationUnitLabel', 'durationMaxUnitLabel', 'durationComparator', 'durationMaxComparator', 'boundsStart', 'boundsEnd'],
@@ -200,7 +200,7 @@ const COORDINATED_ANCHOR_CONTEXT_FIELDS = [
 const NON_ANCHOR_SCHEDULE_FIELDS = [
   'timingCode', 'timingText', 'count', 'countMax', 'sharedCount', 'frequency', 'frequencyMax',
   'period', 'periodMax', 'periodUnit', 'offset', 'offsetMin', 'offsetMax',
-  'activityTiming', 'eventWindow', 'clockWindow', 'occurrenceCap', 'maxDosePerPeriod', 'administrationOffsetMinutes',
+  'activityTiming', 'eventWindow', 'clockWindow', 'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration', 'administrationOffsetMinutes',
   'timingReference', 'treatmentStartOffsetDays', 'phaseStartReference', 'repeatCycle', 'repeatCount'
 ] as const satisfies readonly ScheduleSemanticField[];
 type CoordinatedScheduleField =
@@ -232,8 +232,8 @@ function cloneScheduleField(
   if (field === 'calendarEvents') {
     return schedule.calendarEvents?.map(item => ({ ...item }));
   }
-  if (field === 'maxDosePerPeriod') {
-    return schedule.maxDosePerPeriod?.map(item => ({ ...item }));
+  if (field === 'maxDosePerPeriod' || field === 'maxDosePerAdministration') {
+    return schedule[field]?.map(item => ({ ...item }));
   }
   return [...value];
 }
@@ -1492,7 +1492,7 @@ function partitionConditionTargetStates(
     state.primaryClause.sourceProjectionVerified = false;
     selectedState.primaryClause.sourceProjectionVerified = false;
     if (schedule.sharedCount || schedule.count !== undefined || schedule.countMax !== undefined ||
-        schedule.occurrenceCap || schedule.maxDosePerPeriod?.length) {
+        schedule.occurrenceCap || schedule.maxDosePerPeriod?.length || schedule.maxDosePerAdministration?.length) {
       // This split changes which anchors an adjunct selects, not the authored
       // total or period ceilings. Subsequent splits retain this group identity.
       let shared = schedule.sharedCount;

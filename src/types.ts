@@ -2118,6 +2118,8 @@ export interface CanonicalScheduleExpr {
   occurrenceCap?: CanonicalOccurrenceCapExpr;
   /** Quantity cap, distinct from occurrenceCap's maximum administration count. */
   maxDosePerPeriod?: CanonicalDosePeriodMaximumExpr[];
+  /** Quantity ceiling for each administration, independent of a time period. */
+  maxDosePerAdministration?: Pick<CanonicalDosePeriodMaximumExpr, "amount" | "unit" | "amountComparator">[];
   evidence?: CanonicalEvidence[];
 }
 

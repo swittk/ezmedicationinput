@@ -4894,3 +4894,80 @@ describe("independent guarded alternative scopes", () => {
     }
   });
 });
+
+
+describe("weight-normalized maximum quantity ownership", () => {
+  const query = { orderedAt: "2027-01-01T09:00:00Z", from: "2027-01-01T12:00:00Z",
+    durationValue: 1, durationUnit: "d", timeZone: "UTC" } as const;
+  const limits = [
+    { text: "maximum 1 mg/kg/day", scope: "period" },
+    { text: "maximum 1 mg/kg per day", scope: "period" },
+    { text: "maximum 1 mg per kg per day", scope: "period" },
+    { text: "max 1 mg/kg/day", scope: "period" },
+    { text: "maximum 1 mg/kg per dose", scope: "administration" },
+    { text: "maximum 1 mg per kg per dose", scope: "administration" }
+  ];
+  for (const clocked of [false, true]) it.each(limits)(
+    "retains $text with clocked=" + clocked, ({ text, scope }) => {
+      const source = "Take 1–2 mg/kg once" + (clocked ? " at 14:00" : "") + " as needed, " + text;
+      const parsed = parseBatch(source);
+      for (const dosage of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext), structuredClone(parsed.items[0].fhir)]) {
+        const before = structuredClone(dosage);
+        const administration = importCanonicalCourse(dosage).stages[0].administrations[0];
+        expect(administration.amounts?.[0].range).toMatchObject({ low: { value: 1, unit: "mg/kg" }, high: { value: 2, unit: "mg/kg" } });
+        expect(administration.limits).toMatchObject([{ scope, amount: { value: 1, unit: "mg/kg" },
+          ...(scope === "period" ? { period: { value: 1, unit: "d" } } : {}) }]);
+        for (const patientWeightKg of [undefined, 20]) {
+          expect(calculateTotalUnits({ dosage, ...query, patientWeightKg })).toMatchObject({
+            totalUnits: patientWeightKg ?? 1, unit: patientWeightKg === undefined ? "mg/kg" : "mg"
+          });
+        }
+        expect(dosage).toEqual(before);
+      }
+      expect(parsed.meta.canonical.course.instruction).toBe(source);
+    }
+  );
+  it.each([
+    { maximum: "maximum 1 mg/kg per dose", expected: 40 },
+    { maximum: "maximum 1 mg/kg per day", expected: 20 },
+    { maximum: "maximum 20 mg per day", expected: 20 }
+  ])("keeps the authored scope for $maximum across two daily opportunities", ({ maximum, expected }) => {
+    const parsed = parseBatch("Take 1–2 mg/kg at 08:00 and 20:00, " + maximum);
+    for (const dosage of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      expect(calculateTotalUnits({ dosage, ...query, orderedAt: "2027-01-01T00:00:00Z",
+        from: "2027-01-01T00:00:00Z", patientWeightKg: 20 }).totalUnits).toBe(expected);
+    }
+  });
+  it("retains both normalized and absolute per-dose maxima through independent projections", () => {
+    const parsed = parseBatch("Take 1–2 mg/kg at 08:00 and 20:00, maximum 1.5 mg/kg per dose, maximum 20 mg per dose");
+    for (const dosage of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext), structuredClone(parsed.items[0].fhir)]) {
+      const before = structuredClone(dosage);
+      const administration = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(administration.limits).toHaveLength(2);
+      expect(administration.limits).toEqual(expect.arrayContaining([
+        expect.objectContaining({ scope: "administration", amount: expect.objectContaining({ value: 1.5, unit: "mg/kg" }) }),
+        expect.objectContaining({ scope: "administration", amount: expect.objectContaining({ value: 20, unit: "mg" }) })
+      ]));
+      expect(calculateTotalUnits({ dosage, ...query, orderedAt: "2027-01-01T00:00:00Z",
+        from: "2027-01-01T00:00:00Z", patientWeightKg: 20 }).totalUnits).toBe(40);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it("keeps a per-dose maximum on its own independent administration", () => {
+    const parsed = parseBatch("Take 1–2 mg/kg in the morning, maximum 1 mg/kg per dose; Take 3 mg at bedtime");
+    for (const dosage of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].limits).toMatchObject([{ scope: "administration", amount: { value: 1, unit: "mg/kg" } }]);
+      expect(members[1].limits).toBeUndefined();
+      expect(calculateTotalUnits({ dosage, ...query, orderedAt: "2027-01-01T00:00:00Z",
+        from: "2027-01-01T00:00:00Z", patientWeightKg: 20 }).totalUnits).toBe(23);
+    }
+  });
+  it("preserves an ordinary weight-based dose and its required weight context", () => {
+    const parsed = parseBatch("Take 1–2 mg/kg once as needed");
+    expect(parsed.meta.canonical.course.stages[0].administrations[0].limits).toBeUndefined();
+    expect(calculateTotalUnits({ dosage: parsed.meta.canonical.course, ...query, patientWeightKg: 20 }).totalUnits).toBe(40);
+    expect(calculateTotalUnits({ dosage: parsed.meta.canonical.course, ...query }).unit).toBe("mg/kg");
+  });
+});
