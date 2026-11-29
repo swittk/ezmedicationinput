@@ -8948,3 +8948,48 @@ describe("declared Expression and Identifier quantity annotations", () => {
     expect(source[1]).toBe(retired);
   });
 });
+
+
+describe("typed amount expression annotation projection", () => {
+  for (const encoded of [false, true]) it.each(["doseExpression", "rateExpression"] as const)(
+    "converts declared annotations on %s and its R5 wrapper (EMA input=" + encoded + ")", field => {
+      const quantity = { id: "expression-measurement", value: 2, unit: "authored mL",
+        system: "http://unitsofmeasure.org", code: "mL", comparator: "~" as const,
+        extension: [{ url: "urn:test:measurement-note", valueString: "Retain the authored estimate" }] };
+      const annotations = [{ url: "urn:test:expression-estimate",
+        valueQuantity: encoded ? quantityForR5(quantity)! : quantity }];
+      const expression = { id: "authored-expression", language: "text/fhirpath", expression: "Observation.value",
+        extension: annotations, _expression: { id: "expression-source", extension: annotations } };
+      const input: FhirR6DosageInstruction = { step: [{ component: [{
+        doseAndRate: [field === "doseExpression" ? { doseExpression: expression } : { rateExpression: expression }]
+      }] }] };
+      const before = structuredClone(input), projected = projectCanonicalCourse(importCanonicalCourse(input));
+      const direct = toFhirR5Dosages(input);
+      for (const row of [direct[0], projected.fhir[0]]) {
+        const wrapper = row.doseAndRate![0].extension!
+          .find(item => item.url === "urn:ezmedicationinput:StructureDefinition:r5-expression-slot-source")!;
+        const emitted = wrapper.extension!.find(item => item.url === field)!.valueExpression!;
+        expect(emitted).toMatchObject({ id: expression.id, language: expression.language,
+          expression: expression.expression, _expression: { id: "expression-source" } });
+        for (const extensions of [emitted.extension!, emitted._expression!.extension!]) {
+          const actual = extensions.find(item => item.url === "urn:test:expression-estimate")!.valueQuantity!;
+          expect(actual).toMatchObject({ id: quantity.id, value: 2, unit: quantity.unit,
+            system: quantity.system, code: quantity.code });
+          expect(actual.comparator).toBeUndefined();
+          expect(getEmaQuantityComparator(actual)).toBe("~");
+          expect(actual.extension).toContainEqual(quantity.extension[0]);
+        }
+      }
+      for (const wire of [projected.fhirNext, toDosageDetails(structuredClone(direct))]) {
+        const emitted = wire.step[0].component[0].doseAndRate![0][field]!;
+        expect(emitted).toMatchObject({ id: expression.id, language: expression.language,
+          expression: expression.expression, _expression: { id: "expression-source" } });
+        for (const extensions of [emitted.extension!, emitted._expression!.extension!]) {
+          expect(extensions.find(item => item.url === "urn:test:expression-estimate")!.valueQuantity)
+            .toEqual(quantity);
+        }
+      }
+      expect(input).toStrictEqual(before);
+    }
+  );
+});

@@ -335,7 +335,7 @@ function quantityIdentifierForWire(
   }
   return result;
 }
-function quantityExpressionForWire(
+export function quantityExpressionForWire(
   expression: FhirR6Expression, target: "r5" | "r6"
 ): FhirR6Expression {
   if (!expression.extension && !expression._description && !expression._name && !expression._language &&

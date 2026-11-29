@@ -144,7 +144,7 @@ import {
   quantityFromR5,
   quantityFromWire,
   quantityForR6,
-  quantityAnnotationExtensions, quantityConceptForWire, quantityPrimitiveForWire, quantityTimingForWire,
+  quantityAnnotationExtensions, quantityConceptForWire, quantityExpressionForWire, quantityPrimitiveForWire, quantityTimingForWire,
 } from "../fhir-quantity-operator";
 import { equalStructuredValues } from "../stable-structure";
 import { clauseForAdministration } from "../canonical/compile";
@@ -1724,6 +1724,8 @@ function administrationToWire(
       const projectedExtensions = original?.extension?.length
         ? quantityAnnotationExtensions(original.extension, target) : original?.extension;
       const projectedRole = value.role && quantityConceptForWire(value.role, target);
+      const projectedExpression = value.expression && quantityExpressionForWire(value.expression, target);
+      const projectedRateExpression = value.rateExpression && quantityExpressionForWire(value.rateExpression, target);
       const externalR5 = target === "r6" && a.provenance?.format === "r5";
       const doseConflict = externalR5 && (value.quantity !== undefined
         ? value.range !== undefined || value.expression !== undefined
@@ -1747,8 +1749,8 @@ function administrationToWire(
         original.rateRange === projectedRateRange &&
         original.rateRatio === value.rateRatio &&
         original.type === value.role &&
-        original.doseExpression === value.expression &&
-        original.rateExpression === value.rateExpression &&
+        original.doseExpression === projectedExpression &&
+        original.rateExpression === projectedRateExpression &&
         (target === "r6"
           ? !Object.prototype.hasOwnProperty.call(original, "modifierExtension") &&
             !(value.rateRatio?.numerator?.comparator && original.rateRatio?.numerator?.extension?.length)
@@ -1796,7 +1798,7 @@ function administrationToWire(
         "doseRange",
         projectedDoseRange
       );
-      assign(rate, "doseExpression", target === "r6" ? value.expression : undefined);
+      assign(rate, "doseExpression", target === "r6" ? projectedExpression : undefined);
       assign(
         rate,
         "rateQuantity",
@@ -1829,15 +1831,15 @@ function administrationToWire(
             : {}),
         }
       );
-      assign(rate, "rateExpression", target === "r6" ? value.rateExpression : undefined);
+      assign(rate, "rateExpression", target === "r6" ? projectedRateExpression : undefined);
       assign(rate, "type", projectedRole);
       if (doseConflict || rateConflict) retainConflictingAmountChoices(rate, doseConflict, rateConflict);
       if (target === "r5" && (value.expression || value.rateExpression) &&
           Object.keys(rate).every(key => key === "id" || rate[key] === undefined ||
             (Array.isArray(rate[key]) && !(rate[key] as unknown[]).length)))
         rate.extension = [{ url: R5_EXPRESSION_SLOT_SOURCE_URL, extension: [
-          ...(value.expression ? [{ url: "doseExpression", valueExpression: value.expression }] : []),
-          ...(value.rateExpression ? [{ url: "rateExpression", valueExpression: value.rateExpression }] : [])
+          ...(projectedExpression ? [{ url: "doseExpression", valueExpression: projectedExpression }] : []),
+          ...(projectedRateExpression ? [{ url: "rateExpression", valueExpression: projectedRateExpression }] : [])
         ] }];
       return rate;
     })

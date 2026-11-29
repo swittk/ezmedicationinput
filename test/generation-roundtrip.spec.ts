@@ -3651,8 +3651,11 @@ describe("round39 external interchange ownership and positional primitives", () 
     const input = () => origin === "r5" ? persist(row) : course(persist(row));
     const control = importCanonicalCourse(input()).stages[0].administrations[0].schedule!.recurrence!;
     expect(control).toMatchObject({ occurrenceDuration: 60, occurrenceDurationUnit: "min", occurrenceDurationComparator: "~" });
-    expect(projectCanonicalCourse(importCanonicalCourse(input())).fhirNext.step![0].component[0].timing!.repeat!.extension)
-      .toContainEqual(marker);
+    const initial = projectCanonicalCourse(importCanonicalCourse(input()));
+    expect(initial.fhir[0].timing!.repeat!.extension).toContainEqual(marker);
+    // Active R6 Quantity uses its native operator; the R5 marker above keeps EMA encoding.
+    expect(initial.fhirNext.step![0].component[0].timing!.repeat!.extension)
+      .toContainEqual({ ...marker, valueQuantity: { value: 60, unit: "min", comparator: "~" } });
     row.timing!.repeat!.duration = 45;
     row.timing!.repeat!.durationUnit = FhirPeriodUnit.Minute;
     const projection = projectCanonicalCourse(importCanonicalCourse(input()));

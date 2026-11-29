@@ -712,6 +712,11 @@ describe("round26 symbolic member origins across wire boundaries", () => {
       ] },
       { url: "urn:test:future-origin-field", valueString: "retain wrapper child" },
     ] };
+    const nativeMarker: FhirR6Extension = persist(marker);
+    nativeMarker.extension!.find(child => child.url === "start")!.extension!
+      .find(child => child.url === "offsetDuration")!.valueQuantity = {
+        value: 2, unit: "days", code: "d", ...(approximate ? { comparator: "~" } : {})
+      };
     let wire = course({ modifierExtension: [marker] });
     for (let save = 0; save < 3; save++) {
       const native = importCanonicalCourse(viaR5 ? persist(toFhirR5Dosages(wire)) : persist(wire));
@@ -721,8 +726,11 @@ describe("round26 symbolic member origins across wire boundaries", () => {
       expect(member.phaseStart).toMatchObject({ anchor: "coded-event", contextCode: { text: "follow-up visit" },
         description: "After the follow-up visit", displacement: { value: 2, code: "d" } });
       expect(member.phaseStart!.displacement!.comparator).toBe(approximate ? "~" : undefined);
-      wire = projectCanonicalCourse(native).fhirNext;
-      expect(wire.step![0].component[0].modifierExtension).toContainEqual(marker);
+      const projected = projectCanonicalCourse(native);
+      expect(projected.fhir[0].modifierExtension).toContainEqual(marker);
+      wire = projected.fhirNext;
+      // Keep all annotations while asserting each destination's declared operator form.
+      expect(wire.step![0].component[0].modifierExtension).toContainEqual(nativeMarker);
       expect(wire.step![0].component[0].modifierExtension!.find(e => e.url === PARALLEL_COMPONENT_PHASE_ORIGIN_URL)!.valueQuantity)
         .toBeUndefined();
     }

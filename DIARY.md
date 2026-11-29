@@ -16953,3 +16953,18 @@ declared companions. Unchanged annotation branches retain identity, and opaque
 ContactPoint payloads and retired source remain literal. Independent carrier
 matrices pass all 168 observations after reproducing the missing conversion paths;
 the complete R6 primary suite passes 747 tests, with strict compilation and build.
+
+## 2026-11-29 — Typed expression producers use the destination quantity codec
+
+Dose and rate Expression values now use the same declared annotation codec before
+native assignment or construction of their R5 retention wrapper. This closes a
+producer that synthesized the wrapper after the ordinary annotation hook. Fresh
+input controls cover both expression slots, native and EMA-encoded approximation,
+direct and canonical R5 projection, fresh R6 import and authored metadata.
+
+The complete suite exposed four old assertions comparing R5 EMA encoding verbatim
+with active R6 Quantity annotations. Independent replay confirmed preserved
+quantity meaning, all wrapper metadata and the existing later source-retention
+assertions. Those active-R6 expectations now state the native operator explicitly;
+additional R5 assertions retain the original EMA markers. No preservation checks
+were removed. All ten focused controls and strict TypeScript pass.
