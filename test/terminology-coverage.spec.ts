@@ -832,32 +832,52 @@ it("preserves authored lower-eyelid plurality without inventing bilateral admini
 
 describe("review65 anatomical selection and spatial carriers", () => {
   const persist = <T>(value: T): T => JSON.parse(JSON.stringify(value));
-  for (const side of ["left", "right"] as const) it.each([false, true])(
-    `selects only the ${side} elbow with postcoordinated vocabulary=%s`, postcoordinated => {
-      const selectedCode = side === "left" ? "368148009" : "368149001";
-      const postcoordinatedCode = `127949000:272741003=${side === "left" ? "7771000" : "24028007"}`;
-      const options: ParseOptions | undefined = postcoordinated ? { siteCodeMap: {
-        [`${side} elbow`]: { text: `${side} elbow`, coding: { system: SNOMED, code: postcoordinatedCode } }
-      } } : undefined;
-      const source = `Apply to both elbows daily; skip the ${side}-elbow dose on Fridays`;
-      const parsed = parsePublicSig(source, options);
-      for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
-        const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
-        expect(rows).toHaveLength(2);
-        const selected = rows.find(row => row.site?.text === `${side} elbow`)!;
-        const opposite = rows.find(row => row.site?.text === `${side === "left" ? "right" : "left"} elbow`)!;
-        expect(selected).toBeDefined(); expect(opposite).toBeDefined();
-        expect([selectedCode, postcoordinatedCode]).toContain(selected.site?.coding?.[0].code);
-        expect(selected.timing?.repeat?.dayOfWeek).toEqual(["mon", "tue", "wed", "thu", "sat", "sun"]);
-        expect(opposite.timing?.repeat?.dayOfWeek).toBeUndefined();
-      }
-      expect(parsed.meta.canonical.course?.instruction).toBe(source);
-    });
+  const pairedSites = [
+    { one: "elbow", many: "elbows", parent: "127949000", both: "127949000:272741003=51440002", left: "368148009", right: "368149001" },
+    { one: "knee", many: "knees", parent: "72696002", both: "36701003", left: "82169009", right: "6757004" },
+    { one: "ankle", many: "ankles", parent: "344001", both: "69948000", left: "51636004", right: "6685009" },
+    { one: "eyebrow", many: "eyebrows", parent: "392262008", both: "392262008:272741003=51440002", left: "722011002", right: "722012009" }
+  ];
+  for (const family of pairedSites) for (const side of ["left", "right"] as const) it.each([
+    { postTarget: false, postMember: false }, { postTarget: true, postMember: false },
+    { postTarget: false, postMember: true }, { postTarget: true, postMember: true }
+  ])("selects only the " + side + " " + family.one + " with target/member identity %j", ({ postTarget, postMember }) => {
+    const targetCode = family.parent + ":272741003=51440002";
+    const memberCode = family.parent + ":272741003=" + (side === "left" ? "7771000" : "24028007");
+    const options: ParseOptions | undefined = postTarget || postMember ? { siteCodeMap: {
+      ...(postTarget ? {
+        ["both " + family.many]: { text: "both " + family.many, coding: { system: SNOMED, code: targetCode } }
+      } : {}),
+      ...(postMember ? {
+        [side + " " + family.one]: { text: side + " " + family.one, coding: { system: SNOMED, code: memberCode } }
+      } : {})
+    } } : undefined;
+    const beforeOptions = JSON.stringify(options);
+    expect(parsePublicSig("Apply to both " + family.many + " daily", options).fhir[0].site?.coding?.[0].code)
+      .toBe(postTarget ? targetCode : family.both);
+    expect(parsePublicSig("Apply to " + side + " " + family.one + " daily", options).fhir[0].site?.coding?.[0].code)
+      .toBe(postMember ? memberCode : family[side]);
+    const source = "Apply to both " + family.many + " daily; skip the " + side + "-" + family.one + " dose on Fridays";
+    const parsed = parsePublicSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(2);
+      const selected = rows.find(row => row.site?.text === side + " " + family.one)!;
+      const opposite = rows.find(row => row.site?.text === (side === "left" ? "right" : "left") + " " + family.one)!;
+      expect(selected).toBeDefined(); expect(opposite).toBeDefined();
+      expect([family[side], memberCode]).toContain(selected.site?.coding?.[0].code);
+      expect(selected.timing?.repeat?.dayOfWeek).toEqual(["mon", "tue", "wed", "thu", "sat", "sun"]);
+      expect(opposite.timing?.repeat?.dayOfWeek).toBeUndefined();
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.meta.canonical.course?.instruction).toBe(source);
+    expect(JSON.stringify(options)).toBe(beforeOptions);
+  });
 
-  it("keeps an unselected bilateral elbow administration intact", () => {
-    const parsed = parsePublicSig("Apply to both elbows daily");
+  it.each(pairedSites)("keeps an unselected bilateral $one administration intact", ({ many, both }) => {
+    const parsed = parsePublicSig("Apply to both " + many + " daily");
     expect(parsed.fhir).toHaveLength(1);
-    expect(parsed.fhir[0].site?.coding?.[0].code).toBe("127949000:272741003=51440002");
+    expect(parsed.fhir[0].site?.coding?.[0].code).toBe(both);
     expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
   });
 
