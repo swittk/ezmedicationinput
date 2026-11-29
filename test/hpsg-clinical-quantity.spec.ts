@@ -46,6 +46,44 @@ function expectSimpleQuantityOperator(quantity: FhirQuantity | undefined, compar
 import { getTimingMonthDays, TIMING_DAY_OF_MONTH_EXTENSION_URL } from "../src/fhir";
 
 describe("HPSG clinical quantity grammar", () => {
+  it.each([
+    ["0-2x/day", 0, "d"], ["0- 2x/day", 0, "d"],
+    ["0 -2x/d", 0, "d"], ["0 - 2x/day", 0, "d"],
+    ["1– 2x/week", 1, "wk"], ["1 —2x/wk", 1, "wk"],
+    ["1 – 2x/day", 1, "d"], ["1- 2x/day", 1, "d"]
+  ] as const)("keeps compact cadence %s separate from the authored dose", (cadence, low, periodUnit) => {
+    const source = "Take 1 tablet " + cadence;
+    const token = lexInput(source).find(item => item.sourceStart === source.indexOf(cadence))!;
+    expect(token.original).toBe(cadence.replace(/\s/g, ""));
+    expect(source.slice(token.sourceStart, token.sourceEnd)).toBe(cadence);
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].amounts?.[0].range).toBeUndefined();
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: low, frequencyMax: 2, period: 1, periodUnit });
+      expect(course.instruction).toBe(source);
+    }
+  });
+
+  it.each(["0- 2x/day", "0 -2x/day", "0 - 2x/day"])(
+    "retains Thai ophthalmic cadence %s without inventing a dose", cadence => {
+      const source = "หยอดตาทั้งสองข้าง " + cadence + " PRN คันตา";
+      const parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.length ?? 0).toBe(0);
+        expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 0, frequencyMax: 2, period: 1, periodUnit: "d" });
+        expect(course.instruction).toBe(source);
+      }
+    });
+
   it.each([".5mL/min", "0.5 mL/min", "50 mL per hour"])("preserves the fractional infusion flow ceiling in %s", maximum => {
     const source = "Infuse 50 mL, maximum " + maximum, parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {

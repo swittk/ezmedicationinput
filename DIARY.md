@@ -16820,3 +16820,16 @@ Full-suite qualification exposed compact frequency notation being split as a
 compound-unit dose range. The lexer and timing grammar now share the existing
 lexical layer's count-per-period recognition. This preserves zero lower frequency
 bounds and compound dose/rate units without a phrase-specific parser branch.
+
+### Compact frequency across surface boundaries — 2026-11-29
+
+The same B6 token-boundary defect also affected ordinary one-sided dash spacing
+(`0- 2x/day`, `0 -2x/day`) and a separately scanned dash. These plausible input
+variants fabricated a dose range and lost cadence. The existing numeric-range
+lexer now has one endpoint assembly helper for all three physical shapes. It
+consults the shared compact-frequency lexical feature before splitting compound
+quantity units, retains exact spans, and leaves the HPSG timing constituent as
+the semantic owner. Native and fresh R5/R6 checks assert the authored tablet dose,
+zero/lower and upper frequency, daily/weekly period, source, and absence of an
+invented ophthalmic dose. Existing independent compound-unit/rate tests remain
+the distinction controls; no consumer, exporter or second parser repair.

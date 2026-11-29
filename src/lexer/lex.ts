@@ -318,6 +318,24 @@ function splitNumericRangeEndpoint(surface: string): string[] {
   return splitCompactToken(surface);
 }
 
+/** Both dose ranges and compact cadence share numeric endpoints. Keep the
+ * complete count-per-period constituent before splitting a compound unit. */
+function numericRangeTokens(
+  left: string, dash: string, right: SurfaceToken,
+  surfaces: SurfaceToken[], input: string
+): LexToken[] | undefined {
+  const combined = left + dash + right.original;
+  if (compactFrequencyParts(combined)) {
+    return [buildToken(combined, surfaces, input, undefined, undefined, true)];
+  }
+  const parts = splitNumericRangeEndpoint(right.original);
+  if (!isNumericText(parts[0])) return undefined;
+  const tokens = [buildToken(left + dash + parts[0], surfaces, input,
+    surfaces[0].start, right.start + parts[0].length, true)];
+  pushSplitParts(tokens, right, parts.slice(1), input);
+  return tokens;
+}
+
 function tryNumericRangeToken(
   surfaces: SurfaceToken[],
   index: number,
@@ -328,15 +346,12 @@ function tryNumericRangeToken(
   const end = surfaces[index + 2];
 
   if (isSurfaceText(start) && start.original.indexOf('/') >= 0) {
-    if (compactFrequencyParts(start.original)) return undefined;
     const compact = /^([0-9]+(?:\.[0-9]+)?|\.[0-9]+)([-–—])(.+)$/u.exec(start.original);
-    const parts = compact && splitNumericRangeEndpoint(compact[3]);
-    if (compact && parts && parts.length > 1 && isNumericText(parts[0])) {
-      const rangeEnd = start.start + compact[1].length + compact[2].length + parts[0].length;
-      const tokens = [buildToken(compact[1] + compact[2] + parts[0], [start], input,
-        start.start, rangeEnd, true)];
-      pushSplitParts(tokens, start, parts.slice(1), input);
-      return { tokens, nextIndex: index + 1 };
+    if (compact) {
+      const right = { ...start, original: compact[3], lower: compact[3].toLowerCase(),
+        start: start.start + compact[1].length + compact[2].length };
+      const tokens = numericRangeTokens(compact[1], compact[2], right, [start], input);
+      if (tokens) return { tokens, nextIndex: index + 1 };
     }
   }
   // Either numeric endpoint may own the adjacent dash. Both spellings are
@@ -346,32 +361,17 @@ function tryNumericRangeToken(
     const left = leftDash ? start.original.slice(0, -1) : start.original;
     const rightOffset = leftDash ? 0 : 1;
     if (isNumericText(left) && (leftDash || /^[-–—]/u.test(hyphen.lower))) {
-      const parts = splitNumericRangeEndpoint(hyphen.original.slice(rightOffset));
-      if (isNumericText(parts[0])) {
-        const rangeEnd = hyphen.start + rightOffset + parts[0].length;
-        const dash = leftDash ? start.original.slice(-1) : hyphen.original[0];
-        const tokens = [buildToken(left + dash + parts[0],
-          [start, hyphen], input, start.start, rangeEnd, true)];
-        pushSplitParts(tokens, hyphen, parts.slice(1), input);
-        return { tokens, nextIndex: index + 2 };
-      }
+      const right = { ...hyphen, original: hyphen.original.slice(rightOffset),
+        lower: hyphen.lower.slice(rightOffset), start: hyphen.start + rightOffset };
+      const dash = leftDash ? start.original.slice(-1) : hyphen.original[0];
+      const tokens = numericRangeTokens(left, dash, right, [start, hyphen], input);
+      if (tokens) return { tokens, nextIndex: index + 2 };
     }
   }
-  if (
-    !isSurfaceText(start) ||
-    !hyphen ||
-    hyphen.original !== "-" ||
-    !isSurfaceText(end) ||
-    !isNumericText(start.lower) ||
-    !isNumericText(end.lower)
-  ) {
-    return undefined;
-  }
-
-  return {
-    tokens: [buildToken(`${start.original}-${end.original}`, [start, hyphen, end], input, undefined, undefined, true)],
-    nextIndex: index + 3
-  };
+  if (!isSurfaceText(start) || !hyphen || !/^[-–—]$/u.test(hyphen.original) ||
+      !isSurfaceText(end) || !isNumericText(start.lower)) return undefined;
+  const tokens = numericRangeTokens(start.original, hyphen.original, end, [start, hyphen, end], input);
+  return tokens ? { tokens, nextIndex: index + 3 } : undefined;
 }
 
 function trySlashUnitExpansion(
