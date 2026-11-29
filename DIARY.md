@@ -17167,3 +17167,10 @@ Only the three existing oracle assertions were corrected, keeping the three-pass
 ## 2026-11-30 — Confirmed bilateral selection identities
 
 Completed six declared lower-leg and breast identities in the existing anatomical refinement table. Selective left/right exclusions now partition those bilateral administrations through the existing selection owner, retaining the opposite side, source text and supplied codings. The stock/postcoordinated matrix covers native and fresh R5/R6 forms. The added tests fail before the data correction and pass after it; previous elbow, knee, ankle and eyebrow controls remain. Upper-arm entire/structure concepts remain distinct and are not aliased merely to satisfy an overbroad equivalence expectation. No grammar, ontology service or ordinary-path scan was added. Complete combined qualification remains pending.
+
+
+## 2026-11-30 — Finite untimed supply uses the existing capacity owner
+
+Untimed single-use allowances now use the same capacity, quantity and history calculation as explicit occurrence ceilings. A finite allowance supplies the bound when no period count cap exists; no cadence or patient administration time is created. The unrestricted path returns its remaining allowance without traversing calendar days. Generic condition callbacks cannot remove capacity when no candidate instant exists; certified calendar-day conditions and actual clocked candidates retain their evaluation semantics. Rolling amount history can delay capacity until a limit expires, while actual use of the current order exhausts the finite allowance.
+
+Compatible scalar and ranged maxima, prior counts, actual history, pre-order windows, clocked conditions and calendar conditions are covered across native and fresh R5/R6 inputs. Conflicting fixed-dose maxima retain the authored quantity and the established unevaluated-limit explanation. The earlier false-callback assertion was corrected because it had accepted zero without evaluating that callback. Twenty-seven focused controls, all 2,343 tests across the affected runtime owner files and strict production typing pass before final combined qualification.

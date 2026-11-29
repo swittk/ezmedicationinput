@@ -840,6 +840,13 @@ function isSingleAdministrationRepeat(
 ): boolean {
   return finiteCompletionCount(repeat) === 1 && isSingleAdministrationAllowance(repeat, explicitEvents);
 }
+/** A finite unused allowance can bound supply without defining a dose instant. */
+function isUntimedSingleAllowance(
+  dosage: CanonicalAdministration, repeat = dosage.schedule?.recurrence
+): boolean {
+  return Boolean(repeat && isSingleAdministrationAllowance(repeat, dosage.schedule?.explicitEvents) &&
+    (dosage.asNeeded || finiteCompletionCount(repeat) === undefined || parseActivityTimingExtensions(repeat)?.length));
+}
 function minDate(left: Date, right: Date | null): Date {
   if (!right) {
     return left;
@@ -1637,7 +1644,7 @@ interface SupplyCapacityWindow {
 }
 function maximumCapacityWithRollingLimits(
   intervals: readonly SupplyCapacityInterval[],
-  cap: CanonicalOccurrenceCapExpr,
+  cap: CanonicalOccurrenceCapExpr | undefined,
   quantityCaps: readonly ExecutableQuantityCap[],
   priorDoseTimes: CanonicalSupplyOptions["priorDoseTimes"],
   zone: string,
@@ -1657,9 +1664,9 @@ function maximumCapacityWithRollingLimits(
   if (weightedPrior?.length) prior.push(...weightedPrior);
   const allocated: SupplyAllocation[] = allocations ?? [];
   const rollingOccurrence = elapsedOccurrencePeriod(cap);
-  const rollingCaps: readonly ExecutableQuantityCap[] = rollingOccurrence ? [...quantityCaps, cap] : quantityCaps;
+  const rollingCaps: readonly ExecutableQuantityCap[] = rollingOccurrence && cap ? [...quantityCaps, cap] : quantityCaps;
   const used = new Map<number, number>();
-  if (!rollingOccurrence) for (const item of prior) {
+  if (cap && !rollingOccurrence) for (const item of prior) {
     const bucket = occurrenceCapBucketIndex(new Date(item.at), cap, zone);
     used.set(bucket, (used.get(bucket) ?? 0) + item.count);
   }
@@ -1680,13 +1687,13 @@ function maximumCapacityWithRollingLimits(
   for (const interval of intervals) {
     at = Math.max(at, interval.start);
     while (at < interval.end && count < remainingCount) {
-      const bucket = rollingOccurrence ? 0 : occurrenceCapBucketIndex(new Date(at), cap, zone);
+      const bucket = cap && !rollingOccurrence ? occurrenceCapBucketIndex(new Date(at), cap, zone) : 0;
       const quotaRoom = interval.quota === undefined ? Infinity
         : (quotaLimits?.get(interval.quota) ?? Infinity) - (quotaUsed?.get(interval.quota) ?? 0);
       if (quotaRoom <= 0) break;
-      let room = Math.min(rollingOccurrence ? Infinity : cap.max - (used.get(bucket) ?? 0),
+      let room = Math.min(cap && !rollingOccurrence ? cap.max - (used.get(bucket) ?? 0) : Infinity,
         remainingCount - count, quotaRoom);
-      if (room <= 0) {
+      if (cap && room <= 0) {
         at = firstInstant(at + 1, (value) => occurrenceCapBucketIndex(new Date(value), cap, zone) > bucket);
         continue;
       }
@@ -1736,7 +1743,7 @@ function maximumCapacityWithRollingLimits(
         if (interval.quota !== undefined) quotaUsed?.set(interval.quota, (quotaUsed.get(interval.quota) ?? 0) + taken);
         count += taken;
         allocatedQuantity += quantity ?? 0;
-        if (!rollingOccurrence) used.set(bucket, (used.get(bucket) ?? 0) + taken);
+        if (cap && !rollingOccurrence) used.set(bucket, (used.get(bucket) ?? 0) + taken);
       }
     }
   }
@@ -1836,7 +1843,7 @@ function elapsedPeriodMilliseconds(cap: Pick<CanonicalRecurrence, "period" | "pe
   }
 }
 function maximumRangedCapacity(
-  intervals: readonly SupplyCapacityInterval[], cap: CanonicalOccurrenceCapExpr,
+  intervals: readonly SupplyCapacityInterval[], cap: CanonicalOccurrenceCapExpr | undefined,
   quantityCaps: readonly ExecutableQuantityCap[], priorDoseTimes: CanonicalSupplyOptions["priorDoseTimes"],
   zone: string, allocations: SupplyAllocation[], range: ExecutableDoseRange,
   weightedPrior: readonly SupplyAllocation[] | undefined, slotBudget: number,
@@ -1874,7 +1881,7 @@ function maximumRangedCapacity(
   if (weightedPrior?.length) prior.push(...weightedPrior);
   const rollingOccurrence = elapsedOccurrencePeriod(cap);
   const priorByBucket = new Map<number, number>();
-  if (!rollingOccurrence) for (const item of prior) {
+  if (cap && !rollingOccurrence) for (const item of prior) {
     const key = occurrenceCapBucketIndex(new Date(item.at), cap, zone);
     priorByBucket.set(key, (priorByBucket.get(key) ?? 0) + item.count);
   }
@@ -1885,7 +1892,7 @@ function maximumRangedCapacity(
   for (const interval of intervals) {
     base.add(interval.start);
     let at = interval.start;
-    while (!rollingOccurrence && at < interval.end) {
+    while (cap && !rollingOccurrence && at < interval.end) {
       spend();
       const bucket = occurrenceCapBucketIndex(new Date(at), cap, zone);
       if (occurrenceCapBucketIndex(new Date(interval.end - 1), cap, zone) === bucket) break;
@@ -1898,7 +1905,7 @@ function maximumRangedCapacity(
       base.add(low); at = low;
     }
   }
-  const releaseCaps = rollingOccurrence ? [...quantityCaps, cap] : quantityCaps;
+  const releaseCaps = rollingOccurrence && cap ? [...quantityCaps, cap] : quantityCaps;
   const expiries = (oldest: number, out: Set<number>) => {
     for (const limit of releaseCaps) {
       const width = elapsedPeriodMilliseconds(limit);
@@ -1950,14 +1957,14 @@ function maximumRangedCapacity(
     for (const at of candidates) {
       if (at < minimum) continue;
       spend();
-      const bucket = rollingOccurrence ? 0 : occurrenceCapBucketIndex(new Date(at), cap, zone);
+      const bucket = cap && !rollingOccurrence ? occurrenceCapBucketIndex(new Date(at), cap, zone) : 0;
       let occurrenceUsed = (used.get(bucket) ?? 0) + (priorByBucket.get(bucket) ?? 0);
-      if (rollingOccurrence) {
+      if (cap && rollingOccurrence) {
         const since = quantityCapWindowStart(new Date(at), cap, zone);
         occurrenceUsed = times.length - upperBoundTimestamp(times, since);
         for (const item of prior) if (item.at > since && item.at <= at) occurrenceUsed += item.count;
       }
-      if (occurrenceUsed >= cap.max) continue;
+      if (cap && occurrenceUsed >= cap.max) continue;
       for (const quota of eligibleQuotas(at)) {
         if (quotaLimits) spend();
         const quotaCount = quota === undefined ? 0 : usedQuotas.get(quota) ?? 0;
@@ -1974,12 +1981,12 @@ function maximumRangedCapacity(
                 ...(chosenQuotas[index] === undefined ? {} : { quota: chosenQuotas[index] }) });
           }
           if (times.length < slotBudget && plan.quantity + (slotBudget - times.length) * range.high > bestQuantity + 1e-9) {
-            if (!rollingOccurrence) used.set(bucket, (used.get(bucket) ?? 0) + 1);
+            if (cap && !rollingOccurrence) used.set(bucket, (used.get(bucket) ?? 0) + 1);
             if (quota !== undefined) usedQuotas.set(quota, quotaCount + 1);
             const next = new Set(candidates);
             expiries(at, next);
             explore(Array.from(next).sort((a, b) => a - b));
-            if (!rollingOccurrence) used.set(bucket, used.get(bucket)! - 1);
+            if (cap && !rollingOccurrence) used.set(bucket, used.get(bucket)! - 1);
             if (quota !== undefined) usedQuotas.set(quota, quotaCount);
           }
         }
@@ -1996,9 +2003,9 @@ function maximumRangedCapacity(
   return best.reduce((n, item) => n + item.count, 0);
 }
 
-/** Count permitted capacity, not invented clocks, in each explicit cap period.
+/** Count permitted capacity from a finite allowance or an explicit period cap.
  * @param dosage Typed calendar restrictions on the dosage.
- * @param cap Per-period maximum administration count.
+ * @param cap Optional per-period maximum; an absent cap uses the finite count allowance.
  * @param from Inclusive query start clipped to treatment start.
  * @param end Exclusive course/query end.
  * @param options Known previous administrations.
@@ -2007,7 +2014,7 @@ function maximumRangedCapacity(
  */
 function maximumUnscheduledCapCount(
   dosage: CanonicalAdministration,
-  cap: CanonicalOccurrenceCapExpr,
+  cap: CanonicalOccurrenceCapExpr | undefined,
   from: Date,
   end: Date,
   options: CanonicalSupplyOptions,
@@ -2021,11 +2028,29 @@ function maximumUnscheduledCapCount(
 ): number {
   if (from >= end) return 0;
   const repeat = dosage.schedule?.recurrence;
+  const total = repeat ? repeatOccurrenceCap(repeat) : undefined;
+  let allowanceUsed = options.priorCount ?? 0;
+  if (total !== undefined && options.priorCount === undefined) {
+    const eligibility = (options as PhaseCountOptions).countEligibilityStart;
+    const start = eligibility && (!historyOrigin || eligibility > historyOrigin) ? eligibility : historyOrigin;
+    // Only this order/phase spends its finite allowance. Older records still
+    // enter the rolling-cap calculation below.
+    for (const stamp of options.priorDoseTimes ?? []) {
+      const at = coerceDate(stamp, "priorDoseTimes");
+      if ((!start || at >= start) && at < from) allowanceUsed++;
+    }
+  }
+  const remaining = total === undefined ? Infinity : Math.max(0, total - Math.floor(allowanceUsed));
+  if (remaining <= 0) return 0;
   const rollingOccurrence = elapsedOccurrencePeriod(cap);
   const allowed = new Set((repeat?.dayOfWeek ?? []).map((day) => day.toLowerCase()));
   const excluded = new Set<string>(getDosageExcludedWeekdays(dosage));
   const dates = new Set(getDosageExcludedDates(dosage));
   const dayCondition = getDosageCalendarDayCondition(dosage);
+  // An unrestricted finite allowance needs no calendar traversal or placement.
+  if (!cap && !quantityCaps.length && !allocations && !activeWindows &&
+      !allowed.size && !excluded.size && !dates.size && !dayCondition && !repeat?.monthDays?.length)
+    return remaining;
   const ranges: Array<{
     first: number;
     last: number;
@@ -2060,13 +2085,13 @@ function maximumUnscheduledCapCount(
       ) {
         const start = Math.max(+begin, +day),
           stop = Math.min(+stopAt, +next);
-        if (quantityCaps.length || allocations || rollingOccurrence) {
+        if (!cap || quantityCaps.length || allocations || rollingOccurrence) {
           const previous = intervals[intervals.length - 1];
           if (activeWindows && previous && previous.quota === quota?.id && previous.end >= start)
             previous.end = Math.max(previous.end, stop);
           else intervals.push({ start, end: stop, ...(quota ? { quota: quota.id } : {}) });
         }
-        if (!rollingOccurrence) {
+        if (cap && !rollingOccurrence) {
           const first = occurrenceCapBucketIndex(new Date(start), cap, timeZone);
           const last = occurrenceCapBucketIndex(new Date(stop - 1), cap, timeZone);
           const previous = ranges[ranges.length - 1];
@@ -2077,31 +2102,18 @@ function maximumUnscheduledCapCount(
       day = next;
     }
   }
-  const total = repeat ? repeatOccurrenceCap(repeat) : undefined;
-  let allowanceUsed = options.priorCount ?? 0;
-  if (total !== undefined && options.priorCount === undefined) {
-    const eligibility = (options as PhaseCountOptions).countEligibilityStart;
-    const start = eligibility && (!historyOrigin || eligibility > historyOrigin) ? eligibility : historyOrigin;
-    // Only this order/phase spends its finite allowance. Older records still
-    // enter the rolling-cap calculation below.
-    for (const stamp of options.priorDoseTimes ?? []) {
-      const at = coerceDate(stamp, "priorDoseTimes");
-      if ((!start || at >= start) && at < from) allowanceUsed++;
-    }
-  }
-  const remaining = total === undefined ? Infinity : Math.max(0, total - Math.floor(allowanceUsed));
-  if (quantityCaps.length || allocations || rollingOccurrence) {
+  if (!cap || quantityCaps.length || allocations || rollingOccurrence) {
     const packed = allocations ?? [];
     const count = maximumCapacityWithRollingLimits(
       intervals, cap, quantityCaps, options.priorDoseTimes, timeZone, packed, range, weightedPrior, remaining, quotaLimits
     );
     if (!range || (!range.strictLow && !range.strictHigh && !quantityCaps.some(cap => cap.strict) &&
         (!quantityCaps.length && range.maximum === undefined || (range.low === range.high && !quotaLimits)))) return count;
-    let possibleSlots = rollingOccurrence
+    let possibleSlots = !cap ? remaining : rollingOccurrence
       ? maximumCapacityWithRollingLimits(intervals, cap, [], options.priorDoseTimes, timeZone,
         undefined, undefined, weightedPrior, remaining, quotaLimits)
       : ranges.reduce((total, range) => total + (range.last - range.first + 1) * cap.max, 0);
-    if (!rollingOccurrence && (options.priorDoseTimes?.length || weightedPrior?.length)) {
+    if (cap && !rollingOccurrence && (options.priorDoseTimes?.length || weightedPrior?.length)) {
       const used = new Map<number, number>();
       const record = (at: number, count: number) => {
         const bucket = occurrenceCapBucketIndex(new Date(at), cap, timeZone);
@@ -7220,7 +7232,7 @@ function countScheduleEvents(
   }
   const hardLimit = Number.isFinite(countLimit) ? countLimit : 365 * 31;
   if (isSingleAdministrationAllowance(repeat, dosage.schedule?.explicitEvents)) {
-    if (finiteCompletionCount(repeat) === undefined || dosage.asNeeded || parseActivityTimingExtensions(repeat)?.length) {
+    if (isUntimedSingleAllowance(dosage, repeat)) {
       // An upper allowance, untimed PRN use or activity trigger has no executable timestamp.
       // Its remaining allowance is available after the order, never before it.
       return orderedAt && to <= orderedAt ? 0 : 1;
@@ -8376,6 +8388,7 @@ function calculateTotalUnitsSingle(
     throw new MedicationQuantityCalculationError("timing-required",
       "The dosage has no executable frequency or dosing time for supply calculation.");
   const capacityCap = unscheduledOccurrenceCapacity(dosage);
+  const capacityOnly = Boolean(capacityCap) || isUntimedSingleAllowance(dosage);
   const boundsPeriod = validateRepeatBoundsPeriod(repeat, timeZone, admissionDisplacement);
   const nominalBoundsStart = boundsPeriod.nominalStart;
   const boundsStart = boundsPeriod.start;
@@ -8393,10 +8406,7 @@ function calculateTotalUnitsSingle(
   endDay = minDate(endDay, resolveRepeatDurationCapEnd(dosage, baseTime, timeZone, undefined, admissionDisplacement));
   endDay = minDate(endDay, boundsPeriod.end);
   const needsFilteredEnumeration =
-    // An unevaluated predicate does not give an untimed PRN allowance a clock.
-    // The existing count owner retains that unused supply capacity and history.
-    conditional && !(dosage.asNeeded && !options.evaluateCondition && repeat &&
-      isSingleAdministrationAllowance(repeat, dosage.schedule?.explicitEvents)) ||
+    conditional ||
     excludedDates.length ||
     excludedWeekdays.length ||
     hasPeriodLimits(dosage) ||
@@ -8405,7 +8415,7 @@ function calculateTotalUnitsSingle(
     Boolean((options as PhaseCountOptions).countEligibilityStart);
   // Independent lifetime-only supply needs an eligible count, not a list
   // of concrete events. History and coupled constraints keep their existing plan.
-  const countOnlyRange = rangePlan?.maximum !== undefined && !needsFilteredEnumeration &&
+  const countOnlyRange = !capacityOnly && rangePlan?.maximum !== undefined && !needsFilteredEnumeration &&
     options.priorCount === undefined && !options.priorDoseTimes?.length &&
     !dosage.schedule?.explicitEvents?.length && !unresolvedOneTimeActivity &&
     !maximalTiming.frequencyMaximum && !maximalTiming.periodMinimum && !rangePlan.strictHigh &&
@@ -8414,7 +8424,7 @@ function calculateTotalUnitsSingle(
   let count: number;
   let measuredRangeQuantity: number | undefined;
   let selectedTimes: string[] | undefined;
-  const capacityAllocations = capacityCap && (supplyAccounting?.acceptedTimes || rangePlan)
+  const capacityAllocations = capacityOnly && (supplyAccounting?.acceptedTimes || rangePlan)
     ? [] as SupplyAllocation[] : undefined;
   if (acceptedEventCount !== undefined) {
     // The overlapping-cycle ledger has already evaluated and accepted every
@@ -8425,7 +8435,7 @@ function calculateTotalUnitsSingle(
     count = acceptedEventCount;
   } else if (endDay <= countFrom) {
     count = 0;
-  } else if (capacityCap) {
+  } else if (capacityOnly) {
     count = maximumUnscheduledCapCount(
       dosage,
       capacityCap,
@@ -8643,11 +8653,12 @@ function calculateTotalUnitsSingle(
   }
   if (doseForLimits?.comparator === "<" || doseForLimits?.comparator === "<=")
     maximumExplanations.push("the prescribed upper dose bound was used");
-  if (capacityCap)
-    maximumExplanations.push(
-      "the remaining capacity of each intersecting cap period was used without assigning administration times"
+  if (capacityOnly)
+    maximumExplanations.push(capacityCap
+      ? "the remaining capacity of each intersecting cap period was used without assigning administration times"
+      : "the remaining finite untimed allowance was used without assigning administration times"
     );
-  if (conditional && capacityCap)
+  if (conditional && capacityOnly)
     maximumExplanations.push(
       getDosageCalendarDayCondition(dosage) && options.evaluateCondition
         ? "source-certified calendar-day conditions were evaluated per eligible day without assigning administration times"
@@ -8690,7 +8701,7 @@ function calculateTotalUnitsSingle(
     // Numerical totals use the recognized calculation dimension; source
     // quantities and their localized display labels remain untouched.
     ...(doseUnitForLimits ? { unit: doseUnitForLimits } : {}),
-    ...(useMaximalPlan || capacityCap
+    ...(useMaximalPlan || capacityOnly
       ? {
           quantityKind: "maximum" as const,
           explanation: `Maximum possible supply: ${maximumExplanations.join("; ")}.`,

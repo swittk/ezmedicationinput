@@ -8153,7 +8153,11 @@ describe("review65 runtime: bounded conditional supply", () => {
       expect(calculateTotalUnits(options)).toMatchObject({ totalUnits: 1, unit: "tab", quantityKind: "maximum" });
       expect(calculateTotalUnits({ ...options, priorCount: 1 }).totalUnits).toBe(0);
       expect(calculateTotalUnits({ ...options, priorDoseTimes: ["2027-01-01T09:00:00Z"] }).totalUnits).toBe(0);
-      if (guarded) expect(calculateTotalUnits({ ...options, evaluateCondition: () => false }).totalUnits).toBe(0);
+      if (guarded) {
+        let calls = 0;
+        expect(calculateTotalUnits({ ...options, evaluateCondition: () => { calls++; return false; } }).totalUnits).toBe(1);
+        expect(calls).toBe(0);
+      }
       expect(dosage).toEqual(before);
     }
   });
@@ -8253,6 +8257,97 @@ describe("review65 runtime: bounded dated event offset ranges", () => {
       expect(importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence)
         .toMatchObject(exact ? { anchors: [anchor], offset: 30 } : { anchors: [anchor], offsetMin: 30, offsetMax: 60 });
       expect(dosage).toEqual(before);
+    }
+  });
+});
+
+describe("untimed finite capacity with quantity ceilings", () => {
+  const query = { orderedAt: "2027-01-01T09:00:00Z", from: "2027-01-01T12:00:00Z",
+    durationValue: 1, durationUnit: Unit.Day, timeZone: "UTC", limit: 1 };
+  const views = (source: string) => {
+    const parsed = parsePublicSig(source);
+    return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  };
+
+  it.each([
+    { source: "Take 1 tablet once as needed for pain", expected: 1 },
+    { source: "Take 1 tablet once as needed for pain, maximum 1 tablet per day", expected: 1 },
+    { source: "Take 1–2 tablets once as needed for pain, maximum 1 tablet per day", expected: 1 },
+    { source: "Take 1–2 tablets once as needed for pain, maximum 2 tablets per day", expected: 2 },
+    { source: "Take 1–2 tablets once as needed for pain", expected: 2 },
+    { source: "Take 1 tablet once as needed only if systolic BP > 120, maximum 1 tablet per day", expected: 1 }
+  ])("retains the unused allowance and its applicable amount: $source", ({ source, expected }) => {
+    for (const dosage of views(source)) {
+      const before = JSON.stringify(dosage);
+      expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: expected, unit: "tab", quantityKind: "maximum" });
+      expect(calculateTotalUnits({ ...query, dosage, priorCount: 1 }).totalUnits).toBe(0);
+      expect(calculateTotalUnits({ ...query, dosage, priorDoseTimes: ["2027-01-01T10:00:00Z"] }).totalUnits).toBe(0);
+      expect(calculateTotalUnits({ ...query, dosage, from: "2027-01-01T00:00:00Z",
+        durationValue: 8, durationUnit: Unit.Hour }).totalUnits).toBe(0);
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
+  it.each([false, true])("keeps a generic callback separate from untimed capacity (period cap=%s)", capped => {
+    const source = "Take 1 tablet once as needed only if systolic BP > 120" +
+      (capped ? ", maximum 1 tablet per day" : "");
+    for (const dosage of views(source)) for (const answer of [true, false, undefined]) {
+      let calls = 0;
+      const evaluateCondition = () => { calls++; return answer; };
+      expect(calculateTotalUnits({ ...query, dosage, evaluateCondition })).toMatchObject({
+        totalUnits: 1, quantityKind: "maximum" });
+      expect(calculateTotalUnits({ ...query, dosage, evaluateCondition, priorCount: 1 }).totalUnits).toBe(0);
+      expect(nextDueDoses(dosage, { ...query, evaluateCondition })).toEqual([]);
+      expect(calls).toBe(0);
+    }
+  });
+
+  it("retains a conflicting fixed dose and explains its unevaluated maximum", () => {
+    for (const dosage of views("Take 2 tablets once as needed for pain, maximum 1 tablet per day")) {
+      const before = JSON.stringify(dosage);
+      const supply = calculateTotalUnits({ ...query, dosage });
+      expect(supply).toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "maximum" });
+      expect(supply.explanation).toContain("unevaluable maximum-dose constraint");
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
+  it.each([
+    { source: "Take 1 tablet once as needed for pain, maximum 1 tablet per day", expected: 1 },
+    { source: "Take 1–2 tablets once as needed for pain, maximum 2 tablets per day", expected: 2 }
+  ])("uses earlier history only for the rolling amount ceiling: $source", ({ source, expected }) => {
+    for (const dosage of views(source)) {
+      const options = { ...query, dosage, priorDoseTimes: ["2027-01-01T08:00:00Z"] };
+      expect(calculateTotalUnits({ ...options, durationValue: 8, durationUnit: Unit.Hour }).totalUnits).toBe(0);
+      expect(calculateTotalUnits(options).totalUnits).toBe(expected);
+      expect(nextDueDoses(dosage, options)).toEqual([]);
+    }
+  });
+
+  it("still evaluates a real clocked opportunity", () => {
+    for (const dosage of views("Take 1 tablet at 14:00 as needed only if systolic BP > 120, maximum 1 tablet per day")) {
+      for (const answer of [true, false, undefined]) {
+        let calls = 0;
+        const result = calculateTotalUnits({ ...query, dosage, evaluateCondition: (_condition, at) => {
+          calls++; expect(at).toContain("T14:00:00"); return answer;
+        } });
+        expect(result.totalUnits).toBe(answer === true ? 1 : 0);
+        expect(calls).toBe(1);
+      }
+    }
+  });
+
+  it("evaluates a source-certified calendar predicate for an untimed allowance", () => {
+    for (const dosage of views("Take 1 tablet once as needed only on dialysis days, maximum 1 tablet per day")) {
+      for (const answer of [true, false, undefined]) {
+        let calls = 0;
+        const result = calculateTotalUnits({ ...query, dosage, evaluateCondition: () => { calls++; return answer; } });
+        expect(result.totalUnits).toBe(answer === true ? 1 : 0);
+        expect(calls).toBeGreaterThan(0);
+        expect(nextDueDoses(dosage, query)).toEqual([]);
+      }
     }
   });
 });
