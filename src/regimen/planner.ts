@@ -12,7 +12,7 @@ import {
 } from '../lexer/meaning';
 import { LexKind } from '../lexer/token-types';
 import { EVENT_TIMING_TOKENS } from '../maps';
-import { maximumCountLeadAt, maximumDosePerPeriodAt, parseClockToken } from '../hpsg/rule-context';
+import { maximumCountLeadAt, maximumDosePerPeriodAt, medicationAmountAt, parseClockToken } from '../hpsg/rule-context';
 import { explicitDoseLexicalEnd, phaseAdjustmentAt } from '../hpsg/rules/core-rules';
 import {
   ordinalWeekStageSequence, followingCourseDurationHeaderAt,
@@ -99,8 +99,14 @@ function recognizeStructures(context: PlanningInput): StructuralClaim[] {
       }
     }
   }
-  for (const token of tokens) {
-    if (token.kind === LexKind.NumberRange ||
+  const quantityContext = { tokens, options };
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    const amount = medicationAmountAt(quantityContext, index);
+    if (amount) {
+      add('numeric-quantity', token.sourceStart, tokens[amount.end - 1].sourceEnd, 'hpsg.medicationAmount');
+      index = amount.end - 1;
+    } else if (token.kind === LexKind.NumberRange ||
         token.kind === LexKind.Number && (token.sourceText ?? token.original).includes('/')) {
       add('numeric-quantity', token.sourceStart, token.sourceEnd, 'lexInput.numeric-span');
     }

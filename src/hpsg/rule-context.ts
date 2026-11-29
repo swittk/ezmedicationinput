@@ -20,6 +20,7 @@ import {
   normalizeTokenLower,
   attachedNumberUnitAt,
   doseComparatorNumberAt,
+  doseRangeNumberAt,
   ACTION_SEQUENCE_MARKERS,
   HARD_SEGMENT_BOUNDARY_TOKENS,
   INSTRUCTION_LEADING_SEPARATORS,
@@ -70,7 +71,7 @@ export interface HpsgClauseContext {
     prnLookahead?: Map<number, HpsgSign[]>;
     medicationGuardScanned?: true;
     medicationGuard?: ParsedMedicationGuard;
-    /** Tokens owned by a complete dimensional quantity or cumulative limit.
+    /** Tokens owned by a complete medication range, dimensional quantity or cumulative limit.
      * Numeric, site and advice fallbacks must not detach its daughters. */
     quantityTokenIndices?: Set<number>;
     /** A recognized per-time expression still owns its numeral when no rate
@@ -247,7 +248,7 @@ export function lexicalRule(
 
 
 interface QuantityLexicalContext {
-  tokens: Token[];
+  tokens: readonly Token[];
   options?: ParseOptions;
   limit?: number;
   state?: Pick<ParserState, "consumed">;
@@ -347,23 +348,34 @@ export function directDoseUnitAfter(
   return unit ? { unit, end: cursor + 1 } : undefined;
 }
 
-/** The same lexical medication amount owns administration heads and dose caps. */
-export function medicationAmountAt(context: QuantityLexicalContext, index: number): boolean {
+/** A complete medication amount owns its numeric daughters, connectors and unit.
+ * Consumers use the same bounded end before considering another constituent. */
+export function medicationAmountAt(
+  context: QuantityLexicalContext, index: number
+): { end: number } | undefined {
   const token = context.tokens[index];
-  if (!token) return false;
-  // A complete dimensional dose already owns its amount, including a compact
-  // daily denominator. Reuse that admitted daughter before scalar morphology.
+  if (!token || !quantityTokenAvailable(context, index)) return undefined;
+  // Reuse an admitted dimensional daughter before ordinary amount morphology.
   const quantities = context.clinicalCache?.quantityLookahead?.get(index);
   if (quantities) for (const sign of quantities)
-    if (sign.synsem.head.dose?.clinicalQuantity?.representation === "dose") return true;
+    if (sign.synsem.head.dose?.clinicalQuantity?.representation === "dose") return { end: sign.span.end };
+  const limit = context.limit ?? context.tokens.length;
+  const range = doseRangeNumberAt(context.tokens, index, limit);
+  const number = range ? undefined : plainClinicalNumberAt(context, index);
+  if (range || number) {
+    const numericIndex = range?.numericIndex ?? number!.numericIndex;
+    for (let cursor = index + 1; cursor <= numericIndex; cursor++)
+      if (!quantityTokenAvailable(context, cursor)) return undefined;
+    return directDoseUnitAfter(context, numericIndex + 1);
+  }
+  if (token.kind !== LexKind.Word) return undefined;
   const lower = normalizeTokenLower(token);
-  const number = plainClinicalNumberAt(context, index);
-  if ((number || token.kind === LexKind.NumberRange) &&
-      directDoseUnitAfter(context, (number?.numericIndex ?? index) + 1)) return true;
-  if (token.kind !== LexKind.Word) return false;
-  const rawUnit = attachedNumberUnitAt(lower)?.rawUnit ??
-    doseComparatorNumberAt(context.tokens, index, context.limit ?? context.tokens.length, lower)?.rawUnit;
-  return Boolean(rawUnit && normalizeUnit(rawUnit, context.options));
+  const qualified = doseComparatorNumberAt(context.tokens, index, limit, lower);
+  const attached = qualified ? undefined : attachedNumberUnitAt(lower);
+  const rawUnit = qualified?.rawUnit ?? attached?.rawUnit;
+  if (rawUnit) return normalizeUnit(rawUnit, context.options)
+    ? { end: (qualified?.numericIndex ?? index) + 1 } : undefined;
+  return qualified ? directDoseUnitAfter(context, qualified.numericIndex + 1) : undefined;
 }
 
 export function hasPrecedingMedicationAmount(context: QuantityLexicalContext, before: number): boolean {

@@ -35,7 +35,7 @@ import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
 import { normalizeUnit } from "./unit-lexicon";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import { resolveEventTimingExpression } from "./event-timing-expression";
-import { maximumDosePerPeriodAt, parseClockToken, plainClinicalNumberAt } from "./hpsg/rule-context";
+import { maximumDosePerPeriodAt, medicationAmountAt, parseClockToken, plainClinicalNumberAt } from "./hpsg/rule-context";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, composeLocalizedRecords, localeKeys, localizedConfig, localizedValue, quantityComparatorText } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
@@ -91,6 +91,7 @@ import {
   MEAL_TIMING_BY_RELATION,
   PRN_LEADS,
   RANGE_CONNECTORS,
+  doseRangeNumberAt,
   ROUTE_SITE_PREPOSITIONS,
   SITE_ANCHORS,
   SITE_RELATIVE_MARKERS,
@@ -814,8 +815,11 @@ function actionArgumentRelation(
   return relationHasSemanticClass(advice, "accompaniment") ? advice : undefined;
 }
 
-function relationIndex(parts: Lexeme[], start: number, endExclusive: number): number {
+function relationIndex(parts: Lexeme[], start: number, endExclusive: number, options?: ParseOptions): number {
+  const quantityContext = { tokens: parts, options, limit: endExclusive };
   for (let index = start; index < endExclusive; index += 1) {
+    const amount = medicationAmountAt(quantityContext, index);
+    if (amount) { index = amount.end - 1; continue; }
     const lower = key(parts[index]);
     // AT in "at most 2 tablets" belongs to the amount, not the location.
     // Reuse the bounded quantity lexeme inside this existing relation walk.
@@ -940,10 +944,11 @@ function parseQuantityArgument(
     // The graph keeps the original source span, not an exact-dose rewrite.
     const qualified = valueToken.kind === "NUMBER" ? undefined :
       doseComparatorNumberAt(parts, index, numberEndExclusive, key(valueToken));
-    const plain = !qualified && !INSTRUCTION_NOMINAL_ARTICLES.has(key(valueToken))
+    const ranged = qualified ? undefined : doseRangeNumberAt(parts, index, numberEndExclusive);
+    const plain = !qualified && !ranged && !INSTRUCTION_NOMINAL_ARTICLES.has(key(valueToken))
       ? plainClinicalNumberAt(quantityContext, index, INSTRUCTION_NUMBER_WORDS.get(key(valueToken))) : undefined;
-    if (!qualified && !plain && valueToken.kind !== "NUMBER_RANGE") continue;
-    const numberIndex = qualified?.numericIndex ?? plain?.numericIndex ?? index;
+    if (!qualified && !plain && !ranged) continue;
+    const numberIndex = qualified?.numericIndex ?? ranged?.numericIndex ?? plain?.numericIndex ?? index;
     const modifier = parts[numberIndex + 1];
     let unitStart = modifier && SUPPLEMENTAL_DOSE_MODIFIERS.has(key(modifier))
       ? numberIndex + 2 : numberIndex + 1;
@@ -969,13 +974,12 @@ function parseQuantityArgument(
         span: { start: offset + valueToken.sourceStart, end: offset + unitToken.sourceEnd }
       };
     }
-    if (valueToken.kind === "NUMBER_RANGE") {
-      if (valueToken.low === undefined || valueToken.high === undefined) continue;
+    if (ranged) {
       return {
         role: AdviceArgumentRole.Amount,
         text: sourceFor(parts, index, unitMatch.endExclusive, input),
         normalized: unit,
-        quantity: { range: { low: valueToken.low, high: valueToken.high }, unit },
+        quantity: { range: ranged.range, unit },
         span: { start: offset + valueToken.sourceStart, end: offset + unitToken.sourceEnd }
       };
     }
@@ -1343,7 +1347,7 @@ const AMOUNT_MATERIAL_DESTINATION_ARGUMENT_PARSER: ActionArgumentParser = (c) =>
           coordinationConnectorKind(key(parts[targetEnd - 1])) === "disjunction" &&
           relationHasGrammarFeature(actionArgumentRelation(key(parts[targetEnd])), "timeComplement")) {
         alternativeTime = true;
-        const next = relationIndex(parts, targetEnd + 1, segmentEnd);
+        const next = relationIndex(parts, targetEnd + 1, segmentEnd, options);
         targetEnd = next >= 0 ? next : segmentEnd;
       }
       if (alternativeTime) times = undefined;
@@ -1381,7 +1385,7 @@ const AMOUNT_MATERIAL_DESTINATION_ARGUMENT_PARSER: ActionArgumentParser = (c) =>
       tailRelationIndex = targetIndex;
       break;
     }
-    const next = relationIndex(parts, targetIndex + 1, segmentEnd);
+    const next = relationIndex(parts, targetIndex + 1, segmentEnd, options);
     targetEnd = next >= 0 ? next : segmentEnd;
   }
   return { args, tailRelationIndex };
@@ -1558,7 +1562,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const tailRelation = c.relationTargetEnd < segmentEnd
     ? actionArgumentRelation(key(parts[c.relationTargetEnd])) : undefined;
   const followingTailIndex = c.relationTargetEnd < segmentEnd
-    ? relationIndex(parts, c.relationTargetEnd + 1, segmentEnd) : -1;
+    ? relationIndex(parts, c.relationTargetEnd + 1, segmentEnd, options) : -1;
   const tailEnd = followingTailIndex >= 0 ? followingTailIndex : segmentEnd;
   const selectedTemporalTail = c.relationTargetEnd < segmentEnd &&
     (relationHasSemanticClass(tailRelation, "temporal") ||
@@ -1629,7 +1633,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     }
     materialRelationIndex = materialTargetEnd;
     materialRelation = nextRelation;
-    const next = relationIndex(parts, materialRelationIndex + 1, segmentEnd);
+    const next = relationIndex(parts, materialRelationIndex + 1, segmentEnd, options);
     materialTargetEnd = next >= 0 ? next : segmentEnd;
   }
   const materialTailIndex = relIndex > absolutePrimary ? relIndex
@@ -1637,7 +1641,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const materialTailRelation = materialTailIndex >= 0
     ? actionArgumentRelation(key(parts[materialTailIndex])) : undefined;
   const materialTailNextIndex = materialTailIndex === c.relationTargetEnd ? followingTailIndex
-    : materialTailIndex >= 0 ? relationIndex(parts, materialTailIndex + 1, segmentEnd) : -1;
+    : materialTailIndex >= 0 ? relationIndex(parts, materialTailIndex + 1, segmentEnd, options) : -1;
   const materialTailEnd = materialTailNextIndex >= 0 ? materialTailNextIndex : segmentEnd;
   const temporalTail = materialTailIndex === c.relationTargetEnd ? selectedTemporalTail
     : relationHasSemanticClass(materialTailRelation, "temporal") ||
@@ -1715,7 +1719,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         coordinationConnectorKind(key(parts[targetEnd - 1])) === "disjunction" &&
         relationHasGrammarFeature(actionArgumentRelation(key(parts[targetEnd])), "timeComplement")) {
       alternativeTime = true;
-      const next = relationIndex(parts, targetEnd + 1, segmentEnd);
+      const next = relationIndex(parts, targetEnd + 1, segmentEnd, options);
       targetEnd = next >= 0 ? next : segmentEnd;
     }
     // A final temporal daughter retains the ordinary activity/event handoff.
@@ -1757,7 +1761,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       tailRelationIndex = targetIndex;
       break;
     }
-    const next = relationIndex(parts, targetIndex + 1, segmentEnd);
+    const next = relationIndex(parts, targetIndex + 1, segmentEnd, options);
     targetEnd = next >= 0 ? next : segmentEnd;
   }
   return { args, tailRelationIndex };
@@ -2025,7 +2029,7 @@ function buildActionFrame(
   if (!actionMatch) return undefined;
   const definition = actionMatch.definition;
   const argumentStart = actionIndex + actionMatch.length;
-  const relIndex = relationIndex(parts, argumentStart, segmentEnd);
+  const relIndex = relationIndex(parts, argumentStart, segmentEnd, options);
   const rawRelation = relIndex >= 0
     ? actionArgumentRelation(
         key(parts.slice(relIndex, relIndex + 1)[0]),
@@ -2036,7 +2040,7 @@ function buildActionFrame(
   // A conditional daughter starts a different constituent. Its later
   // temporal relations cannot become arguments of the preceding action.
   const nextRelationIndex = relIndex >= 0 && !conditionalTail
-    ? relationIndex(parts, relIndex + 1, segmentEnd) : -1;
+    ? relationIndex(parts, relIndex + 1, segmentEnd, options) : -1;
   const nextRelation = nextRelationIndex >= 0
     ? actionArgumentRelation(
         key(parts[nextRelationIndex]),
@@ -2048,7 +2052,7 @@ function buildActionFrame(
   // Select that boundary before a quantity or temporal argument can absorb it.
   let semanticEnd = segmentEnd;
   for (let index = relIndex; index >= 0;
-      index = index === relIndex ? nextRelationIndex : relationIndex(parts, index + 1, segmentEnd)) {
+      index = index === relIndex ? nextRelationIndex : relationIndex(parts, index + 1, segmentEnd, options)) {
     const candidate = index === relIndex ? rawRelation : index === nextRelationIndex ? nextRelation
       : actionArgumentRelation(key(parts[index]), definition.preferredRelationSemanticClasses);
     if (relationHasGrammarFeature(candidate, "conditionalTail")) {
@@ -2098,7 +2102,7 @@ function buildActionFrame(
       !headOwnsAmount && definition.acceptsAmount && (relationTimes || relationHasSemanticClass(relation, "temporal")))) {
     let index = nextRelationIndex, current = nextRelation;
     while (index >= 0 && index < semanticEnd) {
-      const following = relationIndex(parts, index + 1, semanticEnd);
+      const following = relationIndex(parts, index + 1, semanticEnd, options);
       const complementEnd = following < 0 ? semanticEnd : following;
       const nominal = nominalAccompanimentValence
         ? nominalAccompanimentArgument(parts, index + 1, complementEnd, input, offset, current, options, duration)

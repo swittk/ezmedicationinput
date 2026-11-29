@@ -3159,6 +3159,7 @@ const CLOCK_WINDOW_HEADS = new Set(lexicalClasses.clockWindowFrames.map(frame =>
 export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.timeOfDay", (context, start) => {
     const windowHead = context.tokens[start];
+    if (windowHead && context.clinicalCache.quantityTokenIndices?.has(windowHead.index)) return [];
     const windowHeadLower = windowHead ? normalizeTokenLower(windowHead) : "";
     if (windowHead && CLOCK_WINDOW_HEADS.has(windowHeadLower)) for (const [head, join] of lexicalClasses.clockWindowFrames) {
       if (windowHeadLower !== head) continue;
@@ -3203,9 +3204,10 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     const timeOfDay: string[] = [];
     while (cursor < context.limit) {
       const token = context.tokens[cursor];
-      // An unsupported dimensional rate still owns its numeric range, even
-      // after AT. Decimal endpoints cannot become independent clock daughters.
+      // Complete medication quantities own their numeric daughters, even after
+      // AT. A clock cannot detach an endpoint from their typed quantity span.
       if (!token || context.state.consumed.has(token.index) ||
+          context.clinicalCache.quantityTokenIndices?.has(token.index) ||
           context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) {
         break;
       }

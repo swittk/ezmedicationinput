@@ -89,6 +89,7 @@ import {
   joinTokenText,
   lexicalRule,
   maximumDosePerPeriodAt,
+  medicationAmountAt,
   normalizeTokenLower,
   parseClockToken,
   plainClinicalNumberAt,
@@ -891,6 +892,8 @@ function explicitScalarDoseLexicalEnd(
   const token = tokens[start];
   if (!token || start < 0 || start >= limit) return undefined;
   const lower = normalizeTokenLower(token).replace(/^[.,;:]+|[.,;:]+$/gu, "");
+  const range = doseRangeNumberAt(tokens, start, limit);
+  if (range) return medicationAmountAt({ tokens, options, limit }, start)?.end;
   const fraction = DOSE_FRACTION_WORDS.has(lower);
   const numeratorValue = doseNumeratorValue(token, lower);
   const numerator = numeratorValue !== undefined;
@@ -1275,10 +1278,15 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // another numeric constituent; compact ranges already own their bounds.
       if (!separated || unit) {
         const numbers = context.tokens.slice(start, rangedNumber.numericIndex + 1);
+        const rangeTokens = unit ? [...numbers, ...unit.tokens] : numbers;
+        if (unit) {
+          const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+          for (const member of rangeTokens) owned.add(member.index);
+        }
         return [lexicalSign({
           type: "dose-sign",
           rule: separated ? "hpsg.lex.dose.separatedRange" : "hpsg.lex.dose.range",
-          tokens: unit ? [...numbers, ...unit.tokens] : numbers,
+          tokens: rangeTokens,
           synsem: {
             head: { dose: { range: rangedNumber.range, unit: unit?.unit } },
             valence: {},

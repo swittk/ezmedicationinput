@@ -16907,3 +16907,18 @@ division frequency in all three representations. Controls verify that quantity,
 frequency and date remain intact, with only the one or two authored clocks executing.
 It needs no additional lifetime count or fabricated administration time. Nineteen
 focused controls and strict compilation with library checks pass.
+
+## 2026-11-29 — Complete medication quantity span ownership
+
+The existing medication-amount recognizer now exposes the complete bounded
+number-and-unit span, including separated and paired ranges. The public regimen
+planner and instruction relation scan consume that span before considering
+boundaries or action complements. Instruction quantity arguments reuse the
+same range daughter, while complete range signs publish their existing token
+ownership to clock recognition. Decimal range endpoints therefore remain
+quantities, and genuine clock lists and separate timed doses keep their meaning.
+
+Clinical controls cover ordinary volume, mass and tablet ranges; conditional
+withholding of one ranged dose beside another dose; source retention; and native,
+fresh R5 and fresh R6 execution and supply. The focused controls pass after
+reproducing the original wrong clocks, split ranges and unbound targets.
