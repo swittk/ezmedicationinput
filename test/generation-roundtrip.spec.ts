@@ -931,11 +931,12 @@ describe("round23 R5 external identity and source preservation", () => {
       const member = r6.step![0].component[0];
       if (shape === "primitive") {
         expect(member.safety?.doseLimit).toEqual([{ id: ratio.id, extension: ratio.extension,
-          scope: "period", valueQuantity: ratio.numerator, period: ratio.denominator }]);
+          scope: "period", valueQuantity: ratio.numerator,
+          period: { ...ratio.denominator, system: "http://unitsofmeasure.org", code: "d" } }]);
         const limits = importCanonicalCourse(r6).stages[0].administrations[0].limits!;
         expect(limits).toHaveLength(1);
         expect(limits[0].amount).toEqual(ratio.numerator);
-        expect(limits[0].period).toEqual(ratio.denominator);
+        expect(limits[0].period).toEqual({ ...ratio.denominator, system: "http://unitsofmeasure.org", code: "d" });
         expect(limits[0].amount!.value).toBeUndefined();
       } else {
         expect(member.safety?.doseLimit).toBeUndefined();
@@ -6267,6 +6268,57 @@ describe("active course boundary composite annotations", () => {
         .toMatchObject({ totalUnits: 4, unit: "tab" });
       expect(dosage).toEqual(viewBefore);
     }
+    expect(input).toEqual(before);
+  });
+});
+
+
+describe("reviewed R5 period coding source retention", () => {
+  for (const primitiveOnly of [false, true]) {
+    it.each([["d", "d"], ["day", "d"], ["hours", "h"], ["wk", "wk"]] as const)(
+      `keeps original R5 identity through coded R6 duration %s (primitive only ${primitiveOnly})`, (unit, code) => {
+        const period = { id: "authored-period", unit, ...(primitiveOnly ? {} : { value: 2 }),
+          _value: { id: "authored-value", extension: [{ url: "urn:clinic:period-value", valueString: "original" }] },
+          _unit: { id: "authored-unit" }, _system: { id: "uncoded-system" }, _code: { id: "uncoded-code" },
+          extension: [{ url: "urn:clinic:period-note", valueString: "Retain the original denominator" }] };
+        const original: FhirRatio[] = [
+          { id: "coded", numerator: { value: 4, unit: "tab" },
+            denominator: { value: 1, unit: "day", system: "http://unitsofmeasure.org", code: "d" } },
+          { id: "annotation-only", extension: [{ url: "urn:clinic:ratio-note", valueString: "Keep this position" }] },
+          { id: "uncoded", extension: [{ url: "urn:clinic:ratio-note", valueString: "Keep this Ratio" }],
+            numerator: { value: 2, unit: "tab", _value: { id: "authored-amount" } }, denominator: period }
+        ];
+        const input: FhirDosage[] = [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], maxDosePerPeriod: original }];
+        const before = structuredClone(input);
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].maxDosePerPeriod).toEqual(original);
+        let wire = toDosageDetails(input);
+        for (let round = 0; round < 3; round++) {
+          const member = wire.step[0].component[0];
+          const current = member.safety!.doseLimit!;
+          expect(current[0].period).toEqual(original[0].denominator);
+          expect(current[1].period).toEqual({ ...period, system: "http://unitsofmeasure.org", code });
+          const saved = toFhirR5Dosages(JSON.parse(JSON.stringify(wire)));
+          expect(saved[0].maxDosePerPeriod).toEqual(original);
+          expect(member.extension?.filter(item => item.url === DOSAGE_RECONCILIATION_SOURCE_URL)).toHaveLength(1);
+          wire = toDosageDetails(JSON.parse(JSON.stringify(saved)));
+        }
+        expect(input).toEqual(before);
+      });
+  }
+
+  it.each([
+    { value: 1, unit: "clinic session" },
+    { value: 1, unit: "day", system: "urn:clinic", code: "day-block" },
+    { value: 1, unit: "day", system: "urn:clinic" },
+    { value: 1, unit: "day", code: "day-block" },
+    { value: 1, unit: "day", system: "http://unitsofmeasure.org" },
+    { value: 1, unit: "day", code: "d" }
+  ])("retains unknown and independently supplied period identity %j", period => {
+    const input: FhirDosage[] = [{ maxDosePerPeriod: [{ numerator: { value: 2, unit: "tab" }, denominator: period }] }];
+    const before = structuredClone(input);
+    const wire = toDosageDetails(input);
+    expect(wire.step[0].component[0].safety!.doseLimit![0].period).toEqual(period);
+    expect(toFhirR5Dosages(JSON.parse(JSON.stringify(wire)))[0].maxDosePerPeriod).toEqual(input[0].maxDosePerPeriod);
     expect(input).toEqual(before);
   });
 });

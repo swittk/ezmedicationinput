@@ -7576,7 +7576,8 @@ describe("round59 interop live wire ownership", () => {
         if (site) expect(wire.step![0].component[0].site).toEqual(site);
         if (!ratio.numerator || !ratio.denominator) expect(limits).toBeUndefined();
         else expect(limits).toEqual([{ id: ratio.id, ...(ratio.extension ? { extension: ratio.extension } : {}),
-          scope: "period", valueQuantity: ratio.numerator, period: ratio.denominator }]);
+          scope: "period", valueQuantity: ratio.numerator,
+          period: { ...ratio.denominator, system: "http://unitsofmeasure.org", code: "d" } }]);
         const rows = toFhirR5Dosages(persist(wire));
         if (!ratio.numerator || !ratio.denominator) {
           expect(rows[0].maxDosePerPeriod).toBeUndefined();
