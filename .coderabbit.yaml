@@ -57,6 +57,7 @@ reviews:
     - "!test/thai-complex.spec.ts"
     - "!test/topical-cosmetic-dogfood.spec.ts"
     - "!test/parallel-regimens.spec.ts"
+    - "!test/advanced-composition-followup.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |
