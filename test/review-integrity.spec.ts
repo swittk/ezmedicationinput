@@ -1,5 +1,5 @@
 import { parseBodySiteSpatialRelationExtension, buildBodySiteSpatialRelationExtension, BODY_SITE_SPATIAL_RELATION_EXTENSION_URL } from "../src/body-site-spatial";
-import type { FhirR6Extension } from "../src/types";
+import { FhirDayOfWeek, type FhirR6Extension } from "../src/types";
 import r6SnapshotContract from "../fhir/r6/official-snapshot1-20261113-contract.json";
 import {
   EventTiming,
@@ -3924,7 +3924,7 @@ describe("scoped warning ownership with a registered course provider", () => {
       const before = JSON.stringify(input);
       const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
       expect(text.match(/4 clinic administrations/gu)).toHaveLength(1);
-      expect(text.split(warning)).toHaveLength(3);
+      expect(text.split(warning)).toHaveLength(2);
       expect(text).not.toContain("Do not take the 1 tablet morning dose");
       expect(text).toContain("1 tablet orally at 8:00 am unless dizzy");
       const evening = text.match(/1 tablet orally at 8:00 pm[^;.]*[;.]?/u)?.[0];
@@ -7187,4 +7187,94 @@ describe("fresh structured import meaning and annotations", () => {
       expect(source).toEqual(before);
     }
   );
+});
+
+describe("review runtime preview ownership", () => {
+  const views = (course: ReturnType<typeof importCanonicalCourse>) => {
+    const projected = projectCanonicalCourse(course);
+    return [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)];
+  };
+  it.each([false, true])("does not infer a first dated repetition's empty gap, explicit start: %s", explicitStart => {
+    const relative = (value: number) => ({ contextCode: { coding: [{
+      system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start"
+    }] }, offsetDuration: { value, unit: "d", code: "d" } });
+    const component = (value: number, dated = false) => ({
+      doseAndRate: [{ doseQuantity: { value, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"],
+        ...(dated ? { boundsPeriod: { start: "2027-01-01" } } : {}) } }
+    });
+    const source: FhirR6DosageInstruction = { step: [
+      { count: 2, ...(explicitStart ? { start: relative(0) } : {}), end: relative(2), component: [component(1, true)] },
+      { start: relative(6), end: relative(8), component: [component(2)] }
+    ] };
+    for (const input of views(importCanonicalCourse(source))) {
+      const before = structuredClone(input);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const due = nextDueDoses(input, { from: "2027-01-03T00:00:00Z", timeZone: "UTC", limit: 20 });
+      expect(text).toContain("Perform this phase 2 times");
+      expect(text).toContain("starting 1 Jan 2027");
+      if (explicitStart) {
+        expect(text).toContain("No doses from 4 days after treatment start until 6 days after treatment start");
+        expect(due.filter(at => at.startsWith("2027-01-07") || at.startsWith("2027-01-08"))).toEqual([]);
+      } else {
+        expect(due).toContain("2027-01-07T08:00:00+00:00");
+        expect(due).toContain("2027-01-08T08:00:00+00:00");
+        expect(text).not.toContain("No doses");
+      }
+      expect(input).toEqual(before);
+    }
+  });
+  it.each([
+    { clocks: ["08:00:00", "20:00:00"], frequency: undefined, en: "every 1 week", th: "ทุก 1 สัปดาห์" },
+    { clocks: ["08:00:00"], frequency: undefined, en: "once weekly", th: "สัปดาห์ละครั้ง" },
+    { clocks: ["08:00:00", "20:00:00"], frequency: 1, en: "once weekly", th: "สัปดาห์ละ 1 ครั้ง" },
+    { clocks: ["08:00:00", "20:00:00"], frequency: 2, en: "twice weekly", th: "สัปดาห์ละ 2 ครั้ง" }
+  ])("preserves weekly clocks and authored frequency: %j", ({ clocks, frequency, en, th }) => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { period: 1, periodUnit: FhirPeriodUnit.Week, dayOfWeek: [FhirDayOfWeek.Monday],
+        timeOfDay: clocks, ...(frequency === undefined ? {} : { frequency }) } }
+    }] }] };
+    for (const input of views(importCanonicalCourse(source))) {
+      const before = structuredClone(input);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain(en);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(th);
+      if (frequency === undefined && clocks.length === 2) {
+        expect(text).not.toContain("once");
+        expect(nextDueDoses(input, { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z",
+          timeZone: "UTC", limit: 2 })).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00"]);
+      }
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.frequency).toBe(frequency);
+      expect(input).toEqual(before);
+    }
+  });
+  it.each([1, 2])("shares only repeated views of an authored warning occurrence, source count: %s", authoredCount => {
+    const warning = "If dizzy, do not take the 1-tablet morning dose";
+    const parsed = parseSig("Take 1 tablet at 08:00 and 20:00 for 4 doses. " + (warning + ". ").repeat(authoredCount).trim());
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.split("do not take the 1-tablet morning dose")).toHaveLength(authoredCount + 1);
+      expect(text).toContain("1 tablet orally at 8:00 am unless dizzy");
+    }
+  });
+  it("keeps full warning defaults for standalone members and custom callbacks", () => {
+    const warning = "If dizzy, do not take the 1-tablet morning dose";
+    const parsed = parseSig("Take 1 tablet at 08:00 and 20:00 for 4 doses. " + warning + ".");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input);
+      for (const member of course.stages[0].administrations) {
+        const standalone = { kind: "course" as const, stages: [{ administrations: [member] }] };
+        expect(formatSig(standalone, "long", { locale: "en", realizationMode: "normalized" }).split(warning)).toHaveLength(2);
+      }
+      const defaults: string[] = [];
+      formatSig(input, "long", { locale: "en", realizationMode: "normalized", i18n: { formatLong(context) {
+        defaults.push(context.defaultText);
+        expect(context.formatDefault("long")).toBe(context.defaultText);
+        return context.defaultText;
+      } } });
+      expect(defaults).toHaveLength(2);
+      for (const text of defaults) expect(text.split(warning)).toHaveLength(2);
+    }
+  });
 });

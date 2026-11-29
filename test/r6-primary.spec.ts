@@ -6761,11 +6761,11 @@ describe("conditional warning ownership on fresh projections", () => {
         expect(evening.predicate).toBeUndefined();
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-        expect(en.split(warning)).toHaveLength(3);
+        expect(en.split(warning)).toHaveLength(2);
         expect(en).not.toContain("Do not take the 1 tablet morning dose");
         expect(en).toContain("1 tablet orally at 8:00 am unless");
         expect(en).toContain("1 tablet orally at 8:00 pm");
-        expect(th.match(/ห้ามรับประทาน/gu)).toHaveLength(2);
+        expect(th.match(/ห้ามรับประทาน/gu)).toHaveLength(1);
         expect(th).not.toContain("ห้ามรับประทาน the 1 tablet morning dose");
         expect(th).toContain("1 เม็ด เวลา 08:00");
         expect(th).toContain("1 เม็ด เวลา 20:00");

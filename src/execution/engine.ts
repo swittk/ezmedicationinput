@@ -2567,6 +2567,7 @@ function quantityAllowanceEligibility(
   eligibility = (options as PhaseCountOptions).calendarEligibility
 ): (date: Date) => boolean {
   let accept: ChronologicalAcceptor | undefined;
+  let prior: number[] | undefined;
   let serial = 0;
   const quota: CycleEventQuota = { remaining: undefined };
   return date => {
@@ -2576,10 +2577,11 @@ function quantityAllowanceEligibility(
     // occupy their authored weekly position without being committed twice.
     if ((options as PhaseCountOptions).countedActualTimes?.has(at)) return true;
     if (!accept) {
-      const prior = (options.priorDoseTimes ?? []).map(value => coerceDate(value, "priorDoseTimes").getTime());
+      prior = (options.priorDoseTimes ?? []).map(value => coerceDate(value, "priorDoseTimes").getTime());
       if (prior.length > 1) prior.sort((left, right) => left - right);
       accept = chronologicalCapAcceptor(prior, zone, context, requireExactPeriod, false);
     }
+    if (prior?.length && prior[upperBoundTimestamp(prior, at) - 1] === at) return true;
     return accept({ at, iso: formatZonedIso(date, zone), key: "calendar", member: dosage, quota, serial: serial++ });
   };
 }
@@ -3569,6 +3571,8 @@ interface UncommittedCycleEvent extends ChronologicalEvent {
   key: string;
   member: CanonicalAdministration;
   quota: CycleEventQuota;
+  /** Source-calendar frequency allowance, shared by this period's clock opportunities. */
+  calendarAllowance?: CycleCountAllowance;
   /** Actual administration history, already charged to the quantity ledger. */
   recorded?: true;
   /** Accepted total amount, including target multiplication, for ranged supply. */
@@ -3596,6 +3600,8 @@ interface CycleEventQuota extends CycleCountAllowance {
   historyEnd?: number;
   recordedTimes?: number[];
   recordedIndex?: number;
+  /** Source calendar allowances travel with opportunities to the shared acceptor. */
+  calendarAllowances?: Map<number, CycleCountAllowance>;
   /** Actual history replaces inferred past opportunities for this resolved phase. */
   hasActualHistory?: true;
   /** Chronological replay must not spend a recorded instant again as a planned clock. */
@@ -3942,8 +3948,14 @@ function scheduleTreatmentRelativeCourse(
         localOptions.priorCount = member.priorCount;
         localOptions.eligibleFrom = member.allowanceStart;
         if (eventStatus) localOptions.explicitEventStatus = eventStatus;
-        if (collect) localOptions.priorDoseTimes = undefined;
-        else if (rollingUsage)
+        if (collect) {
+          localOptions.priorDoseTimes = undefined;
+          if (originalRepeat?.periodUnit === DurationUnit.Week && originalRepeat.frequency !== undefined) {
+            localOptions.deferredCalendarAllowances = quota.calendarAllowances = new Map();
+            if (!localOptions.countedActualTimes && options.priorDoseTimes?.length)
+              localOptions.countedActualTimes = new Set(options.priorDoseTimes.map(value => coerceDate(value, "priorDoseTimes").getTime()));
+          }
+        } else if (rollingUsage)
           localOptions.priorDoseTimes = rollingPriorTimes(rollingUsage, key, options.priorDoseTimes);
         if (member.countEligibilityStart) localOptions.countEligibilityStart = member.countEligibilityStart;
         if ((deferred || shared) && collect) {
@@ -4159,6 +4171,7 @@ function maximumTimedRangePlan(
     values.push(at);
   }
   const futureCounts = new Map<CycleCountAllowance, number>();
+  let calendarCounts: Map<CycleCountAllowance, { future: number; past: number }> | undefined;
   const futureBuckets = occurrence ? new Map<string, number>() : undefined;
   const capPartitions: Array<{ width: number; maximum: number; bucket: number; slots: number; last: number; total: number }> = [];
   // A member-specific cap constrains its own event, not every event in the
@@ -4182,6 +4195,11 @@ function maximumTimedRangePlan(
       futureCounts.set(cycleCountAllowance(event.quota), (futureCounts.get(cycleCountAllowance(event.quota)) ?? 0) + 1);
       if (futureBuckets) futureBuckets.set(bucket, (futureBuckets.get(bucket) ?? 0) + 1);
       firstFuture = Math.min(firstFuture, event.at);
+      if (event.calendarAllowance) {
+        const counts = (calendarCounts ??= new Map()).get(event.calendarAllowance) ?? { future: 0, past: 0 };
+        counts.future++;
+        calendarCounts.set(event.calendarAllowance, counts);
+      }
       // Every partition spans less than a rolling window. Its supply is
       // bounded by both the cap and its actual available dose slots.
       for (const partition of capPartitions) {
@@ -4207,6 +4225,8 @@ function maximumTimedRangePlan(
     required.add(event);
     pastQuotaCounts ??= new Map();
     pastQuotaCounts.set(cycleCountAllowance(event.quota), (pastQuotaCounts.get(cycleCountAllowance(event.quota)) ?? 0) + 1);
+    const calendar = event.calendarAllowance && calendarCounts?.get(event.calendarAllowance);
+    if (calendar) calendar.past++;
     if (occurrence) {
       const bucket = occurrenceCapBucketKey(new Date(event.at), occurrence, zone);
       pastBucketCounts ??= new Map();
@@ -4221,6 +4241,16 @@ function maximumTimedRangePlan(
     const remaining = allowance === undefined ? count
       : Math.max(0, allowance - (pastQuotaCounts?.get(quota) ?? 0));
     upper += Math.min(count, remaining) * range.high;
+  }
+  if (calendarCounts) {
+    let calendarUpper = 0, otherSlots = 0;
+    for (const count of futureCounts.values()) otherSlots += count;
+    for (const [allowance, counts] of calendarCounts) {
+      otherSlots -= counts.future;
+      calendarUpper += Math.min(counts.future,
+        Math.max(0, (ledger.quotas.get(allowance) ?? Infinity) - counts.past)) * range.high;
+    }
+    upper = Math.min(upper, calendarUpper + otherSlots * range.high);
   }
   if (occurrence && futureBuckets) {
     let occurrenceUpper = 0;
@@ -4304,6 +4334,8 @@ function maximumTimedRangePlan(
       if (++states > MAX_CAPACITY_STATES) capacityComplexity();
       const event = candidates[index], quota = cycleCountAllowance(event.quota), quotaCount = usedQuota.get(quota) ?? 0;
       const quotaMax = ledger.quotas.get(quota), bucket = buckets[index];
+      const calendar = event.calendarAllowance, calendarCount = calendar ? usedQuota.get(calendar) ?? 0 : 0;
+      const calendarMax = calendar ? ledger.quotas.get(calendar) : undefined;
       const bucketCount = usedBucket.get(bucket) ?? 0;
       let occurrenceUsed = bucketCount + supplied[index];
       if (rollingOccurrence) {
@@ -4312,10 +4344,13 @@ function maximumTimedRangePlan(
         for (let prior = chosen.length - 1; prior >= 0 && chosen[prior].at > since; prior--) occurrenceUsed++;
       }
       if ((quotaMax === undefined || quotaCount < quotaMax) &&
+          (calendarMax === undefined || calendarCount < calendarMax) &&
           (!authoredOccurrence || occurrenceUsed < authoredOccurrence.max)) {
         chosen.push(event); usedQuota.set(quota, quotaCount + 1); usedBucket.set(bucket, bucketCount + 1);
+        if (calendar) usedQuota.set(calendar, calendarCount + 1);
         if (consider(chosen) && bestQuantity < upper - 1e-9) explore(index + 1);
         chosen.pop(); usedQuota.set(quota, quotaCount); usedBucket.set(bucket, bucketCount);
+        if (calendar) usedQuota.set(calendar, calendarCount);
       }
       if (bestQuantity >= upper - 1e-9 || required.has(event)) return;
     }
@@ -4432,6 +4467,8 @@ function chronologicalCapAcceptor(
       state.rangePlan.candidates.push(event);
       if (!state.rangePlan.quotas.has(allowance))
         state.rangePlan.quotas.set(allowance, allowance.remaining);
+      if (event.calendarAllowance && !state.rangePlan.quotas.has(event.calendarAllowance))
+        state.rangePlan.quotas.set(event.calendarAllowance, event.calendarAllowance.remaining);
       const shared = event.quota.shared;
       if (shared && event.at >= from) {
         const range = state.range!;
@@ -4474,7 +4511,8 @@ function chronologicalCapAcceptor(
         }
       }
     }
-    if (allowance.remaining !== undefined && allowance.remaining <= 0) return false;
+    if (allowance.remaining !== undefined && allowance.remaining <= 0 ||
+        event.calendarAllowance?.remaining === 0) return false;
     const at = event.at;
     const quantity = memberRange?.low;
     if (memberRange && state.remainingQuantity !== undefined && at >= from &&
@@ -4520,6 +4558,7 @@ function chronologicalCapAcceptor(
       if (state.occurrenceUsed + past >= occurrence.max) return false;
     }
     if (allowance.remaining !== undefined) allowance.remaining--;
+    if (event.calendarAllowance?.remaining !== undefined) event.calendarAllowance.remaining--;
     state.rangePlan?.selected.push(event);
     if (state.remainingQuantity !== undefined && at >= from) state.remainingQuantity -= quantity!;
     if (state.caps.length || state.memberCaps) {
@@ -4670,8 +4709,11 @@ function chronologicalRepeatedEvents(
       }
       quota.recordedTimes = undefined;
     }
-    if (at !== undefined && iso !== undefined && (!until || at < until.getTime()))
-      queue.push({ at, iso, key, member, quota, serial: serial++ });
+    if (at !== undefined && iso !== undefined && (!until || at < until.getTime())) {
+      const event: UncommittedCycleEvent = { at, iso, key, member, quota, serial: serial++ };
+      if (quota.calendarAllowances) event.calendarAllowance = quota.calendarAllowances.get(at);
+      queue.push(event);
+    }
     return queuedActual;
   };
   const quantityEstimation = (options as PhaseCountOptions).quantityEstimation === true;
@@ -5174,6 +5216,8 @@ type PhaseCountOptions = NextDueDoseOptions & {
   eligibleFrom?: Date;
   /** Existing calendar and clinical eligibility, checked before a recurring allowance is spent. */
   calendarEligibility?: (date: Date) => boolean;
+  /** Ranged supply chooses quantities and recurring frequency together. The clock walk owns these period identities. */
+  deferredCalendarAllowances?: Map<number, CycleCountAllowance>;
   /** Original query floor for PRN and actual-history phase replay. */
   prnOpportunityFrom?: Date;
   /** Actual doses already owned by history, excluded before nominal replay admission. */
@@ -6012,7 +6056,9 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
             results.push(iso);
           }
           return results.length >= effectiveLimit;
-        }, structuralOpening, clockOrigin, calendarEligibility);
+        }, structuralOpening, clockOrigin, calendarEligibility,
+        (options as PhaseCountOptions).deferredCalendarAllowances,
+        (options as PhaseCountOptions).countedActualTimes);
       return results.slice(0, effectiveLimit);
     }
   }
@@ -6046,6 +6092,8 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
       orderedAt: effectiveOrderedAt,
       eligibleFrom: structuralOpening,
       calendarEligibility,
+      deferredCalendarAllowances: (options as PhaseCountOptions).deferredCalendarAllowances,
+      countedActualTimes: (options as PhaseCountOptions).countedActualTimes,
       limit: effectiveLimit,
       defaultClock: inferredLocalClock(baseTime, timeZone),
       calendarDays,
@@ -6783,6 +6831,8 @@ type DayFilteredPeriodSeriesOptions = {
   orderedAt?: Date | null;
   eligibleFrom?: Date;
   calendarEligibility?: (date: Date) => boolean;
+  deferredCalendarAllowances?: Map<number, CycleCountAllowance>;
+  countedActualTimes?: ReadonlySet<number>;
   limit: number;
   defaultClock?: string;
   calendarDays?: CalendarDaySelection;
@@ -6804,7 +6854,7 @@ type DayFilteredPeriodSeriesOptions = {
  */
 function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions): string[] {
   const { recurrence: repeat, timeZone, dayFilter, anchorDay, from, to,
-    orderedAt, eligibleFrom, calendarEligibility, limit, defaultClock, calendarDays } = options;
+    orderedAt, eligibleFrom, calendarEligibility, deferredCalendarAllowances, countedActualTimes, limit, defaultClock, calendarDays } = options;
   if (limit <= 0) return [];
   const results: string[] = [];
   const seen = new Set<string>();
@@ -6814,7 +6864,7 @@ function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions
       const iso = formatZonedIso(at, timeZone);
       if (!seen.has(iso)) { seen.add(iso); results.push(iso); }
       return results.length >= limit;
-    }, eligibleFrom, undefined, calendarEligibility);
+    }, eligibleFrom, undefined, calendarEligibility, deferredCalendarAllowances, countedActualTimes);
   return results;
 }
 /** Resolved clock entries are sorted by dayShift. The last entry determines
@@ -6848,7 +6898,9 @@ function visitClockOccurrences(
   from: Date, orderedAt: Date | null, courseEnd: Date | null | undefined,
   timeZone: string, effectiveLimit: number, dayFilter: Set<string>, enforceDayFilter: boolean,
   calendarDays: CalendarDaySelection | undefined, emit: (at: Date) => boolean,
-  eligibleFrom?: Date, clockOrigin?: Date, calendarEligibility?: (date: Date) => boolean
+  eligibleFrom?: Date, clockOrigin?: Date, calendarEligibility?: (date: Date) => boolean,
+  deferredCalendarAllowances?: Map<number, CycleCountAllowance>,
+  countedActualTimes?: ReadonlySet<number>
 ): void {
   const fromTime = from.getTime();
   const orderedTime = orderedAt?.getTime();
@@ -6879,14 +6931,25 @@ function visitClockOccurrences(
   }
   let selectedPeriod = -1;
   let selectedTimes: Set<number> | undefined;
+  const periodAllowances = deferredCalendarAllowances && periodFrequency !== undefined
+    ? new WeakMap<Set<number>, CycleCountAllowance>() : undefined;
   // Shifted anchors can interlace adjacent source days. Keep their existing
   // chronological merge before either the period allowance or result limit.
   const pending = firstShift !== expanded[expanded.length - 1].dayShift || elapsedRange?.differingOffsets
     ? new ChronologicalQueue<{ at: number; date: Date; serial: number; allowance?: Set<number> }>() : undefined;
   const admit = (date: Date, at: number, allowance?: Set<number>): boolean => {
     if (allowance) {
-      if (allowance.has(at) || allowance.size >= periodFrequency!) return false;
+      if (allowance.has(at) || !deferredCalendarAllowances && allowance.size >= periodFrequency!) return false;
       if (calendarEligibility && !calendarEligibility(date)) return false;
+      if (deferredCalendarAllowances) {
+        let quota = periodAllowances!.get(allowance);
+        if (!quota) periodAllowances!.set(allowance,
+          quota = deferredCalendarAllowances.get(at) ?? { remaining: periodFrequency! });
+        if (!deferredCalendarAllowances.has(at)) {
+          deferredCalendarAllowances.set(at, quota);
+          if (countedActualTimes?.has(at)) quota.remaining = Math.max(0, quota.remaining! - 1);
+        }
+      }
       allowance.add(at);
     }
     return at >= fromTime && emit(date);
@@ -6911,7 +6974,7 @@ function visitClockOccurrences(
         selectedPeriod = period;
         // Queued events retain their source period's allowance across a boundary.
         // The direct chronological path reuses one Set.
-        if (!selectedTimes || pending) selectedTimes = new Set<number>();
+        if (!selectedTimes || pending || deferredCalendarAllowances) selectedTimes = new Set<number>();
         else selectedTimes.clear();
       }
     }
@@ -7444,8 +7507,11 @@ function measureRangedSchedule(
   };
   const eventStatus: ExplicitEventStatus | undefined = dosage.schedule?.explicitEvents?.length
     ? { possible: false, from } : undefined;
+  const calendarAllowances = repeat?.periodUnit === DurationUnit.Week && repeat.frequency !== undefined
+    ? new Map<number, CycleCountAllowance>() : undefined;
   const candidates = nextDueDoses(execution, {
     ...options, from: begin, orderedAt: origin, priorCount: undefined,
+    deferredCalendarAllowances: calendarAllowances, countedActualTimes: countedActual,
     explicitEventStatus: eventStatus,
     priorDoseTimes: undefined, limit: 10000, quantityEstimation: true,
     evaluateCondition: options.evaluateCondition ?? (() => true),
@@ -7453,12 +7519,22 @@ function measureRangedSchedule(
   if (candidates.length === 10000 && Date.parse(candidates[9999]) < end.getTime())
     throw new MedicationQuantityCalculationError("schedule-horizon-too-dense",
       "More than 10,000 administrations could occur in the requested supply window. Use a shorter calculation window.");
+  // The clock owner also visits earlier opportunities in this same source
+  // period. They retain their allowance when a query starts later in the week.
+  let opportunities = candidates;
+  if (calendarAllowances?.size) {
+    const earlier: string[] = [];
+    for (const at of calendarAllowances.keys())
+      if (at < begin.getTime()) earlier.push(formatZonedIso(new Date(at), zone));
+    if (earlier.length) opportunities = earlier.concat(candidates);
+  }
   const accepted: UncommittedCycleEvent[] = [];
   let provisionalFutureCount = 0;
-  for (let index = 0; index < candidates.length; index++) {
-    const iso = candidates[index], at = Date.parse(iso);
+  for (let index = 0; index < opportunities.length; index++) {
+    const iso = opportunities[index], at = Date.parse(iso);
     if (countedActual?.has(at)) continue;
     const event: UncommittedCycleEvent = { at, iso, key: "range", member: dosage, quota, serial: index };
+    if (calendarAllowances) event.calendarAllowance = calendarAllowances.get(at);
     if (accept(event)) {
       accepted.push(event);
       if (at >= from.getTime()) provisionalFutureCount++;

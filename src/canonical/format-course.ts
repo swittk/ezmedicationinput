@@ -540,12 +540,13 @@ function previewCourseWindows(
     if (selected && !members.length && step.administrations.length > 0) continue;
     if (step.start || step.end) hasTimedStages = true;
     // A selectable member has the same opening after its choice is resolved.
-    // Any such opening can shorten a nominal course-wide no-dose window.
-    const datedStart = !step.start && included > 0 && members.some(member => {
+    // An initial dated opening also leaves its span relative to treatment start
+    // unresolved here. Neither can license a nominal course-wide no-dose window.
+    const datedStart = !step.start && members.some(member => {
       const selected = member.choice ? { ...member, choice: undefined } : member;
       return administrationHasDatedStart(selected) || administrationHasDatedSelectedStart(selected);
     });
-    if (datedStart) {
+    if (datedStart && included > 0) {
       // A calendar replacement can precede the nominal relative end. Without
       // an order date, preview cannot state that nominal end as the actual cut.
       const previous = windows[windows.length - 1];
@@ -557,7 +558,7 @@ function previewCourseWindows(
     // The authored calendar date can open a successor before its predecessor's
     // nominal end; it cannot be described by an inherited treatment-day offset.
     const start = step.start ? treatmentStepOffsetDays(step.start)
-      : included === 0 ? 0 : datedStart ? undefined : priorEndDays;
+      : datedStart ? undefined : included === 0 ? 0 : priorEndDays;
     const startAnchor = step.start?.anchor ?? (included === 0 ? "treatment-start" : priorEndAnchor);
     const endAnchor = step.end?.anchor, end = treatmentStepOffsetDays(step.end);
     const choiceDependentStart = !step.start && priorOptional;
@@ -729,7 +730,7 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
 function sharedInstructionDisplayView(clause: CanonicalSigClause, source: string) {
   const graph = clause.instructionGraph;
   if (!graph?.actions.length || !graph.coverage?.complete || graph.opaqueSpans?.length ||
-      graph.primaryAdministrationSpan || !graph.primaryOwnership ||
+      !graph.primaryOwnership ||
       graph.primaryOwnership.administrationActionIndex !== undefined || graph.primaryOwnership.dose ||
       clause.patientInstruction || !graph.sourceText ||
       graph.actions.some(action => action.force !== AdviceForce.Warning)) return undefined;

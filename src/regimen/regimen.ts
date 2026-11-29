@@ -654,9 +654,14 @@ export function scopeSequentialPhaseSemantics(
         }
       } else {
         relativePhaseStarts.set(edge.to, null);
-        // An exact elapsed/calendar-unit phase cannot be collapsed into civil
-        // days. Its existing execution completion owns the following pause.
-        if (phasePauseDays && schedules.length && schedules.every(hasExactScheduleDuration)) {
+        // A counted or elapsed/calendar-unit phase keeps its actual completion
+        // in execution. The terminal pause displaces that same shared boundary.
+        if (phasePauseDays && schedules.length && schedules.every(schedule => {
+          const count = schedule?.sharedCount ?? schedule;
+          return hasExactScheduleDuration(schedule) || count?.count !== undefined &&
+            Number.isInteger(count.count) && count.count > 0 &&
+            (count.countMax === undefined || count.countMax === count.count);
+        })) {
           for (const member of next) {
             const clause = states[member]?.primaryClause;
             const schedule = clause?.schedule;

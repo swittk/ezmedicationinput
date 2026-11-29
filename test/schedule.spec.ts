@@ -7486,3 +7486,113 @@ describe("calendar admission and treatment origin ownership", () => {
     }
   });
 });
+
+describe("review runtime weekly allowance and counted pause ownership", () => {
+  const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 6 };
+  const views = (course: CanonicalCourse) => {
+    const projected = projectCanonicalCourse(course);
+    return [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)];
+  };
+  const weekly = (cap: number, weeks = 1): FhirDosage => ({
+    doseAndRate: [{ doseRange: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }],
+    timing: { repeat: { frequency: 1, period: weeks, periodUnit: Unit.Week,
+      dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], timeOfDay: ["09:00:00"] } },
+    maxDosePerPeriod: [{ numerator: { value: cap, unit: "tab" }, denominator: { value: 48, unit: "h" } }]
+  });
+  it.each([
+    { recorded: false, cap: 2, weeks: 1 }, { recorded: true, cap: 2, weeks: 1 },
+    { recorded: true, cap: 3, weeks: 1 }, { recorded: false, cap: 2, weeks: 2 },
+    { recorded: true, cap: 2, weeks: 2 }
+  ])("selects a complete weekly range only after admission: %j", ({ recorded, cap, weeks }) => {
+    const options = { ...query, priorDoseTimes: recorded ? ["2026-01-04T09:00:00Z"] : [] };
+    for (const dosage of views(importCanonicalCourse(weekly(cap, weeks)))) {
+      const before = structuredClone(dosage);
+      // Thursday can supply the upper dose even when Monday fits only the lower dose.
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 7 * weeks, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "maximum" });
+      expect(nextDueDoses(dosage, { ...options, limit: 1 })).toEqual([
+        recorded && cap === 2 ? "2026-01-08T09:00:00+00:00" : "2026-01-05T09:00:00+00:00"
+      ]);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each([false, true])("retains the weekly allowance on a late query, recorded Monday: %s", recorded => {
+    for (const dosage of views(importCanonicalCourse(weekly(2)))) {
+      const options = { ...query, from: "2026-01-08T00:00:00Z",
+        priorDoseTimes: recorded ? ["2026-01-05T09:00:00Z"] : [] };
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 3, durationUnit: Unit.Day }).totalUnits).toBe(0);
+      expect(nextDueDoses(dosage, { ...options, limit: 1 })).toEqual(["2026-01-12T09:00:00+00:00"]);
+    }
+  });
+  it.each(["for 3 doses", "for 3 days"])("keeps a terminal two-day HOLD after a phase %s", length => {
+    const source = `Take 1 tablet daily at 08:00 ${length}, then HOLD for 2 days, then take 2 tablets daily at 08:00`;
+    const parsed = parsePublicSig(source);
+    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(dosage), course = importCanonicalCourse(dosage);
+      if (length === "for 3 doses")
+        expect(course.stages[1].start).toMatchObject({ anchor: "previous-phase-end", displacement: { value: 2, unit: "d" } });
+      expect(nextDueDoses(dosage, query)).toEqual([5, 6, 7, 10, 11, 12].map(day =>
+        `2026-01-${String(day).padStart(2, "0")}T08:00:00+00:00`));
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 7, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(dosage).toEqual(before);
+    }
+  });
+
+  it.each(["course-cycle", "stage-repeat", "shared-count"] as const)(
+    "uses the same admitted weekly range in a %s", form => {
+      const original = importCanonicalCourse(weekly(2));
+      const member = original.stages[0].administrations[0];
+      const stage = { ...original.stages[0],
+        end: { anchor: "treatment-start" as const, displacement: { value: 7, unit: "d" } },
+        ...(form === "stage-repeat" ? { count: 2 } : {}),
+        administrations: form === "shared-count" ? [{ ...member, schedule: { ...member.schedule,
+          recurrence: { ...member.schedule!.recurrence, sharedCount: { groupId: "weekly", count: 1 } } } }] : [member]
+      };
+      const course: CanonicalCourse = { ...original, stages: [stage],
+        ...(form === "course-cycle" ? { cycleInterval: { value: 7, unit: "d" }, cycleCount: 2 } : {}) };
+      const options = { ...query, priorDoseTimes: ["2026-01-04T09:00:00Z"], limit: 2 };
+      for (const dosage of views(course)) {
+        const before = structuredClone(dosage);
+        expect(calculateTotalUnits({ dosage, ...options, durationValue: 14, durationUnit: Unit.Day }))
+          .toMatchObject({ totalUnits: form === "shared-count" ? 2 : 4, unit: "tab", quantityKind: "maximum" });
+        expect(nextDueDoses(dosage, options)).toEqual(form === "shared-count"
+          ? ["2026-01-08T09:00:00+00:00"]
+          : ["2026-01-08T09:00:00+00:00", "2026-01-12T09:00:00+00:00"]);
+        expect(dosage).toEqual(before);
+      }
+    }
+  );
+
+  it("retains non-weekly opportunities beside a weekly allowance in one shared range plan", () => {
+    const sharedCount = { groupId: "mixed-weekly", count: 2 };
+    const member: CanonicalAdministration = { kind: "administration",
+      amounts: [{ range: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }],
+      limits: [{ scope: "period", amount: { value: 3, unit: "tab" }, period: { value: 7, unit: "d" } }],
+      schedule: { recurrence: { sharedCount, frequency: 1, period: 1, periodUnit: Unit.Week,
+        dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], clocks: ["09:00:00"] } } };
+    const course: CanonicalCourse = { kind: "course", stages: [{
+      end: { anchor: "treatment-start", displacement: { value: 7, unit: "d" } }, administrations: [
+        member, { ...member, schedule: { recurrence: { sharedCount, frequency: 1, period: 1,
+          periodUnit: Unit.Day, clocks: ["20:00:00"] } } }
+      ]
+    }] };
+    for (const dosage of views(course)) {
+      const before = structuredClone(dosage);
+      // Two administrations can share three tablets without treating the
+      // daily member as another use of the weekly member's own frequency.
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 3, unit: "tab", quantityKind: "maximum" });
+      expect(dosage).toEqual(before);
+    }
+  });
+  it("retains counted completion without a terminal pause", () => {
+    const parsed = parsePublicSig("Take 1 tablet daily at 08:00 for 3 doses, then take 2 tablets daily at 08:00");
+    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      expect(nextDueDoses(dosage, query)).toEqual([5, 6, 7, 8, 9, 10].map(day =>
+        `2026-01-${String(day).padStart(2, "0")}T08:00:00+00:00`));
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: Unit.Day }).totalUnits).toBe(11);
+    }
+  });
+});

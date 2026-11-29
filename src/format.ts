@@ -151,8 +151,8 @@ export function frequencyDisplay(
       if (frequency === undefined && frequencyMax !== undefined) mode = "calendar-maximum";
       else if (frequency !== undefined && frequencyMax !== undefined && frequencyMax !== frequency)
         mode = "calendar-range";
-      else if (frequency === undefined && periodUnit === FhirPeriodUnit.Month &&
-          (schedule?.dayOfWeek?.length ?? 0) > 1) mode = "period";
+      else if (frequency === undefined && ((schedule?.timeOfDay?.length ?? 0) > 1 ||
+          periodUnit === FhirPeriodUnit.Month && (schedule?.dayOfWeek?.length ?? 0) > 1)) mode = "period";
       else if (frequency === undefined && (
         periodUnit === FhirPeriodUnit.Week && (schedule?.dayOfWeek?.length ?? 0) > 1 ||
         periodUnit === FhirPeriodUnit.Month && (schedule?.dayOfMonth?.length ?? 0) > 1
