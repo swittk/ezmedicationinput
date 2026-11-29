@@ -838,67 +838,78 @@ function frequencyRangeConnector(token: Token | undefined): boolean {
   return RANGE_CONNECTORS.has(lower) || FREQUENCY_ALTERNATIVE_CONNECTORS.has(lower);
 }
 
+/** A complete frequency range owns its low cardinal before scalar count rules. */
+function separatedFrequencyRangeAt(context: HpsgClauseContext, start: number) {
+  const lowToken = tokensAvailable(context, start, 1)?.[0];
+  const connector = context.tokens[start + 1];
+  const highToken = context.tokens[start + 2];
+  if (!lowToken || !connector || !highToken || !frequencyRangeConnector(connector)) return undefined;
+
+  const low = frequencyCardinalValue(lowToken);
+  const high = frequencyCardinalValue(highToken);
+  if (low === undefined || high === undefined || high <= 0 || high < low) return undefined;
+
+  let cursor = start + 3;
+  const consumed = [lowToken, connector, highToken];
+  const timesToken = context.tokens[cursor];
+  if (
+    timesToken &&
+    !context.state.consumed.has(timesToken.index) &&
+    FREQUENCY_TIMES_WORDS.has(normalizeTokenLower(timesToken))
+  ) {
+    consumed.push(timesToken);
+    cursor += 1;
+  } else if (
+    !(normalizeTokenLower(lowToken) in FREQUENCY_SIMPLE_WORDS) ||
+    !(normalizeTokenLower(highToken) in FREQUENCY_SIMPLE_WORDS)
+  ) {
+    return undefined;
+  }
+
+  let unit: FhirPeriodUnit | undefined;
+  let when: EventTiming | undefined;
+  const next = context.tokens[cursor];
+  const nextLower = next ? normalizeTokenLower(next) : "";
+  if (next && (SCHEDULE_UNIT_SEPARATOR_TOKENS.has(nextLower) || FREQUENCY_CONNECTOR_WORDS.has(nextLower))) {
+    const unitToken = context.tokens[cursor + 1];
+    const mapped = unitToken
+      ? mapIntervalUnit(normalizeTokenLower(unitToken)) ?? mapFrequencyAdverb(normalizeTokenLower(unitToken))
+      : undefined;
+    if (mapped && unitToken) {
+      consumed.push(next, unitToken);
+      unit = mapped;
+      when = DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(unitToken));
+    }
+  } else if (next) {
+    const mapped = mapFrequencyAdverb(nextLower) ?? mapIntervalUnit(nextLower);
+    if (mapped) {
+      consumed.push(next);
+      unit = mapped;
+      when = DAYPART_INTERVAL_TOKENS.get(nextLower);
+    }
+  }
+  if (!unit) return undefined;
+
+  const normalized = normalizePeriodValue(1, unit);
+  return { tokens: consumed, schedule: {
+    frequency: low,
+    frequencyMax: high,
+    period: normalized.value,
+    periodUnit: normalized.unit,
+    ...(when ? { when: [when] } : {})
+  } };
+}
+
 export function separatedFrequencyRangeRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.separatedFrequencyRange", (context, start) => {
-    const lowToken = tokensAvailable(context, start, 1)?.[0];
-    const connector = context.tokens[start + 1];
-    const highToken = context.tokens[start + 2];
-    if (!lowToken || !connector || !highToken || !frequencyRangeConnector(connector)) return [];
-
-    const low = frequencyCardinalValue(lowToken);
-    const high = frequencyCardinalValue(highToken);
-    if (low === undefined || high === undefined || high <= 0 || high < low) return [];
-
-    let cursor = start + 3;
-    const consumed = [lowToken, connector, highToken];
-    const timesToken = context.tokens[cursor];
-    if (
-      timesToken &&
-      !context.state.consumed.has(timesToken.index) &&
-      FREQUENCY_TIMES_WORDS.has(normalizeTokenLower(timesToken))
-    ) {
-      consumed.push(timesToken);
-      cursor += 1;
-    } else if (
-      !(normalizeTokenLower(lowToken) in FREQUENCY_SIMPLE_WORDS) ||
-      !(normalizeTokenLower(highToken) in FREQUENCY_SIMPLE_WORDS)
-    ) {
-      return [];
-    }
-
-    let unit: FhirPeriodUnit | undefined;
-    const next = context.tokens[cursor];
-    const nextLower = next ? normalizeTokenLower(next) : "";
-    if (next && (SCHEDULE_UNIT_SEPARATOR_TOKENS.has(nextLower) || FREQUENCY_CONNECTOR_WORDS.has(nextLower))) {
-      const unitToken = context.tokens[cursor + 1];
-      const mapped = unitToken
-        ? mapIntervalUnit(normalizeTokenLower(unitToken)) ?? mapFrequencyAdverb(normalizeTokenLower(unitToken))
-        : undefined;
-      if (mapped && unitToken) {
-        consumed.push(next, unitToken);
-        unit = mapped;
-      }
-    } else if (next) {
-      const mapped = mapFrequencyAdverb(nextLower) ?? mapIntervalUnit(nextLower);
-      if (mapped) {
-        consumed.push(next);
-        unit = mapped;
-      }
-    }
-    if (!unit) return [];
-
-    const normalized = normalizePeriodValue(1, unit);
+    const range = separatedFrequencyRangeAt(context, start);
+    if (!range) return [];
     return [lexicalSign({
       type: "schedule-sign",
       rule: "hpsg.lex.schedule.separatedFrequencyRange",
-      tokens: consumed,
+      tokens: range.tokens,
       synsem: {
-        head: { schedule: {
-          frequency: low,
-          frequencyMax: high,
-          period: normalized.value,
-          periodUnit: normalized.unit
-        } },
+        head: { schedule: range.schedule },
         valence: {},
         cont: { clauseKind: "administration" }
       },
@@ -1241,6 +1252,9 @@ export function countFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (sawCue && sawCadenceContinuation && lower in FREQUENCY_SIMPLE_WORDS) {
         periodUnit = FhirPeriodUnit.Day;
       } else if (lower in FREQUENCY_SIMPLE_WORDS || sawCue) {
+        // The complete range owns its low cardinal; only a competing scalar
+        // count needs this check ("once or twice ...").
+        if (frequencyRangeConnector(context.tokens[start + 1]) && separatedFrequencyRangeAt(context, start)) return [];
         return [
           lexicalSign({
             type: "schedule-sign",

@@ -30,7 +30,7 @@ import { clinicalQuantityLexicalRule } from "../src/hpsg/rules/clinical-quantity
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
 import { inferMedicationLocale, registerMedicationLocaleDetector } from "../src/locale-detection";
 import { listMedicationSurfaceSegmenters, registerMedicationSurfaceSegmenter, splitMedicationScriptRuns } from "../src/lexer/surface-segmenter";
-import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, EventTiming, FhirPeriodUnit, type CanonicalInstructionGraph, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions, RouteCode, type FhirR6Dosage } from "../src/types";
+import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, EventTiming, FhirPeriodUnit, FhirDayOfWeek, type CanonicalInstructionGraph, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions, RouteCode, type FhirR6Dosage } from "../src/types";
 
 describe("multi-clause parsing", () => {
   it("returns batch shape and keeps first-item compatibility fields", () => {
@@ -5800,6 +5800,111 @@ describe("review 89b execution timing: distinct event and clock opportunities", 
         expect(recurrence?.anchors).toEqual([anchor]);
         expect(recurrence?.clocks).toEqual(explicitClock ? [clock] : undefined);
       }
+    }
+  });
+});
+
+
+describe("review 89b followup timing: authored calendar positions", () => {
+  it.each([undefined, 1, 2])("retains two weekly meal anchors with frequency %s", frequency => {
+    const raw: FhirR6DosageInstruction = { step: [{ component: [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { period: 1, periodUnit: FhirPeriodUnit.Week, dayOfWeek: [FhirDayOfWeek.Monday],
+        when: [EventTiming["Before Breakfast"], EventTiming["Before Dinner"]], ...(frequency === undefined ? {} : { frequency }) } }
+    }] }] };
+    const native = importCanonicalCourse(raw), projected = projectCanonicalCourse(native);
+    for (const input of [native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(english).toContain("breakfast"); expect(english).toContain("dinner"); expect(english).toContain("week");
+      expect(thai).toContain("อาหารเช้า"); expect(thai).toContain("อาหารเย็น"); expect(thai).toContain("สัปดาห์");
+      if (frequency === undefined) {
+        expect(english).not.toContain("once weekly"); expect(thai).not.toMatch(/สัปดาห์ละครั้ง|สัปดาห์ละ 1 ครั้ง/u);
+      } else {
+        expect(english).toContain(frequency === 1 ? "once weekly" : "twice weekly");
+        expect(thai).toContain(`สัปดาห์ละ ${frequency} ครั้ง`);
+      }
+      const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.frequency).toBe(frequency);
+      expect(recurrence?.anchors).toEqual([EventTiming["Before Breakfast"], EventTiming["Before Dinner"]]);
+    }
+  });
+  it("keeps an event and an independent clock in a weekly period-only preview", () => {
+    const supplied: FhirR6DosageInstruction = { step: [{ component: [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { period: 1, periodUnit: FhirPeriodUnit.Week, dayOfWeek: [FhirDayOfWeek.Monday],
+        when: [EventTiming.Night], timeOfDay: ["09:00:00"] } }
+    }] }] };
+    const course = importCanonicalCourse(supplied);
+    const text = formatSig(course, "long", { locale: "en", realizationMode: "normalized" });
+    expect(text).not.toContain("once weekly"); expect(text).toContain("night"); expect(text).toContain("9:00 am");
+    const options = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", eventClock: { [EventTiming.Night]: "22:00" } };
+    expect(nextDueDoses(course, { ...options, limit: 2 })).toEqual(["2026-01-05T09:00:00+00:00", "2026-01-05T22:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: course, ...options, durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 2, unit: "tab" });
+  });
+});
+
+describe("review 89b followup timing: counted shorthand identity", () => {
+  it.each([["q6h", "Q6H"], ["bid", "BID"], ["weekly", "WK"], ["qod", "QOD"]])("retains the three-use restriction for %s", (cadence, code) => {
+    const parsed = parsePublicSig(`Take 1 tablet ${cadence} for 3 doses`);
+    for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+      expect(native.stages[0].administrations[0].schedule?.recurrence?.count).toBe(3);
+      for (const timing of [projected.fhir[0].timing, projected.fhirNext.step![0].component[0].timing]) {
+        expect(timing?.repeat?.count).toBe(3);
+        expect(timing?.code?.coding).toContainEqual({ system: "urn:ezmedicationinput:CodeSystem:timing-shorthand", code });
+        expect(timing?.code?.coding?.some(coding => coding.system === "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation")).toBe(false);
+        expect(timing?.code?.text).toBe(code);
+      }
+      expect(nextDueDoses(input, { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 8 })).toHaveLength(3);
+    }
+  });
+  it("keeps a maximum count local without making its minimum exact", () => {
+    const parsed = parsePublicSig("Take 1 tablet q6h up to 3 doses");
+    for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+      expect(native.stages[0].administrations[0].schedule?.recurrence).toMatchObject({ countMax: 3 });
+      expect(native.stages[0].administrations[0].schedule?.recurrence?.count).toBeUndefined();
+      expect(projected.fhir[0].timing?.code?.coding).toContainEqual({ system: "urn:ezmedicationinput:CodeSystem:timing-shorthand", code: "Q6H" });
+      expect(nextDueDoses(input, { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 8 })).toHaveLength(3);
+    }
+  });
+  it("retains the standard identity for unrestricted SIG cadence and supplied FHIR coding", () => {
+    const coding = { system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "Q6H" };
+    const parsed = parsePublicSig("Take 1 tablet q6h");
+    expect(parsed.fhir[0].timing?.code?.coding).toContainEqual(coding);
+    const supplied: FhirDosage[] = [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { period: 6, periodUnit: FhirPeriodUnit.Hour, count: 3 }, code: { text: "Ward timing", coding: [coding] } } }];
+    expect(projectCanonicalCourse(importCanonicalCourse(supplied)).fhir[0].timing?.code).toEqual(supplied[0].timing?.code);
+  });
+});
+
+
+describe("review 89b followup timing: counted cadence clocks", () => {
+  it.each(["for 3 doses", "up to 3 doses"])("retains alternate-day clinic clocks %s", countPhrase => {
+    const parsed = parsePublicSig(`Take 1 tablet qod ${countPhrase}`);
+    for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const options = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 5 };
+      expect(nextDueDoses(input, options)).toEqual([5, 7, 9].map(day => `2026-01-0${day}T09:00:00+00:00`));
+      expect(nextDueDoses(input, { ...options, config: { frequencyDefaults: { byCode: { QOD: ["11:00"] } } } }))
+        .toEqual([5, 7, 9].map(day => `2026-01-0${day}T11:00:00+00:00`));
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 8, durationUnit: FhirPeriodUnit.Hour }))
+        .toMatchObject({ totalUnits: 0, unit: "tab" });
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 5, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 3, unit: "tab" });
+    }
+  });
+  it("keeps an authored alternate-day clock and a foreign code's interval meaning", () => {
+    const parsed = parsePublicSig("Take 1 tablet qod at 07:00 for 3 doses");
+    const foreign: FhirDosage[] = [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: {
+      repeat: { count: 3, period: 2, periodUnit: FhirPeriodUnit.Day }, code: { coding: [{ system: "urn:clinic:opaque", code: "QOD" }] }
+    } }];
+    const options = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 5 };
+    for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      expect(nextDueDoses(input, options)).toEqual([5, 7, 9].map(day => `2026-01-0${day}T07:00:00+00:00`));
+    }
+    const native = importCanonicalCourse(foreign), projected = projectCanonicalCourse(native);
+    for (const input of [native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      expect(nextDueDoses(input, options)).toEqual([5, 7, 9].map(day => `2026-01-0${day}T00:00:00+00:00`));
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].timing?.code).toEqual(foreign[0].timing?.code);
     }
   });
 });

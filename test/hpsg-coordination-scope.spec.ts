@@ -6578,3 +6578,27 @@ describe("review 89b execution timing: selected guarded administration", () => {
     expect(formatSig(parsed.meta.canonical.course, "long", { locale: "en", realizationMode: "normalized" })).toContain("call clinic at bedtime");
   });
 });
+
+
+describe("review 89b followup timing: separated frequency daypart", () => {
+  it.each(["1 to 2 times per night", "1 to 2 times a night", "1 to 2 times each night", "once or twice per night", "once or twice a night", "1-2x/night"])(
+    "preserves the selected night unit in %s", cadence => {
+    const parsed = parsePublicSig(`Take 1 tablet ${cadence}`);
+    for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const native = importCanonicalCourse(input), member = native.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, frequencyMax: 2, period: 1, periodUnit: "d", anchors: [EventTiming.Night] });
+      expect(member.schedule?.recurrence?.count).toBeUndefined();
+      const projection = projectCanonicalCourse(native);
+      for (const repeat of [projection.fhir[0].timing?.repeat, projection.fhirNext.step![0].component[0].timing?.repeat]) {
+        expect(repeat).toMatchObject({ frequency: 1, frequencyMax: 2, period: 1, periodUnit: FhirPeriodUnit.Day, when: [EventTiming.Night] });
+      }
+    }
+  });
+  it.each(["1 to 2 times per day", "once or twice per day"])("keeps %s free of a fabricated daypart", cadence => {
+    const parsed = parsePublicSig(`Take 1 tablet ${cadence}`);
+    expect(parsed.meta.canonical.course.stages[0].administrations[0].schedule?.recurrence)
+      .toMatchObject({ frequency: 1, frequencyMax: 2, period: 1, periodUnit: "d" });
+    expect(parsed.fhir[0].timing?.repeat?.when).toBeUndefined();
+  });
+});

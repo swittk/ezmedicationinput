@@ -7873,3 +7873,191 @@ describe("review 89b execution timing: delayed predecessor terminal pause", () =
     }
   });
 });
+
+
+describe("review 89b followup timing: display-only daily execution", () => {
+  const cases: { name: string; code?: NonNullable<FhirDosage["timing"]>["code"]; frequency?: number;
+    authoredClock?: string; configuredClock?: string; expectedClock: string }[] = [
+    { name: "period only", expectedClock: "09:00" },
+    { name: "display text", code: { text: "Once daily" }, expectedClock: "09:00" },
+    { name: "opaque display text", code: { text: "Clinic daily order" }, expectedClock: "09:00" },
+    { name: "display-only coding", code: { coding: [{ display: "Clinic daily order" }] }, expectedClock: "09:00" },
+    { name: "explicit frequency", code: { text: "Once daily" }, frequency: 1, expectedClock: "09:00" },
+    { name: "authored clock", code: { text: "Once daily" }, authoredClock: "07:00:00", expectedClock: "07:00" },
+    { name: "registered daily code", code: { text: "Once daily", coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QD" }] }, expectedClock: "09:00" },
+    { name: "opaque local code", code: { coding: [{ system: "urn:clinic:timing", code: "WARD-DAILY" }] }, expectedClock: "09:00" },
+    { name: "configured local code", code: { text: "Once daily", coding: [{ system: "urn:clinic:timing", code: "WARD-DAILY" }] }, configuredClock: "11:00", expectedClock: "11:00" },
+    { name: "configured explicit frequency", code: { coding: [{ system: "urn:clinic:timing", code: "WARD-DAILY" }] }, frequency: 1, configuredClock: "11:00", expectedClock: "11:00" },
+    { name: "authored clock over configured code", code: { coding: [{ system: "urn:clinic:timing", code: "WARD-DAILY" }] }, authoredClock: "07:00:00", configuredClock: "11:00", expectedClock: "07:00" }
+  ];
+  it.each(cases)("preserves the daily clock for $name", ({ code, frequency, authoredClock, configuredClock, expectedClock }) => {
+    const raw: FhirDosage[] = [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: {
+      repeat: { period: 1, periodUnit: Unit.Day, ...(frequency === undefined ? {} : { frequency }),
+        ...(authoredClock ? { timeOfDay: [authoredClock] } : {}) }, ...(code ? { code } : {})
+    } }];
+    const native = importCanonicalCourse(raw), projection = projectCanonicalCourse(native);
+    const config = configuredClock ? { frequencyDefaults: { byCode: { "WARD-DAILY": [configuredClock] } } } : undefined;
+    for (const input of [structuredClone(raw), native, structuredClone(projection.fhirNext)]) {
+      const options = { ...BASE_OPTIONS, orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", config };
+      expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual([
+        `2026-01-05T${expectedClock}:00+00:00`, `2026-01-06T${expectedClock}:00+00:00`
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 8, durationUnit: Unit.Hour }))
+        .toMatchObject({ totalUnits: expectedClock === "07:00" ? 1 : 0, unit: "tab" });
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+      const returned = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(returned.timing?.code).toEqual(code);
+      expect(returned.timing?.repeat).toMatchObject({ period: 1, periodUnit: Unit.Day });
+      if (frequency !== undefined) expect(returned.timing?.repeat?.frequency).toBe(frequency);
+    }
+  });
+  it("keeps a display-only label from changing an elapsed interval", () => {
+    const raw: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { period: 6, periodUnit: Unit.Hour }, code: { text: "Clinic interval" } } };
+    expect(nextDueDoses(raw, { ...BASE_OPTIONS, orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", limit: 3 }))
+      .toEqual(["2026-01-05T00:00:00+00:00", "2026-01-05T06:00:00+00:00", "2026-01-05T12:00:00+00:00"]);
+  });
+});
+
+describe("review 89b followup timing: dependent duration-range opportunities", () => {
+  it.each([
+    { name: "first interior", duration: 1, maximum: 3, from: "2026-01-01T09:50:00Z", total: undefined },
+    { name: "next-day interior", duration: 1, maximum: 3, from: "2026-01-02T09:50:00Z", total: undefined },
+    { name: "next-day endpoint", duration: 1, maximum: 3, from: "2026-01-02T09:00:00Z", total: undefined },
+    { name: "outside every possible grid", duration: 1, maximum: 3, from: "2026-01-02T12:00:00Z", total: 0 },
+    { name: "exact one hour", duration: 1, maximum: undefined, from: "2026-01-02T09:50:00Z", total: 0 },
+    { name: "exact two hours", duration: 2, maximum: undefined, from: "2026-01-02T09:50:00Z", total: 10 },
+    { name: "exact three hours", duration: 3, maximum: undefined, from: "2026-01-02T09:50:00Z", total: 0 }
+  ])("retains uncertainty only where a dose is possible: $name", ({ duration, maximum, from, total }) => {
+    // Independent fixture: loading starts08:00, ends09:00–11:00, then10mL q24h.
+    const raw: FhirR6DosageInstruction = { step: [
+      { component: [{ doseAndRate: [{ rateQuantity: { value: 20, unit: "mL/h" } }], timing: { repeat: {
+        count: 1, frequency: 1, period: 1, periodUnit: Unit.Day, timeOfDay: ["08:00:00"],
+        duration, durationUnit: Unit.Hour, ...(maximum === undefined ? {} : { durationMax: maximum })
+      } } }] },
+      { component: [{ doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }],
+        timing: { repeat: { frequency: 1, period: 24, periodUnit: Unit.Hour } } }] }
+    ] };
+    const native = importCanonicalCourse(raw), projected = projectCanonicalCourse(native);
+    for (const input of [structuredClone(raw), native, structuredClone(projected.fhir)]) {
+      const options = { ...BASE_OPTIONS, orderedAt: "2026-01-01T00:00:00Z", from };
+      const query = { dosage: input, ...options, durationValue: 20, durationUnit: Unit.Minute };
+      if (total === undefined) expect(() => calculateTotalUnits(query))
+        .toThrow(expect.objectContaining({ code: "course-duration-unresolved" }));
+      else expect(calculateTotalUnits(query)).toMatchObject({ totalUnits: total, unit: "mL" });
+      const inside = nextDueDoses(input, { ...options, limit: 2 }).filter(stamp =>
+        Date.parse(stamp) >= Date.parse(from) && Date.parse(stamp) < Date.parse(from) + 20 * 60000);
+      expect(inside).toEqual(total === 10 ? ["2026-01-02T10:00:00+00:00"] : []);
+      const returned = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].component[0].timing?.repeat;
+      expect(returned?.duration).toBe(duration);
+      expect(returned?.durationMax).toBe(maximum);
+    }
+  });
+});
+
+
+describe("review 89b followup timing: later interval duration witnesses", () => {
+  it.each([
+    { name: "minute interval", period: 1440, unit: Unit.Minute, from: "2026-01-02T09:50:00Z", unresolved: true },
+    { name: "second interval", period: 86400, unit: Unit.Second, from: "2026-01-02T09:50:00Z", unresolved: true },
+    { name: "same-day later interval", period: 12, unit: Unit.Hour, from: "2026-01-01T21:50:00Z", unresolved: true },
+    { name: "two-day elapsed interval", period: 48, unit: Unit.Hour, from: "2026-01-03T09:50:00Z", unresolved: true },
+    { name: "two-day civil interval", period: 2, unit: Unit.Day, from: "2026-01-03T09:50:00Z", unresolved: true },
+    { name: "remaining second dose", period: 24, unit: Unit.Hour, count: 2, from: "2026-01-02T09:50:00Z", unresolved: true },
+    { name: "completed single dose", period: 24, unit: Unit.Hour, count: 1, from: "2026-01-02T09:50:00Z", unresolved: false },
+    { name: "completed two-dose course", period: 24, unit: Unit.Hour, count: 2, from: "2026-01-03T09:50:00Z", unresolved: false },
+    { name: "independent noon clock", period: 1, unit: Unit.Day, clock: "12:00:00", from: "2026-01-02T09:50:00Z", unresolved: false }
+  ])("reuses admission and finite counts for $name", ({ period, unit, count, clock, from, unresolved }) => {
+    const raw: FhirR6DosageInstruction = { step: [
+      { component: [{ doseAndRate: [{ rateQuantity: { value: 20, unit: "mL/h" } }], timing: { repeat: {
+        count: 1, frequency: 1, period: 1, periodUnit: Unit.Day, timeOfDay: ["08:00:00"],
+        duration: 1, durationMax: 3, durationUnit: Unit.Hour
+      } } }] },
+      { component: [{ doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }], timing: { repeat: {
+        frequency: 1, period, periodUnit: unit, ...(count === undefined ? {} : { count }),
+        ...(clock ? { timeOfDay: [clock] } : {})
+      } } }] }
+    ] };
+    const native = importCanonicalCourse(raw), projected = projectCanonicalCourse(native);
+    for (const input of [structuredClone(raw), native, structuredClone(projected.fhir)]) {
+      const before = JSON.stringify(input);
+      const query = { dosage: input, ...BASE_OPTIONS, orderedAt: "2026-01-01T00:00:00Z", from,
+        durationValue: 20, durationUnit: Unit.Minute };
+      if (unresolved) expect(() => calculateTotalUnits(query))
+        .toThrow(expect.objectContaining({ code: "course-duration-unresolved" }));
+      else expect(calculateTotalUnits(query)).toMatchObject({ totalUnits: 0, unit: "mL" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("retains the typed duration range through a later maintenance opportunity", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [{ kind: "administration", amounts: [{ rate: { value: 20, unit: "mL/h" } }],
+        schedule: { recurrence: { count: 1, clocks: ["08:00:00"], occurrenceDurationRange: {
+          low: { value: 1, unit: "h" }, high: { value: 3, unit: "h" }
+        } } } }] },
+      { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 10, unit: "mL" } }],
+        schedule: { recurrence: { frequency: 1, period: 24, periodUnit: Unit.Hour } } }] }
+    ] };
+    for (const input of [course, structuredClone(courseToR5(course)), structuredClone(courseToR6(course))]) {
+      const before = JSON.stringify(input);
+      expect(() => calculateTotalUnits({ dosage: input, ...BASE_OPTIONS, orderedAt: "2026-01-01T00:00:00Z",
+        from: "2026-01-02T09:50:00Z", durationValue: 20, durationUnit: Unit.Minute }))
+        .toThrow(expect.objectContaining({ code: "course-duration-unresolved" }));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("review 89b followup timing: eligible calendar slices after a duration range", () => {
+  const windows = [
+    { name: "first Friday crossing", period: 24, weekday: FhirDayOfWeek.Friday, orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T23:50:00Z", due: "2026-01-02T00:00:00+00:00" },
+    { name: "first Friday opening", period: 24, weekday: FhirDayOfWeek.Friday, orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-02T00:00:00Z", due: "2026-01-02T00:00:00+00:00" },
+    { name: "24-hour Friday", period: 24, weekday: FhirDayOfWeek.Friday, orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-08T23:50:00Z", due: "2026-01-09T00:00:00+00:00" },
+    { name: "48-hour Friday", period: 48, weekday: FhirDayOfWeek.Friday, orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-15T23:50:00Z", due: "2026-01-16T00:00:00+00:00" },
+    { name: "168-hour Friday", period: 168, weekday: FhirDayOfWeek.Friday, orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-08T23:50:00Z", due: "2026-01-09T00:00:00+00:00" },
+    { name: "24-hour Saturday", period: 24, weekday: FhirDayOfWeek.Saturday, orderedAt: "2026-01-02T00:00:00Z", from: "2026-01-09T23:50:00Z", due: "2026-01-10T00:00:00+00:00" }
+  ];
+  const inputFor = (period: number, weekday: FhirDayOfWeek, duration: "range" | number, maximum = 3): FhirR6DosageInstruction => ({ step: [
+    { component: [{ doseAndRate: [{ rateQuantity: { value: 20, unit: "mL/h" } }], timing: { repeat: {
+      count: 1, frequency: 1, period: 1, periodUnit: Unit.Day, timeOfDay: ["22:00:00"],
+      duration: duration === "range" ? 1 : duration, durationUnit: Unit.Hour, ...(duration === "range" ? { durationMax: maximum } : {})
+    } } }] },
+    { component: [{ doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }], timing: {
+      repeat: { frequency: 1, period, periodUnit: Unit.Hour, dayOfWeek: [weekday] }
+    } }] }
+  ] });
+  it.each(windows.flatMap(window => (["range", 1, 2, 3] as const).map(duration => ({ ...window, duration }))))(
+    "admits the eligible query slice for $name and duration $duration", ({ period, weekday, orderedAt, from, due, duration }) => {
+    const raw = inputFor(period, weekday, duration), native = importCanonicalCourse(raw), projected = projectCanonicalCourse(native);
+    for (const input of [structuredClone(raw), native, structuredClone(projected.fhir)]) {
+      const before = JSON.stringify(input), options = { orderedAt, from, timeZone: "UTC" };
+      const query = { dosage: input, ...options, durationValue: 20, durationUnit: Unit.Minute };
+      if (duration === "range") expect(() => calculateTotalUnits(query))
+        .toThrow(expect.objectContaining({ code: "course-duration-unresolved" }));
+      else expect(calculateTotalUnits(query)).toMatchObject({ totalUnits: duration === 2 ? 10 : 0, unit: "mL" });
+      const inside = nextDueDoses(input, { ...options, limit: 3 }).filter(at =>
+        Date.parse(at) >= Date.parse(from) && Date.parse(at) < Date.parse(from) + 20 * 60000);
+      expect(inside).toEqual(duration === 2 ? [due] : []);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each(["range", 2] as const)("retains an interior Friday when endpoint grids are excluded (%s)", duration => {
+    const raw = inputFor(168, FhirDayOfWeek.Friday, duration, 48), native = importCanonicalCourse(raw), projected = projectCanonicalCourse(native);
+    for (const input of [structuredClone(raw), native, structuredClone(projected.fhir)]) {
+      const query = { dosage: input, orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-09T00:00:00Z",
+        timeZone: "UTC", durationValue: 10, durationUnit: Unit.Minute };
+      if (duration === "range") expect(() => calculateTotalUnits(query))
+        .toThrow(expect.objectContaining({ code: "course-duration-unresolved" }));
+      else expect(calculateTotalUnits(query)).toMatchObject({ totalUnits: 10, unit: "mL" });
+    }
+  });
+  it("retains an empty window ending exactly at the eligible weekday boundary", () => {
+    const raw = inputFor(24, FhirDayOfWeek.Friday, "range"), native = importCanonicalCourse(raw), projected = projectCanonicalCourse(native);
+    for (const input of [structuredClone(raw), native, structuredClone(projected.fhir)]) {
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-08T23:50:00Z",
+        timeZone: "UTC", durationValue: 10, durationUnit: Unit.Minute })).toMatchObject({ totalUnits: 0, unit: "mL" });
+    }
+  });
+});

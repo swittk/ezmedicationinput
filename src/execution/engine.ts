@@ -91,6 +91,7 @@ import {
   matchesDailyCodeCadence,
   FHIR_GTS_TIMING_SYSTEM as GTS_TIMING_SYSTEM,
   FHIR_GTS_TIMING_CODES as GTS_TIMING_CODES,
+  SIG_TIMING_SHORTHAND_SYSTEM,
 } from "../timing-summary";
 
 /**
@@ -1372,9 +1373,12 @@ function resolveFrequencyCadence(
 function executionRecurrence(timing: CanonicalTiming | undefined, config: NextDueDoseConfig): CanonicalRecurrence | undefined {
   let repeat = timing?.recurrence;
   // Only positionless one-day repeats need the daily execution default;
-  // authored clocks, events, codes and windows retain their existing owner.
+  // authored positions and registered cadence codes retain their existing owner.
+  // Display text and opaque local labels cannot turn a daily clock into an interval;
+  // configured local clocks still resolve through the shared frequency owner.
   if (repeat?.frequency === undefined && repeat?.frequencyMax === undefined &&
-      !repeat?.clocks?.length && !repeat?.anchors?.length && !timing?.code && !timing?.explicitEvents?.length &&
+      !repeat?.clocks?.length && !repeat?.anchors?.length &&
+      (!timing?.code || !isRegisteredTimingCoding(executionTimingCoding(timing))) && !timing?.explicitEvents?.length &&
       repeat?.period === 1 && repeat.periodUnit === DurationUnit.Day && !isWakingHoursInterval(repeat))
     repeat = { ...repeat, frequency: 1 };
   if (!repeat || !timing?.code || repeat.clocks?.length || repeat.anchors?.length ||
@@ -1395,12 +1399,16 @@ function executionRecurrence(timing: CanonicalTiming | undefined, config: NextDu
     if (clocks.length) return { ...repeat, clocks };
   }
   if (repeat.frequency === 1 && (repeat.period !== 2 || repeat.periodUnit !== DurationUnit.Day)) return repeat;
-  if (repeat.frequency && repeat.period &&
+  const clockFrequency = standardTimingCodeFrequency(coding) ??
+    (coding?.system === SIG_TIMING_SHORTHAND_SYSTEM && coding.code
+      ? TIMING_CODE_DAILY_FREQUENCIES[coding.code.toUpperCase()] : undefined);
+  if (repeat.period &&
       (repeat.periodUnit === DurationUnit.Day || repeat.periodUnit === DurationUnit.Week) &&
-      standardTimingCodeFrequency(coding) === 0.5 && matchesDailyCodeCadence(0.5, repeat)) {
-    // Equivalent aggregate QOD repeats share the same alternate-day clinic grid.
-    return { ...repeat, frequency: 1, period: 2, periodUnit: DurationUnit.Day,
-      clocks: resolveFrequencyCadence(timing, repeat, config, coding).clocks };
+      clockFrequency === 0.5 && matchesDailyCodeCadence(0.5, { ...repeat, frequency: repeat.frequency ?? 1 })) {
+    // Count-restricted SIG shorthand keeps the same alternate-day clinic grid
+    // without claiming an unrestricted standard identity on the prescription.
+    const cadence = { ...repeat, frequency: 1, period: 2, periodUnit: DurationUnit.Day };
+    return { ...cadence, clocks: resolveFrequencyCadence(timing, cadence, config, coding).clocks };
   }
   if (repeat.frequency === 1) return repeat;
   // A matching aggregate count (Q4H + 6/day) does not erase the code's
@@ -9178,10 +9186,8 @@ function calculateCourseTotalUnits(
         // This diagnostic window never becomes the actual phase cutover.
         const unresolved = () => new MedicationQuantityCalculationError("course-duration-unresolved",
           "An administration duration range leaves the next treatment stage's start unresolved within the requested supply window. Resolve that duration before calculating the complete supply; its endpoints and source remain retained.");
-        const completions = latestCompletion && latestCompletion.getTime() !== earliestCompletion.getTime()
-          ? [earliestCompletion, latestCompletion] : [earliestCompletion];
         const firstBounds = new Map<number, number>();
-        for (const completion of completions) {
+        const inspectCompletion = (completion: Date, endpoint: boolean) => {
           const successor = treatmentStepWindow(course, index + 1, treatmentStart, completion,
             zone, sourceClock, window.capClock, options, undefined, false, undefined, undefined, eventCycleEnd);
           for (let memberIndex = 0; memberIndex < successor.administrations.length; memberIndex++) {
@@ -9196,16 +9202,54 @@ function calculateCourseTotalUnits(
             const current = administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin);
             const first = nextDueDoses(current, query)[0];
             if (!first) continue;
-            const at = Date.parse(first), previous = firstBounds.get(memberIndex);
-            firstBounds.set(memberIndex, at);
-            // Distinct endpoint dates can straddle the window even when neither
-            // endpoint itself lands inside it. Do not silently choose one bound.
-            if (previous !== undefined && previous !== at &&
-                Math.min(previous, at) < queryEnd.getTime() && Math.max(previous, at) >= queryStart.getTime()) throw unresolved();
+            const at = Date.parse(first);
+            if (endpoint) {
+              const previous = firstBounds.get(memberIndex);
+              firstBounds.set(memberIndex, at);
+              // Distinct endpoint dates can straddle the window even when neither
+              // endpoint itself lands inside it. Do not silently choose one bound.
+              if (previous !== undefined && previous !== at &&
+                  Math.min(previous, at) < queryEnd.getTime() && Math.max(previous, at) >= queryStart.getTime()) throw unresolved();
+            }
             if (at >= queryStart.getTime() && at < end.getTime()) throw unresolved();
             if (at < queryStart.getTime() && end > queryStart) {
               const within = nextDueDoses(current, { ...query, from: queryStart })[0];
               if (within && Date.parse(within) < end.getTime()) throw unresolved();
+            }
+          }
+          return successor;
+        };
+        inspectCompletion(earliestCompletion, true);
+        if (latestCompletion && latestCompletion.getTime() !== earliestCompletion.getTime()) {
+          const latest = inspectCompletion(latestCompletion, true);
+          const witnessed = new Set<number>([earliestCompletion.getTime(), latestCompletion.getTime()]);
+          for (const member of latest.administrations) {
+            const current = administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin);
+            const timing = current.schedule;
+            const repeat = executionRecurrence(timing, resolveExecutionConfig(options, zone));
+            if (!repeat || !usesIntervalCadence(repeat) || repeat.clocks?.length ||
+                repeat.anchors?.length || timing?.explicitEvents?.length) continue;
+            const end = minDate(queryEnd, cycleOwnedAdministrationEnd(latest, member, eventCycleEnd));
+            const offset = (getAdministrationOffsetMinutes(current) ?? 0) * 60000;
+            const from = new Date(queryStart.getTime() - offset);
+            const to = new Date(end.getTime() - offset);
+            const dayFilter = new Set((repeat.dayOfWeek ?? []).map(day => day.toLowerCase()));
+            const calendarDays = resolveCalendarDaySelection(repeat, member.clockOrigin ?? member.recurrenceOrigin, zone);
+            // Query eligibility owns civil-day slices. The existing interval
+            // seeker supplies a nominal opportunity before endpoint admission:
+            // both endpoint grids may be filtered out while an interior grid fits.
+            // No duration values are enumerated and no phase origin is selected.
+            for (let day = startOfLocalDay(from, zone); day < to; day = addLocalDays(day, 1, zone)) {
+              if (!matchesCalendarDay(day, dayFilter, dayFilter.size > 0, calendarDays, zone)) continue;
+              const opening = day > from ? day : from;
+              const nominal = generateIntervalSeries(member.recurrenceOrigin, opening, 1,
+                repeat, zone, dayFilter, false, null)[0];
+              if (!nominal) continue;
+              const witness = latestCompletion.getTime() - (Date.parse(nominal) - opening.getTime());
+              if (witness <= earliestCompletion.getTime() || witness >= latestCompletion.getTime() || witnessed.has(witness)) continue;
+              witnessed.add(witness);
+              // Full phase, count, calendar and cap admission remains the proof.
+              inspectCompletion(new Date(witness), false);
             }
           }
         }
