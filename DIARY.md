@@ -16937,3 +16937,19 @@ Focused controls cover paired and separated compound ranges, scalar and decimal
 quantity targets, actual selective execution and supply, and genuine clock
 withholding in native and fresh R5/R6 inputs. All 120 focused controls and strict
 TypeScript with library checks pass.
+
+## 2026-11-29 — Registered duration labels and complete declared quantity annotations
+
+Generated FHIR duration labels use the existing registered default course-language
+resolver in both projection owners. Authored labels and UCUM identity remain intact;
+replacement-provider, authored-duration and package-consumer controls verify the
+boundary without introducing another provider framework.
+
+R5 and R6 projection share the existing destination-specific quantity annotation
+codec across declared Dosage, Timing, primitive, concept and dose/rate carriers.
+Standalone Identifier values reuse the same traversal as Reference identifiers;
+Expression values use the existing extension and primitive owners for their five
+declared companions. Unchanged annotation branches retain identity, and opaque
+ContactPoint payloads and retired source remain literal. Independent carrier
+matrices pass all 168 observations after reproducing the missing conversion paths;
+the complete R6 primary suite passes 747 tests, with strict compilation and build.
