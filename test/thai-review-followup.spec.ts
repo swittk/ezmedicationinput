@@ -725,6 +725,44 @@ describe("review89 followup fresh clinical wording", () => {
       .toContain(translated);
   });
 
+  it.each([undefined, "Special method"])("uses the supplied Thai coding-label translation when method text is %s", text => {
+    const translated = "วิธีเฉพาะ";
+    const displayTranslation = buildTranslationPrimitiveElement({ th: translated });
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{ ...core,
+      method: { ...(text ? { text } : {}), coding: [{ system: "urn:clinic:method", code: "special",
+        display: "Special method", _display: displayTranslation }] }
+    }] }] };
+    const before = JSON.stringify(wire);
+    for (const input of wireInputs(wire)) {
+      const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(preview).toContain(translated);
+      expect(preview).not.toContain("Special method");
+      expect(preview).toContain("1 เม็ด");
+      expect(preview).toContain("วันละครั้ง");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].method?.coding?.[0]._display)
+        .toEqual(displayTranslation);
+    }
+    expect(JSON.stringify(wire)).toBe(before);
+  });
+
+  it("keeps a complete authored method phrase beside a translated generic coding label", () => {
+    const phrase = "Swallow whole with a full glass of water";
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{ ...core,
+      method: { text: phrase, coding: [{ system: "urn:clinic:method", code: "special",
+        display: "Special method", _display: buildTranslationPrimitiveElement({ th: "วิธีเฉพาะ" }) }] }
+    }] }] };
+    const before = JSON.stringify(wire);
+    for (const input of wireInputs(wire)) {
+      const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(preview).toContain(phrase);
+      expect(preview).not.toContain("วิธีเฉพาะ");
+      expect(preview).toContain("1 เม็ด");
+      expect(preview).toContain("วันละครั้ง");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].method?.text).toBe(phrase);
+    }
+    expect(JSON.stringify(wire)).toBe(before);
+  });
+
   const triggerUrl = "urn:ezmedicationinput:StructureDefinition:medication-prn-trigger-phase";
   const migraine = { text: "migraine", coding: [{ system: SNOMED, code: "37796009", display: "Migraine" }],
     extension: [{ url: triggerUrl, valueCode: "onset" }] };
@@ -767,8 +805,9 @@ describe("review89 followup fresh clinical wording", () => {
     }
   });
 
-  it.each(["IV push", "IV bolus", "IV drip", "ivp", "ivpb", "ivpbly", "IV infusion"]
-    .flatMap(text => [false, true].map(coded => ({ text, coded }))))("retains the authored route technique $text (coded=$coded)", ({ text, coded }) => {
+  const techniqueLabels = ["IV push", "IV bolus", "IV drip", "ivp", "ivpb", "ivpbly", "IV infusion"];
+  it.each(techniqueLabels.map(text => ({ text, coded: false }))
+    .concat(techniqueLabels.map(text => ({ text, coded: true }))))("retains the authored route technique $text (coded=$coded)", ({ text, coded }) => {
     const wire: FhirR6DosageInstruction = { step: [{ component: [{
       doseAndRate: [{ doseQuantity: { value: 20, unit: "mg" } }],
       route: { text, ...(coded ? { coding: [{ system: SNOMED, code: "47625008", display: "Intravenous route" }] } : {}) },
@@ -794,6 +833,19 @@ describe("review89 followup fresh clinical wording", () => {
       expect(preview).toContain(technique);
       expect(preview).toContain("20");
       expect(preview).toContain(locale === "en" ? "once daily" : "วันละครั้ง");
+    }
+  });
+
+  it("keeps the typed infusion technique for an existing bare IV drip phrase", () => {
+    const parsed = parsePublicSig("20 mg iv drip q12h");
+    for (const input of wireInputs(parsed.fhirNext)) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.route?.coding).toContainEqual(expect.objectContaining({ system: SNOMED, code: "47625008" }));
+      expect(row.method?.coding).toContainEqual(expect.objectContaining({ system: SNOMED, code: "764794000" }));
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 20, unit: "mg" });
+      expect(row.timing?.repeat).toMatchObject({ period: 12, periodUnit: FhirPeriodUnit.Hour });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Infuse");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ทางหลอดเลือดดำแบบหยด");
     }
   });
 
@@ -823,7 +875,7 @@ describe("review89 followup fresh clinical wording", () => {
     for (const source of ["Take 1 tablet daily. Avoid alcohol if dizzy.",
       "Take 1 tablet daily. If dizzy, avoid alcohol.", "Take 1 tablet daily. Avoid driving if dizzy."]) {
       const parsed = parsePublicSig(source, { locale });
-      for (const input of [parsed.meta.canonical.course, persist(parsed.fhir), persist(parsed.fhirNext)]) {
+      for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
         const projected = projectCanonicalCourse(importCanonicalCourse(input));
         for (const rows of [projected.fhir[0].additionalInstruction, projected.fhirNext.step![0].component[0].additionalInstruction]) {
           expect(rows?.length).toBeGreaterThan(0);

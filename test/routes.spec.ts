@@ -97,7 +97,15 @@ describe("SNOMED route coverage", () => {
       expect(coding?.system).toBe(SNOMED_SYSTEM);
       expect(coding?.code).toBe(synonym.code);
       expect(coding?.display).toBe(ROUTE_SNOMED[synonym.code].display);
-      expect(fhir.route?.text).toBe(ROUTE_TEXT[synonym.code]);
+      if (phrase === "iv drip") {
+        // This existing multiword reading realizes the technique as its method.
+        expect(fhir.method?.coding).toContainEqual(expect.objectContaining({
+          system: SNOMED_SYSTEM, code: "764794000"
+        }));
+        expect(fhir.route?.text).toBe("intravenous");
+      } else {
+        expect(fhir.route?.text).toBe(synonym.text);
+      }
 
       const timing = fhir.timing;
       expect(timing?.code?.coding).toBeUndefined();

@@ -912,9 +912,11 @@ function resolveThaiMethodVerb(
     const label = THAI_METHOD_TEXT_VERBS[methodText!] ?? textAction.i18n?.th?.trim();
     if (label) return selectThaiApplyLabel(textAction.code, label, unit) ?? label;
   }
-  // A generic action translation cannot express an unrecognized authored
-  // method phrase. A translation of that complete text was considered above.
-  if (methodText && !textAction) return THAI_METHOD_TEXT_VERBS[methodText] ?? methodText;
+  // A generic action translation cannot express a distinct authored method
+  // phrase. The same/derived coding label keeps its supplied display translation.
+  if (methodText && !textAction &&
+      (!translatedDisplay || methodText !== clause.method?.coding?.display?.trim()))
+    return THAI_METHOD_TEXT_VERBS[methodText] ?? methodText;
   if (translatedDisplay) return translatedDisplay;
   if (resolvedMethod) {
     const label = localizedValue(resolvedMethod.i18n, "th") ?? resolvedMethod.display;

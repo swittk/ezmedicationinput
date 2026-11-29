@@ -146,7 +146,14 @@ export function routeCodeFromDisplayText(text: string | undefined, includeOtic: 
   return undefined;
 }
 
-/** A route identity supplies grammar without replacing a more specific label. */
+// Only routes with declared retained technique labels bypass ordinary route
+// grammar for a qualified label. Other qualified route heads keep that grammar.
+const RETAINED_ROUTE_LABEL_CODES = new Set(Object.keys(DEFAULT_ROUTE_SYNONYMS)
+  .map(surface => DEFAULT_ROUTE_SYNONYMS[surface])
+  .filter(route => route.text !== ROUTE_TEXT[route.code])
+  .map(route => route.code));
+
+/** Retain technique wording licensed by the existing route vocabulary. */
 export function retainedRouteDisplayText(text: string | undefined, code?: RouteCode): string | undefined {
   const label = text?.trim();
   if (!label) return undefined;
@@ -154,5 +161,6 @@ export function retainedRouteDisplayText(text: string | undefined, code?: RouteC
   const registered = DEFAULT_ROUTE_SYNONYMS[normalized];
   if (registered) return registered.text === ROUTE_TEXT[registered.code] ? undefined : label;
   const identity = code ?? routeCodeFromDisplayText(label, true);
-  return identity && normalized !== ROUTE_TEXT[identity]?.toLowerCase() ? label : undefined;
+  return identity && RETAINED_ROUTE_LABEL_CODES.has(identity)
+    && normalized !== ROUTE_TEXT[identity]?.toLowerCase() ? label : undefined;
 }
