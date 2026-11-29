@@ -16995,3 +16995,24 @@ would lose that distinction. Existing preservation assertions remain unchanged;
 the initial broad inference failures are retained in private qualification records.
 The expanded family controls cover native and fresh R5/R6 meanings and execution,
 actual registered provider replacement, and both clock/fraction branches.
+
+## 2026-11-29 — Typed site semantics and resolved language capabilities
+
+Anatomical refinement compares typed anatomy and laterality, while partitive
+coding uses canonical identity independently of provider display wording.
+Semantic site proposals retain the registered target count. Mixed-language site
+coordination consumes registered connector capabilities. Linked action timing
+edges remain eligible for technique coding, and chained postposed conditions
+keep their common action target through the existing locale renderer.
+
+Thai directives retain prohibition, recurring weekdays retain recurrence, and
+typed patch quantities use the existing Thai unit vocabulary. Offset previews
+state their direction and suppress a competing event abbreviation. Thai clock
+completions share numeric recognition while owning their Thai output.
+
+Suggestion registration replaces earlier provider entries. Legacy English
+clock and PRN compatibility is resolved once against fixed English defaults;
+shared suggestion consumers call the resolved capability directly. Provider
+registration order cannot inherit an earlier clinic's optional hooks, and a
+resolved provider retains its behavior when reused. The initial merge/fallback
+implementation was rejected by independent audit and its failures remain saved.

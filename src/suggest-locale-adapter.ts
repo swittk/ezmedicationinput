@@ -216,8 +216,8 @@ function resolveEnglishSuggestAdapter(adapter: SuggestLocaleAdapter): SuggestLoc
   };
   const complete = adapter.directPrnCompletion;
   if (complete !== EN_ADAPTER.directPrnCompletion) {
-    resolved.directPrnCompletion = function (input, reasons, limit) {
-      const result = complete.call(this, input, reasons, limit);
+    resolved.directPrnCompletion = (input, reasons, limit) => {
+      const result = complete(input, reasons, limit);
       return result?.length ? result : EN_ADAPTER.directPrnCompletion(input, reasons, limit);
     };
   }
