@@ -6974,3 +6974,21 @@ it.each(["administration", "lifetime"] as const)("selects converted bound equali
     ] };
   expect(numericAdministrationLimits(administration)[scope]).toBe(inclusive);
 });
+
+it.each([
+  "กิน 2 เม็ดเช้า, 3 เม็ดเย็น เป็นเวลา 1 สัปดาห์",
+  "1 drop OD q2h x7d then qid; 1 drop OS qid x1mo then bid",
+  "2 tabs morning, 1 tab evening for 1 week then 2 tabs morning for 1 month then 1/2 tab PO on monday-friday"
+])("retains parser-owned rich-course source preference separately from public formatting defaults: %s", async source => {
+  const { formatCanonicalCourse } = await import("../src/index");
+  const parsed = parseSig(source);
+  expect(parsed.shortText).toBe(source);
+  expect(parsed.longText).toBe(source);
+  const normalized = parseSig(source, { realizationMode: "normalized" });
+  expect(normalized.longText).not.toBe(source);
+  const course = importCanonicalCourse(parsed), before = structuredClone(course);
+  expect(formatCanonicalCourse(course, "long")).toBe(normalized.longText);
+  expect(formatCanonicalCourse(course, "long", { realizationMode: "roundtrip" })).toBe(source);
+  expect(course.instruction).toBe(source);
+  expect(course).toEqual(before);
+});

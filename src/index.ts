@@ -692,6 +692,8 @@ function buildWholeCourseResult(
   }
   // Realize ordinary multi-clause courses afresh. Rich R6 courses prefer the
   // exact source wording when available, while their structured data remains primary.
+  // This parser-owned display policy calls the native renderer directly; the
+  // public formatter separately defaults independent requests to normalized.
   const displayCourse = results.length > 1 && !prefersSourceInstruction(canonical)
     ? { ...canonical, instruction: undefined } : canonical;
   return {
@@ -701,8 +703,8 @@ function buildWholeCourseResult(
     fhir,
     fhirNext,
     ...(parallel ? { course: courseProjection!.course } : {}),
-    shortText: results.length === 1 ? primary.shortText : formatCanonicalCourse(displayCourse, "short", options),
-    longText: results.length === 1 ? primary.longText : formatCanonicalCourse(displayCourse, "long", options),
+    shortText: results.length === 1 ? primary.shortText : formatNativeCourse(displayCourse, "short", options),
+    longText: results.length === 1 ? primary.longText : formatNativeCourse(displayCourse, "long", options),
     warnings: [...warnings],
     meta: {
       ...primary.meta,
