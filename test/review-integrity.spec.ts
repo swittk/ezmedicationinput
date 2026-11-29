@@ -6634,3 +6634,98 @@ describe("fresh FHIR annotations at native and strict version boundaries", () =>
     expect(wire).toEqual(before);
   });
 });
+
+
+describe("guard, target and range constituent ownership", () => {
+  const clock = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 8 };
+  const forms = (source: string) => {
+    const parsed = parseSig(source);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  };
+  it.each(["you should take", "should take", ", you should take", "you take"])(
+    "keeps the directive subject outside the measurement guard: %s", consequent => {
+      const source = `If glucose is below 70 mg/dL ${consequent} 1 tablet daily at 09:00.`;
+      for (const dosage of forms(source)) {
+        const before = structuredClone(dosage);
+        const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+        expect(member.predicate).toMatchObject({ kind: "measurement", name: "glucose", operation: "lt", value: 70, unit: "mg/dL" });
+        for (const [glucose, total] of [[60, 2], [80, 0]]) {
+          const selected = { ...clock, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { glucose }) };
+          expect(calculateTotalUnits({ ...selected, dosage, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(total);
+          expect(nextDueDoses(dosage, { ...selected, limit: 2 })).toEqual(total
+            ? ["2026-01-05T09:00:00+00:00", "2026-01-06T09:00:00+00:00"] : []);
+        }
+        expect(dosage).toEqual(before);
+      }
+    });
+  it.each([
+    [" On Mondays, skip the 08:00 dose.", ["05T20", "05T20", "06T08", "06T08"]],
+    [" On Mondays, skip the left eye 08:00 dose.", ["05T08", "05T20", "05T20", "06T08"]],
+    ["", ["05T08", "05T08", "05T20", "05T20"]]
+  ] as const)("keeps each eye's allowance through selected clock exclusions: %s", (tail, expected) => {
+    const source = "Instill 1 drop in the left eye and right eye at 08:00 and 20:00 for 2 doses per eye." + tail;
+    for (const dosage of forms(source)) {
+      const before = structuredClone(dosage);
+      expect(nextDueDoses(dosage, clock)).toEqual(expected.map(value => `2026-01-${value}:00:00+00:00`));
+      expect(calculateTotalUnits({ ...clock, dosage, durationValue: 7, durationUnit: "d" })).toMatchObject({ totalUnits: 4, unit: "drop" });
+      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(members.every(member => member.amounts[0].quantity?.value === 1)).toBe(true);
+      if (tail.includes("the 08")) {
+        const groups = members.map(member => member.schedule?.recurrence?.sharedCount?.groupId);
+        expect(new Set(groups).size).toBe(2);
+      }
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each(["1- 2mg/kg", "1 -2mg/kg", "1-2mg/kg", "1- 2 mg/kg", ".5- 1.5mg/kg", "1- 2mcg/kg"])(
+    "retains attached compound-unit range endpoints and independent duration: %s", amount => {
+      const unit = amount.includes("mcg") ? "ug/kg" : "mg/kg";
+      const values = amount.startsWith(".5") ? [.5, 1.5] : [1, 2];
+      for (const dosage of forms(`Infuse IV ${amount} over 8 hours`)) {
+        const before = structuredClone(dosage);
+        const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+        expect(member.amounts[0].range).toMatchObject({ low: { value: values[0], unit }, high: { value: values[1], unit } });
+        expect(member.schedule?.recurrence).toMatchObject({ count: 1, occurrenceDuration: 8, occurrenceDurationUnit: "h" });
+        expect(dosage).toEqual(before);
+      }
+    });
+  it.each(["10", "8–12"])("retains the existing scalar/ranged infusion duration owner: %s", rate => {
+    for (const dosage of forms(`Infuse IV at ${rate} mg/kg/day over 8 hours`)) {
+      const before = structuredClone(dosage);
+      const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(member.schedule?.recurrence).toMatchObject({ count: 1, occurrenceDuration: 8, occurrenceDurationUnit: "h" });
+      expect(rate === "10" ? member.amounts[0].rate : member.amounts[0].rateRange?.low).toMatchObject({ value: rate === "10" ? 10 : 8, unit: "mg/kg/d" });
+      expect(dosage).toEqual(before);
+    }
+  });
+  it("retains an independent typed guard beside an unmatched calendar target", () => {
+    const source = "Take 1 tablet daily at 08:00 if SBP is below 100. Hold the evening dose on Mondays.";
+    for (const dosage of forms(source)) {
+      const before = structuredClone(dosage);
+      const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "lt", value: 100 });
+      for (const [sbp, total] of [[90, 2], [110, 0]])
+        expect(calculateTotalUnits({ ...clock, dosage, durationValue: 2, durationUnit: "d", evaluateCondition: condition =>
+          evaluateMedicationCondition(condition, { sbp }) }).totalUnits).toBe(total);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each([
+    "Take 1 tablet daily at 08:00. Hold the evening dose if SBP is below 100.",
+    "Take 1 tablet daily at 08:00. If SBP is below 100, hold the evening dose."
+  ])("retains an unresolved nominal guard without applying it to an unrelated clock: %s", source => {
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.conditionTarget?.condition)
+      .toMatchObject({ kind: "not", condition: { kind: "measurement", name: "sbp", operation: "lt", value: 100 } });
+    for (const dosage of forms(source)) {
+      const before = structuredClone(dosage);
+      expect(importCanonicalCourse(dosage).stages[0].administrations[0].predicate).toBeUndefined();
+      expect(calculateTotalUnits({ ...clock, dosage, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(2);
+      expect(nextDueDoses(dosage, { ...clock, limit: 2 })).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-06T08:00:00+00:00"]);
+      expect(JSON.stringify(importCanonicalCourse(dosage))).toContain("SBP is below 100");
+      expect(dosage).toEqual(before);
+    }
+  });
+});

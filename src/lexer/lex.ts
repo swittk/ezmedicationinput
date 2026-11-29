@@ -325,6 +325,16 @@ function tryQRangeToken(
   };
 }
 
+/** A range endpoint may carry a compound unit. The slash remains unit text;
+ * this lexical split does not interpret or normalize it. */
+function splitNumericRangeEndpoint(surface: string): string[] {
+  if (surface.indexOf('/') >= 0) {
+    const attached = /^([0-9]+(?:\.[0-9]+)?|\.[0-9]+)([^0-9.\s][^\s]*\/[^\s]+)$/u.exec(surface);
+    if (attached) return [attached[1], attached[2]];
+  }
+  return splitCompactToken(surface);
+}
+
 function tryNumericRangeToken(
   surfaces: SurfaceToken[],
   index: number,
@@ -334,6 +344,17 @@ function tryNumericRangeToken(
   const hyphen = surfaces[index + 1];
   const end = surfaces[index + 2];
 
+  if (isSurfaceText(start) && start.original.indexOf('/') >= 0) {
+    const compact = /^([0-9]+(?:\.[0-9]+)?|\.[0-9]+)([-–—])(.+)$/u.exec(start.original);
+    const parts = compact && splitNumericRangeEndpoint(compact[3]);
+    if (compact && parts && parts.length > 1 && isNumericText(parts[0])) {
+      const rangeEnd = start.start + compact[1].length + compact[2].length + parts[0].length;
+      const tokens = [buildToken(compact[1] + compact[2] + parts[0], [start], input,
+        start.start, rangeEnd, true)];
+      pushSplitParts(tokens, start, parts.slice(1), input);
+      return { tokens, nextIndex: index + 1 };
+    }
+  }
   // Either numeric endpoint may own the adjacent dash. Both spellings are
   // the same bounded range, including an attached unit on the right endpoint.
   if (isSurfaceText(start) && isSurfaceText(hyphen)) {
@@ -341,7 +362,7 @@ function tryNumericRangeToken(
     const left = leftDash ? start.original.slice(0, -1) : start.original;
     const rightOffset = leftDash ? 0 : 1;
     if (isNumericText(left) && (leftDash || /^[-–—]/u.test(hyphen.lower))) {
-      const parts = splitCompactToken(hyphen.original.slice(rightOffset));
+      const parts = splitNumericRangeEndpoint(hyphen.original.slice(rightOffset));
       if (isNumericText(parts[0])) {
         const rangeEnd = hyphen.start + rightOffset + parts[0].length;
         const dash = leftDash ? start.original.slice(-1) : hyphen.original[0];

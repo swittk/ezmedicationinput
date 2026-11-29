@@ -529,6 +529,8 @@ export interface BoundarySite extends Range {
   kind: BoundaryKind;
   /** Selected lexical relation; surface remains the authored source. */
   connectorKind?: CoordinationConnectorKind;
+  /** Typed antecedent complement selected by an explicit alternative marker. */
+  complementCondition?: MedicationCondition;
   surface: string;
 }
 export interface Evidence {
@@ -614,6 +616,7 @@ export interface BoundaryRelation {
   connectorKind: CoordinationConnectorKind;
   rule: string;
   semanticLicense?: Proposal["semanticLicense"];
+  complementCondition?: MedicationCondition;
   range: Range;
 }
 

@@ -1582,8 +1582,11 @@ export function scopeMedicationConditionTargets(
       // The nominal reference has no unique binding in the available regimen.
       // Keep the original instruction and target reference available for
       // editing, but do not claim an executable predicate on the wrong daughter.
-      clinical.condition = { kind: 'text', text: donor.input };
-      delete clinical.calendarDayCondition;
+      if (predicate) {
+        target.condition = predicate;
+        delete clinical.condition;
+        delete clinical.calendarDayCondition;
+      }
       donor.primaryClause.patientInstruction = donor.primaryClause.patientInstruction ?? donor.input;
       const note = 'Unresolved medication-condition target: confirm which administration the instruction refers to.';
       if (donor.warnings.indexOf(note) < 0) donor.warnings.push(note);
@@ -1870,6 +1873,11 @@ export function applyCoordinatedCadenceScopes(
     const left = exactClauseState(states, leftSegment.start, leftSegment.end);
     const right = exactClauseState(states, rightSegment.start, rightSegment.end);
     if (!left || !right) continue;
+    if (pass.direction === 'leading' && relation.complementCondition) {
+      const clause = right.state.primaryClause;
+      composeMedicationCondition(clause.clinicalAdjuncts ?? (clause.clinicalAdjuncts = {}),
+        relation.complementCondition, false);
+    }
 
     const selected = selectHpsgCoordinationScopeConstruction(factsFor(
       relation,

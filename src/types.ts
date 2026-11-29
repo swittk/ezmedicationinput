@@ -2213,6 +2213,9 @@ export interface CanonicalClinicalAdjuncts {
   /** Typed nominal reference of a conditional administration instruction.
    * Resolved across related regimen daughters before any FHIR lowering. */
   conditionTarget?: {
+    /** A recognized guard retained on an unresolved nominal reference, never
+     * executed against an unrelated administration. */
+    condition?: MedicationCondition;
     /** Quantified prohibition binds only to the same existing administration dose. */
     dose?: CanonicalDoseExpr;
     /** A named administration site narrows this target independently of its dose. */

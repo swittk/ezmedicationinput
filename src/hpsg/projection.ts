@@ -806,8 +806,14 @@ export function projectAdministrationTargetClauses(
   return clauses.map((clause) => {
     const group = clause.administrationTargetGroup;
     if (!group || group.coordination !== "conjunction") return clause;
+    const targetIndex = group.targets.findIndex(candidate => equalStructuredValues(candidate, target));
+    const shared = clause.schedule?.sharedCount;
+    const schedule = shared && targetIndex >= 0 && selectedAdministrationTargetIndex(clause) === undefined
+      ? { ...clause.schedule, sharedCount: { ...shared, groupId: `${shared.groupId}:target:${targetIndex}` } }
+      : clause.schedule;
     return {
       ...clause,
+      schedule,
       site: cloneAdministrationTarget(target),
       administrationTargetGroup: cloneAdministrationTargetGroup(group)
     };

@@ -1112,7 +1112,7 @@ describe("typed conditional dosage alternatives", () => {
         .toMatchObject([{ frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 2 } },
           { frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 2 } }]);
       expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
-      expect(members[1].predicate).toBeUndefined();
+      expect(members[1].predicate).toMatchObject({ kind: "not", condition: { kind: "measurement", name: "sbp", operation: "gt", value: 160 } });
       expect(members[0].choice?.groupId).toBeTruthy();
       expect(members[1].choice?.groupId).toBe(members[0].choice?.groupId);
       expect(members[1].choice?.branchId).not.toBe(members[0].choice?.branchId);
@@ -1120,7 +1120,7 @@ describe("typed conditional dosage alternatives", () => {
       expect(() => nextDueDoses(dosage, clock)).toThrow(/alternativeChoices/u);
       expect(() => calculateTotalUnits({ ...clock, dosage, durationValue: 2, durationUnit: "d" }))
         .toThrow(/alternativeChoices/u);
-      for (const [index, sbp, total] of [[0, 170, 4], [0, 150, 0], [1, 170, 2], [1, 150, 2]] as const) {
+      for (const [index, sbp, total] of [[0, 170, 4], [0, 160, 0], [1, 170, 0], [1, 160, 2]] as const) {
         const choice = members[index].choice!;
         const selected = { ...clock, alternativeChoices: { [choice.groupId]: choice.branchId },
           evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
@@ -1132,8 +1132,8 @@ describe("typed conditional dosage alternatives", () => {
       for (const locale of ["en", "th"] as const) {
         const preview = formatCanonicalCourse(course, "long", { locale, realizationMode: "normalized" });
         expect(preview).toBe(locale === "en"
-          ? "From treatment start until 2 days after treatment start: Choose one: Take 2 tablets orally once daily for 2 days only if SBP > 160 or Take 1 tablet orally once daily for 2 days."
-          : "ตั้งแต่เริ่มการรักษาจนถึง2 วันหลังเริ่มการรักษา: เลือกอย่างใดอย่างหนึ่ง: รับประทานครั้งละ 2 เม็ด วันละครั้ง เป็นเวลา 2 วัน เฉพาะเมื่อ SBP > 160 หรือ รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 2 วัน.");
+          ? "From treatment start until 2 days after treatment start: Choose one: Take 2 tablets orally once daily for 2 days only if SBP > 160 or Take 1 tablet orally once daily for 2 days unless SBP > 160."
+          : "ตั้งแต่เริ่มการรักษาจนถึง2 วันหลังเริ่มการรักษา: เลือกอย่างใดอย่างหนึ่ง: รับประทานครั้งละ 2 เม็ด วันละครั้ง เป็นเวลา 2 วัน เฉพาะเมื่อ SBP > 160 หรือ รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 2 วัน เว้นแต่ SBP > 160.");
       }
       expect(dosage).toEqual(before);
     }
@@ -1162,7 +1162,7 @@ describe("typed conditional dosage alternatives", () => {
       value: 70,
       unit: "kg"
     });
-    expect(getDosageCondition(parsed.items[1].fhir)).toBeUndefined();
+    expect(getDosageCondition(parsed.items[1].fhir)).toMatchObject({ kind: "not", condition: getDosageCondition(parsed.items[0].fhir) });
     const choices = parsed.items.map(item => getDosageAlternativeChoice(item.fhir));
     expect(choices).toEqual([
       expect.objectContaining({ selectionBehavior: "exactly-one" }),

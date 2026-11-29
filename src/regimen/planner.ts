@@ -27,7 +27,7 @@ import { ACTION_DISCOURSE_CONNECTORS, ACTION_COORDINATION_CONNECTORS, ACTION_SEQ
   TREATMENT_PERIOD_START_LEADS, RELATIVE_INTERVAL_TRAILING_RELATIONS,
   LATERAL_MODIFIER_WORDS, SITE_ANCHORS, SITE_MULTIPLICITY_WORDS,
   coordinationConnectorKind } from '../hpsg/lexical-classes';
-import { AdviceForce, AdvicePolarity, EventTiming, type ParseOptions, type AdviceFrame } from '../types';
+import { AdviceForce, AdvicePolarity, EventTiming, type ParseOptions, type AdviceFrame, type MedicationCondition } from '../types';
 import type { ParserState, Token } from '../parser-state';
 import { buildCustomSiteHints, parseClauseState, findUnparsedTokenGroups } from '../parser';
 import type { HpsgSigSegment } from '../hpsg/segmenter';
@@ -348,7 +348,8 @@ function withAlternativeBoundary(
   input: string,
   tokens: readonly Token[],
   sites: readonly BoundarySite[],
-  alternative: Range
+  alternative: Range,
+  condition: MedicationCondition
 ): BoundarySite[] {
   const tokenIndex = tokens.findIndex(token => token.sourceEnd > alternative.start);
   const rightIndex = tokens.findIndex(token => token.sourceStart >= alternative.end);
@@ -362,6 +363,7 @@ function withAlternativeBoundary(
     lastTokenIndex: Math.max(tokenIndex, rightIndex - 1),
     rightIndex,
     kind: 'alternative',
+    complementCondition: condition.kind === 'not' ? condition.condition : { kind: 'not', condition },
     surface: input.slice(alternative.start, alternative.end)
   });
   return next.sort((left, right) =>
@@ -567,7 +569,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     ? guardForInput()
     : medicationGuardWithMultipleDoseCandidates(sites, guardForInput);
   const alternative = clinicalGuard?.alternative;
-  if (alternative) sites = withAlternativeBoundary(input, tokens, sites, alternative);
+  if (alternative) sites = withAlternativeBoundary(input, tokens, sites, alternative, clinicalGuard!.condition);
   const dateSpans = findMedicationDateListSpans(input, options);
   const customSiteHints = buildCustomSiteHints(options?.siteCodeMap);
   const evidence = new EvidenceContext(
@@ -1299,6 +1301,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           kind: decision.selected.relation ?? 'independent', rule: decision.selected.rule,
           semanticLicense: decision.selected.semanticLicense,
           connectorKind: semanticConnectorKind(site),
+          ...(site.complementCondition ? { complementCondition: site.complementCondition } : {}),
           range: { start: site.start, end: site.end } });
       }
       start = site.end;

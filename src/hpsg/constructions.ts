@@ -9,7 +9,7 @@ import { annotateLexTokens } from "../lexer/meaning";
 import type { Token } from "../parser-state";
 import type { MedicationCondition, ParseOptions } from "../types";
 import { actionMatchAt } from "../instruction-graph";
-import { ACTION_DIRECTIVE_PREFIXES, normalizeTokenLower } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
 import { maximumOccurrenceAt, isIndependentMaximum, type MaximumPredicateScope } from "./rules/timing-rules";
@@ -888,6 +888,7 @@ export function parseMedicationGuard(
     let delimitedConsequent = false;
     if (comma >= 0) {
       let next = tokens.findIndex(token => token.sourceStart >= end + 1);
+      if (next >= 0 && ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[next]))) next++;
       for (const directive of ACTION_DIRECTIVE_PREFIXES) {
         if (next >= 0 && next + directive.parts.length <= tokens.length &&
             directive.parts.every((part, offset) => normalizeTokenLower(tokens[next + offset]) === part)) {
@@ -916,15 +917,18 @@ export function parseMedicationGuard(
       const match = administrationAt(index);
       if (!match) continue;
       const doseEnd = contextualDoseLexicalEnd(tokens, index + match.length, options);
-      let consequentStart = token.sourceStart;
+      let consequentIndex = index;
       for (const directive of ACTION_DIRECTIVE_PREFIXES) {
         const start = index - directive.parts.length;
         if (start >= 0 && tokens[start].sourceStart >= lead.end &&
             directive.parts.every((part, offset) => normalizeTokenLower(tokens[start + offset]) === part)) {
-          consequentStart = tokens[start].sourceStart;
+          consequentIndex = start;
           break;
         }
       }
+      if (consequentIndex > 0 && tokens[consequentIndex - 1].sourceStart >= lead.end &&
+          ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[consequentIndex - 1]))) consequentIndex--;
+      const consequentStart = tokens[consequentIndex].sourceStart;
       const context: GuardConstituentContext = { source, range: { start: lead.start, end: consequentStart },
         ...(withholdingConsequent ? { withholdingConsequent } : {}) };
       const predicate = guardPredicateConstituent(context, tokens, lead.end, consequentStart);
