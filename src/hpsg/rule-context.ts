@@ -32,6 +32,7 @@ import {
   DOSE_FRACTION_WORDS,
   DOSE_FRACTION_DENOMINATOR_WORDS,
   DOSE_UNIT_CONNECTORS,
+  COMPOUND_DOSE_UNITS,
   DAYPART_INTERVAL_TOKENS,
   DOSE_FRACTION_ARTICLES,
   EVENT_ARTICLE_TOKENS,
@@ -339,11 +340,45 @@ export function doseUnitIndexAfter(context: QuantityLexicalContext, start: numbe
   return quantityTokenAvailable(context, cursor) ? cursor : undefined;
 }
 
+const compoundDoseUnitsByHead = new Map<string, typeof COMPOUND_DOSE_UNITS>();
+for (const definition of COMPOUND_DOSE_UNITS) {
+  const definitions = compoundDoseUnitsByHead.get(definition.head) ?? [];
+  definitions.push(definition);
+  compoundDoseUnitsByHead.set(definition.head, definitions);
+}
+
+/** Explicit compound medication units share one declared lexical span. Context-
+ * licensed bare units remain the responsibility of their admitting construction. */
+export function compoundDoseUnitAt(
+  context: QuantityLexicalContext, start: number
+): { unit: string; end: number } | undefined {
+  if (!quantityTokenAvailable(context, start)) return undefined;
+  const definitions = compoundDoseUnitsByHead.get(normalizeTokenLower(context.tokens[start]));
+  if (!definitions) return undefined;
+  for (const definition of definitions) {
+    for (const sequence of definition.tailSequences ?? []) {
+      let end = start + 1;
+      for (const word of sequence) {
+        if (!quantityTokenAvailable(context, end) || normalizeTokenLower(context.tokens[end]) !== word) break;
+        end++;
+      }
+      if (end === start + 1 + sequence.length) return { unit: definition.unit, end };
+    }
+    const next = start + 1;
+    if (quantityTokenAvailable(context, next) &&
+        definition.tails.indexOf(normalizeTokenLower(context.tokens[next])) !== -1)
+      return { unit: definition.unit, end: next + 1 };
+  }
+  return undefined;
+}
+
 export function directDoseUnitAfter(
   context: QuantityLexicalContext, start: number
 ): { unit: string; end: number } | undefined {
   const cursor = doseUnitIndexAfter(context, start);
   if (cursor === undefined) return undefined;
+  const compound = compoundDoseUnitAt(context, cursor);
+  if (compound) return compound;
   const unit = normalizeUnit(normalizeTokenLower(context.tokens[cursor]), context.options);
   return unit ? { unit, end: cursor + 1 } : undefined;
 }

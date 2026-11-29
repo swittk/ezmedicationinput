@@ -90,6 +90,7 @@ import {
   lexicalRule,
   maximumDosePerPeriodAt,
   medicationAmountAt,
+  compoundDoseUnitAt,
   normalizeTokenLower,
   parseClockToken,
   plainClinicalNumberAt,
@@ -635,6 +636,8 @@ function matchCompoundDoseUnit(
   start: number,
   lower: string
 ): UnitMatch | undefined {
+  const explicit = compoundDoseUnitAt(context, start);
+  if (explicit) return { unit: explicit.unit, tokens: context.tokens.slice(start, explicit.end) };
   const MAX_SITE_CONTEXT_TOKENS = 3;
   const hasSiteMeaning = (lowerValue: string | undefined): boolean => Boolean(
     lowerValue &&
@@ -729,37 +732,6 @@ function matchCompoundDoseUnit(
     if (compound.head !== lower) {
       continue;
     }
-    const sequences = compound.tailSequences ?? [];
-    for (const sequence of sequences) {
-      const matchedTokens: Token[] = [];
-      let matched = true;
-      for (let offset = 0; offset < sequence.length; offset += 1) {
-        const candidate = context.tokens[start + 1 + offset];
-        if (
-          !candidate ||
-          context.state.consumed.has(candidate.index) ||
-          normalizeTokenLower(candidate) !== sequence[offset]
-        ) {
-          matched = false;
-          break;
-        }
-        matchedTokens.push(candidate);
-      }
-      if (matched) {
-        const head = context.tokens[start];
-        return head ? { unit: compound.unit, tokens: [head, ...matchedTokens] } : undefined;
-      }
-    }
-
-    const next = context.tokens[start + 1];
-    if (next && !context.state.consumed.has(next.index)) {
-      const nextLower = normalizeTokenLower(next);
-      if (compound.tails.indexOf(nextLower) !== -1) {
-        const head = context.tokens[start];
-        return head ? { unit: compound.unit, tokens: [head, next] } : undefined;
-      }
-    }
-
     if (
       (compound.requiresSiteContext && matchesSiteContext()) ||
       (compound.requiresProductContext && matchesProductContext())

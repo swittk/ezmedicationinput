@@ -16922,3 +16922,18 @@ Clinical controls cover ordinary volume, mass and tablet ranges; conditional
 withholding of one ranged dose beside another dose; source retention; and native,
 fresh R5 and fresh R6 execution and supply. The focused controls pass after
 reproducing the original wrong clocks, split ranges and unbound targets.
+
+## 2026-11-29 — Compound units retain their complete quantity ownership
+
+Explicit compound medication units now share the existing declarative matcher
+across dose recognition, regimen boundaries and instruction quantity arguments.
+The core construction retains its context-dependent admission of bare units,
+while duplicate explicit-tail matching is removed. A withholding nominal consumes
+the complete typed quantity before extracting independent site or clock modifiers,
+so a fingertip unit cannot accidentally introduce a fingertip site and decimal
+range endpoints cannot become withholding clocks.
+
+Focused controls cover paired and separated compound ranges, scalar and decimal
+quantity targets, actual selective execution and supply, and genuine clock
+withholding in native and fresh R5/R6 inputs. All 120 focused controls and strict
+TypeScript with library checks pass.

@@ -35,6 +35,7 @@ import {
   tokensAvailable,
   rangeFromTokens,
   medicationGuardForContext,
+  medicationAmountAt,
   maximumDosePerPeriodAt,
   maximumCountLeadAt,
   normalizeTokenLower,
@@ -412,10 +413,16 @@ function withholdingDoseTarget(
   nominalSpans.sort((a, b) => a.start - b.start || b.end - a.end);
   const eventTokens = new Set<number>();
   const words = context.tokens.map(normalizeTokenLower);
+  const quantityContext = { tokens: context.tokens, options: context.options };
   for (const span of nominalSpans) {
     for (let index = 0; index < context.tokens.length; index++) {
       const token = context.tokens[index];
       if (token.sourceStart < span.start || token.sourceEnd > span.end || eventTokens.has(index)) continue;
+      const amount = target.dose && medicationAmountAt(quantityContext, index);
+      if (amount && context.tokens[amount.end - 1].sourceEnd <= span.end) {
+        index = amount.end - 1;
+        continue;
+      }
       const word = words[index];
       if (!target.site && span.allowsSite) {
         let end = index + 1;
@@ -440,12 +447,10 @@ function withholdingDoseTarget(
       }
       const following = context.tokens[index + 1];
       const next = following && following.sourceEnd <= span.end ? following : undefined;
-      // Dotted clocks also have numeric lexical kind. Let the shared clock
-      // recognizer decide, except when the typed dose owns this number/unit.
+      // Quantity daughters were consumed above; remaining dotted, colon and
+      // meridiem clocks keep their ordinary temporal meaning.
       const clock = parseClockToken(token, next);
-      const doseOwnsNumber = clock && target.dose?.unit && next &&
-        normalizeUnit(normalizeTokenLower(next), context.options) === target.dose.unit;
-      if (clock && !doseOwnsNumber) {
+      if (clock) {
         target.timeOfDay = [...new Set([...(target.timeOfDay ?? []), clock.value])];
         for (let offset = 0; offset < clock.tokens.length; offset++) eventTokens.add(index + offset);
         continue;

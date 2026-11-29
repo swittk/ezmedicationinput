@@ -7095,9 +7095,13 @@ describe("complete medication quantity constituents", () => {
     }
   );
 
-  it.each(["1 to 2", "1-2", "1–2"])("binds the %s dose target as one quantity", target => {
+  it.each([
+    ["1-2", "1 to 2", 7], ["1-2", "1-2", 7], ["1-2", "1–2", 7],
+    ["1.25-2.50", "1.25 to 2.50", 7.5], ["1.25-2.50", "1.25–2.50", 7.5],
+    ["2.50", "2.50", 7.5]
+  ] as const)("binds the %s dose through the %s quantity target", (primary, target, maximum) => {
     for (const unit of ["mL", "mg", "tablets"]) {
-      const source = `Take 1-2 ${unit} at 08:00 and 5 ${unit} at 20:00 daily. If dizzy, skip the ${target} ${unit} dose.`;
+      const source = `Take ${primary} ${unit} at 08:00 and 5 ${unit} at 20:00 daily. If dizzy, skip the ${target} ${unit} dose.`;
       const parsed = parsePublicSig(source, { locale: "en" });
       for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
         const before = structuredClone(input);
@@ -7110,9 +7114,49 @@ describe("complete medication quantity constituents", () => {
           expect(nextDueDoses(input, query).filter(value => value.startsWith("2026-01-05")))
             .toEqual(dizzy ? ["2026-01-05T20:00:00+00:00"] : ["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00"]);
           expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
-            .toMatchObject({ totalUnits: dizzy ? 5 : 7 });
+            .toMatchObject({ totalUnits: dizzy ? 5 : maximum });
         }
         expect(input).toStrictEqual(before);
+      }
+    }
+  });
+});
+
+describe("registered compound units share medication quantity spans", () => {
+  it.each([
+    ["Apply", "fingertip units", "FTU"],
+    ["Instill", "eye drops", "drop"],
+    ["Inject", "insulin units", "U"],
+    ["Apply", "full applicators", "applicatorful"]
+  ])("retains paired and separated ranges for %s %s", (action, unit, canonicalUnit) => {
+    for (const surface of ["between 1 and 2", "1 to 2"]) {
+      const source = `${action} ${surface} ${unit} daily`, parsed = parsePublicSig(source, { locale: "en" });
+      expect(parsed.meta.canonical.clauses.filter(clause => clause.dose)).toHaveLength(1);
+      expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({
+        range: { low: 1, high: 2 }, unit: canonicalUnit
+      });
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const course = importCanonicalCourse(input);
+        expect(course.stages[0].administrations[0].amounts?.[0].range).toMatchObject({
+          low: { value: 1, unit: canonicalUnit }, high: { value: 2, unit: canonicalUnit }
+        });
+      }
+    }
+  });
+
+  it("binds a compound-unit range target beside a different timed amount", () => {
+    const parsed = parsePublicSig("Apply 1-2 fingertip units at 08:00 and 5 fingertip units at 20:00 daily. If dizzy, skip the 1 to 2 fingertip units dose.", { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      for (const dizzy of [false, true]) {
+        const query = {
+          from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 2,
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { dizzy })
+        };
+        expect(nextDueDoses(input, query).filter(value => value.startsWith("2026-01-05")))
+          .toEqual(dizzy ? ["2026-01-05T20:00:00+00:00"] : ["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: dizzy ? 5 : 7, unit: "FTU" });
       }
     }
   });

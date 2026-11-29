@@ -35,7 +35,7 @@ import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
 import { normalizeUnit } from "./unit-lexicon";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import { resolveEventTimingExpression } from "./event-timing-expression";
-import { maximumDosePerPeriodAt, medicationAmountAt, parseClockToken, plainClinicalNumberAt } from "./hpsg/rule-context";
+import { maximumDosePerPeriodAt, medicationAmountAt, compoundDoseUnitAt, parseClockToken, plainClinicalNumberAt } from "./hpsg/rule-context";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, composeLocalizedRecords, localeKeys, localizedConfig, localizedValue, quantityComparatorText } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
@@ -906,6 +906,8 @@ function instructionQuantityUnitAt(
   endExclusive: number,
   options?: ParseOptions
 ): InstructionQuantityUnitMatch | undefined {
+  const compound = compoundDoseUnitAt({ tokens: parts, options, limit: endExclusive }, start);
+  if (compound) return { unit: compound.unit, endExclusive: compound.end };
   const maxSpan = Math.min(3, endExclusive - start);
   const attachedHyphen = parts[start - 1]?.kind === "NUMBER" &&
     parts[start - 1].sourceEnd === parts[start]?.sourceStart && key(parts[start]).startsWith("-");
