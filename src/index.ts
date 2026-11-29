@@ -1532,7 +1532,7 @@ function fromFhirDosageInternal(
   const native = nativeStage?.administrations[0];
   const nativeDisplayCourse: CanonicalCourse | undefined =
     nativeCourse?.cycleInterval || nativeCourse?.cycleCount !== undefined ? nativeCourse : native &&
-    (nativeCourse?.safety || nativeStage?.start || nativeStage?.end ||
+    (nativeCourse?.instruction || nativeCourse?.safety || nativeStage?.start || nativeStage?.end ||
       nativeStage?.count !== undefined || nativeStage?.countUnresolved) ?
       nativeCourse?.stages.every(stage => stage === nativeStage
         ? stage.administrations.length === 1 : stage.administrations.length === 0) ? nativeCourse : {

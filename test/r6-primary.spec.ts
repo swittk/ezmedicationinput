@@ -9053,3 +9053,27 @@ describe("reviewed retained uncoded safety periods", () => {
     }
   });
 });
+
+describe("reviewed sole authored course header", () => {
+  it("keeps standalone rows scoped within a course with two administrations", () => {
+    const input: FhirR6DosageInstruction = { renderedInstruction: "Take 1 tablet in the morning and 2 tablets in the evening.",
+      step: [{ component: [1, 2].map((value, index) => ({
+        doseAndRate: [{ doseQuantity: { value, unit: "tab" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: [index ? "20:00:00" : "08:00:00"] } }
+      })) }] };
+    const rows = toFhirR5Dosages(input);
+    expect(rows).toHaveLength(2);
+    const texts = rows.map(row => fromFhirDosage(row, { locale: "en", realizationMode: "normalized" }).longText);
+    expect(texts[0]).toContain("1 tablet");
+    expect(texts[0]).not.toContain("2 tablets");
+    expect(texts[1]).toContain("2 tablets");
+    expect(texts[1]).not.toContain("1 tablet");
+  });
+  it.each(["en", "th"])("keeps authored directions without a safety policy (%s)", locale => {
+    const input: FhirR6DosageInstruction = { renderedInstruction: "Swallow 1 tablet whole.",
+      step: [{ component: [{ timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } } }] }] };
+    const rows = toFhirR5Dosages(input);
+    expect(rows).toHaveLength(1);
+    expect(fromFhirDosage(rows[0], { locale, realizationMode: "normalized" }).longText).toContain(input.renderedInstruction);
+  });
+});
