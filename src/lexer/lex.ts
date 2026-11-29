@@ -1,7 +1,7 @@
 import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
-  RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS,
+  RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
   parseClockToken } from "../hpsg/lexical-classes";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { scanSurfaceTokens } from "./surface";
@@ -337,10 +337,31 @@ function numericRangeTokens(
   return tokens;
 }
 
+/** Existing clock heads and adjacent list atoms keep their operand before
+ * irreversible numeric folding. Only the ambiguous local boundary is inspected. */
+function clockOperandBeforeNumericFold(
+  surface: SurfaceToken, preceding: readonly LexToken[], input: string
+): LexToken | undefined {
+  const token = buildToken(surface.original, [surface], input);
+  if (!parseClockToken(token)) return undefined;
+  const previous = preceding[preceding.length - 1];
+  if (!previous) return undefined;
+  const head = CLOCK_LEAD_TOKENS.has(previous.canonical ?? previous.lower) ||
+    isClockListSeparator(previous.canonical ?? previous.lower) ? previous :
+    applyLocaleLexicon([previous], input)[0];
+  const key = head?.canonical ?? head?.lower;
+  const previousClock = preceding[preceding.length - 2];
+  if (key && (CLOCK_LEAD_TOKENS.has(key) ||
+      isClockListSeparator(key) && previousClock && parseClockToken(previousClock)))
+    return token;
+  return undefined;
+}
+
 function tryNumericRangeToken(
   surfaces: SurfaceToken[],
   index: number,
-  input: string
+  input: string,
+  preceding: readonly LexToken[]
 ): { tokens: LexToken[]; nextIndex: number } | undefined {
   const start = surfaces[index];
   const hyphen = surfaces[index + 1];
@@ -361,16 +382,28 @@ function tryNumericRangeToken(
     const leftDash = /[-–—]$/u.test(start.lower);
     const left = leftDash ? start.original.slice(0, -1) : start.original;
     const rightOffset = leftDash ? 0 : 1;
-    if (isNumericText(left) && (leftDash || /^[-–—]/u.test(hyphen.lower))) {
+    if (leftDash || /^[-–—]/u.test(hyphen.lower)) {
       const right = { ...hyphen, original: hyphen.original.slice(rightOffset),
         lower: hyphen.lower.slice(rightOffset), start: hyphen.start + rightOffset };
       const dash = leftDash ? start.original.slice(-1) : hyphen.original[0];
+      const clockSurface = leftDash ? { ...start, original: left, lower: left.toLowerCase(), end: start.end - 1 } : start;
+      const clock = clockOperandBeforeNumericFold(clockSurface, preceding, input);
+      if (clock && right.original) {
+        const boundary = leftDash ? start : hyphen;
+        const dashStart = leftDash ? start.end - 1 : hyphen.start;
+        const tokens = [clock, buildToken(dash, [boundary], input, dashStart, dashStart + 1, true)];
+        pushSplitParts(tokens, right, splitNumericRangeEndpoint(right.original), input);
+        return { tokens, nextIndex: index + 2 };
+      }
+      if (!isNumericText(left)) return undefined;
       const tokens = numericRangeTokens(left, dash, right, [start, hyphen], input);
       if (tokens) return { tokens, nextIndex: index + 2 };
     }
   }
   if (!isSurfaceText(start) || !hyphen || !/^[-–—]$/u.test(hyphen.original) ||
       !isSurfaceText(end) || !isNumericText(start.lower)) return undefined;
+  const clock = clockOperandBeforeNumericFold(start, preceding, input);
+  if (clock) return { tokens: [clock, buildToken(hyphen.original, [hyphen], input)], nextIndex: index + 2 };
   const tokens = numericRangeTokens(start.original, hyphen.original, end, [start, hyphen, end], input);
   return tokens ? { tokens, nextIndex: index + 3 } : undefined;
 }
@@ -408,23 +441,16 @@ function trySlashUnitExpansion(
 function tryNumericSlashToken(
   surfaces: SurfaceToken[],
   index: number,
-  input: string
+  input: string,
+  preceding: readonly LexToken[]
 ): { tokens: LexToken[]; nextIndex: number } | undefined {
   const left = surfaces[index];
   const slash = surfaces[index + 1];
   const right = surfaces[index + 2];
 
-  // Only the clock/fraction ambiguity asks the registered lexer pack for its
-  // preceding lexical head. Ordinary numeric fractions keep their cheap path.
-  const lead = surfaces[index - 1];
-  if (isSurfaceText(left) && lead && slash?.original.startsWith("/") &&
-      parseClockToken(buildToken(left.original, [left], input))) {
-    const head = buildToken(lead.original, [lead], input);
-    const canonicalHead = CLOCK_LEAD_TOKENS.has(head.lower) ? head :
-      applyLocaleLexicon([head], input)[0];
-    if (canonicalHead && CLOCK_LEAD_TOKENS.has(canonicalHead.canonical ?? canonicalHead.lower)) {
-      return { tokens: [{ ...buildToken(left.original, [left], input), kind: LexKind.TimeLike }], nextIndex: index + 1 };
-    }
+  if (isSurfaceText(left) && slash?.original.startsWith("/")) {
+    const clock = clockOperandBeforeNumericFold(left, preceding, input);
+    if (clock) return { tokens: [{ ...clock, kind: LexKind.TimeLike }], nextIndex: index + 1 };
   }
 
   if (isSurfaceText(left) && isSurfaceText(slash) && slash.original.startsWith("/") && slash.original.length > 1) {
@@ -632,7 +658,7 @@ export function lexInput(input: string): LexToken[] {
       continue;
     }
 
-    const numericRange = tryNumericRangeToken(surfaces, index, input);
+    const numericRange = tryNumericRangeToken(surfaces, index, input, output);
     if (numericRange) {
       output.push(...numericRange.tokens);
       index = numericRange.nextIndex;
@@ -646,7 +672,7 @@ export function lexInput(input: string): LexToken[] {
       continue;
     }
 
-    const fraction = tryNumericSlashToken(surfaces, index, input);
+    const fraction = tryNumericSlashToken(surfaces, index, input, output);
     if (fraction) {
       output.push(...fraction.tokens);
       index = fraction.nextIndex;

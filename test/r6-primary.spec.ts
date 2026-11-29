@@ -9124,3 +9124,113 @@ describe("reviewed fresh authored and structured display context", () => {
     expect(row).toEqual(before);
   });
 });
+
+
+describe("review65 quantity-wire independent wire preservation", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 1 };
+  it.each([[-15, "11:45"], [15, "12:15"], [undefined, "12:00"], [-7.5, "11:52:30"]] as const)
+  ("honors the signed exact offset %s", (offset, clock) => {
+    const extension = offset === undefined ? undefined : [{
+      url: "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-exact",
+      ...(Number.isInteger(offset) ? { valueInteger: offset } : { valueDecimal: offset })
+    }];
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [EventTiming.Noon], extension } }
+    }] }] };
+    const before = fresh(source);
+    for (const input of [source, fresh(toFhirR5Dosages(source)), importCanonicalCourse(source)]) {
+      expect(nextDueDoses(input, query)[0]).toBe("2026-01-05T" + clock + (clock.length === 5 ? ":00" : "") + "+00:00");
+    }
+    expect(source).toEqual(before);
+    expect(toDosageDetails(toFhirR5Dosages(source)).step[0].component[0].timing?.repeat?.extension).toEqual(extension);
+  });
+  it.each([
+    [{ low: { unit: "mg" }, high: { value: 10 } }, "Use up to 10."],
+    [{ low: { value: 1 }, high: { unit: "mg" } }, "Use at least 1."],
+    [{ low: { value: 1, unit: "mg" }, high: { value: 10, unit: "mg" } }, "Use 1 to 10 mg."]
+  ] as const)("keeps independent endpoint units in a one-sided preview %#", (range, expected) => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ doseAndRate: [{ doseRange: range }] }] }] };
+    const before = fresh(source);
+    for (const input of [source, fresh(toFhirR5Dosages(source)), importCanonicalCourse(source)])
+      expect(formatSig(input, "long", { locale: "en" })).toBe(expected);
+    expect(toDosageDetails(toFhirR5Dosages(source)).step[0].component[0].doseAndRate?.[0].doseRange).toEqual(range);
+    expect(source).toEqual(before);
+  });
+  it.each(["mL/h", "mL/h{infusion}", "mL/h.{infusion}", "mL.{fluid}/h", "{infusion}.mL/h", "mL/{infusion}/h"])
+  ("computes ordinary infusion supply without rewriting UCUM %s", code => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ rateQuantity: { value: 50, code, system: "http://unitsofmeasure.org" } }],
+      timing: { repeat: { count: 1, duration: 2, durationUnit: FhirPeriodUnit.Hour } }
+    }] }] };
+    const before = fresh(source);
+    for (const input of [source, fresh(toFhirR5Dosages(source)), importCanonicalCourse(source)]) {
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 100, unit: "mL" });
+    }
+    expect(toDosageDetails(toFhirR5Dosages(source)).step[0].component[0].doseAndRate?.[0].rateQuantity)
+      .toEqual(source.step[0].component[0].doseAndRate![0].rateQuantity);
+    expect(source).toEqual(before);
+  });
+  it.each([undefined, false, true].map(asNeeded => ({ asNeeded })))
+  ("retains the submitted PRN Boolean $asNeeded across an untouched site bridge", ({ asNeeded }) => {
+    for (const withSite of [false, true]) {
+      const source: FhirR6DosageInstruction = { step: [{ component: [{
+        ...(asNeeded !== undefined ? { asNeeded } : {}),
+        asNeededFor: [{ text: "pain" }],
+        _asNeeded: { id: "submitted-boolean", extension: [{
+          url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+        }] },
+        ...(withSite ? { site: { reference: { reference: "BodyStructure/example" } } } : {})
+      }] }] };
+      const before = fresh(source);
+      const result = toDosageDetails(fresh(toFhirR5Dosages(source))).step[0].component[0];
+      expect(result.asNeeded).toBe(asNeeded);
+      expect(result.asNeededFor).toEqual(source.step[0].component[0].asNeededFor);
+      expect(result._asNeeded).toEqual(source.step[0].component[0]._asNeeded);
+      expect(result.site).toEqual(source.step[0].component[0].site);
+      expect(source).toEqual(before);
+    }
+  });
+  it("preserves an independent annotation-only dose-limit scope without inventing a known scope", () => {
+    const limit: FhirR6DoseLimit = { _scope: { id: "scope-metadata", extension: [{
+      url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+    }] }, valueInteger: 2 };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], safety: { doseLimit: [limit] }
+    }] }] };
+    const before = fresh(source);
+    const native = importCanonicalCourse(source);
+    expect(native.stages[0].administrations[0].limits?.[0].scope).toBeUndefined();
+    expect(projectCanonicalCourse(native).fhirNext.step[0].component[0].safety?.doseLimit).toEqual([limit]);
+    const rows = toFhirR5Dosages(source);
+    expect(rows[0].maxDosePerAdministration).toBeUndefined();
+    expect(rows[0].maxDosePerLifetime).toBeUndefined();
+    expect(rows[0].maxDosePerPeriod).toBeUndefined();
+    expect(toDosageDetails(fresh(rows)).step[0].component[0].safety?.doseLimit).toEqual([limit]);
+    expect(source).toEqual(before);
+  });
+});
+
+describe("review65 quantity-wire unknown-scope siblings", () => {
+  it("preserves two supplied metadata-only scope limits without enforcing a fabricated cap", () => {
+    const limit: FhirR6DoseLimit = { _scope: { id: "unknown-scope", extension: [{
+      url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+    }] }, valueInteger: 2 };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, count: 4 } },
+      safety: { doseLimit: [limit, JSON.parse(JSON.stringify(limit))] }
+    }] }] };
+    const before = JSON.stringify(source);
+    const rows = toFhirR5Dosages(source);
+    expect(toDosageDetails(JSON.parse(JSON.stringify(rows))).step[0].component[0].safety?.doseLimit)
+      .toEqual([limit, limit]);
+    for (const input of [source, JSON.parse(JSON.stringify(rows)), importCanonicalCourse(source)]) {
+      expect(calculateTotalUnits({ dosage: input, from: "2026-01-05T00:00:00Z",
+        orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 4, durationUnit: "d" }).totalUnits).toBe(4);
+    }
+    expect(JSON.stringify(source)).toBe(before);
+  });
+});

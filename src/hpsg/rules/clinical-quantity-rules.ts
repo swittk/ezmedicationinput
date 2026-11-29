@@ -34,6 +34,7 @@ import {
   HpsgDoseFeature,
   HpsgLexicalRule,
   HpsgScheduleFeature,
+  HpsgRouteFeature,
   HpsgSign,
   lexicalSign
 } from "../signature";
@@ -201,9 +202,12 @@ function administrationCue(context: HpsgClauseContext, before: number, allowPrec
         hasTimingAbbreviationMeaning(token) || hasPrnMeaning(token))) precedingSchedule = true;
     // An administration head owns its nearest numeric argument. A later
     // cumulative limit cannot borrow it across the already administered dose.
-    const action = CLINICAL_RATE_ADMINISTRATION_HEADS.get(lower);
-    if (action) {
-      const definition = resolveMedicationInstructionAction(action, context.options, true);
+    const selected = resolveMedicationInstructionAction(lower, context.options);
+    const action = CLINICAL_RATE_ADMINISTRATION_HEADS.get(lower) ??
+      (selected && CLINICAL_RATE_ADMINISTRATION_HEADS.get(selected.code));
+    const definition = selected && (action || selected.administrationDurationIntroducers?.length)
+      ? selected : action ? resolveMedicationInstructionAction(action, context.options, true) : undefined;
+    if (definition) {
       if (!precedingAmount) return definition;
       // A scheduled or as-needed dose keeps its administration head. A later limit
       // cannot borrow that head as an infusion-rate instruction.
@@ -226,7 +230,7 @@ function administrationCue(context: HpsgClauseContext, before: number, allowPrec
 function durationAfter(
   context: HpsgClauseContext,
   start: number
-): { value: number; unit: FhirPeriodUnit.Hour | FhirPeriodUnit.Minute; comparator?: NonNullable<HpsgClinicalQuantityFeature["administrationDuration"]>["comparator"]; indices: number[] } | undefined {
+): (NonNullable<ReturnType<typeof infusionDurationAt>> & { indices: number[] }) | undefined {
   const limit = Math.min(context.limit, start + 8);
   for (let index = start; index + 1 < limit; index += 1) {
     if (!available(context, index)) break;
@@ -241,16 +245,35 @@ function durationAfter(
               getRouteMeaning(next)?.code === RouteCode["Intravenous route"]))) continue;
       break;
     }
-    const duration = infusionDurationAt(context, index + 1);
+    const duration = infusionDurationAt(context, index + 1, true);
     if (!duration) continue;
-    return { value: duration.value, unit: duration.unit, comparator: duration.comparator,
+    return { ...duration,
       indices: Array.from({ length: duration.end - index }, (_, offset) => index + offset) };
   }
   return undefined;
 }
 
+/** Ranged runtime belongs to the existing schedule range, never a point rate denominator. */
+function durationRangeSchedule(
+  duration: ReturnType<typeof infusionDurationAt>
+): HpsgScheduleFeature | undefined {
+  return duration?.range ? {
+    administrationDuration: duration.value,
+    administrationDurationMax: duration.maximum,
+    administrationDurationUnit: duration.unit,
+    administrationDurationRange: duration.range
+  } : undefined;
+}
+
 function tokensAt(context: HpsgClauseContext, indices: number[]) {
   return Array.from(new Set(indices)).sort((a, b) => a - b).map((index) => context.tokens[index]);
+}
+
+/** The route construction owns configured coding and terminology for a marked IV daughter. */
+function intravenousRouteAt(context: HpsgClauseContext, index: number): HpsgRouteFeature | undefined {
+  const token = context.tokens[index];
+  if (!token || !available(context, index) || getRouteMeaning(token)?.code !== RouteCode["Intravenous route"]) return undefined;
+  return routeLexicalRule().match({ ...context, limit: index + 1 }, index)[0]?.synsem.head.route;
 }
 
 function clinicalSign(
@@ -261,7 +284,7 @@ function clinicalSign(
   dose?: HpsgDoseFeature,
   schedule?: HpsgScheduleFeature,
   warning?: string,
-  explicitRoute?: RouteCode
+  explicitRoute?: HpsgRouteFeature
 ) {
   const tokens = tokensAt(context, indices);
   return lexicalSign({
@@ -273,7 +296,7 @@ function clinicalSign(
       head: {
         dose: clinicalQuantity ? { ...dose, clinicalQuantity } : dose,
         schedule,
-        ...(explicitRoute !== undefined ? { route: { code: explicitRoute, text: "intravenous" } } : {})
+        ...(explicitRoute !== undefined ? { route: explicitRoute } : {})
       },
       valence: {},
       cont: { clauseKind: "administration" }
@@ -353,9 +376,8 @@ function activeDoseInCarrierOverTime(
   while (available(context, cursor) &&
       SITE_TRAILING_INSTRUCTION_WORDS.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
   const routeIndex = cursor;
-  const routeToken = context.tokens[cursor];
-  const markedIV = Boolean(routeToken && available(context, cursor) &&
-    getRouteMeaning(routeToken)?.code === RouteCode["Intravenous route"]);
+  const markedRoute = intravenousRouteAt(context, cursor);
+  const markedIV = markedRoute !== undefined;
   if (markedIV) cursor++;
   // Manner modifiers are independent daughters, not carrier material. Leave
   // their tokens available to the existing instruction lexicon.
@@ -400,7 +422,7 @@ function activeDoseInCarrierOverTime(
       start: overToken.sourceStart, end: context.tokens[durationEnd - 1].sourceEnd
     }] },
     undefined,
-    markedIV ? RouteCode["Intravenous route"] : undefined
+    markedRoute
   );
 }
 
@@ -417,9 +439,8 @@ function fixedVolumeOverTime(
   // IV may be written between a volume and its administration duration:
   // "Infuse 500 mL IV over 2 hours". License that exact route phrase as a
   // typed lexical contribution; don't reinterpret arbitrary intervening text.
-  const possibleRouteToken = context.tokens[start + 2 + unitShift];
-  const markedIV = Boolean(possibleRouteToken && available(context, start + 2 + unitShift) &&
-    getRouteMeaning(possibleRouteToken)?.code === RouteCode["Intravenous route"]);
+  const markedRoute = intravenousRouteAt(context, start + 2 + unitShift);
+  const markedIV = markedRoute !== undefined;
   const shift = (markedIV ? 1 : 0) + unitShift;
   const overToken = context.tokens[start + 2 + shift];
   if (!unit || !overToken) return undefined;
@@ -428,7 +449,7 @@ function fixedVolumeOverTime(
   const dimensionalLead = lead !== undefined;
   if (!dimensionalLead && !resolveActionRelationSurface(durationLead, ["temporal"])) return undefined;
   const numerator = volumeOrMassTerm(value, unit);
-  const duration = infusionDurationAt(context, start + 3 + shift);
+  const duration = infusionDurationAt(context, start + 3 + shift, true);
   if (!numerator || numerator.dimension !== "volume" || !duration) return undefined;
   const method = precedingMedicationInstructionAction(context, start + 2 + shift);
   const methodOwned = selectedMethodOwnsAdministrationDuration(context, start + 2 + shift, durationLead, method);
@@ -441,6 +462,14 @@ function fixedVolumeOverTime(
   if (cue?.administrationDurationIntroducers !== undefined &&
       !licensesAdministrationDuration(cue, durationLead, duration.unit)) return undefined;
   if (!lead?.unheaded && !methodOwned && !cue) return undefined;
+  if (duration.range) {
+    return clinicalSign(context, "hpsg.lex.clinicalQuantity.fixedVolumeOverTime",
+      Array.from({ length: duration.end - start }, (_, offset) => start + offset),
+      undefined, { value, unit: numerator.unit }, {
+        ...durationRangeSchedule(duration),
+        sourceRanges: [{ start: overToken.sourceStart, end: context.tokens[duration.end - 1].sourceEnd }]
+      }, undefined, markedRoute);
+  }
   const durationQualifier = duration.comparator ? { comparator: duration.comparator } : {};
   const clinicalQuantity: HpsgClinicalQuantityFeature = {
     representation: "dose-with-rate-ratio",
@@ -460,7 +489,7 @@ function fixedVolumeOverTime(
       start: overToken.sourceStart, end: context.tokens[duration.end - 1].sourceEnd
     }] },
     undefined,
-    markedIV ? RouteCode["Intravenous route"] : undefined
+    markedRoute
   );
 }
 
@@ -536,12 +565,12 @@ function weightQuantity(
       representation: total ? "dose" : "rate-quantity",
       status: total ? "incomplete" : "resolved",
       numerator, denominators: [bodyMass, denominator],
-      ...(duration ? { administrationDuration: { value: duration.value, unit: duration.unit,
+      ...(duration && !duration.range ? { administrationDuration: { value: duration.value, unit: duration.unit,
         ...(duration.comparator ? { comparator: duration.comparator } : {}) } } : {}),
       ...(periodTotal ? { dailyTotal: true } : {}),
       ...(total ? { reviewReason: "incomplete-weight-based-dose" as const } : {}),
       requiresPatientWeight: true
-    }, total ? { unit: `${scalar.unit}/kg` } : undefined);
+    }, total ? { unit: `${scalar.unit}/kg` } : undefined, durationRangeSchedule(duration));
   }
 
   const rateTime = total ? undefined : periodUnit;
@@ -556,11 +585,11 @@ function weightQuantity(
         bodyMass,
         { value: periodValue, unit: rateTime, dimension: "time" }
       ],
-      administrationDuration: duration ? { value: duration.value, unit: duration.unit,
+      administrationDuration: duration && !duration.range ? { value: duration.value, unit: duration.unit,
         ...(duration.comparator ? { comparator: duration.comparator } : {}) } : undefined,
       ...(periodTotal ? { dailyTotal: true } : {}),
       requiresPatientWeight: true
-    }, undefined, undefined, WEIGHT_RATE_WARNING);
+    }, undefined, durationRangeSchedule(duration), WEIGHT_RATE_WARNING);
   }
 
   const doseUnit = `${numerator.unit}/kg`;
@@ -672,9 +701,9 @@ function fixedTimeQuantity(
     // The existing total marker licenses explicit division over this typed
     // period. An infusion/AT head retains independent rate ownership.
     ...(!head.rateSpecific && !maximum ? { dailyTotal: true } : {}),
-    administrationDuration: duration ? { value: duration.value, unit: duration.unit,
+    administrationDuration: duration && !duration.range ? { value: duration.value, unit: duration.unit,
         ...(duration.comparator ? { comparator: duration.comparator } : {}) } : undefined
-  });
+  }, undefined, durationRangeSchedule(duration));
 }
 
 /** A division complement supplies cardinality, never an administered dose. */

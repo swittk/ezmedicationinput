@@ -64,7 +64,7 @@ function isStandaloneSurfaceChar(char: string): boolean {
 function isNumericTokenBoundary(input: string, index: number): boolean {
   if (index < 0) return true;
   const char = input[index];
-  return isWhitespaceChar(char) || isStandaloneSurfaceChar(char) ||
+  return isWhitespaceChar(char) || char !== ")" && isStandaloneSurfaceChar(char) ||
     char === "/" || char === "@" || char === "~" || char === "≈" ||
     char === "≥" || char === "≤" || char === "<" || char === ">" || char === "=";
 }

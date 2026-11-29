@@ -66,9 +66,11 @@ for (const definition of COMPOUND_DOSE_UNITS) {
 }
 
 /** Explicit compound medication units share one declared lexical span. Context-
- * licensed bare units remain the responsibility of their admitting construction. */
+ * licensed bare units remain the responsibility of their admitting construction.
+ * A selecting construction may expose the final word before its attached complement. */
 export function compoundDoseUnitAt(
-  context: QuantityLexicalContext, start: number
+  context: QuantityLexicalContext, start: number,
+  terminalUnit?: (index: number, surface: string) => string | undefined
 ): { unit: string; end: number } | undefined {
   if (!quantityTokenAvailable(context, start)) return undefined;
   const definitions = compoundDoseUnitsByHead.get(normalizeTokenLower(context.tokens[start]));
@@ -77,25 +79,31 @@ export function compoundDoseUnitAt(
     for (const sequence of definition.tailSequences ?? []) {
       let end = start + 1;
       for (const word of sequence) {
-        if (!quantityTokenAvailable(context, end) || normalizeTokenLower(context.tokens[end]) !== word) break;
+        if (!quantityTokenAvailable(context, end)) break;
+        const surface = normalizeTokenLower(context.tokens[end]);
+        const selected = end === start + sequence.length ? terminalUnit?.(end, surface) ?? surface : surface;
+        if (selected !== word) break;
         end++;
       }
       if (end === start + 1 + sequence.length) return { unit: definition.unit, end };
     }
     const next = start + 1;
-    if (quantityTokenAvailable(context, next) &&
-        definition.tails.indexOf(normalizeTokenLower(context.tokens[next])) !== -1)
-      return { unit: definition.unit, end: next + 1 };
+    if (quantityTokenAvailable(context, next)) {
+      const surface = normalizeTokenLower(context.tokens[next]);
+      if (definition.tails.indexOf(terminalUnit?.(next, surface) ?? surface) !== -1)
+        return { unit: definition.unit, end: next + 1 };
+    }
   }
   return undefined;
 }
 
 export function directDoseUnitAfter(
-  context: QuantityLexicalContext, start: number
+  context: QuantityLexicalContext, start: number,
+  terminalUnit?: (index: number, surface: string) => string | undefined
 ): { unit: string; end: number } | undefined {
   const cursor = doseUnitIndexAfter(context, start);
   if (cursor === undefined) return undefined;
-  const compound = compoundDoseUnitAt(context, cursor);
+  const compound = compoundDoseUnitAt(context, cursor, terminalUnit);
   if (compound) return compound;
   const unit = normalizeUnit(normalizeTokenLower(context.tokens[cursor]), context.options);
   return unit ? { unit, end: cursor + 1 } : undefined;

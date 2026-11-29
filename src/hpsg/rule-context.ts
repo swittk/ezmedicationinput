@@ -1,6 +1,6 @@
 import {
   type QuantityLexicalContext, quantityTokenAvailable, plainClinicalNumberAt,
-  doseUnitIndexAfter, hasPrecedingMedicationAmount
+  doseUnitIndexAfter, directDoseUnitAfter, hasPrecedingMedicationAmount
 } from "./quantity-lexicon";
 export {
   quantityTokenAvailable, doseNumberValue, plainClinicalNumberAt, doseUnitIndexAfter,
@@ -10,7 +10,7 @@ import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
 import { shouldJoinAdjacentSourceTokens } from "../locale-detection";
-import { AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type MedicationInstructionActionDefinition } from "../types";
+import { AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type MedicationInstructionActionDefinition } from "../types";
 import { LexKind } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
@@ -27,6 +27,7 @@ import {
   normalizeTokenLower,
   attachedNumberUnitAt,
   doseComparatorNumberAt,
+  doseRangeNumberAt,
   ACTION_SEQUENCE_MARKERS,
   HARD_SEGMENT_BOUNDARY_TOKENS,
   INSTRUCTION_LEADING_SEPARATORS,
@@ -138,8 +139,8 @@ export function isPunctuation(lower: string): boolean {
 }
 
 /** Infusion quantities and runtime lookahead share the same elapsed nominal. */
-export function infusionDurationAt(context: HpsgClauseContext, start: number) {
-  const duration = clinicalDurationAt(context, start);
+export function infusionDurationAt(context: HpsgClauseContext, start: number, allowRange = false) {
+  const duration = clinicalDurationAt(context, start, allowRange);
   if (!duration || duration.unit !== FhirPeriodUnit.Hour && duration.unit !== FhirPeriodUnit.Minute) return undefined;
   return { ...duration, unit: duration.unit };
 }
@@ -166,14 +167,14 @@ export function selectedMethodOwnsAdministrationDuration(
   definition: MedicationInstructionActionDefinition | undefined
 ): boolean {
   if (!definition?.administrationDurationIntroducers?.length) return false;
-  const duration = clinicalDurationAt(context, start + 1);
+  const duration = clinicalDurationAt(context, start + 1, true);
   if (!duration || !licensesAdministrationDuration(definition, relation, duration.unit)) return false;
   // An ambiguous IN interval remains onset when its next daughter supplies
   // a distinct runtime licensed by this same selected action.
   if (relation === AdviceRelation.In) {
     const following = context.tokens[duration.end];
     const next = following && normalizeTokenLower(following);
-    const runtime = next && next !== relation && clinicalDurationAt(context, duration.end + 1);
+    const runtime = next && next !== relation && clinicalDurationAt(context, duration.end + 1, true);
     if (runtime && licensesAdministrationDuration(definition, next, runtime.unit)) return false;
   }
   return true;
@@ -284,9 +285,29 @@ export function clinicalDurationNumber(token: Token | undefined): number | undef
 }
 
 /** One elapsed-duration daughter shared by infusion amounts and dose-limit periods. */
-export function clinicalDurationAt(context: QuantityLexicalContext, start: number) {
+export function clinicalDurationAt(
+  context: QuantityLexicalContext, start: number, allowRange = false
+): { value: number; maximum?: number; unit: FhirPeriodUnit; unitSurface: string;
+  comparator?: CanonicalScheduleExpr["administrationDurationComparator"];
+  range?: CanonicalScheduleExpr["administrationDurationRange"]; end: number } | undefined {
   const token = context.tokens[start];
   if (!token || !quantityTokenAvailable(context, start)) return undefined;
+  // Runtime ranges select the same complete numeric daughter as medication
+  // amounts. Denominators and limit periods continue to request a scalar.
+  const ranged = allowRange && doseRangeNumberAt(context.tokens, start,
+    context.limit ?? context.tokens.length);
+  if (ranged) {
+    const unitIndex = ranged.numericIndex + 1;
+    for (let index = start + 1; index <= unitIndex; index++) {
+      if (!quantityTokenAvailable(context, index)) return undefined;
+    }
+    const unitSurface = normalizeTokenLower(context.tokens[unitIndex]);
+    const unit = mapIntervalUnit(unitSurface);
+    if (!unit) return undefined;
+    return { value: ranged.range.low, maximum: ranged.range.high, unit, unitSurface,
+      range: { low: { value: ranged.range.low, unit }, high: { value: ranged.range.high, unit } },
+      end: unitIndex + 1 };
+  }
   const qualified = token.kind === LexKind.Number ? undefined :
     doseComparatorNumberAt(context.tokens, start, context.limit ?? context.tokens.length, normalizeTokenLower(token), false);
   const articleFraction = !qualified && DOSE_FRACTION_ARTICLES.has(normalizeTokenLower(token)) &&
@@ -315,7 +336,7 @@ export function clinicalDurationAt(context: QuantityLexicalContext, start: numbe
   const unitToken = context.tokens[unitIndex];
   const unitSurface = rawUnit ?? (unitToken && quantityTokenAvailable(context, unitIndex) ? normalizeTokenLower(unitToken) : undefined);
   const unit = unitSurface && mapIntervalUnit(unitSurface);
-  if (value === undefined || !unit) return undefined;
+  if (value === undefined || !unit || !unitSurface) return undefined;
   return { value, unit, unitSurface, comparator: qualified?.comparator,
     end: unitIndex + (rawUnit ? 0 : 1) };
 }
@@ -499,17 +520,25 @@ export function maximumDosePerPeriodAt(
   const unitToken = unitIndex === undefined ? undefined : context.tokens[unitIndex];
   if (amount === undefined || !Number.isFinite(amount) || amount <= 0 ||
       unitIndex === undefined || !unitToken) return undefined;
-  const quantityTokens = maximumTokensAvailable(context, cursor, unitIndex + 1 - cursor);
-  if (!quantityTokens) return undefined;
   const unitSurface = attached?.rawUnit ?? normalizeTokenLower(unitToken);
-  const compact = compactMaximumPeriodAt(context, unitIndex, unitSurface);
+  let compact = compactMaximumPeriodAt(context, unitIndex, unitSurface);
+  const completeUnit = !attached && !compact ? directDoseUnitAfter(context, unitIndex,
+    (index, surface) => compactMaximumPeriodAt(context, index, surface)?.unitSurface) : undefined;
+  const unitEnd = completeUnit?.end ?? unitIndex + 1;
+  if (completeUnit && unitEnd > unitIndex + 1) {
+    // The declared complete unit owns the terminal word; the existing compact
+    // period reader owns only its attached denominator.
+    compact = compactMaximumPeriodAt(context, unitEnd - 1, normalizeTokenLower(context.tokens[unitEnd - 1]));
+  }
+  const quantityTokens = maximumTokensAvailable(context, cursor, unitEnd - cursor);
+  if (!quantityTokens) return undefined;
   // Occurrence nouns keep their own count and period constituent, including
   // daypart maxima that remain complete authored instructions.
   if (OCCURRENCE_COUNT_WORDS.has(compact?.unitSurface ?? unitSurface)) return undefined;
-  const unit = normalizeUnit(compact?.unitSurface ?? unitSurface, context.options);
+  const unit = completeUnit?.unit ?? normalizeUnit(compact?.unitSurface ?? unitSurface, context.options);
   if (!unit) return undefined;
   matched.push(...quantityTokens);
-  cursor = unitIndex + 1;
+  cursor = unitEnd;
 
   const period: MaximumDosePeriod | undefined = periodFirst ?? compact?.period ?? maximumDosePeriodAt(context, cursor);
   if (!period) return undefined;

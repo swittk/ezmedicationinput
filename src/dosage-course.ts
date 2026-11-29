@@ -950,8 +950,8 @@ export function reconcileR5SafetyEdits(
       matched.set(liveIndex, oldIndex); usedOld.add(oldIndex);
     }
   }
-  const oldByScope = new Map<string, number[]>();
-  const liveByScope = new Map<string, number[]>();
+  const oldByScope = new Map<FhirR6DoseLimit["scope"], number[]>();
+  const liveByScope = new Map<FhirR6DoseLimit["scope"], number[]>();
   oldLimits.forEach((limit, index) => {
     if (!representable[index] || usedOld.has(index)) return;
     const values = oldByScope.get(limit.scope) ?? [];
@@ -970,7 +970,7 @@ export function reconcileR5SafetyEdits(
       ? original.system === replacement.system && original.code === replacement.code
       : original.unit === replacement.unit && original.code === replacement.code &&
         original.system === replacement.system);
-  const sameNumericOwner = (scope: string, original: FhirR6DoseLimit, candidate: FhirR6DoseLimit): boolean => {
+  const sameNumericOwner = (scope: FhirR6DoseLimit["scope"], original: FhirR6DoseLimit, candidate: FhirR6DoseLimit): boolean => {
     // Unmatched cardinality alone is not identity: units and the period window
     // belong to the clinical limit, while an explicit replacement ID wins.
     const firstId = original.id === undefined &&
@@ -1027,7 +1027,7 @@ export function reconcileR5SafetyEdits(
   // Keep singular hidden siblings before the edited field. Comparable
   // exact caps still project the tighter value; equal or uncomparable caps
   // keep the edited field as the final tie owner. Period limits retain live order.
-  const hiddenByScope = new Map<string, FhirR6DoseLimit[]>();
+  const hiddenByScope = new Map<FhirR6DoseLimit["scope"], FhirR6DoseLimit[]>();
   const remainingHidden: FhirR6DoseLimit[] = [];
   oldLimits.forEach((limit, index) => {
     if (representable[index] || usedOld.has(index)) return;
@@ -1036,7 +1036,7 @@ export function reconcileR5SafetyEdits(
       hidden.push(limit); hiddenByScope.set(limit.scope, hidden);
     } else remainingHidden.push(limit);
   });
-  const lastLive = new Map<string, number>();
+  const lastLive = new Map<FhirR6DoseLimit["scope"], number>();
   liveLimits.forEach((limit, index) => {
     if ((limit.scope === "administration" || limit.scope === "lifetime") &&
         limit.valueQuantity) lastLive.set(limit.scope, index);

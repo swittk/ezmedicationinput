@@ -1975,22 +1975,29 @@ const SNOMED_UNIT_BY_CODE = new Map<string, string>(
 export function stripUcumAnnotations(code: string): string {
   if (code.indexOf("{") < 0) return code;
   const units: string[] = [];
-  let start = 0, unit = "";
+  let start = 0, factorStart = 0, factor = "";
+  let factors: string[] = [];
   for (let index = 0; index <= code.length; index++) {
     const char = code[index];
     if (char === "{") {
       const end = code.indexOf("}", index + 1);
-      // Complete annotation text is opaque, including any solidus it contains.
+      // Annotation text is opaque, including any multiplication or division signs.
       if (end >= 0) { index = end; continue; }
     }
-    if (index === code.length || char === "/") {
-      // Keep the caller's standalone presentation-count distinction. Within
-      // a compound, an annotation-only operand contributes dimensionless unity.
+    if (index === code.length || char === "/" || char === ".") {
+      // An annotation-only factor contributes unity, so its adjacent product
+      // separator is not part of the remaining dimensional expression.
+      if (factor || index === factorStart) factors.push(factor);
+      factor = "";
+      factorStart = index + 1;
+      if (char === ".") continue;
+      const unit = factors.join(".");
+      // A standalone annotation still denotes the caller's presentation count.
       if (unit || index === start) units.push(unit);
       else if (start === 0) units.push(index === code.length ? "" : "1");
       start = index + 1;
-      unit = "";
-    } else unit += char;
+      factors = [];
+    } else factor += char;
   }
   return units.join("/");
 }

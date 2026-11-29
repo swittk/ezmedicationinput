@@ -24,7 +24,7 @@ import { FREQUENCY_SIMPLE_WORDS, mapFrequencyAdverb, mapIntervalUnit } from '../
 import { ACTION_DISCOURSE_CONNECTORS, ACTION_COORDINATION_CONNECTORS, ACTION_SEQUENCE_MARKERS, CLAUSE_LEAD_WORDS,
   DOSE_ADDITIVE_QUANTITY_CONNECTORS, DOSE_FRACTION_ARTICLES,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS,
-  HARD_SEGMENT_BOUNDARY_TOKENS, sequenceConnectorEnd,
+  HARD_SEGMENT_BOUNDARY_TOKENS, RANGE_CONNECTORS, isClockListSeparator, sequenceConnectorEnd,
   TREATMENT_PERIOD_START_LEADS, RELATIVE_INTERVAL_TRAILING_RELATIONS,
   LATERAL_MODIFIER_WORDS, SITE_ANCHORS, SITE_MULTIPLICITY_WORDS,
   coordinationConnectorKind } from '../hpsg/lexical-classes';
@@ -46,9 +46,10 @@ function lexeme(token: Token | undefined): string {
 }
 
 /** Recognize typed clock atoms, including a numeral followed by a shared meridiem token. */
-function clockEnd(tokens: Token[], index: number): number | undefined {
+function clockEnd(tokens: Token[], index: number, options?: ParseOptions): number | undefined {
   const parsed = parseClockToken(tokens[index], tokens[index + 1]);
-  return parsed ? index + parsed.tokens.length : undefined;
+  return parsed && !medicationAmountAt({ tokens, options }, index)
+    ? index + parsed.tokens.length : undefined;
 }
 
 function listConnector(token: Token | undefined): boolean {
@@ -81,13 +82,13 @@ function recognizeStructures(context: PlanningInput): StructuralClaim[] {
   // List constructions compose typed atoms and canonical coordinators, not medication phrases.
   for (const kind of ['clock-list', 'weekday-list'] as const) {
     const atomEnd = (index: number): number | undefined => kind === 'clock-list'
-      ? clockEnd(tokens, index)
+      ? clockEnd(tokens, index, options)
       : getDayOfWeekMeaning(tokens[index])?.length ? index + 1 : undefined;
     for (let start = 0; start < tokens.length; start++) {
       let end = atomEnd(start);
       if (end === undefined) continue;
       let members = 1;
-      while (listConnector(tokens[end])) {
+      while (listConnector(tokens[end]) || kind === 'clock-list' && isClockListSeparator(lexeme(tokens[end]))) {
         let next = end + 1;
         if (tokens[end]?.original === ',' && ACTION_COORDINATION_CONNECTORS.has(lexeme(tokens[next]))) next++;
         const after = atomEnd(next);
@@ -279,6 +280,16 @@ function candidateSites(input: string, tokens: Token[], options?: ParseOptions):
     // candidates; the shared quantity constituent below owns true denominators.
     const slash = token.original === '/';
     const adjacent = i > 0 && explicitDoseLexicalEnd(tokens, i, options) !== undefined;
+    const previous = tokens[i - 1];
+    // A clock followed by a new complete amount keeps the original connector
+    // outside both daughters. Whole quantity-range claims still veto this seam.
+    if (adjacent && previous?.original.length === 1 && RANGE_CONNECTORS.has(lexeme(previous)) &&
+        (clockEnd(tokens, i - 2, options) === i - 1 || clockEnd(tokens, i - 3, options) === i - 1)) {
+      sites.push({ start: previous.sourceStart, end: previous.sourceEnd,
+        tokenIndex: i - 1, lastTokenIndex: i - 1, rightIndex: i,
+        kind: 'adjacent-dose', surface: previous.original });
+      continue;
+    }
     const boundaryKind = kind ?? (token.original === ',' ? 'comma' : isHard(token) ? 'hard' : slash ? 'slash' :
       punctuation ? 'punctuation' : adjacent ? 'adjacent-dose' : undefined);
     if (!boundaryKind) continue;
@@ -1145,7 +1156,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       let end = adjacentHead?.end ?? nextBoundary?.start ?? input.length;
       const rightStart = tokens[site.rightIndex]?.sourceStart ?? input.length;
       const priorTiming = tokens.some(t => t.sourceStart >= start && t.sourceEnd <= site.start &&
-        (hasEventTimingMeaning(t) || hasTimingAbbreviationMeaning(t) || t.kind === LexKind.TimeLike));
+        (hasEventTimingMeaning(t) || hasTimingAbbreviationMeaning(t) || t.kind === LexKind.TimeLike ||
+          t.kind === LexKind.Number && parseClockToken(t)));
       const canProbe = site.kind !== 'adjacent-dose' || Boolean(adjacentHead) ||
         hadPriorDoseCandidate && priorTiming;
       const procedural = site.kind === 'comma' && evidence.proceduralBridge(site);

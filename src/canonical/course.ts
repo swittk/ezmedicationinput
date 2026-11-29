@@ -76,7 +76,8 @@ export function hasAmountRole(role: CanonicalConcept | undefined): boolean {
  * represent several differently qualified or expression-based limits without
  * demoting the extras into an active compatibility extension. */
 export interface CanonicalDoseLimit {
-  scope: "dosage" | "period" | "administration" | "lifetime";
+  /** Absent only for a supplied annotation-only wire scope; it is not an executable ceiling. */
+  scope?: "dosage" | "period" | "administration" | "lifetime";
   amount?: CanonicalMeasure;
   count?: number;
   expression?: CanonicalExpression;

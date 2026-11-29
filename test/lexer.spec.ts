@@ -296,3 +296,37 @@ describe("practical quantities with conventional clock and slash coordination", 
     }
   );
 });
+
+
+describe("review65 quantity-wire numeric boundary ownership", () => {
+  it.each(["Take 1 tablet at 08.30, 12.30 /20.30", "Take 1 tablet at 08.30, 12.30 / 20.30"])
+  ("preserves clock-list operands in %s", source => {
+    const tokens = lexInput(source);
+    expect(tokens.filter(token => token.sourceText?.includes("12.30")).map(token => token.original)).toEqual(["12.30"]);
+    expect(tokens.some(token => token.original === "20.30")).toBe(true);
+    expect(tokens.some(token => token.value === 12.3 / 20.3)).toBe(false);
+    expect(tokens.find(token => token.original === "12.30")?.sourceText).toBe("12.30");
+  });
+  it.each(["Take 1 tab at 08.30 - 2tabs at 20.30", "Take 1 tab at 08:30 - 2tabs at 20:30"])
+  ("keeps a clock separate from the next dose in %s", source => {
+    const tokens = lexInput(source);
+    expect(tokens.some(token => token.kind === LexKind.NumberRange)).toBe(false);
+    expect(tokens.some(token => token.value === 2)).toBe(true);
+    expect(tokens.some(token => token.original === ";" || token.original === "-")).toBe(true);
+  });
+  it("retains real dose ranges and ordinary fractions", () => {
+    expect(lexInput("Take 1 - 2tabs at 20.30").find(token => token.kind === LexKind.NumberRange))
+      .toMatchObject({ low: 1, high: 2 });
+    expect(lexInput("Take 1 /2 tablet").find(token => token.kind === LexKind.Number)?.value).toBe(0.5);
+  });
+  it("keeps the sentence break after a closing parenthesis", () => {
+    const source = "Take 1 tablet daily (with food).2 tablets at bedtime";
+    expect(scanSurfaceTokens(source).filter(token => token.start >= source.indexOf(").") + 1).slice(0, 2)
+      .map(token => token.original)).toEqual([".", "2"]);
+    expect(lexInput(source).filter(token => token.kind === LexKind.Number).map(token => token.value)).toEqual([1, 2]);
+  });
+  it.each(["Take (.5 tablet)", "Take .5 tablet", "Take .5tablet"])
+  ("retains the actual leading decimal in %s", source => {
+    expect(lexInput(source).find(token => token.kind === LexKind.Number)?.value).toBe(0.5);
+  });
+});

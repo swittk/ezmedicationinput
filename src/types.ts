@@ -752,12 +752,13 @@ export type FhirR6DosageCondition = FhirR6BackboneElement & {
 
 /** FHIR R6 DosageSafety.doseLimit.value[x] is a required choice. */
 export type FhirR6DoseLimit = FhirR6Element & {
-  scope: "dosage" | "period" | "administration" | "lifetime";
-  _scope?: FhirR6PrimitiveElement;
   period?: FhirR6Quantity;
   text?: string;
   _text?: FhirR6PrimitiveElement;
 } & (
+  | { scope: "dosage" | "period" | "administration" | "lifetime"; _scope?: FhirR6PrimitiveElement }
+  | { scope?: never; _scope: FhirR6PrimitiveElement }
+) & (
   | { valueQuantity: FhirR6Quantity; valueInteger?: never; _valueInteger?: never; valueExpression?: never }
   | { valueInteger: number; _valueInteger?: FhirR6PrimitiveElement; valueQuantity?: never; valueExpression?: never }
   | { _valueInteger: FhirR6PrimitiveElement; valueInteger?: never; valueQuantity?: never; valueExpression?: never }

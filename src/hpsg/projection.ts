@@ -108,6 +108,7 @@ function applySchedule(
     target.administrationDuration = schedule.administrationDuration;
     target.administrationDurationMax = schedule.administrationDurationMax;
     target.administrationDurationComparator = schedule.administrationDurationComparator;
+    target.administrationDurationRange = schedule.administrationDurationRange;
     target.administrationDurationUnit = schedule.administrationDurationUnit;
   }
   if (schedule.administrationOffsetMinutes !== undefined) {

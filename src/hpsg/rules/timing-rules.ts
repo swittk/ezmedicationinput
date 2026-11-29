@@ -78,6 +78,7 @@ import {
   FOOD_EVENT_ALIASES,
   FREQUENCY_ALTERNATIVE_CONNECTORS,
   LIST_SEPARATORS,
+  isClockListSeparator,
   isCompactDaypartListSeparator,
   MEAL_RELATION_BY_TOKEN,
   MEAL_TIMING_BY_RELATION,
@@ -3015,7 +3016,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     // course-duration daughter. Inherited heads resolve at regimen composition.
     if (resolveActionRelationSurface(lower, ["temporal"]) &&
         precedingMethodOwnsAdministrationDuration(context, start, lower)) {
-      const elapsed = infusionDurationAt(context, start + 1);
+      const elapsed = clinicalDurationAt(context, start + 1, true);
       const duration = elapsed ? undefined : durationNominalAt(context.tokens, start + 1, context.limit);
       const members = elapsed ? context.tokens.slice(start + 1, elapsed.end) : duration?.tokens;
       const value = elapsed?.value ?? duration?.synsem.head.schedule?.duration;
@@ -3025,8 +3026,9 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         return [lexicalSign({ type: "schedule-sign", rule: "hpsg.lex.schedule.administrationDuration.method",
           tokens: [token, ...members], synsem: { head: { schedule: {
             administrationDuration: value,
-            administrationDurationMax: duration?.synsem.head.schedule?.durationMax,
+            administrationDurationMax: elapsed?.maximum ?? duration?.synsem.head.schedule?.durationMax,
             administrationDurationComparator: elapsed?.comparator,
+            administrationDurationRange: elapsed?.range,
             administrationDurationUnit: unit,
             sourceRanges: [{ start: token.sourceStart, end: members[members.length - 1].sourceEnd }]
           } }, valence: {}, cont: { clauseKind: "administration" } }, score: 30 + members.length
@@ -3208,7 +3210,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     while (cursor < context.limit) {
       const connector = context.tokens[cursor];
       const lower = connector ? normalizeTokenLower(connector) : "";
-      if (!connector || context.state.consumed.has(connector.index) || !LIST_SEPARATORS.has(lower)) {
+      if (!connector || context.state.consumed.has(connector.index) || !isClockListSeparator(lower)) {
         break;
       }
       consumed.push(connector);
@@ -3259,7 +3261,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
         break;
       }
       const separatorLower = normalizeTokenLower(separator);
-      if (!LIST_SEPARATORS.has(separatorLower)) {
+      if (!isClockListSeparator(separatorLower)) {
         break;
       }
       consumed.push(separator);

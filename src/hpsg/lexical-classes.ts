@@ -424,6 +424,10 @@ export const ANTE_MERIDIEM_TOKENS = setOf(source.anteMeridiemTokens);
 export const POST_MERIDIEM_TOKENS = setOf(source.postMeridiemTokens);
 export const MERIDIEM_TOKENS = setOf(source.meridiemTokens);
 export const LIST_SEPARATORS = setOf(source.listSeparators);
+/** Full clock lists share the existing spaced and compact list separators. */
+export function isClockListSeparator(value: string): boolean {
+  return LIST_SEPARATORS.has(value) || COMPACT_LIST_SEPARATORS.has(value);
+}
 
 const COMPACT_DAYPART_LIST_SEPARATORS = setOf(source.compactDaypartListSeparators);
 /** Both typed event daughters must carry their provider's punctuation license. */

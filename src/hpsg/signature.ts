@@ -351,6 +351,7 @@ export interface HpsgScheduleFeature {
   administrationDuration?: number;
   administrationDurationMax?: number;
   administrationDurationComparator?: CanonicalScheduleExpr["administrationDurationComparator"];
+  administrationDurationRange?: CanonicalScheduleExpr["administrationDurationRange"];
   administrationDurationUnit?: FhirPeriodUnit;
   /** Elapsed delay before one administration, not a course duration. */
   administrationOffsetMinutes?: number;

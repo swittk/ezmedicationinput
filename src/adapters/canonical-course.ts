@@ -537,6 +537,8 @@ export function safetyToWire(
       // R6 value[x] is an exclusive choice: never resurrect a stale source
       // valueQuantity when an integer/expression was explicitly edited.
       const {
+        scope: _oldScope,
+        _scope: scopeMetadata,
         valueQuantity: _oldQuantity,
         valueInteger: _oldCount,
         _valueInteger: countMetadata,
@@ -552,9 +554,13 @@ export function safetyToWire(
       const period = periodUnit
         ? { ...limit.period, system: "http://unitsofmeasure.org", code: periodUnit }
         : limit.period;
+      // A metadata-only scope remains unknown; no clinical scope is inferred.
+      const scope = limit.scope === undefined
+        ? { _scope: scopeMetadata! }
+        : { scope: limit.scope, ...(scopeMetadata ? { _scope: scopeMetadata } : {}) };
       const common = {
         ...metadata,
-        scope: limit.scope,
+        ...scope,
         ...(period ? { period: quantityForR6(period) } : {}),
         ...(limit.text !== undefined ? { text: limit.text } : {}),
       };
@@ -1706,8 +1712,9 @@ function administrationToWire(
   assign(output, "additionalInstruction", additionalInstructions);
   // A supplied indication already expresses PRN meaning. Keep an absent
   // external boolean absent while execution consumes the typed native fact.
-  assign(output, "asNeeded", a.asNeeded === true && source?.asNeeded === undefined &&
-    source?.asNeededFor?.length ? undefined : a.asNeeded);
+  const submitted = a.provenance?.data as FhirDosage | FhirR6Dosage | undefined;
+  assign(output, "asNeeded", a.asNeeded === true && submitted?.asNeeded === undefined &&
+    submitted?.asNeededFor?.length ? undefined : a.asNeeded);
   assign(
     output,
     "doseAndRate",

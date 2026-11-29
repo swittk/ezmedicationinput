@@ -903,7 +903,8 @@ function timingOffsetExtensionValue(
 ): number | undefined {
   const extension = repeat?.extension?.find((candidate) => candidate.url === url);
   const value = extension?.valueInteger ?? extension?.valueDecimal;
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
+  return typeof value === "number" && Number.isFinite(value) &&
+    (url === TIMING_OFFSET_EXACT_EXTENSION_URL || value >= 0)
     ? value
     : undefined;
 }

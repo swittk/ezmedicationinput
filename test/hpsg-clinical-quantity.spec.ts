@@ -7660,3 +7660,218 @@ describe("review89 compound dose boundary ownership", () => {
     expect(parsed.meta.leftoverText).toBeUndefined();
   });
 });
+
+
+describe("review65 quantity-wire shared clinical constituents", () => {
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [
+    parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext))
+  ];
+  it.each(["Infuse", "Drip", "Pump"])("uses the selected %s action for per-time quantities", head => {
+    const options = head === "Pump" ? { instructionActionMap: {
+      pump: { ...getMedicationInstructionAction("infuse")!, code: "pump", display: "Pump", aliases: ["pump"] }
+    } } : undefined;
+    const parsed = parsePublicSig(head + " 100 mL/hr", options);
+    for (const input of views(parsed)) {
+      const amount = importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0];
+      expect(amount?.rate).toMatchObject({ value: 100, unit: "mL/h" });
+      expect(amount?.quantity).toBeUndefined();
+    }
+  });
+  it.each([
+    ["fingertip unit", "fingertip units", "FTU"],
+    ["eye drop", "eye drops", "drop"],
+    ["cm ribbon", "cm ribbons", "cm ribbon"],
+    ["tablet", "tablets", "tab"]
+  ] as const)("retains the complete %s unit in a period maximum", (single, plural, unit) => {
+    const parsed = parsePublicSig("Apply 1 " + single + " daily; maximum 2 " + plural + " per day");
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit });
+      expect(member.limits).toEqual(expect.arrayContaining([
+        expect.objectContaining({ scope: "period", amount: expect.objectContaining({ value: 2, unit }),
+          period: expect.objectContaining({ value: 1, unit: "d" }) })
+      ]));
+    }
+  });
+  it("preserves the existing compact maximum denominator", () => {
+    const parsed = parsePublicSig("Take 1 tablet daily; maximum 2 tablets/day");
+    expect(parsed.meta.canonical.clauses[0].schedule?.maxDosePerPeriod)
+      .toEqual([{ amount: 2, unit: "tab", period: 1, periodUnit: "d" }]);
+  });
+  it.each(["Infuse 500 mL IV over 2 hours", "Infuse 1 g in 500 mL IV over 2 hours"])
+  ("uses the configured marked IV route in %s", source => {
+    const parsed = parsePublicSig(source, { routeMap: { iv: RouteCode["Intravenous central route (qualifier value)"] } });
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.route?.coding).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: "418114005" })
+      ]));
+      expect(member.amounts?.[0].quantity).toMatchObject(source.includes("1 g")
+        ? { value: 1, unit: "g" } : { value: 500, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ occurrenceDuration: 2, occurrenceDurationUnit: "h" });
+    }
+  });
+  it.each(["Infuse 100 mL over 1–2 hours", "Infuse 100 mL for 1–2 hours", "100 mL over 1–2 hours"])
+  ("preserves fixed total and both runtime endpoints in %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 100, unit: "mL" });
+      expect(member.amounts?.[0].rate).toBeUndefined();
+      expect(member.amounts?.[0].rateRatio).toBeUndefined();
+      expect(member.schedule?.recurrence?.occurrenceDurationRange).toEqual({
+        low: { value: 1, unit: "h" }, high: { value: 2, unit: "h" }
+      });
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(member.schedule?.recurrence?.courseLengthRange).toBeUndefined();
+      expect(calculateTotalUnits({ dosage: input, from: "2026-01-05T00:00:00Z",
+        orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(100);
+    }
+  });
+  it("keeps an authored rate independent of its runtime range", () => {
+    const parsed = parsePublicSig("Infuse 50 mL/h over 1–2 hours");
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].rate).toMatchObject({ value: 50, unit: "mL/h" });
+      expect(member.schedule?.recurrence?.occurrenceDurationRange).toEqual({
+        low: { value: 1, unit: "h" }, high: { value: 2, unit: "h" }
+      });
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+    }
+  });
+  it("preserves scalar infusion and separately licensed course durations", () => {
+    const scalar = parsePublicSig("Infuse 100 mL over 1 hour");
+    expect(scalar.meta.canonical.course!.stages[0].administrations[0].amounts?.[0].rateRatio)
+      .toMatchObject({ numerator: { value: 100, unit: "mL" }, denominator: { value: 1, unit: "h" } });
+    const course = parsePublicSig("Infuse 100 mL for 2 days");
+    expect(course.meta.canonical.course!.stages[0].administrations[0].schedule?.recurrence?.courseLength)
+      .toMatchObject({ value: 2, unit: "d" });
+    expect(course.meta.canonical.course!.stages[0].administrations[0].schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+  });
+});
+
+describe("review65 quantity-wire opposing public constituents", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [
+    parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)
+  ];
+  it.each([
+    "Infuse at 1.25 - 2.50 mL/h",
+    "Infuse 100 mL at 1.25 - 2.50 mL/h",
+    "Infuse at 1.25 -2.50mL/h"
+  ])("preserves the complete AT-owned rate range in %s", source => {
+    for (const input of views(parsePublicSig(source))) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].rateRange).toMatchObject({
+        low: { value: 1.25, unit: "mL/h" }, high: { value: 2.5, unit: "mL/h" }
+      });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(member.amounts?.[0].quantity?.value).toBe(source.includes("100") ? 100 : undefined);
+    }
+  });
+  it.each([
+    ["Take 1.25 to 2.50 mL daily", 1.25, 2.5],
+    ["Take between 1 and 2 mL daily", 1, 2],
+    ["Take 1 - 2tabs at 20.30", 1, 2]
+  ] as const)("preserves medication range ownership in %s", (source, low, high) => {
+    for (const input of views(parsePublicSig(source))) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0].range)
+        .toMatchObject({ low: { value: low }, high: { value: high } });
+    }
+  });
+  it.each(["Take 1 tablet at 08.30, 12.30 /20.30", "Take 1 tablet at 08:30, 12:30 /20:30",
+    "Take 1 tablet at 08.30 /12.30 /20.30"])
+  ("preserves the dose at every clock-list member in %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of views(parsed)) {
+      expect(nextDueDoses(input, { from: "2026-01-05T00:00:00Z",
+        orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 3 }))
+        .toEqual(["2026-01-05T08:30:00+00:00", "2026-01-05T12:30:00+00:00", "2026-01-05T20:30:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, from: "2026-01-05T00:00:00Z",
+        orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(3);
+    }
+  });
+  it("retains both sentence-separated doses after a closing parenthesis", () => {
+    for (const input of views(parsePublicSig("Take 1 tablet daily (with food).2 tablets at bedtime"))) {
+      expect(importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
+        .map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    }
+  });
+  it.each(["Infuse 1 g in 500 mL over 2 hours", "Infuse 1 g in 500 mL over approximately 2 hours"])
+  ("keeps the established scalar carrier construction in %s", source => {
+    for (const input of views(parsePublicSig(source))) {
+      const amount = importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0];
+      expect(amount?.quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(amount?.rateRatio).toMatchObject({
+        numerator: { value: 500, unit: "mL" }, denominator: { value: 2, unit: "h" }
+      });
+      expect(amount?.rate).toBeUndefined();
+    }
+  });
+  it("does not create a point rate for an unrepresented carrier runtime range", () => {
+    const source = "Infuse 1 g in 500 mL over 1–2 hours";
+    const parsed = parsePublicSig(source);
+    expect(parsed.fhir[0].text).toBe(source);
+    for (const input of views(parsed)) {
+      for (const member of importCanonicalCourse(input).stages.flatMap(stage => stage.administrations))
+        for (const amount of member.amounts ?? []) {
+          expect(amount.rate).toBeUndefined();
+          expect(amount.rateRatio).toBeUndefined();
+          expect(amount.rateRange).toBeUndefined();
+        }
+    }
+  });
+  it("keeps range completion uncertain at a subsequent phase boundary", () => {
+    const parsed = parsePublicSig("Infuse 100 mL over 1–2 hours then infuse 50 mL over 1 hour");
+    for (const input of views(parsed)) {
+      expect(nextDueDoses(input, { from: "2026-01-05T00:00:00Z",
+        orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 3 }))
+        .toEqual(["2026-01-05T00:00:00+00:00"]);
+    }
+  });
+});
+
+describe("review65 quantity-wire heterogeneous clock-dose boundaries", () => {
+  it.each([
+    "Take 1 tab at 08.30 - 2tabs at 20.30",
+    "Take 1 tab at 08:30 - 2tabs at 20:30",
+    "Take 1 tab at 08.30 –2tabs at 20.30",
+    "Take 1 tab at 08:30 –2tabs at 20:30"
+  ])("assigns both complete doses to their authored clocks in %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => [member.amounts?.[0].quantity?.value,
+        member.schedule?.recurrence?.clocks])).toEqual([[1, ["08:30:00"]], [2, ["20:30:00"]]]);
+      expect(calculateTotalUnits({ dosage: input, from: "2026-01-05T00:00:00Z",
+        orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(3);
+    }
+  });
+});
+
+describe("review65 quantity-wire compact compound limit periods", () => {
+  it.each([
+    ["Apply", "fingertip unit", "fingertip units"],
+    ["Instill", "eye drop", "eye drops"],
+    ["Inject", "insulin unit", "insulin units"],
+    ["Inject", "pen click", "pen clicks"],
+    ["Apply", "cm ribbon", "cm ribbons"],
+    ["Apply", "inch ribbon", "inch ribbons"],
+    ["Take", "unit dose vial", "unit dose vials"],
+    ["Insert", "full applicator", "full applicators"]
+  ])("enforces the declared compound %s %s cap with an attached denominator", (head, single, plural) => {
+    const parsed = parsePublicSig(head + " 1 " + single + " every 6 hours; maximum 2 " + plural + "/day");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity?.value).toBe(1);
+      const limit = member.limits?.find(limit => limit.scope === "period");
+      expect(limit?.amount?.value).toBe(2);
+      expect(limit?.period).toMatchObject({ value: 1, unit: "d" });
+      expect(calculateTotalUnits({ dosage: input, from: "2026-01-05T00:00:00Z",
+        orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(2);
+    }
+  });
+});
