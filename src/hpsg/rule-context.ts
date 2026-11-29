@@ -2,7 +2,7 @@ import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
 import { shouldJoinAdjacentSourceTokens } from "../locale-detection";
-import { AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions } from "../types";
+import { AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type MedicationInstructionActionDefinition } from "../types";
 import { LexKind } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
@@ -141,35 +141,46 @@ export function infusionDurationAt(context: HpsgClauseContext, start: number) {
   return { ...duration, unit: duration.unit };
 }
 
-/** The selected action lexicon licenses its elapsed-duration complement. */
-export function precedingMethodOwnsAdministrationDuration(
-  context: HpsgClauseContext,
-  start: number,
-  relation: string
-): boolean {
-  // The nearest action or clause boundary owns the complement. A complete
-  // elapsed onset may intervene regardless of its number of surface tokens.
+/** The nearest selected action or clause boundary owns a following complement. */
+export function precedingMedicationInstructionAction(context: HpsgClauseContext, start: number) {
+  // A complete elapsed onset may intervene regardless of its number of surface tokens.
   for (let index = start - 1; index >= 0; index -= 1) {
     const candidate = context.tokens[index];
     if (!candidate) break;
     const lower = normalizeTokenLower(candidate);
     if (isPunctuation(lower) || ACTION_SEQUENCE_MARKERS.has(lower)) break;
     const definition = resolveMedicationInstructionAction(lower, context.options);
-    const duration = definition && clinicalDurationAt(context, start + 1);
-    if (duration && licensesAdministrationDuration(definition, relation, duration.unit)) {
-      // An ambiguous IN interval remains onset when its next daughter supplies
-      // a distinct runtime licensed by this same selected action.
-      if (relation === AdviceRelation.In) {
-        const following = context.tokens[duration.end];
-        const next = following && normalizeTokenLower(following);
-        const runtime = next && next !== relation && clinicalDurationAt(context, duration.end + 1);
-        if (runtime && licensesAdministrationDuration(definition, next, runtime.unit)) return false;
-      }
-      return true;
-    }
-    if (definition) return false;
+    if (definition) return definition;
   }
-  return false;
+  return undefined;
+}
+
+/** The selected action licenses both the current duration and any disambiguating runtime. */
+export function selectedMethodOwnsAdministrationDuration(
+  context: HpsgClauseContext,
+  start: number,
+  relation: string,
+  definition: MedicationInstructionActionDefinition | undefined
+): boolean {
+  if (!definition?.administrationDurationIntroducers?.length) return false;
+  const duration = clinicalDurationAt(context, start + 1);
+  if (!duration || !licensesAdministrationDuration(definition, relation, duration.unit)) return false;
+  // An ambiguous IN interval remains onset when its next daughter supplies
+  // a distinct runtime licensed by this same selected action.
+  if (relation === AdviceRelation.In) {
+    const following = context.tokens[duration.end];
+    const next = following && normalizeTokenLower(following);
+    const runtime = next && next !== relation && clinicalDurationAt(context, duration.end + 1);
+    if (runtime && licensesAdministrationDuration(definition, next, runtime.unit)) return false;
+  }
+  return true;
+}
+
+export function precedingMethodOwnsAdministrationDuration(
+  context: HpsgClauseContext, start: number, relation: string
+): boolean {
+  return selectedMethodOwnsAdministrationDuration(
+    context, start, relation, precedingMedicationInstructionAction(context, start));
 }
 
 export function isClockLikeLower(lower: string): boolean {

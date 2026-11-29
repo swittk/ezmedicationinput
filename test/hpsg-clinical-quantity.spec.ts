@@ -7316,6 +7316,27 @@ describe("reviewed selected method duration licenses", () => {
       }
     }
   });
+  it.each(["Administer", "Pump", "Infuse"].flatMap(head => [[], ["in"]].flatMap(licenses =>
+    ["for", "over"].map(lead => ({ head, licenses, lead })))))
+  ("keeps the selected $head $licenses license before dimensional $lead fallback", ({ head, licenses, lead }) => {
+    const definition = { ...getMedicationInstructionAction(head === "Pump" ? "infuse" : head.toLowerCase())!,
+      code: head.toLowerCase(), display: head, aliases: [head.toLowerCase()], i18n: {},
+      administrationDurationIntroducers: licenses };
+    for (const prefix of ["", " in 2 hours"]) {
+      const parsed = parsePublicSig(head + " 100 mL" + prefix + " " + lead + " 30 minutes",
+        { instructionActionMap: { [head.toLowerCase()]: definition } });
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const course = importCanonicalCourse(input), member = course.stages[0].administrations[0], r = member.schedule?.recurrence;
+        const runtime = Boolean(prefix) && licenses.includes("in");
+        expect(r?.occurrenceDuration === undefined ? undefined : r.occurrenceDuration * (r.occurrenceDurationUnit === "h" ? 60 : 1))
+          .toBe(runtime ? 120 : undefined);
+        expect(minutes(r?.courseLength)).toBe(30);
+        expect((member.delayMinutes ?? 0) + (minutes(course.stages[0].start?.displacement) ?? 0))
+          .toBe(prefix && !runtime ? 120 : 0);
+        if (!runtime) expect(member.amounts?.[0].rateRatio).toBeUndefined();
+      }
+    }
+  });
   it("keeps registered unit restrictions on local and inherited duration complements", () => {
     const stock = getMedicationInstructionAction("infuse")!;
     const definition = { ...stock, code: "pump", display: "Pump", aliases: ["pump"], i18n: {},

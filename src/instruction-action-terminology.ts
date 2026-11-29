@@ -270,15 +270,6 @@ export function licensesAdministrationDuration(
   return !units || unit !== undefined && units.indexOf(unit) >= 0;
 }
 
-function cloneDurationUnitsByIntroducer(
-  units: MedicationInstructionActionDefinition["administrationDurationUnitsByIntroducer"]
-): MedicationInstructionActionDefinition["administrationDurationUnitsByIntroducer"] {
-  if (!units) return undefined;
-  const cloned: Record<string, FhirPeriodUnit[]> = {};
-  for (const introducer of Object.keys(units)) cloned[introducer] = [...units[introducer]];
-  return cloned;
-}
-
 function normalizeDefinition(sourceDefinition: ActionSource): MedicationInstructionActionDefinition {
   return {
     code: sourceDefinition.code,
@@ -306,7 +297,7 @@ function normalizeDefinition(sourceDefinition: ActionSource): MedicationInstruct
     continuationLicenses: cloneContinuationLicenses(sourceDefinition.continuationLicenses),
     continuationAfterRelations: sourceDefinition.continuationAfterRelations ? [...sourceDefinition.continuationAfterRelations] : undefined,
     administrationDurationIntroducers: sourceDefinition.administrationDurationIntroducers ? [...sourceDefinition.administrationDurationIntroducers] : undefined,
-    administrationDurationUnitsByIntroducer: cloneDurationUnitsByIntroducer(sourceDefinition.administrationDurationUnitsByIntroducer),
+    administrationDurationUnitsByIntroducer: sourceDefinition.administrationDurationUnitsByIntroducer,
     preferredRelationSemanticClasses: sourceDefinition.preferredRelationSemanticClasses ? [...sourceDefinition.preferredRelationSemanticClasses] : undefined,
     contextualCodings: cloneContextualCodings(sourceDefinition.contextualCodings),
     contextualSemanticComponents: cloneContextualSemanticComponents(sourceDefinition.contextualSemanticComponents),
@@ -358,7 +349,7 @@ function normalizeCustomDefinition(
     continuationLicenses: cloneContinuationLicenses(input.continuationLicenses),
     continuationAfterRelations: input.continuationAfterRelations ? [...input.continuationAfterRelations] : undefined,
     administrationDurationIntroducers: input.administrationDurationIntroducers ? [...input.administrationDurationIntroducers] : undefined,
-    administrationDurationUnitsByIntroducer: cloneDurationUnitsByIntroducer(input.administrationDurationUnitsByIntroducer),
+    administrationDurationUnitsByIntroducer: input.administrationDurationUnitsByIntroducer,
     preferredRelationSemanticClasses: input.preferredRelationSemanticClasses ? [...input.preferredRelationSemanticClasses] : undefined,
     contextualCodings: cloneContextualCodings(input.contextualCodings),
     contextualSemanticComponents: cloneContextualSemanticComponents(input.contextualSemanticComponents),

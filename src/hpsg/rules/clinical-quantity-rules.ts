@@ -8,7 +8,7 @@ import { normalizeUnit } from "../../unit-lexicon";
 import {
   HpsgClauseContext, lexicalRule, maximumDosePerPeriodAt, normalizeTokenLower,
   quantityTokenAvailable as available, doseNumberValue, plainClinicalNumberAt, doseUnitIndexAfter,
-  directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount, clinicalDurationNumber, clinicalDurationAt, infusionDurationAt, precedingMethodOwnsAdministrationDuration
+  directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount, clinicalDurationNumber, clinicalDurationAt, infusionDurationAt, selectedMethodOwnsAdministrationDuration, precedingMedicationInstructionAction
 } from "../rule-context";
 import { EVERY_INTERVAL_TOKENS, FREQUENCY_NUMBER_WORDS, mapFrequencyAdverb, mapIntervalUnit } from "../timing-lexicon";
 import {
@@ -430,8 +430,11 @@ function fixedVolumeOverTime(
   const numerator = volumeOrMassTerm(value, unit);
   const duration = infusionDurationAt(context, start + 3 + shift);
   if (!numerator || numerator.dimension !== "volume" || !duration) return undefined;
-  const methodOwned = precedingMethodOwnsAdministrationDuration(context, start + 2 + shift, durationLead);
+  const method = precedingMedicationInstructionAction(context, start + 2 + shift);
+  const methodOwned = selectedMethodOwnsAdministrationDuration(context, start + 2 + shift, durationLead, method);
   if (!dimensionalLead && !methodOwned) return undefined;
+  // An explicitly denied selected head is not an absent head or its canonical cue alias.
+  if (!methodOwned && method?.administrationDurationIntroducers !== undefined) return undefined;
   const cue = dimensionalLead && !methodOwned ? administrationCue(context, phraseStart) : undefined;
   // A dimensional constituent cannot override an explicit selected method license.
   // Unheaded permission belongs to the existing declarative lead vocabulary.
