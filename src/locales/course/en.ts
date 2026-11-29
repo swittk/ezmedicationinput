@@ -1,7 +1,7 @@
 /** English course wording. Clinical scope and date arithmetic are supplied
  * by the canonical formatter; this module owns words and English inflection. */
 import { RouteCode } from "../../types";
-import { DEFAULT_ROUTE_SYNONYMS } from "../../maps";
+import { DEFAULT_ROUTE_SYNONYMS, ROUTE_TEXT } from "../../maps";
 import type { CourseLanguage } from "../../localization";
 import { joinLocalizedList } from "../../utils/text";
 
@@ -144,4 +144,15 @@ export function routeCodeFromDisplayText(text: string | undefined, includeOtic: 
     if (code) return includeOtic || code !== RouteCode["Otic route"] ? code : undefined;
   }
   return undefined;
+}
+
+/** A route identity supplies grammar without replacing a more specific label. */
+export function retainedRouteDisplayText(text: string | undefined, code?: RouteCode): string | undefined {
+  const label = text?.trim();
+  if (!label) return undefined;
+  const normalized = label.toLowerCase().replace(/\s+/gu, " ");
+  const registered = DEFAULT_ROUTE_SYNONYMS[normalized];
+  if (registered) return registered.text === ROUTE_TEXT[registered.code] ? undefined : label;
+  const identity = code ?? routeCodeFromDisplayText(label, true);
+  return identity && normalized !== ROUTE_TEXT[identity]?.toLowerCase() ? label : undefined;
 }

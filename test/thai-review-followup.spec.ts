@@ -677,3 +677,159 @@ describe("completed weekday exclusions before a following meal constituent", () 
     }
   });
 });
+
+
+describe("review89 followup fresh clinical wording", () => {
+  const persist = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const core = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+  const wireInputs = (wire: FhirR6DosageInstruction) => [wire, importCanonicalCourse(wire),
+    persist(toFhirR5Dosages(wire)), persist(toDosageDetails(toFhirR5Dosages(wire)))];
+
+  it.each([false, true])("retains an untranslated authored method beside the Thai dose (coded=%s)", coded => {
+    const phrase = "Swallow whole with a full glass of water";
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{ ...core,
+      route: { coding: [{ system: SNOMED, code: "26643006", display: "Oral route" }] },
+      method: { text: phrase, ...(coded ? { coding: [{ system: SNOMED, code: "738995006", display: "Swallow" }] } : {}) }
+    }] }] };
+    const before = JSON.stringify(wire);
+    for (const input of wireInputs(wire)) {
+      const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(preview).toContain(phrase);
+      expect(preview).toContain("1 เม็ด");
+      expect(preview).toContain("วันละครั้ง");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].method?.text).toBe(phrase);
+    }
+    expect(JSON.stringify(wire)).toBe(before);
+  });
+
+  it.each([["Swallow", "กลืน"], ["Chew", "เคี้ยว"]])("keeps exact Thai action wording for %s", (text, translated) => {
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{ ...core,
+      route: { coding: [{ system: SNOMED, code: "26643006" }] }, method: { text }
+    }] }] };
+    for (const input of wireInputs(wire)) {
+      const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(preview).toContain(translated);
+      expect(preview).toContain("1 เม็ด");
+      expect(preview).not.toContain(text);
+    }
+  });
+
+  it("keeps an explicit Thai translation for an otherwise opaque authored method", () => {
+    const translated = "กลืนทั้งเม็ดพร้อมน้ำหนึ่งแก้ว";
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{ ...core,
+      method: { text: "Swallow whole with a full glass of water",
+        _text: buildTranslationPrimitiveElement({ th: translated }) }
+    }] }] };
+    for (const input of wireInputs(wire)) expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+      .toContain(translated);
+  });
+
+  const triggerUrl = "urn:ezmedicationinput:StructureDefinition:medication-prn-trigger-phase";
+  const migraine = { text: "migraine", coding: [{ system: SNOMED, code: "37796009", display: "Migraine" }],
+    extension: [{ url: triggerUrl, valueCode: "onset" }] };
+  const headache = { text: "headache", coding: [{ system: SNOMED, code: "25064002", display: "Headache" }] };
+  it.each([false, true])("retains every PRN alternative while qualifying only its own onset (reversed=%s)", reverse => {
+    const reasons = reverse ? [headache, migraine] : [migraine, headache];
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{ ...core, asNeeded: true, asNeededFor: reasons }] }] };
+    for (const input of wireInputs(wire)) {
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain(reverse ? "as needed for headache or at onset of migraine" : "at onset of migraine or as needed for headache");
+      expect(th).toContain(reverse ? "ใช้เมื่อปวดศีรษะหรือเมื่อเริ่มมีอาการไมเกรน" : "เมื่อเริ่มมีอาการไมเกรนหรือใช้เมื่อปวดศีรษะ");
+      const saved = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].component[0].asNeededFor!;
+      expect(saved).toHaveLength(2);
+      expect(saved.find(reason => reason.text === "migraine")?.extension).toContainEqual({ url: triggerUrl, valueCode: "onset" });
+      expect(saved.find(reason => reason.text === "headache")?.extension ?? []).not.toContainEqual({ url: triggerUrl, valueCode: "onset" });
+    }
+  });
+
+  it("retains two independently onset-qualified PRN alternatives", () => {
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{ ...core, asNeeded: true,
+      asNeededFor: [migraine, { ...headache, extension: [{ url: triggerUrl, valueCode: "onset" }] }]
+    }] }] };
+    for (const input of wireInputs(wire)) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("at onset of migraine or at onset of headache");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("เมื่อเริ่มมีอาการไมเกรนหรือเมื่อเริ่มปวดศีรษะ");
+    }
+  });
+
+  it("keeps the existing single-onset and ordinary-alternative wording", () => {
+    for (const [reasons, english, thai] of [
+      [[migraine], "at onset of migraine", "เมื่อเริ่มมีอาการไมเกรน"],
+      [[{ ...migraine, extension: undefined }, headache], "as needed for migraine or headache", "ใช้เมื่อมีอาการไมเกรนหรือปวดศีรษะ"]
+    ] as const) {
+      const wire: FhirR6DosageInstruction = { step: [{ component: [{ ...core, asNeeded: true, asNeededFor: [...reasons] }] }] };
+      expect(formatSig(wire, "long", { locale: "en", realizationMode: "normalized" })).toContain(english);
+      expect(formatSig(wire, "long", { locale: "th", realizationMode: "normalized" })).toContain(thai);
+    }
+  });
+
+  it.each(["IV push", "IV bolus", "IV drip", "ivp", "ivpb", "ivpbly", "IV infusion"]
+    .flatMap(text => [false, true].map(coded => ({ text, coded }))))("retains the authored route technique $text (coded=$coded)", ({ text, coded }) => {
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 20, unit: "mg" } }],
+      route: { text, ...(coded ? { coding: [{ system: SNOMED, code: "47625008", display: "Intravenous route" }] } : {}) },
+      timing: core.timing
+    }] }] };
+    const before = JSON.stringify(wire);
+    for (const input of wireInputs(wire)) for (const locale of ["en", "th"])
+      for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const preview = formatSig(input, "long", { locale, realizationMode });
+        expect(preview).toContain(text);
+        expect(preview).toContain("20");
+        expect(preview).toContain(locale === "en" ? "Inject" : "ฉีด");
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].route?.text).toBe(text);
+      }
+    expect(JSON.stringify(wire)).toBe(before);
+  });
+
+  it.each(["iv push", "iv bolus", "iv drip", "ivp", "ivpb", "ivpbly"])("retains the existing parsed route technique %s", technique => {
+    const parsed = parsePublicSig(`Inject 20 mg ${technique} once daily`);
+    expect(parsed.fhir[0].route?.text).toBe(technique);
+    for (const input of wireInputs(parsed.fhirNext)) for (const locale of ["en", "th"]) {
+      const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+      expect(preview).toContain(technique);
+      expect(preview).toContain("20");
+      expect(preview).toContain(locale === "en" ? "once daily" : "วันละครั้ง");
+    }
+  });
+
+  it("retains an authored route qualifier with its explicit route identity", () => {
+    const text = "slow intravenous infusion";
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 20, unit: "mg" } }], timing: core.timing,
+      route: { text, coding: [{ system: SNOMED, code: "47625008", display: "Intravenous route" }] }
+    }] }] };
+    for (const input of wireInputs(wire)) for (const locale of ["en", "th"])
+      expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(text);
+  });
+
+  it.each(["IV", "intravenous"])("keeps the ordinary localization for unqualified %s", text => {
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 20, unit: "mg" } }], route: { text }, timing: core.timing
+    }] }] };
+    for (const input of wireInputs(wire)) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Inject 20 mg intravenously once daily.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("ฉีดครั้งละ 20 มิลลิกรัม เข้าหลอดเลือดดำ วันละครั้ง.");
+    }
+  });
+
+  it.each([undefined, "en", "th"])("keeps the already-supported conditional warning in both standard row sets (locale=%s)", locale => {
+    for (const source of ["Take 1 tablet daily. Avoid alcohol if dizzy.",
+      "Take 1 tablet daily. If dizzy, avoid alcohol.", "Take 1 tablet daily. Avoid driving if dizzy."]) {
+      const parsed = parsePublicSig(source, { locale });
+      for (const input of [parsed.meta.canonical.course, persist(parsed.fhir), persist(parsed.fhirNext)]) {
+        const projected = projectCanonicalCourse(importCanonicalCourse(input));
+        for (const rows of [projected.fhir[0].additionalInstruction, projected.fhirNext.step![0].component[0].additionalInstruction]) {
+          expect(rows?.length).toBeGreaterThan(0);
+          for (const row of rows!) expect(row.text?.toLowerCase()).toContain("if dizzy");
+        }
+      }
+    }
+  });
+});

@@ -5,7 +5,7 @@ import { getBodySiteText } from "../../body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "../../snomed-postcoordination";
 import { SNOMED_SYSTEM } from "../../snomed";
 import { joinLocalizedList } from "../../utils/text";
-import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, routeCodeFromDisplayText } from "../../locales/course/en";
+import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, routeCodeFromDisplayText, retainedRouteDisplayText } from "../../locales/course/en";
 import type { CourseLanguage } from "../../localization";
 import { canonicalClauseHasAdministrationSemantics } from "../../ir";
 import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type LocalizedTimingGrammar } from "../../localized-timing";
@@ -602,13 +602,12 @@ function buildRoutePhrase(
   grammar: RouteGrammar,
   hasSite: boolean
 ): string | undefined {
-  if (typeof grammar.routePhrase === "function") {
-    return grammar.routePhrase({ hasSite, clause });
+  const retained = retainedRouteDisplayText(clause.route?.text, clause.route?.code);
+  if (!retained) {
+    if (typeof grammar.routePhrase === "function") return grammar.routePhrase({ hasSite, clause });
+    if (typeof grammar.routePhrase === "string") return grammar.routePhrase;
   }
-  if (typeof grammar.routePhrase === "string") {
-    return grammar.routePhrase;
-  }
-  const text = clause.route?.text?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]);
+  const text = retained ?? (clause.route?.text?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]));
   if (!text) {
     return undefined;
   }
@@ -616,6 +615,7 @@ function buildRoutePhrase(
   if (normalized.startsWith("by ") || normalized.startsWith("per ") || normalized.startsWith("via ")) {
     return text;
   }
+  if (retained) return `via ${text}`;
   if (normalized === "oral") {
     return "orally";
   }
@@ -1116,7 +1116,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   let routePart = shouldSuppressRoutePhrase(clause, grammar, baseVerb)
     ? undefined
     : buildRoutePhrase(clause, grammar, Boolean(sitePart));
-  if (roundTrip && clause.route?.code) {
+  if (roundTrip && clause.route?.code && !retainedRouteDisplayText(clause.route.text, clause.route.code)) {
     routePart = explicitRoundTripRoutePhrase(clause.route.code) ?? routePart;
   }
   const standaloneOccurrenceCount = describeStandaloneOccurrenceCount(schedule);
@@ -1173,15 +1173,16 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const administrationDurationPart = describeAdministrationDuration(schedule, false, words, ENGLISH_DURATION_WORDING);
   const durationPart = describeDuration(schedule, words, ENGLISH_DURATION_WORDING);
   const occurrenceCapPart = describeOccurrenceCapEnglish(schedule);
-  const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, locale, undefined, realizeGeneratedPrnReasonEnglish);
-  const triggerReason = clause.prn?.reasons?.find((candidate) => candidate.triggerPhase === "onset") ??
-    (clause.prn?.reason?.triggerPhase === "onset" ? clause.prn.reason : undefined);
-  const onsetReason = triggerReason
-    ? getLocalizedCanonicalPrnReasonText(triggerReason, undefined, locale, undefined, realizeGeneratedPrnReasonEnglish)
-    : undefined;
+  const hasOnset = clause.prn?.reasons?.length
+    ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
+    : clause.prn?.reason?.triggerPhase === "onset";
+  const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, locale, undefined,
+    hasOnset ? (item, localized) => {
+      const text = realizeGeneratedPrnReasonEnglish(item, localized);
+      return text ? `${item.triggerPhase === "onset" ? "at onset of" : "as needed for"} ${text}` : undefined;
+    } : realizeGeneratedPrnReasonEnglish);
   const asNeededPart = clause.prn?.enabled
-    ? onsetReason ? `at onset of ${onsetReason}`
-      : reason ? `as needed for ${reason}` : "as needed"
+    ? hasOnset ? reason : reason ? `as needed for ${reason}` : "as needed"
     : undefined;
 
   const timingParts: LongAdministrationTimingParts = {

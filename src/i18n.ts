@@ -2,7 +2,7 @@ import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, for
 import { bodySiteTextConflictsWithCoding, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { joinLocalizedList } from "./utils/text";
 import type { CourseLanguage } from "./localization";
-import { ENGLISH_COURSE, ENGLISH_CLAUSE_TIMING, routeCodeFromDisplayText } from "./locales/course/en";
+import { ENGLISH_COURSE, ENGLISH_CLAUSE_TIMING, routeCodeFromDisplayText, retainedRouteDisplayText } from "./locales/course/en";
 import { THAI_COURSE, THAI_CLAUSE_TIMING, THAI_DAY_NAMES } from "./locales/course/th";
 export type { CourseLanguage } from "./localization";
 import { localizedValue, quantityComparatorText } from "./localization";
@@ -912,6 +912,9 @@ function resolveThaiMethodVerb(
     const label = THAI_METHOD_TEXT_VERBS[methodText!] ?? textAction.i18n?.th?.trim();
     if (label) return selectThaiApplyLabel(textAction.code, label, unit) ?? label;
   }
+  // A generic action translation cannot express an unrecognized authored
+  // method phrase. A translation of that complete text was considered above.
+  if (methodText && !textAction) return THAI_METHOD_TEXT_VERBS[methodText] ?? methodText;
   if (translatedDisplay) return translatedDisplay;
   if (resolvedMethod) {
     const label = localizedValue(resolvedMethod.i18n, "th") ?? resolvedMethod.display;
@@ -919,7 +922,7 @@ function resolveThaiMethodVerb(
   }
   if (methodText) {
     const label = THAI_METHOD_TEXT_VERBS[methodText] ?? textAction?.i18n?.th?.trim();
-    if (label) return selectThaiApplyLabel(textAction?.code, label, unit) ?? label;
+    return label ? selectThaiApplyLabel(textAction?.code, label, unit) ?? label : methodText;
   }
 
   return grammar.verb;
@@ -935,7 +938,7 @@ function joinThaiVerbAndBody(
   // Thai normally joins a verbal head to a Thai complement, but an Arabic/Latin
   // token needs a visible boundary. A declared verbal qualifier (e.g. บางๆ)
   // also closes its phrase before the following site/dose phrase.
-  const separator = separatePhrase || /^[0-9A-Za-z]/u.test(trimmedBody) ? " " : "";
+  const separator = separatePhrase || /[0-9A-Za-z]$/u.test(verb) || /^[0-9A-Za-z]/u.test(trimmedBody) ? " " : "";
   return `${verb}${separator}${trimmedBody}`;
 }
 
@@ -1437,6 +1440,8 @@ function buildRoutePhraseThai(
   grammar: ThaiRouteGrammar,
   hasSite: boolean
 ): string | undefined {
+  const retained = retainedRouteDisplayText(clause.route?.text, clause.route?.code);
+  if (retained) return retained;
   if (grammar.verb === "รับประทาน" && isOralRouteThai(clause)) {
     return undefined;
   }
@@ -1919,9 +1924,13 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr): string | undefi
   return text;
 }
 
-function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[]): string | undefined {
+function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[], ordinaryLead?: string): string | undefined {
   const phrases = reasons
-    .map((reason) => translatePrnReasonThai(reason)?.trim())
+    .map((reason) => {
+      const text = translatePrnReasonThai(reason)?.trim();
+      return text && ordinaryLead !== undefined
+        ? `${reason.triggerPhase === "onset" ? "เมื่อเริ่ม" : ordinaryLead}${text}` : text;
+    })
     .filter((reason): reason is string => Boolean(reason));
   return phrases.length ? phrases.join("หรือ") : undefined;
 }
@@ -1933,12 +1942,12 @@ function formatAsNeededThai(
   if (!clause.prn?.enabled) {
     return undefined;
   }
-  const onsetReason = clause.prn.reasons?.find((candidate) => candidate.triggerPhase === "onset") ??
-    (clause.prn.reason?.triggerPhase === "onset" ? clause.prn.reason : undefined);
-  if (onsetReason) {
-    const onsetText = translatePrnReasonThai(onsetReason);
-    return onsetText ? `เมื่อเริ่ม${onsetText}` : undefined;
-  }
+  const lead = embeddedAfterVerb ? "เมื่อ" : "ใช้เมื่อ";
+  const hasOnset = clause.prn.reasons?.length
+    ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
+    : clause.prn.reason?.triggerPhase === "onset";
+  if (hasOnset) return joinPrnReasonsThai(
+    clause.prn.reasons?.length ? clause.prn.reasons : [clause.prn.reason!], lead);
   const joined = clause.prn.reasons?.length
     ? joinPrnReasonsThai(clause.prn.reasons)
     : undefined;
@@ -1947,7 +1956,6 @@ function formatAsNeededThai(
   // administration material, make the PRN clause explicit ("... ใช้เมื่อปวด").
   // If the administration verb itself is immediately followed by the condition,
   // omit the redundant ใช้ ("ทาเมื่อคัน", "ใช้เมื่อปวด").
-  const lead = embeddedAfterVerb ? "เมื่อ" : "ใช้เมื่อ";
   return reason ? `${lead}${reason}` : `${lead}จำเป็น`;
 }
 

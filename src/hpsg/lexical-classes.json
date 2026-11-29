@@ -3636,15 +3636,21 @@
         "code": "47625008",
         "forms": [
           "iv",
+          "intravenous",
+          "intravenously",
+          "intravenous route"
+        ]
+      },
+      {
+        "code": "47625008",
+        "retainText": true,
+        "forms": [
           "ivp",
           "ivpb",
           "ivpbly",
           "iv push",
           "iv bolus",
-          "iv drip",
-          "intravenous",
-          "intravenously",
-          "intravenous route"
+          "iv drip"
         ]
       },
       {
