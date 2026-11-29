@@ -524,9 +524,11 @@ function weightQuantity(
           requiresPatientWeight: true
         }, { range: { ...range }, unit: `${scalar.unit}/kg` }, undefined, WEIGHT_WARNING);
     }
-    // A pending total leaves its later division daughter to composition; an
-    // independently licensed rate owns the same trailing duration as a scalar rate.
-    const total = !clinicalRateHeadAt(context, phraseStart, expression.end, false, denominator.value).rateSpecific;
+    // Per-unit elapsed denominators license a weight rate for either numerator
+    // shape. Longer/calendar totals retain their explicit division daughter;
+    // an independent rate head can still own those denominators as an infusion.
+    const unitRate = denominator.value === 1 && clinicalRatePeriodUnit(denominator.unit);
+    const total = !unitRate && !clinicalRateHeadAt(context, phraseStart, expression.end, false, denominator.value).rateSpecific;
     const duration = total ? undefined : durationAfter(context, expression.end);
     if (duration) indices.push(...duration.indices);
     return clinicalSign(context, "hpsg.lex.clinicalQuantity.weightRangeTotal", indices, {

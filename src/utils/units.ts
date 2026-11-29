@@ -181,12 +181,13 @@ export function convertQuantityValue(
  * Same-scale and exact coded identities retain exact numeric comparison. */
 export function sameConvertedQuantityValue(
     value: number | null, expected: number,
-    from: QuantityUnit | undefined, to: QuantityUnit | undefined
+    from: QuantityUnit | undefined, to: QuantityUnit | undefined,
+    strength?: Parameters<typeof convertQuantityValue>[3]
 ): boolean {
     if (value === null) return false;
     if (value === expected) return true;
     if (!from || !to || !(Math.abs(value - expected) <=
         2 * Number.EPSILON * Math.max(Math.abs(value), Math.abs(expected)))) return false;
-    const scale = convertQuantityValue(1, from, to);
+    const scale = convertQuantityValue(1, from, to, strength);
     return scale !== null && scale !== 1;
 }

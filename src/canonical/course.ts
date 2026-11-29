@@ -431,7 +431,7 @@ export function numericAdministrationLimits(
     // authored values exact, regardless of the dose's comparison unit.
     const compared = previous ? convertQuantityValue(bound.value, bound, previous, strength) : null;
     const tighter = !previous || compared !== null &&
-      (sameConvertedQuantityValue(compared, previous.value!, bound, previous)
+      (sameConvertedQuantityValue(compared, previous.value!, bound, previous, strength)
         ? strictMaximum && previous.comparator !== "<" : compared < previous.value!);
     if (limit.scope === "administration") {
       administrationUnit ??= target;

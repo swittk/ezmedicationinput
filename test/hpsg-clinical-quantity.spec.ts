@@ -4,7 +4,8 @@ import { scanSurfaceTokens } from "../src/lexer/surface";
 import { SurfaceTokenKind } from "../src/lexer/token-types";
 import { unifySynsem } from "../src/hpsg/unification";
 import { describe, expect, it } from "vitest";
-import { parseClauseSign, parseClauseState } from "../src/parser";
+import { parseClauseSign, parseClauseState, tokenize } from "../src/parser";
+import { explicitDoseLexicalEnd } from "../src/hpsg/rules/core-rules";
 import { projectHpsgSignToState } from "../src/hpsg/projection";
 import { canonicalFromFhir, canonicalToFhir, getAnchoredCourseDuration, parserStateFromFhir, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL } from "../src/fhir";
 import {
@@ -7376,5 +7377,71 @@ describe("reviewed selected method duration licenses", () => {
         expect(r?.occurrenceDuration).toBe(source.includes(" in ") ? 2 : undefined);
       }
     }
+  });
+});
+
+
+describe("review 89 quantity ownership", () => {
+  it.each([
+    ["0.05 mcg/kg/min", false, "min"],
+    ["0.05–0.1 mcg/kg/min", true, "min"],
+    ["0.05 to 0.1 mcg/kg/min", true, "min"],
+    ["between 0.05 and 0.1 mcg/kg/min", true, "min"],
+    ["0.05 mcg/kg/h", false, "h"],
+    ["0.05–0.1 mcg/kg/h", true, "h"],
+    ["Infuse at 0.05 to 0.1 mcg/kg/min", true, "min"]
+  ] as const)("keeps the elapsed weight rate classification for %s", (source, ranged, periodUnit) => {
+    const parsed = parsePublicSig(source), before = structuredClone(parsed);
+    const quantity = parsed.meta.canonical.clauses[0].clinicalQuantity!;
+    expect(quantity).toMatchObject({ representation: "rate-quantity", status: "resolved",
+      numerator: { ...(ranged ? { range: { low: 0.05, high: 0.1 } } : { value: 0.05 }), unit: "ug" },
+      denominators: [{ value: 1, unit: "kg", dimension: "patient-mass" },
+        { value: 1, unit: periodUnit, dimension: "time" }], requiresPatientWeight: true });
+    expect(quantity.dailyTotal).toBeUndefined();
+    expect(quantity.projectedDose).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const saved = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toHaveLength(1);
+      const amount = member.amounts![0], unit = "ug/kg/" + periodUnit;
+      if (ranged) {
+        expect(amount.rateRange).toMatchObject({ low: { value: 0.05, unit }, high: { value: 0.1, unit } });
+        expect(amount.rate).toBeUndefined();
+      } else {
+        expect(amount.rate).toMatchObject({ value: 0.05, unit });
+        expect(amount.rateRange).toBeUndefined();
+      }
+      expect(amount.quantity).toBeUndefined();
+      expect(amount.range).toBeUndefined();
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(input).toEqual(saved);
+    }
+    expect(parsed).toEqual(before);
+  });
+
+  it.each([
+    ["Apply ~2 fingertip units daily", 4, "FTU"],
+    ["Apply approximately 2 fingertip units daily", 5, "FTU"],
+    ["Inject ~2 insulin units daily", 4, "U"],
+    ["Instill ~2 eye drops at 08:00", 4, "drop"],
+    ["Apply ~2 FTU at 08:00", 3, "FTU"]
+  ] as const)("owns the complete comparator-qualified unit in %s", (source, end, unit) => {
+    const tokens = tokenize(source), savedTokens = structuredClone(tokens);
+    expect(explicitDoseLexicalEnd(tokens, 1)).toBe(end);
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 2, unit, comparator: "~" });
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const saved = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit, comparator: "~" });
+      if (source.endsWith("08:00")) expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(input).toEqual(saved);
+    }
+    expect(tokens).toEqual(savedTokens);
+  });
+
+  it("keeps scalar, range and bounded compound-unit ends separate from a real clock", () => {
+    expect(explicitDoseLexicalEnd(tokenize("Apply 2 FTU at 08:00"), 1)).toBe(3);
+    expect(explicitDoseLexicalEnd(tokenize("Apply 1 to 2 fingertip units at 08:00"), 1)).toBe(6);
+    expect(explicitDoseLexicalEnd(tokenize("Apply ~2 fingertip units daily"), 1, undefined, 3)).toBeUndefined();
   });
 });

@@ -6836,7 +6836,13 @@ describe("reviewed native and FHIR quantity, annotation and wording invariants",
     const r5 = projected.fhir[0].doseAndRate![0].doseQuantity!._value!.extension![0].valueTiming!;
     expect(r5.repeat!.extension![0].valueQuantity!.comparator).toBeUndefined();
     expect(getQuantityComparator(r5.repeat!.extension![0].valueQuantity)).toBe("~");
-    expect(getQuantityComparator(r5.repeat!._period!.extension![0].valueQuantity)).toBe("~");
+    const periodQuantity = r5.repeat!._period!.extension![0].valueQuantity!;
+    expect(periodQuantity.comparator).toBeUndefined();
+    expect(getEmaQuantityComparator(periodQuantity)).toBe("~");
+    expect(periodQuantity.extension).toContainEqual(expect.objectContaining({
+      url: EMA_QUANTITY_COMPARATOR_EXTENSION_URL,
+      valueCoding: expect.objectContaining({ system: EMA_QUANTITY_OPERATOR_SYSTEM, code: "100000000055" })
+    }));
     expect(r5._event).toEqual([null]);
     for (const input of [JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
       const restored = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext;
@@ -7275,6 +7281,80 @@ describe("review runtime preview ownership", () => {
       } } });
       expect(defaults).toHaveLength(2);
       for (const text of defaults) expect(text.split(warning)).toHaveLength(2);
+    }
+  });
+});
+
+
+describe("review 89 strength-equivalent quantity limits", () => {
+  const strength = { numerator: { value: 3, unit: "mg" }, denominator: { value: 1, unit: "mL" } };
+  const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z",
+    timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day, context: { strengthRatio: strength } };
+
+  it.each(["administration", "lifetime"] as const)("keeps the strict equivalent %s endpoint in either order", scope => {
+    const strict = { value: 0.1, unit: "mL", comparator: "<" as const };
+    const inclusive = { value: 0.3, unit: "mg", comparator: "<=" as const };
+    for (const bounds of [[strict, inclusive], [inclusive, strict]]) {
+      const member: import("../src/canonical/course").CanonicalAdministration = { kind: "administration",
+        amounts: scope === "administration"
+          ? [{ range: { low: { value: 0.05, unit: "mL" }, high: { value: 0.2, unit: "mL" } } }]
+          : [{ quantity: { value: 0.05, unit: "mL" } }],
+        limits: bounds.map(amount => ({ scope, amount })),
+        schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, clocks: ["08:00:00"] } } };
+      const course: import("../src/canonical/course").CanonicalCourse = { kind: "course", stages: [{ administrations: [member] }] };
+      const before = structuredClone(course), wire = projectCanonicalCourse(course);
+      expect(numericAdministrationLimits(member, strength)[scope]).toBe(strict);
+      for (const input of [course, structuredClone(wire.fhir), structuredClone(wire.fhirNext)]) {
+        const saved = structuredClone(input);
+        expect(numericAdministrationLimits(importCanonicalCourse(input).stages[0].administrations[0], strength)[scope])
+          .toMatchObject({ value: 0.1, unit: "mL", comparator: "<" });
+        if (scope === "administration") {
+          expect(() => calculateTotalUnits({ dosage: input, ...query }))
+            .toThrowError(expect.objectContaining({ code: "ranged-capacity-open-maximum" }));
+        } else {
+          // Strict lifetime bounds already admit complete fixed doses. Ranged
+          // lifetime bounds have no executable maximum contract in this owner.
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2 }))
+            .toMatchObject({ totalUnits: 0.05, unit: "mL" });
+        }
+        expect(input).toEqual(saved);
+      }
+      expect(course).toEqual(before);
+    }
+  });
+
+  it.each(["administration", "lifetime"] as const)("keeps a genuinely tighter inclusive %s limit attainable", scope => {
+    const strict = { value: 0.1, unit: "mL", comparator: "<" as const };
+    const inclusive = { value: 0.24, unit: "mg", comparator: "<=" as const };
+    for (const bounds of [[strict, inclusive], [inclusive, strict]]) {
+      const member: import("../src/canonical/course").CanonicalAdministration = { kind: "administration",
+        amounts: [{ range: { low: { value: 0.05, unit: "mL" }, high: { value: 0.2, unit: "mL" } } }],
+        limits: bounds.map(amount => ({ scope, amount })),
+        schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, clocks: ["08:00:00"] } } };
+      const course: import("../src/canonical/course").CanonicalCourse = { kind: "course", stages: [{ administrations: [member] }] };
+      const before = structuredClone(course), wire = projectCanonicalCourse(course);
+      expect(numericAdministrationLimits(member, strength)[scope]).toBe(inclusive);
+      for (const input of [course, structuredClone(wire.fhir), structuredClone(wire.fhirNext)]) {
+        const saved = structuredClone(input);
+        expect(calculateTotalUnits({ dosage: input, ...query }))
+          .toMatchObject({ totalUnits: 0.08, unit: "mL", quantityKind: "maximum" });
+        expect(input).toEqual(saved);
+      }
+      expect(course).toEqual(before);
+    }
+  });
+
+  it.each(["mL", "mg"])("keeps adjacent authored %s endpoints exact even with strength present", unit => {
+    for (const scope of ["administration", "lifetime"] as const) {
+      const strict = { value: 0.10000000000000002, unit, comparator: "<" as const };
+      const inclusive = { value: 0.1, unit, comparator: "<=" as const };
+      for (const bounds of [[strict, inclusive], [inclusive, strict]]) {
+        const member: import("../src/canonical/course").CanonicalAdministration = { kind: "administration",
+          amounts: [{ quantity: { value: 0.05, unit: "mL" } }], limits: bounds.map(amount => ({ scope, amount })) };
+        const before = structuredClone(member);
+        expect(numericAdministrationLimits(member, strength)[scope]).toBe(inclusive);
+        expect(member).toEqual(before);
+      }
     }
   });
 });

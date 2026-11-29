@@ -89,7 +89,7 @@ import {
   joinTokenText,
   lexicalRule,
   maximumDosePerPeriodAt,
-  medicationAmountAt,
+  medicationAmountAt, directDoseUnitAfter,
   compoundDoseUnitAt,
   normalizeTokenLower,
   parseClockToken,
@@ -873,10 +873,7 @@ function explicitScalarDoseLexicalEnd(
     const qualified = doseComparatorNumberAt(tokens, start, limit, lower);
     if (!qualified) return undefined;
     if (qualified.rawUnit) return normalizeUnit(qualified.rawUnit, options) ? qualified.numericIndex + 1 : undefined;
-    let unitIndex = qualified.numericIndex + 1;
-    while (unitIndex < limit && DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(tokens[unitIndex]))) unitIndex++;
-    return unitIndex < limit && normalizeUnit(normalizeTokenLower(tokens[unitIndex]), options)
-      ? unitIndex + 1 : undefined;
+    return directDoseUnitAfter({ tokens, options, limit }, qualified.numericIndex + 1)?.end;
   }
 
   for (let wholeIndex = Math.max(0, start - 4); wholeIndex + 1 < start; wholeIndex += 1) {
