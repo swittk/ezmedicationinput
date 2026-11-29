@@ -277,12 +277,17 @@ export function resolveNativeClauseRendering(localization?: SigLocalization): Na
   return registeredNativeClauseRendering(localization) ?? ENGLISH_NATIVE_RENDERING;
 }
 
+/** Optional rich-amount formatting uses the same provider-owned stock fallback. */
+export function resolveSigDoseFormatter(localization?: SigLocalization): NonNullable<SigLocalization["formatDose"]> {
+  return localization?.formatDose ?? formatDoseEnglish;
+}
+
 export function resolveSigLocalization(
   locale?: string,
   config?: SigLocalizationConfig
 ): SigLocalization | undefined {
-  const normalizedLocale = config?.locale ?? locale;
-  const targetKey = normalizedLocale?.toLowerCase();
+  const normalizedLocale = config?.locale ?? locale ?? "en";
+  const targetKey = normalizedLocale.toLowerCase();
   const base = registeredLocalization(targetKey);
   const inherited = config?.inherit
     ? registeredLocalization(config.inherit.toLowerCase())

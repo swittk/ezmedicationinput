@@ -24,10 +24,11 @@ import { cloneStructuredValue, equalStructuredValues } from "../stable-structure
 import { instructionGraphAdviceAssociation } from "../instruction-graph";
 import { getDoseQuantityUnit } from "../maps";
 import { getQuantityDurationUnit } from "../unit-lexicon";
-import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, formatDoseEnglish, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
+import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import {
   resolveSigLocalization,
+  resolveSigDoseFormatter,
   hasClauseFormatOverride,
   resolveCourseLanguage,
   appendClinicalConditionText,
@@ -867,7 +868,7 @@ function formatCanonicalBaseNative(
       targetCount: a.targetCount,
       site: resolveBodySitePhrase(clause.site?.text ?? clause.site?.coding?.display ?? "")?.definition
     } : undefined;
-  const formatDose = env.localization?.formatDose ?? formatDoseEnglish;
+  const formatDose = resolveSigDoseFormatter(env.localization);
   for (let index = 0; index < (a.amounts?.length ?? 0); index++) {
     const amount = a.amounts![index];
     const scope = targetScope && (amount.quantity ? usesTargetScope(amount.quantity) :

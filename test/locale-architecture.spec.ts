@@ -11,7 +11,7 @@ import {
   resolveMedicationInstructionAction
 } from "../src/instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../src/instruction-concept-terminology";
-import { AdviceArgumentRole, AdviceRelation, RouteCode, type FhirDosage } from "../src/types";
+import { AdviceArgumentRole, AdviceRelation, RouteCode, type FhirDosage, type FhirR6DosageInstruction, type FormatOptions } from "../src/types";
 import { suggestSig } from "../src/suggest";
 import { localizeAdviceRelation } from "../src/relation-terminology";
 import { shouldJoinAdjacentSourceTokens } from "../src/locale-detection";
@@ -25,6 +25,10 @@ import {
   getMedicationInstructionAction,
   parseInstructionActions,
   formatSig,
+  formatCanonicalCourse,
+  formatCanonicalAdministration,
+  formatSigBatch,
+  fromFhir,
   buildBodySiteSpatialRelationExtension,
   buildSnomedFindingSitePostcoordinationCode,
   toDosageDetails,
@@ -458,4 +462,204 @@ describe("review89 generated spatial PRN locale ownership", () => {
     expect(formatSig([coded], "long", { locale: "en", realizationMode: "normalized" }))
       .toBe("Use the medication as needed for pain at ear.");
   });
+});
+
+
+describe("registered default language dispatch", () => {
+  function fixture(roles: boolean) {
+    const row: FhirDosage = {
+      doseAndRate: roles ? [
+        { type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "calculated" }] },
+          doseQuantity: { value: 1, unit: "tab" } },
+        { type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] },
+          doseQuantity: { value: 2, unit: "tab" } }
+      ] : [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: "d" } }
+    };
+    const course = importCanonicalCourse(row);
+    return { row, course, wire: projectCanonicalCourse(course) };
+  }
+
+  function withRegisteredDefault(run: (calls: string[]) => void) {
+    const original = resolveSigLocalization("en")!;
+    const calls: string[] = [];
+    try {
+      registerSigLocalization({
+        ...original,
+        course: { ...original.course!, amountRoleLabel: (kind, role) => `CLINIC-${role}-${kind}: ` },
+        formatDose: (dose, style, scope) => {
+          calls.push(`dose-${style}`);
+          return `CLINIC-DOSE[${original.formatDose!(dose, style, scope)}]`;
+        },
+        formatShort: context => { calls.push("short"); return `CLINIC-SHORT[${context.defaultText}]`; },
+        formatLong: context => { calls.push("long"); return `CLINIC-LONG[${context.defaultText}]`; }
+      });
+      run(calls);
+    } finally { registerSigLocalization(original); }
+  }
+
+  const options: Array<FormatOptions | undefined> = [
+    undefined, { locale: "en" }, { locale: "en-GB" }, { i18n: { inherit: "en" } }
+  ];
+  for (const roles of [false, true]) {
+    for (const form of ["R5", "R6", "native"] as const) {
+      for (const style of ["short", "long"] as const) {
+        it(`uses registered default callbacks for ${roles ? "role amounts" : "a scalar dose"} in ${form} ${style}`, () => {
+          const { course, wire } = fixture(roles);
+          const input = form === "R5" ? wire.fhir : form === "R6" ? wire.fhirNext : course;
+          const before = JSON.stringify(input);
+          withRegisteredDefault(calls => {
+            const results = options.map(option => {
+              calls.length = 0;
+              return { text: formatSig(input, style, option), calls: [...calls] };
+            });
+            expect(results[1].text).toContain(`CLINIC-${style.toUpperCase()}[`);
+            if (roles) {
+              expect(results[1].text).toContain("CLINIC-DOSE[1 tab");
+              expect(results[1].text).toContain("CLINIC-calculated-dose: ");
+              expect(results[1].text).toContain("CLINIC-ordered-dose: ");
+              expect(results[1].text).toContain("CLINIC-DOSE[2 tab");
+            }
+            for (const result of results) {
+              expect(result).toEqual(results[1]);
+              expect(result.calls.filter(call => call === style)).toHaveLength(1);
+            }
+            expect(JSON.stringify(input)).toBe(before);
+          });
+          expect(wire.fhir[0].doseAndRate?.map(rate => rate.doseQuantity?.value))
+            .toEqual(roles ? [1, 2] : [1]);
+          expect(wire.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        });
+      }
+    }
+  }
+
+  for (const operation of ["course", "administration", "batch", "import"] as const) {
+    it(`uses the same registered default through the ${operation} formatter`, () => {
+      const { course, wire } = fixture(true);
+      const before = JSON.stringify({ course, wire });
+      const invoke = (option?: FormatOptions) => {
+        switch (operation) {
+          case "course": return formatCanonicalCourse(course, "long", option);
+          case "administration": return formatCanonicalAdministration(course.stages[0].administrations[0], "long", option);
+          case "batch": return formatSigBatch(wire.fhir, "long", option);
+          case "import": {
+            const result = fromFhir(wire.fhirNext, option);
+            return { shortText: result.shortText, longText: result.longText };
+          }
+        }
+      };
+      withRegisteredDefault(calls => {
+        const results = options.map(option => {
+          calls.length = 0;
+          return { output: invoke(option), calls: [...calls] };
+        });
+        const text = JSON.stringify(results[1].output);
+        expect(text).toContain("CLINIC-LONG[");
+        expect(text).toContain("CLINIC-calculated-dose: CLINIC-DOSE[1 tab");
+        expect(text).toContain("CLINIC-ordered-dose: CLINIC-DOSE[2 tab");
+        for (const result of results) expect(result).toEqual(results[1]);
+        expect(JSON.stringify({ course, wire })).toBe(before);
+      });
+    });
+  }
+
+  it("inherits omitted facets from the registered default for a partial per-call override", () => {
+    const { wire } = fixture(true);
+    withRegisteredDefault(calls => {
+      let overrideCalls = 0;
+      const option: FormatOptions = { i18n: { formatLong: context => {
+        overrideCalls++;
+        expect(context.formatDefault("long")).toBe(context.defaultText);
+        expect(context.defaultText).toContain("CLINIC-calculated-dose: CLINIC-DOSE[1 tab");
+        expect(context.defaultText).toContain("CLINIC-ordered-dose: CLINIC-DOSE[2 tab");
+        return `PER-CALL[${context.defaultText}]`;
+      } } };
+      const text = formatSig(wire.fhirNext, "long", option);
+      expect(text).toContain("PER-CALL[");
+      expect(overrideCalls).toBe(1);
+      expect(calls.filter(call => call === "long")).toHaveLength(0);
+    });
+  });
+
+  it("keeps explicit per-call inheritance ahead of the registered default", () => {
+    const { wire } = fixture(true);
+    const thai = formatSig(wire.fhirNext, "long", { locale: "th" });
+    withRegisteredDefault(calls => {
+      const text = formatSig(wire.fhirNext, "long", { i18n: { locale: "clinic-label", inherit: "th" } });
+      expect(text).toBe(thai);
+      expect(calls).toEqual([]);
+    });
+  });
+
+  it("allows a partial registered default without requiring extra provider hooks", () => {
+    const { wire } = fixture(false);
+    const original = resolveSigLocalization("en")!;
+    const stockShort = formatSig(wire.fhir, "short");
+    let calls = 0;
+    try {
+      registerSigLocalization({ locale: "en", formatLong: context => {
+        calls++;
+        expect(context.defaultText).toContain("1 tablet");
+        return `PARTIAL[${context.defaultText}]`;
+      } });
+      expect(formatSig(wire.fhir, "long")).toContain("PARTIAL[");
+      expect(calls).toBe(1);
+      expect(formatSig(wire.fhir, "short")).toBe(stockShort);
+    } finally { registerSigLocalization(original); }
+  });
+  it("uses the registered default for ordinary parse result previews", () => {
+    withRegisteredDefault(calls => {
+      const results = options.map(option => {
+        calls.length = 0;
+        const parsed = parseSig("Take 1 tablet daily", option);
+        return { shortText: parsed.shortText, longText: parsed.longText,
+          dose: parsed.fhir[0].doseAndRate, timing: parsed.fhir[0].timing, calls: [...calls] };
+      });
+      expect(results[1].shortText).toContain("CLINIC-SHORT[");
+      expect(results[1].longText).toContain("CLINIC-LONG[");
+      for (const result of results) expect(result).toEqual(results[1]);
+    });
+  });
+
+  it("selects the registered default locale for retained authored header translations", () => {
+    const input: FhirR6DosageInstruction = {
+      renderedInstruction: "Clinician-authored base wording.",
+      _renderedInstruction: { id: "clinic-header", extension: [{
+        url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+          { url: "lang", valueCode: "en" },
+          { url: "content", valueString: "English clinician-authored wording." }
+        ]
+      }] }, step: []
+    };
+    const before = JSON.stringify(input), course = importCanonicalCourse(input);
+    for (const option of [undefined, { locale: "en" }, { i18n: { inherit: "en" } }]) {
+      expect(formatCanonicalCourse(course, "long", option)).toContain("English clinician-authored wording.");
+      expect(fromFhir(input, option).longText).toContain("English clinician-authored wording.");
+    }
+    expect(projectCanonicalCourse(course).fhirNext._renderedInstruction).toEqual(input._renderedInstruction);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+
+  it.each(["short", "long"] as const)("keeps rich %s defaults usable when the registered dose hook is absent", style => {
+    const { course, wire } = fixture(true);
+    const inputs = [wire.fhir, wire.fhirNext, course];
+    const original = resolveSigLocalization("en")!;
+    const expected = inputs.map(input => formatSig(input, style, { locale: "en" }));
+    let calls = 0;
+    try {
+      registerSigLocalization({ locale: "en", formatLong: context => {
+        calls++;
+        return `PARTIAL[${context.defaultText}]`;
+      } });
+      for (let index = 0; index < inputs.length; index++) {
+        for (const option of options) {
+          expect(formatSig(inputs[index], style, option))
+            .toBe(style === "long" ? `PARTIAL[${expected[index]}]` : expected[index]);
+        }
+      }
+      expect(calls).toBe(style === "long" ? inputs.length * options.length : 0);
+    } finally { registerSigLocalization(original); }
+  });
+
 });

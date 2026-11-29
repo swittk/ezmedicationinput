@@ -5,7 +5,7 @@ import type { CourseLanguage } from "./localization";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 
 import { ParserState } from "./parser-state";
-import { appendClinicalConditionText, resolveNativeClauseRendering, resolveCourseLanguage, type SigLocalization, type SigLongContext, type SigShortContext } from "./i18n";
+import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClauseRendering, resolveCourseLanguage, type SigLocalization, type SigLongContext, type SigShortContext } from "./i18n";
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 
@@ -826,7 +826,7 @@ export function formatCanonicalClause(
     }
   };
 
-  if (!localization) {
+  if (!localization || !hasClauseFormatOverride(localization, style)) {
     return formatDefault(style);
   }
 
