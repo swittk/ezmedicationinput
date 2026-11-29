@@ -5754,7 +5754,7 @@ describe("reviewed partial denominator and elapsed divided-dose ownership", () =
       ]);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 30, unit: "mg" });
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("10 mg");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/\b10 mg\b/u);
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
@@ -5804,8 +5804,8 @@ describe("unweighted divided period totals", () => {
         expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual(due);
         expect(calculateTotalUnits({ dosage: input, ...query, durationValue: period, durationUnit: unit }))
           .toMatchObject({ totalUnits: 30, unit: "mg" });
-        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("10 mg");
-        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("10 มิลลิกรัม");
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/\b10 mg\b/u);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/(?<![\d.])10 มิลลิกรัม(?![\u0E00-\u0E7F])/u);
         expect(JSON.stringify(input)).toBe(before);
       }
       expect(parsed.fhir[0].text).toBe(source);

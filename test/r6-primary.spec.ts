@@ -8665,3 +8665,74 @@ it.each([false, true])("retains decoded and uninterpreted opaque siblings indepe
   }
   expect(JSON.stringify(marker)).toBe(before);
 });
+
+
+describe("selected anatomical refinements and localized sides", () => {
+  const sct = "http://snomed.info/sct";
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+  const forms = (source: FhirR6DosageInstruction) => {
+    const native = importCanonicalCourse(source), r5 = JSON.parse(JSON.stringify(projectCanonicalCourse(native).fhir));
+    return [source, native, r5, JSON.parse(JSON.stringify(courseToR6(native)))];
+  };
+  it.each([
+    ["heel", "56459004", "heel", "ส้นเท้า"],
+    ["left heel", "56459004", "left heel", "ส้นเท้าซ้าย"],
+    ["heel", "22335008", "left heel", "ส้นเท้าซ้าย"],
+    ["heel", "7769000", "right heel", "ส้นเท้าขวา"],
+    ["left heel", "7769000", "right foot", "เท้าขวา"],
+    ["sole of foot", "56459004:272741003=51440002", "both soles", "ฝ่าเท้าทั้งสองข้าง"],
+    ["heel", "56459004:272741003=51440002", "both heels", "ส้นเท้าทั้งสองข้าง"],
+    ["foot", "56459004:272741003=51440002", "both feet", "เท้าทั้งสองข้าง"]
+  ])("retains compatible anatomy for %s / %s", (text, code, english, thai) => {
+    const site = { concept: { text, _text: { id: "site-label" }, coding: [{ system: sct, code }],
+      extension: [{ url: "urn:clinic:site-note", valueString: "Selected anatomical surface" }] } };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ site,
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "g", system: "http://unitsofmeasure.org", code: "g" } }],
+      timing: { repeat: { count: 2, frequency: 1, period: 1, periodUnit: "d", timeOfDay: ["09:00:00"] } }
+    }] }] };
+    for (const input of forms(source)) {
+      const before = structuredClone(input), native = importCanonicalCourse(input);
+      expect(courseToR6(native).step[0].component[0].site).toStrictEqual(site);
+      expect(projectCanonicalCourse(native).fhir[0].site).toStrictEqual(site.concept);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(english);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(thai);
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([
+        "2026-01-05T09:00:00+00:00", "2026-01-06T09:00:00+00:00"
+      ]);
+      expect(input).toStrictEqual(before);
+    }
+  });
+  it.each([
+    ["24028007", "ขวา", 1], ["7771000", "ซ้าย", 1], ["51440002", "ทั้งสองข้าง", 2]
+  ] as const)("keeps the typed eyelid side %s visible with stock or authored translations", (side, suffix, count) => {
+    const generic = "เปลือกตาส่วนล่าง";
+    for (const translated of [undefined, generic, generic + "ด้าน" + suffix, "บริเวณที่แพทย์ระบุ"]) {
+      const site = { concept: { id: "selected-lid", text: "lower eyelid", coding: [
+        { system: "urn:clinic:site", code: "lower-lid" },
+        { system: sct, code: "80243003:272741003=" + side, _code: { id: "selected-side" } }
+      ], _text: { id: "authored-label", extension: translated ? [{
+        url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+          { url: "lang", valueCode: "th" }, { url: "content", valueString: translated }
+        ]
+      }] : [{ url: "urn:clinic:label-note", valueString: "Keep the label" }] } } };
+      const source: FhirR6DosageInstruction = { step: [{ component: [{ site,
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "drop", system: "http://unitsofmeasure.org", code: "[drp]" } }],
+        timing: { repeat: { count: 1, frequency: 1, period: 1, periodUnit: "d", timeOfDay: ["09:00:00"] } }
+      }] }] };
+      const expected = translated && translated !== generic ? translated
+        : !translated && count === 1 ? "ส่วนล่างของเปลือกตาด้าน" + suffix : generic + suffix;
+      for (const input of forms(source)) {
+        const before = structuredClone(input), native = importCanonicalCourse(input);
+        expect(courseToR6(native).step[0].component[0].site).toStrictEqual(site);
+        expect(projectCanonicalCourse(native).fhir[0].site).toStrictEqual(site.concept);
+        const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(preview).toContain(expected);
+        expect(preview.split(expected)).toHaveLength(2);
+        expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual(["2026-01-05T09:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: count, unit: "drop" });
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+});

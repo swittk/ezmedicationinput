@@ -1554,8 +1554,8 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     // The existing typed inside/outside locative grammar owns administration
     // relative to this structure; avoid assigning an invented site code.
     {
-      names: ["lower eyelid", "lower lid"],
-      definition: { text: "lower eyelid", internalRouteHint: RouteCode["Ophthalmic route"] }
+      names: ["lower eyelid", "lower lid", "lower eyelids", "lower lids"],
+      definition: { text: "lower eyelid", i18n: { th: "เปลือกตาส่วนล่าง" }, internalRouteHint: RouteCode["Ophthalmic route"] }
     },
     {
       names: ["left lower eyelid", "lower left eyelid", "left lower lid"],

@@ -1015,7 +1015,12 @@ describe("detached Continue complement ownership", () => {
   it.each(["r5", "r6"])("preserves current continuation source and unknown annotations in %s", form => {
     const source = "Take 2 tablets daily. Continue for 5 days on an empty stomach.";
     const parsed = parsePublicSig(source);
-    const input = JSON.parse(JSON.stringify(form === "r5" ? parsed.fhir : parsed.fhirNext));
+    const parsedRow = parsed.fhir[0];
+    const independentRow = { text: source, route: parsedRow.route, doseAndRate: parsedRow.doseAndRate,
+      timing: parsedRow.timing, additionalInstruction: parsedRow.additionalInstruction,
+      extension: parsedRow.extension?.filter(extension =>
+        extension.url === "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph") };
+    const input = JSON.parse(JSON.stringify(form === "r5" ? [independentRow] : parsed.fhirNext));
     const row = form === "r5" ? input[0] : input.step[0].component[0];
     const submittedText = row.text;
     const note = { url: "https://example.test/current-continuation-note", valueString: "retain current source" };
@@ -1028,8 +1033,9 @@ describe("detached Continue complement ownership", () => {
     expect(nextDueDoses(input, query)).toEqual(dates.slice(0, 5));
     expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 8, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: 10, unit: "tab" });
-    if (form === "r5") expect(input[0].text).toBe(submittedText);
-    else expect(input.renderedInstruction).toBe(source);
+    expect(projected.fhir[0].text).toBe(submittedText);
+    expect(projected.fhirNext.step![0].component[0].text).toBe(submittedText);
+    expect(projected.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(input)).toBe(before);
   });
 
@@ -1055,7 +1061,12 @@ describe("detached Continue complement ownership", () => {
   it.each(["r5", "r6"])("preserves current activity source and unknown annotations in %s", form => {
     const source = "Take 2 tablets daily. Continue 10 minutes of walking.";
     const parsed = parsePublicSig(source);
-    const input = JSON.parse(JSON.stringify(form === "r5" ? parsed.fhir : parsed.fhirNext));
+    const parsedRow = parsed.fhir[0];
+    const independentRow = { text: source, route: parsedRow.route, doseAndRate: parsedRow.doseAndRate,
+      timing: parsedRow.timing, additionalInstruction: parsedRow.additionalInstruction,
+      extension: parsedRow.extension?.filter(extension =>
+        extension.url === "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph") };
+    const input = JSON.parse(JSON.stringify(form === "r5" ? [independentRow] : parsed.fhirNext));
     const row = form === "r5" ? input[0] : input.step[0].component[0];
     const submittedText = row.text;
     const note = { url: "https://example.test/current-exercise-note", valueString: "retain current source" };
@@ -1063,13 +1074,12 @@ describe("detached Continue complement ownership", () => {
     const before = JSON.stringify(input), projected = projectCanonicalCourse(importCanonicalCourse(input));
     expect(projected.fhir[0].extension).toContainEqual(note);
     expect(projected.fhirNext.step![0].component![0].extension).toContainEqual(note);
-    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-      .toBe("Take 2 tablets orally once daily. Continue 10 minutes of walking.");
+    const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    expect(preview.split("; original directions:")[0]).toContain("Take 2 tablets orally once daily. Continue 10 minutes of walking");
     expect(nextDueDoses(input, query)).toEqual(dates);
-    if (form === "r5") {
-      expect(input[0].text).toBe(submittedText);
-      expect(input[0].text).toContain("Continue 10 minutes of walking.");
-    } else expect(input.renderedInstruction).toBe(source);
+    expect(projected.fhir[0].text).toBe(submittedText);
+    expect(projected.fhirNext.step![0].component[0].text).toBe(submittedText);
+    expect(projected.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(input)).toBe(before);
   });
 

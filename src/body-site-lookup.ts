@@ -4,7 +4,9 @@ import {
 } from "./body-site-grammar";
 import {
   DEFAULT_BODY_SITE_SNOMED_SOURCE,
-  normalizeBodySiteKey
+  DEFAULT_BODY_SITE_SNOMED,
+  normalizeBodySiteKey,
+  splitBodySiteLaterality
 } from "./maps";
 import {
   BODY_SITE_LOCATIVE_RELATIONS,
@@ -725,10 +727,26 @@ export async function getBodySiteCodeAsync(
   );
 }
 
+// Paired anatomical refinements can have their own registered wording, such
+// as "both soles". Resolve that wording once from the same site vocabulary.
+const REGISTERED_PAIRED_SITE_TEXT = new Map<string, string>();
+for (const { definition } of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
+  if (definition.coding?.code && definition.text &&
+      splitBodySiteLaterality(definition.text)?.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE) {
+    REGISTERED_PAIRED_SITE_TEXT.set((definition.coding.system ?? SNOMED_SYSTEM) + "\0" + definition.coding.code,
+      definition.text);
+  }
+}
+
 /** Realize an already selected laterality with the existing anatomical text owner.
  * Internal consumers must establish anatomical compatibility before calling. */
 export function bodySiteTextWithLaterality(text: string, lateralityCode: string): string | undefined {
   const laterality = LATERALITY_TEXT_BY_CODE[lateralityCode];
+  if (laterality === "both") {
+    const coding = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)]?.coding;
+    const registered = coding?.code && REGISTERED_PAIRED_SITE_TEXT.get((coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code);
+    if (registered) return registered;
+  }
   return text && laterality
     ? laterality === "both" ? `both ${pluralizeBodySiteText(text)}` : `${laterality} ${text}`
     : undefined;

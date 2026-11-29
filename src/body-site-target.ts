@@ -51,6 +51,9 @@ const BODY_SITE_REFINEMENTS: Readonly<Record<string, { broader: string; laterali
   "1797002": { broader: "181195007" }, // Naris -> entire nose.
   "68426009": { broader: "181195007" }, // Nasal septum -> entire nose.
   "731075006": { broader: "56459004" }, // Entire sole of foot -> foot.
+  "362804005": { broader: "56459004" }, // Heel -> foot.
+  "723606006": { broader: "22335008", lateralized: true, unqualified: "362804005" }, // Left heel -> left foot.
+  "723607002": { broader: "7769000", lateralized: true, unqualified: "362804005" }, // Right heel -> right foot.
 };
 
 function refinesBodySite(code: string, broader: string): boolean {

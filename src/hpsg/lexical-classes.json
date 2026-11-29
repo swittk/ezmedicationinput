@@ -1012,6 +1012,7 @@
   "calendarWeekdayLexemes": [
     {
       "day": "mon",
+      "recurringEn": ["mondays", "mons"],
       "en": [
         "monday",
         "mondays",
@@ -1029,6 +1030,7 @@
     },
     {
       "day": "tue",
+      "recurringEn": ["tuesdays"],
       "en": [
         "tuesday",
         "tuesdays",
@@ -1045,6 +1047,7 @@
     },
     {
       "day": "wed",
+      "recurringEn": ["wednesdays", "weds"],
       "en": [
         "wednesday",
         "wednesdays",
@@ -1060,6 +1063,7 @@
     },
     {
       "day": "thu",
+      "recurringEn": ["thursdays"],
       "en": [
         "thursday",
         "thursdays",
@@ -1077,6 +1081,7 @@
     },
     {
       "day": "fri",
+      "recurringEn": ["fridays", "fris"],
       "en": [
         "friday",
         "fridays",
@@ -1093,6 +1098,7 @@
     },
     {
       "day": "sat",
+      "recurringEn": ["saturdays", "sats"],
       "en": [
         "saturday",
         "saturdays",
@@ -1109,6 +1115,7 @@
     },
     {
       "day": "sun",
+      "recurringEn": ["sundays", "suns"],
       "en": [
         "sunday",
         "sundays",

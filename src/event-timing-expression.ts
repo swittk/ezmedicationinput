@@ -1,6 +1,9 @@
 import { EVENT_TIMING_TOKENS } from "./maps";
-import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES } from "./hpsg/lexical-classes";
-import { EventTiming } from "./types";
+import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES, EVENT_ARTICLE_TOKENS,
+  DOSE_FRACTION_ARTICLES, LIST_SEPARATORS, coordinationConnectorKind, normalizeTokenLower } from "./hpsg/lexical-classes";
+import { LexKind, type LexToken } from "./lexer/token-types";
+import { resolveAdviceRelationSurface } from "./relation-terminology";
+import { AdviceRelation, EventTiming } from "./types";
 
 export interface EventTimingExpression {
   timing: EventTiming;
@@ -29,4 +32,67 @@ export function resolveEventTimingExpression(
   }
   const direct = EVENT_TIMING_TOKENS[parts[nominalStart] ?? ""];
   return direct ? { timing: direct, length: 1 + articleLength } : undefined;
+}
+
+
+function eventTimingExpressionAt(tokens: readonly LexToken[], start: number, consumed?: ReadonlySet<number>): EventTimingExpression | undefined {
+  const parts: string[] = [];
+  for (let offset = 0; offset < MAX_EVENT_TIMING_EXPRESSION_PARTS; offset++) {
+    const token = tokens[start + offset];
+    if (!token || consumed?.has(token.index)) break;
+    parts.push(normalizeTokenLower(token));
+  }
+  return resolveEventTimingExpression(parts);
+}
+
+/** A negative accompaniment owns its event noun as advice, not a positive
+ * administration anchor. The chart and instruction boundary reader share this
+ * constituent ownership so list punctuation cannot split off an event daughter. */
+export function isNegatedEventComplement(tokens: readonly LexToken[], index: number, consumed?: ReadonlySet<number>): boolean {
+  const firstPossible = Math.max(0, index - MAX_EVENT_TIMING_EXPRESSION_PARTS + 1);
+  for (let start = index; start >= firstPossible; start--) {
+    let relationIndex = start - 1;
+    let relation = tokens[relationIndex];
+    if (!relation) continue;
+    let lower = normalizeTokenLower(relation);
+    if (EVENT_ARTICLE_TOKENS.has(lower) || DOSE_FRACTION_ARTICLES.has(lower) ||
+        INSTRUCTION_NOMINAL_ARTICLES.has(lower)) {
+      relation = tokens[--relationIndex];
+      if (!relation) continue;
+      lower = normalizeTokenLower(relation);
+    }
+    if (resolveAdviceRelationSurface(lower) === AdviceRelation.Without) {
+      if (start === index) return true;
+      // The declared event nominal remains one daughter under WITHOUT;
+      // its final generic noun cannot independently schedule an administration.
+      const event = eventTimingExpressionAt(tokens, start, consumed);
+      if (event && start + event.length > index) return true;
+    } else if (coordinationConnectorKind(lower) !== "unknown" || LIST_SEPARATORS.has(lower)) {
+      const event = eventTimingExpressionAt(tokens, start, consumed);
+      if (!event || start + event.length <= index) continue;
+      // Each complete event daughter inherits the selected negative relation.
+      // Requiring an adjacent complete predecessor keeps unrelated clauses out.
+      let end = relationIndex;
+      const separator = tokens[end - 1];
+      if (coordinationConnectorKind(lower) !== "unknown" && separator?.kind === LexKind.Separator &&
+          LIST_SEPARATORS.has(normalizeTokenLower(separator))) end--;
+      for (let previous = Math.max(0, end - MAX_EVENT_TIMING_EXPRESSION_PARTS); previous < end; previous++) {
+        const prior = eventTimingExpressionAt(tokens, previous, consumed);
+        if (prior && previous + prior.length === end && isNegatedEventComplement(tokens, previous, consumed)) return true;
+      }
+    }
+    // Ordinary non-event tokens keep the existing immediate relation lookup.
+    if (start === index && !EVENT_TIMING_TOKENS[normalizeTokenLower(tokens[index])]) return false;
+  }
+  return false;
+}
+
+
+/** Punctuation inside the same negative event list is a nominal boundary,
+ * not a new instruction. Every extraction path uses this selected scope. */
+export function isNegatedEventListSeparator(tokens: readonly LexToken[], index: number, consumed?: ReadonlySet<number>): boolean {
+  if (tokens[index]?.original.trim() !== ",") return false;
+  let next = index + 1;
+  if (tokens[next] && coordinationConnectorKind(normalizeTokenLower(tokens[next])) !== "unknown") next++;
+  return Boolean(tokens[next]) && isNegatedEventComplement(tokens, next, consumed);
 }

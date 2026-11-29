@@ -1519,8 +1519,17 @@ function formatSiteThai(clause: CanonicalSigClause, grammar: ThaiRouteGrammar, w
         ? translateSiteThai(text, codingCode, clause.site?.spatialRelation)
         : translateSpatialSiteThai(undefined, clause.site?.spatialRelation))
       : undefined;
+  const authoredTranslation = clause.site?.i18n?.th ?? clause.site?.coding?.i18n?.th;
+  const selectedLaterality = text ? splitBodySiteLaterality(normalizeBodySiteKey(text)) : undefined;
+  const baseTranslation = selectedLaterality
+    ? THAI_SITE_DEFINITION_TRANSLATIONS[selectedLaterality.baseText] ?? THAI_SITE_TRANSLATIONS[selectedLaterality.baseText]
+    : undefined;
+  // A stock translation of the unqualified anatomy leaves the typed side to
+  // this owner. Complete or opaque authored translations retain priority.
+  const selectedTranslation = authoredTranslation && baseTranslation === authoredTranslation && selectedLaterality
+    ? authoredTranslation + (selectedLaterality.localeSuffixes.th?.[0] ?? "") : authoredTranslation;
   const translated = perTargetSiteThai(clause) ?? structuralTranslation ??
-    clause.site?.i18n?.th ?? clause.site?.coding?.i18n?.th ?? (text
+    selectedTranslation ?? (text
       ? translateSiteThai(text, codingCode, clause.site?.spatialRelation)
       : translateSpatialSiteThai(undefined, clause.site?.spatialRelation)) ?? codingCode;
   if (!translated) {

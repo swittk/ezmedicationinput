@@ -1,3 +1,4 @@
+import { isNegatedEventListSeparator } from "../../event-timing-expression";
 import { frameActionDefinition, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
@@ -384,7 +385,7 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       if (
         bodyTokens.length &&
-        (isInstructionSeparator(token) || INSTRUCTION_START_WORDS.has(lower)) &&
+        (isInstructionSeparator(context, cursor) || INSTRUCTION_START_WORDS.has(lower)) &&
         !WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} ${lower}`)
       ) {
         break;
@@ -440,8 +441,10 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
-function isInstructionSeparator(token: Token | undefined): boolean {
-  return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()));
+function isInstructionSeparator(context: HpsgClauseContext, index: number): boolean {
+  const token = context.tokens[index];
+  return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()) &&
+    !isNegatedEventListSeparator(context.tokens, index, context.state.consumed));
 }
 
 function instructionStartIsLicensed(
@@ -937,7 +940,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
 
     let cursor = start;
     const consumed: Token[] = [];
-    while (cursor < context.limit && isInstructionSeparator(context.tokens[cursor])) {
+    while (cursor < context.limit && isInstructionSeparator(context, cursor)) {
       const separator = context.tokens[cursor];
       if (!separator || context.state.consumed.has(separator.index)) {
         return [];
@@ -1042,7 +1045,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!token || context.state.consumed.has(token.index)) {
         break;
       }
-      if (isInstructionSeparator(token) && bodyTokens.length) {
+      if (isInstructionSeparator(context, cursor) && bodyTokens.length) {
         break;
       }
       // A separator may precede a rate whose own chart position is later.

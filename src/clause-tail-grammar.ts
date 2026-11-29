@@ -1,3 +1,4 @@
+import { isNegatedEventListSeparator } from "./event-timing-expression";
 import {
   AdviceParseContext,
   ParsedAdditionalInstruction,
@@ -20,7 +21,7 @@ export interface ParsedInstructionTokenSegment {
   instructions: ParsedAdditionalInstruction[];
 }
 
-function isTailBoundaryToken(token: Token): boolean {
+function isTailBoundaryToken(token: Token, tokens: readonly Token[], index: number): boolean {
   switch (token.kind) {
     case LexKind.Punctuation:
     case LexKind.Separator:
@@ -32,9 +33,10 @@ function isTailBoundaryToken(token: Token): boolean {
   if (!trimmed) {
     return false;
   }
-  if (trimmed === "," || trimmed === ";" || trimmed === ":" || trimmed === ".") {
-    return true;
+  if (trimmed === ",") {
+    return !isNegatedEventListSeparator(tokens, index);
   }
+  if (trimmed === ";" || trimmed === ":" || trimmed === ".") return true;
   if (trimmed === "-") {
     return true;
   }
@@ -99,7 +101,7 @@ export function splitTailTokenSegments(
 
   for (let offset = 0; offset < tokens.length; offset++) {
     const token = tokens[offset];
-    if (isTailBoundaryToken(token)) {
+    if (isTailBoundaryToken(token, tokens, offset)) {
       flush();
       pendingSeparators.push(token);
       continue;
@@ -158,7 +160,7 @@ export function hasInstructionBoundaryBeforeToken(
     if (!candidate) {
       continue;
     }
-    if (isTailBoundaryToken(candidate)) {
+    if (isTailBoundaryToken(candidate, tokens, cursor)) {
       return true;
     }
     if (candidate.kind === LexKind.Punctuation || candidate.kind === LexKind.Separator) {

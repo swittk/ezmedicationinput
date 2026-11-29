@@ -271,7 +271,7 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
     relation === AdviceRelation.On && adapter?.directTime === englishDirectTime &&
     localizedValue(selected.i18n, c.locale) === undefined
     ? localizedWeekdayArgument(selected.text, "en") : undefined;
-  const recurringWeekday = weekday && selected!.text.trim().toLowerCase() === weekday.toLowerCase() + "s";
+  const recurringWeekday = weekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase());
   const text = recurringWeekday
     ? joinLocalizedTokens("en", [localizeAdviceRelation(AdviceRelation.On, "en", "temporal"), weekday + "s"])
     : direct
@@ -298,7 +298,7 @@ function relationDurationContent(c: InstructionActionRealizationInput) {
 function renderEnglishRelationDuration(c: InstructionActionRealizationInput): string {
   const { object, target, relation, objectRelation, time } = relationDurationContent(c);
   return `${c.label}${object ? ` ${objectRelation ? objectRelation + " " : ""}${object}` : ""}${renderEnglishAccompaniment(c)}` +
-    `${target ? ` ${relation ? relation + " " : ""}${target}` : ""}${time ? ` ${time}` : ""}`;
+    `${c.manner ? ` ${c.manner}` : ""}${target ? ` ${relation ? relation + " " : ""}${target}` : ""}${time ? ` ${time}` : ""}`;
 }
 
 export function quantityOnlyInstructionArgument(arg: AdviceArgument | undefined): boolean {
@@ -441,9 +441,11 @@ function mixArgumentContent(c: InstructionActionRealizationInput) {
 }
 
 const WEEKDAY_ARGUMENTS = new Map<string, Record<string, string>>();
+const RECURRING_ENGLISH_WEEKDAYS = new Set<string>();
 for (const entry of lexicalClasses.calendarWeekdayLexemes) {
   const labels = { en: ENGLISH_DAY_NAMES[entry.day], th: THAI_DAY_NAMES[entry.day] };
   for (const form of entry.en) WEEKDAY_ARGUMENTS.set(form, labels);
+  for (const form of entry.recurringEn) RECURRING_ENGLISH_WEEKDAYS.add(form);
   // Contextual short Thai aliases remain the calendar parser's responsibility.
   for (const form of entry.th) {
     WEEKDAY_ARGUMENTS.set(form, labels);
@@ -619,7 +621,7 @@ function thaiAsciiSeparated(value: string | undefined): string {
 function renderThaiRelationDuration(c: InstructionActionRealizationInput): string {
   const { object, target, relation, objectRelation, time } = relationDurationContent(c);
   return `${c.label}${objectRelation ?? ""}${thaiAsciiSeparated(object)}${renderThaiAccompaniment(c)}` +
-    `${target ? `${relation ?? ""}${thaiAsciiSeparated(target)}` : ""}${time ?? ""}`;
+    `${thaiAsciiSeparated(c.manner)}${target ? `${relation ?? ""}${thaiAsciiSeparated(target)}` : ""}${time ?? ""}`;
 }
 
 function thaiDirectTime(time: string): string {

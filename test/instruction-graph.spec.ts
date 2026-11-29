@@ -8622,7 +8622,7 @@ describe("fragment recovery respects selected material nominals", () => {
         expect(projected.fhir[0].doseAndRate).toBeUndefined();
       } else {
         expect(members[0].additionalInstructions?.map(instruction => instruction.text))
-          .toEqual(["Take with 120 ml of warm water"]);
+          .toEqual(["Take with 120 mL of warm water"]);
         expect(members[0].amounts).toHaveLength(1);
         expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
         for (const row of [projected.fhir[0], projected.fhirNext.step?.[0]?.component?.[0]])
@@ -9277,5 +9277,43 @@ describe("selected temporal activity and result condition boundaries", () => {
       expect(input).toStrictEqual(before);
     }
     expect(parsed).toStrictEqual(original);
+  });
+});
+
+
+describe("typed action locale complements", () => {
+  it.each([
+    ["Mons", "mon", "Mondays"], ["Mondays", "mon", "Mondays"], ["Mon", "mon", "Monday"],
+    ["Weds", "wed", "Wednesdays"], ["Fris", "fri", "Fridays"], ["Sats", "sat", "Saturdays"],
+    ["Suns", "sun", "Sundays"], ["Tues", "tue", "Tuesday"], ["Thurs", "thu", "Thursday"]
+  ])("retains registered recurrence in %s", (text, normalized, label) => {
+    const frame: AdviceFrame = { force: AdviceForce.Instruction, predicate: { lemma: "chew", display: "Chew", realizer: "relation-duration" },
+      sourceText: "Chew on " + text, span: { start: 0, end: 12 }, args: [
+        { role: AdviceArgumentRole.Time, text, normalized, relation: AdviceRelation.On }
+      ] };
+    expect(realizeInstructionAction(frame, "en")).toBe("Chew on " + label);
+    frame.args[0].i18n = { en: "the clinic's selected day" };
+    expect(realizeInstructionAction(frame, "en")).toContain("the clinic's selected day");
+  });
+  it.each([false, true])("keeps a quantified chew action's manner (present %s)", manner => {
+    const source = "Chew 2 tablets" + (manner ? " slowly" : "");
+    const frame: AdviceFrame = { force: AdviceForce.Instruction,
+      predicate: { lemma: "chew", display: "Chew", i18n: { th: "เคี้ยว" }, realizer: "relation-duration" },
+      sourceText: source, span: { start: 0, end: source.length }, args: [
+        { role: AdviceArgumentRole.Amount, text: "2 tablets", quantity: { value: 2, unit: "tab" } },
+        ...(manner ? [{ role: AdviceArgumentRole.Manner, text: "slowly", i18n: { th: "อย่างช้าๆ" } }] : [])
+      ] };
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [frame] };
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension(graph)!] };
+    const projected = projectCanonicalCourse(importCanonicalCourse([row]));
+    for (const input of [[row], importCanonicalCourse([row]), JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = structuredClone(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(source);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("เคี้ยว 2 เม็ด" + (manner ? "อย่างช้าๆ" : ""));
+      expect(input).toStrictEqual(before);
+    }
+    expect(realizeInstructionAction(frame, "en")).toBe(source);
+    expect(realizeInstructionGraph(graph, "th")).toContain("เคี้ยว 2 เม็ด" + (manner ? "อย่างช้าๆ" : ""));
   });
 });

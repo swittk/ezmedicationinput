@@ -20,7 +20,8 @@ import { Token } from "../../parser-state";
 import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, type CanonicalCalendarEventExpr, type FhirQuantity, type ParseOptions } from "../../types";
 import {
   MAX_EVENT_TIMING_EXPRESSION_PARTS,
-  resolveEventTimingExpression
+  resolveEventTimingExpression,
+  isNegatedEventComplement
 } from "../../event-timing-expression";
 import {
   EVERY_INTERVAL_TOKENS,
@@ -1541,7 +1542,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const when = EVENT_TIMING_TOKENS[lower];
     if (when) {
-      if (isEndBoundDaypartAt(context.tokens, start) || isNegatedEventComplement(context, start) ||
+      if (isEndBoundDaypartAt(context.tokens, start) || isNegatedEventComplement(context.tokens, start, context.state.consumed) ||
           qualifiedEventAdviceAt(context, start)) return [];
       // The same immediate lexeme cannot simultaneously schedule the whole
       // medication STAT and modify an explicit relative event. A typed
@@ -1602,47 +1603,6 @@ function mealRelationFromToken(lower: string): "before" | "after" | "with" | und
   return MEAL_RELATION_BY_TOKEN.get(lower);
 }
 
-/** A negative accompaniment owns its event noun as advice, not a positive
- * administration anchor. Keep the same admission in the chart and boundary reader. */
-function isNegatedEventComplement(context: HpsgClauseContext, index: number): boolean {
-  const firstPossible = Math.max(0, index - MAX_EVENT_TIMING_EXPRESSION_PARTS + 1);
-  for (let start = index; start >= firstPossible; start--) {
-    let relationIndex = start - 1;
-    let relation = context.tokens[relationIndex];
-    if (!relation) continue;
-    let lower = normalizeTokenLower(relation);
-    if (EVENT_ARTICLE_TOKENS.has(lower) || DOSE_FRACTION_ARTICLES.has(lower) ||
-        INSTRUCTION_NOMINAL_ARTICLES.has(lower)) {
-      relation = context.tokens[--relationIndex];
-      if (!relation) continue;
-      lower = normalizeTokenLower(relation);
-    }
-    if (resolveAdviceRelationSurface(lower) === AdviceRelation.Without) {
-      if (start === index) return true;
-      // The declared event nominal remains one daughter under WITHOUT;
-      // its final generic noun cannot independently schedule an administration.
-      const expression = eventExpressionPartsAt(context, start);
-      const event = resolveEventTimingExpression(expression.parts);
-      if (event && start + event.length > index) return true;
-    } else if (coordinationConnectorKind(lower) !== "unknown" || LIST_SEPARATORS.has(lower)) {
-      const event = resolveEventTimingExpression(eventExpressionPartsAt(context, start).parts);
-      if (!event || start + event.length <= index) continue;
-      // Each complete event daughter inherits the selected negative relation.
-      // Requiring an adjacent complete predecessor keeps unrelated clauses out.
-      let end = relationIndex;
-      const separator = context.tokens[end - 1];
-      if (coordinationConnectorKind(lower) !== "unknown" && separator?.kind === LexKind.Separator &&
-          LIST_SEPARATORS.has(normalizeTokenLower(separator))) end--;
-      for (let previous = Math.max(0, end - MAX_EVENT_TIMING_EXPRESSION_PARTS); previous < end; previous++) {
-        const prior = resolveEventTimingExpression(eventExpressionPartsAt(context, previous).parts);
-        if (prior && previous + prior.length === end && isNegatedEventComplement(context, previous)) return true;
-      }
-    }
-    // Ordinary non-event tokens keep the existing immediate relation lookup.
-    if (start === index && !EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[index])]) return false;
-  }
-  return false;
-}
 
 
 /** A relation selecting a declared compound MealState owns its complete
@@ -2255,7 +2215,7 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
 export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.eventPhrase", (context, start) => {
     const first = tokensAvailable(context, start, 1)?.[0];
-    if (!first || isNegatedEventComplement(context, start) || qualifiedEventAdviceAt(context, start)) {
+    if (!first || isNegatedEventComplement(context.tokens, start, context.state.consumed) || qualifiedEventAdviceAt(context, start)) {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
@@ -3326,7 +3286,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
     return false;
   }
   const lower = normalizeTokenLower(token);
-  if (EVENT_TIMING_TOKENS[lower]) return !isNegatedEventComplement(context, index) &&
+  if (EVENT_TIMING_TOKENS[lower]) return !isNegatedEventComplement(context.tokens, index, context.state.consumed) &&
     !qualifiedEventAdviceAt(context, index);
   if (monthlyOrdinalWeekdaySign(context, index)) return true;
   // A licensed IN + measured interval locates the omitted-unit dose.

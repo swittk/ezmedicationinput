@@ -1724,7 +1724,9 @@ function tryParseRelationInstruction(
   context: AdviceParseContext,
   sequenceIndex: number,
   sequenceCount: number,
-  words: string[]
+  words: string[],
+  tokens: readonly LexToken[],
+  tokenOffset: number
 ): AdviceFrame[] | undefined {
   if (!words.length) {
     return undefined;
@@ -1738,7 +1740,16 @@ function tryParseRelationInstruction(
   if (cursor >= words.length) {
     return undefined;
   }
-  const objectText = words.slice(cursor).join(" ");
+  let objectText = words.slice(cursor).join(" ");
+  // The selected relation owns the complete authored nominal. Reuse this
+  // invocation's lexical spans so list punctuation and qualifiers survive.
+  for (const token of tokens) {
+    if (token.sourceStart + tokenOffset < span.start) continue;
+    if (token.sourceEnd + tokenOffset > span.end) break;
+    if (isRelationWord(normalizeAdditionalInstructionKey(token.original)) !== relation) continue;
+    objectText = sourceText.slice(token.sourceEnd + tokenOffset - span.start).trim();
+    break;
+  }
   if (!objectText) {
     return undefined;
   }
@@ -2250,7 +2261,7 @@ function parseSequenceFrames(
     // never retain patient text beyond this local parse invocation.
     const words = normalizeWords(segment.text);
     const parsed =
-      tryParseRelationInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words) ??
+      tryParseRelationInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words, tokens, span.start) ??
       tryParseImplicitConceptInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words) ??
       tryParseStyleInstruction(segment.text, segment.range, context, index, sequenceSegments.length) ??
       tryParseNegativeRelationInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words) ??

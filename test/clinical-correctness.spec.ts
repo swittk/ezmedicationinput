@@ -4606,7 +4606,7 @@ describe("translated independent course directions with structured doses", () =>
         const text = formatSig(input, style, { locale, realizationMode: "normalized" });
         expect(text).toContain(thai);
         expect(text).not.toContain(english);
-        expect(text).toMatch(/1.*(?:เม็ด|tab)/u);
+        expect(text).toMatch(/(?:^|\s)1 (?:เม็ด|tab)(?=\s|[.;]|$)/u);
       }
       const output = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext;
       expect(output.renderedInstruction).toBe(base ? english : undefined);
@@ -4691,5 +4691,37 @@ describe("review3f conditional advisory timing ownership", () => {
     expect(clause.instructionGraph?.relations?.some(relation => relation.kind === "if" && relation.text?.includes("nausea"))).toBe(true);
     expect(clause.instructionGraph?.actions.some(action => action.predicate.semanticClass === "effect")).toBe(false);
     expect(clause.rawText).toBe(source);
+  });
+});
+
+
+describe("requested course-header translation locale", () => {
+  it.each([["en-GB", "Contact the surgery before the first dose"], ["en-AU", "Call the clinic before the first dose"]])(
+    "selects the supplied %s wording while using the base formatter", (locale, expected) => {
+    const header = { id: "clinic-header", extension: [
+      { url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+        { url: "lang", valueCode: "en" }, { url: "content", valueString: "Call the clinic before the first dose" }
+      ] },
+      { url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+        { url: "lang", valueCode: "en-GB" }, { url: "content", valueString: "Contact the surgery before the first dose" }
+      ] }
+    ] };
+    const source: FhirR6DosageInstruction = { _renderedInstruction: header, step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }
+    }] }] };
+    const native = importCanonicalCourse(source), projected = projectCanonicalCourse(native);
+    for (const input of [source, native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = structuredClone(input);
+      for (const style of ["short", "long"] as const) {
+        const text = formatSig(input, style, { locale, realizationMode: "normalized" });
+        expect(text).toContain(expected);
+        expect(text.split(expected)).toHaveLength(2);
+        expect(text).toMatch(/\b1 (?:tablet|tab)\b/u);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext._renderedInstruction).toStrictEqual(header);
+      expect(input).toStrictEqual(before);
+    }
+    expect(formatParseBatch(fromFhir(source, { locale }), "long")).toContain(expected);
   });
 });

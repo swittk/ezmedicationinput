@@ -5799,9 +5799,7 @@ describe("review3f complete guarded consequents and negative event lists", () =>
       expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       expect(members[0].schedule?.recurrence?.anchors).toBeUndefined();
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(text).toContain("without breakfast");
-      expect(text).toMatch(/\blunch\b/iu); expect(text).toMatch(/\bdinner\b/iu);
-      expect(text).not.toContain("with dinner");
+      expect(text).toMatch(/without breakfast, lunch,? (?:or|and) dinner/iu);
       expect(course.instruction).toBe(source);
       expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
       expect(input).toStrictEqual(before);

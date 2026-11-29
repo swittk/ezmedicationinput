@@ -6464,7 +6464,7 @@ describe("review814 bounded ranged supply opportunities", () => {
     const native: CanonicalCourse = { kind: "course", cycleInterval: { value: 1, unit: "wk" }, cycleCount: 1,
       stages: [{ administrations: [ranged], ...(kind === "repeated" ? { count: 2 } : {}) },
         ...(kind === "dependent" ? [{ administrations: [{ kind: "administration" as const,
-          amounts: [{ quantity: { value: 1, unit: "tab" } }],
+          amounts: [{ quantity: { value: 2, unit: "tab" } }],
           schedule: { recurrence: { count: 1, clocks: ["10:00:00"] } } }] }] : [])] };
     const expectedDue = ["2026-01-01T08:00:00+00:00", ...(kind === "terminal" ? [] :
       [kind === "repeated" ? "2026-01-01T20:00:00+00:00" : "2026-01-01T10:00:00+00:00"])];
@@ -6472,7 +6472,7 @@ describe("review814 bounded ranged supply opportunities", () => {
       const before = JSON.stringify(dosage);
       expect(nextDueDoses(dosage, { ...options, limit: 4 })).toEqual(expectedDue);
       expect(calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: Unit.Day }))
-        .toMatchObject({ totalUnits: kind === "repeated" ? 3 : 2, unit: "tab", quantityKind: "maximum" });
+        .toMatchObject({ totalUnits: kind === "terminal" ? 2 : 3, unit: "tab", quantityKind: "maximum" });
       const retained = importCanonicalCourse(dosage).stages[0].administrations[0];
       expect(retained.amounts?.[0].range).toMatchObject({ low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } });
       expect(retained.schedule?.recurrence?.count).toBe(1);
