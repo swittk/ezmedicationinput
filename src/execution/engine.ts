@@ -7029,11 +7029,12 @@ function visitClockOccurrences(
       if (orderedTime !== undefined && at < orderedTime ||
           eligibleTime !== undefined && at < eligibleTime ||
           endTime !== undefined && at >= endTime) continue;
-      const actualDay = startOfLocalDay(new Date(at), timeZone);
+      const actualDate = new Date(at);
       let matchedPeriod: number | undefined;
       // Only an exact known displaced opportunity establishes a different
       // source period. Unmatched actual use retains its actual-day policy.
       if (elapsedRange || firstShift !== 0 || expanded[expanded.length - 1].dayShift !== 0) {
+        const actualDay = startOfLocalDay(actualDate, timeZone);
         for (const entry of expanded) {
           const nominalDay = entry.eventTime !== undefined
             ? startOfLocalDay(new Date(at - entry.elapsedOffsetMinutes! * 60000), timeZone)
@@ -7051,7 +7052,7 @@ function visitClockOccurrences(
           matchedPeriod = candidate;
         }
       }
-      const period = matchedPeriod ?? periodOf(getLocalDayNumber(actualDay, timeZone));
+      const period = matchedPeriod ?? periodOf(getLocalDayNumber(actualDate, timeZone));
       if (period < 0) continue;
       let times = actualPeriods.get(period);
       if (!times) actualPeriods.set(period, times = new Set());
