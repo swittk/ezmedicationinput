@@ -20,6 +20,7 @@ import {
   BODY_SITE_ADJECTIVE_SUFFIXES,
   BODY_SITE_SPATIAL_HEADS, BODY_SITE_PARTITIVE_HEAD_LEMMAS, BODY_SITE_ATTRIBUTIVE_LATERALITY,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
+  BODY_SITE_POSTPOSITIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIXES,
   BODY_SITE_DISPLAY_PENALTY_WORDS,
   BODY_SITE_PARTITIVE_CONNECTORS,
@@ -108,6 +109,8 @@ export interface ResolvedBodySitePhrase {
    * It deliberately grants no code to a qualified site merely because its
    * unqualified anatomy is coded. */
   siteI18n?: Record<string, string>;
+  /** Registered modifiers retained outside the selected anatomical head. */
+  nominalModifiers?: readonly string[];
   restrictions?: BodySiteRestriction[];
   preferredPreposition?: "to" | "at" | "in" | "into";
 }
@@ -244,19 +247,34 @@ function lookupDefinitionForCanonical(
   );
 }
 
-function longestTerminalBodySiteDefinition(
+function modifiedBodySiteDefinition(
   canonical: string,
-  customSiteMap?: Record<string, BodySiteDefinition>
-): { canonical: string; definition: BodySiteDefinition } | undefined {
+  customSiteMap: Record<string, BodySiteDefinition> | undefined,
+  allowAttributiveInheritance: boolean
+): { canonical: string; definition: BodySiteDefinition; modifiers: string[] } | undefined {
+  if (!allowAttributiveInheritance) {
+    const firstSpace = canonical.indexOf(" ");
+    if (firstSpace < 0 || !BODY_SITE_POSTPOSITIVE_MODIFIERS.has(canonical.slice(0, firstSpace)) &&
+        !BODY_SITE_POSTPOSITIVE_MODIFIERS.has(canonical.slice(canonical.lastIndexOf(" ") + 1))) return undefined;
+  }
   const words = canonical.split(/\s+/).filter(Boolean);
-  for (let start = 1; start < words.length; start += 1) {
+  let end = words.length;
+  while (end > 1 && BODY_SITE_POSTPOSITIVE_MODIFIERS.has(words[end - 1])) end--;
+  for (let start = 0; start < end; start++) {
+    if (start === 0 && end === words.length) continue;
     const prefix = words.slice(0, start);
-    if (!prefix.every((word) =>
+    if (!prefix.every(word =>
       BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word) || BODY_SITE_BARE_NOMINAL_PREFIXES.has(word)
-    )) continue;
-    const suffix = words.slice(start).join(" ");
-    const definition = lookupDefinitionForCanonical(suffix, customSiteMap);
-    if (definition?.coding?.code || definition?.routeHint) return { canonical: suffix, definition };
+    )) break;
+    // Focus restrictors preserve their selected anatomy in every lexical
+    // entrypoint. Other inherited modifiers retain the caller's existing opt-in.
+    if (!allowAttributiveInheritance && !prefix.every(word => BODY_SITE_POSTPOSITIVE_MODIFIERS.has(word))) continue;
+    const head = words.slice(start, end).join(" ");
+    const definition = lookupDefinitionForCanonical(head, customSiteMap);
+    if (definition?.coding?.code || definition?.routeHint) return {
+      canonical: head, definition,
+      modifiers: [...prefix, ...words.slice(end)]
+    };
   }
   return undefined;
 }
@@ -484,7 +502,8 @@ function buildNominalFeatures(
     text,
     canonical,
     coding: coding ?? buildBodySiteCoding(definition),
-    article: firstWord && BODY_SITE_BARE_NOMINAL_PREFIXES.has(firstWord) ? "bare" : "definite"
+    article: firstWord && (BODY_SITE_BARE_NOMINAL_PREFIXES.has(firstWord) ||
+      BODY_SITE_POSTPOSITIVE_MODIFIERS.has(firstWord)) ? "bare" : "definite"
   };
 }
 
@@ -972,11 +991,9 @@ export function resolveBodySiteLexeme(
     lookupBodySiteDefinition(customSiteMap, canonical) ??
     DEFAULT_BODY_SITE_SNOMED[canonical];
   const preliminaryFeatures = parseBodySiteFeatures(displayText, undefined, customSiteMap);
-  const terminal = directDefinition ||
-    !context?.allowTerminalModifierInheritance ||
-    preliminaryFeatures.kind !== "nominal"
+  const terminal = directDefinition || preliminaryFeatures.kind !== "nominal"
     ? undefined
-    : longestTerminalBodySiteDefinition(canonical, customSiteMap);
+    : modifiedBodySiteDefinition(canonical, customSiteMap, Boolean(context?.allowTerminalModifierInheritance));
   const baseDefinition = directDefinition ?? terminal?.definition;
   const finalDisplayText = directDefinition?.text ?? displayText;
   let inheritedDefinition: BodySiteDefinition | undefined;
@@ -1004,6 +1021,7 @@ export function resolveBodySiteLexeme(
     features,
     englishObjectText: renderBodySiteObject(features),
     siteI18n,
+    nominalModifiers: terminal?.modifiers.length ? terminal.modifiers : undefined,
     preferredPreposition: inferPreferredPreposition(
       normalizeBodySiteKey(finalDisplayText) || canonical,
       features,

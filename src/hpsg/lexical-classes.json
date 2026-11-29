@@ -1991,7 +1991,11 @@
     "fresh",
     "old"
   ],
+  "bodySitePostpositiveModifiers": [
+    "only"
+  ],
   "bodySiteAttributiveModifiers": [
+    "only",
     "whole",
     "entire",
     "dry",
@@ -2003,6 +2007,9 @@
     "moist"
   ],
   "bodySiteAttributiveModifierI18n": {
+    "only": {
+      "th": "เท่านั้น"
+    },
     "whole": {
       "th": "ทั่วทั้ง"
     },

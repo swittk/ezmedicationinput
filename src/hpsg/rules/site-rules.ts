@@ -38,6 +38,7 @@ import {
   BODY_SITE_BARE_NOMINAL_PREFIXES,
   BODY_SITE_PARTITIVE_HEADS,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
+  BODY_SITE_POSTPOSITIVE_MODIFIERS,
   BODY_SITE_FEATURE_SCORE_BONUS,
   DURATION_LEAD_TOKENS,
   DOSE_COMPARATOR_PREFIXES,
@@ -539,30 +540,39 @@ export function siteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       !(previousRoutePhrase && DEFAULT_ROUTE_SYNONYMS[previousRoutePhrase]) &&
       !shouldSuppressEyeSiteAbbreviation(context, start, lower)
     ) {
-      const resolvedCandidate = resolveBodySiteLexeme(siteCandidate.text, context.options?.siteCodeMap, {
+      const abbreviationTokens = [token];
+      for (let cursor = start + 1; cursor < context.limit; cursor++) {
+        const next = context.tokens[cursor];
+        if (!next || context.state.consumed.has(next.index) ||
+            !BODY_SITE_POSTPOSITIVE_MODIFIERS.has(normalizeTokenLower(next))) break;
+        abbreviationTokens.push(next);
+      }
+      const abbreviationText = abbreviationTokens.length > 1
+        ? `${siteCandidate.text} ${joinTokenText(abbreviationTokens.slice(1))}` : siteCandidate.text;
+      const resolvedCandidate = resolveBodySiteLexeme(abbreviationText, context.options?.siteCodeMap, {
         bodySiteContext: context.options?.context?.bodySiteContext
       });
       signs.push(
         lexicalSign({
           type: "site-sign",
           rule: "hpsg.lex.site.abbreviation",
-          tokens: [token],
+          tokens: abbreviationTokens,
           synsem: {
             head: { route: siteCandidate.route ? { code: siteCandidate.route } : undefined },
             valence: {
               site: {
-                text: siteCandidate.text,
+                text: resolvedCandidate?.displayText ?? abbreviationText,
                 i18n: resolvedCandidate?.definition?.i18n,
                 source: "abbreviation",
                 coding: resolvedCandidate?.coding,
                 administrationTargetCount: resolvedCandidate?.definition?.administrationTargetCount,
-                range: { start: token.sourceStart, end: token.sourceEnd }
+                range: rangeFromTokens(abbreviationTokens)
               }
             },
             cont: { clauseKind: "administration" }
           },
-          siteTokenIndices: [token.index],
-          score: 8
+          siteTokenIndices: abbreviationTokens.map(part => part.index),
+          score: 7 + abbreviationTokens.length
         })
       );
     }
@@ -757,6 +767,7 @@ export function siteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
               coding: resolved?.coding,
               spatialRelation: resolved?.spatialRelation,
               lookupRequest: {
+                nominalModifiers: resolved?.nominalModifiers,
                 originalText: sourceText,
                 text: sourceText,
                 normalized: sourceText.toLowerCase(),
@@ -844,6 +855,7 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
                 coding: resolved.coding,
                 spatialRelation: resolved.spatialRelation,
                 lookupRequest: {
+                  nominalModifiers: resolved.nominalModifiers,
                   originalText,
                   text: sourceText,
                   normalized: sourceText.toLowerCase(),

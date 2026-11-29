@@ -1257,6 +1257,8 @@ export interface TextRange {
 }
 
 export interface SiteCodeLookupRequest {
+  /** Grammar-owned modifiers outside the anatomical lookup head. */
+  nominalModifiers?: readonly string[];
   /** Original site text preserved for debugging or auditing. */
   originalText: string;
   /**

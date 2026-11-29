@@ -240,6 +240,7 @@ export const BODY_SITE_BARE_NOMINAL_PREFIXES = setOf(source.bodySiteBareNominalP
 export const BODY_SITE_BARE_NOMINAL_PREFIX_I18N = source.bodySiteBareNominalPrefixI18n as
   Record<string, Record<string, string>>;
 export const BODY_SITE_ATTRIBUTIVE_MODIFIERS = setOf(source.bodySiteAttributiveModifiers);
+export const BODY_SITE_POSTPOSITIVE_MODIFIERS = setOf(source.bodySitePostpositiveModifiers);
 export const BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N = source.bodySiteAttributiveModifierI18n as
   Record<string, Record<string, string>>;
 export const OTIC_SITE_WORDS = setOf(source.oticSiteWords);

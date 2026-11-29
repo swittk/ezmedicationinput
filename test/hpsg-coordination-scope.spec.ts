@@ -6000,3 +6000,59 @@ it.each(["only ", "the ", ""])("retains the registered temporal dose nominal mod
     expect(dosage).toEqual(before);
   }
 });
+
+describe("qualified anatomical heads and typed withholding ellipsis", () => {
+  const query = { from: "2026-12-04T00:00:00Z", orderedAt: "2026-12-03T00:00:00Z", timeZone: "UTC", limit: 12 };
+  const forms = (source: string) => {
+    const parsed = parsePublicSig(source);
+    return [importCanonicalCourse(parsed), JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  };
+  it.each([
+    ["Instill", "drop", "in the right eye only", "right-eye", "ตาขวา"],
+    ["Instill", "drop", "in only the right eye", "right-eye", "ตาขวา"],
+    ["Instill", "drop", "right eye only", "right-eye", "ตาขวา"],
+    ["Instill", "drop", "OD only", "right-eye", "ตาขวา"],
+    ["Instill", "drop", "in the right ear only", "right-ear", "หูขวา"],
+    ["Instill", "drop", "in only the right ear", "right-ear", "หูขวา"],
+    ["Use", "spray", "in the right nostril only", "right-nostril", "รูจมูกขวา"],
+    ["Use", "spray", "in only the right nostril", "right-nostril", "รูจมูกขวา"]
+  ])("retains the selected anatomy and focus in %s 1 %s %s", (action, unit, site, target, thai) => {
+    const source = `${action} 1 ${unit} ${site} at 08:00 and 20:00; skip the ${target} evening dose on Fridays`;
+    for (const dosage of forms(source)) {
+      const before = structuredClone(dosage), course = importCanonicalCourse(dosage);
+      expect(course.instruction).toBe(source);
+      expect(course.stages[0].administrations.every(admin => Boolean(admin.target?.coding?.some(coding => coding.code)))).toBe(true);
+      expect(nextDueDoses(dosage, query).filter(date => date.startsWith("2026-12-04"))).toEqual(["2026-12-04T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: 1, unit });
+      expect(calculateTotalUnits({ ...query, from: "2026-12-05T00:00:00Z", dosage, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(2);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain("only");
+      const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain(thai);
+      expect(th).toContain("เท่านั้น");
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each([
+    ["Instill", "drop", "the right eye and left eye", "skip both eyes", 0],
+    ["Instill", "drop", "both eyes", "skip both eyes", 0],
+    ["Instill", "drop", "both eyes", "omit the left eye", 2],
+    ["Instill", "drop", "the right ear and left ear", "skip both ears", 0],
+    ["Instill", "drop", "both ears", "omit the left ear", 2],
+    ["Use", "spray", "both nostrils", "skip both nostrils", 0],
+    ["Instill", "drop", "both eyes", "skip the left ear", 4],
+    ["Instill", "drop", "both eyes", "hold both eyes", 4],
+    ["Instill", "drop", "both eyes", "hold your breath", 4],
+    ["Instill", "drop", "both eyes", "close both eyes", 4]
+  ] as const)("binds the typed site in %s 1 %s in %s; %s", (action, unit, site, withholding, total) => {
+    const source = `${action} 1 ${unit} in ${site} at 08:00 and 20:00; ${withholding} on Fridays`;
+    for (const dosage of forms(source)) {
+      const before = structuredClone(dosage);
+      const friday = nextDueDoses(dosage, query).filter(date => date.startsWith("2026-12-04"));
+      expect([...new Set(friday)]).toEqual(total ? ["2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00"] : []);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: total, unit });
+      expect(calculateTotalUnits({ ...query, from: "2026-12-05T00:00:00Z", dosage, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(4);
+      expect(importCanonicalCourse(dosage).instruction).toBe(source);
+      expect(dosage).toEqual(before);
+    }
+  });
+});

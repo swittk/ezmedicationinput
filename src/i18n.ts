@@ -1517,7 +1517,7 @@ function formatSiteThai(clause: CanonicalSigClause, grammar: ThaiRouteGrammar, w
   const structuralTranslation =
     clause.site?.spatialRelation ||
     resolvedSite?.features.qualifier ||
-    bodySiteHasAttributiveModifiers(text, resolvedSite?.resolutionCanonical)
+    resolvedSite?.nominalModifiers?.some(word => BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word))
       ? (text
         ? translateSiteThai(text, codingCode, clause.site?.spatialRelation)
         : translateSpatialSiteThai(undefined, clause.site?.spatialRelation))
@@ -1627,18 +1627,6 @@ function appendBodySiteQualifierThai(
   return `${base}${relation}${target}`;
 }
 
-function bodySiteHasAttributiveModifiers(
-  site: string | undefined,
-  resolutionCanonical: string | undefined
-): boolean {
-  const normalized = normalizeBodySiteKey(site ?? "");
-  const base = normalizeBodySiteKey(resolutionCanonical ?? "");
-  if (!normalized || !base || normalized === base || !normalized.endsWith(` ${base}`)) return false;
-  const prefix = normalized.slice(0, normalized.length - base.length).trim();
-  const modifierWords = prefix.split(/\s+/u).filter(Boolean);
-  return modifierWords.length > 0 && modifierWords.every((word) => BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word));
-}
-
 function applyBodySiteBareNominalPrefixesThai(
   site: string,
   translatedBase: string,
@@ -1661,25 +1649,13 @@ function applyBodySiteBareNominalPrefixesThai(
 }
 
 function applyBodySiteAttributiveModifiersThai(
-  site: string,
   translatedBase: string,
-  resolutionCanonical: string | undefined
+  modifierWords: readonly string[] | undefined
 ): string {
-  const normalized = normalizeBodySiteKey(site);
-  const base = normalizeBodySiteKey(resolutionCanonical ?? "");
-  if (!normalized || !base || normalized === base || !normalized.endsWith(` ${base}`)) {
-    return translatedBase;
-  }
-  const prefix = normalized.slice(0, normalized.length - base.length).trim();
-  if (!prefix) return translatedBase;
-  const modifierWords = prefix.split(/\s+/u).filter(Boolean);
-  if (!modifierWords.length || !modifierWords.every((word) => BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word))) {
-    return translatedBase;
-  }
-  const translatedModifiers = modifierWords.map((word) =>
-    BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[word]?.th
-  );
-  if (translatedModifiers.some((value) => !value)) return translatedBase;
+  if (!modifierWords?.length) return translatedBase;
+  const translatedModifiers = modifierWords.filter(word => BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word))
+    .map(word => BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[word]?.th);
+  if (translatedModifiers.some(value => !value)) return translatedBase;
   return `${translatedBase}${joinWithAndThai(translatedModifiers as string[])}`;
 }
 
@@ -1715,14 +1691,14 @@ function translateSiteThai(
     ? baseTranslation + (lateralized!.localeSuffixes.th?.[0] ?? "") : undefined);
   if (definitionTranslation && (!code || !bodySiteTextConflictsWithCoding(site, { code }))) {
     return qualified(applyBodySiteAttributiveModifiersThai(
-      site, definitionTranslation, resolvedPhrase?.resolutionCanonical
+      definitionTranslation, resolvedPhrase?.nominalModifiers
     ));
   }
   if (code) {
     const translatedByCode = THAI_SITE_CODE_TRANSLATIONS[code];
     if (translatedByCode) {
       return qualified(applyBodySiteAttributiveModifiersThai(
-        site, translatedByCode, resolvedPhrase?.resolutionCanonical
+        translatedByCode, resolvedPhrase?.nominalModifiers
       ));
     }
   }
@@ -1730,14 +1706,14 @@ function translateSiteThai(
   if (resolvedDefinitionTranslation) {
     const inherited = applyBodySiteBareNominalPrefixesThai(
       site,
-      applyBodySiteAttributiveModifiersThai(site, resolvedDefinitionTranslation, resolvedPhrase?.resolutionCanonical),
+      applyBodySiteAttributiveModifiersThai(resolvedDefinitionTranslation, resolvedPhrase?.nominalModifiers),
       resolvedPhrase?.resolutionCanonical
     );
     return qualified(inherited);
   }
   if (definitionTranslation) {
     return qualified(applyBodySiteAttributiveModifiersThai(
-      site, definitionTranslation, resolvedPhrase?.resolutionCanonical
+      definitionTranslation, resolvedPhrase?.nominalModifiers
     ));
   }
   return qualified(site);

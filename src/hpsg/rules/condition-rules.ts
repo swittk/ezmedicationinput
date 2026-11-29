@@ -307,8 +307,12 @@ function withholdsMedicationAdministration(
   // unifies with a real administration head: applyClinicalAdjunct refuses
   // orphan predicates without a dose, method, site, or cadence. A physical
   // "hold your breath" has an explicit, nonmedication object and is excluded.
+  // A medication-withholding head also licenses a coded anatomical modifier
+  // of its omitted dose. The physical retain sense does not gain this valence.
   if (!frame.args.length || frame.args.every(argument =>
-      argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration)) {
+      argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration ||
+      argument.role === AdviceArgumentRole.Site && Boolean(argument.coding?.code) &&
+        (prohibitedAdministration || action?.semanticClass === "withhold-administration"))) {
     return effect === "withhold";
   }
   // An explicit supplemental target belongs to a different dose. Its modifier
