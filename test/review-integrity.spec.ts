@@ -7008,3 +7008,44 @@ it.each([
   expect(course.instruction).toBe(source);
   expect(course).toEqual(before);
 });
+
+
+describe("normalized R5 previews with structured restrictions and weight-based quantities", () => {
+  it.each([
+    { source: "Instill 1 drop in both eyes at 08:00 and 20:00; skip the drops in both eyes on Fridays.",
+      start: "หยอดตาทั้งสองข้าง", detail: "ยกเว้นวันศุกร์", unit: "drop", friday: 0, saturday: 4,
+      due: ["2026-01-10T08:00:00+00:00", "2026-01-10T20:00:00+00:00"] },
+    { source: "Take 1 tablet daily at 08:00 except on Fridays.",
+      start: "รับประทาน", detail: "ยกเว้นวันศุกร์", unit: "tab", friday: 0, saturday: 1,
+      due: ["2026-01-10T08:00:00+00:00", "2026-01-11T08:00:00+00:00"] },
+    { source: "Take 1 tablet daily at 08:00 except on January 9, 2026.",
+      start: "รับประทาน", detail: "ยกเว้นวันที่ 2026-01-09", unit: "tab", friday: 0, saturday: 1,
+      due: ["2026-01-10T08:00:00+00:00", "2026-01-11T08:00:00+00:00"] },
+    { source: "Take 2 mg/kg daily at 08:00.",
+      start: "รับประทาน", detail: "2 mg/kg", unit: "mg", friday: 20, saturday: 20,
+      due: ["2026-01-09T08:00:00+00:00", "2026-01-10T08:00:00+00:00"] },
+  ])("uses the shared native realization for $source", ({ source, start, detail, unit, friday, saturday, due }) => {
+    const parsed = parseSig(source), rows = JSON.parse(JSON.stringify(parsed.fhir));
+    expect(rows).toHaveLength(1);
+    const forms = [parsed.meta.canonical.course!, rows[0], rows, JSON.parse(JSON.stringify(parsed.fhirNext))];
+    const clock = { orderedAt: "2026-01-09T00:00:00Z", from: "2026-01-09T00:00:00Z",
+      timeZone: "UTC", patientWeightKg: 10, limit: 2 };
+    for (const input of forms) {
+      const before = structuredClone(input);
+      const long = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(long.startsWith(start)).toBe(true);
+      expect(long).toContain(detail);
+      expect(formatSig(input, "long", { locale: "th" })).toBe(long);
+      expect(formatSig(input, "short", { locale: "th", realizationMode: "normalized" })).toContain(detail);
+      expect(nextDueDoses(input, clock)).toEqual(due);
+      expect(calculateTotalUnits({ ...clock, dosage: input, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: friday, unit });
+      expect(calculateTotalUnits({ ...clock, from: "2026-01-10T00:00:00Z", dosage: input, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: saturday, unit });
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.renderedInstruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+    for (const input of [rows[0], rows])
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "roundtrip" })).toBe(source);
+  });
+});

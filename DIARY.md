@@ -16855,3 +16855,10 @@ share the same 900 mL daily allowance and 600 mL supply. Variable-duration rate
 amounts keep their established bounded quantity path; independent duration
 ranges beside fixed volumes remain fixed. Unsupported rate expressions and
 new rate-range execution are not introduced by this correction.
+
+
+## 2026-11-29 — Normalized R5 restriction previews
+
+- Completed the existing native-preview selection for supported weekday/date exclusions and weight-normalized doses. Explicit normalized or default output now uses the same canonical realization as native and fresh R6 views; explicit source replay retains the authored text.
+- Four ordinary clinical regressions cover a bilateral Friday hold, a daily Friday exclusion, a dated exclusion, and a 2 mg/kg dose. They check single-row and batch R5, native and fresh R6 previews, actual due instants and weighted supply, source retention, and immutability.
+- The four controls reproduced the older source fallback before the change; all 17 focused neighboring controls and strict TypeScript pass after it. Full exact-head qualification follows the source commit.

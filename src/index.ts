@@ -1174,8 +1174,11 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
       (primary?.rateQuantity || primary?.rateRatio || primary?.rateRange ||
        primary?.doseExpression || primary?.rateExpression || dosage.maxDosePerPeriod?.length ||
        dosage.maxDosePerAdministration || dosage.maxDosePerLifetime || dosage.safety ||
-       dosage.condition?.length || dosage.modifierExtension?.some(extension =>
-         extension.url === DOSAGE_CONDITION_R5_URL))) return true;
+       primary?.doseQuantity?.unit?.includes("/kg") || dosage.excludedDates?.length ||
+       dosage.condition?.length ||
+       dosage.extension?.some(extension => extension.url === DOSAGE_EXCLUDED_WEEKDAYS_R5_URL) ||
+       dosage.modifierExtension?.some(extension =>
+         extension.url === DOSAGE_CONDITION_R5_URL || extension.url === DOSAGE_EXCLUDED_DATES_R5_URL))) return true;
   const range = primary?.doseRange;
   return Boolean(range && (getQuantityComparator(range.low) || getQuantityComparator(range.high) ||
     range.low?.value !== undefined && range.high?.value !== undefined &&
@@ -1268,8 +1271,8 @@ export function formatSig(
       resolveCourseLanguage(options?.locale,options?.i18n,localization));
   }
   const quantity = dosage.doseAndRate?.[0];
-  // Until rich rate and relative-weight units have dedicated realizers, retain
-  // the prescriber's original statement instead of silently dropping semantics.
+  // Explicit source replay retains the prescriber's richer statement.
+  // Normalized quantities and restrictions use the native owner above.
   if (dosage.text && (
     quantity?.rateQuantity || quantity?.rateRatio || quantity?.rateRange ||
     quantity?.doseExpression || quantity?.rateExpression ||
