@@ -2,7 +2,7 @@ import type { NextDueDoseConfig } from "../src/types";
 import { parseAdditionalInstructions } from "../src/advice";
 import { medicationConditionLexicalFeatures } from "../src/medication-condition";
 import { siteLexicalRule } from "../src/hpsg/rules/site-rules";
-import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, AdviceFrame, EventTiming, FhirDayOfWeek, RouteCode } from "../src/types";
+import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, AdviceFrame, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../src/types";
 import { parseSigSegments as parseHpsgSegments } from "../src/hpsg/segmenter";
 import { describe, expect, it } from 'vitest';
 import {
@@ -6229,5 +6229,283 @@ describe("selective withholding of equal doses by authored clocks", () => {
       expect(course.instruction).toBe(source);
       expect(input).toEqual(before);
     }
+  });
+});
+
+
+describe("reviewed fronted guard coordination", () => {
+  const origin = "2026-01-05T00:00:00Z";
+  const forms = (parsed: ReturnType<typeof parsePublicSig>) => [
+    parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)
+  ];
+  it.each(["Only if BP > 100", "If BP > 100", "Unless BP < 100"].flatMap(marker =>
+    [2, 3].map(count => ({ marker, count }))))
+  ("scopes $marker over $count coordinated dose-clock daughters", ({ marker, count }) => {
+    const clocks = ["08:00", "20:00", "22:00"].slice(0, count);
+    const source = marker + ", take 1 tablet at 08:00 and 2 tablets at 20:00" +
+      (count === 3 ? " and 3 tablets at 22:00" : "") + " daily";
+    const parsed = parsePublicSig(source);
+    const predicate = marker.startsWith("Unless")
+      ? { kind: "not", condition: { kind: "measurement", name: "bp", operation: "lt", value: 100 } }
+      : { kind: "measurement", name: "bp", operation: "gt", value: 100 };
+    for (const input of forms(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual(count === 2 ? [1, 2] : [1, 2, 3]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks?.[0]?.slice(0, 5))).toEqual(clocks);
+      for (const member of members) expect(member.predicate).toMatchObject(predicate);
+      for (const bp of [101, 99]) {
+        const options = { from: origin, orderedAt: origin, timeZone: "UTC", limit: count,
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { bp }) };
+        expect(nextDueDoses(input, options).map(value => new Date(value).toISOString()))
+          .toEqual(bp === 101 ? clocks.map(clock => "2026-01-05T" + clock + ":00.000Z") : []);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }).totalUnits)
+          .toBe(bp === 101 ? count === 2 ? 3 : 6 : 0);
+      }
+      expect(input).toStrictEqual(before);
+    }
+  });
+  it("retains the guard with terminal advice but stops at an independent medication sentence", () => {
+    for (const suffix of ["; take the tablets with water", ", take the tablets with water", "; take 3 tablets at 22:00 daily"]) {
+      const parsed = parsePublicSig("Only if BP > 100, take 1 tablet at 08:00 and 2 tablets at 20:00 daily" + suffix);
+      const independent = suffix.includes("3 tablets");
+      for (const input of forms(parsed)) {
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(independent ? 3 : 2);
+        for (const member of members.slice(0, 2)) expect(member.predicate)
+          .toMatchObject({ kind: "measurement", name: "bp", operation: "gt", value: 100 });
+        if (independent) expect(members[2].predicate).toBeUndefined();
+        else expect(members.flatMap(member => member.additionalInstructions ?? []).some(item => /water/i.test(item.text ?? ""))).toBe(true);
+        const options = { from: origin, orderedAt: origin, timeZone: "UTC", limit: 1,
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { bp: 99 }) };
+        expect(nextDueDoses(input, options).map(value => new Date(value).toISOString()))
+          .toEqual(independent ? ["2026-01-05T22:00:00.000Z"] : []);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }).totalUnits)
+          .toBe(independent ? 3 : 0);
+      }
+    }
+  });
+});
+
+
+describe("reviewed medication nominal advice attachment", () => {
+  it.each([
+    { unit: "tablet", plural: "tablets", expected: "tab", manner: "with water" },
+    { unit: "capsule", plural: "capsules", expected: "cap", manner: "with water" },
+    { unit: "tablet", plural: "tablets", expected: "tab", manner: "with food" },
+    { unit: "capsule", plural: "capsules", expected: "cap", manner: "with food" },
+    { unit: "tablet", plural: "tablets", expected: "tab", manner: "whole" },
+    { unit: "tablet", plural: "tablets", expected: "tab", manner: "with 250 mL water", expectedAdvice: "water" }
+  ])("attaches an undosed $plural nominal $manner to its coordinated administrations", ({ unit, plural, expected, manner, expectedAdvice }) => {
+    const source = `Take 1 ${unit} at 08:00 and 2 ${plural} at 20:00 daily, take the ${plural} ${manner}`;
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks?.[0]?.slice(0, 5))).toEqual(["08:00", "20:00"]);
+      expect(members.flatMap(member => member.additionalInstructions ?? []).some(item => item.text?.toLowerCase().includes(expectedAdvice ?? manner))).toBe(true);
+      expect(calculateTotalUnits({ dosage: input, from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z",
+        timeZone: "UTC", durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: 3, unit: expected });
+      expect(course.instruction).toBe(source);
+    }
+  });
+  it("retains a quantified third administration and an opaque new medication head", () => {
+    for (const suffix of ["take 3 tablets at 22:00 daily", "take the tablets at 22:00 daily", "take aspirin with water"]) {
+      const parsed = parsePublicSig("Take 1 tablet at 08:00 and 2 tablets at 20:00 daily, " + suffix);
+      expect(parsed.meta.canonical.clauses).toHaveLength(3);
+      if (suffix.startsWith("take 3")) expect(parsed.meta.canonical.clauses[2].dose).toMatchObject({ value: 3, unit: "tab" });
+      expect(parsed.meta.canonical.course!.instruction).toContain(suffix);
+    }
+  });
+});
+
+
+describe("reviewed fronted guard opposing scopes", () => {
+  function selectedCoordination(
+    parsedStates: ParserState[],
+    semanticLicense: BoundaryPlan["relations"][number]["semanticLicense"] = "dose-continuation"
+  ) {
+    const source = parsedStates.map(state => state.input).join(" and ");
+    let cursor = 0;
+    const states = parsedStates.map(state => {
+      const start = cursor, end = start + state.input.length;
+      cursor = end + 5;
+      return { state, start, end };
+    });
+    const plan = {
+      segments: states.map(item => ({
+        text: item.state.input, start: item.start, end: item.end
+      })),
+      relations: states.slice(1).map((right, index) => ({
+        from: index, to: index + 1,
+        kind: "coordination", connectorKind: "conjunction",
+        rule: "fixture.selected-administration-coordination",
+        semanticLicense,
+        range: { start: states[index].end + 1, end: right.start - 1 }
+      }))
+    } as BoundaryPlan;
+    return { source, states, plan };
+  }
+  it('retains otherwise source ownership while sharing only the fronted predicate', () => {
+    const source =
+      "Only if SBP > 160, swallow 1 tab BID, otherwise hold then call clinic";
+    const donorState = parseClauseState(source);
+    const rightState = parseClauseState("2 tablets at 20:00 daily");
+    const fixture = selectedCoordination([donorState, rightState]);
+    const clinical = donorState.primaryClause.clinicalAdjuncts!;
+    const predicate = structuredClone(clinical.condition);
+    const guard = parseMedicationGuard(source)!;
+    const evidence = clinical.evidence!.find(item => item.clinicalKind === "condition")!;
+    const originalSpans = structuredClone(evidence.spans);
+
+    expect(predicate).toMatchObject({
+      kind: "measurement", name: "sbp", operation: "gt", value: 160
+    });
+    expect(originalSpans[0]).toMatchObject({
+      start: guard.start, end: guard.end,
+      text: source.slice(guard.start, guard.end)
+    });
+    expect(originalSpans.slice(1).some(span =>
+      span.text.toLowerCase().includes("otherwise")
+    )).toBe(true);
+
+    applyCoordinatedCadenceScopes(fixture.states, fixture.plan, fixture.source);
+
+    const recipient = rightState.primaryClause;
+    expect(recipient.clinicalAdjuncts?.condition).toEqual(predicate);
+    expect(recipient.clinicalAdjuncts?.localRanges).toBeUndefined();
+    expect(recipient.dose).toMatchObject({ value: 2, unit: "tab" });
+    expect(recipient.schedule?.timeOfDay).toEqual(["20:00:00"]);
+    const inherited = recipient.clinicalAdjuncts!.evidence!.find(item =>
+      item.clinicalKind === "condition" && item.rule === evidence.rule
+    )!;
+    expect(inherited.spans.map(span => span.text))
+      .toEqual(originalSpans.map(span => span.text));
+    expect(inherited.spans[0].start)
+      .toBe(originalSpans[0].start - fixture.states[1].start);
+
+    // Clause/clinical evidence may alias; the existing rebase owner must shift once.
+    shiftCanonicalSigClauses([recipient], fixture.states[1].start, new WeakSet<object>());
+    expect(inherited.clinicalKind).toBe("condition");
+    expect(inherited.spans).toEqual(originalSpans);
+    expect(evidence.spans).toEqual(originalSpans); // donor was not rebased or mutated
+  });
+  it('keeps a middle daughter local condition out of the next daughter', () => {
+    const fixture = selectedCoordination([
+      parseClauseState("Only if BP > 100, Take 1 tablet at 08:00 daily"),
+      parseClauseState("2 tablets at 20:00 daily only if HR > 60"),
+      parseClauseState("3 tablets at 22:00 daily")
+    ]);
+    const clauses = fixture.states.map(item => item.state.primaryClause);
+    const outer = structuredClone(clauses[0].clinicalAdjuncts!.condition!);
+    const middle = structuredClone(clauses[1].clinicalAdjuncts!.condition!);
+    const localRanges = structuredClone(clauses[1].clinicalAdjuncts?.localRanges);
+    expect(outer).toMatchObject({
+      kind: "measurement", name: "bp", operation: "gt", value: 100
+    });
+    expect(middle).toMatchObject({
+      kind: "measurement", name: "hr", operation: "gt", value: 60
+    });
+
+    applyCoordinatedCadenceScopes(fixture.states, fixture.plan, fixture.source);
+
+    expect(clauses[0].clinicalAdjuncts?.condition).toEqual(outer);
+    expect(clauses[1].clinicalAdjuncts?.condition).toEqual({
+      kind: "all", conditions: [middle, outer]
+    });
+    expect(clauses[2].clinicalAdjuncts?.condition).toEqual(outer);
+    expect(clauses[1].clinicalAdjuncts?.localRanges).toEqual(localRanges);
+    expect(clauses[2].clinicalAdjuncts?.localRanges).toBeUndefined();
+    expect(clauses.map(clause => clause.dose?.value)).toEqual([1, 2, 3]);
+    expect(clauses.map(clause => clause.schedule?.timeOfDay))
+      .toEqual([["08:00:00"], ["20:00:00"], ["22:00:00"]]);
+
+    for (const [observations, expected] of [
+      [{ bp: 101, hr: 50 }, [true, false, true]],
+      [{ bp: 101, hr: 70 }, [true, true, true]],
+      [{ bp: 99, hr: 70 }, [false, false, false]]
+    ] as const) {
+      expect(clauses.map(clause =>
+        evaluateMedicationCondition(clause.clinicalAdjuncts!.condition!, observations)
+      )).toEqual(expected);
+    }
+  });
+  it('carries the original guard through event timing ellipsis', () => {
+    const fixture = selectedCoordination([
+      parseClauseState("Only if BP > 100, Inject 5 units 15 minutes before breakfast"),
+      parseClauseState("immediately after lunch"),
+      parseClauseState("30 minutes after dinner")
+    ], "event-timing-ellipsis");
+    const clauses = fixture.states.map(item => item.state.primaryClause);
+    const predicate = structuredClone(clauses[0].clinicalAdjuncts!.condition!);
+    const timing = clauses.map(clause => ({
+      when: structuredClone(clause.schedule?.when),
+      offset: clause.schedule?.offset,
+      offsetMin: clause.schedule?.offsetMin,
+      offsetMax: clause.schedule?.offsetMax
+    }));
+    expect(clauses[1].dose).toBeUndefined();
+    expect(clauses[2].dose).toBeUndefined();
+    expect(timing.map(item => item.when)).toEqual([["ACM"], ["PCD"], ["PCV"]]);
+
+    applyCoordinatedCadenceScopes(fixture.states, fixture.plan, fixture.source);
+
+    expect(clauses.map(clause => clause.clinicalAdjuncts?.condition))
+      .toEqual([predicate, predicate, predicate]);
+    expect(clauses.map(clause => clause.dose?.value)).toEqual([5, 5, 5]);
+    expect(clauses.map(clause => ({
+      when: clause.schedule?.when,
+      offset: clause.schedule?.offset,
+      offsetMin: clause.schedule?.offsetMin,
+      offsetMax: clause.schedule?.offsetMax
+    }))).toEqual(timing);
+    expect(clauses[1].clinicalAdjuncts?.localRanges).toBeUndefined();
+    expect(clauses[2].clinicalAdjuncts?.localRanges).toBeUndefined();
+  });
+  it('does not use an exclusion span as proof of condition fronting', () => {
+    const text = "Except Sunday, Take 1 tablet at 08:00 daily only if BP > 100";
+    const left = new ParserState(text, tokenize(text));
+    for (const token of left.tokens) left.consumed.add(token.index);
+    const clause = left.primaryClause;
+    const span = (part: string) => {
+      const start = text.indexOf(part);
+      return { start, end: start + part.length, text: part };
+    };
+    clause.method = { text: "Take" };
+    clause.dose = { value: 1, unit: "tab" };
+    clause.schedule = {
+      frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+      timeOfDay: ["08:00:00"]
+    };
+    clause.evidence = [
+      { rule: "fixture.method", lexicalCategory: "method", spans: [span("Take")] },
+      { rule: "fixture.dose", lexicalCategory: "dose", spans: [span("1 tablet")] }
+    ];
+    const local = {
+      kind: "measurement" as const, name: "bp", operation: "gt" as const, value: 100
+    };
+    clause.clinicalAdjuncts = {
+      condition: local,
+      excludedWeekdays: [FhirDayOfWeek.Sunday],
+      localRanges: [span("Except Sunday"), span("only if BP > 100")],
+      evidence: [
+        { rule: "fixture.calendar", clinicalKind: "calendar-exclusion",
+          spans: [span("Except Sunday")] },
+        { rule: "fixture.local-guard", clinicalKind: "condition",
+          spans: [span("only if BP > 100")] }
+      ]
+    };
+    const right = parseClauseState("2 tablets at 20:00 daily");
+    const fixture = selectedCoordination([left, right]);
+    const before = structuredClone(clause.clinicalAdjuncts);
+    applyCoordinatedCadenceScopes(fixture.states, fixture.plan, fixture.source);
+
+    expect(clause.clinicalAdjuncts).toEqual(before);
+    expect(right.primaryClause.clinicalAdjuncts?.condition).toBeUndefined();
+    expect(right.primaryClause.clinicalAdjuncts?.excludedWeekdays).toBeUndefined();
+    expect(right.primaryClause.dose).toMatchObject({ value: 2, unit: "tab" });
+    expect(right.primaryClause.schedule?.timeOfDay).toEqual(["20:00:00"]);
   });
 });

@@ -32,7 +32,7 @@ import type { ParserState, Token } from '../parser-state';
 import { buildCustomSiteHints, parseClauseState, findUnparsedTokenGroups } from '../parser';
 import type { HpsgSigSegment } from '../hpsg/segmenter';
 import type { BoundaryPlan, BoundarySite, CoordinationConnectorKind, PlannerOptions, PlannerMetrics, PlanningInput, Proposal, ProbeSummary, Range, StructuralClaim } from '../hpsg/signature';
-import { parseInstructionActions, frameActionDefinition, instructionGraphPreparationOwnsDose } from '../instruction-graph';
+import { parseInstructionActions, frameActionDefinition, isMedicationAdministrationAdvice, instructionGraphPreparationOwnsDose } from '../instruction-graph';
 import { getMedicationInstructionAction, resolveMedicationInstructionAction } from '../instruction-action-terminology';
 import { resolveActionRelationSurface } from '../relation-terminology';
 import { parseAdditionalInstructions } from '../advice';
@@ -523,10 +523,14 @@ class EvidenceContext {
   instructionContinuation(index: number, end: number): boolean {
     const lead = this.tokens[index], first = this.tokens[index + 1];
     if (!lead || !first || !CLAUSE_LEAD_WORDS.has(lexeme(lead))) return false;
+    // A complete medication amount owns this head before any advice-frame work.
+    if (medicationAmountAt({ tokens: this.tokens, options: this.options }, index + 1)) return false;
     const start = first.sourceStart;
-    return parseAdditionalInstructions(this.input.slice(start, end).replace(/\s+/g, ' ').trim(), { start, end }, {
+    if (parseAdditionalInstructions(this.input.slice(start, end).replace(/\s+/g, ' ').trim(), { start, end }, {
       defaultPredicate: lexeme(lead), defaultForce: AdviceForce.Instruction, allowFreeTextFallback: false
-    }).some(i => i.coding?.code || i.frames.length);
+    }).some(i => i.coding?.code || i.frames.length)) return true;
+    return this.actions(lead.sourceStart, end).some(frame => frame.span.start === lead.sourceStart &&
+      isMedicationAdministrationAdvice(frame, this.options));
   }
 }
 

@@ -390,16 +390,17 @@ function sourceScheduleEvidence(
 
 function evidenceBounds(
   clause: CanonicalSigClause,
-  category: CanonicalLexicalCategory | 'schedule'
+  category: CanonicalLexicalCategory | 'schedule' | 'condition'
 ): { start: number; end: number } | undefined {
   let start = Infinity;
   let end = -Infinity;
-  for (const evidence of clause.evidence) {
-    const contributes = category === 'schedule'
-      ? Boolean(evidence.scheduleFields?.length)
+  for (const evidence of category === 'condition' ? clause.clinicalAdjuncts?.evidence ?? [] : clause.evidence) {
+    const contributes = category === 'condition' ? evidence.clinicalKind === 'condition'
+      : category === 'schedule' ? Boolean(evidence.scheduleFields?.length)
       : evidence.lexicalCategory === category;
     if (!contributes) continue;
-    for (const span of evidence.spans) {
+    // The typed condition's first span is its antecedent, independently of OTHERWISE source ownership.
+    for (const span of category === 'condition' ? evidence.spans.slice(0, 1) : evidence.spans) {
       if (span.start < start) start = span.start;
       if (span.end > end) end = span.end;
     }
@@ -407,7 +408,7 @@ function evidenceBounds(
   return start === Infinity ? undefined : { start, end };
 }
 
-function isFrontedEvidence(clause: CanonicalSigClause, category: 'schedule' | 'prn'): boolean {
+function isFrontedEvidence(clause: CanonicalSigClause, category: 'schedule' | 'prn' | 'condition'): boolean {
   const adjunct = evidenceBounds(clause, category);
   const head = evidenceBounds(clause, 'method') ??
     evidenceBounds(clause, 'dose');
@@ -1860,6 +1861,38 @@ function inheritCalendarClockEllipses(
   }
 }
 
+/** Share the already typed fronted predicate through a selected coordination.
+ * Its original source stays distinct from a recipient's additional local guard. */
+function scopeFrontedMedicationCondition(
+  origin: CoordinatedClauseState, right: CoordinatedClauseState,
+  relation: BoundaryRelation, source: string, rule: string
+): boolean {
+  const donor = origin.state.primaryClause, recipient = right.state.primaryClause;
+  const clinical = donor.clinicalAdjuncts;
+  if (!clinical?.condition || clinical.conditionTarget ||
+      relation.kind !== 'coordination' ||
+      relation.semanticLicense !== 'dose-continuation' && relation.semanticLicense !== 'target-transition' &&
+      relation.semanticLicense !== 'event-timing-ellipsis' ||
+      hasEvidence(recipient, 'method') || !isFrontedEvidence(donor, 'condition')) return false;
+  const target = recipient.clinicalAdjuncts ?? (recipient.clinicalAdjuncts = {});
+  composeMedicationCondition(target, clinical.condition, Boolean(clinical.calendarDayCondition &&
+    equalStructuredValues(clinical.calendarDayCondition, clinical.condition)));
+  target.evidence ??= [];
+  for (const item of clinical.evidence ?? []) {
+    if (item.clinicalKind !== 'condition') continue;
+    const inherited = shiftEvidenceToRecipient(item, origin.start, right.start);
+    appendEvidence(target.evidence, inherited);
+    appendEvidence(recipient.evidence, inherited);
+  }
+  appendEvidence(recipient.evidence, {
+    rule,
+    spans: [{ start: relation.range.start - right.start, end: relation.range.end - right.start,
+      text: source.slice(relation.range.start, relation.range.end) }],
+    note: 'The source-fronted predicate scopes this coordinated administration consequent.'
+  });
+  return true;
+}
+
 export function applyCoordinatedCadenceScopes(
   states: readonly CoordinatedClauseState[],
   plan: BoundaryPlan,
@@ -1872,6 +1905,8 @@ export function applyCoordinatedCadenceScopes(
   for (const item of states) {
     materializeTypedContinueCourseDuration(item.state.primaryClause);
   }
+  // Allocate only when a shared fronted predicate actually traverses a relation.
+  let frontedConditionOrigins: Map<number, CoordinatedClauseState> | undefined;
   const inheritedAdministrationSegments = new Set<number>();
   for (const relation of plan.relations) {
     if (relation.semanticLicense === 'dose-continuation' || relation.semanticLicense === 'event-timing-ellipsis') {
@@ -1901,12 +1936,17 @@ export function applyCoordinatedCadenceScopes(
     }
 
     const selected = selectHpsgCoordinationScopeConstruction(factsFor(
-      relation,
-      left,
-      right,
-      inheritedAdministrationSegments.has(relation.from)
+      relation, left, right, inheritedAdministrationSegments.has(relation.from)
     ));
     if (!selected) continue;
+    if (pass.direction === 'leading') {
+      const origin = frontedConditionOrigins?.get(relation.from) ?? left;
+      if (scopeFrontedMedicationCondition(origin, right, relation, source, selected.semantic.construction.id)) {
+        (frontedConditionOrigins ?? (frontedConditionOrigins = new Map())).set(relation.to, origin);
+        applications.push({ rule: selected.semantic.construction.id,
+          from: states.indexOf(origin), to: states.indexOf(right), fields: ['condition'] });
+      }
+    }
     const eventAndCourseEllipsis = selected.semantic.construction.operation ===
       'inherit-event-timing-and-share-trailing-course-duration';
     const eventEllipsis = selected.semantic.construction.operation === 'inherit-event-timing-administration' ||
@@ -1924,7 +1964,8 @@ export function applyCoordinatedCadenceScopes(
         const recipient = right.state.primaryClause;
         // Only a licensed EVENT ellipsis inherits an omitted event relation.
         // A right daughter with its own dose inherits the administration head,
-        // never the left daughter's event, offset, dose, or clinical condition.
+        // never the left daughter's event, offset, dose, or local predicate.
+        // A fronted predicate is independently scoped over the selected mother above.
         const scopedEventFields = eventEllipsis
           ? inheritEllipticEventAnchor(
               donor.schedule, recipient.schedule, left.state.tokens, right.state.tokens
@@ -1954,7 +1995,9 @@ export function applyCoordinatedCadenceScopes(
             scheduleFields: scopedEventFields.length ? scopedEventFields : undefined,
             note: scopedEventFields.length
               ? 'Bare event inherits omitted relative-event relation and offset; explicit right timing remains authoritative.'
-              : 'Omitted administration inherits its typed left head; explicit dose, event timing, and conditions remain right-local.'
+              : frontedConditionOrigins?.has(relation.to)
+                ? 'Omitted administration inherits its typed left head; explicit dose, event timing, and daughter-local predicates remain local.'
+                : 'Omitted administration inherits its typed left head; explicit dose, event timing, and conditions remain right-local.'
           };
           appendEvidence(recipient.evidence, scopeEvidence);
           if (scopedEventFields.length && recipient.schedule) {

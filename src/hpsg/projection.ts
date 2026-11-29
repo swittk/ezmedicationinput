@@ -398,7 +398,7 @@ function applyClinicalAdjunct(
     if (!evidence.some((candidate) =>
       candidate.rule === item.rule &&
       equalStructuredValues(candidate.spans, spans)
-    )) evidence.push({ rule: item.rule, spans });
+    )) evidence.push({ rule: item.rule, clinicalKind: item.kind, spans });
     for (const range of item.ranges) appendRange(localRanges, range);
     if (item.kind === "unresolved") {
       // Provenance is accepted, but unresolved words remain editable/lintable.

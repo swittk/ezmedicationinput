@@ -62,6 +62,7 @@ reviews:
     - "!test/body-site-grammar.spec.ts"
     - "!test/lexer.spec.ts"
     - "!test/suggest.spec.ts"
+    - "!test/date-interpretation.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |

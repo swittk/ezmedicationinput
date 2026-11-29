@@ -3025,6 +3025,33 @@ export function frameActionDefinition(
   return selected?.code === frame.predicate.lemma ? selected : definition;
 }
 
+/** Complete medication nominals already resolved by the registered concept owner. */
+const MEDICATION_NOMINAL_CONCEPTS = new Set([
+  "product", "medication-dose", "medication-tablet", "medication-capsule"
+]);
+
+/** An undosed administration frame can supply counsel about an existing dose.
+ * Its typed manner/accompaniment stays distinct from a new dose or clock. */
+export function isMedicationAdministrationAdvice(frame: AdviceFrame, options?: ParseOptions): boolean {
+  if (!definitionCanRepresentPrimaryAdministration(frameActionDefinition(frame, options))) return false;
+  let counsel = false;
+  for (const argument of frame.args) {
+    if (argument.role === AdviceArgumentRole.Amount || argument.role === AdviceArgumentRole.Duration ||
+        argument.role === AdviceArgumentRole.Site) return false;
+    if (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) {
+      if (argument.quantity || !argument.conceptId || !MEDICATION_NOMINAL_CONCEPTS.has(argument.conceptId)) return false;
+    } else if (argument.role === AdviceArgumentRole.Time) {
+      const timing = argumentEventTiming(argument), relation = argument.relation ?? frame.relation;
+      if (!timing || !relation || !MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")?.has(timing)) return false;
+      counsel = true;
+    } else if (argument.role === AdviceArgumentRole.Manner ||
+        relationHasSemanticClass(argument.relation ?? frame.relation, "accompaniment")) {
+      counsel = true;
+    }
+  }
+  return counsel;
+}
+
 /** A water-consumption counseling frame with a typed fluid substance is
  * supplemental advice, not an independent administered medication. A numeric
  * medicine drink (e.g. 5 mL solution BID) has a separate Amount/medication

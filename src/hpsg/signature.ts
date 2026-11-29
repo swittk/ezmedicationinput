@@ -1,5 +1,5 @@
 import type { HpsgSigSegment } from "./segmenter";
-import type { CanonicalSigClause, CanonicalScheduleExpr, ParseOptions } from "../types";
+import type { CanonicalEvidence, CanonicalSigClause, CanonicalScheduleExpr, ParseOptions } from "../types";
 import type { MedicationDateListMatch } from "../date-interpretation";
 import {
   AdviceFrame,
@@ -229,7 +229,8 @@ export interface HpsgClinicalAdjunctFeature {
   /** Lexical provenance and typed clinical role are distinct. */
   evidence: Array<{
     rule: string;
-    kind: "condition" | "calendar-exclusion" | "treatment-pause" | "unresolved";
+    kind: NonNullable<CanonicalEvidence["clinicalKind"]>;
+    /** First range owns the selected clinical extent; subsequent ranges retain ancillary source. */
     ranges: TextRange[];
   }>;
 }

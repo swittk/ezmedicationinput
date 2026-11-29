@@ -1,5 +1,5 @@
 import { isNegatedEventListSeparator } from "../../event-timing-expression";
-import { frameActionDefinition, realizeInstructionAction } from "../../instruction-graph";
+import { frameActionDefinition, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { parseAdditionalInstructions, realizeAdviceFramesText } from "../../advice";
@@ -60,6 +60,7 @@ import {
   HpsgClauseContext,
   maximumCountLeadAt,
   medicationAmountAt,
+  hasPrecedingMedicationAmount,
   sourceRangeOverlapsContextDate,
   joinTokenText,
   lexicalRule,
@@ -997,7 +998,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const firstBodyAction = resolveMedicationInstructionAction(firstBodyLower, context.options);
     const adviceFrame = firstBodyToken && getProceduralFrames(context).find(frame =>
       frame.span.start === firstBodyToken.sourceStart &&
-      frameActionDefinition(frame, context.options)?.adviceClauseHead);
+      (frameActionDefinition(frame, context.options)?.adviceClauseHead ||
+        consumed.length > 0 && isMedicationAdministrationAdvice(frame, context.options) &&
+        hasPrecedingMedicationAmount({ tokens: context.tokens, limit: start, options: context.options }, start)));
     if (adviceFrame) {
       if (isProceduralInstructionFrame(context, adviceFrame)) return [];
       const frame = adviceFrame;

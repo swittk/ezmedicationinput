@@ -2214,6 +2214,9 @@ export interface CanonicalEvidence {
   rule: string;
   /** Role of the actual lexical sign, independent of the grammar-rule label. */
   lexicalCategory?: CanonicalLexicalCategory;
+  /** Clinical role supplied by the typed sign. For conditions, the first span
+   * owns the antecedent; later spans may retain ancillary no-dose branches. */
+  clinicalKind?: "condition" | "calendar-exclusion" | "treatment-pause" | "unresolved";
   spans: CanonicalSourceSpan[];
   /** Exact schedule semantics owned by this evidence, independent of rule names. */
   scheduleFields?: CanonicalScheduleSemanticField[];
