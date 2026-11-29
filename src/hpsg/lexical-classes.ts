@@ -510,7 +510,7 @@ export function compactIntervalParts(surface: string): {
   periodMax?: number;
   unitSurface: string;
 } | undefined {
-  const match = /^q([0-9]+(?:\.[0-9]+)?)(?:-([0-9]+(?:\.[0-9]+)?))?([a-z]+)$/iu.exec(surface);
+  const match = /^q([0-9]+(?:\.[0-9]+)?)(?:[-–—]([0-9]+(?:\.[0-9]+)?))?([a-z]+)$/iu.exec(surface);
   return match ? {
     period: Number(match[1]),
     ...(match[2] === undefined ? {} : { periodMax: Number(match[2]) }),

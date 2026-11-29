@@ -220,7 +220,7 @@ function validateActionProposal(
   return {
     force: proposal.polarity === AdvicePolarity.Negate
       ? AdviceForce.Warning
-      : AdviceForce.Sequence,
+      : definition.defaultForce ?? AdviceForce.Sequence,
     polarity: proposal.polarity,
     predicate: {
       lemma: definition.code,

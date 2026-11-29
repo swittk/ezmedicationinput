@@ -73,12 +73,12 @@ export interface InstructionActionLocaleAdapter {
   parseConditionPersistence(body: string): { body: string; persists: boolean };
   renderConditionBody(base: string, conditionForm: string | undefined, persists: boolean): string;
   joinConditionLead(lead: string, body: string): string;
-  conditionalContinuation(text: string, imperative: boolean): string;
+  conditionalContinuation(text: string, imperative: boolean, precedingText?: string): string;
   postposedCondition(text: string, precedingText?: string): string;
   sequenceSeparator(): string;
   continuationText(text: string, understood: boolean): string;
   withAuthoredDirections?(current: string, source: string): string;
-  directTime?(time: string): string;
+  directTime?(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale?: string): string;
   /** Language-owned completeness decision for an opaque nominal complement.
    * The graph retains responsibility for polarity, modality and source scope. */
   prefersAuthoredAction?(frame: AdviceFrame, locale: string,
@@ -292,19 +292,9 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       direct = resolveMedicationInstructionConcept(value)?.role === AdviceArgumentRole.Time;
   }
   const adapter = direct ? getInstructionActionLocaleAdapter(c.locale) : undefined;
-  const selected = c.selectedTime;
-  // The selected plural weekday retains recurrence for every action. Authored
-  // locale wording and registered direct-time adapters keep their ownership.
-  const weekday = selected &&
-    relation === AdviceRelation.On && adapter?.directTime === englishDirectTime &&
-    localizedValue(selected.i18n, c.locale) === undefined
-    ? localizedWeekdayArgument(selected.text, "en") : undefined;
-  const recurringWeekday = weekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase());
-  const text = recurringWeekday
-    ? joinLocalizedTokens("en", [localizeAdviceRelation(AdviceRelation.On, "en", "temporal"), weekday + "s"])
-    : direct
-      ? adapter?.directTime?.(c.time) ?? c.time
-      : joinLocalizedTokens(c.locale, [localizeAdviceRelation(relation!, c.locale, "temporal") ?? relation, c.time]);
+  const text = direct
+    ? adapter?.directTime?.(c.time, c.selectedTime, relation, c.locale) ?? c.time
+    : joinLocalizedTokens(c.locale, [localizeAdviceRelation(relation!, c.locale, "temporal") ?? relation, c.time]);
   if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
   return text;
 }
@@ -487,7 +477,11 @@ function localizedWeekdayArgument(value: string, locale: string | undefined): st
   return localizedValue(labels, locale) ?? localizedValue(labels, "en");
 }
 
-function englishDirectTime(time: string): string {
+function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string {
+  const authoredWeekday = selected && relation === AdviceRelation.On && localizedValue(selected.i18n, locale) === undefined
+    ? localizedWeekdayArgument(selected.text, "en") : undefined;
+  if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
+    return joinLocalizedTokens("en", [localizeAdviceRelation(AdviceRelation.On, "en", "temporal"), authoredWeekday + "s"]);
   const weekday = localizedWeekdayArgument(time, "en");
   if (weekday) return joinLocalizedTokens("en", [
     localizeAdviceRelation(AdviceRelation.On, "en", "temporal"), weekday
@@ -1055,8 +1049,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     return persists ? `ยัง${body}` : body;
   },
   joinConditionLead(lead, body) { return `${lead}${body}`.trim(); },
-  conditionalContinuation(text, imperative) {
-    return `${imperative && !text.trim().startsWith("ให้") ? "ให้" : ""}${text}`;
+  conditionalContinuation(text, imperative, precedingText) {
+    const continuation = `${imperative && !text.trim().startsWith("ให้") ? "ให้" : ""}${text}`;
+    return precedingText && !/[\u0E00-\u0E7F]$/u.test(precedingText.trim()) ? " " + continuation : continuation;
   },
   postposedCondition(text, precedingText) {
     // The realized action head owns joining even when its tail is a clock or

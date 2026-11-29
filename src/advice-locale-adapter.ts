@@ -33,7 +33,11 @@ export interface AdviceLocaleAdapter {
 const ADAPTERS = new Map<string, AdviceLocaleAdapter>();
 
 export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void {
-  ADAPTERS.set(baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase(), adapter);
+  const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
+  // A wording replacement need not replace the separately optional guard lexicon.
+  ADAPTERS.set(locale, { ...adapter,
+    medicationConditions: adapter.medicationConditions ?? ADAPTERS.get(locale)?.medicationConditions
+  });
 }
 
 export function getAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {

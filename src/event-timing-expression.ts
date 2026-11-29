@@ -1,6 +1,6 @@
 import { EVENT_TIMING_TOKENS } from "./maps";
 import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES, EVENT_ARTICLE_TOKENS,
-  DOSE_FRACTION_ARTICLES, LIST_SEPARATORS, coordinationConnectorKind, normalizeTokenLower } from "./hpsg/lexical-classes";
+  DOSE_FRACTION_ARTICLES, LIST_SEPARATORS, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower } from "./hpsg/lexical-classes";
 import { LexKind, type LexToken } from "./lexer/token-types";
 import { resolveAdviceRelationSurface } from "./relation-terminology";
 import { AdviceRelation, EventTiming } from "./types";
@@ -69,7 +69,10 @@ export function isNegatedEventComplement(tokens: readonly LexToken[], index: num
       if (event && start + event.length > index) return true;
     } else if (coordinationConnectorKind(lower) !== "unknown" || LIST_SEPARATORS.has(lower)) {
       const event = eventTimingExpressionAt(tokens, start, consumed);
-      if (!event || start + event.length <= index) continue;
+      if (!event || start + event.length <= index ||
+          !MEAL_TIMING_BY_RELATION.get("with")?.has(event.timing)) continue;
+      // Only a licensed accompaniment nominal inherits the relation;
+      // independent timing such as Immediate remains a separate adjunct.
       // Each complete event daughter inherits the selected negative relation.
       // Requiring an adjacent complete predecessor keeps unrelated clauses out.
       let end = relationIndex;

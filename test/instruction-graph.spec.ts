@@ -6680,7 +6680,7 @@ describe("complete typed action participants", () => {
 
   it("preserves a registered direct-time callback for an explicit weekday", () => {
     const original = getInstructionActionLocaleAdapter("th");
-    const calls: string[][] = [];
+    const calls: unknown[][] = [];
     registerInstructionActionLocaleAdapter({ ...original, directTime: (...args: [string]) => {
       calls.push(args);
       return "CUSTOM-WEEKDAY";
@@ -6691,7 +6691,7 @@ describe("complete typed action participants", () => {
         { role: AdviceArgumentRole.Time, text: "Mondays", relation: AdviceRelation.On }
       ] };
       expect(realizeInstructionAction(frame, "th")).toBe("ล้างปากCUSTOM-WEEKDAY");
-      expect(calls).toEqual([["Mondays"]]);
+      expect(calls).toEqual([["Mondays", expect.objectContaining({ role: AdviceArgumentRole.Time, text: "Mondays" }), AdviceRelation.On, "th"]]);
     } finally {
       registerInstructionActionLocaleAdapter(original);
     }
@@ -6847,7 +6847,7 @@ describe("current graph realization families", () => {
   });
 
   it("preserves a configured direct-time callback for a recurring withholding action", () => {
-    const original = getInstructionActionLocaleAdapter("en"), calls: string[][] = [];
+    const original = getInstructionActionLocaleAdapter("en"), calls: unknown[][] = [];
     const action: AdviceFrame = { force: AdviceForce.Sequence, polarity: AdvicePolarity.Affirm,
       predicate: { lemma: "withhold-administration", display: "Withhold administration",
         semanticClass: "withhold-administration", realizer: "object-duration" },
@@ -6860,7 +6860,7 @@ describe("current graph realization families", () => {
     } });
     try {
       expect(realizeInstructionAction(action, "en")).toBe("Withhold the drops CUSTOM-WEEKDAY");
-      expect(calls).toEqual([["Mondays"]]);
+      expect(calls).toEqual([["Mondays", expect.objectContaining({ role: AdviceArgumentRole.Time, text: "Mondays" }), AdviceRelation.On, "en"]]);
     } finally { registerInstructionActionLocaleAdapter(original); }
   });
 

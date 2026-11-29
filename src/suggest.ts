@@ -562,7 +562,6 @@ function suggestCompactOralMealTiming(
   return candidates.slice(0, limit);
 }
 
-const NON_ASCII_SCRIPT = /[^\u0000-\u007F]/u;
 
 function suggestionLocale(input: string, options?: SuggestSigOptions): string {
   const explicit = baseLanguageTag(options?.locale);
@@ -577,11 +576,9 @@ function directLocalePrnReasonSuggestions(
 ): string[] | undefined {
   const locale = suggestionLocale(input, options);
   const adapter = getSuggestLocaleAdapter(locale);
-  return adapter.directPrnCompletion(
-    normalizeSpacing(input),
-    buildPrnReasons({ ...options, locale }),
-    limit
-  );
+  const normalized = normalizeSpacing(input);
+  const reasonLocale = options?.locale ? locale : adapter.prnReasonLocale?.(normalized) ?? locale;
+  return adapter.directPrnCompletion(normalized, buildPrnReasons({ ...options, locale: reasonLocale }), limit);
 }
 
 function localeLexemeByCanonical(locale: string, canonical: string, preferred?: string): string | undefined {
@@ -1059,11 +1056,11 @@ function actionPrefixSuggestions(
   return matches.length ? matches.slice(0, limit) : undefined;
 }
 
-function actionSurfaceMatchesInput(surface: string, normalizedInput: string): boolean {
+function actionSurfaceMatchesInput(surface: string, normalizedInput: string, adapter: ReturnType<typeof getSuggestLocaleAdapter>): boolean {
   const candidate = normalizeSpacing(surface).toLowerCase();
   if (!candidate) return false;
   return normalizedInput === candidate || normalizedInput.startsWith(`${candidate} `) ||
-    (NON_ASCII_SCRIPT.test(candidate) && normalizedInput.startsWith(candidate));
+    (normalizedInput.startsWith(candidate) && adapter.allowsAdjacentArgument?.(candidate, normalizedInput.slice(candidate.length)) === true);
 }
 
 function suggestionActionDefinitionForClause(
@@ -1072,6 +1069,7 @@ function suggestionActionDefinitionForClause(
   options?: SuggestSigOptions,
 ) {
   const normalized = normalizeSpacing(input).toLowerCase();
+  const locale = suggestionLocale(input, options), adapter = getSuggestLocaleAdapter(locale);
 
   // Surface identity is stronger than Dosage.method coding: several distinct
   // actions can legitimately project the same administration method code.
@@ -1080,7 +1078,6 @@ function suggestionActionDefinitionForClause(
     for (const surface in customActions) {
       if (!Object.prototype.hasOwnProperty.call(customActions, surface)) continue;
       const definition = customActions[surface];
-      const locale = suggestionLocale(input, options);
       const surfaces = [
         surface,
         definition.display,
@@ -1089,12 +1086,12 @@ function suggestionActionDefinitionForClause(
         ...(definition.aliases ?? [])
       ].filter((value): value is string => Boolean(value))
         .sort((left, right) => right.length - left.length);
-      if (surfaces.some((candidate) => actionSurfaceMatchesInput(candidate, normalized))) return definition;
+      if (surfaces.some((candidate) => actionSurfaceMatchesInput(candidate, normalized, adapter))) return definition;
     }
   }
 
   const defaultBySurface = DEFAULT_SUGGESTION_ACTION_SURFACES.find(({ surface }) =>
-    actionSurfaceMatchesInput(surface, normalized)
+    actionSurfaceMatchesInput(surface, normalized, adapter)
   )?.definition;
   if (defaultBySurface) return defaultBySurface;
 

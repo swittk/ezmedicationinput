@@ -1582,6 +1582,19 @@ function mealTimingForRelation(
   return MEAL_TIMING_BY_RELATION.get(relation)?.get(meal);
 }
 
+/** The same relation-selected event owns bare, immediate, and quantified
+ * timing constituents. Sleep and wake keep their established lexical aliases. */
+function relatedEventTimingExpression(parts: readonly string[], relation: "before" | "after" | "with") {
+  const resolved = resolveEventTimingExpression(parts);
+  const timing = resolved && mealTimingForRelation(relation, resolved.timing);
+  if (timing) return { timing, length: resolved!.length };
+  if (relation === "before" && SLEEP_EVENT_ALIASES.has(parts[0] ?? ""))
+    return { timing: EventTiming["Before Sleep"], length: 1 };
+  if (relation === "after" && WAKE_EVENT_ALIASES.has(parts[0] ?? ""))
+    return { timing: EventTiming.Wake, length: 1 };
+  return undefined;
+}
+
 function mealRelationFromToken(lower: string): "before" | "after" | "with" | undefined {
   return MEAL_RELATION_BY_TOKEN.get(lower);
 }
@@ -1776,10 +1789,8 @@ function coordinatedRelatedEventsAt(
   relation: "before" | "after" | "with"
 ): CoordinatedRelatedEvents | undefined {
   const firstExpression = eventExpressionPartsAt(context, start);
-  const firstResolved = resolveEventTimingExpression(firstExpression.parts);
-  const firstTiming = firstResolved
-    ? mealTimingForRelation(relation, firstResolved.timing)
-    : undefined;
+  const firstResolved = relatedEventTimingExpression(firstExpression.parts, relation);
+  const firstTiming = firstResolved?.timing;
   if (!firstResolved || !firstTiming) return undefined;
 
   const sharedHead = firstResolved.length > 1
@@ -1817,18 +1828,18 @@ function coordinatedRelatedEventsAt(
     // The next daughter must still resolve as a meal event; another dosage
     // or unrelated advice therefore terminates this constituent naturally.
     const tailExpression = eventExpressionPartsAt(context, tailStart);
-    const direct = resolveEventTimingExpression(tailExpression.parts);
     // An overt relation starts its own coordinated phrase. Only an omitted
     // relation inherits from the nearest source head (before breakfast,
     // after lunch and dinner), never from the first phrase unconditionally.
     const tailRelation = mealRelationFromToken(tailExpression.parts[0] ?? "") ?? inheritedRelation;
+    const direct = relatedEventTimingExpression(tailExpression.parts, tailRelation);
     let consumed = direct?.length ?? 0;
-    let timing = direct ? mealTimingForRelation(tailRelation, direct.timing) : undefined;
+    let timing = direct?.timing;
     if (!timing && sharedHead.length && tailExpression.parts.length) {
       const synthetic = [...sharedHead, tailExpression.parts[0]];
-      const resolved = resolveEventTimingExpression(synthetic);
+      const resolved = relatedEventTimingExpression(synthetic, tailRelation);
       if (resolved?.length === synthetic.length) {
-        timing = mealTimingForRelation(tailRelation, resolved.timing);
+        timing = resolved.timing;
         consumed = 1;
       }
     }
@@ -2030,8 +2041,8 @@ function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSig
   const relation = mealRelationFromToken(normalizeTokenLower(relationToken));
   if (relation !== "before" && relation !== "after") return undefined;
   const expression = eventExpressionPartsAt(context, start + 2);
-  const event = resolveEventTimingExpression(expression.parts);
-  const timing = event && mealTimingForRelation(relation, event.timing);
+  const event = relatedEventTimingExpression(expression.parts, relation);
+  const timing = event?.timing;
   if (!event || !timing) return undefined;
   const tokens = [immediate, relationToken, ...expression.members.slice(0, event.length)];
   const events: EventTiming[] = [timing];
@@ -2059,8 +2070,8 @@ function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSig
       tailStart += 1;
     }
     const tailExpression = eventExpressionPartsAt(context, tailStart);
-    const tailEvent = resolveEventTimingExpression(tailExpression.parts);
-    const tailTiming = tailEvent && mealTimingForRelation(relation, tailEvent.timing);
+    const tailEvent = relatedEventTimingExpression(tailExpression.parts, relation);
+    const tailTiming = tailEvent?.timing;
     if (!tailEvent || !tailTiming) break;
     const prefixes = context.tokens.slice(cursor + 1, tailStart);
     if (prefixes.some(token => context.state.consumed.has(token.index))) break;
@@ -2091,10 +2102,8 @@ export function quantityFirstEventOffsetRule(): HpsgLexicalRule<HpsgClauseContex
     if (relation !== "before" && relation !== "after") return [];
 
     const relatedExpression = eventExpressionPartsAt(context, relationIndex + 1);
-    const resolvedEvent = resolveEventTimingExpression(relatedExpression.parts);
-    const timing = resolvedEvent
-      ? mealTimingForRelation(relation, resolvedEvent.timing)
-      : undefined;
+    const resolvedEvent = relatedEventTimingExpression(relatedExpression.parts, relation);
+    const timing = resolvedEvent?.timing;
     if (!resolvedEvent || !timing) return [];
     const coordinated = coordinatedRelatedEventsAt(context, relationIndex + 1, relation);
     const timings = coordinated?.timings ?? [timing];
@@ -2140,9 +2149,9 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (relation !== "before" && relation !== "after") return [];
 
     const relatedExpression = eventExpressionPartsAt(context, start + 1);
-    const resolvedEvent = resolveEventTimingExpression(relatedExpression.parts);
+    const resolvedEvent = relatedEventTimingExpression(relatedExpression.parts, relation);
     if (!resolvedEvent) return [];
-    const timing = mealTimingForRelation(relation, resolvedEvent.timing);
+    const timing = resolvedEvent.timing;
     if (!timing) return [];
     const coordinated = coordinatedRelatedEventsAt(context, start + 1, relation);
     const timings = coordinated?.timings ?? [timing];
@@ -2271,15 +2280,15 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
     let combinedMealTiming: EventTiming | undefined;
     if (relation && secondLower) {
       const relatedExpression = eventExpressionPartsAt(context, start + 1);
-      const resolvedEvent = resolveEventTimingExpression(relatedExpression.parts);
-      combinedMealTiming = resolvedEvent
-        ? mealTimingForRelation(relation, resolvedEvent.timing)
-        : undefined;
+      const resolvedEvent = relatedEventTimingExpression(relatedExpression.parts, relation);
+      combinedMealTiming = resolvedEvent?.timing;
       if (combinedMealTiming && resolvedEvent) {
         signs.push(
           lexicalSign({
             type: "schedule-sign",
-            rule: "hpsg.lex.schedule.eventPhrase.mealRelation",
+            rule: combinedMealTiming === EventTiming["Before Sleep"] ? "hpsg.lex.schedule.eventPhrase.beforeSleep"
+              : combinedMealTiming === EventTiming.Wake ? "hpsg.lex.schedule.eventPhrase.afterWake"
+              : "hpsg.lex.schedule.eventPhrase.mealRelation",
             tokens: [first, ...relatedExpression.members.slice(0, resolvedEvent.length)],
             synsem: {
               head: { schedule: { when: [combinedMealTiming] } },
@@ -2290,36 +2299,7 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
           })
         );
       }
-      if (SLEEP_EVENT_ALIASES.has(secondLower) && relation === MEAL_RELATION_BY_TOKEN.get("before")) {
-        signs.push(
-          lexicalSign({
-            type: "schedule-sign",
-            rule: "hpsg.lex.schedule.eventPhrase.beforeSleep",
-            tokens: [first, second],
-            synsem: {
-              head: { schedule: { when: [EventTiming["Before Sleep"]] } },
-              valence: {},
-              cont: { clauseKind: "administration" }
-            },
-            score: 16
-          })
-        );
-      }
-      if (WAKE_EVENT_ALIASES.has(secondLower) && relation === MEAL_RELATION_BY_TOKEN.get("after")) {
-        signs.push(
-          lexicalSign({
-            type: "schedule-sign",
-            rule: "hpsg.lex.schedule.eventPhrase.afterWake",
-            tokens: [first, second],
-            synsem: {
-              head: { schedule: { when: [EventTiming.Wake] } },
-              valence: {},
-              cont: { clauseKind: "administration" }
-            },
-            score: 16
-          })
-        );
-      }
+
     }
 
     if (!combinedMealTiming && relation && secondLower && FOOD_EVENT_ALIASES.has(secondLower)) {

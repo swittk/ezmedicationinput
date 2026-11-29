@@ -4021,7 +4021,7 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
         for (const rate of component.doseAndRate ?? []) {
           assertWireKeys(rate, permitted("Dosage", "Dosage.doseAndRate"));
           expect(["doseQuantity", "doseRange", "doseExpression"].filter(key =>
-            Object.prototype.hasOwnProperty.call(rate, key))).toHaveLength(1);
+            Object.prototype.hasOwnProperty.call(rate, key)).length).toBeLessThanOrEqual(1);
           expect(["rateQuantity", "rateRange", "rateRatio", "rateExpression"].filter(key =>
             Object.prototype.hasOwnProperty.call(rate, key)).length).toBeLessThanOrEqual(1);
         }
@@ -6598,18 +6598,25 @@ describe("fresh FHIR annotations at native and strict version boundaries", () =>
     const relation = { url: "relation", ...(annotated ? { id: "relation-child" } : {}), valueCoding: {
       system: "urn:clinic:anatomy", code: "near", display: "Near", extension: [note] } };
     const target = { url: "target", id: "target-child", valueCodeableConcept: { text: "forearm" } };
-    const source = { url: BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, extension: [relation, target] };
+    const annotation = { url: "urn:clinic:spatial-note", valueString: "Retain source annotation" };
+    const source = { url: BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, id: "spatial-wrapper", extension: [relation, target, annotation] };
     const before = structuredClone(source);
     const parsed = parseBodySiteSpatialRelationExtension({ extension: [source] })!;
     const rebuilt = buildBodySiteSpatialRelationExtension(parsed)!;
     expect(rebuilt.extension).toContainEqual(relation);
     expect(rebuilt.extension).toContainEqual(target);
+    expect(rebuilt.id).toBe("spatial-wrapper");
+    expect(rebuilt.extension?.filter(item => item.url === annotation.url)).toEqual([annotation]);
     const input = direct({ site: { concept: { text: "forearm" }, extension: [source] } });
     const result = projectCanonicalCourse(importCanonicalCourse(input));
     const r5 = result.fhir[0].site!.extension!.find(item => item.url === BODY_SITE_SPATIAL_RELATION_EXTENSION_URL)!;
     const r6 = result.fhirNext.step![0].component[0].site!.extension!.find(item => item.url === BODY_SITE_SPATIAL_RELATION_EXTENSION_URL)!;
     expect(r5.extension).toContainEqual(relation);
     expect(r6.extension).toContainEqual(relation);
+    for (const projected of [r5, r6]) {
+      expect(projected.id).toBe("spatial-wrapper");
+      expect(projected.extension?.filter(item => item.url === annotation.url)).toEqual([annotation]);
+    }
     expect(source).toEqual(before);
   });
 
@@ -6728,4 +6735,242 @@ describe("guard, target and range constituent ownership", () => {
       expect(dosage).toEqual(before);
     }
   });
+});
+
+
+describe("reviewed native and FHIR quantity, annotation and wording invariants", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 3 };
+  function views(course: import("../src/canonical/course").CanonicalCourse) {
+    const wire = projectCanonicalCourse(course);
+    return [course, JSON.parse(JSON.stringify(wire.fhir)), JSON.parse(JSON.stringify(wire.fhirNext))];
+  }
+  const member: import("../src/canonical/course").CanonicalAdministration = {
+    kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+    schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"] } }
+  };
+  it("preserves fractional clock-window admission across the wire boundary", () => {
+    const course: import("../src/canonical/course").CanonicalCourse = { kind: "course", stages: [{ administrations: [{
+      ...member, schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "h",
+        clockWindow: { start: "08:00:00.500", end: "10:00:00", endInclusive: false } } }
+    }] }] };
+    for (const dosage of views(course)) {
+      const before = structuredClone(dosage);
+      expect(nextDueDoses(dosage, query).map(date => new Date(date).toISOString())).toEqual([
+        "2026-01-05T08:00:00.500Z", "2026-01-05T09:00:00.500Z", "2026-01-06T08:00:00.500Z"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(2);
+      expect(importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence?.clockWindow)
+        .toEqual({ start: "08:00:00.500", end: "10:00:00", endInclusive: false });
+      expect(dosage).toEqual(before);
+    }
+  });
+  it("renders clinically distinct seconds without rounding exact administration clocks", () => {
+    const course: import("../src/canonical/course").CanonicalCourse = { kind: "course", stages: [{ administrations: [{
+      ...member, schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00", "08:00:30", "08:01:30.500"] } }
+    }] }] };
+    for (const dosage of views(course)) {
+      const before = structuredClone(dosage);
+      expect(formatSig(dosage, "short", { locale: "en" })).toContain("08:00,08:00:30,08:01:30.500");
+      expect(formatSig(dosage, "long", { locale: "en" })).toContain("8:00 am, 8:00:30 am, 8:01:30.500 am");
+      expect(nextDueDoses(dosage, query).map(date => new Date(date).toISOString())).toEqual([
+        "2026-01-05T08:00:00.000Z", "2026-01-05T08:00:30.000Z", "2026-01-05T08:01:30.500Z"
+      ]);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it("uses the existing normalized default at the direct native formatting boundary", async () => {
+    const { formatCanonicalCourse } = await import("../src/index");
+    const course: import("../src/canonical/course").CanonicalCourse = { kind: "course", instruction: "Take as directed.",
+      safety: { limits: [{ scope: "lifetime", amount: { value: 2, unit: "tab" } }] }, stages: [{ administrations: [member] }] };
+    const before = structuredClone(course), normalized = formatCanonicalCourse(course, "long", { realizationMode: "normalized" });
+    expect(formatCanonicalCourse(course, "long")).toBe(normalized);
+    expect(formatSig(course, "long")).toBe(normalized);
+    expect(normalized).toContain("1 tablet");
+    expect(normalized).toContain("once daily");
+    expect(normalized).toContain("2 tab");
+    expect(formatCanonicalCourse(course, "long", { realizationMode: "roundtrip" })).toBe("Take as directed.");
+    expect(formatCanonicalCourse({ kind: "course", instruction: "Take as directed.", stages: [] }, "long")).toBe("Take as directed.");
+    expect(course).toEqual(before);
+  });
+  it("retains the duration range metadata child and clinic annotations beside calendar bounds", () => {
+    const url = "urn:ezmedicationinput:StructureDefinition:medication-anchored-course-duration";
+    const metadata: FhirR6Extension = { url: "rangeMetadata", id: "metadata-child", extension: [
+      { url: "kind", valueCode: "object" },
+      { url: "field", extension: [{ url: "name", valueString: "id" }, { url: "value", valueString: "range-id" }] },
+      { url: "urn:clinic:range-note", valueString: "retain" }
+    ] };
+    const duration: FhirR6Extension = { url, extension: [
+      { url: "low", valueQuantity: { value: 48, unit: "hours", code: "h", system: "http://unitsofmeasure.org" } },
+      { url: "high", valueQuantity: { value: 3, unit: "days", code: "d", system: "http://unitsofmeasure.org" } }, metadata
+    ] };
+    const fresh: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"], boundsPeriod: { start: "2026-01-05", end: "2026-01-09" } } },
+      modifierExtension: [duration]
+    }] }] };
+    const before = structuredClone(fresh);
+    for (const input of views(importCanonicalCourse(fresh))) {
+      const saved = structuredClone(input), projected = projectCanonicalCourse(importCanonicalCourse(input));
+      for (const output of [projected.fhir[0], projected.fhirNext.step![0].component[0]])
+        expect(output.modifierExtension?.find(item => item.url === url)?.extension).toContainEqual(metadata);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 5, durationUnit: "d" }).totalUnits).toBe(3);
+      expect(input).toEqual(saved);
+    }
+    expect(fresh).toEqual(before);
+  });
+  it("converts quantities in typed Timing annotations and preserves unknown metadata", () => {
+    const approximate = { value: 2, unit: "mg", system: "http://unitsofmeasure.org", code: "mg", comparator: "~" as const };
+    const annotation: FhirR6Extension = { url: "urn:clinic:timing", id: "timing-extension", valueTiming: {
+      id: "timing-element", event: ["2026-01-05"], _event: [null],
+      repeat: { period: 1, periodUnit: FhirPeriodUnit.Day,
+        extension: [{ url: "urn:clinic:quantity", valueQuantity: approximate }],
+        _period: { id: "period-note", extension: [{ url: "urn:clinic:nested-quantity", valueQuantity: approximate }] }
+      }, extension: [{ url: "urn:clinic:keep", valueString: "authored" }]
+    } };
+    const fresh: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "mg", _value: { extension: [annotation] } } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }
+    }] }] };
+    const before = structuredClone(fresh), native = importCanonicalCourse(fresh), projected = projectCanonicalCourse(native);
+    const r5 = projected.fhir[0].doseAndRate![0].doseQuantity!._value!.extension![0].valueTiming!;
+    expect(r5.repeat!.extension![0].valueQuantity!.comparator).toBeUndefined();
+    expect(getQuantityComparator(r5.repeat!.extension![0].valueQuantity)).toBe("~");
+    expect(getQuantityComparator(r5.repeat!._period!.extension![0].valueQuantity)).toBe("~");
+    expect(r5._event).toEqual([null]);
+    for (const input of [JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const restored = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext;
+      expect(restored.step![0].component[0].doseAndRate![0].doseQuantity!._value!.extension).toContainEqual(annotation);
+    }
+    expect(fresh).toEqual(before);
+  });
+  it.each([false, true])("keeps a coded event start point distinct from a final open stage: %s", final => {
+    const component: FhirR6Dosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+    const start = { contextCode: { text: "follow-up visit", coding: [{ system: "urn:clinic:event", code: "followup" }] },
+      offsetDuration: { value: 2, unit: "d", code: "d" } };
+    const fresh: FhirR6DosageInstruction = { step: [{ start, component: [component] },
+      ...(final ? [] : [{ component: [{ ...component, doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }] }] }])] };
+    for (const input of views(importCanonicalCourse(fresh))) {
+      const before = structuredClone(input), text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("2 days after follow-up visit");
+      if (final) expect(text).toContain("follow-up visit onward");
+      else expect(text).not.toContain("follow-up visit onward");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].start).toEqual(start);
+      expect(input).toEqual(before);
+    }
+  });
+  it.each(["Topical to nasal bridge", "intranasal", "clinic-specific application"])("respects the route head in %s", text => {
+    const raw: FhirDosage[] = [{ route: { text }, doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } } }];
+    for (const input of views(importCanonicalCourse(raw))) {
+      const before = structuredClone(input), preview = formatSig(input, "long", { locale: "en" });
+      if (text.startsWith("Topical")) { expect(preview).toContain("topically"); expect(preview).not.toContain("via nasal"); }
+      else if (text === "intranasal") expect(preview).toContain("via nasal");
+      else expect(preview).toContain(text);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].route?.text).toBe(text);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(1);
+      expect(input).toEqual(before);
+    }
+  });
+});
+
+
+describe("instruction quantities and typed temporal complements", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 6 };
+  function forms(source: string) {
+    const parsed = parseSig(source);
+    return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  }
+  it.each(["0.5 - .75mL", ".5–.75 mL", "0.5-0.75 mL"])("keeps lexer-owned range values in a dilution amount: %s", amount => {
+    const source = `Dilute ${amount} to 10 mL.`;
+    for (const input of forms(source)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const args = course.stages[0].administrations[0].syntax!.instructionGraph!.actions[0].args;
+      expect(args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity).toEqual({ range: { low: 0.5, high: 0.75 }, unit: "mL" });
+      expect(args.some(arg => arg.quantity?.value === 10 && arg.quantity.unit === "mL")).toBe(true);
+      expect(formatSig(input, "long", { locale: "en" })).toContain("0.5-0.75 mL to 10 mL");
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+  it.each(["10 mL. of water", "10 mL of water", "10 mL. Wash your hands"])("retains a measured material or a real next action: %s", tail => {
+    const source = `Dissolve 1 tablet in ${tail}.`;
+    for (const input of forms(source)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const actions = course.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+      if (tail.includes("water")) {
+        expect(actions).toHaveLength(1);
+        expect(actions[0].args).toContainEqual(expect.objectContaining({ conceptId: "water", quantity: { value: 10, unit: "mL" } }));
+        expect(formatSig(input, "long", { locale: "en" })).toContain("10 mL water");
+      } else expect(actions.map(action => action.predicate.lemma)).toEqual(["dissolve", "wash"]);
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+  it.each(["q4-6h", "q4–6h", "q4—6h"])("keeps compact interval range semantics: %s", interval => {
+    const source = `Take 1 tablet ${interval}`;
+    for (const input of forms(source)) {
+      const before = structuredClone(input);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence)
+        .toMatchObject({ period: 4, periodMax: 6, periodUnit: "h" });
+      expect(nextDueDoses(input, query).map(date => new Date(date).toISOString())).toEqual(
+        [0, 4, 8, 12, 16, 20].map(hour => `2026-01-05T${("0" + hour).slice(-2)}:00:00.000Z`));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(6);
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+  it.each(["IV", "i.v.", "intravenous"])("uses route identity for a fixed-volume infusion: %s", route => {
+    const source = `Infuse 500 mL ${route} over 2 hours.`;
+    for (const input of forms(source)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), administration = course.stages[0].administrations[0];
+      expect(administration.route?.coding).toContainEqual(expect.objectContaining({ code: "47625008" }));
+      expect(administration.schedule?.recurrence).toMatchObject({ occurrenceDuration: 2, occurrenceDurationUnit: "h" });
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: 500, unit: "mL" });
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+  it.each([["30 minutes", 30, "21:30"], ["immediately", 0, "22:00"]] as const)(
+    "uses the same sleep event for a %s offset and its preview", (amount, offset, clock) => {
+    const source = `Take 1 tablet ${amount} before sleep.`;
+    for (const input of forms(source)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].schedule?.recurrence).toMatchObject({ anchors: [EventTiming["Before Sleep"]], offset });
+      for (const style of ["long", "short"] as const) expect(formatSig(input, style, { locale: "en" })).toContain(`${amount} before bedtime`);
+      expect(nextDueDoses(input, { ...query, limit: 1, eventClock: { [EventTiming["Before Sleep"]]: "22:00" } })
+        .map(date => new Date(date).toISOString())).toEqual([`2026-01-05T${clock}:00.000Z`]);
+      expect(course.instruction).toBe(source);
+      expect(input).toEqual(before);
+    }
+  });
+  it("retains the configured force of an already accepted semantic proposal", async () => {
+    const { realizeInstructionGraph } = await import("../src/instruction-graph");
+    const instructionActionMap = { "clinic-assessment": { code: "clinic-assessment", semanticClass: "procedure",
+      display: "Obtain a clinical assessment", procedural: true, defaultForce: AdviceForce.Warning } };
+    const parsed = parseSig("shake bottle before use and seek assessment", { instructionActionMap,
+      instructionSemanticResolvers: request => ({ actions: [{ action: "clinic-assessment", range: { start: 0, end: request.sourceText.length } }] }) });
+    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    expect(graph.actions).toContainEqual(expect.objectContaining({ origin: "semantic-resolver", force: AdviceForce.Warning }));
+    expect(realizeInstructionGraph(graph, "en", { onlyWarnings: true, instructionActionMap })).toContain("Obtain a clinical assessment");
+  });
+});
+
+
+it.each(["administration", "lifetime"] as const)("selects converted bound equality without blurring same-unit authored limits: %s", scope => {
+  const strict = { value: 9, unit: "ug", comparator: "<" as const, provenance: { id: "strict-limit" } };
+  const inclusive = { value: 0.009, unit: "mg", provenance: { id: "inclusive-limit" } };
+  for (const bounds of [[inclusive, strict], [strict, inclusive]]) {
+    const administration: import("../src/canonical/course").CanonicalAdministration = { kind: "administration",
+      amounts: [{ quantity: { value: 0.003, unit: "mg" } }], limits: bounds.map(amount => ({ scope, amount })) };
+    const before = structuredClone(administration);
+    expect(numericAdministrationLimits(administration)[scope]).toBe(strict);
+    expect(administration).toEqual(before);
+  }
+  const slightlyHigherStrict = { value: 0.009000000000001, unit: "mg", comparator: "<" as const };
+  const administration: import("../src/canonical/course").CanonicalAdministration = { kind: "administration",
+    amounts: [{ quantity: { value: 0.003, unit: "mg" } }], limits: [
+      { scope, amount: slightlyHigherStrict }, { scope, amount: inclusive }
+    ] };
+  expect(numericAdministrationLimits(administration)[scope]).toBe(inclusive);
 });

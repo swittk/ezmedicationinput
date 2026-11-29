@@ -1,3 +1,4 @@
+import type { NextDueDoseConfig } from "../src/types";
 import { parseAdditionalInstructions } from "../src/advice";
 import { medicationConditionLexicalFeatures } from "../src/medication-condition";
 import { siteLexicalRule } from "../src/hpsg/rules/site-rules";
@@ -3336,7 +3337,7 @@ describe("quantified withholding target ownership", () => {
         const member = members[0];
         expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
         expect(member.predicate?.kind).toBe(guarded ? "measurement" : undefined);
-        const expected = days.map(day => `2026-12-${String(day).padStart(2, "0")}T08:00:00+00:00`);
+        const expected = days.map(day => `2026-12-${("0" + day).slice(-2)}T08:00:00+00:00`);
         expect(nextDueDoses(input, { ...query, evaluateCondition: () => true })).toEqual(expected);
         expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toEqual(guarded ? [] : expected);
         expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d",
@@ -3386,7 +3387,7 @@ describe("registered withholding calendar and maximum constituents", () => {
         const source = sources[index], parsed = parsePublicSig(source), before = JSON.stringify(parsed);
         const expected = index === 0 ? ["2026-12-07T09:00:00+00:00"] :
           (index === 3 ? [7, 8, 9, 10, 11, 12, 13] : [8, 9, 10, 11, 12, 13])
-            .map(day => `2026-12-${String(day).padStart(2, "0")}T08:00:00+00:00`);
+            .map(day => `2026-12-${("0" + day).slice(-2)}T08:00:00+00:00`);
         for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
           JSON.parse(JSON.stringify(parsed.fhirNext))]) {
           const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
@@ -3967,7 +3968,7 @@ describe("HPSG inherited phase origins and complete anchor groups", () => {
     const source = "From day 3, take 1 tablet at 08:00 daily for 5 days, then hold for 2 days, then resume 1 tablet at 08:00 daily";
     const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
     const query = { from: "2026-12-01T12:00:00Z", orderedAt: "2026-12-01T12:00:00Z", timeZone: "UTC", limit: 8 };
-    const expected = [3, 4, 5, 6, 7, 10, 11, 12].map(day => `2026-12-${String(day).padStart(2, "0")}T08:00:00+00:00`);
+    const expected = [3, 4, 5, 6, 7, 10, 11, 12].map(day => `2026-12-${("0" + day).slice(-2)}T08:00:00+00:00`);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const course = importCanonicalCourse(input);
@@ -4364,7 +4365,7 @@ describe("complete withholding weekday arguments", () => {
     const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
     const expected: string[] = [];
     for (let day = 7; day <= 13; day++) {
-      const date = `2026-12-${String(day).padStart(2, "0")}`;
+      const date = `2026-12-${("0" + day).slice(-2)}`;
       if (!(excluded as readonly number[]).includes(day)) expected.push(`${date}T08:00:00+00:00`);
       expected.push(`${date}T20:00:00+00:00`);
     }
@@ -5757,6 +5758,7 @@ describe("review3f complete guarded consequents and negative event lists", () =>
       expect(members).toHaveLength(1);
       const member = members[0];
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg" });
+      expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: RouteCode["Intramuscular route"] }));
       expect(member.predicate).toEqual(condition);
       expect(evaluateMedicationCondition(member.predicate!, { glucose: 60, "you cannot swallow": true })).toBe(true);
       expect(evaluateMedicationCondition(member.predicate!, { glucose: 80, "you cannot swallow": true })).toBe(false);
@@ -5784,6 +5786,7 @@ describe("review3f complete guarded consequents and negative event lists", () =>
       expect(member.predicate).toEqual({ kind: "measurement", name: "glucose", operation: "lt", value: 70,
         unit: "mg/dL", text: "glucose is below 70 mg/dL" });
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg" });
+      expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: RouteCode["Intramuscular route"] }));
       if (tail) expect(member.syntax?.instructionGraph?.actions.map(action => action.predicate.lemma)).toContain("call");
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
@@ -5822,4 +5825,125 @@ describe("review3f complete guarded consequents and negative event lists", () =>
       expect(input).toStrictEqual(before);
     }
   });
+});
+
+
+describe("typed calendar, guard and event ownership after full review", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 20 };
+  function forms(source: string) {
+    const parsed = parsePublicSig(source);
+    return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  }
+  it("keeps an immediate event independent of negative meal accompaniment", () => {
+    const source = "1 tab PO without food, STAT";
+    for (const dosage of forms(source)) {
+      const before = structuredClone(dosage), course = importCanonicalCourse(dosage);
+      expect(course.stages[0].administrations[0].schedule?.recurrence?.anchors).toEqual([EventTiming.Immediate]);
+      expect(nextDueDoses(dosage, query).map(value => new Date(value).toISOString())).toEqual(["2026-01-05T00:00:00.000Z"]);
+      expect(course.instruction).toBe(source);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each([["no greater than", "le", 1, 0], ["greater than", "gt", 0, 1]] as const)(
+    "keeps the complete %s operator in execution", (phrase, operation, atBoundary, aboveBoundary) => {
+    const source = `Take 1 tablet daily at 08:00 for 1 day only if SBP is ${phrase} 100 mmHg`;
+    for (const dosage of forms(source)) {
+      const before = structuredClone(dosage), course = importCanonicalCourse(dosage);
+      expect(course.stages[0].administrations[0].predicate).toMatchObject({ operation, value: 100, name: "sbp" });
+      for (const [sbp, total] of [[100, atBoundary], [101, aboveBoundary]]) {
+        const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { sbp });
+        expect(nextDueDoses(dosage, { ...query, evaluateCondition })).toHaveLength(total);
+        expect(calculateTotalUnits({ dosage, ...query, evaluateCondition, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(total);
+      }
+      expect(course.instruction).toBe(source);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each([[" on Mondays, Wednesdays and Fridays", 6], ["", 14]] as const)(
+    "codes a daily shorthand only when its complete recurrence permits it: %s", (days, total) => {
+    const source = `Take 1 tablet BID${days} at 08:00 and 20:00 for 7 days`;
+    const parsed = parsePublicSig(source);
+    for (const timing of [parsed.fhir[0].timing, parsed.fhirNext.step![0].component[0].timing]) {
+      if (days) expect(timing?.code?.coding?.some(code => code.system === "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation" && code.code === "BID") ?? false).toBe(false);
+      else expect(timing?.code?.coding).toContainEqual(expect.objectContaining({ code: "BID" }));
+    }
+    for (const dosage of forms(source)) {
+      const before = structuredClone(dosage);
+      const expectedDays = days ? [5, 7, 9] : [5, 6, 7, 8, 9, 10, 11];
+      expect(nextDueDoses(dosage, query).map(date => new Date(date).toISOString())).toEqual(
+        expectedDays.flatMap(day => ["08", "20"].map(hour => `2026-01-${("0" + day).slice(-2)}T${hour}:00:00.000Z`)));
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: "d" }).totalUnits).toBe(total);
+      expect(importCanonicalCourse(dosage).instruction).toBe(source);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it("binds both conjunctive eye administrations without multiplying a selected target twice", () => {
+    const source = "Instill 1 drop in the right eye and left eye daily at 09:00 for 2 days; skip both doses if the eyes are irritated";
+    for (const dosage of forms(source)) {
+      const before = structuredClone(dosage), course = importCanonicalCourse(dosage);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      for (const member of members) expect(member.predicate).toMatchObject({ kind: "not", condition: { name: "the eyes are irritated" } });
+      for (const [irritated, total] of [[false, 2], [true, 0]] as const) {
+        const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { "the eyes are irritated": irritated });
+        expect(calculateTotalUnits({ dosage, ...query, evaluateCondition, durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: total, unit: "drop" });
+        const due = nextDueDoses(dosage, { ...query, evaluateCondition, limit: 1 });
+        expect(due.map(date => new Date(date).toISOString())).toEqual(irritated ? [] : ["2026-01-05T09:00:00.000Z"]);
+      }
+      expect(course.instruction).toBe(source);
+      expect(dosage).toEqual(before);
+    }
+  });
+});
+
+
+it("retains terminology lookup evidence on both clock daughters of a selected guard", () => {
+  const source = "Apply 1 g to {forearm} at 08:00 and 20:00 prn {ache}; skip the evening dose if irritated";
+  const options = {
+    siteCodeResolvers: () => ({ text: "clinic forearm", coding: { system: "urn:clinic:site", code: "FOREARM", display: "Clinic forearm" } }),
+    prnReasonResolvers: () => ({ text: "clinic ache", coding: { system: "urn:clinic:reason", code: "ACHE", display: "Clinic ache" } })
+  };
+  const parsed = parsePublicSig(source, options), before = structuredClone(parsed);
+  expect(parsed.items).toHaveLength(2);
+  for (const item of parsed.items) {
+    expect(item.meta.siteLookups?.map(entry => entry.request.canonical)).toEqual(["forearm"]);
+    expect(item.meta.prnReasonLookups?.map(entry => entry.request.canonical)).toEqual(["ache"]);
+    expect(item.meta.prnReasonLookups![0].suggestions).toContainEqual(expect.objectContaining({ coding: expect.objectContaining({ code: "ACHE" }) }));
+  }
+  for (const dosage of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const course = importCanonicalCourse(dosage), members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(2);
+    for (const member of members) {
+      expect(member.target?.coding).toContainEqual(expect.objectContaining({ code: "FOREARM" }));
+      expect(member.asNeeded).toBe(true);
+    }
+    for (const row of projectCanonicalCourse(course).fhir)
+      expect(row.asNeededFor?.[0].coding).toContainEqual(expect.objectContaining({ code: "ACHE" }));
+    expect(course.instruction).toBe(source);
+  }
+  expect(parsed).toEqual(before);
+});
+
+
+it("preserves configured TID clock identity on a weekday-restricted recurrence", () => {
+  const source = "1 tablet TID on Monday and Wednesday";
+  const parsed = parsePublicSig(source), native = parsed.meta.canonical.course!;
+  const wire = projectCanonicalCourse(native);
+  const query = { orderedAt: "2026-11-02T00:00:00Z", from: "2026-11-02T00:00:00Z", timeZone: "UTC", limit: 6,
+    frequencyDefaults: { byCode: { TID: ["08:00", "12:00", "20:00"] } } };
+  for (const dosage of [native, JSON.parse(JSON.stringify(wire.fhir)), JSON.parse(JSON.stringify(wire.fhirNext))]) {
+    const before = structuredClone(dosage), restored = importCanonicalCourse(dosage);
+    expect(nextDueDoses(dosage, query).map(date => new Date(date).toISOString())).toEqual(
+      [2, 4].flatMap(day => ["08", "12", "20"].map(hour => `2026-11-0${day}T${hour}:00:00.000Z`)));
+    expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: "d" }).totalUnits).toBe(6);
+    expect(restored.stages[0].administrations[0].schedule?.recurrence).toMatchObject({ frequency: 3, period: 1, periodUnit: "d", dayOfWeek: ["mon", "wed"] });
+    for (const output of [projectCanonicalCourse(restored).fhir[0], projectCanonicalCourse(restored).fhirNext.step![0].component[0]]) {
+      expect(output.timing?.code?.text).toBe("TID");
+      expect(output.timing?.code?.coding).toEqual([{ system: "urn:ezmedicationinput:CodeSystem:timing-shorthand", code: "TID" }]);
+    }
+    expect(restored.instruction).toBe(source);
+    expect(dosage).toEqual(before);
+  }
+  const uncoded: import("../src/types").FhirDosage = { timing: { code: { text: "TID" } }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  expect(importCanonicalCourse(uncoded).stages[0].administrations[0].schedule?.code?.coding).toBeUndefined();
 });

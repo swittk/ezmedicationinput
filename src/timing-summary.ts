@@ -1,3 +1,4 @@
+import type { CanonicalScheduleExpr } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
 import { TIMING_ABBREVIATIONS } from "./maps";
 import { compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA } from "./hpsg/lexical-classes";
@@ -5,6 +6,8 @@ import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./h
 
 /** Exact standard timing identities shared by native compilation and wire
  * projection. Local codes remain text unless this vocabulary recognizes them. */
+/** Lexical shorthand selects clinic clock defaults; the typed repeat owns its cadence. */
+export const SIG_TIMING_SHORTHAND_SYSTEM = "urn:ezmedicationinput:CodeSystem:timing-shorthand";
 export const FHIR_GTS_TIMING_SYSTEM = "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation";
 export const FHIR_GTS_TIMING_CODES = new Set([
   "BID", "TID", "QID", "AM", "PM", "QD", "QOD",
@@ -102,10 +105,18 @@ export function timingCodeMeaning(coding: { system?: string; code?: string } | u
   return coding?.code;
 }
 
-/** Emit a standard identity only when its meaning matches the parsed shorthand. */
-export function standardTimingCodingFromSig(code: string | undefined): { system: string; code: string } | undefined {
+/** Emit a standard identity only when its complete meaning matches the parsed
+ * shorthand. Restricted recurrence retains the established local-code map key. */
+export function timingCodingFromSig(
+  code: string | undefined, schedule?: CanonicalScheduleExpr
+): { system: string; code: string } | undefined {
   const normalized = code?.toUpperCase();
   if (!normalized || !FHIR_GTS_TIMING_CODES.has(normalized)) return undefined;
+  // A standard cadence describes the complete recurrence. A selected calendar
+  // subset keeps the existing local-code clock key without claiming that identity.
+  if ((schedule?.dayOfWeek?.length || schedule?.dayOfMonth?.length) &&
+      (TIMING_CODE_DAILY_FREQUENCIES[normalized] || TIMING_CODE_HOURLY_PERIODS[normalized]))
+    return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
   const coding = { system: FHIR_GTS_TIMING_SYSTEM, code: normalized };
   const meaning = timingCodeMeaning(coding);
   if (meaning === normalized) return coding;

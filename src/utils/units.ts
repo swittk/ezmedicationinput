@@ -18,6 +18,7 @@ export const VOLUME_UNITS: Record<string, number> = {
     dl: 100,
     ml: 1,
     ul: 0.001,
+    nl: 0.000001,
     microl: 0.001,
     cm3: 1,
     tsp: 5,

@@ -7328,3 +7328,69 @@ describe("shared measured infusion quantities", () => {
       }
     });
 });
+
+
+describe("converted maxima and repeated civil duration ownership", () => {
+  const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 8 };
+  const views = (course: CanonicalCourse) => {
+    const wire = projectCanonicalCourse(course);
+    return [course, JSON.parse(JSON.stringify(wire.fhir)), JSON.parse(JSON.stringify(wire.fhirNext))];
+  };
+  it.each([false, true])("retains a strict converted lifetime maximum in either order: %s", reverse => {
+    const limits: NonNullable<CanonicalAdministration["limits"]> = [
+      { scope: "lifetime", amount: { value: 0.009, unit: "mg" } },
+      { scope: "lifetime", amount: { value: 9, unit: "ug", comparator: "<" } }
+    ];
+    if (reverse) limits.reverse();
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ kind: "administration",
+      amounts: [{ quantity: { value: 0.003, unit: "mg" } }], limits,
+      schedule: { recurrence: { count: 3, clocks: ["08:00:00"], frequency: 1, period: 1, periodUnit: Unit.Day } }
+    }] }] };
+    for (const dosage of views(course)) {
+      const before = JSON.stringify(dosage);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 3, durationUnit: "d" }).totalUnits).toBeCloseTo(0.006, 12);
+      expect(importCanonicalCourse(dosage).stages[0].administrations[0].limits).toMatchObject(limits);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  it.each(["scalar", "range", "anchored-range"] as const)("repeats a %s in civil days across spring DST", form => {
+    const range = { low: { value: 1, unit: "d" }, high: { value: 2, unit: "d" } };
+    const member: CanonicalAdministration = { kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      ...(form === "anchored-range" ? { anchoredLength: { range } } : {}),
+      schedule: { recurrence: { clocks: ["08:30:00"], frequency: 1, period: 1, periodUnit: Unit.Day,
+        ...(form === "scalar" ? { courseLength: { value: 2, unit: "d" } } : form === "range" ? { courseLengthRange: range } : {}) } } };
+    const course: CanonicalCourse = { kind: "course", stages: [{ count: 2, administrations: [member] }] };
+    const options = { from: "2026-03-07T14:00:00Z", orderedAt: "2026-03-07T14:00:00Z", timeZone: "America/New_York", limit: 8 };
+    for (const dosage of views(course)) {
+      const before = JSON.stringify(dosage);
+      expect(nextDueDoses(dosage, options)).toEqual([8, 9, 10, 11].map(day => `2026-03-${String(day).padStart(2, "0")}T08:30:00-04:00`));
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 6, durationUnit: "d" }).totalUnits).toBe(4);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  it("keeps the course time-zone diagnostic on its scalar fast path", () => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: Unit.Day } } }] }] };
+    const options = { dosage: source, from: query.from, durationValue: 1, durationUnit: "d" as const };
+    expect(() => calculateTotalUnits(options)).toThrow(expect.objectContaining({ code: "time-zone-required" }));
+    expect(calculateTotalUnits({ ...options, timeZone: "UTC" }).totalUnits).toBe(1);
+    expect(calculateTotalUnits({ ...options, config: { timeZone: "UTC" } }).totalUnits).toBe(1);
+  });
+  it.each([false, true])("aggregates registered nano- and microliters without altering their units: %s", reverse => {
+    const quantities = [{ value: 1000, system: "http://unitsofmeasure.org", code: "nL", unit: "nL" },
+      { value: 1, system: "http://unitsofmeasure.org", code: "uL", unit: "uL" }];
+    if (reverse) quantities.reverse();
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: quantities.map((quantity, i) => ({
+      kind: "administration", amounts: [{ quantity }], schedule: { recurrence: { count: 1, clocks: [i ? "20:00:00" : "08:00:00"] } }
+    })) }] };
+    for (const dosage of views(course)) {
+      const before = JSON.stringify(dosage);
+      const total = calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: "d" });
+      expect(total.totalUnits).toBeCloseTo(reverse ? 2 : 2000, 9);
+      expect(total.unit).toBe(reverse ? "uL" : "nL");
+      expect(importCanonicalCourse(dosage).stages[0].administrations.map(member => member.amounts![0].quantity))
+        .toMatchObject(quantities);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+});

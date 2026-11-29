@@ -683,10 +683,13 @@ describe("selected anatomical laterality retains its administration count", () =
     { side: "51440002", expected: 2 },
     { side: "24028007", expected: 1 },
     { side: "7771000", expected: 1 },
-    { side: "51440002", expected: 3, explicit: 3 }
+    { side: "51440002", expected: 3, explicit: 3 },
+    { side: "51440002", expected: 2, codeOnly: true },
+    { side: "24028007", expected: 1, codeOnly: true },
+    { side: "51440002", expected: 3, explicit: 3, codeOnly: true }
   ]) it.each(["R5", "R6"] as const)(`retains ${value.side} with explicit count ${value.explicit} through %s`, version => {
-    const site = { text: "lower eyelid", coding: [{ system: SNOMED,
-      code: `80243003:272741003=${value.side}`, _code: { id: "authored-laterality" } }],
+    const site = { ...(value.codeOnly ? {} : { text: "lower eyelid" }), coding: [{ system: SNOMED,
+      code: `${value.codeOnly ? "1832000" : "80243003"}:272741003=${value.side}`, _code: { id: "authored-laterality" } }],
       ...(value.explicit ? { extension: [{
         url: "urn:ezmedicationinput:body-site-administration-target-count", valueInteger: value.explicit
       }] } : {}) };
@@ -696,7 +699,7 @@ describe("selected anatomical laterality retains its administration count", () =
     const wire: FhirR6DosageInstruction = { step: [{ component: [{ site: { concept: site }, doseAndRate, timing }] }] };
     const input = version === "R5" ? [row] : wire, before = JSON.stringify(input);
     const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
-    for (const current of [native, projected.fhir, projected.fhirNext]) {
+    for (const current of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
       expect(calculateTotalUnits({ dosage: current, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: value.expected, unit: "drop" });
     }
@@ -806,4 +809,21 @@ describe("UCUM annotations share execution and maximum-selection identity", () =
       expect(JSON.stringify(source)).toBe(before);
     }
   });
+});
+
+
+it("preserves authored lower-eyelid plurality without inventing bilateral administration", async () => {
+  const api = await import("../src/index");
+  const raw: FhirDosage[] = [{ site: { text: "lower eyelids" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } } }];
+  const original = structuredClone(raw), native = api.importCanonicalCourse(raw), wire = api.projectCanonicalCourse(native);
+  for (const input of [native, JSON.parse(JSON.stringify(wire.fhir)), JSON.parse(JSON.stringify(wire.fhirNext))]) {
+    const before = structuredClone(input);
+    expect(api.formatSig(input, "long", { locale: "en" })).toContain("lower eyelids");
+    expect(api.calculateTotalUnits({ dosage: input, orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z",
+      timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 1, unit: "drop" });
+    expect(api.projectCanonicalCourse(api.importCanonicalCourse(input)).fhir[0].site?.text).toBe("lower eyelids");
+    expect(input).toEqual(before);
+  }
+  expect(raw).toEqual(original);
 });

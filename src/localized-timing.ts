@@ -12,7 +12,7 @@ export interface LocalizedTimingGrammar {
   readonly whenText: Partial<Record<EventTiming, string>>;
   joinList(parts: string[]): string;
   summarizeMealTimingGroup(group: MealTimingGroup): string;
-  formatEventOffset?(eventText: string, schedule: CanonicalScheduleExpr): string;
+  formatEventOffset?(eventText: string, schedule: CanonicalScheduleExpr, event?: EventTiming): string;
   bedtimeJoinStyle?(dailyCount: number | undefined): BedtimeJoinStyle;
 }
 
@@ -90,18 +90,15 @@ export function filterLocalizedWhenEvents(
 }
 
 function applyLocalizedEventOffset(
-  phrases: string[],
+  phrase: string,
+  event: EventTiming,
   schedule: CanonicalScheduleExpr | undefined,
   grammar: LocalizedTimingGrammar
-): string[] {
-  if (
-    !schedule ||
-    (schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined) ||
-    !grammar.formatEventOffset
-  ) {
-    return phrases;
-  }
-  return phrases.map((phrase) => grammar.formatEventOffset!(phrase, schedule));
+): string {
+  if (!schedule ||
+      (schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined) ||
+      !grammar.formatEventOffset) return phrase;
+  return grammar.formatEventOffset(phrase, schedule, event);
 }
 
 export function collectLocalizedWhenPhrases(
@@ -120,10 +117,10 @@ export function collectLocalizedWhenPhrases(
     for (const code of filtered) {
       const text = grammar.whenText[code];
       if (text) {
-        phrases.push(text);
+        phrases.push(applyLocalizedEventOffset(text, code, schedule, grammar));
       }
     }
-    return applyLocalizedEventOffset(phrases, schedule, grammar);
+    return phrases;
   }
 
   const groupedCodes = new Set<EventTiming>(mealGroup.codes);
@@ -132,17 +129,17 @@ export function collectLocalizedWhenPhrases(
   for (const code of filtered) {
     if (groupedCodes.has(code)) {
       if (!insertedGroup) {
-        phrases.push(grammar.summarizeMealTimingGroup(mealGroup));
+        phrases.push(applyLocalizedEventOffset(grammar.summarizeMealTimingGroup(mealGroup), code, schedule, grammar));
         insertedGroup = true;
       }
       continue;
     }
     const text = grammar.whenText[code];
     if (text) {
-      phrases.push(text);
+      phrases.push(applyLocalizedEventOffset(text, code, schedule, grammar));
     }
   }
-  return applyLocalizedEventOffset(phrases, schedule, grammar);
+  return phrases;
 }
 
 function inferExplicitDailyFrequency(schedule: CanonicalScheduleExpr | undefined): number | undefined {

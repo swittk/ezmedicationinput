@@ -125,6 +125,9 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   // occur. Ordinary BID/eye/route SIGs pay no extra sign/chart cost.
   const source = context.state.input;
   const locale = context.options?.locale ?? inferMedicationLocale(source);
+  // One effective source provider owns installation, token admission and
+  // full-source readers. The caller's options object remains unchanged.
+  if (!context.options?.locale) context.options = { ...context.options, locale };
   const hasMedicationGuardLead = medicationConditionLexicalFeatures(locale).sourceCue.test(source);
   const hasCalendarExclusion = containsCalendarExclusionCue(source, locale);
   const hasWeekdayComplement = context.tokens.some(token =>

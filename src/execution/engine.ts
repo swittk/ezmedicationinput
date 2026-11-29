@@ -3371,8 +3371,10 @@ function stepRepeatSpan(stage: CanonicalStage, window: TreatmentStepWindow, impl
     for (const member of window.administrations) {
       if (member.endExclusive?.getTime() !== window.end.getTime() ||
           member.recurrenceOrigin.getTime() !== window.start.getTime()) continue;
-      const duration = member.administration.anchoredLength?.quantity ??
-        member.administration.schedule?.recurrence?.courseLength;
+      const repeat = member.administration.schedule?.recurrence;
+      const retained = getAnchoredCourseDuration(member.administration);
+      const duration = repeat?.courseLength ?? retained?.quantity ??
+        repeat?.courseLengthRange?.high ?? retained?.range?.high;
       if (duration && !duration.comparator) return duration;
     }
   }
@@ -8822,12 +8824,7 @@ function calculateCourseTotalUnits(
   // This execution copy changes neither cadence nor source/phase provenance.
   course = weightResolvedSupplyCourse(course, options.patientWeightKg, options.context);
   requireExecutableCourseContext(course, "calculating", options);
-  const zone = options.timeZone ?? options.config?.timeZone;
-  if (!zone)
-    throw new MedicationQuantityCalculationError(
-      "time-zone-required",
-      "Provide timeZone to calculate local administration times and calendar-month transitions."
-    );
+  const zone = requireCourseSupplyTimeZone(options);
   const queryStart = coerceDate(options.from, "from");
   const queryEnd = calculationHorizon(options, zone);
   if (!course.stages.length || course.stages.every((step) => !step.administrations.length))
@@ -9141,6 +9138,12 @@ function qualifyCourseSupply(course: CanonicalCourse, result: TotalUnitsResult):
     explanation: result.explanation ? `${result.explanation} ${note}` : note,
   };
 }
+function requireCourseSupplyTimeZone(options: Pick<CanonicalSupplyOptions, "timeZone" | "config">): string {
+  const zone = options.timeZone ?? options.config?.timeZone;
+  if (!zone) throw new MedicationQuantityCalculationError("time-zone-required",
+    "Provide timeZone to calculate local administration times and calendar-month transitions.");
+  return zone;
+}
 export function calculateTotalUnits(options: CanonicalSupplyOptions): TotalUnitsResult {
   if (!options || !options.dosage)
     throw new MedicationQuantityCalculationError(
@@ -9176,6 +9179,7 @@ export function calculateTotalUnits(options: CanonicalSupplyOptions): TotalUnits
       return calculateCourseTotalUnits(course, options);
     }
     requireExecutableCourseContext(course, "calculating", options);
+    requireCourseSupplyTimeZone(options);
     const measuredUnit: SupplyUnitResult = {};
     const total = calculateTotalUnitsSingle({ ...options, dosage: single }, undefined, undefined, measuredUnit);
     // Scalar rounding precedes its lifetime ceiling. The course summary owns

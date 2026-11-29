@@ -31,7 +31,7 @@ import {
   BODY_SITE_SOURCE_LEAD_PREFIXES,
   stripBodySiteSourceLead
 } from "./body-site-context-terminology";
-import { lexInput } from "./lexer/lex";
+import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
 import { normalizeUnit } from "./unit-lexicon";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import { resolveEventTimingExpression } from "./event-timing-expression";
@@ -841,6 +841,8 @@ interface InstructionQuantityUnitMatch { unit: string; endExclusive: number; }
 /** Structural quantity connectors introduce the measured nominal. Quantity
  * modifiers remain part of the nominal's complete authored meaning. */
 function instructionQuantityNominalStart(parts: Lexeme[], start: number, end: number): number {
+  if (start < end && dottedDoseUnitAt(parts, start - 1) &&
+      DOSE_UNIT_CONNECTORS.has(key(parts[start + 1])) && CONNECTORS.has(key(parts[start + 1]))) start++;
   while (start < end) {
     const current = key(parts[start]);
     if (!DOSE_UNIT_CONNECTORS.has(current) || !CONNECTORS.has(current)) break;
@@ -968,13 +970,12 @@ function parseQuantityArgument(
       };
     }
     if (valueToken.kind === "NUMBER_RANGE") {
-      const match = valueToken.original.match(/^([0-9]+(?:\.[0-9]+)?)[-–—]([0-9]+(?:\.[0-9]+)?)$/);
-      if (!match) continue;
+      if (valueToken.low === undefined || valueToken.high === undefined) continue;
       return {
         role: AdviceArgumentRole.Amount,
         text: sourceFor(parts, index, unitMatch.endExclusive, input),
         normalized: unit,
-        quantity: { range: { low: Number(match[1]), high: Number(match[2]) }, unit },
+        quantity: { range: { low: valueToken.low, high: valueToken.high }, unit },
         span: { start: offset + valueToken.sourceStart, end: offset + unitToken.sourceEnd }
       };
     }
@@ -2853,6 +2854,10 @@ export function parseInstructionActions(
     let end = parts.length;
     for (let index = argumentStart; index < parts.length; index += 1) {
       if (/^[;.!?]$/u.test(parts[index].lower)) {
+        // A selected amount valence keeps its measured nominal across unit
+        // punctuation. A new imperative has no such quantity connector.
+        if (startingMatch?.definition.acceptsAmount && dottedDoseUnitAt(parts, index - 1) &&
+            instructionQuantityNominalStart(parts, index, parts.length) > index + 1) continue;
         end = index;
         break;
       }
@@ -5883,7 +5888,7 @@ export function attachInstructionGraphPrimaryConditions(
   for (let index = conditions.length - 1; index >= 0; index -= 1) {
     const condition = conditions[index];
     if (condition.position === "pre" || guardedPrimary) {
-      const continuation = adapter.conditionalContinuation(body, condition.imperative);
+      const continuation = adapter.conditionalContinuation(body, condition.imperative, condition.text);
       body = condition.text + (/^[\s,;:]/u.test(continuation) ? "" : " ") + continuation;
     }
   }
@@ -6769,7 +6774,7 @@ function realizeInstructionGraphInternal(
         const adapter = node.actionIndex !== undefined && sourceScopedActions?.has(node.actionIndex)
           ? getInstructionActionLocaleAdapter(sourceLocale) : localeAdapter;
         output += adapter.conditionalContinuation(node.text,
-          Boolean(target && !target.modality && target.polarity !== AdvicePolarity.Negate));
+          Boolean(target && !target.modality && target.polarity !== AdvicePolarity.Negate), previous.text);
       } else if (postposedConditional) output += localeAdapter.postposedCondition(node.text, previous.text);
       else if (discourseConnector) output += " " + localeAdapter.continuationText(node.text, true);
       else {

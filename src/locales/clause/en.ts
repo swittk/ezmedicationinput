@@ -520,8 +520,10 @@ function formatActivityTimingEnglish(schedule: CanonicalScheduleExpr | undefined
 
 function formatEventOffsetEnglish(
   eventText: string,
-  schedule: CanonicalScheduleExpr
+  schedule: CanonicalScheduleExpr,
+  event?: EventTiming
 ): string {
+  if (event === EventTiming["Before Sleep"]) eventText = "before bedtime";
   if (schedule.offsetMin !== undefined && schedule.offsetMax !== undefined)
     return `${formatEventOffsetQuantityEnglish(schedule.offsetMin, schedule.offsetMax)} ${eventText}`;
   const value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
@@ -974,7 +976,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   if (schedule.timeOfDay?.length) {
     const times: string[] = [];
     for (const time of schedule.timeOfDay) {
-      times.push(time.slice(0, 5));
+      times.push(time.length > 5 && Number(time.slice(6)) !== 0 ? time : time.slice(0, 5));
     }
     parts.push(times.join(","));
   }
@@ -1089,7 +1091,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       const isAm = hours < 12;
       const displayHours = hours % 12 || 12;
       const displayMinutes = minutes < 10 ? `0${minutes}` : `${minutes}`;
-      timeStrings.push(`${displayHours}:${displayMinutes}${isAm ? " am" : " pm"}`);
+      const seconds = parts[2] && Number(parts[2]) !== 0 ? `:${parts[2]}` : "";
+      timeStrings.push(`${displayHours}:${displayMinutes}${seconds}${isAm ? " am" : " pm"}`);
     }
     if (timeStrings.length) {
       clockPart = `at ${timeStrings.join(", ")}`;

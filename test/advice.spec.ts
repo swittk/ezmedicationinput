@@ -1533,8 +1533,8 @@ describe("generated warning preview coverage", () => {
       const thCurrent = th.split("; ข้อความเดิม:")[0];
       expect(enCurrent).toContain("If affected, do not drive or operate machinery " + tail);
       expect(thCurrent).toContain(extra === "duration"
-        ? "If affectedห้ามขับรถor operate machineryเป็นเวลา 2 ชั่วโมง"
-        : "If affectedห้ามขับรถor operate machinery or use other equipment");
+        ? "If affected ห้ามขับรถor operate machineryเป็นเวลา 2 ชั่วโมง"
+        : "If affected ห้ามขับรถor operate machinery or use other equipment");
       expect(en).toContain("; original directions: " + source);
       expect(th).toContain("; ข้อความเดิม: " + source);
       expect(th.match(/เครื่องจักร\s*หากมีอาการ/gu)).toHaveLength(1);

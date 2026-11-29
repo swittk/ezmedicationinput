@@ -83,11 +83,14 @@ export interface FhirExtension {
   valueReference?: NonNullable<FhirCodeableReference["reference"]>;
   valueCodeableReference?: FhirCodeableReference;
   valueTiming?: FhirTiming;
+  valueIdentifier?: FhirReference["identifier"];
+  /** Retained ContactPoint content is opaque to medication semantics. */
+  valueContactPoint?: Record<string, unknown>;
 }
 
 /** R6 Extension values retain their native datatype contracts. */
 export interface FhirR6Extension extends Omit<FhirExtension, "extension" | "valueQuantity" | "valueDuration" | "valueRatio" | "valueTiming" | "valueReference" | "valueCodeableReference" |
-  "valueCoding" | "valueCodeableConcept" | "valueRange" | "valueExpression" | "valuePeriod" |
+  "valueCoding" | "valueCodeableConcept" | "valueRange" | "valueExpression" | "valuePeriod" | "valueIdentifier" |
   "_valueCode" | "_valueString" | "_valueMarkdown" | "_valueDecimal" | "_valueDate" | "_valueTime" | "_valueInteger" | "_valueBoolean" |
   "_valueUri" | "_valueUrl" | "_valueCanonical" | "_valueDateTime" | "_valuePositiveInt" | "_valueUnsignedInt"> {
   _valueBoolean?: FhirR6PrimitiveElement;
@@ -1019,6 +1022,8 @@ export interface BodySiteSpatialRelation {
   relationTextSource?: FhirR6Extension;
   targetTextSource?: FhirR6Extension;
   sourceTextSource?: FhirR6Extension;
+  /** Original wrapper annotations and unrecognized children remain opaque. */
+  retainedExtension?: FhirR6Extension;
 }
 
 export type BodySiteRestrictionPredicateForm =

@@ -1673,15 +1673,17 @@ function parseAdviceRelation(value: string | undefined): AdviceRelation | undefi
   return enumValue<AdviceRelation>(AdviceRelation, value);
 }
 
-function normalizeWords(text: string): string[] {
+function normalizeWords(text: string, range?: { tokens: readonly LexToken[]; start: number; end: number }): string[] {
   const normalized = normalizeAdditionalInstructionKey(text);
   if (!normalized) return [];
   // The registered pack owns segmentation; advice reuses its lexical surfaces.
   if (getMedicationLexerLocalePack(inferMedicationLocale(text, "en"))?.requiresWordSegmentation) {
-    const tokens = lexInput(text);
-    const words = tokens
-      .map((token) => token.original.toLowerCase().trim())
-      .filter(Boolean);
+    const tokens = range?.tokens ?? lexInput(text);
+    const words: string[] = [];
+    for (let index = range?.start ?? 0; index < (range?.end ?? tokens.length); index++) {
+      const word = tokens[index].original.toLowerCase().trim();
+      if (word) words.push(word);
+    }
     if (words.length > normalized.split(" ").length) return words;
   }
   return normalized.split(" ");
@@ -2254,11 +2256,16 @@ function parseSequenceFrames(
     return [];
   }
   const frames: AdviceFrame[] = [];
+  let tokenCursor = 0;
   for (let index = 0; index < sequenceSegments.length; index++) {
     const segment = sequenceSegments[index];
     // Share HPSG-compatible lexical surfaces across competing advice rules;
     // never retain patient text beyond this local parse invocation.
-    const words = normalizeWords(segment.text);
+    const start = segment.range.start - span.start, end = segment.range.end - span.start;
+    while (tokenCursor < tokens.length && tokens[tokenCursor].sourceEnd <= start) tokenCursor++;
+    const tokenStart = tokenCursor;
+    while (tokenCursor < tokens.length && tokens[tokenCursor].sourceStart < end) tokenCursor++;
+    const words = normalizeWords(segment.text, { tokens, start: tokenStart, end: tokenCursor });
     const parsed =
       tryParseRelationInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words, tokens, span.start) ??
       tryParseImplicitConceptInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words) ??

@@ -133,6 +133,8 @@ export function cloneBodySiteSpatialRelation(
     if (concept._text) targetConcept._text = cloneStructuredValue(concept._text);
     cloned.targetConcept = targetConcept;
   }
+  if (relation.retainedExtension)
+    cloned.retainedExtension = cloneStructuredValue(relation.retainedExtension);
   if (relation.relationSource) {
     cloned.relationSource = { ...relation.relationSource, valueCoding: cloned.relationCoding };
     if (relation.relationSource.extension)
@@ -189,10 +191,12 @@ export function bodySiteSpatialRelationForWire(
   else if (relation.sourceText) {
     children.push({ url: SOURCE_TEXT_URL, valueString: relation.sourceText });
   }
+  if (relation.retainedExtension?.extension) children.push(...relation.retainedExtension.extension);
   if (!children.length) {
     return undefined;
   }
   return {
+    ...relation.retainedExtension,
     url: BODY_SITE_SPATIAL_RELATION_EXTENSION_URL,
     extension: quantityAnnotationExtensions(children, target)
   };
@@ -225,13 +229,21 @@ export function parseBodySiteSpatialRelationExtension(
   let relationNode:FhirR6Extension|undefined,relationTextNode:FhirR6Extension|undefined,
     targetNode:FhirR6Extension|undefined,targetTextNode:FhirR6Extension|undefined,
     sourceNode:FhirR6Extension|undefined;
-  for(const node of extension.extension)switch(node.url){
-    case RELATION_URL:if(!relationNode)relationNode=node;break;
-    case RELATION_TEXT_URL:if(!relationTextNode)relationTextNode=node;break;
-    case TARGET_URL:if(!targetNode)targetNode=node;break;
-    case TARGET_TEXT_URL:if(!targetTextNode)targetTextNode=node;break;
-    case SOURCE_TEXT_URL:if(!sourceNode)sourceNode=node;break;
+  let retainedChildren: FhirR6Extension[] | undefined;
+  for (const node of extension.extension) {
+    // The first recognized child owns meaning. Unknown children and any
+    // additional supplied occurrence remain literal source data.
+    switch (node.url) {
+      case RELATION_URL: if (!relationNode) { relationNode = node; continue; } break;
+      case RELATION_TEXT_URL: if (!relationTextNode) { relationTextNode = node; continue; } break;
+      case TARGET_URL: if (!targetNode) { targetNode = node; continue; } break;
+      case TARGET_TEXT_URL: if (!targetTextNode) { targetTextNode = node; continue; } break;
+      case SOURCE_TEXT_URL: if (!sourceNode) { sourceNode = node; continue; } break;
+    }
+    (retainedChildren ??= []).push(node);
   }
+  const retainedExtension = extension.id !== undefined || retainedChildren
+    ? { ...extension, extension: retainedChildren } : undefined;
   const relationCoding=sharedCodingFields(relationNode?.valueCoding);
   const relationText=relationTextNode?.valueString??relationCoding?.display??"";
   const targetConcept=targetNode?.valueCodeableConcept;
@@ -266,7 +278,7 @@ export function parseBodySiteSpatialRelationExtension(
     targetCoding && targetCoding.system === undefined && targetCoding._system === undefined ||
     Object.keys(targetConcept).some(key => key !== "coding" && key !== "text")) ? targetConcept : undefined;
   if (!relationText && !relationCoding && !targetText && !targetCoding?.code && !sourceText && !retainedTarget &&
-      !textSources.relationTextSource && !textSources.targetTextSource && !textSources.sourceTextSource) {
+      !textSources.relationTextSource && !textSources.targetTextSource && !textSources.sourceTextSource && !retainedExtension) {
     return undefined;
   }
   return {
@@ -279,6 +291,7 @@ export function parseBodySiteSpatialRelationExtension(
     ...(relationSource ? { relationSource } : {}),
     ...(retainedTarget ? { targetConcept: retainedTarget } : {}),
     ...(targetSource ? { targetSource } : {}),
+    ...(retainedExtension ? { retainedExtension } : {}),
     ...textSources,
     sourceText
   };

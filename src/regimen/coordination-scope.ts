@@ -11,7 +11,7 @@ import { findUnparsedTokenGroups } from '../parser';
 import { buildInstructionCoverage } from '../instruction-graph';
 import { relationHasGrammarFeature } from '../relation-terminology';
 import { ParserState } from '../parser-state';
-import { administrationTargetProjections, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
+import { administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
 import { AdviceArgumentRole, AdvicePolarity, FhirDayOfWeek, FhirPeriodUnit } from '../types';
 import { MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
 import { resolveEventTimingExpression } from '../event-timing-expression';
@@ -1405,6 +1405,8 @@ function cloneConditionTargetState(state: ParserState): ParserState {
   const selected = new ParserState(state.input, state.tokens, state.customSiteHints);
   Object.assign(selected.primaryClause, cloneStructuredValue(state.primaryClause));
   selected.consumed = new Set(state.consumed);
+  selected.siteLookups = cloneStructuredValue(state.siteLookups);
+  selected.prnReasonLookups = cloneStructuredValue(state.prnReasonLookups);
   selected.methodVerb = state.methodVerb;
   selected.productFormKey = state.productFormKey;
   selected.warnings = [...state.warnings];
@@ -1541,7 +1543,7 @@ export function scopeMedicationConditionTargets(
       const explicitTarget = hasExplicitConditionTarget(member);
       if (explicitTarget && !paths && terminal !== undefined) paths = relationPathsTo(plan, terminal);
       const selected: number[] = [];
-      let opportunities = 0;
+      let opportunities = 0, administrations = 0;
       for (let index = 0; index <= donorIndex; index += 1) {
         if (!explicitTarget && index !== donorIndex) continue;
         if (index !== donorIndex) {
@@ -1559,10 +1561,13 @@ export function scopeMedicationConditionTargets(
         } else {
           opportunities += Math.max(1, (clause.schedule?.timeOfDay?.length ?? 0) + (clause.schedule?.when?.length ?? 0));
         }
+        administrations += unexpandedAdministrationTargets(states[index].clauses)?.length ?? 1;
         selected.push(index);
       }
       if (!selected.length && (member.dose || member.site)) continue;
-      if (!selected.length || member.quantifier === 'both' && opportunities !== 2) {
+      // A pair of clocks and a pair of conjunctive sites are alternative
+      // antecedents of 'both', not a multiplied Cartesian administration count.
+      if (!selected.length || member.quantifier === 'both' && opportunities !== 2 && administrations !== 2) {
         unresolved = true;
         continue;
       }

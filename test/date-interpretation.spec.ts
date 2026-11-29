@@ -2454,3 +2454,27 @@ it("keeps an independently supplied OR condition beside its authored administrat
 }
 
 }
+
+
+describe("inherited date fields preserve their resolved calendar roles", () => {
+  it.each([
+    ["4 Oct 2026, 5, 6 Oct 2026", "MDY"],
+    ["10/4/2026, 5, 10/6/2026", "MDY"],
+    ["4/10/2026, 5, 6/10/2026", "DMY"]
+  ] as const)("resolves a bare day in %s under %s", (dates, dateOrder) => {
+    const source = `Take 1 tablet on ${dates} at 08:00`;
+    const parsed = parseBatch(source, { datePolicy: { dateOrder, referenceDate: "2026-10-01" } });
+    for (const dosage of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(dosage);
+      expect(nextDueDoses(dosage, { orderedAt: "2026-10-01T00:00:00Z", from: "2026-10-01T00:00:00Z",
+        timeZone: "UTC", limit: 5 }).map(date => new Date(date).toISOString())).toEqual([
+        "2026-10-04T08:00:00.000Z", "2026-10-05T08:00:00.000Z", "2026-10-06T08:00:00.000Z"
+      ]);
+      expect(calculateTotalUnits({ dosage, orderedAt: "2026-10-01T00:00:00Z", from: "2026-10-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 3, unit: "tab" });
+      expect(importCanonicalCourse(dosage).instruction).toBe(source);
+      expect(dosage).toEqual(before);
+    }
+  });
+});

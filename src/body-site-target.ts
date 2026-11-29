@@ -277,14 +277,11 @@ function inferredBodySiteTargetCount(
   site:string|SiteLike|FhirR6CodeableConcept,options?:BodySiteTargetCountOptions
 ):number|undefined {
   const text = resolveBodySiteTargetText(site, options);
-  if (!text) {
-    return undefined;
-  }
-  const key=!options?.siteCodeMap?(options?.bodySiteContext??"")+"\u0000"+text:undefined;
+  const key=text && !options?.siteCodeMap?(options?.bodySiteContext??"")+"\u0000"+text:undefined;
   const known = key === undefined ? undefined : defaultTargetCounts.get(key);
   let count: number | undefined;
   if (known !== undefined) count = known || undefined;
-  else {
+  else if (text) {
     const resolved = resolveBodySitePhrase(text, options?.siteCodeMap, {
       bodySiteContext: options?.bodySiteContext
     });

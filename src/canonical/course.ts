@@ -11,7 +11,7 @@
  * A caller editing clinical fields creates the next authoritative course;
  * adapters serialize those fields and preserve unrelated source metadata.
  */
-import { convertQuantityValue } from "../utils/units";
+import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { AdviceArgumentRole, AdvicePolarity } from "../types";
 import { buildAdditionalInstructionFramesFromCoding } from "../advice";
 import type {
@@ -388,7 +388,6 @@ export function numericAdministrationLimits(
 } {
   let administration: CanonicalMeasure | undefined;
   let lifetime: CanonicalMeasure | undefined;
-  let administrationValue = Infinity, lifetimeValue = Infinity;
   let administrationUnit: CanonicalMeasure | undefined, lifetimeUnit: CanonicalMeasure | undefined;
   let multiple = false;
   let dose: CanonicalMeasure | undefined;
@@ -426,16 +425,20 @@ export function numericAdministrationLimits(
       multiple = true;
       continue;
     }
+    const previous = limit.scope === "administration" ? administration : lifetime;
+    // Compare in the selected bound's authored unit. The shared converted
+    // equality policy tolerates conversion rounding but keeps same-scale
+    // authored values exact, regardless of the dose's comparison unit.
+    const compared = previous ? convertQuantityValue(bound.value, bound, previous, strength) : null;
+    const tighter = !previous || compared !== null &&
+      (sameConvertedQuantityValue(compared, previous.value!, bound, previous)
+        ? strictMaximum && previous.comparator !== "<" : compared < previous.value!);
     if (limit.scope === "administration") {
       administrationUnit ??= target;
-      if (value < administrationValue || value === administrationValue && strictMaximum && administration?.comparator !== "<") {
-        administration = bound; administrationValue = value;
-      }
+      if (tighter) administration = bound;
     } else {
       lifetimeUnit ??= target;
-      if (value < lifetimeValue || value === lifetimeValue && strictMaximum && lifetime?.comparator !== "<") {
-        lifetime = bound; lifetimeValue = value;
-      }
+      if (tighter) lifetime = bound;
     }
   }
   return { administration, lifetime, multiple };

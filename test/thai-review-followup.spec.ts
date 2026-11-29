@@ -454,7 +454,7 @@ describe("round78 saved action and cycle locale ownership", () => {
         expect(th).not.toContain("ทำซ้ำ");
         expect(th).not.toContain("ทุก 28 วัน");
       } else if (count === 2) {
-        expect(th).toContain("ทำซ้ำแผนการใช้ยานี้ทุก 28 วัน จำนวน 2 รอบ (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).");
+        expect(th).toContain("ทำซ้ำแผนการใช้ยานี้ทุก 28 วัน รวม 2 รอบ (นับรวมรอบแรก) (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).");
       } else {
         expect(th).toContain("ทำซ้ำแผนการใช้ยานี้ทุก 28 วัน (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).");
         expect(th).not.toMatch(/จำนวน\s*\d+\s*รอบ|รวม\s*\d+\s*รอบ/u);
@@ -499,7 +499,7 @@ describe("review814 quantified patch wording across conditional orders", () => {
   it.each([
     { source: "If skin irritation occurs, do not apply more than 1 patch before 08:00",
       value: 1, comparator: ">" as const, relation: AdviceRelation.Before, condition: "If skin irritation occurs,",
-      thai: "If skin irritation occursห้ามแปะ มากกว่า 1 patchก่อน08:00:00." },
+      thai: "If skin irritation occurs ห้ามแปะ มากกว่า 1 patchก่อน08:00:00." },
     { source: "Do not apply more than 1 patch before 08:00 if skin irritation occurs",
       value: 1, comparator: ">" as const, relation: AdviceRelation.Before, condition: "if skin irritation occurs",
       thai: "ห้ามแปะ มากกว่า 1 patchก่อน08:00:00 if skin irritation occurs." },
@@ -617,17 +617,20 @@ describe("current coded patch Apply wording", () => {
 describe("weekday exclusion source and lexical ownership", () => {
   it.each([
     ["เว้นวันจันทร์", 1], ["เว้นวันจ.", 1], ["เว้นวันพุธ", 3], ["เว้นวันพฤ.", 4],
-    ["ยกเว้นวันจันทร์", 1], ["except Mondays", 1]
+    ["ยกเว้นวันจันทร์", 1], ["except Mondays", 1],
+    ["ยกเว้น วัน พ.", 3], ["เว้น วัน พุธ", 3], ["ยกเว้น วัน พฤ.", 4], ["เว้น วัน จ.", 1]
   ])("excludes the authored weekday: %s", async (tail, weekday) => {
     const api = await import("../src/index");
     const source = `รับประทานครั้งละ 1 เม็ด ทุกวัน เวลา 08:00 ${tail}`;
     const parsed = api.parseSig(source, { locale: "th" });
     const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 6 };
-    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+    for (const dosage of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = structuredClone(dosage);
       const due = api.nextDueDoses(dosage, query);
-      expect(due).toHaveLength(6);
-      expect(due.every(value => new Date(value).getUTCDay() !== weekday && value.includes("T08:00:00"))).toBe(true);
+      const expected = [5, 6, 7, 8, 9, 10, 11]
+        .filter(day => (day - 4) % 7 !== weekday)
+        .map(day => `2026-01-${("0" + day).slice(-2)}T08:00:00.000Z`);
+      expect(due.map(value => new Date(value).toISOString())).toEqual(expected);
       expect(api.calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 6, unit: "tab" });
       expect(api.importCanonicalCourse(dosage).instruction).toBe(source);
       expect(dosage).toEqual(before);
@@ -636,7 +639,7 @@ describe("weekday exclusion source and lexical ownership", () => {
   it.each([["ทุกวัน", 7], ["วันเว้นวัน", 4]])("preserves ordinary cadence: %s", async (cadence, total) => {
     const api = await import("../src/index");
     const parsed = api.parseSig(`รับประทานครั้งละ 1 เม็ด ${cadence} เวลา 08:00`, { locale: "th" });
-    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+    for (const dosage of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       expect(api.calculateTotalUnits({ dosage, orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(total);
     }
   });

@@ -781,20 +781,26 @@ export function selectedAdministrationTargetIndex(clause: CanonicalSigClause): n
  * coordination. A disjunction is deliberately one retained canonical clause;
  * it is never converted into simultaneous administrations.
  */
-export function administrationTargetProjections(
+export function unexpandedAdministrationTargets(
   clauses: readonly CanonicalSigClause[]
-): Array<CanonicalSiteExpr | undefined> {
+): readonly CanonicalSiteExpr[] | undefined {
   const clause = clauses.find((candidate) => candidate.administrationTargetGroup);
   const group = clause?.administrationTargetGroup;
   if (!group || group.coordination !== "conjunction" || group.targets.length < 2) {
-    return [undefined];
+    return undefined;
   }
   // A scoped daughter retains the complete authored group, but already owns
   // one selected target. Later FHIR projection must not expand it again.
   if (selectedAdministrationTargetIndex(clause) !== undefined) {
-    return [undefined];
+    return undefined;
   }
-  return group.targets.map(cloneAdministrationTarget);
+  return group.targets;
+}
+
+export function administrationTargetProjections(
+  clauses: readonly CanonicalSigClause[]
+): Array<CanonicalSiteExpr | undefined> {
+  return unexpandedAdministrationTargets(clauses)?.map(cloneAdministrationTarget) ?? [undefined];
 }
 
 /** Pure pre-FHIR projection from one typed conjunction to one singular site. */

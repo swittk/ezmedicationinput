@@ -17,7 +17,7 @@
 export const DOSAGE_RECONCILIATION_SOURCE_URL =
   "urn:ezmedicationinput:StructureDefinition:medication-course-reconciliation-source";
 import type { FhirQuantity, FhirR6Quantity, FhirSimpleQuantity,
-  FhirR6SimpleQuantity, FhirR6Period, FhirR6Coding, FhirR6CodeableConcept, FhirR6Reference, FhirR6Extension, FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
+  FhirR6SimpleQuantity, FhirR6Period, FhirR6Range, FhirR6Timing, FhirR6TimingRepeat, FhirR6Coding, FhirR6CodeableConcept, FhirR6Reference, FhirR6Extension, FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
 
 export const EMA_QUANTITY_COMPARATOR_EXTENSION_URL =
   "http://ema.europa.eu/fhir/extension/comparator";
@@ -157,18 +157,8 @@ export function quantityAnnotationExtensions(
         ...(extension !== ratio.extension ? { extension } : {})
       };
     }
-    let range = item.valueRange;
-    if (range) {
-      const low = target === "r5" ? simpleQuantityForR5(range.low) : simpleQuantityForR6(range.low);
-      const high = target === "r5" ? simpleQuantityForR5(range.high) : simpleQuantityForR6(range.high);
-      const extension = range.extension ? quantityAnnotationExtensions(range.extension, target) : undefined;
-      if (low !== range.low || high !== range.high || extension !== range.extension) range = {
-        ...range,
-        ...(low !== range.low ? { low } : {}),
-        ...(high !== range.high ? { high } : {}),
-        ...(extension !== range.extension ? { extension } : {})
-      };
-    }
+    const range = quantityRangeForWire(item.valueRange, target);
+    const timing = quantityTimingForWire(item.valueTiming, target);
     const period = quantityPeriodForWire(item.valuePeriod, target);
     const coding = quantityCodingForWire(item.valueCoding, target);
     const concept = quantityConceptForWire(item.valueCodeableConcept, target);
@@ -187,12 +177,13 @@ export function quantityAnnotationExtensions(
     }
     const children = item.extension ? quantityAnnotationExtensions(item.extension, target) : undefined;
     let current = quantity === item.valueQuantity && duration === item.valueDuration && ratio === item.valueRatio &&
-      range === item.valueRange && period === item.valuePeriod && coding === item.valueCoding && concept === item.valueCodeableConcept &&
+      range === item.valueRange && timing === item.valueTiming && period === item.valuePeriod && coding === item.valueCoding && concept === item.valueCodeableConcept &&
       directReference === item.valueReference && reference === item.valueCodeableReference && children === item.extension ? item : {
       ...item, ...(quantity !== item.valueQuantity ? { valueQuantity: quantity } : {}),
       ...(duration !== item.valueDuration ? { valueDuration: duration } : {}),
       ...(ratio !== item.valueRatio ? { valueRatio: ratio } : {}),
       ...(range !== item.valueRange ? { valueRange: range } : {}),
+      ...(timing !== item.valueTiming ? { valueTiming: timing } : {}),
       ...(period !== item.valuePeriod ? { valuePeriod: period } : {}),
       ...(coding !== item.valueCoding ? { valueCoding: coding } : {}),
       ...(concept !== item.valueCodeableConcept ? { valueCodeableConcept: concept } : {}),
@@ -213,6 +204,65 @@ export function quantityAnnotationExtensions(
     result?.push(current);
   }
   return result ?? source;
+}
+function quantityRangeForWire(range: FhirR6Range | undefined, target: "r5" | "r6"): FhirR6Range | undefined {
+  if (!range) return range;
+  const low = target === "r5" ? simpleQuantityForR5(range.low) : simpleQuantityForR6(range.low);
+  const high = target === "r5" ? simpleQuantityForR5(range.high) : simpleQuantityForR6(range.high);
+  const extension = range.extension ? quantityAnnotationExtensions(range.extension, target) : undefined;
+  return low === range.low && high === range.high && extension === range.extension ? range : {
+    ...range, ...(low !== range.low ? { low } : {}), ...(high !== range.high ? { high } : {}),
+    ...(extension !== range.extension ? { extension } : {})
+  };
+}
+function quantityPrimitiveArrayForWire(
+  source: Array<FhirR6PrimitiveElement | null> | undefined, target: "r5" | "r6"
+): Array<FhirR6PrimitiveElement | null> | undefined {
+  let result: Array<FhirR6PrimitiveElement | null> | undefined;
+  for (let index = 0; index < (source?.length ?? 0); index++) {
+    const value = source![index];
+    const current = value ? quantityPrimitiveForWire(value, target)! : value;
+    if (current !== value) result ??= source!.slice(0, index);
+    result?.push(current);
+  }
+  return result ?? source;
+}
+/** Follow declared Timing annotation carriers, without interpreting its schedule
+ * or walking opaque application payloads. Unchanged branches retain identity. */
+function quantityTimingForWire(timing: FhirR6Timing | undefined, target: "r5" | "r6"): FhirR6Timing | undefined {
+  if (!timing) return timing;
+  let result = timing;
+  const set = <K extends keyof FhirR6Timing>(key: K, value: FhirR6Timing[K]) => {
+    if (value === timing[key]) return;
+    if (result === timing) result = { ...timing };
+    result[key] = value;
+  };
+  for (const key of ["extension", "modifierExtension"] as const)
+    if (timing[key]) set(key, quantityAnnotationExtensions(timing[key]!, target));
+  set("code", quantityConceptForWire(timing.code, target));
+  set("_event", quantityPrimitiveArrayForWire(timing._event, target));
+  const repeat = timing.repeat;
+  if (repeat) {
+    let current = repeat;
+    const setRepeat = <K extends keyof FhirR6TimingRepeat>(key: K, value: FhirR6TimingRepeat[K]) => {
+      if (value === repeat[key]) return;
+      if (current === repeat) current = { ...repeat };
+      current[key] = value;
+    };
+    if (repeat.extension) setRepeat("extension", quantityAnnotationExtensions(repeat.extension, target));
+    setRepeat("boundsDuration", target === "r5" ? quantityForR5(repeat.boundsDuration) : quantityFromWire(repeat.boundsDuration));
+    setRepeat("boundsRange", quantityRangeForWire(repeat.boundsRange, target));
+    setRepeat("boundsPeriod", quantityPeriodForWire(repeat.boundsPeriod, target));
+    for (const key of ["startOffset", "endOffset"] as const)
+      setRepeat(key, target === "r5" ? simpleQuantityForR5(repeat[key]) : simpleQuantityForR6(repeat[key]));
+    for (const key of ["_count", "_countMax", "_frequency", "_frequencyMax", "_duration", "_durationMax",
+      "_durationUnit", "_period", "_periodMax", "_periodUnit", "_offset"] as const)
+      if (repeat[key]) setRepeat(key, quantityPrimitiveForWire(repeat[key], target));
+    for (const key of ["_dayOfWeek", "_timeOfDay", "_when"] as const)
+      if (repeat[key]) setRepeat(key, quantityPrimitiveArrayForWire(repeat[key], target));
+    set("repeat", current);
+  }
+  return result;
 }
 function quantityPeriodForWire(
   period: FhirR6Period | undefined, target: "r5" | "r6"

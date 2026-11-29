@@ -108,7 +108,7 @@ export const THAI_COURSE: CourseLanguage = {
   repeatCycle: (interval, exact, count) => {
     if (count === 1) return exact ? `ใช้แผนการใช้ยานี้รวม 1 รอบ (ระยะรอบการใช้ยา: ${interval}).`
       : `รวม 1 รอบ; ระยะรอบการใช้ยา: ${interval}.`;
-    const iterations = count === undefined ? "" : ` จำนวน ${count} รอบ`;
+    const iterations = count === undefined ? "" : ` รวม ${count} รอบ (นับรวมรอบแรก)`;
     return exact
       ? `ทำซ้ำแผนการใช้ยานี้ทุก ${interval}${iterations} (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).`
       : `ระยะรอบการใช้ยา: ${interval}${iterations}.`;

@@ -547,6 +547,17 @@ function pushTextToken(output: LexToken[], surface: SurfaceToken, input: string)
 const DOTTED_DOSE_UNIT_ABBREVIATIONS: Readonly<Record<string, string>> =
   lexicalVocabulary.dottedDoseUnitAbbreviations;
 
+/** Lexical unit punctuation only; the calling constituent licenses continuation. */
+export function dottedDoseUnitAt(tokens: readonly LexToken[], index: number): string | undefined {
+  const token = tokens[index], dot = tokens[index + 1], quantity = tokens[index - 1];
+  if (!token || dot?.lower !== "." || token.sourceEnd !== dot.sourceStart || !quantity) return undefined;
+  const canonical = DOTTED_DOSE_UNIT_ABBREVIATIONS[token.dottedCanonical ?? token.lower];
+  if (!canonical) return undefined;
+  if (quantity.kind === LexKind.Number || quantity.kind === LexKind.NumberRange) return canonical;
+  const qualified = doseComparatorNumberAt(tokens, index - 1, index, quantity.canonical ?? quantity.lower);
+  return qualified?.numericIndex === index - 1 && !qualified.rawUnit ? canonical : undefined;
+}
+
 /** A unit abbreviation may continue into a licensed duration, but its period
  * remains a sentence boundary before independent advice. Locale normalization
  * has already supplied the canonical unit/relation/numeric daughters. */
@@ -557,8 +568,7 @@ function mergeDottedDoseUnitContinuations(tokens: LexToken[], input: string): Le
     let token = tokens[cursor];
     const dot = tokens[cursor + 1];
     if (dot?.lower === "." && token.sourceEnd === dot.sourceStart) {
-      const canonical = DOTTED_DOSE_UNIT_ABBREVIATIONS[token.dottedCanonical ?? token.lower];
-      const quantity = tokens[cursor - 1];
+      const canonical = dottedDoseUnitAt(tokens, cursor);
       const lead = tokens[cursor + 2];
       const durationLead = lead && DURATION_LEAD_TOKENS.has(lead.canonical ?? lead.lower);
       const durationIndex = durationLead ? cursor + 3 : cursor + 2;
@@ -567,11 +577,7 @@ function mergeDottedDoseUnitContinuations(tokens: LexToken[], input: string): Le
       const relativeEnd = tokens[durationIndex + 2];
       const relativeKey = relativeEnd && (relativeEnd.canonical ?? relativeEnd.lower);
       const eventRelation = relativeKey && MEAL_RELATION_BY_TOKEN.get(relativeKey);
-      const qualified = quantity && doseComparatorNumberAt(tokens, cursor - 1, cursor,
-        quantity.canonical ?? quantity.lower);
-      if (canonical && quantity &&
-          (quantity.kind === LexKind.Number || quantity.kind === LexKind.NumberRange ||
-            qualified?.numericIndex === cursor - 1 && !qualified.rawUnit) &&
+      if (canonical &&
           duration && (duration.kind === LexKind.Number || duration.kind === LexKind.NumberRange) &&
           durationUnit && INSTRUCTION_DURATION_UNITS.has(durationUnit.canonical ?? durationUnit.lower) &&
           !(relativeKey && RELATIVE_INTERVAL_TRAILING_RELATIONS.has(relativeKey)) &&

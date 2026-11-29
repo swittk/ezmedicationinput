@@ -23,7 +23,7 @@ import {
   DEFAULT_PRN_REASON_DEFINITIONS, findPrnReasonDefinitionByCoding, normalizePrnReasonKey
 } from "../maps";
 import { SNOMED_SYSTEM } from "../snomed";
-import { standardTimingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
+import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
 import type { RouteCode } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText } from "../advice";
@@ -222,7 +222,7 @@ export function administrationFromClause(
     recurrence!.courseLength = undefined;
     recurrence!.courseLengthRange = undefined;
   }
-  const timingCoding = standardTimingCodingFromSig(s?.timingCode);
+  const timingCoding = timingCodingFromSig(s?.timingCode, s);
   const target = clause.site
     ? {
         text: clause.site.text,

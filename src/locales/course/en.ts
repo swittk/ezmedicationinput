@@ -131,45 +131,11 @@ export function routeCodeFromDisplayText(text: string | undefined, includeOtic: 
   }
   const registered = DEFAULT_ROUTE_SYNONYMS[normalized]?.code;
   if (registered && (includeOtic || registered !== RouteCode["Otic route"])) return registered;
-  if (normalized.includes("nasal")) {
-    return RouteCode["Nasal route"];
-  }
-  if (normalized.includes("inhal")) {
-    return RouteCode["Respiratory tract route (qualifier value)"];
-  }
-  if (normalized.includes("mouth") || normalized.includes("oral")) {
-    return RouteCode["Oral route"];
-  }
-  if (normalized.includes("ophthalm")) {
-    return RouteCode["Ophthalmic route"];
-  }
-  if (normalized.includes("intravitreal")) {
-    return RouteCode["Intravitreal route (qualifier value)"];
-  }
-  if (normalized.includes("topical")) {
-    return RouteCode["Topical route"];
-  }
-  if (normalized.includes("transdermal")) {
-    return RouteCode["Transdermal route"];
-  }
-  if (normalized.includes("subcutaneous") || normalized === "sc" || normalized === "sq") {
-    return RouteCode["Subcutaneous route"];
-  }
-  if (normalized.includes("intramuscular") || normalized === "im") {
-    return RouteCode["Intramuscular route"];
-  }
-  if (normalized.includes("intravenous") || normalized === "iv") {
-    return RouteCode["Intravenous route"];
-  }
-  if (normalized.includes("rectal") || normalized.includes("rectum")) {
-    return RouteCode["Per rectum"];
-  }
-  if (normalized.includes("vagin")) {
-    return RouteCode["Per vagina"];
-  }
-  // Otic text remains an English fallback; Thai requires its existing coded route.
-  if (includeOtic && (normalized.includes("otic") || normalized.includes("ear"))) {
-    return RouteCode["Otic route"];
+  // Match the route head of a qualified label; anatomical modifiers cannot
+  // replace it with another route. Longest registered heads retain specificity.
+  for (let end = normalized.lastIndexOf(" "); end > 0; end = normalized.lastIndexOf(" ", end - 1)) {
+    const code = DEFAULT_ROUTE_SYNONYMS[normalized.slice(0, end)]?.code;
+    if (code) return includeOtic || code !== RouteCode["Otic route"] ? code : undefined;
   }
   return undefined;
 }

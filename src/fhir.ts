@@ -97,7 +97,7 @@ import {
 import { objectValues } from "./utils/object";
 import { arrayIncludes } from "./utils/array";
 import { equalStructuredValues } from "./stable-structure";
-import { standardTimingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
+import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
 
 /** Known modifier: an independent cadence is restricted by unresolved cycle days. */
 export const CYCLE_DAY_ELIGIBILITY_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility";
@@ -550,7 +550,7 @@ export function getTimingClockWindow(
   if (!parts) return undefined;
   const start = parts.find(part => part.url === "start")?.valueTime;
   const end = parts.find(part => part.url === "end")?.valueTime;
-  const clock = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/u;
+  const clock = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/u;
   return start && end && clock.test(start) && clock.test(end) ? {
     start, end, endInclusive: parts.find(part => part.url === "endInclusive")?.valueBoolean ?? true
   } : undefined;
@@ -2017,7 +2017,7 @@ export function serializeCanonicalSchedule(
 
   if (schedule?.timingCode || schedule?.timingText) {
     dosage.timing = dosage.timing ?? {};
-    const timingCoding = standardTimingCodingFromSig(schedule.timingCode);
+    const timingCoding = timingCodingFromSig(schedule.timingCode, schedule);
     // A CodeableConcept.text preserves supported local wording without
     // falsely attaching an HL7 standard identity to non-standard codes.
     dosage.timing.code = timingCoding

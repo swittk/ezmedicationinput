@@ -95,7 +95,7 @@ export function formatCanonicalCourse(
     authored ??= { text: course.instruction ?? "", rendered: false };
     authored.displayText = translated;
   }
-  return formatNativeCourse(course, style, options, compiled, authored);
+  return formatNativeCourse(course, style, defaultFormatOptions(options), compiled, authored);
 }
 
 export function projectCanonicalCourse(course: CanonicalCourse, options?: ParseOptions): {

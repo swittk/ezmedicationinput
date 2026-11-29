@@ -42,11 +42,12 @@ export function shouldJoinAdjacentSourceTokens(left: string, right: string): boo
   );
 }
 
+function matchingMedicationLocaleDetector(text: string): MedicationLocaleDetector | undefined {
+  for (const detector of DETECTORS) if (detector.test(text)) return detector;
+  return undefined;
+}
 export function inferMedicationLocale(text: string, fallback = "en"): string {
-  for (const detector of DETECTORS) {
-    if (detector.test(text)) return detector.locale;
-  }
-  return baseLanguageTag(fallback) ?? fallback.toLowerCase();
+  return matchingMedicationLocaleDetector(text)?.locale ?? baseLanguageTag(fallback) ?? fallback.toLowerCase();
 }
 
 /** Registered source providers retain authored wording. Undetected default
@@ -54,10 +55,8 @@ export function inferMedicationLocale(text: string, fallback = "en"): string {
 export function withMedicationSourceI18n(
   sourceText: string, i18n: Record<string, string> | undefined
 ): Record<string, string> | undefined {
-  const sourceLocale = inferMedicationLocale(sourceText, "en");
-  const registration = DETECTOR_INDEX.get(sourceLocale);
-  const detector = registration && DETECTORS[registration.position];
-  return !detector || detector.preserveSourceI18n === false ? i18n : { ...(i18n ?? {}), [sourceLocale]: sourceText };
+  const detector = matchingMedicationLocaleDetector(sourceText);
+  return !detector || detector.preserveSourceI18n === false ? i18n : { ...(i18n ?? {}), [detector.locale]: sourceText };
 }
 
 // Built-in Thai detector preserves historical auto-detection. Other languages can

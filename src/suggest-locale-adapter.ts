@@ -16,6 +16,8 @@ export interface SuggestLocaleAdapter {
   directRelationSuggestions?(input: string, events: string[],
     acceptsEvent: (relation: string, event: string) => boolean, limit: number): string[] | undefined;
   actionDisplay?(display: string, custom: boolean): string | undefined;
+  allowsAdjacentArgument?(action: string, suffix: string): boolean;
+  prnReasonLocale?(input: string): string | undefined;
   unitSuggestionUsesLocaleLexemes: boolean;
   includeEyeAbbreviations: boolean;
   preferRawSiteMapSurfaces: boolean;
@@ -146,17 +148,21 @@ function directEnglishRelationSuggestions(
   return suggestions.length ? suggestions : undefined;
 }
 
+function englishPrnLead(input: string) {
+  return input.match(/^(.*?\b(?:prn|as needed(?: for)?))(?:\s+([^\s]+))?$/i);
+}
 const EN_ADAPTER: SuggestLocaleAdapter = {
   ...GENERIC_ADAPTER,
   locale: "en",
   directTimeSuggestions,
   directRelationSuggestions: directEnglishRelationSuggestions,
+  prnReasonLocale: (input) => englishPrnLead(input) ? "en" : undefined,
   matchBodySiteInput(input) {
     const match = input.match(/^(.*?(?:\binto\b|\bto\b|\bat\b|\bon\b|\bin\b))\s*(.*)$/iu);
     return match ? { lead: match[1].trim(), partial: (match[2] ?? "").trim() } : undefined;
   },
   directPrnCompletion(input, reasons, limit) {
-    const match = input.match(/^(.*?\b(?:prn|as needed(?: for)?))(?:\s+([^\s]+))?$/i);
+    const match = englishPrnLead(input);
     if (!match) return undefined;
     const partial = (match[2] ?? "").toLowerCase();
     const matches = reasons.filter(reason => reason.startsWith(partial));
@@ -201,6 +207,8 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
   locale: "th",
   directTimeSuggestions,
   acceptsSurface: (surface) => THAI_SCRIPT.test(surface),
+  allowsAdjacentArgument: (action) => THAI_SCRIPT.test(action),
+  prnReasonLocale: (input) => input.includes("เมื่อ") ? "th" : EN_ADAPTER.prnReasonLocale?.(input),
   unitSuggestionUsesLocaleLexemes: true,
   preferRawSiteMapSurfaces: true,
   compactRelationSuggestions: true,

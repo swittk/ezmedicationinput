@@ -431,7 +431,7 @@ function fixedVolumeOverTime(
   // typed lexical contribution; don't reinterpret arbitrary intervening text.
   const possibleRouteToken = context.tokens[start + 2 + unitShift];
   const markedIV = Boolean(possibleRouteToken && available(context, start + 2 + unitShift) &&
-    /^(?:iv|intravenously)$/u.test(normalizeTokenLower(possibleRouteToken)));
+    getRouteMeaning(possibleRouteToken)?.code === RouteCode["Intravenous route"]);
   const shift = (markedIV ? 1 : 0) + unitShift;
   const overToken = context.tokens[start + 2 + shift];
   if (!unit || !overToken) return undefined;

@@ -1642,9 +1642,11 @@ function administrationToWire(
       if (children && priorChildren) {
         const retained: FhirR6Extension[] = [];
         for (const child of children) {
-          const prior = child.url === "low" || child.url === "high"
+          const prior = child.url === "low" || child.url === "high" || child.url === "rangeMetadata"
             ? priorChildren.find(item => item.url === child.url) : undefined;
-          retained.push(prior ? { ...prior, ...child } : child);
+          retained.push(prior && child.url === "rangeMetadata" &&
+            equalStructuredValues(readRetainedField(prior), readRetainedField(child))
+            ? prior : prior ? { ...prior, ...child } : child);
         }
         children = retained;
       }

@@ -1485,7 +1485,7 @@ export function formatCanonicalCourse(
         : startDays === undefined ? undefined : { value: startDays, unit: "d" };
       const point = treatmentBoundaryRangeText(step.start, words, cycleStart) ??
         courseBoundaryPoint(quantity, startAnchor, words, cycleStart) ??
-        (isPreviousPhaseAnchor(step.start?.anchor) ? boundaryEventText(step.start, words, cycleStart) : undefined);
+        boundaryEventText(step.start, words, cycleStart);
       if (point) timing = point;
     }
     if (datedEnd && step.end) {

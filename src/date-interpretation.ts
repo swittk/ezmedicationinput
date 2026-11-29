@@ -60,7 +60,7 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
   const dateLexicon = { ...lexicalSource.calendarDateLexicon, ...configured };
   const relations = { ...TEMPORAL_DATE_RELATION_SOURCES, ...configured.relations };
   const NAMED_MONTHS = new Map<string, number>();
-  for (const entry of dateLexicon.months) for (const form of entry.forms) NAMED_MONTHS.set(form, entry.month);
+  for (const entry of dateLexicon.months) for (const form of entry.forms) NAMED_MONTHS.set(form.toLowerCase(), entry.month);
   const NAMED_MONTH_NAME_SOURCE = "(?:" + [...NAMED_MONTHS.keys()].map(form =>
     form.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|") + ")";
   const TEXTUAL_DMY_DATE_SOURCE = String.raw`\d{1,2}\s+${NAMED_MONTH_NAME_SOURCE}\s+\d{4}`;
@@ -453,11 +453,15 @@ function resolveDatePart(
     };
   }
 
-  const namedMonthDate = part.namedMonth === true;
   const order = effectiveDateOrder(options);
-  const fields = namedMonthDate
-    ? dateFields(source.day, source.month, "DMY")
-    : dateFields(source.day, source.month, order);
+  // A bare day inherits a resolved month, never an additional authored
+  // numeric field. Resolve the donor's own syntax before combining them.
+  const donor = part.month === undefined && inherited?.day !== undefined && inherited.month !== undefined
+    ? dateFields(inherited.day, inherited.month, inherited.namedMonth || inherited.isoYearFirst ? "DMY" : order)
+    : undefined;
+  const fields = part.month === undefined
+    ? donor && dateFields(source.day, donor.month, "DMY")
+    : dateFields(source.day, source.month, part.namedMonth ? "DMY" : order);
   if (!fields) return undefined;
 
   const context = dateContext;
