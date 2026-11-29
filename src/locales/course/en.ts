@@ -146,21 +146,19 @@ export function routeCodeFromDisplayText(text: string | undefined, includeOtic: 
   return undefined;
 }
 
-// Only routes with declared retained technique labels bypass ordinary route
-// grammar for a qualified label. Other qualified route heads keep that grammar.
-const RETAINED_ROUTE_LABEL_CODES = new Set(Object.keys(DEFAULT_ROUTE_SYNONYMS)
-  .map(surface => DEFAULT_ROUTE_SYNONYMS[surface])
-  .filter(route => route.text !== ROUTE_TEXT[route.code])
-  .map(route => route.code));
-
-/** Retain technique wording licensed by the existing route vocabulary. */
-export function retainedRouteDisplayText(text: string | undefined, code?: RouteCode): string | undefined {
-  const label = text?.trim();
+/** Retain authored route detail while leaving recognized route grammar in its owner. */
+export function retainedRouteDisplayText(text: string | undefined, code?: RouteCode): {
+  text: string;
+  kind: "technique" | "qualified" | "authored";
+} | undefined {
+  const label = text?.trim().replace(/\s+/gu, " ");
   if (!label) return undefined;
-  const normalized = label.toLowerCase().replace(/\s+/gu, " ");
+  const normalized = label.toLowerCase();
   const registered = DEFAULT_ROUTE_SYNONYMS[normalized];
-  if (registered) return registered.text === ROUTE_TEXT[registered.code] ? undefined : label;
-  const identity = code ?? routeCodeFromDisplayText(label, true);
-  return identity && RETAINED_ROUTE_LABEL_CODES.has(identity)
-    && normalized !== ROUTE_TEXT[identity]?.toLowerCase() ? label : undefined;
+  if (registered) return registered.text === ROUTE_TEXT[registered.code]
+    ? undefined : { text: label, kind: "technique" };
+  const recognized = routeCodeFromDisplayText(label, true);
+  const identity = code ?? recognized;
+  if (!identity || normalized === ROUTE_TEXT[identity]?.toLowerCase()) return undefined;
+  return { text: label, kind: recognized === identity ? "qualified" : "authored" };
 }

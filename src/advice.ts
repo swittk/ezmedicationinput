@@ -781,7 +781,7 @@ function frameMatches(frame: AdviceFrame, matcher: AdviceFrameMatcher): boolean 
   if (matcher.modality !== undefined && frame.modality !== (matcher.modality ?? undefined)) return false;
   for (const literal of matcher.argLiterals ?? []) {
     if (!frame.args.some(argument => literal.roles.indexOf(argument.role) >= 0 &&
-        (argument.normalized ?? argument.text) === literal.value)) return false;
+        (argument.normalized ?? normalizeAdditionalInstructionKey(argument.text)) === literal.value)) return false;
   }
   if (matcher.relations === null && (frame.relation || frame.args.some(argument => argument.relation))) return false;
   if (matcher.relations) {

@@ -42,6 +42,8 @@ export function normalizeAdministrationTargetCount(value: number | undefined): n
 /** Declared anatomical refinements, independent of their localized labels. */
 const BODY_SITE_REFINEMENTS: Readonly<Record<string, { broader: string; lateralized?: true; unqualified?: string; lateralityCode?: string }>> = {
   "181178004": { broader: "117590005" }, // External auditory canal -> ear-related structure.
+  "368148009": { broader: "127949000", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left elbow -> elbow.
+  "368149001": { broader: "127949000", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right elbow -> elbow.
   "34338003": { broader: "117590005", lateralized: true, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Both ears.
   "40638003": { broader: "81745001", lateralized: true, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Both eyes.
   "1290031003": { broader: "81745001", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left eye.
@@ -128,7 +130,10 @@ function refinesBodySite(code: string, broader: string): boolean {
 function combinedBodySiteRefinement(textCode: string, codedCode: string | undefined): string | undefined {
   for (const code in BODY_SITE_REFINEMENTS) {
     const refinement = BODY_SITE_REFINEMENTS[code];
-    if (refinement.unqualified === textCode && refinement.broader === codedCode) return code;
+    if (refinement.unqualified && (
+      refinement.unqualified === textCode && refinement.broader === codedCode ||
+      refinement.unqualified === codedCode && refinement.broader === textCode
+    )) return code;
   }
   return undefined;
 }

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { formatSig } from "../src/index";
 import { getPrimitiveTranslations } from "../src/fhir-translations";
 import { parseSig } from "./helpers/r5-parser";
-import { FhirDayOfWeek, FhirPeriodUnit, type FhirDosage } from "../src/types";
+import { FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirDosage } from "../src/types";
 
 const SNOMED = "http://snomed.info/sct";
 
@@ -883,5 +883,85 @@ describe("review89 followup fresh clinical wording", () => {
         }
       }
     }
+  });
+});
+
+
+describe("review65 route qualifier and Thai clock fidelity", () => {
+  const persist = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const views = (wire: FhirR6DosageInstruction) => {
+    const native = importCanonicalCourse(wire), projected = projectCanonicalCourse(native);
+    return [wire, native, persist(projected.fhir), persist(projected.fhirNext)];
+  };
+  const core = { doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+  it.each([
+    { text: "IM injection in the left deltoid", code: RouteCode["Intramuscular route"], en: "intramuscularly", th: "เข้ากล้ามเนื้อ" },
+    { text: "SC injection in the abdomen", code: RouteCode["Subcutaneous route"], en: "subcutaneously", th: "ใต้ผิวหนัง" },
+    { text: "intranasal spray", code: RouteCode["Nasal route"], en: "nasal route", th: "ทางจมูก" },
+    { text: "ophthalmic left eye", code: RouteCode["Ophthalmic route"], en: "in the eye", th: "ตา" },
+    { text: "Oral\tinhalation via nebulizer", code: RouteCode["Respiratory tract route (qualifier value)"], en: "via inhalation", th: "สูด" },
+    { text: "Topical to nasal bridge", code: RouteCode["Topical route"], en: "topically", th: "บริเวณผิวหนัง" }
+  ])("retains the only supplied qualified route wording: $text", ({ text, code, en, th }) => {
+    for (const coded of [false, true]) {
+      const route = { text, ...(coded ? { coding: [{ system: SNOMED, code }] } : {}),
+        extension: [{ url: "urn:clinic:route-note", valueString: "Keep the supplied label" }] };
+      const wire: FhirR6DosageInstruction = { step: [{ component: [{ ...core, route }] }] };
+      const before = JSON.stringify(wire);
+      for (const input of views(wire)) for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const english = formatSig(input, "long", { locale: "en", realizationMode });
+        const thai = formatSig(input, "long", { locale: "th", realizationMode });
+        expect(english).toContain(en); expect(thai).toContain(th);
+        expect(english).toContain(text.replace(/\s+/gu, " "));
+        expect(thai).toContain(text.replace(/\s+/gu, " "));
+        expect(english).toContain("1 mL"); expect(thai).toContain("1 มิลลิลิตร");
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].component[0].route).toEqual(route);
+      }
+      expect(JSON.stringify(wire)).toBe(before);
+    }
+  });
+
+  it("keeps declared infusion route wording beside an authored catheter qualifier", () => {
+    const text = "IV infusion through the left forearm catheter";
+    const route = { text, coding: [{ system: SNOMED, code: RouteCode["Intravenous route"] }] };
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{ ...core, method: { text: "Infuse" }, route }] }] };
+    const before = JSON.stringify(wire);
+    for (const input of views(wire)) {
+      expect(formatSig(input, "long", { locale: "en" })).toContain(text);
+      const thai = formatSig(input, "long", { locale: "th" });
+      expect(thai).toContain("ทางหลอดเลือดดำแบบหยด");
+      expect(thai).toContain(text);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].component[0].route).toEqual(route);
+    }
+    expect(JSON.stringify(wire)).toBe(before);
+  });
+
+  it.each([
+    ["IM", "Inject 1 mL intramuscularly once daily.", "ฉีดครั้งละ 1 มิลลิลิตร เข้ากล้ามเนื้อ วันละครั้ง."],
+    ["IV push", "Inject 1 mL via IV push once daily.", "ฉีดครั้งละ 1 มิลลิลิตร IV push วันละครั้ง."]
+  ])("keeps the exact stock or technique route %s", (text, english, thai) => {
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{ ...core, route: { text } }] }] };
+    for (const input of views(wire)) {
+      expect(formatSig(input, "long", { locale: "en" })).toBe(english);
+      expect(formatSig(input, "long", { locale: "th" })).toBe(thai);
+    }
+  });
+
+  it.each([
+    ["08:00:30", "08:00:30"], ["08:00:01", "08:00:01"], ["08:00:00.5", "08:00:00.5"],
+    ["08:00:00", "08:00"], ["08:00:00.000", "08:00"]
+  ])("retains meaningful Thai clock precision for %s", (clock, shown) => {
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { timeOfDay: [clock, "20:15:45"] } }
+    }] }] };
+    const before = JSON.stringify(wire);
+    for (const input of views(wire)) {
+      expect(formatSig(input, "short", { locale: "th" })).toContain(`${shown},20:15:45`);
+      expect(formatSig(input, "long", { locale: "th" })).toContain(`เวลา ${shown}, 20:15:45`);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].component[0].timing?.repeat?.timeOfDay)
+        .toEqual([clock, "20:15:45"]);
+    }
+    expect(JSON.stringify(wire)).toBe(before);
   });
 });

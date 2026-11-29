@@ -267,7 +267,7 @@ export function parseBodySiteSpatialRelationExtension(
     ["sourceTextSource", sourceNode]
   ] as const) {
     if (!node) continue;
-    if (field === "targetTextSource" && targetConcept?.text !== undefined) {
+    if (field === "targetTextSource") {
       textSources[field] = node;
       continue;
     }

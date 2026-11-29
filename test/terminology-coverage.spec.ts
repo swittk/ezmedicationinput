@@ -612,12 +612,13 @@ describe("round78 configured spatial Coding", () => {
 
 describe("review51 broader anatomy with selected laterality", () => {
   it.each([
-    ["16982005", "left shoulder", "ไหล่ซ้าย"],
-    ["91774008", "right shoulder", "ไหล่ขวา"]
-  ])("keeps the exact anatomy relation for site Coding %s", (code, english, thai) => {
+    { code: "16982005", text: "left shoulder", english: "left shoulder", thai: "ไหล่ซ้าย" },
+    { code: "91775009", text: undefined, english: "left shoulder", thai: "ไหล่ซ้าย" },
+    { code: "91774008", text: undefined, english: "right shoulder", thai: "ไหล่ขวา" }
+  ])("keeps the exact anatomy relation for site Coding $code with text $text", ({ code, text, english, thai }) => {
     const row: FhirDosage = {
       method: { text: "Apply" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
-      site: { text: english, coding: [{ system: SNOMED, code }],
+      site: { ...(text ? { text } : {}), coding: [{ system: SNOMED, code }],
         extension: [{ url: "urn:clinic:site-note", valueString: "Retain side wording" }] }
     };
     const before = JSON.stringify(row);
@@ -627,10 +628,10 @@ describe("review51 broader anatomy with selected laterality", () => {
       const th = formatSig(input, "long", { locale: "th" });
       expect(en).toContain(english);
       expect(en).toContain("1 g");
-      expect(en).not.toMatch(code === "16982005" ? /right shoulder|both shoulders/iu : /left shoulder|both shoulders/iu);
+      expect(en).not.toMatch(english === "left shoulder" ? /right shoulder|both shoulders/iu : /left shoulder|both shoulders/iu);
       expect(th).toContain(thai);
       expect(th).toContain("1 g");
-      expect(th).not.toMatch(code === "16982005" ? /ไหล่ขวา|ไหล่ทั้งสอง/u : /ไหล่ซ้าย|ไหล่ทั้งสอง/u);
+      expect(th).not.toMatch(english === "left shoulder" ? /ไหล่ขวา|ไหล่ทั้งสอง/u : /ไหล่ซ้าย|ไหล่ทั้งสอง/u);
       expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].site?.extension).toEqual(row.site?.extension);
     }
     expect(JSON.stringify(row)).toBe(before);
@@ -826,4 +827,92 @@ it("preserves authored lower-eyelid plurality without inventing bilateral admini
     expect(input).toEqual(before);
   }
   expect(raw).toEqual(original);
+});
+
+
+describe("review65 anatomical selection and spatial carriers", () => {
+  const persist = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  for (const side of ["left", "right"] as const) it.each([false, true])(
+    `selects only the ${side} elbow with postcoordinated vocabulary=%s`, postcoordinated => {
+      const selectedCode = side === "left" ? "368148009" : "368149001";
+      const postcoordinatedCode = `127949000:272741003=${side === "left" ? "7771000" : "24028007"}`;
+      const options: ParseOptions | undefined = postcoordinated ? { siteCodeMap: {
+        [`${side} elbow`]: { text: `${side} elbow`, coding: { system: SNOMED, code: postcoordinatedCode } }
+      } } : undefined;
+      const source = `Apply to both elbows daily; skip the ${side}-elbow dose on Fridays`;
+      const parsed = parsePublicSig(source, options);
+      for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
+        const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+        expect(rows).toHaveLength(2);
+        const selected = rows.find(row => row.site?.text === `${side} elbow`)!;
+        const opposite = rows.find(row => row.site?.text === `${side === "left" ? "right" : "left"} elbow`)!;
+        expect(selected).toBeDefined(); expect(opposite).toBeDefined();
+        expect([selectedCode, postcoordinatedCode]).toContain(selected.site?.coding?.[0].code);
+        expect(selected.timing?.repeat?.dayOfWeek).toEqual(["mon", "tue", "wed", "thu", "sat", "sun"]);
+        expect(opposite.timing?.repeat?.dayOfWeek).toBeUndefined();
+      }
+      expect(parsed.meta.canonical.course?.instruction).toBe(source);
+    });
+
+  it("keeps an unselected bilateral elbow administration intact", () => {
+    const parsed = parsePublicSig("Apply to both elbows daily");
+    expect(parsed.fhir).toHaveLength(1);
+    expect(parsed.fhir[0].site?.coding?.[0].code).toBe("127949000:272741003=51440002");
+    expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+  });
+
+  it.each([
+    { text: "left ear", code: "181178004", en: "left ear canal", th: "ช่องหูซ้าย" },
+    { text: "right ear", code: "181178004", en: "right ear canal", th: "ช่องหูขวา" },
+    { text: "ear canal", code: "89644007", en: "left ear canal", th: "ช่องหูซ้าย" },
+    { text: "ear canal", code: "25577004", en: "right ear canal", th: "ช่องหูขวา" },
+    { text: "left foot", code: "362804005", en: "left heel", th: "ส้นเท้าซ้าย" },
+    { text: "right foot", code: "362804005", en: "right heel", th: "ส้นเท้าขวา" },
+    { text: "left ear", code: "368566007", en: "right ear canal", th: "ช่องหูขวา" },
+    { text: "clinician-marked area beside the ear", code: "181178004", en: "clinician-marked area beside the ear", th: "ช่องหู" }
+  ])("combines compatible anatomy without rewriting $text / $code", ({ text, code, en, th }) => {
+    const site = { text, coding: [{ system: SNOMED, code, _code: { id: "authored-site-code" } }],
+      extension: [{ url: "urn:clinic:site-note", valueString: "retain both supplied fields" }] };
+    const core = { method: { text: "Apply" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }] };
+    const row: FhirDosage = { ...core, site };
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{ ...core, site: { concept: site } }] }] };
+    for (const supplied of [row, wire]) {
+      const before = JSON.stringify(supplied), native = importCanonicalCourse(supplied);
+      const output = projectCanonicalCourse(native);
+      for (const input of [native, persist(output.fhir), persist(output.fhirNext)]) {
+        expect(formatSig(input, "long", { locale: "en" })).toContain(en);
+        expect(formatSig(input, "long", { locale: "th" })).toContain(th);
+        const projected = projectCanonicalCourse(importCanonicalCourse(input));
+        expect(projected.fhir[0].site).toEqual(site);
+        expect(projected.fhirNext.step![0].component[0].site?.concept).toEqual(site);
+      }
+      expect(JSON.stringify(supplied)).toBe(before);
+    }
+  });
+
+  for (const conceptText of [undefined, "", "forearm region"]) it.each(["left forearm", ""])(
+    `keeps the separate spatial targetText %s beside concept text ${conceptText}`, targetText => {
+      const target = { coding: [{ system: SNOMED, code: "14975008" }],
+        ...(conceptText !== undefined ? { text: conceptText } : {}) };
+      const supplied = { url: "urn:ezmedicationinput:body-site-spatial-relation", extension: [
+        { url: "relationText", valueString: "below" },
+        { url: "target", valueCodeableConcept: target },
+        { url: "targetText", valueString: targetText },
+        { url: "urn:clinic:spatial-note", valueString: "unknown retained child" }
+      ] };
+      const before = JSON.stringify(supplied), decoded = parseBodySiteSpatialRelationExtension({ extension: [supplied] })!;
+      expect(decoded.targetText).toBe(targetText);
+      expect(buildBodySiteSpatialRelationExtension(decoded)).toEqual(supplied);
+      expect(JSON.stringify(supplied)).toBe(before);
+    });
+
+  it("keeps concept-only spatial wording in its original carrier", () => {
+    const target = { text: "left forearm", coding: [{ system: SNOMED, code: "14975008" }] };
+    const supplied = { url: "urn:ezmedicationinput:body-site-spatial-relation", extension: [
+      { url: "relationText", valueString: "below" }, { url: "target", valueCodeableConcept: target }
+    ] };
+    const decoded = parseBodySiteSpatialRelationExtension({ extension: [supplied] })!;
+    expect(decoded.targetText).toBe("left forearm");
+    expect(buildBodySiteSpatialRelationExtension(decoded)).toEqual(supplied);
+  });
 });

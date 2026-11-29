@@ -1445,52 +1445,48 @@ function isOralRouteThai(clause: CanonicalSigClause): boolean {
 function buildRoutePhraseThai(
   clause: CanonicalSigClause,
   grammar: ThaiRouteGrammar,
-  hasSite: boolean
+  hasSite: boolean,
+  configuredRoutePhrase?: string
 ): string | undefined {
   const retained = retainedRouteDisplayText(clause.route?.text, clause.route?.code);
-  if (retained) return retained;
-  if (grammar.verb === "รับประทาน" && isOralRouteThai(clause)) {
-    return undefined;
+  if (retained?.kind === "authored" || retained?.kind === "technique" && configuredRoutePhrase === undefined) {
+    return retained.text;
   }
-  if (typeof grammar.routePhrase === "function") {
-    return grammar.routePhrase({ hasSite, clause });
+  let phrase = configuredRoutePhrase;
+  if (phrase === undefined) {
+    if (grammar.verb === "รับประทาน" && isOralRouteThai(clause)) {
+      phrase = undefined;
+    } else if (typeof grammar.routePhrase === "function") {
+      phrase = grammar.routePhrase({ hasSite, clause });
+    } else if (typeof grammar.routePhrase === "string") {
+      phrase = grammar.routePhrase;
+    } else {
+      const text = clause.route?.text?.trim();
+      const normalized = text?.toLowerCase();
+      if (normalized?.startsWith("by ") || normalized?.startsWith("per ") || normalized?.startsWith("via ")) {
+        phrase = text;
+      } else if (normalized === "oral") {
+        phrase = "ทางปาก";
+      } else if (normalized === "intravenous") {
+        phrase = "เข้าหลอดเลือดดำ";
+      } else if (normalized === "intramuscular") {
+        phrase = "เข้ากล้ามเนื้อ";
+      } else if (normalized === "subcutaneous") {
+        phrase = "เข้าใต้ผิวหนัง";
+      } else if (normalized === "topical") {
+        phrase = "บริเวณผิวหนัง";
+      } else if (normalized === "transdermal") {
+        phrase = "แบบแผ่นแปะผิวหนัง";
+      } else if (normalized === "intranasal" || normalized === "nasal") {
+        phrase = "ทางจมูก";
+      } else if (!normalized?.includes("inhal")) {
+        phrase = text;
+      }
+    }
   }
-  if (typeof grammar.routePhrase === "string") {
-    return grammar.routePhrase;
-  }
-  const text = clause.route?.text?.trim();
-  if (!text) {
-    return undefined;
-  }
-  const normalized = text.toLowerCase();
-  if (normalized.startsWith("by ") || normalized.startsWith("per ") || normalized.startsWith("via ")) {
-    return text;
-  }
-  if (normalized === "oral") {
-    return "ทางปาก";
-  }
-  if (normalized === "intravenous") {
-    return "เข้าหลอดเลือดดำ";
-  }
-  if (normalized === "intramuscular") {
-    return "เข้ากล้ามเนื้อ";
-  }
-  if (normalized === "subcutaneous") {
-    return "เข้าใต้ผิวหนัง";
-  }
-  if (normalized === "topical") {
-    return "บริเวณผิวหนัง";
-  }
-  if (normalized === "transdermal") {
-    return "แบบแผ่นแปะผิวหนัง";
-  }
-  if (normalized === "intranasal" || normalized === "nasal") {
-    return "ทางจมูก";
-  }
-  if (normalized.includes("inhal")) {
-    return undefined;
-  }
-  return text;
+  return retained?.kind === "qualified"
+    ? phrase ? `${phrase} (${retained.text})` : retained.text
+    : phrase;
 }
 
 function appendSiteRestrictionsThai(
@@ -1966,6 +1962,17 @@ function formatAsNeededThai(
   return reason ? `${lead}${reason}` : `${lead}จำเป็น`;
 }
 
+/** Whole-minute clocks keep their compact form; supplied nonzero seconds
+ * retain their precision in both Thai previews. */
+function formatAdministrationClockThai(time: string): string | undefined {
+  const parts = time.split(":");
+  const hours = Number(parts[0]), minutes = Number(parts[1]);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return undefined;
+  const clock = `${hours < 10 ? "0" : ""}${hours}:${minutes < 10 ? "0" : ""}${minutes}`;
+  const seconds = parts[2];
+  return seconds && Number(seconds) !== 0 ? `${clock}:${seconds}` : clock;
+}
+
 function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THAI_COURSE,
   resolvedMethod?: MedicationInstructionActionDefinition): string {
   const schedule = scheduleOf(clause);
@@ -2019,7 +2026,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (schedule.timeOfDay?.length) {
     const times: string[] = [];
     for (const time of schedule.timeOfDay) {
-      times.push(time.slice(0, 5));
+      times.push(formatAdministrationClockThai(time) ?? time.slice(0, 5));
     }
     parts.push(times.join(","));
   }
@@ -2167,7 +2174,7 @@ function formatLongThai(
     explicitDosePart
   )
     ? undefined
-    : configuredRoutePhrase ?? buildRoutePhraseThai(clause, grammar, Boolean(sitePart));
+    : buildRoutePhraseThai(clause, grammar, Boolean(sitePart), configuredRoutePhrase);
   const standaloneOccurrenceCount = describeStandaloneOccurrenceCountThai(schedule);
   const alternateEventCadence = options?.realizationMode !== "roundtrip"
     ? describeAlternateEventCadenceThai(schedule)
@@ -2186,15 +2193,8 @@ function formatLongThai(
   if (schedule.timeOfDay?.length) {
     const timeStrings: string[] = [];
     for (const time of schedule.timeOfDay) {
-      const parts = time.split(":");
-      const hours = Number(parts[0]);
-      const minutes = Number(parts[1]);
-      if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
-        continue;
-      }
-      const displayMinutes = minutes < 10 ? `0${minutes}` : `${minutes}`;
-      const displayHours = hours < 10 ? `0${hours}` : `${hours}`;
-      timeStrings.push(`${displayHours}:${displayMinutes}`);
+      const clock = formatAdministrationClockThai(time);
+      if (clock) timeStrings.push(clock);
     }
     if (timeStrings.length) {
       clockPart = `เวลา ${timeStrings.join(", ")}`;

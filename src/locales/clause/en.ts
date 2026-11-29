@@ -603,11 +603,13 @@ function buildRoutePhrase(
   hasSite: boolean
 ): string | undefined {
   const retained = retainedRouteDisplayText(clause.route?.text, clause.route?.code);
-  if (!retained) {
-    if (typeof grammar.routePhrase === "function") return grammar.routePhrase({ hasSite, clause });
-    if (typeof grammar.routePhrase === "string") return grammar.routePhrase;
+  if (!retained || retained.kind === "qualified") {
+    const phrase = typeof grammar.routePhrase === "function"
+      ? grammar.routePhrase({ hasSite, clause }) : grammar.routePhrase;
+    if (retained && phrase) return `${phrase} (${retained.text})`;
+    if (!retained && grammar.routePhrase !== undefined) return phrase;
   }
-  const text = retained ?? (clause.route?.text?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]));
+  const text = retained?.text ?? (clause.route?.text?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]));
   if (!text) {
     return undefined;
   }

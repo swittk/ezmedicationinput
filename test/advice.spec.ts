@@ -2094,3 +2094,44 @@ describe("review semantic mixed-language site coordination", () => {
       .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object, text: "eye and the container" }));
   });
 });
+
+
+describe("review65 comparison and scoped warning fidelity", () => {
+  const persist = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const comparisons = [["≤", "le"], ["≥", "ge"], ["<=", "le"], [">=", "ge"],
+    ["<", "lt"], [">", "gt"], ["=", "eq"], ["==", "eq"]] as const;
+  for (const lead of ["Take 1 tablet only if", "รับประทาน 1 เม็ด เฉพาะเมื่อ"]) {
+    it.each(comparisons)(`retains a typed %s threshold after ${lead}`, (symbol, operation) => {
+      const source = `${lead} systolic BP ${symbol} 100 mmHg`;
+      const parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
+        const native = importCanonicalCourse(input);
+        expect(native.stages[0].administrations[0].predicate).toMatchObject({
+          kind: "measurement", name: "systolic bp", operation, value: 100, unit: "mmHg"
+        });
+        const projected = projectCanonicalCourse(native);
+        expect(projected.fhirNext.step![0].component[0].condition).toContainEqual(expect.objectContaining({
+          operation, valueQuantity: expect.objectContaining({ value: 100, unit: "mmHg" })
+        }));
+        expect(projected.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, code: "15054000" });
+        expect(parsed.meta.canonical.course?.instruction).toBe(source);
+      }
+    });
+  }
+
+  it.each(["affected", "Affected", "AFFECTED", "severely affected", "unaffected"])(
+    "retains exact scoped warning meaning for If %s", condition => {
+      const source = `May cause drowsiness. If ${condition} do not drive or operate machinery.`;
+      const parsed = parsePublicSig(source);
+      expect(parsed.meta.canonical.course?.instruction).toBe(source);
+      for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
+        const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+        const codes: string[] = [];
+        for (const row of rows) for (const instruction of row.additionalInstruction ?? [])
+          for (const coding of instruction.coding ?? []) if (coding.code) codes.push(coding.code);
+        expect(codes).toContain("418639000");
+        if (condition.toLowerCase() === "affected") expect(codes).toContain("418954008");
+        else expect(codes).not.toContain("418954008");
+      }
+    });
+});
