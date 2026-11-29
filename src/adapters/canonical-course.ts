@@ -524,8 +524,7 @@ export function safetyToWire(
   policy: CanonicalSafety | undefined,
   source: FhirR6DosageSafety | undefined,
   limits?: CanonicalDoseLimit[],
-  inferCoding = false,
-  periodCoding?: ReadonlyMap<number, string>
+  inferCoding = false
 ): FhirR6DosageSafety | undefined {
   if (!policy && limits === undefined) return undefined;
   const output: FhirR6DosageSafety = { ...source };
@@ -533,7 +532,7 @@ export function safetyToWire(
   else output.ifExceeded = policy.ifExceeded;
   const known = limits ?? policy?.limits;
   if (known?.length) {
-    output.doseLimit = known.map((limit, index) => {
+    output.doseLimit = known.map((limit) => {
       const saved = limit.provenance as FhirR6DoseLimit | undefined;
       // R6 value[x] is an exclusive choice: never resurrect a stale source
       // valueQuantity when an integer/expression was explicitly edited.
@@ -548,8 +547,8 @@ export function safetyToWire(
         denominator: _ratioDenominator,
         ...metadata
       } = (saved ?? {}) as FhirR6DoseLimit & { numerator?: unknown; denominator?: unknown };
-      const periodUnit = (inferCoding || _ratioDenominator !== undefined || periodCoding?.has(index)) &&
-        limit.period && !limit.period.system && !limit.period.code ? getQuantityDurationUnit(limit.period) : undefined;
+      const periodUnit = (inferCoding || _ratioDenominator !== undefined) && limit.period && !limit.period.system && !limit.period.code
+        ? getQuantityDurationUnit(limit.period) : undefined;
       const period = periodUnit
         ? { ...limit.period, system: "http://unitsofmeasure.org", code: periodUnit }
         : limit.period;
@@ -1494,46 +1493,6 @@ export function selectR5Maximum(
   return current;
 }
 
-/** A recognized uncoded R5 Ratio denominator gains the R6 Duration identity.
- * Retain only that projection delta on the existing inert source envelope;
- * the active quantity and its authored primitive metadata remain independent. */
-function r5PeriodCodingSources(extension: readonly FhirR6Extension[] | undefined): Map<number, string> | undefined {
-  let result: Map<number, string> | undefined;
-  for (const source of extension ?? []) {
-    if (source.url !== DOSAGE_RECONCILIATION_SOURCE_URL) continue;
-    for (const field of source.extension ?? []) {
-      if (field.url !== "r5PeriodCoding") continue;
-      const index = field.extension?.find(item => item.url === "limitIndex")?.valueInteger;
-      const code = field.extension?.find(item => item.url === "code")?.valueCode;
-      if (index !== undefined && code !== undefined) (result ??= new Map()).set(index, code);
-    }
-  }
-  return result;
-}
-
-function retainR5PeriodCoding(
-  output: Record<string, unknown>, limits: readonly CanonicalDoseLimit[], projected: FhirR6DosageSafety | undefined
-): void {
-  const extension = output.extension as FhirR6Extension[] | undefined;
-  const prior = r5PeriodCodingSources(extension);
-  let retained: FhirR6Extension[] | undefined;
-  for (let index = 0; index < limits.length; index++) {
-    const limit = limits[index];
-    if (limit.scope !== "period" || !limit.period || limit.period.system !== undefined || limit.period.code !== undefined)
-      continue;
-    const denominator = (limit.provenance as FhirRatio | undefined)?.denominator;
-    const period = projected?.doseLimit?.[index]?.period;
-    if (!denominator || denominator.system !== undefined || denominator.code !== undefined ||
-        period?.system !== "http://unitsofmeasure.org" || period.code === undefined || prior?.get(index) === period.code)
-      continue;
-    (retained ??= []).push({ url: "r5PeriodCoding", extension: [
-      { url: "limitIndex", valueInteger: index }, { url: "code", valueCode: period.code }
-    ] });
-  }
-  if (retained) output.extension = [...(extension ?? []),
-    { url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: retained }];
-}
-
 /** Shared wire serializer for current maxima and retained R5 edit baselines. */
 export function periodMaximumToR5(amount: CanonicalMeasure, period: CanonicalMeasure, source?: object): FhirRatio {
   const { scope: _scope, _scope: _scopeMetadata, valueQuantity: _amount, valueInteger: _count, _valueInteger: _countMetadata,
@@ -2242,10 +2201,7 @@ function administrationToWire(
     const safetySource = source?.safety ??
       (a.provenance?.format === "r5" ? (a.provenance.data as EzDosage).safety : undefined);
     const limits = a.limits ?? (safetySource?.doseLimit !== undefined ? [] : undefined);
-    const periodCoding = limits?.length ? r5PeriodCodingSources(output.extension as FhirR6Extension[] | undefined) : undefined;
-    const safety = safetyToWire(a.safety, safetySource, limits, Boolean(clause), periodCoding);
-    assign(output, "safety", safety);
-    if (a.provenance?.format === "r5" && limits?.length) retainR5PeriodCoding(output, limits, safety);
+    assign(output, "safety", safetyToWire(a.safety, safetySource, limits, Boolean(clause)));
   } else {
     delete output.excludedDates;
     delete output.safety;
@@ -2255,7 +2211,6 @@ function administrationToWire(
     let periodLimits: FhirRatio[] | undefined;
     let administrationMaximum: R5MaximumSelection | undefined, lifetimeMaximum: R5MaximumSelection | undefined;
     const limits = a.limits ?? [];
-    const periodCoding = limits.length ? r5PeriodCodingSources(output.extension as FhirR6Extension[] | undefined) : undefined;
     const dose = limits.length > 1 ? r5MaximumDoseBasis(output.doseAndRate as FhirDosage["doseAndRate"]) : undefined;
     for (let index = 0; index < limits.length; index++) {
       const limit = limits[index];
@@ -2273,14 +2228,6 @@ function administrationToWire(
             ? { system: "http://unitsofmeasure.org", code: limit.period.unit }
             : {}),
         };
-        // Restore only the identity introduced by this projection. Numerical
-        // values, authored companions and an independently supplied code stay
-        // with the existing live quantity/Ratio conversion owners.
-        const inferredCode = periodCoding?.get(index);
-        if (inferredCode !== undefined && period.system === "http://unitsofmeasure.org" && period.code === inferredCode) {
-          delete period.system;
-          delete period.code;
-        }
         (periodLimits ??= []).push(periodMaximumToR5(amount, period, limit.provenance));
       } else if (limit.scope === "administration")
         administrationMaximum = selectR5Maximum(administrationMaximum, amount, index, dose);

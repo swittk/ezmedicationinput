@@ -6781,7 +6781,9 @@ describe("round 21 external boundary preservation", () => {
     expect(r5[0].maxDosePerPeriod?.[0]).toEqual({ ...ratio, numerator: { value: 3, unit: "tab" } });
     const r6 = courseToR6(native);
     expect(r6.step![0].component[0].safety!.doseLimit![0]).not.toHaveProperty("numerator");
-    expect(toFhirR5Dosages(persist(r6))[0].maxDosePerPeriod?.[0]).toEqual(r5[0].maxDosePerPeriod![0]);
+    expect(toFhirR5Dosages(persist(r6))[0].maxDosePerPeriod?.[0]).toEqual({ ...ratio,
+      numerator: { value: 3, unit: "tab" },
+      denominator: { ...ratio.denominator, system: "http://unitsofmeasure.org", code: "d" } });
   });
 
   it("keeps Ratio metadata through the editable R5 safety view and a persisted edit", () => {
@@ -7583,7 +7585,8 @@ describe("round59 interop live wire ownership", () => {
           expect(rows[0].maxDosePerPeriod).toBeUndefined();
           const retained = rows[0].extension!.find(item => item.url === R5_SOURCE_ONLY_MAXIMUM_URL)!;
           expect(readRetainedField(retained)).toEqual(ratio);
-        } else expect(rows[0].maxDosePerPeriod).toEqual([ratio]);
+        } else expect(rows[0].maxDosePerPeriod).toEqual([{ ...ratio,
+          denominator: { ...ratio.denominator, system: "http://unitsofmeasure.org", code: "d" } }]);
         expect(rows[0].extension).toContainEqual(note);
         expect(calculateTotalUnits({ dosage: wire, ...options,
           durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
@@ -8638,7 +8641,11 @@ describe("round64 preserved R5 list and replacement ownership", () => {
     const last = { id: "last", numerator: q(2), denominator: { value: 8, unit: "h" } };
     const row: FhirDosage = { doseAndRate: [{ doseQuantity: q(1) }], maxDosePerPeriod: [first, note, last] };
     const reopened = toDosageDetails(persist([row]));
-    expect(toFhirR5Dosages(reopened)[0].maxDosePerPeriod).toEqual([first, note, last]);
+    expect(toFhirR5Dosages(reopened)[0].maxDosePerPeriod).toEqual([
+      { ...first, denominator: { ...first.denominator, system: "http://unitsofmeasure.org", code: "d" } },
+      note,
+      { ...last, denominator: { ...last.denominator, system: "http://unitsofmeasure.org", code: "h" } }
+    ]);
   });
 
   it.each([false, true])("keeps an unchanged step modifier wrapper before unrelated extensions (annotated %s)", annotated => {

@@ -6418,8 +6418,10 @@ describe("current course bounds and measured execution", () => {
     }
     expect({ row, context }).toStrictEqual(original);
     const saved = toFhirR5Dosages(fresh(toDosageDetails([fresh(row)])))[0];
-    for (const field of ["text", "maxDosePerAdministration", "maxDosePerPeriod"] as const)
+    for (const field of ["text", "maxDosePerAdministration"] as const)
       expect(saved[field]).toEqual(row[field]);
+    expect(saved.maxDosePerPeriod).toEqual([{ ...row.maxDosePerPeriod![0],
+      denominator: { ...row.maxDosePerPeriod![0].denominator, system: ucum, code: "h" } }]);
     if (kind === "approximate") {
       const { comparator: _comparator, ...quantity } = row.doseAndRate![0].rateQuantity!;
       expect(saved.doseAndRate).toEqual([{ rateQuantity: { ...quantity, extension: [{
