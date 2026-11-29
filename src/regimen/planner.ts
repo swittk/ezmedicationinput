@@ -2,7 +2,7 @@ import { inferMedicationLocale } from "../locale-detection";
 import { lexInput } from '../lexer/lex';
 import { containsCalendarExclusionCue, matchCalendarExclusion } from '../hpsg/rules/condition-rules';
 import { medicationConditionLexicalFeatures } from '../medication-condition';
-import { parseMedicationGuard } from '../hpsg/constructions';
+import { parseMedicationGuards } from '../hpsg/constructions';
 import { findMedicationDateListSpans } from '../date-interpretation';
 import {
   annotateLexTokens,
@@ -349,15 +349,15 @@ function withOrdinalWeekStageBoundaries(
     );
 }
 
-function medicationGuardWithMultipleDoseCandidates(
+function medicationGuardsWithMultipleDoseCandidates(
   sites: readonly BoundarySite[],
-  guardForInput: () => ReturnType<typeof parseMedicationGuard>
+  guardsForInput: () => ReturnType<typeof parseMedicationGuards>
 ) {
   let doseCandidates = 0;
   for (const site of sites) {
     if (site.kind !== 'adjacent-dose') continue;
     doseCandidates += 1;
-    if (doseCandidates > 1) return guardForInput();
+    if (doseCandidates > 1) return guardsForInput();
   }
   return undefined;
 }
@@ -583,20 +583,14 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   const hasGuardBoundaryCandidate = sites.some(site => site.kind === 'coordination' ||
     site.kind === 'punctuation' && (site.surface === ';' || site.surface === '.') &&
     frontedGuardLead.test(input.slice(tokens[site.rightIndex]?.sourceStart ?? input.length)));
-  let guardEvaluated = false;
-  let guard: ReturnType<typeof parseMedicationGuard>;
-  const guardForInput = () => {
-    if (!guardEvaluated) {
-      guard = parseMedicationGuard(input, tokens, undefined, options);
-      guardEvaluated = true;
-    }
-    return guard;
-  };
-  const clinicalGuard = hasGuardBoundaryCandidate
-    ? guardForInput()
-    : medicationGuardWithMultipleDoseCandidates(sites, guardForInput);
-  const alternative = clinicalGuard?.alternative;
-  if (alternative) sites = withAlternativeBoundary(input, tokens, sites, alternative, clinicalGuard!.condition);
+  let guards: ReturnType<typeof parseMedicationGuards> | undefined;
+  const guardsForInput = () => guards ??= parseMedicationGuards(input, tokens, options);
+  const clinicalGuards = hasGuardBoundaryCandidate
+    ? guardsForInput()
+    : medicationGuardsWithMultipleDoseCandidates(sites, guardsForInput);
+  if (clinicalGuards) for (const guard of clinicalGuards) {
+    if (guard.alternative) sites = withAlternativeBoundary(input, tokens, sites, guard.alternative, guard.condition);
+  }
   const dateSpans = findMedicationDateListSpans(input, options);
   const customSiteHints = buildCustomSiteHints(options?.siteCodeMap);
   const evidence = new EvidenceContext(
@@ -751,12 +745,11 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   // Neither AND/OR nor a quantified observation inside that constituent is
   // an independent medication boundary.
   // Skip the recognizer entirely for ordinary inputs with no such boundary.
-  if (clinicalGuard && sites.some(site =>
-      clinicalGuard.start < site.start && site.end < clinicalGuard.end)) {
-    claims.push({
-      id: `clinical-condition:${clinicalGuard.start}:${clinicalGuard.end}`,
+  if (clinicalGuards) for (const guard of clinicalGuards) {
+    if (sites.some(site => guard.start < site.start && site.end < guard.end)) claims.push({
+      id: `clinical-condition:${guard.start}:${guard.end}`,
       kind: 'clinical-condition',
-      start: clinicalGuard.start, end: clinicalGuard.end,
+      start: guard.start, end: guard.end,
       producer: 'lexical.conditional-attachment',
       resolved: true, policy: 'no-external-split'
     });
@@ -855,7 +848,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     const site = clauseBoundarySites[index];
     if (site.kind !== 'coordination' && site.kind !== 'comma') continue;
     if (administrationConnectors.has(site.start)) continue;
-    if (clinicalGuard && clinicalGuard.start < site.start && site.end < clinicalGuard.end) continue;
+    if (clinicalGuards?.some(guard => guard.start < site.start && site.end < guard.end)) continue;
     const windowStart = clauseBoundarySites[index - 1]?.end ?? 0;
     const windowEnd = clauseBoundarySites[index + 1]?.start ?? input.length;
     if (!hasSiteCoordinationCue(tokens, windowStart, windowEnd, customSiteHints)) continue;
@@ -899,11 +892,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       resolved: true, policy: 'no-external-split'
     });
   }
-  let frontedConditionalHeader: { start: number; tokenEnd: number } | undefined;
-  const frontedGuard = clinicalGuard ?? (frontedGuardLead.test(input) ? guardForInput() : undefined);
-  const frontedAdministration = frontedGuard?.administrationStart === undefined ? undefined
-    : tokens.find(token => token.sourceStart === frontedGuard.administrationStart);
-  if (frontedGuard && frontedGuard.end < input.length) {
+  let frontedConditionalHeaders: Map<number, number> | undefined;
+  const frontedGuards = clinicalGuards ?? (frontedGuardLead.test(input) ? guardsForInput() : undefined);
+  if (frontedGuards) for (const frontedGuard of frontedGuards) {
+    if (frontedGuard.end >= input.length) continue;
     let clauseStart = 0;
     for (const boundary of sites) {
       if (boundary.end <= frontedGuard.start &&
@@ -926,7 +918,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           start: frontedGuard.start, end: closing,
           producer: 'lexical.conditional-attachment', resolved: true, policy: 'no-external-split'
         });
-        frontedConditionalHeader = { start: frontedGuard.start, tokenEnd: comma.index + 1 };
+        (frontedConditionalHeaders ??= new Map()).set(frontedGuard.start, comma.index + 1);
       }
     }
   }
@@ -1066,9 +1058,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         const followingCourse = followingCourseDurationHeaderAt(tokens, site.rightIndex);
         // The comma after a fronted duration is internal to that adjunct;
         // probe the administration after it, not just the isolated header.
-        const conditionalHeadEnd = frontedGuard?.start === rightStart && frontedAdministration
-          ? frontedAdministration.index : frontedConditionalHeader?.start === rightStart
-          ? frontedConditionalHeader.tokenEnd : undefined;
+        const leadingGuard = frontedGuards?.find(guard => guard.start === rightStart);
+        const frontedAdministration = leadingGuard?.administrationStart === undefined ? undefined
+          : tokens.find(token => token.sourceStart === leadingGuard.administrationStart);
+        const conditionalHeadEnd = frontedAdministration?.index ?? frontedConditionalHeaders?.get(rightStart);
         const rightEnd = probeEnd(conditionalHeadEnd ?? followingCourse?.tokenEnd ?? site.rightIndex);
         // A separately dosed administration must have both dose and timing
         // evidence. Pure procedure/precaution continuations may mention
@@ -1086,10 +1079,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             resolveActionRelationSurface(lexeme(token)) !== undefined)
         );
         const adjustment = phaseAdjustmentAt(tokens, site.rightIndex);
-        const conditionalAdministration = frontedGuard &&
-          frontedGuard.start >= rightStart && frontedGuard.end <= rightEnd;
-        const selectedGuardedAdministration = conditionalAdministration && frontedAdministration &&
-          frontedAdministration.sourceStart < rightEnd;
+        const conditionalAdministration = frontedGuards?.find(guard =>
+          guard.start >= rightStart && guard.end <= rightEnd);
+        const selectedGuardedAdministration = conditionalAdministration?.administrationStart !== undefined &&
+          conditionalAdministration.administrationStart < rightEnd;
         if ((rightHasTiming || adjustment || conditionalAdministration) &&
             (selectedGuardedAdministration || hasUnit(site.rightIndex, rightEnd))) {
           const right = evidence.probe(rightStart, rightEnd);

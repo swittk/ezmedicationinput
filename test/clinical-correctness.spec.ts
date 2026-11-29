@@ -4804,3 +4804,93 @@ describe("review language event offset direction", () => {
     }
   });
 });
+
+
+describe("independent guarded alternative scopes", () => {
+  const choice = "Take 2 tablets at bedtime only if systolic BP > 100; otherwise take 1 tablet at bedtime";
+  const independent = "Take 1 tablet in the morning only if systolic BP > 120";
+  const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+    durationValue: 1, durationUnit: "d", timeZone: "UTC" } as const;
+  it.each([
+    { name: "single choice", source: choice, selected: 0, fallback: 1 },
+    { name: "earlier guard", source: independent + "; " + choice, selected: 1, fallback: 2, independent: 0 },
+    ...["hold", "skip", "do not take"].map(verb => ({
+      name: "earlier " + verb, source: independent + "; otherwise " + verb + "; " + choice,
+      selected: 1, fallback: 2, independent: 0
+    })),
+    { name: "later hold", source: choice + "; " + independent + "; otherwise hold", selected: 0, fallback: 1, independent: 2 },
+    { name: "fronted after hold", source: independent + "; otherwise hold; Only if systolic BP > 100, take 2 tablets at bedtime; otherwise take 1 tablet at bedtime",
+      selected: 1, fallback: 2, independent: 0 }
+  ])("retains the local fallback after $name", item => {
+    const parsed = parseBatch(item.source);
+    for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(item.independent === undefined ? 2 : 3);
+      const selected = members[item.selected], fallback = members[item.fallback];
+      expect(selected.predicate).toMatchObject({ kind: "measurement", operation: "gt", value: 100 });
+      expect(fallback.predicate).toEqual({ kind: "not", condition: selected.predicate });
+      expect(selected.choice?.groupId).toBeTruthy();
+      expect(fallback.choice?.groupId).toBe(selected.choice!.groupId);
+      expect(fallback.choice?.branchId).not.toBe(selected.choice!.branchId);
+      if (item.independent !== undefined) {
+        expect(members[item.independent].choice).toBeUndefined();
+        expect(members[item.independent].predicate).toMatchObject({ kind: "measurement", operation: "gt", value: 120 });
+      }
+      for (const bp of [90, 100, 110, 130, undefined]) {
+        const observations = bp === undefined ? {} : { "systolic bp": bp };
+        const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, observations);
+        expect(() => calculateTotalUnits({ dosage: input, ...query, evaluateCondition })).toThrow(/alternativeChoices/u);
+        const independentAmount = item.independent !== undefined && bp !== undefined && bp > 120 ? 1 : 0;
+        for (const [member, amount] of [
+          [selected, bp !== undefined && bp > 100 ? 2 : 0],
+          [fallback, bp !== undefined && bp <= 100 ? 1 : 0]
+        ] as const) {
+          expect(calculateTotalUnits({ dosage: input, ...query, evaluateCondition,
+            alternativeChoices: { [member.choice!.groupId]: member.choice!.branchId } }).totalUnits)
+            .toBe(independentAmount + amount);
+        }
+      }
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("keeps two explicit choices independent across an intervening withholding guard", () => {
+    const source = choice + "; Take 1 tablet at noon only if systolic BP > 120; otherwise hold; " +
+      "Only if glucose > 180, take 3 tablets in the morning; otherwise take 1 tablet in the morning";
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(5);
+      const [first, firstFallback, independent, second, secondFallback] = members;
+      expect(independent.choice).toBeUndefined();
+      expect(first.choice?.groupId).toBeTruthy();
+      expect(second.choice?.groupId).toBeTruthy();
+      expect(first.choice!.groupId).not.toBe(second.choice!.groupId);
+      expect(firstFallback.predicate).toEqual({ kind: "not", condition: first.predicate });
+      expect(secondFallback.predicate).toEqual({ kind: "not", condition: second.predicate });
+      const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+        evaluateMedicationCondition(condition, { "systolic bp": 110, glucose: 170 });
+      expect(() => calculateTotalUnits({ dosage: input, ...query, evaluateCondition,
+        alternativeChoices: { [first.choice!.groupId]: first.choice!.branchId } })).toThrow(/alternativeChoices/u);
+      expect(calculateTotalUnits({ dosage: input, ...query, evaluateCondition, alternativeChoices: {
+        [first.choice!.groupId]: first.choice!.branchId,
+        [secondFallback.choice!.groupId]: secondFallback.choice!.branchId
+      } }).totalUnits).toBe(3);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("keeps a withholding-only clause out of the explicit choice contract", () => {
+    const parsed = parseBatch(independent + "; otherwise hold");
+    for (const input of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      expect(importCanonicalCourse(input).stages.flatMap(stage => stage.administrations).every(member => !member.choice)).toBe(true);
+      for (const bp of [110, 130]) {
+        expect(calculateTotalUnits({ dosage: input, ...query,
+          evaluateCondition: condition => evaluateMedicationCondition(condition, { "systolic bp": bp }) }).totalUnits).toBe(bp > 120 ? 1 : 0);
+      }
+    }
+  });
+});

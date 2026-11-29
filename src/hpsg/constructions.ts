@@ -856,11 +856,37 @@ export function parseMedicationGuard(
   source: string, existingTokens?: Token[], withholdingConsequent?: true, options?: ParseOptions,
   scope?: { relation: AdviceRelation; start: number; markerEnd: number; end?: number }
 ): ParsedMedicationGuard | undefined {
+  return parseMedicationGuardAt(source, existingTokens, withholdingConsequent, options, scope, 0);
+}
+
+/** Each explicit branch closes one guard scope. Continue through the same typed
+ * grammar after that branch marker so later independent guards retain ownership. */
+export function parseMedicationGuards(
+  source: string, tokens: Token[], options?: ParseOptions
+): ParsedMedicationGuard[] {
+  const guards: ParsedMedicationGuard[] = [];
+  let start = 0;
+  while (start < source.length) {
+    const guard = parseMedicationGuardAt(source, tokens, undefined, options, undefined, start);
+    if (!guard) break;
+    guards.push(guard);
+    const closing = guard.otherwise ?? guard.alternative;
+    if (!closing) break;
+    start = closing.end;
+  }
+  return guards;
+}
+
+function parseMedicationGuardAt(
+  source: string, existingTokens: Token[] | undefined, withholdingConsequent: true | undefined,
+  options: ParseOptions | undefined, scope: Parameters<typeof parseMedicationGuard>[4], searchFrom: number
+): ParsedMedicationGuard | undefined {
   const lexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(source));
   let lead = scope ? { start: scope.start, end: scope.markerEnd,
     marker: scope.relation === AdviceRelation.Unless ? "unless" as const : "if" as const }
-    : medicationGuardLeadLexeme(source, withholdingConsequent, lexicon);
+    : medicationGuardLeadLexeme(source.slice(searchFrom), withholdingConsequent, lexicon);
   if (!lead) return undefined;
+  if (!scope && searchFrom) lead = { ...lead, start: lead.start + searchFrom, end: lead.end + searchFrom };
   const tokens = existingTokens ?? annotateLexTokens(lexInput(source));
   const administrationAt = (index: number) => {
     if (index < 0 || index >= tokens.length) return undefined;
@@ -884,8 +910,10 @@ export function parseMedicationGuard(
   const alternative = alternateCue ? { start: lead.end + alternateCue.index,
     end: lead.end + alternateCue.index + alternateCue[0].length } : undefined;
   const noDose = lexicon.boundaries.noDoseConsequent.exec(tail);
-  const otherwise = noDose ? { start: lead.end + noDose.index,
-    end: lead.end + noDose.index + noDose[0].length } : undefined;
+  // A withholding cue belongs to this branch only when it is the first
+  // alternative. A later independent instruction cannot replace an earlier ELSE.
+  const otherwise = noDose && (!alternateCue || noDose.index <= alternateCue.index)
+    ? { start: lead.end + noDose.index, end: lead.end + noDose.index + noDose[0].length } : undefined;
   if (otherwise || alternative) {
     end = (otherwise ?? alternative)!.start;
     // An alternative belongs to the nearest independent guarded administration.
