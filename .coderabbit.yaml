@@ -63,6 +63,9 @@ reviews:
     - "!test/lexer.spec.ts"
     - "!test/suggest.spec.ts"
     - "!test/date-interpretation.spec.ts"
+    # Route synonym inventory overlaps the selected locale and clinical suites;
+    # its complete assertions remain in normal and strict local qualification.
+    - "!test/routes.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |
