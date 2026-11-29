@@ -1,4 +1,5 @@
 import { equalStructuredValues, cloneStructuredValue } from '../stable-structure';
+import { bilateralBodySiteTargets, bodySiteSelectionIncludes } from '../body-site-target';
 import { convertQuantityValue, sameConvertedQuantityValue } from '../utils/units';
 import { withMedicationSourceI18n } from '../locale-detection';
 import {
@@ -1235,7 +1236,9 @@ function matchesConditionTarget(
       dose.comparator === target.dose.comparator &&
       sameConvertedQuantityValue(convertQuantityValue(dose.value, dose, target.dose),
         target.dose.value, dose, target.dose);
-  return matchingDose && (!target.site || sameSite(clause.site, target.site));
+  return matchingDose && (!target.site || sameSite(clause.site, target.site) ||
+    !!clause.site && equalStructuredValues(clause.site.spatialRelation, target.site.spatialRelation) &&
+      bodySiteSelectionIncludes(target.site, clause.site));
 }
 
 /**
@@ -1442,7 +1445,20 @@ function partitionConditionTargetStates(
     }
     if (target.site) {
       const state = states[index];
-      const sites = administrationTargetProjections(state.clauses);
+      let sites = administrationTargetProjections(state.clauses);
+      const whole = state.primaryClause.site;
+      if (sites.length === 1 && whole && !matchesConditionTarget(state.primaryClause, target) &&
+          equalStructuredValues(whole.spatialRelation, target.site.spatialRelation) &&
+          bodySiteSelectionIncludes(whole, target.site)) {
+        const members = bilateralBodySiteTargets(whole);
+        if (members?.some(site => matchesConditionTarget({ ...state.primaryClause, site }, target))) {
+          state.primaryClause.administrationTargetGroup = {
+            coordination: "conjunction", sourceText: whole.text ?? state.input,
+            range: whole.range, targets: members
+          };
+          sites = members;
+        }
+      }
       if (sites.length > 1 && sites.some(site =>
         matchesConditionTarget({ ...state.primaryClause, site }, target))) {
         const daughters: ParserState[] = [];

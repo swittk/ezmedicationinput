@@ -1,8 +1,8 @@
 import { resolveBodySitePhrase } from "./body-site-grammar";
 import { bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
-import { SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "./snomed";
-import { parseSnomedBodySiteLateralityPostcoordinationCode } from "./snomed-postcoordination";
+import { SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE, SNOMED_CT_LEFT_QUALIFIER_CODE, SNOMED_CT_RIGHT_QUALIFIER_CODE } from "./snomed";
+import { buildSnomedBodySiteLateralityPostcoordinationCode, parseSnomedBodySiteLateralityPostcoordinationCode } from "./snomed-postcoordination";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import {
   BodySiteCode,
@@ -39,22 +39,82 @@ export function normalizeAdministrationTargetCount(value: number | undefined): n
 }
 
 /** Declared anatomical refinements, independent of their localized labels. */
-const BODY_SITE_REFINEMENTS: Readonly<Record<string, { broader: string; lateralized?: true; unqualified?: string }>> = {
+const BODY_SITE_REFINEMENTS: Readonly<Record<string, { broader: string; lateralized?: true; unqualified?: string; lateralityCode?: string }>> = {
   "181178004": { broader: "117590005" }, // External auditory canal -> ear-related structure.
-  "34338003": { broader: "117590005", lateralized: true }, // Both ears.
-  "40638003": { broader: "81745001", lateralized: true }, // Both eyes.
-  "368588007": { broader: "89644007", lateralized: true, unqualified: "181178004" }, // Left auditory canal -> left ear.
-  "368566007": { broader: "25577004", lateralized: true, unqualified: "181178004" }, // Right auditory canal -> right ear.
-  "723608007": { broader: "1797002", lateralized: true }, // Left anterior naris -> naris.
-  "723609004": { broader: "1797002", lateralized: true }, // Right anterior naris -> naris.
-  "244506005": { broader: "1797002" }, // Anterior nares -> naris.
+  "34338003": { broader: "117590005", lateralized: true, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Both ears.
+  "40638003": { broader: "81745001", lateralized: true, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Both eyes.
+  "1290031003": { broader: "81745001", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left eye.
+  "1290032005": { broader: "81745001", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right eye.
+  "89644007": { broader: "117590005", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left ear.
+  "25577004": { broader: "117590005", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right ear.
+  "368588007": { broader: "89644007", lateralized: true, unqualified: "181178004", lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left auditory canal -> left ear.
+  "368566007": { broader: "25577004", lateralized: true, unqualified: "181178004", lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right auditory canal -> right ear.
+  "723608007": { broader: "1797002", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left anterior naris -> naris.
+  "723609004": { broader: "1797002", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right anterior naris -> naris.
+  "244506005": { broader: "1797002", lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Anterior nares -> naris.
   "1797002": { broader: "181195007" }, // Naris -> entire nose.
   "68426009": { broader: "181195007" }, // Nasal septum -> entire nose.
   "731075006": { broader: "56459004" }, // Entire sole of foot -> foot.
   "362804005": { broader: "56459004" }, // Heel -> foot.
-  "723606006": { broader: "22335008", lateralized: true, unqualified: "362804005" }, // Left heel -> left foot.
-  "723607002": { broader: "7769000", lateralized: true, unqualified: "362804005" }, // Right heel -> right foot.
+  "723606006": { broader: "22335008", lateralized: true, unqualified: "362804005", lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left heel -> left foot.
+  "723607002": { broader: "7769000", lateralized: true, unqualified: "362804005", lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right heel -> right foot.
 };
+
+/** Resolve existing anatomical identities, never a rendered direction or source phrase. */
+function bodySiteSelectionIdentity(site: CanonicalSiteExpr): { siteCode: string; lateralityCode: string } | undefined {
+  const coding = site.coding;
+  if (!coding?.code || (coding.system ?? SNOMED_SYSTEM) !== SNOMED_SYSTEM) return undefined;
+  const postcoordinated = parseSnomedBodySiteLateralityPostcoordinationCode(coding.code);
+  if (postcoordinated) return postcoordinated;
+  if (site.administrationTargetCount === 2 &&
+      UNILATERAL_SITE_CODES.has(coding.code + "\0" + SNOMED_CT_LEFT_QUALIFIER_CODE) &&
+      UNILATERAL_SITE_CODES.has(coding.code + "\0" + SNOMED_CT_RIGHT_QUALIFIER_CODE))
+    return { siteCode: coding.code, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE };
+  const refinement = BODY_SITE_REFINEMENTS[coding.code];
+  return refinement?.lateralityCode
+    ? { siteCode: refinement.unqualified ?? refinement.broader, lateralityCode: refinement.lateralityCode }
+    : undefined;
+}
+
+/** Anatomical selection is containment; it does not weaken exact site identity. */
+export function bodySiteSelectionIncludes(target: CanonicalSiteExpr, member: CanonicalSiteExpr): boolean {
+  const targetIdentity = bodySiteSelectionIdentity(target), memberIdentity = bodySiteSelectionIdentity(member);
+  if (!targetIdentity || !memberIdentity || targetIdentity.siteCode !== memberIdentity.siteCode) return false;
+  if (targetIdentity.lateralityCode === memberIdentity.lateralityCode)
+    return target.administrationTargetCount === member.administrationTargetCount;
+  return targetIdentity.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE &&
+    (target.administrationTargetCount === undefined || target.administrationTargetCount === 2) &&
+    (memberIdentity.lateralityCode === SNOMED_CT_LEFT_QUALIFIER_CODE ||
+      memberIdentity.lateralityCode === SNOMED_CT_RIGHT_QUALIFIER_CODE) &&
+    (member.administrationTargetCount === undefined || member.administrationTargetCount === 1);
+}
+
+const UNILATERAL_SITE_CODES = new Map<string, string>();
+for (const code of Object.keys(BODY_SITE_REFINEMENTS)) {
+  const definition = BODY_SITE_REFINEMENTS[code];
+  if (definition.lateralityCode === SNOMED_CT_LEFT_QUALIFIER_CODE ||
+      definition.lateralityCode === SNOMED_CT_RIGHT_QUALIFIER_CODE)
+    UNILATERAL_SITE_CODES.set((definition.unqualified ?? definition.broader) + "\0" + definition.lateralityCode, code);
+}
+
+/** Split a typed bilateral administration only when a selective adjunct requires it. */
+export function bilateralBodySiteTargets(site: CanonicalSiteExpr): CanonicalSiteExpr[] | undefined {
+  const identity = bodySiteSelectionIdentity(site);
+  if (identity?.lateralityCode !== SNOMED_CT_BILATERAL_QUALIFIER_CODE ||
+      site.administrationTargetCount !== undefined && site.administrationTargetCount !== 2) return undefined;
+  const targets: CanonicalSiteExpr[] = [];
+  for (const laterality of [SNOMED_CT_LEFT_QUALIFIER_CODE, SNOMED_CT_RIGHT_QUALIFIER_CODE]) {
+    const code = UNILATERAL_SITE_CODES.get(identity.siteCode + "\0" + laterality) ??
+      buildSnomedBodySiteLateralityPostcoordinationCode(identity.siteCode, laterality);
+    const coding = { system: site.coding?.system ?? SNOMED_SYSTEM, code };
+    const text = getBodySiteText(coding);
+    if (!text) return undefined;
+    const definition = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)];
+    targets.push({ ...site, text, coding: { ...definition?.coding, ...coding },
+      i18n: definition?.i18n, administrationTargetCount: undefined });
+  }
+  return targets;
+}
 
 function refinesBodySite(code: string, broader: string): boolean {
   for (let parent = BODY_SITE_REFINEMENTS[code]; parent; parent = BODY_SITE_REFINEMENTS[parent.broader]) {

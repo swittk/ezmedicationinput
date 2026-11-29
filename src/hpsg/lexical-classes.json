@@ -27,6 +27,10 @@
     "ระดับน้ำตาล": "glucose",
     "น้ำตาลในเลือด": "glucose"
   },
+  "doseTargetNominalModifiers": [
+    "only",
+    "the"
+  ],
   "doseTargetSlotHeads": [
     "มื้อ"
   ],
@@ -3602,6 +3606,7 @@
         "forms": [
           "inh",
           "inhalation",
+          "oral inhalation",
           "inhalationly",
           "inhaled",
           "inhaledly",
@@ -3657,6 +3662,7 @@
         "forms": [
           "in",
           "intranasal",
+          "nasal inhalation",
           "intranasally",
           "nasal",
           "nasally",

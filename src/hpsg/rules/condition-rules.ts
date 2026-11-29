@@ -20,7 +20,7 @@ import {
 } from "../../relation-terminology";
 import { getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, isConditionalAdviceFrame, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
-import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_SLOT_HEADS } from "../lexical-classes";
+import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_NOMINAL_MODIFIERS } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { countAndDurationRule, countFrequencyRule, timingLexicalRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum } from "./timing-rules";
@@ -338,7 +338,7 @@ function withholdsMedicationAdministration(
       DOSE_TARGET_EVENT_MEMBERS.has(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]) ||
       DOSE_TARGET_MERIDIEM_CLOCK_RANGES.has(normalizeTokenLower(token));
     if (nominalTokens.some(temporal) && nominalTokens.every(token => temporal(token) ||
-        ["only", "the"].indexOf(normalizeTokenLower(token)) >= 0 ||
+        DOSE_TARGET_NOMINAL_MODIFIERS.has(normalizeTokenLower(token)) ||
         DOSE_TARGET_QUANTIFIERS.has(normalizeTokenLower(token)))) return true;
     if (words.some(word => resolveMedicationInstructionConcept(word, context.options)?.code === "medication-dose" ||
         effect === "withhold" && normalizeUnit(word, context.options))) return true;

@@ -5947,3 +5947,56 @@ it("preserves configured TID clock identity on a weekday-restricted recurrence",
   const uncoded: import("../src/types").FhirDosage = { timing: { code: { text: "TID" } }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
   expect(importCanonicalCourse(uncoded).stages[0].administrations[0].schedule?.code?.coding).toBeUndefined();
 });
+
+
+describe("typed anatomical condition-target containment", () => {
+  const query = { from: "2026-12-04T00:00:00Z", orderedAt: "2026-12-03T00:00:00Z", timeZone: "UTC", limit: 12 };
+  const families = [
+    ["eyes", "eye", "Instill", "drop"],
+    ["ears", "ear", "Instill", "drop"],
+    ["nostrils", "nostril", "Use", "spray"],
+    ["ear canals", "ear canal", "Instill", "drop"]
+  ] as const;
+  for (const [plural, singular, action, unit] of families) {
+    for (const site of [`the right ${singular} and left ${singular}`, `both ${plural}`]) {
+      it.each([["both", 0], ["left", 2], ["right", 2], ["unrelated", 4]] as const)(
+        `${site}: selects the %s anatomical target`, (selection, total) => {
+          const target = selection === "both" ? `both ${plural}` : `the ${selection} ${singular}`;
+          const hold = selection === "unrelated" ? "hold your breath on Fridays" :
+            `skip the ${unit}s in ${target} on Fridays`;
+          const source = `${action} 1 ${unit} in ${site} at 08:00 and 20:00; ${hold}`;
+          const parsed = parsePublicSig(source);
+          const forms = [importCanonicalCourse(parsed), JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+          for (const dosage of forms) {
+            const before = structuredClone(dosage);
+            const course = importCanonicalCourse(dosage);
+            expect(course.instruction).toBe(source);
+            expect(calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: total, unit });
+            const friday = nextDueDoses(dosage, query).filter(date => date.startsWith("2026-12-04"));
+            expect([...new Set(friday)]).toEqual(total ? ["2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00"] : []);
+            expect(calculateTotalUnits({ ...query, from: query.orderedAt, dosage, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(4);
+            if (selection === "left" || selection === "right") {
+              const held = course.stages.flatMap(stage => stage.administrations).filter(admin => admin.excludedWeekdays?.includes(FhirDayOfWeek.Friday));
+              expect(held).toHaveLength(1);
+              expect(held[0].target?.text).toBe(`${selection} ${singular}`);
+            }
+            expect(dosage).toEqual(before);
+          }
+        }
+      );
+    }
+  }
+});
+
+it.each(["only ", "the ", ""])("retains the registered temporal dose nominal modifier %s", modifier => {
+  const source = "Take 1 tablet at 08:00 and 20:00; hold " + modifier + "20:00 on Fridays";
+  const parsed = parsePublicSig(source);
+  const query = { from: "2026-12-04T00:00:00Z", orderedAt: "2026-12-03T00:00:00Z", timeZone: "UTC", limit: 3 };
+  for (const dosage of [importCanonicalCourse(parsed), JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const before = structuredClone(dosage);
+    expect(nextDueDoses(dosage, query).filter(date => date.startsWith("2026-12-04"))).toEqual(["2026-12-04T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(1);
+    expect(importCanonicalCourse(dosage).instruction).toBe(source);
+    expect(dosage).toEqual(before);
+  }
+});

@@ -30,7 +30,8 @@ export function isCompactIntervalTimingCode(code: string): boolean {
 /** Existing clinical preview abbreviations include shorthand such as QHS
  * that is not emitted as a standard FHIR code. Foreign systems stay opaque. */
 export function isPreviewTimingCoding(coding: { system?: string; code?: string } | undefined): boolean {
-  return Boolean(coding?.code && (!coding.system || coding.system === FHIR_GTS_TIMING_SYSTEM) &&
+  return Boolean(coding?.code && (!coding.system || coding.system === FHIR_GTS_TIMING_SYSTEM ||
+      coding.system === SIG_TIMING_SHORTHAND_SYSTEM) &&
     (FHIR_GTS_TIMING_CODES.has(coding.code.toUpperCase()) || TIMING_ABBREVIATIONS[coding.code.toLowerCase()] ||
       isCompactIntervalTimingCode(coding.code)));
 }

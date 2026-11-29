@@ -4301,7 +4301,7 @@ describe("review 26 scoped safety and cycle controls", () => {
       expect(formatSig(input, "long", { locale: "en" })).toContain("Repeat this schedule every 3 days for 4 cycles");
       expect(formatSig(input, "long", { locale: "en" })).toContain("Perform this phase 2 times");
       expect(formatSig(input, "long", { locale: "th" })).toContain("ทำซ้ำระยะนี้รวม 2 ครั้ง");
-      expect(formatSig(input, "long", { locale: "th" })).toContain("จำนวน 4 รอบ");
+      expect(formatSig(input, "long", { locale: "th" })).toContain("รวม 4 รอบ (นับรวมรอบแรก)");
       expect(input.step![0].count).toBe(2);
     }
   });
@@ -6770,7 +6770,7 @@ describe("conditional warning ownership on fresh projections", () => {
         expect(th).toContain("1 เม็ด เวลา 08:00");
         expect(th).toContain("1 เม็ด เวลา 20:00");
         expect(th).toContain(condition === "If dizzy" ? "ถ้าเวียนศีรษะห้ามรับประทาน" :
-          "If systolic BP is below 90ห้ามรับประทาน");
+          "If systolic BP is below 90 ห้ามรับประทาน");
       }
       for (const clause of parsed.meta.canonical!.clauses!) {
         expect(canonicalToFhir(clause).additionalInstruction?.map(instruction => instruction.text))
@@ -7966,7 +7966,7 @@ describe("review d41 current primary and event offset previews", () => {
     const before = fresh(source), projected = projectCanonicalCourse(source);
     for (const input of [source, fresh(projected.fhir), fresh(projected.fhirNext)]) {
       const original = fresh(input);
-      expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" })).toContain("15–30 minutes at bedtime");
+      expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" })).toContain("15–30 minutes before bedtime");
       expect(formatSig(input, "short", { locale: "th", realizationMode: "normalized" })).toContain("ก่อนนอน 15–30 นาที");
       const current = importCanonicalCourse(input).stages[0].administrations[0];
       expect(current.schedule?.recurrence).toMatchObject({ offsetMin: 15, offsetMax: 30 });

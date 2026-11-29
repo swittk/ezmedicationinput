@@ -3276,7 +3276,7 @@ describe("review family: course preview preserves partial clinical bounds", () =
         administrations: [tablet()] }] };
     const text = formatCanonicalCourse(course, "long", { locale });
     expect(text).toContain(locale === "en" ? "Perform this phase 2 times" : "ทำซ้ำระยะนี้รวม 2 ครั้ง");
-    expect(text).toContain(locale === "en" ? "Repeat this schedule every 3 days for 4 cycles" : "ทุก 3 วัน จำนวน 4 รอบ");
+    expect(text).toContain(locale === "en" ? "Repeat this schedule every 3 days for 4 cycles" : "ทุก 3 วัน รวม 4 รอบ (นับรวมรอบแรก)");
   });
 
   it("compiles a finite active/rest course count at course scope", () => {
