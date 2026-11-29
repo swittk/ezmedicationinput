@@ -89,7 +89,9 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
     `${ISO_DATE_SOURCE}|${NUMERIC_DATE_SOURCE}|${TEXTUAL_DATE_SOURCE}|\\d{1,2}`,
     "giu"
   );
-  const boundary = configured.monthBoundary ?? "\\b";
+  // This is only a fast admission filter; the structural date patterns own
+  // boundaries. Literal registered forms may start/end outside ASCII words.
+  const boundary = configured.monthBoundary ?? "";
   const NAMED_MONTH_TOKEN_RE = new RegExp(`${boundary}${NAMED_MONTH_NAME_SOURCE}${boundary}`, "iu");
   return {
     namedMonths: NAMED_MONTHS,

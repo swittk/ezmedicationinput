@@ -6473,3 +6473,24 @@ describe("round78 current clinical facts and retained directions", () => {
 });
 
 }
+
+
+import { parseMedicationGuard as reviewedMedicationGuard } from "../src/hpsg/constructions";
+describe("reviewed measurement consequent ownership", () => {
+  it.each(["Only if", "Unless"])("closes %s before a dose even when later advice has an action", marker => {
+    const source = marker + " BP > 100 take 1 tablet daily, take the tablet with water";
+    const guard = reviewedMedicationGuard(source)!;
+    expect(guard.text.trim()).toBe(marker + " BP > 100");
+    const measurement = marker === "Unless" && guard.condition.kind === "not" ? guard.condition.condition : guard.condition;
+    expect(measurement).toMatchObject({ kind: "measurement", name: "bp", operation: "gt", value: 100 });
+    const parsed = parseProductionSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    }
+  });
+  it.each(["you can take 1 tablet", "you tolerate drinking water"])("retains the complete activity antecedent: %s", activity => {
+    expect(reviewedMedicationGuard("Only if " + activity + ", take 1 tablet daily")?.text).toBe("Only if " + activity);
+  });
+});

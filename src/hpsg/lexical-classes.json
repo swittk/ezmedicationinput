@@ -1077,7 +1077,9 @@
     "within": {
       "rolling": true
     },
-    "over": {},
+    "over": {
+      "rolling": true
+    },
     "per": {
       "unitDenominator": true
     },
@@ -1560,10 +1562,11 @@
     "monthly": "Month",
     "hourly": "Hour"
   },
-  "daypartIntervalTokens": [
-    "night",
-    "nights"
-  ],
+  "daypartIntervalTokens": {
+    "night": "Night",
+    "nights": "Night"
+  },
+  "infusionDurationLeads": ["over", "for"],
   "intervalUnitTokens": {
     "min": "Minute",
     "mins": "Minute",

@@ -8993,3 +8993,63 @@ describe("typed amount expression annotation projection", () => {
     }
   );
 });
+
+
+describe("reviewed fresh wire authored context", () => {
+  it.each([["day", "d"], ["hours", "h"], ["wk", "wk"]] as const)("codes recognized period %s without changing its label or annotations", (unit, code) => {
+    const period = { value: 1, unit, id: "authored-period", extension: [{ url: "urn:clinic:period", valueString: "reviewed" }] };
+    const row: FhirDosage = { maxDosePerPeriod: [{ numerator: { value: 2, unit: "tab" }, denominator: period }] }, before = structuredClone(row);
+    expect(toDosageDetails([row]).step?.[0].component?.[0].safety?.doseLimit?.[0].period).toEqual({ ...period, system: "http://unitsofmeasure.org", code });
+    expect(row).toEqual(before);
+  });
+  it.each([{ value: 1, unit: "clinic session" }, { value: 1, unit: "day", system: "urn:clinic", code: "day-block" },
+    { value: 1, unit: "day", system: "urn:clinic" }, { value: 1, unit: "day", code: "day-block" }])(
+    "leaves unknown or explicitly coded duration identity intact: %j", period => {
+      const row: FhirDosage = { maxDosePerPeriod: [{ numerator: { value: 2, unit: "tab" }, denominator: period }] };
+      expect(toDosageDetails([row]).step?.[0].component?.[0].safety?.doseLimit?.[0].period).toEqual(period);
+    });
+  it("uses a supplied equivalent method display when the selected local Coding has no display", () => {
+    const method = { coding: [{ system: "urn:clinic:first", code: "chew" }, { system: "urn:clinic:second", code: "chew-whole", display: "Chew thoroughly" }] };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{ method, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], route: { text: "by mouth" } }] }] };
+    for (const value of [input, toFhirR5Dosages(input)]) {
+      expect(formatSig(value, "long", { locale: "en", realizationMode: "normalized" })).toContain("Chew thoroughly");
+      expect(projectCanonicalCourse(importCanonicalCourse(value)).fhirNext.step?.[0].component?.[0].method?.coding).toEqual(method.coding);
+    }
+  });
+  it.each(["en", "th"])("keeps the only authored dose in a standalone safety/timing row (%s)", locale => {
+    const input: FhirR6DosageInstruction = { renderedInstruction: "Swallow 1 tablet whole",
+      safety: { doseLimit: [{ scope: "period", valueQuantity: { value: 2, unit: "tab" }, period: { value: 1, unit: "day", code: "d", system: "http://unitsofmeasure.org" } }] },
+      step: [{ component: [{ timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } }] }] };
+    const rows = toFhirR5Dosages(input);
+    expect(rows).toHaveLength(1);
+    expect(fromFhirDosage(rows[0], { locale, realizationMode: "normalized" }).longText).toContain("Swallow 1 tablet whole");
+  });
+  it("accepts and retains opaque annotation values without interpreting their content", () => {
+    const note: FhirR6Extension = { url: "urn:clinic:review", valueAnnotation: { text: "Limit reviewed by pharmacy", authorString: "Clinic" } };
+    const input: FhirR6DosageInstruction = { safety: { doseLimit: [{ scope: "administration", valueQuantity: { value: 2, unit: "tab" }, extension: [note] }] } };
+    expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.safety?.doseLimit?.[0].extension).toContainEqual(note);
+    expect(toDosageDetails(toFhirR5Dosages(input)).safety?.doseLimit?.[0].extension).toContainEqual(note);
+  });
+});
+
+describe("reviewed retained uncoded safety periods", () => {
+  it.each(["course", "step", "member"] as const)("retains the authored R6 period at %s scope", scope => {
+    for (const unit of ["d", "day"]) {
+      const period = { id: "authored-period", value: 1, unit,
+        _unit: { id: "authored-label" }, extension: [{ url: "urn:clinic:period", valueString: "Keep the source" }] };
+      const safety = { doseLimit: [{ scope: "period" as const, valueQuantity: { value: 2, unit: "tab" }, period }] };
+      const input: FhirR6DosageInstruction = scope === "course" ? { safety, step: [{ component: [{}] }] } :
+        scope === "step" ? { step: [{ safety, component: [{}] }] } : { step: [{ component: [{ safety }] }] };
+      const before = structuredClone(input);
+      for (const output of [projectCanonicalCourse(importCanonicalCourse(input)).fhirNext,
+        toDosageDetails(toFhirR5Dosages(input))]) {
+        // The established wire projection lifts a sole step's safety to its
+        // course header while retaining the step owner for native re-import.
+        const actual = scope === "member" ? output.step[0].component[0].safety : output.safety;
+        expect(actual?.doseLimit?.[0].period).toEqual(period);
+        if (scope === "step") expect(importCanonicalCourse(output).stages[0].safety?.limits?.[0].period).toEqual(period);
+      }
+      expect(input).toEqual(before);
+    }
+  });
+});

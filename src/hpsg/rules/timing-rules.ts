@@ -112,6 +112,8 @@ import {
   lexicalRule,
   normalizeTokenLower,
   precedingMethodOwnsAdministrationDuration,
+  clinicalDurationAt,
+  infusionDurationAt,
   parseClockToken,
   splitByLexicalSeparators,
   tokensAvailable
@@ -462,6 +464,7 @@ export function compactIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!unit || (frequencyMax === undefined ? frequency <= 0
         : frequency < 0 || frequencyMax <= 0 || frequencyMax < frequency)) return [];
       const normalizedPeriod = normalizePeriodValue(1, unit);
+      const when = DAYPART_INTERVAL_TOKENS.get(unitSurface);
       return [lexicalSign({
         type: "schedule-sign",
         rule: frequencyMax === undefined ? "hpsg.lex.schedule.compactFrequency" : "hpsg.lex.schedule.compactFrequencyRange",
@@ -470,6 +473,7 @@ export function compactIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
           head: { schedule: {
             frequency, ...(frequencyMax === undefined ? {} : { frequencyMax }),
             period: normalizedPeriod.value, periodUnit: normalizedPeriod.unit,
+            ...(when ? { when: [when] } : {}),
             ...(frequencyMax === undefined ? { timingCode: normalizedPeriod.value === 1 && normalizedPeriod.unit === FhirPeriodUnit.Day
               ? timingCodeForDailyFrequency(frequency) : undefined } : {})
           } },
@@ -485,6 +489,7 @@ export function compactIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
         return [];
       }
       const range = normalizePeriodRange(interval.period, interval.periodMax, unit);
+      const when = DAYPART_INTERVAL_TOKENS.get(interval.unitSurface);
       return [
         lexicalSign({
           type: "schedule-sign",
@@ -495,7 +500,8 @@ export function compactIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
               schedule: {
                 period: range.low,
                 periodMax: range.high,
-                periodUnit: range.unit
+                periodUnit: range.unit,
+                ...(when ? { when: [when] } : {})
               }
             },
             valence: {},
@@ -521,7 +527,7 @@ export function compactIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
           rule: "hpsg.lex.schedule.compactIntervalSplitUnit",
           tokens: [token, next],
           synsem: {
-            head: { schedule: buildPeriodScheduleFeature(parseFloat(splitQuantity[1]), nextUnit) },
+            head: { schedule: buildPeriodScheduleFeature(parseFloat(splitQuantity[1]), nextUnit, DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(next))) },
             valence: {},
             cont: { clauseKind: "administration" }
           },
@@ -539,7 +545,7 @@ export function compactIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
         rule: "hpsg.lex.schedule.compactInterval",
         tokens,
         synsem: {
-          head: { schedule: buildPeriodScheduleFeature(interval.period, unit) },
+          head: { schedule: buildPeriodScheduleFeature(interval.period, unit, DAYPART_INTERVAL_TOKENS.get(interval.unitSurface)) },
           valence: {},
           cont: { clauseKind: "administration" }
         },
@@ -570,7 +576,7 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
         rule: "hpsg.lex.schedule.everyOtherInterval",
         tokens: [lead, quantity, otherUnitToken],
         synsem: {
-          head: { schedule: buildPeriodScheduleFeature(2, otherUnit) },
+          head: { schedule: buildPeriodScheduleFeature(2, otherUnit, DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(otherUnitToken))) },
           valence: {},
           cont: { clauseKind: "administration" }
         },
@@ -585,7 +591,7 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
           rule: "hpsg.lex.schedule.separatedInterval",
           tokens: [lead, quantity],
           synsem: {
-            head: { schedule: buildPeriodScheduleFeature(1, directUnit) },
+            head: { schedule: buildPeriodScheduleFeature(1, directUnit, DAYPART_INTERVAL_TOKENS.get(quantityLower)) },
             valence: {},
             cont: { clauseKind: "administration" }
           },
@@ -622,6 +628,8 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
         parseFloat(quantityLower), explicitLowUnit, parseFloat(explicitHighLower), explicitHighUnit
       );
       if (normalizedRange) {
+        const anchor = DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(unitToken));
+        const when = anchor === DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(explicitHighUnitToken)) ? anchor : undefined;
         return [lexicalSign({
           type: "schedule-sign",
           rule: "hpsg.lex.schedule.separatedMixedUnitIntervalRange",
@@ -630,7 +638,8 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
             head: { schedule: {
               period: normalizedRange.low,
               periodMax: normalizedRange.high,
-              periodUnit: normalizedRange.unit
+              periodUnit: normalizedRange.unit,
+              ...(when ? { when: [when] } : {})
             } },
             valence: {},
             cont: { clauseKind: "administration" }
@@ -665,6 +674,7 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
         parseFloat(highLower),
         rangeUnit
       );
+      const when = DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(rangeUnitToken));
       return [
         lexicalSign({
           type: "schedule-sign",
@@ -675,7 +685,8 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
               schedule: {
                 period: normalizedRange.low,
                 periodMax: normalizedRange.high,
-                periodUnit: normalizedRange.unit
+                periodUnit: normalizedRange.unit,
+                ...(when ? { when: [when] } : {})
               }
             },
             valence: {},
@@ -691,6 +702,7 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const range = parseNumericRange(quantityLower);
     if (unit && range) {
       const normalizedRange = normalizePeriodRange(range.low, range.high, unit);
+      const when = DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(unitToken));
       return [
         lexicalSign({
           type: "schedule-sign",
@@ -701,7 +713,8 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
               schedule: {
                 period: normalizedRange.low,
                 periodMax: normalizedRange.high,
-                periodUnit: normalizedRange.unit
+                periodUnit: normalizedRange.unit,
+                ...(when ? { when: [when] } : {})
               }
             },
             valence: {},
@@ -723,7 +736,7 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
         rule: "hpsg.lex.schedule.separatedInterval",
         tokens: [lead, quantity, unitToken],
         synsem: {
-          head: { schedule: buildPeriodScheduleFeature(cardinal, unit) },
+          head: { schedule: buildPeriodScheduleFeature(cardinal, unit, DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(unitToken))) },
           valence: {},
           cont: { clauseKind: "administration" }
         },
@@ -2677,7 +2690,6 @@ function fixedIntervalMinutes(value: number, unit: FhirPeriodUnit): number | und
 function relativeAdministrationIntervalSign(
   context: HpsgClauseContext,
   start: number,
-  first: Token,
   firstLower: string
 ): HpsgSign | undefined {
   const isPossibleLeadingRelation = firstLower === AdviceRelation.After ||
@@ -2689,30 +2701,22 @@ function relativeAdministrationIntervalSign(
   if (hasLeadingRelation && precedingMethodOwnsAdministrationDuration(
     context, start, firstLower
   )) return undefined;
-  const trailing = hasLeadingRelation ? undefined : context.tokens[start + 2];
+  const durationStart = start + (hasLeadingRelation ? 1 : 0);
+  const duration = clinicalDurationAt(context, durationStart);
+  // A qualified interval does not assert an exact administration instant.
+  if (!duration || duration.comparator) return undefined;
+  const trailing = hasLeadingRelation ? undefined : context.tokens[duration.end];
   const trailingRelation = trailing
     ? RELATIVE_INTERVAL_TRAILING_RELATIONS.get(normalizeTokenLower(trailing))
     : undefined;
   if (!hasLeadingRelation && (!trailing || context.state.consumed.has(trailing.index) ||
-      trailingRelation !== AdviceRelation.After)) {
-    return undefined;
-  }
-  const valueToken = hasLeadingRelation ? context.tokens[start + 1] : first;
-  const unitToken = context.tokens[start + (hasLeadingRelation ? 2 : 1)];
-  if (!valueToken || !unitToken || context.state.consumed.has(valueToken.index) ||
-      context.state.consumed.has(unitToken.index)) return undefined;
-  const value = frequencyCardinalValue(valueToken);
-  const unit = mapIntervalUnit(normalizeTokenLower(unitToken));
-  const minutes = value !== undefined && unit ? fixedIntervalMinutes(value, unit) : undefined;
-  if (minutes === undefined) return undefined;
-  if (timingRangeIsProcedureLocalDuration(
-    context,
-    valueToken.sourceStart,
-    unitToken.sourceEnd
+      trailingRelation !== AdviceRelation.After)) return undefined;
+  const minutes = fixedIntervalMinutes(duration.value, duration.unit);
+  if (minutes === undefined || timingRangeIsProcedureLocalDuration(
+    context, context.tokens[durationStart].sourceStart, context.tokens[duration.end - 1].sourceEnd
   )) return undefined;
-  const tokens = hasLeadingRelation
-    ? [first, valueToken, unitToken]
-    : [valueToken, unitToken, trailing!];
+  const tokens = tokensAvailable(context, start, duration.end - start + (hasLeadingRelation ? 0 : 1));
+  if (!tokens) return undefined;
   const schedule: HpsgScheduleFeature = { administrationOffsetMinutes: minutes };
   return lexicalSign({
     type: "schedule-sign",
@@ -2735,7 +2739,7 @@ function precedingLeadingRelativeAdministrationInterval(
   if (!relationToken || context.state.consumed.has(relationToken.index)) return false;
   const lower = normalizeTokenLower(relationToken);
   if (lower !== AdviceRelation.After && lower !== AdviceRelation.In) return false;
-  return Boolean(relativeAdministrationIntervalSign(context, start - 1, relationToken, lower));
+  return Boolean(relativeAdministrationIntervalSign(context, start - 1, lower));
 }
 
 /** The same bounded lexical treatment-period daughter is consumed by the
@@ -2997,20 +3001,25 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     // course-duration daughter. Inherited heads resolve at regimen composition.
     if (resolveActionRelationSurface(lower, ["temporal"]) &&
         precedingMethodOwnsAdministrationDuration(context, start, lower)) {
-      const duration = durationNominalAt(context.tokens, start + 1, context.limit);
-      const value = duration?.synsem.head.schedule;
-      if (duration && value?.duration !== undefined && value.durationUnit &&
-          duration.tokens.every(member => !context.state.consumed.has(member.index))) {
+      const elapsed = infusionDurationAt(context, start + 1);
+      const duration = elapsed ? undefined : durationNominalAt(context.tokens, start + 1, context.limit);
+      const members = elapsed ? context.tokens.slice(start + 1, elapsed.end) : duration?.tokens;
+      const value = elapsed?.value ?? duration?.synsem.head.schedule?.duration;
+      const unit = elapsed?.unit ?? duration?.synsem.head.schedule?.durationUnit;
+      if (members && value !== undefined && unit &&
+          members.every(member => !context.state.consumed.has(member.index))) {
         return [lexicalSign({ type: "schedule-sign", rule: "hpsg.lex.schedule.administrationDuration.method",
-          tokens: [token, ...duration.tokens], synsem: { head: { schedule: {
-            administrationDuration: value.duration, administrationDurationMax: value.durationMax,
-            administrationDurationUnit: value.durationUnit,
-            sourceRanges: [{ start: token.sourceStart, end: duration.tokens[duration.tokens.length - 1].sourceEnd }]
-          } }, valence: {}, cont: { clauseKind: "administration" } }, score: 30 + duration.tokens.length
+          tokens: [token, ...members], synsem: { head: { schedule: {
+            administrationDuration: value,
+            administrationDurationMax: duration?.synsem.head.schedule?.durationMax,
+            administrationDurationComparator: elapsed?.comparator,
+            administrationDurationUnit: unit,
+            sourceRanges: [{ start: token.sourceStart, end: members[members.length - 1].sourceEnd }]
+          } }, valence: {}, cont: { clauseKind: "administration" } }, score: 30 + members.length
         })];
       }
     }
-    const relativeInterval = relativeAdministrationIntervalSign(context, start, token, lower);
+    const relativeInterval = relativeAdministrationIntervalSign(context, start, lower);
     if (relativeInterval) return [relativeInterval];
     // The shared duration NP supplies one lexical meaning. Clinical scope is
     // decided here for an administration and by the cycle construction for a
@@ -3273,7 +3282,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
   if (monthlyOrdinalWeekdaySign(context, index)) return true;
   // A licensed IN + measured interval locates the omitted-unit dose.
   // The existing timing sign still excludes procedure-owned durations.
-  if (lower === AdviceRelation.In && relativeAdministrationIntervalSign(context, index, token, lower)) return true;
+  if (lower === AdviceRelation.In && relativeAdministrationIntervalSign(context, index, lower)) return true;
   // Reuse the same typed duration constituent as the clause chart. Generic
   // administration advice must not consume its FOR + amount prefix and leave
   // only the unit behind, while procedure-owned durations stay procedural.

@@ -59,6 +59,9 @@ reviews:
     - "!test/parallel-regimens.spec.ts"
     - "!test/advanced-composition-followup.spec.ts"
     - "!test/schedule.spec.ts"
+    - "!test/body-site-grammar.spec.ts"
+    - "!test/lexer.spec.ts"
+    - "!test/suggest.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |

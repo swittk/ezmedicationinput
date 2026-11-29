@@ -8,7 +8,7 @@ import { normalizeUnit } from "../../unit-lexicon";
 import {
   HpsgClauseContext, lexicalRule, maximumDosePerPeriodAt, normalizeTokenLower,
   quantityTokenAvailable as available, doseNumberValue, plainClinicalNumberAt, doseUnitIndexAfter,
-  directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount, clinicalDurationNumber, clinicalDurationAt, precedingMethodOwnsAdministrationDuration
+  directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount, clinicalDurationNumber, clinicalDurationAt, infusionDurationAt, precedingMethodOwnsAdministrationDuration
 } from "../rule-context";
 import { EVERY_INTERVAL_TOKENS, FREQUENCY_NUMBER_WORDS, mapFrequencyAdverb, mapIntervalUnit } from "../timing-lexicon";
 import {
@@ -21,6 +21,7 @@ import {
   DOSE_FRACTION_DENOMINATOR_WORDS,
   DOSE_UNIT_CONNECTORS,
   DAYPART_INTERVAL_TOKENS,
+  INFUSION_DURATION_LEADS,
   MEDICATION_OBJECT_FILLERS,
   CLINICAL_RATE_ADMINISTRATION_HEADS,
   MAXIMUM_COUNT_LEAD_TOKENS,
@@ -36,10 +37,6 @@ import {
   HpsgSign,
   lexicalSign
 } from "../signature";
-
-/** Both prepositions license elapsed duration under an infusion head;
- * neither means ordinary regimen duration in this dimensional construction. */
-const INFUSION_DURATION_LEADS = new Set(["over", "for"]);
 
 const WEIGHT_WARNING =
   "Weight-based dose: patient weight is required to calculate the actual administered amount.";
@@ -405,13 +402,6 @@ function activeDoseInCarrierOverTime(
     undefined,
     markedIV ? RouteCode["Intravenous route"] : undefined
   );
-}
-
-/** Infusion constructions license only elapsed hours and minutes. */
-function infusionDurationAt(context: HpsgClauseContext, start: number) {
-  const duration = clinicalDurationAt(context, start);
-  if (!duration || duration.unit !== FhirPeriodUnit.Hour && duration.unit !== FhirPeriodUnit.Minute) return undefined;
-  return { ...duration, unit: duration.unit };
 }
 
 function fixedVolumeOverTime(

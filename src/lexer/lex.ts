@@ -1,7 +1,7 @@
 import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
-  RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN } from "../hpsg/lexical-classes";
+  RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, parseClockToken } from "../hpsg/lexical-classes";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { scanSurfaceTokens } from "./surface";
 import { applyLocaleLexicon } from "./locale";
@@ -404,7 +404,7 @@ function trySlashUnitExpansion(
   };
 }
 
-function tryFractionToken(
+function tryNumericSlashToken(
   surfaces: SurfaceToken[],
   index: number,
   input: string
@@ -412,6 +412,19 @@ function tryFractionToken(
   const left = surfaces[index];
   const slash = surfaces[index + 1];
   const right = surfaces[index + 2];
+
+  // Only the clock/fraction ambiguity asks the registered lexer pack for its
+  // preceding lexical head. Ordinary numeric fractions keep their cheap path.
+  const lead = surfaces[index - 1];
+  if (isSurfaceText(left) && lead && slash?.original.startsWith("/") &&
+      parseClockToken(buildToken(left.original, [left], input))) {
+    const head = buildToken(lead.original, [lead], input);
+    const canonicalHead = CLOCK_LEAD_TOKENS.has(head.lower) ? head :
+      applyLocaleLexicon([head], input)[0];
+    if (canonicalHead && CLOCK_LEAD_TOKENS.has(canonicalHead.canonical ?? canonicalHead.lower)) {
+      return { tokens: [{ ...buildToken(left.original, [left], input), kind: LexKind.TimeLike }], nextIndex: index + 1 };
+    }
+  }
 
   if (isSurfaceText(left) && isSurfaceText(slash) && slash.original.startsWith("/") && slash.original.length > 1) {
     const separator = { ...slash, original: "/", lower: "/", end: slash.start + 1 };
@@ -632,7 +645,7 @@ export function lexInput(input: string): LexToken[] {
       continue;
     }
 
-    const fraction = tryFractionToken(surfaces, index, input);
+    const fraction = tryNumericSlashToken(surfaces, index, input);
     if (fraction) {
       output.push(...fraction.tokens);
       index = fraction.nextIndex;

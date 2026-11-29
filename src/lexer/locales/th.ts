@@ -737,7 +737,8 @@ function thaiNumericTokenAt(
   input: string
 ): LexToken | undefined {
   const whole = tokens[index], separator = tokens[index + 1];
-  if (!whole || !separator) return undefined;
+  // A registered lexical clock head has already selected this token's role.
+  if (!whole || !separator || whole.kind === LexKind.TimeLike) return undefined;
   const trailingSlash = whole.original.endsWith("/");
   const leadingSlash = separator.original.startsWith("/") && separator.original.length > 1;
   const fraction = trailingSlash || leadingSlash ? separator : tokens[index + 2];

@@ -16968,3 +16968,30 @@ quantity meaning, all wrapper metadata and the existing later source-retention
 assertions. Those active-R6 expectations now state the native operator explicitly;
 additional R5 assertions retain the original EMA markers. No preservation checks
 were removed. All ten focused controls and strict TypeScript pass.
+
+## 2026-11-29 — Complete reviewed clinical constituents and authored wire context
+
+Measurement guards can close at their complete observation and administration
+before a later advice action. Infusion amount, onset and runtime consumers now
+share the complete elapsed-duration daughter, including fractional nominals and
+runtime comparators. The nearest action or clause boundary owns a runtime
+complement; a fixed surface-token width no longer cuts off a longer onset.
+
+Compact and separated night intervals retain the same declarative event anchor.
+Civil-day maximum phrases introduced by "over" retain their complete unresolved
+advice, while elapsed-hour rolling caps remain executable. Registered lexical
+clock heads select an existing time-like token before numeric-slash folding;
+locale fraction processing and regimen boundaries preserve that choice.
+
+Registered month forms no longer inherit an ASCII word-boundary prefilter.
+Opaque declared FHIR extension choices retain typed medication choices alongside
+unknown payloads. Method displays can use a supplied equivalent Coding display
+without changing the selected code. A sole imported administration keeps its
+authored course header in safety and timing previews.
+
+Fresh R5 recognized duration labels receive UCUM identity in R6. An authored
+uncoded R6 period uses the existing lossless source delta when the plain R5 Ratio
+would lose that distinction. Existing preservation assertions remain unchanged;
+the initial broad inference failures are retained in private qualification records.
+The expanded family controls cover native and fresh R5/R6 meanings and execution,
+actual registered provider replacement, and both clock/fraction branches.

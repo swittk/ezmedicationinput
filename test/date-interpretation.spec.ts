@@ -2478,3 +2478,20 @@ describe("inherited date fields preserve their resolved calendar roles", () => {
     }
   });
 });
+
+
+import { getMedicationLexerLocalePack as reviewedDatePack, registerMedicationLexerLocalePack as registerReviewedDatePack } from "../src/lexer/locale";
+import { parseMedicationDateListAt as reviewedDateAt } from "../src/date-interpretation";
+describe("reviewed registered month prefilter", () => {
+  it.each(["ตุลาคม", "ต.ค."])("admits the literal registered month %s without an optional boundary override", month => {
+    const original = reviewedDatePack("th")!;
+    registerReviewedDatePack({ ...original, dateLexicon: { months: [{ month: 10, forms: ["ตุลาคม", "ต.ค."] }], eventLead: "วันที่\\s+" } });
+    try {
+      const input = "วันที่ 5 " + month + " 2569", options = { locale: "th" };
+      expect(findMedicationDateListSpans(input, options)).toHaveLength(1);
+      expect(findMedicationDateListSpans(input, options)[0].events[0]).toMatchObject({ isoDate: "2026-10-05" });
+      expect(reviewedDateAt(input, 0, options)?.events[0]).toMatchObject({ isoDate: "2026-10-05" });
+      expect(findMedicationDateListSpans("รับประทาน 1 เม็ด วันละครั้ง", options)).toEqual([]);
+    } finally { registerReviewedDatePack(original); }
+  });
+});

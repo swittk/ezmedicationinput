@@ -1,7 +1,7 @@
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { TIMING_ABBREVIATIONS } from "../maps";
 import { ParserState } from "../parser-state";
-import { FhirPeriodUnit } from "../types";
+import { EventTiming, FhirPeriodUnit } from "../types";
 import {
   COUNT_CONNECTOR_WORDS_DATA,
   COURSE_CONTINUATION_MODIFIERS, DURATION_LEAD_TOKENS, EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES,
@@ -183,7 +183,8 @@ export function applyPeriod(
 
 export function buildPeriodScheduleFeature(
   period: number,
-  unit: FhirPeriodUnit
+  unit: FhirPeriodUnit,
+  when?: EventTiming
 ): HpsgScheduleFeature {
   const normalized = normalizePeriodValue(period, unit);
   const defaults = deriveDefaultTimingForPeriod(normalized.value, normalized.unit);
@@ -191,7 +192,8 @@ export function buildPeriodScheduleFeature(
     period: normalized.value,
     periodUnit: normalized.unit,
     frequency: defaults.frequency,
-    timingCode: defaults.timingCode
+    timingCode: defaults.timingCode,
+    ...(when ? { when: [when] } : {})
   };
 }
 

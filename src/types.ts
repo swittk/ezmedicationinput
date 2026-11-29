@@ -40,7 +40,20 @@ export interface FhirR6CodeableConcept extends Omit<FhirCodeableConcept,
   _text?: FhirR6PrimitiveElement;
 }
 
-export interface FhirExtension {
+/** Valid wire choices outside medication semantics are retained as opaque data.
+ * Declared interpreted choices below keep their destination-specific types. */
+type FhirOpaqueExtensionValues = Partial<Record<
+  "valueBase64Binary" | "_valueBase64Binary" | "valueId" | "_valueId" |
+  "valueInstant" | "_valueInstant" | "valueInteger64" | "_valueInteger64" |
+  "valueOid" | "_valueOid" | "valueUuid" | "_valueUuid" |
+  "valueAddress" | "valueAge" | "valueAnnotation" | "valueAttachment" |
+  "valueCount" | "valueDistance" | "valueHumanName" | "valueMoney" |
+  "valueRatioRange" | "valueSampledData" | "valueSignature" | "valueContactDetail" |
+  "valueDataRequirement" | "valueParameterDefinition" | "valueRelatedArtifact" |
+  "valueTriggerDefinition" | "valueUsageContext" | "valueAvailability" |
+  "valueExtendedContactDetail" | "valueDosage" | "valueMeta", unknown>>;
+
+export interface FhirExtension extends FhirOpaqueExtensionValues {
   id?: string;
   url: string;
   extension?: FhirExtension[];

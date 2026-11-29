@@ -1533,7 +1533,9 @@ function fromFhirDosageInternal(
   const nativeDisplayCourse: CanonicalCourse | undefined =
     nativeCourse?.cycleInterval || nativeCourse?.cycleCount !== undefined ? nativeCourse : native &&
     (nativeCourse?.safety || nativeStage?.start || nativeStage?.end ||
-      nativeStage?.count !== undefined || nativeStage?.countUnresolved) ? {
+      nativeStage?.count !== undefined || nativeStage?.countUnresolved) ?
+      nativeCourse?.stages.every(stage => stage === nativeStage
+        ? stage.administrations.length === 1 : stage.administrations.length === 0) ? nativeCourse : {
     kind: "course", safety: nativeCourse?.safety,
     stages: [{ administrations: [native], safety: nativeStage?.safety,
       start: nativeStage?.start, end: nativeStage?.end,

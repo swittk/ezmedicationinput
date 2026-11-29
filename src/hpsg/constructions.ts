@@ -889,6 +889,7 @@ export function parseMedicationGuard(
         ? match : undefined;
     };
     let delimitedConsequent = false;
+    let delimitedFallback = false;
     if (comma >= 0) {
       let next = tokens.findIndex(token => token.sourceStart >= end + 1);
       if (next >= 0 && ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[next]))) next++;
@@ -909,11 +910,17 @@ export function parseMedicationGuard(
           ...(withholdingConsequent ? { withholdingConsequent } : {}) };
         const predicate = guardPredicateConstituent(context, tokens, lead.end, end);
         scopedGuard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
+        const condition = scopedGuard?.synsem.cont.clinicalAdjunct?.condition;
+        delimitedFallback = Boolean(condition && !predicate?.synsem.cont.guard?.licensesBareIf &&
+          !guardHasMeasurement(condition));
       }
     }
     // A complete selected antecedent owns its internal activity predicates.
     // Otherwise the same action boundary search still licenses an undelimited guard.
-    for (let index = 0; !scopedGuard && index < tokens.length; index++) {
+    // A generic delimited state is provisional when an earlier complete
+    // observation already selects its administration. Licensed activity
+    // predicates retain their complete comma-delimited scope.
+    for (let index = 0; (!scopedGuard || delimitedFallback) && index < tokens.length; index++) {
       const token = tokens[index];
       if (token.sourceStart < lead.end) continue;
       if (token.sourceStart >= end) break;
@@ -939,6 +946,7 @@ export function parseMedicationGuard(
       const condition = guard?.synsem.cont.clinicalAdjunct?.condition;
       if (!condition) continue;
       const licensedObservation = predicate?.synsem.cont.guard?.licensesBareIf || guardHasMeasurement(condition);
+      if (scopedGuard && !licensedObservation) continue;
       // A selected observation closes before its administration even when a
       // later comma starts another action. An activity/ability antecedent still
       // belongs to the explicit consequent after that delimiter.

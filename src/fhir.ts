@@ -2269,7 +2269,8 @@ export function deserializeCanonicalContext(
     const authoredText = dosage.method?.text;
     const compatibleText = authoredText && (!action || action.display === authoredText ||
       resolveMedicationInstructionActionForMethod({ text: authoredText }, options)?.code === action.code);
-    const methodText = compatibleText ? authoredText : action?.display ?? authoredText ?? methodCoding?.display;
+    const methodText = compatibleText ? authoredText : action?.display ?? authoredText ?? methodCoding?.display ??
+      dosage.method?.coding?.find(coding => coding.display)?.display;
     clause.method = {
       text: methodText,
       // Wire primitive metadata is immutable and can be retained intact.

@@ -7161,3 +7161,121 @@ describe("registered compound units share medication quantity spans", () => {
     }
   });
 });
+
+
+describe("reviewed duration cadence and rolling ownership", () => {
+  const fresh = (parsed: ReturnType<typeof parsePublicSig>) => [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)];
+  const query = { from: "2026-12-01T18:00:00Z", orderedAt: "2026-12-01T18:00:00Z", timeZone: "UTC", limit: 4 };
+  it.each(["for", "over"])("separates an infusion onset from its %s runtime", relation => {
+    const parsed = parsePublicSig("Infuse 100 mL in 2 hours " + relation + " 30 minutes");
+    for (const input of fresh(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 100, unit: "mL" });
+      expect(importCanonicalCourse(input).stages[0].start).toMatchObject({
+        anchor: "treatment-start", displacement: { value: 2 }
+      });
+      expect(member.schedule?.recurrence).toMatchObject({ count: 1, occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(nextDueDoses(input, query)).toEqual(["2026-12-01T20:00:00+00:00"]);
+    }
+  });
+  it("keeps a single IN runtime and a separate course length", () => {
+    for (const suffix of ["", " for 3 days"]) for (const input of fresh(parsePublicSig("Infuse 100 mL in 2 hours" + suffix))) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.delayMinutes).toBeUndefined();
+      expect(member.schedule?.recurrence).toMatchObject({ occurrenceDuration: 2, occurrenceDurationUnit: "h" });
+      if (suffix) expect(member.schedule?.recurrence?.courseLength).toMatchObject({ value: 3 });
+    }
+  });
+  it.each(["night", "nights"])("retains the anchor of compact %s cadence", unit => {
+    for (const input of fresh(parsePublicSig("Take 1 tablet 1x/" + unit))) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence)
+        .toMatchObject({ frequency: 1, period: 1, periodUnit: "d", anchors: [EventTiming.Night] });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/night/u);
+      expect(nextDueDoses(input, { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z",
+        timeZone: "UTC", limit: 1, eventClock: { NIGHT: "22:15" }, frequencyDefaults: { byCode: { QD: ["08:45"] } } }))
+        .toEqual(["2026-12-01T22:15:00+00:00"]);
+    }
+    expect(parsePublicSig("Take 1 tablet 1x/day").meta.canonical.course!.stages[0].administrations[0].schedule?.recurrence?.anchors).toBeUndefined();
+  });
+  it.each(["within", "over"])("retains the full unresolved %s civil window without inventing a calendar cap", lead => {
+    const warning = "maximum 2 doses " + lead + " 1 day";
+    for (const input of fresh(parsePublicSig("Take 1 tablet every 6 hours, " + warning))) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+      expect(member.additionalInstructions?.some(item => item.text === warning)).toBe(true);
+      expect(nextDueDoses(input, query)).toEqual(["2026-12-01T18:00:00+00:00", "2026-12-02T00:00:00+00:00", "2026-12-02T06:00:00+00:00", "2026-12-02T12:00:00+00:00"]);
+    }
+  });
+  it("keeps an elapsed occurrence window executable", () => {
+    for (const input of fresh(parsePublicSig("Take 1 tablet every 6 hours, maximum 2 doses over 24 hours")))
+      expect(nextDueDoses(input, query)).toEqual(["2026-12-01T18:00:00+00:00", "2026-12-02T00:00:00+00:00", "2026-12-02T18:00:00+00:00", "2026-12-03T00:00:00+00:00"]);
+  });
+});
+
+describe("reviewed complete night interval ownership", () => {
+  it.each(["1-2x/night", "q1night", "q2nights", "q2 nights", "q1-2nights",
+    "every night", "every other night", "every 2 nights", "every 1-2 nights",
+    "every 1 to 2 nights", "every 1 night to 2 nights"])("retains the night anchor in %s", cadence => {
+    const parsed = parsePublicSig("Take 1 tablet " + cadence);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.anchors).toEqual([EventTiming.Night]);
+      expect(recurrence?.periodUnit).toBe("d");
+    }
+  });
+});
+
+describe("reviewed complete infusion runtime daughter", () => {
+  it.each(["for", "over"])("shares fractional and numeric runtime meanings after %s", lead => {
+    for (const duration of ["30 minutes", "0.5 hours", "half an hour", "one and a half hours"]) {
+      const parsed = parsePublicSig("Infuse 100 mL in 2 hours " + lead + " " + duration);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const course = importCanonicalCourse(input), r = course.stages[0].administrations[0].schedule?.recurrence;
+        expect(course.stages[0].start).toMatchObject({ anchor: "treatment-start", displacement: { value: 2 } });
+        expect(r?.occurrenceDuration).toBe(duration === "30 minutes" ? 30 : duration.startsWith("one") ? 1.5 : 0.5);
+        expect(r?.occurrenceDurationUnit).toBe(duration === "30 minutes" ? "min" : "h");
+        expect(r?.courseLength).toBeUndefined();
+        expect(nextDueDoses(input, { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 1 }))
+          .toEqual(["2026-12-01T02:00:00+00:00"]);
+      }
+    }
+  });
+});
+
+describe("reviewed complete elapsed onset ownership", () => {
+  const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 1 };
+  it.each(["for", "over"])("keeps a complete fractional onset before a %s runtime", lead => {
+    for (const [onset, expected] of [["half an hour", "00:30"], ["one and a half hours", "01:30"]]) {
+      const parsed = parsePublicSig("Infuse 100 mL in " + onset + " " + lead + " 30 minutes");
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const course = importCanonicalCourse(input), recurrence = course.stages[0].administrations[0].schedule?.recurrence;
+        expect(course.stages[0].start?.anchor).toBe("treatment-start");
+        expect(recurrence).toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+        expect(recurrence?.courseLength).toBeUndefined();
+        expect(nextDueDoses(input, query)).toEqual(["2026-12-01T" + expected + ":00+00:00"]);
+      }
+    }
+  });
+  it.each(["in", "after"])("uses the same complete %s onset for ordinary administration", lead => {
+    for (const [onset, expected] of [["half an hour", "00:30"], ["one and a half hours", "01:30"]]) {
+      const parsed = parsePublicSig("Take 1 tablet " + lead + " " + onset);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)])
+        expect(nextDueDoses(input, query)).toEqual(["2026-12-01T" + expected + ":00+00:00"]);
+    }
+  });
+  it.each(["for", "over"])("retains an approximate fractional runtime after %s", lead => {
+    const parsed = parsePublicSig("Infuse 100 mL in 2 hours " + lead + " approximately half an hour");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)])
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence)
+        .toMatchObject({ occurrenceDuration: 0.5, occurrenceDurationUnit: "h", occurrenceDurationComparator: "~" });
+  });
+  it("does not manufacture an exact onset from an approximate duration", () => {
+    const parsed = parsePublicSig("Take 1 tablet in approximately half an hour");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages[0].start?.displacement).toBeUndefined();
+      expect(course.stages[0].administrations[0].delayMinutes).toBeUndefined();
+    }
+  });
+});

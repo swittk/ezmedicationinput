@@ -107,6 +107,7 @@ function applySchedule(
     const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
     target.administrationDuration = schedule.administrationDuration;
     target.administrationDurationMax = schedule.administrationDurationMax;
+    target.administrationDurationComparator = schedule.administrationDurationComparator;
     target.administrationDurationUnit = schedule.administrationDurationUnit;
   }
   if (schedule.administrationOffsetMinutes !== undefined) {

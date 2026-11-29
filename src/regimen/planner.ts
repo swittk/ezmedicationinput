@@ -274,7 +274,9 @@ function candidateSites(input: string, tokens: Token[], options?: ParseOptions):
       i = rightIndex - 1; continue;
     }
     const punctuation = token.original === '.' || token.original === ';' || token.original === '!' || token.original === '?';
-    const slash = token.original === '/' && !(tokens[i - 1]?.kind === LexKind.Number && tokens[i + 1]?.kind === LexKind.Number);
+    // Lexical fractions already own their slash. Remaining separators are
+    // candidates; the shared quantity constituent below owns true denominators.
+    const slash = token.original === '/';
     const adjacent = i > 0 && explicitDoseLexicalEnd(tokens, i, options) !== undefined;
     const boundaryKind = kind ?? (token.original === ',' ? 'comma' : isHard(token) ? 'hard' : slash ? 'slash' :
       punctuation ? 'punctuation' : adjacent ? 'adjacent-dose' : undefined);

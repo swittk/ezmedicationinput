@@ -740,7 +740,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   if(a.method){
     const liveMethod={text:a.method.text,coding:methodCode};
     const text=resolveMedicationInstructionActionForMethod(liveMethod, options)?.display ??
-      a.method.text ?? methodCode?.display;
+      a.method.text ?? methodCode?.display ?? a.method.coding?.find(coding => coding.display)?.display;
     const same=text===base?.method?.text&&methodCode?.code===base?.method?.coding?.code;
     result.method=Object.assign({},same?base?.method:undefined,{text});
     if(methodCode)result.method.coding=methodCode;

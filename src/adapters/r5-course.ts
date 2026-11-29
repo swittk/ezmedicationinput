@@ -26,6 +26,7 @@ import {
 } from "./canonical-course";
 import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
 import { getStandardDoseUnitCoding } from "../maps";
+import { getQuantityDurationUnit } from "../unit-lexicon";
 import { simpleQuantityForR5 } from "../fhir-quantity-operator";
 import {
   DOSAGE_DETAILS_R5_URL,
@@ -125,8 +126,12 @@ function retentionForAdministration(
   // maxima can also carry limit Element metadata on the Ratio itself. Keep
   // an edit baseline for that authored metadata even when fully projected:
   // deleting the live Ratio must retire its source, not erase its history.
+  // Fresh R5 duration labels acquire standard coding on R6 projection. Keep
+  // an authored uncoded R6 period in the same source delta as other fields
+  // that the plain Ratio cannot distinguish on re-import.
   if ((editable && safety) || !equalStructuredValues(safety, regeneratedSafety) ||
-      safety?.doseLimit?.some(limit => limit.id !== undefined || Boolean(limit.extension?.length))) {
+      safety?.doseLimit?.some(limit => limit.id !== undefined || Boolean(limit.extension?.length) ||
+        limit.period && !limit.period.system && !limit.period.code && getQuantityDurationUnit(limit.period))) {
     // The editable external safety and its saved edit baseline have separate
     // owners. A live Quantity edit must not rewrite the retained comparison.
     component.safety = editable ? cloneStructuredValue(safety) : safety;

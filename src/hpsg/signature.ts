@@ -1,5 +1,5 @@
 import type { HpsgSigSegment } from "./segmenter";
-import type { CanonicalSigClause, ParseOptions } from "../types";
+import type { CanonicalSigClause, CanonicalScheduleExpr, ParseOptions } from "../types";
 import type { MedicationDateListMatch } from "../date-interpretation";
 import {
   AdviceFrame,
@@ -348,6 +348,7 @@ export interface HpsgScheduleFeature {
   /** Runtime selected by an explicit local method, independent of course bounds. */
   administrationDuration?: number;
   administrationDurationMax?: number;
+  administrationDurationComparator?: CanonicalScheduleExpr["administrationDurationComparator"];
   administrationDurationUnit?: FhirPeriodUnit;
   /** Elapsed delay before one administration, not a course duration. */
   administrationOffsetMinutes?: number;

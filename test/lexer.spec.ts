@@ -218,3 +218,46 @@ describe("semantic annotations", () => {
   });
 
 });
+
+
+import { parseSig as reviewedClockSig, importCanonicalCourse as reviewedClockCourse } from "../src/index";
+describe("reviewed clock and fraction boundary ownership", () => {
+  it.each(["/2", "/ 2"])("preserves the administration slash after a dotted clock: %s", separator => {
+    const source = "Take 1 tablet at 08.00 " + separator + " tablets at 20:00";
+    expect(lexInput(source).some(token => token.sourceText?.includes("08.00") && token.value === 4)).toBe(false);
+    const parsed = reviewedClockSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => [member.amounts?.[0].quantity?.value, member.schedule?.recurrence?.clocks]))
+        .toEqual([[1, ["08:00:00"]], [2, ["20:00:00"]]]);
+    }
+  });
+  it.each(["1 /2", "1 / 2", "0.5 /2"])("retains a genuine numeric fraction: %s", amount => {
+    expect(reviewedClockSig("Take " + amount + " tablet").meta.canonical.course!.stages[0].administrations[0].amounts?.[0].quantity?.value)
+      .toBe(amount.startsWith("0.5") ? 0.25 : 0.5);
+  });
+});
+
+import { getMedicationLexerLocalePack as reviewedClockPack, registerMedicationLexerLocalePack as registerReviewedClockPack } from "../src/lexer/locale";
+describe("reviewed locale clock fraction ownership", () => {
+  it.each(["/2", "/ 2"])("retains a Thai licensed dotted clock before %s", slash => {
+    const source = "รับประทาน 1 เม็ด เวลา 08.00 " + slash + " เม็ด เวลา 20:00";
+    const parsed = reviewedClockSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => [member.amounts?.[0].quantity?.value, member.schedule?.recurrence?.clocks]))
+        .toEqual([[1, ["08:00:00"]], [2, ["20:00:00"]]]);
+    }
+  });
+  it("uses the registered lexical head for the clock/fraction decision", () => {
+    const previous = reviewedClockPack("th")!;
+    registerReviewedClockPack({ ...previous, apply: (tokens, input) => previous.apply(tokens, input)
+      .map(token => token.lower === "clinicclock" ? { ...token, canonical: "at" } : token) });
+    try {
+      const parsed = reviewedClockSig("รับประทาน 1 เม็ด clinicclock 08.00 /2 เม็ด เวลา 20:00");
+      expect(parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations)
+        .map(member => [member.amounts?.[0].quantity?.value, member.schedule?.recurrence?.clocks]))
+        .toEqual([[1, ["08:00:00"]], [2, ["20:00:00"]]]);
+    } finally { registerReviewedClockPack(previous); }
+  });
+});

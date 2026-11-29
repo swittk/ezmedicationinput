@@ -1,3 +1,4 @@
+import { getQuantityDurationUnit } from "../unit-lexicon";
 import { resolveCourseLanguage } from "../i18n";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationExtension,
@@ -546,15 +547,11 @@ export function safetyToWire(
         denominator: _ratioDenominator,
         ...metadata
       } = (saved ?? {}) as FhirR6DoseLimit & { numerator?: unknown; denominator?: unknown };
-      const period =
-        limit.period && inferCoding
-          ? {
-              ...limit.period,
-              ...(!limit.period.system && !limit.period.code && isCalendarUnit(limit.period.unit)
-                ? { system: "http://unitsofmeasure.org", code: limit.period.unit }
-                : {}),
-            }
-          : limit.period;
+      const periodUnit = (inferCoding || _ratioDenominator !== undefined) && limit.period && !limit.period.system && !limit.period.code
+        ? getQuantityDurationUnit(limit.period) : undefined;
+      const period = periodUnit
+        ? { ...limit.period, system: "http://unitsofmeasure.org", code: periodUnit }
+        : limit.period;
       const common = {
         ...metadata,
         scope: limit.scope,

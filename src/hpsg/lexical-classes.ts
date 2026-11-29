@@ -342,7 +342,11 @@ export const DOSE_NUMBER_WORDS = new Map<string, number>(
 );
 export const DOSE_UNIT_CONNECTORS = setOf(source.doseUnitConnectors);
 /** Calendar dayparts are not elapsed periods for rolling medication limits. */
-export const DAYPART_INTERVAL_TOKENS = setOf(source.daypartIntervalTokens);
+export const DAYPART_INTERVAL_TOKENS = new Map<string, EventTiming>(
+  stringEntries(source.daypartIntervalTokens).map(([token, event]) => [token, EventTiming[event as keyof typeof EventTiming]])
+);
+/** Elapsed runtime introducers for the existing infusion construction. */
+export const INFUSION_DURATION_LEADS = setOf(source.infusionDurationLeads);
 export const MILLION_DOSE_MULTIPLIER_TOKENS = setOf(source.millionDoseMultiplierTokens);
 export const SCHEDULE_UNIT_SEPARATOR_TOKENS = setOf(source.scheduleUnitSeparatorTokens);
 export const COMPACT_LIST_SEPARATORS = setOf(source.compactListSeparators);
