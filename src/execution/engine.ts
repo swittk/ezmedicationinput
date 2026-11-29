@@ -3581,6 +3581,15 @@ interface UncommittedCycleEvent extends ChronologicalEvent {
 interface CycleCountAllowance {
   remaining: number | undefined;
 }
+/** A source-calendar period owns actual use independently of nominal clocks. */
+interface CalendarPeriodAllowance extends CycleCountAllowance {
+  actualTimes?: ReadonlySet<number>;
+}
+interface CalendarFrequencyAllowances {
+  events: Map<number, CalendarPeriodAllowance>;
+  periods: Map<number, CalendarPeriodAllowance>;
+  actualPeriods?: Map<number, Set<number>>;
+}
 interface SharedCycleCountAllowance extends CycleCountAllowance {
   key: string;
   members: CycleEventQuota[];
@@ -3601,7 +3610,7 @@ interface CycleEventQuota extends CycleCountAllowance {
   recordedTimes?: number[];
   recordedIndex?: number;
   /** Source calendar allowances travel with opportunities to the shared acceptor. */
-  calendarAllowances?: Map<number, CycleCountAllowance>;
+  calendarAllowances?: CalendarFrequencyAllowances;
   /** Actual history replaces inferred past opportunities for this resolved phase. */
   hasActualHistory?: true;
   /** Chronological replay must not spend a recorded instant again as a planned clock. */
@@ -3951,7 +3960,7 @@ function scheduleTreatmentRelativeCourse(
         if (collect) {
           localOptions.priorDoseTimes = undefined;
           if (originalRepeat?.periodUnit === DurationUnit.Week && originalRepeat.frequency !== undefined) {
-            localOptions.deferredCalendarAllowances = quota.calendarAllowances = new Map();
+            localOptions.deferredCalendarAllowances = quota.calendarAllowances = { events: new Map(), periods: new Map() };
             if (!localOptions.countedActualTimes && options.priorDoseTimes?.length)
               localOptions.countedActualTimes = new Set(options.priorDoseTimes.map(value => coerceDate(value, "priorDoseTimes").getTime()));
           }
@@ -4749,7 +4758,7 @@ function chronologicalRepeatedEvents(
     }
     if (at !== undefined && iso !== undefined && (!until || at < until.getTime())) {
       const event: UncommittedCycleEvent = { at, iso, key, member, quota, serial: serial++ };
-      if (quota.calendarAllowances) event.calendarAllowance = quota.calendarAllowances.get(at);
+      if (quota.calendarAllowances) event.calendarAllowance = quota.calendarAllowances.events.get(at);
       queue.push(event);
     }
     return queuedActual;
@@ -5255,7 +5264,7 @@ type PhaseCountOptions = NextDueDoseOptions & {
   /** Existing calendar and clinical eligibility, checked before a recurring allowance is spent. */
   calendarEligibility?: (date: Date) => boolean;
   /** Ranged supply chooses quantities and recurring frequency together. The clock walk owns these period identities. */
-  deferredCalendarAllowances?: Map<number, CycleCountAllowance>;
+  deferredCalendarAllowances?: CalendarFrequencyAllowances;
   /** Original query floor for PRN and actual-history phase replay. */
   prnOpportunityFrom?: Date;
   /** Actual doses already owned by history, excluded before nominal replay admission. */
@@ -5897,6 +5906,9 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
     }
     const eventStatus = (options as PhaseCountOptions).explicitEventStatus;
     const calendarEligibility = (options as PhaseCountOptions).calendarEligibility;
+    const calendarAllowances = (options as PhaseCountOptions).deferredCalendarAllowances;
+    const nominalCalendarAllowances = calendarAllowances
+      ? { ...calendarAllowances, events: new Map<number, CalendarPeriodAllowance>() } : undefined;
     const nominalStatus: ExplicitEventStatus | undefined = eventStatus ? {
       possible: eventStatus.possible,
       from: eventStatus.from && new Date(eventStatus.from.getTime() - delta),
@@ -5907,6 +5919,7 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
     const result = nextDueDoses(base, {
       ...options,
       explicitEventStatus: nominalStatus,
+      deferredCalendarAllowances: nominalCalendarAllowances,
       calendarEligibility: calendarEligibility
         ? date => calendarEligibility(new Date(date.getTime() + delta)) : undefined,
       from: shifted(options.from, -delta),
@@ -5918,6 +5931,12 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
         ? (condition, at) => options.evaluateCondition!(condition, shifted(at, delta))
         : undefined,
     } as PhaseCountOptions).map((value) => shifted(value, delta));
+    if (calendarAllowances && nominalCalendarAllowances) {
+      calendarAllowances.actualPeriods = nominalCalendarAllowances.actualPeriods;
+      // The same period identity follows the nominal-to-actual clock boundary.
+      for (const [at, allowance] of nominalCalendarAllowances.events)
+        calendarAllowances.events.set(at + delta, allowance);
+    }
     if (eventStatus && nominalStatus) eventStatus.possible ||= nominalStatus.possible;
     return result;
   }
@@ -6875,7 +6894,7 @@ type DayFilteredPeriodSeriesOptions = {
   orderedAt?: Date | null;
   eligibleFrom?: Date;
   calendarEligibility?: (date: Date) => boolean;
-  deferredCalendarAllowances?: Map<number, CycleCountAllowance>;
+  deferredCalendarAllowances?: CalendarFrequencyAllowances;
   countedActualTimes?: ReadonlySet<number>;
   inferPast?: boolean;
   limit: number;
@@ -6945,7 +6964,7 @@ function visitClockOccurrences(
   timeZone: string, effectiveLimit: number, dayFilter: Set<string>, enforceDayFilter: boolean,
   calendarDays: CalendarDaySelection | undefined, emit: (at: Date) => boolean,
   eligibleFrom?: Date, clockOrigin?: Date, calendarEligibility?: (date: Date) => boolean,
-  deferredCalendarAllowances?: Map<number, CycleCountAllowance>,
+  deferredCalendarAllowances?: CalendarFrequencyAllowances,
   countedActualTimes?: ReadonlySet<number>, inferPast = true
 ): void {
   const fromTime = from.getTime();
@@ -6966,7 +6985,8 @@ function visitClockOccurrences(
   const frequencyPeriodDays = (wholeWeeks ?? 1) * 7;
   const fullPeriodFrequency = frequency !== undefined && wholeWeeks !== undefined;
   const periodFrequency = frequency !== undefined &&
-    frequency < (enforceDayFilter ? dayFilter.size : 7) * (wholeWeeks ?? 1) * expanded.length ? frequency : undefined;
+    (frequency < (enforceDayFilter ? dayFilter.size : 7) * (wholeWeeks ?? 1) * expanded.length ||
+      countedActualTimes?.size) ? frequency : undefined;
   const anchorNumber = periodFrequency === undefined && !fullPeriodFrequency
     ? 0 : getLocalDayNumber(cadenceAnchor, timeZone);
   if (periodFrequency !== undefined) {
@@ -6975,28 +6995,42 @@ function visitClockOccurrences(
     const period = Math.max(0, Math.floor((getLocalDayNumber(currentDay, timeZone) - anchorNumber) / frequencyPeriodDays));
     currentDay = addLocalDays(cadenceAnchor, period * frequencyPeriodDays, timeZone);
   }
+  const periodOf = (day: number) => Math.floor((day - anchorNumber) / frequencyPeriodDays);
+  let actualPeriods = deferredCalendarAllowances?.actualPeriods;
+  if (!actualPeriods && periodFrequency !== undefined && countedActualTimes?.size) {
+    actualPeriods = new Map();
+    // Build once per calendar owner, including a lazy repeated/shared phase.
+    // Its period index is the same index used by nominal source days below.
+    for (const at of countedActualTimes) {
+      if (orderedTime !== undefined && at < orderedTime ||
+          eligibleTime !== undefined && at < eligibleTime ||
+          endTime !== undefined && at >= endTime) continue;
+      const period = periodOf(getLocalDayNumber(new Date(at), timeZone));
+      if (period < 0) continue;
+      let times = actualPeriods.get(period);
+      if (!times) actualPeriods.set(period, times = new Set());
+      times.add(at);
+    }
+    if (deferredCalendarAllowances) deferredCalendarAllowances.actualPeriods = actualPeriods;
+  }
   let selectedPeriod = -1;
   let selectedTimes: Set<number> | undefined;
-  const periodAllowances = deferredCalendarAllowances && periodFrequency !== undefined
-    ? new WeakMap<Set<number>, CycleCountAllowance>() : undefined;
+  const periodAllowances = (deferredCalendarAllowances || actualPeriods?.size) && periodFrequency !== undefined
+    ? new WeakMap<Set<number>, CalendarPeriodAllowance>() : undefined;
   // Shifted anchors can interlace adjacent source days. Keep their existing
   // chronological merge before either the period allowance or result limit.
   const pending = firstShift !== expanded[expanded.length - 1].dayShift || elapsedRange?.differingOffsets
     ? new ChronologicalQueue<{ at: number; date: Date; serial: number; allowance?: Set<number> }>() : undefined;
   const admit = (date: Date, at: number, allowance?: Set<number>): boolean => {
-    if (!inferPast && at < fromTime && !countedActualTimes?.has(at)) return false;
+    const quota = allowance && periodAllowances?.get(allowance);
+    // Applicable actual use replaces inferred past opportunities for this
+    // period. Reserving it here does not spend the phase's separate count.
+    if (at < fromTime && (!inferPast || quota?.actualTimes?.size)) return false;
     if (allowance) {
-      if (allowance.has(at) || !deferredCalendarAllowances && allowance.size >= periodFrequency!) return false;
+      if (allowance.has(at) || quota?.actualTimes?.has(at) ||
+          !deferredCalendarAllowances && allowance.size + (quota?.actualTimes?.size ?? 0) >= periodFrequency!) return false;
       if (calendarEligibility && !calendarEligibility(date)) return false;
-      if (deferredCalendarAllowances) {
-        let quota = periodAllowances!.get(allowance);
-        if (!quota) periodAllowances!.set(allowance,
-          quota = deferredCalendarAllowances.get(at) ?? { remaining: periodFrequency! });
-        if (!deferredCalendarAllowances.has(at)) {
-          deferredCalendarAllowances.set(at, quota);
-          if (countedActualTimes?.has(at)) quota.remaining = Math.max(0, quota.remaining! - 1);
-        }
-      }
+      if (deferredCalendarAllowances) deferredCalendarAllowances.events.set(at, quota!);
       allowance.add(at);
     }
     return at >= fromTime && emit(date);
@@ -7016,13 +7050,21 @@ function visitClockOccurrences(
     const sourceDay = periodFrequency !== undefined || fullPeriodFrequency
       ? getLocalDayNumber(currentDay, timeZone) : 0;
     if (periodFrequency !== undefined) {
-      const period = Math.floor((sourceDay - anchorNumber) / frequencyPeriodDays);
+      const period = periodOf(sourceDay);
       if (period !== selectedPeriod) {
         selectedPeriod = period;
         // Queued events retain their source period's allowance across a boundary.
         // The direct chronological path reuses one Set.
         if (!selectedTimes || pending || deferredCalendarAllowances) selectedTimes = new Set<number>();
         else selectedTimes.clear();
+        const actualTimes = actualPeriods?.get(period);
+        let quota = deferredCalendarAllowances?.periods.get(period);
+        if (!quota && (deferredCalendarAllowances || actualTimes)) {
+          quota = { remaining: Math.max(0, periodFrequency - (actualTimes?.size ?? 0)), actualTimes };
+          deferredCalendarAllowances?.periods.set(period, quota);
+        }
+        if (quota) periodAllowances!.set(selectedTimes, quota);
+        else periodAllowances?.delete(selectedTimes);
       }
     }
     if (
@@ -7557,8 +7599,9 @@ function measureRangedSchedule(
   };
   const eventStatus: ExplicitEventStatus | undefined = dosage.schedule?.explicitEvents?.length
     ? { possible: false, from } : undefined;
-  const calendarAllowances = repeat?.periodUnit === DurationUnit.Week && repeat.frequency !== undefined
-    ? new Map<number, CycleCountAllowance>() : undefined;
+  const calendarAllowances: CalendarFrequencyAllowances | undefined =
+    repeat?.periodUnit === DurationUnit.Week && repeat.frequency !== undefined
+      ? { events: new Map(), periods: new Map() } : undefined;
   const candidates = nextDueDoses(execution, {
     ...options, from: begin, orderedAt: origin, priorCount: undefined,
     deferredCalendarAllowances: calendarAllowances, countedActualTimes: countedActual,
@@ -7572,9 +7615,9 @@ function measureRangedSchedule(
   // The clock owner also visits earlier opportunities in this same source
   // period. They retain their allowance when a query starts later in the week.
   let opportunities = candidates;
-  if (calendarAllowances?.size) {
+  if (calendarAllowances?.events.size) {
     const earlier: string[] = [];
-    for (const at of calendarAllowances.keys())
+    for (const at of calendarAllowances.events.keys())
       if (at < begin.getTime()) earlier.push(formatZonedIso(new Date(at), zone));
     if (earlier.length) opportunities = earlier.concat(candidates);
   }
@@ -7584,7 +7627,7 @@ function measureRangedSchedule(
     const iso = opportunities[index], at = Date.parse(iso);
     if (countedActual?.has(at)) continue;
     const event: UncommittedCycleEvent = { at, iso, key: "range", member: dosage, quota, serial: index };
-    if (calendarAllowances) event.calendarAllowance = calendarAllowances.get(at);
+    if (calendarAllowances) event.calendarAllowance = calendarAllowances.events.get(at);
     if (accept(event)) {
       accepted.push(event);
       if (at >= from.getTime()) provisionalFutureCount++;

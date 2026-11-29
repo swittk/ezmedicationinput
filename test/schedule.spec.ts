@@ -7698,4 +7698,113 @@ describe("review runtime long weekly capacity and PRN history", () => {
       }
     }
   );
+
+  const actualHistoryCases = [
+    ...forms.flatMap(form => [false, true].flatMap(scalar =>
+      ["none", "on-clock", "late", "prior-week"].map(history =>
+        ({ form, scalar, explicitClock: true, asNeeded: true, history })))),
+    ...[false, true].flatMap(scalar =>
+      ["none", "on-clock", "late", "prior-week"].map(history =>
+        ({ form: "ordinary" as Form, scalar, explicitClock: false, asNeeded: true, history }))),
+    ...[false, true].flatMap(scalar => [false, true].flatMap(explicitClock =>
+      ["none", "on-clock", "late", "prior-week"].map(history =>
+        ({ form: "ordinary" as Form, scalar, explicitClock, asNeeded: false, history }))))
+  ];
+  it.each(actualHistoryCases)("reserves actual weekly use independently of the clock: %j", scenario => {
+    const { form, scalar, explicitClock, asNeeded, history } = scenario;
+    const course = courseFor(form, 2, 3, asNeeded, scalar);
+    const member = course.stages[0].administrations[0];
+    member.limits = undefined;
+    if (!explicitClock) member.schedule!.recurrence!.clocks = undefined;
+    const clock = explicitClock ? "09:00:00" : "00:00:00";
+    const priorDoseTimes = history === "none" ? [] : [history === "prior-week"
+      ? "2026-01-04T09:00:00Z" : history === "on-clock"
+        ? "2026-01-05T" + clock + "Z"
+        : "2026-01-05T" + (explicitClock ? "10:00:00" : "01:00:00") + "Z"];
+    const available = asNeeded && (history === "none" || history === "prior-week");
+    for (const dosage of views(course)) {
+      const before = structuredClone(dosage);
+      const options = { from: "2026-01-08T00:00:00Z", orderedAt: origin,
+        timeZone: "UTC", priorDoseTimes, limit: 1 };
+      expect(nextDueDoses(dosage, options)).toEqual([
+        (available ? "2026-01-08T" : "2026-01-12T") + clock + "+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 3, durationUnit: Unit.Day }).totalUnits)
+        .toBe(available ? 2 : 0);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each([false, true].flatMap(scalar =>
+    ["none", "prior-period", "first-week", "second-week"].map(history => ({ scalar, history }))))(
+    "reserves actual use across the complete two-week source period: %j", ({ scalar, history }) => {
+      const course = courseFor("ordinary", 4, 3, true, scalar);
+      const member = course.stages[0].administrations[0];
+      member.limits = undefined;
+      member.schedule!.recurrence!.period = 2;
+      const priorDoseTimes = history === "none" ? [] : [history === "prior-period"
+        ? "2026-01-04T10:00:00Z" : history === "first-week"
+          ? "2026-01-05T10:00:00Z" : "2026-01-12T10:00:00Z"];
+      const available = history === "none" || history === "prior-period";
+      for (const dosage of views(course)) {
+        const options = { from: "2026-01-15T00:00:00Z", orderedAt: origin,
+          timeZone: "UTC", priorDoseTimes, limit: 1 };
+        expect(nextDueDoses(dosage, options)).toEqual([
+          available ? "2026-01-15T09:00:00+00:00" : "2026-01-19T09:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage, ...options, durationValue: 3, durationUnit: Unit.Day }).totalUnits)
+          .toBe(available ? 2 : 0);
+      }
+    }
+  );
+  it.each([false, true].flatMap(scalar => [1, 2].map(recorded => ({ scalar, recorded }))))(
+    "reserves each actual use when authored frequency fills every nominal slot: %j", ({ scalar, recorded }) => {
+      const course = courseFor("ordinary", 2, 3, true, scalar);
+      const member = course.stages[0].administrations[0];
+      member.limits = undefined;
+      member.schedule!.recurrence!.frequency = 2;
+      const options = { from: "2026-01-08T00:00:00Z", orderedAt: origin, timeZone: "UTC", limit: 1,
+        priorDoseTimes: ["2026-01-05T10:00:00Z", "2026-01-05T11:00:00Z"].slice(0, recorded) };
+      for (const dosage of views(course)) {
+        expect(nextDueDoses(dosage, options)).toEqual([
+          recorded === 1 ? "2026-01-08T09:00:00+00:00" : "2026-01-12T09:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage, ...options, durationValue: 3, durationUnit: Unit.Day }).totalUnits)
+          .toBe(recorded === 1 ? 2 : 0);
+      }
+    }
+  );
+
+  it.each(forms.flatMap(form => [false, true].flatMap(scalar =>
+    [false, true].map(recorded => ({ form, scalar, recorded })))))(
+    "carries the same actual-history period through administration displacement: %j", ({ form, scalar, recorded }) => {
+      const course = courseFor(form, 2, 3, true, scalar);
+      const member = course.stages[0].administrations[0];
+      member.limits = undefined;
+      member.delayMinutes = 30;
+      const options = { from: "2026-01-08T00:00:00Z", orderedAt: origin, timeZone: "UTC", limit: 1,
+        priorDoseTimes: recorded ? ["2026-01-05T10:30:00Z"] : [] };
+      for (const dosage of views(course)) {
+        const before = structuredClone(dosage);
+        expect(nextDueDoses(dosage, options)).toEqual([
+          recorded ? "2026-01-12T09:30:00+00:00" : "2026-01-08T09:30:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage, ...options, durationValue: 3, durationUnit: Unit.Day }).totalUnits)
+          .toBe(recorded ? 0 : 2);
+        expect(dosage).toEqual(before);
+      }
+    }
+  );
+  it.each([false, true])("spends a displaced shared weekly slot once without history, scalar=%s", scalar => {
+    const course = courseFor("shared-count", 2, 3, true, scalar);
+    const member = course.stages[0].administrations[0];
+    member.limits = undefined;
+    member.delayMinutes = 30;
+    const options = { from: origin, orderedAt: origin, timeZone: "UTC", limit: 2 };
+    for (const dosage of views(course)) {
+      expect(nextDueDoses(dosage, options)).toEqual([
+        "2026-01-05T09:30:00+00:00", "2026-01-12T09:30:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: Unit.Day }).totalUnits).toBe(2);
+    }
+  });
 });
