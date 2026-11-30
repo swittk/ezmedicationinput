@@ -142,6 +142,7 @@ export function bilateralBodySiteTargets(site: CanonicalSiteExpr): CanonicalSite
 function refinesBodySite(code: string, broader: string): boolean {
   for (let parent = BODY_SITE_REFINEMENTS[code]; parent; parent = BODY_SITE_REFINEMENTS[parent.broader]) {
     if (parent.broader === broader || parent.unqualified === broader) return true;
+    if (parent.unqualified && refinesBodySite(parent.unqualified, broader)) return true;
   }
   return false;
 }

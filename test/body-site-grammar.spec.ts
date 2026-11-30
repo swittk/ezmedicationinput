@@ -439,6 +439,8 @@ describe("review semantic site identity and route labels", () => {
   it.each([
     ["ear canal", "368588007", "left ear canal"],
     ["heel", "723606006", "left heel"],
+    ["foot", "723606006", "left heel"],
+    ["right foot", "723606006", "left heel"],
     ["both heels", "56459004:272741003=51440002", "both heels"],
     ["heel", "56459004:272741003=51440002", "both heels"],
     ["left heel", "56459004:272741003=7771000", "left heel"],
