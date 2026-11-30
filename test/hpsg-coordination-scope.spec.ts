@@ -1738,7 +1738,8 @@ describe("Thai QOD cadence and excluded-day lexical separation", () => {
   });
 
   it.each([
-    ["รับประทาน 1 เม็ด วันเว้นวัน ยกเว้นวันหยุด", undefined, true],
+    ["รับประทาน 1 เม็ด วันเว้นวัน ยกเว้นวันหยุด", ["sat", "sun"], false],
+    ["รับประทาน 1 เม็ด วันเว้นวัน ยกเว้นวันปิดคลินิก", undefined, true],
     ["รับประทาน 1 เม็ด วันเว้นวัน ยกเว้นวันอาทิตย์", ["sun"], false],
     ["Take 1 tablet every other day except Sundays", ["sun"], false]
   ] as const)("preserves QOD while independently recognizing a real exclusion: %s", (
@@ -1764,6 +1765,26 @@ describe("Thai QOD cadence and excluded-day lexical separation", () => {
       );
     }
     expect(parsed.fhir.text).toContain(source.slice(-10).trim());
+  });
+
+  it("keeps the QOD origin when registered weekend exclusions remove occurrences", () => {
+    const source = "รับประทาน 1 เม็ด วันเว้นวัน ยกเว้นวันหยุด";
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const query = { orderedAt: "2027-01-04T09:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC" };
+    const expected = ["04", "06", "08", "12", "14"].map(day => `2027-01-${day}T09:00:00+00:00`);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ period: 2, periodUnit: "d" });
+      expect(nextDueDoses(input, { ...query, limit: 5 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 5, unit: "tab", quantityKind: "scheduled" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
 
@@ -3926,8 +3947,9 @@ describe("registered weekday and hard-delimiter vocabulary", () => {
     expect(clause.schedule?.dayOfWeek).toEqual(["mon"]);
     expect(matchCalendarExclusion("except จ")).toBeUndefined();
     expect(matchCalendarExclusion("except อ")).toBeUndefined();
-    expect(matchCalendarExclusion("except workdays")).toBeUndefined();
-    expect(matchCalendarExclusion("ยกเว้นวันหยุด")).toBeUndefined();
+    expect(matchCalendarExclusion("except workdays")?.excluded).toEqual(["mon", "tue", "wed", "thu", "fri"]);
+    expect(matchCalendarExclusion("ยกเว้นวันหยุด")?.excluded).toEqual(["sat", "sun"]);
+    expect(matchCalendarExclusion("ยกเว้นวันปิดคลินิก")).toBeUndefined();
     expect(matchCalendarExclusion("except วันจันทร์")?.excluded).toEqual(["mon"]);
     expect(matchCalendarExclusion("เว้นวันอังคาร")?.excluded).toEqual(["tue"]);
   });
