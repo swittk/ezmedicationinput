@@ -5095,3 +5095,48 @@ describe("independent fronted guard scopes without alternatives", () => {
     }
   });
 });
+
+
+describe("review2623 excluded ranged event possibilities", () => {
+  const fixtures: { id: string; clock: string; from: string; minutes: number; excluded: string[]; expected: number | string; exact?: boolean; delay?: number }[] = [
+ {id:'whole-range-excluded',clock:'08:00',from:'2027-01-01T00:00:00Z',minutes:1440,excluded:['2027-01-01'],expected:0},
+ {id:'whole-range-eligible',clock:'08:00',from:'2027-01-01T00:00:00Z',minutes:1440,excluded:[],expected:'timing-required'},
+ {id:'another-date-excluded',clock:'08:00',from:'2027-01-01T00:00:00Z',minutes:1440,excluded:['2027-01-02'],expected:'timing-required'},
+ {id:'cross-midnight-one-date-eligible',clock:'00:45',from:'2026-12-31T23:30:00Z',minutes:60,excluded:['2027-01-01'],expected:'timing-required'},
+ {id:'cross-midnight-both-dates-excluded',clock:'00:45',from:'2026-12-31T23:30:00Z',minutes:60,excluded:['2026-12-31','2027-01-01'],expected:0},
+ {id:'cross-midnight-only-excluded-query-overlap',clock:'00:45',from:'2027-01-01T00:00:00Z',minutes:60,excluded:['2027-01-01'],expected:0},
+ {id:'exact-offset-excluded',clock:'08:00',from:'2027-01-01T00:00:00Z',minutes:1440,excluded:['2027-01-01'],exact:true,expected:0},
+ {id:'range-outside-query',clock:'08:00',from:'2027-01-01T09:00:00Z',minutes:60,excluded:[],expected:0}
+];
+
+  fixtures.push(
+    { id: "delayed-range-second-date-eligible", clock: "08:00", from: "2027-01-01T00:00:00Z", minutes: 2880, excluded: ["2027-01-01"], delay: 1005, expected: "timing-required" },
+    { id: "delayed-range-first-date-eligible", clock: "08:00", from: "2027-01-01T00:00:00Z", minutes: 2880, excluded: ["2027-01-02"], delay: 1005, expected: "timing-required" },
+    { id: "delayed-range-only-excluded-query-overlap", clock: "08:00", from: "2027-01-02T00:00:00Z", minutes: 60, excluded: ["2027-01-02"], delay: 1005, expected: 0 }
+  );
+  it.each(fixtures)("$id retains uncertainty only on eligible possible dates", fixture => {
+    const native: CanonicalCourse = { kind: "course", stages: [{ administrations: [{
+      kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      ...(fixture.delay !== undefined ? { delayMinutes: fixture.delay } : {}),
+      ...(fixture.excluded.length ? { excludedDates: fixture.excluded } : {}),
+      schedule: { explicitEvents: ["2027-01-01"], recurrence: {
+        anchors: [EventTiming["Before Breakfast"]],
+        ...(fixture.exact ? { offset: 30 } : { offsetMin: 30, offsetMax: 60 })
+      } }
+    }] }] };
+    const projected = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhir))), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const saved = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule?.explicitEvents).toEqual(["2027-01-01"]);
+      expect(member.schedule?.recurrence?.anchors).toEqual(["ACM"]);
+      expect(member.schedule?.recurrence).toMatchObject(fixture.exact ? { offset: 30 } : { offsetMin: 30, offsetMax: 60 });
+      expect(member.excludedDates ?? []).toEqual(fixture.excluded);
+      expect(member.delayMinutes).toBe(fixture.delay);
+      const calculate = () => calculateTotalUnits({ dosage: input, orderedAt: "2026-12-31T00:00:00Z", from: fixture.from,
+        timeZone: "UTC", eventClock: { CM: fixture.clock }, durationValue: fixture.minutes, durationUnit: "min" });
+      if (typeof fixture.expected === "number") expect(calculate()).toMatchObject({ totalUnits: fixture.expected, unit: "tab" });
+      else expect(calculate).toThrowError(expect.objectContaining({ code: fixture.expected }));
+      expect(input).toEqual(saved);
+    }
+  });
+});

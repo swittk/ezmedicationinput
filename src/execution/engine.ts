@@ -1048,6 +1048,8 @@ type ExplicitEventStatus = {
   possible: boolean; from?: Date; end?: Date;
   /** The enclosing calendar filter also owns possible dates of a partial event. */
   eligibleDate?: (date: Date) => boolean;
+  /** Range coordinates may precede the actual local-date domain after a delay. */
+  eligibleDateOffsetMs?: number;
 };
 function unresolvedExplicitEventSupply(): never {
   throw new MedicationQuantityCalculationError("timing-required",
@@ -1094,13 +1096,31 @@ function exactTimingEventOccurrences(
   const offsetRangeMayIntersect = (start: Date | null, end: Date | null, dated = false): boolean => {
     if (queryEnd && begin >= queryEnd) return false;
     if (!start || !end || repeat?.offsetMin === undefined || repeat.offsetMax === undefined) return true;
+    const possibleRange = (opening: number, closing: number, inclusiveEnd: boolean): boolean => {
+      const first = Math.max(opening, begin.getTime());
+      const last = queryEnd ? Math.min(closing, queryEnd.getTime()) : closing;
+      const closed = inclusiveEnd && (!queryEnd || closing < queryEnd.getTime());
+      if (first > last || first === last && !closed) return false;
+      if (!eventStatus?.eligibleDate) return true;
+      // These are possible local-date slices, never chosen dose instants.
+      // The predicate already applies any administration delay; only the
+      // slice boundaries must be visited in that same actual-date domain.
+      const shift = eventStatus.eligibleDateOffsetMs ?? 0;
+      let day = new Date(first + shift);
+      const stop = last + shift;
+      while (day.getTime() < stop || closed && day.getTime() === stop) {
+        if (eventStatus.eligibleDate(shift ? new Date(day.getTime() - shift) : day)) return true;
+        day = addLocalDays(startOfLocalDay(day, timeZone), 1, timeZone);
+      }
+      return false;
+    };
     if (dated && rangeClocks?.length && rangeClocks.every(entry => entry.clocks.length)) {
       for (const entry of rangeClocks) for (const clock of entry.clocks) {
         const anchor = resolveExpandedTime(start, clock, timeZone);
         if (!anchor) continue;
         const opening = anchor.getTime() + entry.low * 60000;
         const closing = anchor.getTime() + entry.high * 60000;
-        if (closing >= begin.getTime() && (!queryEnd || opening < queryEnd.getTime())) return true;
+        if (possibleRange(opening, closing, true)) return true;
       }
       return false;
     }
@@ -1112,7 +1132,7 @@ function exactTimingEventOccurrences(
       high = Math.max(high, a, b);
     }
     const opening = start.getTime() + low * 60000, closing = end.getTime() + high * 60000;
-    return closing > begin.getTime() && (!queryEnd || opening < queryEnd.getTime());
+    return possibleRange(opening, closing, false);
   };
   let partialEvent = false;
   let unresolvedOffsetEvent = false;
@@ -6030,6 +6050,7 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
       end: eventStatus.end && new Date(eventStatus.end.getTime() - delta),
       eligibleDate: eventStatus.eligibleDate
         ? date => eventStatus.eligibleDate!(new Date(date.getTime() + delta)) : undefined,
+      eligibleDateOffsetMs: eventStatus.eligibleDate ? (eventStatus.eligibleDateOffsetMs ?? 0) + delta : undefined,
     } : undefined;
     const result = nextDueDoses(base, {
       ...options,
