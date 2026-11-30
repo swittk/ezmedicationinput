@@ -4145,6 +4145,7 @@ describe("shared bounds of a selectively partitioned administration", () => {
       if (shared) {
         const groups = members.map(member => member.schedule?.recurrence?.sharedCount);
         expect(groups.every(group => Boolean(group?.groupId))).toBe(true);
+        expect(groups.every(group => group?.sameAdministration === true)).toBe(true);
         expect(new Set(groups.map(group => group?.groupId)).size).toBe(1);
         for (const member of members) {
           expect(member.schedule?.recurrence?.count).toBeUndefined();
@@ -4173,6 +4174,31 @@ describe("shared bounds of a selectively partitioned administration", () => {
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { name: "scalar rolling", dose: "1 tablet", period: "24 hours", total: 4, clocks: ["20", "20", "20", "20"] },
+    { name: "ranged civil", dose: "1-2 tablets", period: "day", total: 8, clocks: ["20", "08", "08", "08"] },
+    { name: "ranged rolling", dose: "1-2 tablets", period: "24 hours", total: 8, clocks: ["20", "20", "20", "20"] }
+  ])("keeps one source occurrence policy for $name", fixture => {
+    const source = `Take ${fixture.dose} at 08:00 and 20:00 for 4 doses, maximum 1 dose per ${fixture.period}.` +
+      " On Mondays, do not take the morning dose";
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const expected = fixture.clocks.map((hour, index) => `2026-11-${23 + index}T${hour}:00:00+00:00`);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.every(member => member.schedule?.recurrence?.sharedCount?.sameAdministration === true)).toBe(true);
+      expect(new Set(members.map(member => member.schedule?.recurrence?.sharedCount?.groupId)).size).toBe(1);
+      expect(nextDueDoses(input, query)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.total, unit: "tab", quantityKind: fixture.total === 4 ? "scheduled" : "maximum" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 
   it("retains an independent count and current shared-timing annotations through fresh wire inputs", () => {

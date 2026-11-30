@@ -968,6 +968,7 @@ function buildSharedCountExtension(shared: NonNullable<CanonicalScheduleExpr["sh
   const extension: FhirExtension[] = [{ url: "groupId", valueString: shared.groupId }];
   if (shared.count !== undefined) extension.push({ url: "count", valueInteger: shared.count });
   if (shared.countMax !== undefined) extension.push({ url: "countMax", valueInteger: shared.countMax });
+  if (shared.sameAdministration) extension.push({ url: "sameAdministration", valueBoolean: true });
   return { url: TIMING_SHARED_COUNT_EXTENSION_URL, extension };
 }
 
@@ -981,7 +982,8 @@ export function getTimingSharedCount(
   const count = child("count")?.valueInteger, countMax = child("countMax")?.valueInteger;
   if (!groupId) return undefined;
   return { groupId, ...(count !== undefined ? { count } : undefined),
-    ...(countMax !== undefined ? { countMax } : undefined) };
+    ...(countMax !== undefined ? { countMax } : undefined),
+    ...(child("sameAdministration")?.valueBoolean === true ? { sameAdministration: true as const } : undefined) };
 }
 
 function buildOccurrenceCapExtension(cap: CanonicalOccurrenceCapExpr) {

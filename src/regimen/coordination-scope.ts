@@ -1507,6 +1507,7 @@ function partitionConditionTargetStates(
           count: schedule.count, countMax: schedule.countMax
         };
       }
+      if (!shared.sameAdministration) shared = { ...shared, sameAdministration: true };
       schedule.sharedCount = selectedSchedule.sharedCount = shared;
       delete schedule.count; delete schedule.countMax;
       delete selectedSchedule.count; delete selectedSchedule.countMax;

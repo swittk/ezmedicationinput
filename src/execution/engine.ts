@@ -4552,7 +4552,9 @@ function chronologicalCapAcceptor(
         occurrenceUsed: 0,
         priorByBucket,
       };
-      if (event.quota.shared) {
+      // Scoped clock daughters retain one original policy; independently
+      // authored members sharing only a total keep their individual policies.
+      if (event.quota.shared && !event.member.schedule?.recurrence?.sharedCount?.sameAdministration) {
         state.memberOccurrence = Boolean(occurrence);
         state.memberCaps = new Map([[event.key, { caps, heads: state.heads, range,
           occurrence, occurrenceUsed: 0, priorByBucket,

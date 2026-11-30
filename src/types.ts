@@ -2064,9 +2064,15 @@ export interface CanonicalScheduleExpr {
   timingTextIsLiteral?: true;
   count?: number;
   countMax?: number;
-  /** Original occurrence allowance shared only by a partition's anchor daughters.
-   * Existing period caps retain this same owner; a finite total is optional. */
-  sharedCount?: { groupId: string; count?: number; countMax?: number };
+  /** Explicit shared administration allowance; a finite total is optional.
+   * Independently authored members retain their own cap policies. */
+  sharedCount?: {
+    groupId: string;
+    count?: number;
+    countMax?: number;
+    /** Clock partitions of one authored administration retain its complete cap policy. */
+    sameAdministration?: true;
+  };
   duration?: number;
   durationMax?: number;
   /** Preserve an authored duration range even when only one endpoint exists. */
