@@ -3795,7 +3795,10 @@ describe("round39 external interchange ownership and positional primitives", () 
     for (let save = 0; save < 3; save++) {
       const wire = toDosageDetails(persist(rows));
       expect(wire.step![0].component[0].route).toEqual({ coding: [coding] });
-      expect(wire.step![0].component[0].timing!.repeat!.startOffset).toEqual({ value: 2, unit: "h" });
+      const timing = wire.step![0].component[0].timing!;
+      expect(timing.repeat!.startOffset).toBeUndefined();
+      const retained = timing.modifierExtension!.find(item => item.url === DOSAGE_DETAILS_R5_URL)!;
+      expect(decodeR5RetainedFields(retained).timingOffsets?.startOffset).toEqual({ value: 2, unit: "h" });
       rows = toFhirR5Dosages(wire);
     }
   });

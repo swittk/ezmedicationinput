@@ -200,18 +200,27 @@ function dosageNeedsR5Retention(dosage: FhirR6Dosage): boolean {
   if (dosage.condition !== undefined || dosage.safety !== undefined ||
       dosage.site?.concept !== undefined || dosage.site?.reference !== undefined) return true;
   if (quantityTimingForWire(dosage.timing, "r5") !== dosage.timing) return true;
+  for (const field of ["_text", "_patientInstruction", "_asNeeded"] as const)
+    if (quantityPrimitiveForWire(dosage[field], "r5") !== dosage[field]) return true;
+  for (const field of ["route", "method"] as const)
+    if (quantityConceptForWire(dosage[field], "r5") !== dosage[field]) return true;
+  for (const field of ["additionalInstruction", "asNeededFor"] as const)
+    for (const concept of dosage[field] ?? [])
+      if (quantityConceptForWire(concept, "r5") !== concept) return true;
   for (const amount of dosage.doseAndRate ?? []) {
-    if (amount.doseExpression !== undefined || amount.rateExpression !== undefined ||
+    if (quantityConceptForWire(amount.type, "r5") !== amount.type ||
+        amount.doseExpression !== undefined || amount.rateExpression !== undefined ||
         simpleQuantityForR5(amount.doseQuantity) !== amount.doseQuantity ||
         quantityRangeForWire(amount.doseRange, "r5") !== amount.doseRange ||
         simpleQuantityForR5(amount.rateQuantity) !== amount.rateQuantity ||
         quantityRangeForWire(amount.rateRange, "r5") !== amount.rateRange) return true;
     if (amount.rateRatio && (
         quantityForR5(amount.rateRatio.numerator) !== amount.rateRatio.numerator ||
-        simpleQuantityForR5(amount.rateRatio.denominator) !== amount.rateRatio.denominator)) return true;
+        simpleQuantityForR5(amount.rateRatio.denominator) !== amount.rateRatio.denominator ||
+        amount.rateRatio.extension && quantityAnnotationExtensions(amount.rateRatio.extension, "r5") !== amount.rateRatio.extension)) return true;
     if (amount.extension && quantityAnnotationExtensions(amount.extension, "r5") !== amount.extension) return true;
   }
-  for (const annotations of [dosage.extension, dosage.modifierExtension])
+  for (const annotations of [dosage.extension, dosage.modifierExtension, dosage.site?.extension])
     if (annotations && quantityAnnotationExtensions(annotations, "r5") !== annotations) return true;
   return false;
 }
@@ -221,7 +230,8 @@ function dosageNeedsR6Retention(dosage: FhirR6Dosage): boolean {
   const r5 = dosage as FhirDosage;
   return r5.sequence !== undefined || r5._sequence !== undefined ||
     r5.maxDosePerPeriod !== undefined || r5.maxDosePerAdministration !== undefined ||
-    r5.maxDosePerLifetime !== undefined || r5.site?.coding !== undefined || r5.site?.text !== undefined;
+    r5.maxDosePerLifetime !== undefined || r5.site?.coding !== undefined ||
+    r5.site?.text !== undefined || r5.site?._text !== undefined;
 }
 
 /** Quantity/Duration, Ratio/Range/RatioRange, Period, Reference/CodeableReference, Identifier,
@@ -415,8 +425,29 @@ function retainedTimingOffsetAnnotations(source: FhirR6Extension[], target: "r5"
       { ...current, extension: fields };
   });
 }
-function withRetainedTimingOffsets(
-  modifiers: FhirR6Extension[] | undefined, repeat: FhirR6TimingRepeat
+/** Read the two declared carrier values without requiring a wire cadence.
+ * Native import consumes these facts even when R6 core promotion is ineligible. */
+export function readRetainedTimingOffsets(
+  timing: FhirR6Timing
+): Pick<FhirR6TimingRepeat, "startOffset" | "endOffset"> | undefined {
+  const marker = timing.modifierExtension?.find(item => item.url === DOSAGE_DETAILS_R5_URL);
+  const fields = marker?.extension?.find(item => item.url === "timingOffsets")?.extension;
+  if (!fields) return undefined;
+  let result: Pick<FhirR6TimingRepeat, "startOffset" | "endOffset"> | undefined;
+  for (const key of timingOffsetFields) {
+    const value = simpleQuantityForR6(fields.find(item => item.url === key)?.valueQuantity);
+    if (value !== undefined) (result ??= {})[key] = value;
+  }
+  return result;
+}
+/** The supported R6 Timing contract permits offsets on a repeated cadence. */
+export function canUseCoreTimingOffsets(
+  repeat: Pick<FhirR6TimingRepeat, "frequency" | "period"> | undefined
+): boolean {
+  return (repeat?.frequency ?? 0) > 1 && repeat?.period !== undefined;
+}
+export function withRetainedTimingOffsets(
+  modifiers: FhirR6Extension[] | undefined, repeat: Pick<FhirR6TimingRepeat, "startOffset" | "endOffset">
 ): FhirR6Extension[] {
   const result = modifiers?.slice() ?? [];
   const markerIndex = result.findIndex(item => item.url === DOSAGE_DETAILS_R5_URL);
@@ -464,7 +495,8 @@ export function quantityTimingForWire(timing: FhirR6Timing | undefined, target: 
     const source = repeat;
     // The pinned R6 Timing contract permits core offsets only with a
     // repeated cadence. Keep other supplied offsets in their active carrier.
-    const promoteOffsets = target === "r6" && (source.frequency ?? 0) > 1 && source.period !== undefined;
+    const promoteOffsets = target === "r6" && canUseCoreTimingOffsets(source);
+    const suppliedOffsets = promoteOffsets ? readRetainedTimingOffsets(result) : undefined;
     let current = source;
     const setRepeat = <K extends keyof FhirR6TimingRepeat>(key: K, value: FhirR6TimingRepeat[K]) => {
       if (value === source[key]) return;
@@ -478,8 +510,7 @@ export function quantityTimingForWire(timing: FhirR6Timing | undefined, target: 
     if (target === "r5" && timingOffsetFields.some(key => source[key] !== undefined))
       set("modifierExtension", withRetainedTimingOffsets(result.modifierExtension, source));
     for (const key of timingOffsetFields)
-      setRepeat(key, target === "r5" ? undefined : simpleQuantityForR6(source[key] ??
-        (promoteOffsets ? retainedOffsets?.extension?.find(item => item.url === key)?.valueQuantity : undefined)));
+      setRepeat(key, target === "r5" ? undefined : simpleQuantityForR6(source[key] ?? suppliedOffsets?.[key]));
     for (const key of ["_count", "_countMax", "_frequency", "_frequencyMax", "_duration", "_durationMax",
       "_durationUnit", "_period", "_periodMax", "_periodUnit", "_offset"] as const)
       if (source[key]) setRepeat(key, quantityPrimitiveForWire(source[key], target));

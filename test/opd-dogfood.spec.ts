@@ -1894,7 +1894,9 @@ describe("round31 interchange owners and retained annotations", () => {
     let actual = toDosageDetails(input);
     for (let save = 0; save < 3; save++) {
       const found = actual.step![sequence - 1].component.find(item => item.id === member.id)!;
-      expect(found.timing!.repeat!.startOffset).toEqual(offset);
+      expect(found.timing!.repeat!.startOffset).toBeUndefined();
+      const retained = found.timing!.modifierExtension!.find(item => item.url === DOSAGE_DETAILS_R5_URL)!;
+      expect(decodeR5RetainedFields(retained).timingOffsets?.startOffset).toEqual(offset);
       expect(found.doseAndRate![0].doseQuantity!.value).toBe(1);
       actual = toDosageDetails(persist(toFhirR5Dosages(actual)));
     }

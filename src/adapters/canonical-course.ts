@@ -141,7 +141,7 @@ import {
 } from "../fhir";
 import {
   getQuantityComparator,
-  simpleQuantityForR5, simpleQuantityForR6,
+  simpleQuantityForR5, simpleQuantityForR6, readRetainedTimingOffsets, withRetainedTimingOffsets, canUseCoreTimingOffsets,
   quantityForR5 as generalQuantityForR5,
   quantityFromR5,
   quantityFromWire,
@@ -381,12 +381,12 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
   if (!t) return undefined;
   const out: CanonicalTiming = { code: t.code, explicitEvents: getTimingEvents(t), provenance: record(t) };
   const core = t.repeat as FhirR6Timing["repeat"];
-  // A complete timing code can carry local offsets without a repeat object.
-  // The shared bridge supplies that recurrence while explicit core offsets win.
+  // Carrier facts do not depend on eligibility for R6 core wire promotion.
+  // A complete timing code may supply these offsets without a repeat object.
   const bridged = t.modifierExtension && (core?.startOffset === undefined || core?.endOffset === undefined)
-    ? quantityTimingForWire(t as FhirR6Timing, "r6")?.repeat : undefined;
-  const r = t.repeat ?? bridged;
-  if (r) {
+    ? readRetainedTimingOffsets(t as FhirR6Timing) : undefined;
+  const r = t.repeat ?? {};
+  if (t.repeat || bridged) {
     const annotations = r.extension?.length ? timingAnnotations(r) : undefined;
     const native = r as NonNullable<FhirR6Timing["repeat"]>;
     out.recurrence = {
@@ -421,7 +421,7 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
       eventWindow: annotations?.eventWindow,
       startOffset: measureFromWire(native.startOffset ?? bridged?.startOffset),
       endOffset: measureFromWire(native.endOffset ?? bridged?.endOffset),
-      provenance: record(r),
+      provenance: t.repeat ? record(t.repeat) : undefined,
     };
     if (annotations?.sharedCount) out.recurrence.sharedCount = annotations.sharedCount;
   }
@@ -1152,11 +1152,25 @@ function timingToWire(t: CanonicalTiming | undefined, target: "r5" | "r6"): Fhir
   const r = t.recurrence,
     prior = original?.repeat;
   let repeat: FhirR6Timing["repeat"];
+  let modifierExtension = original?.modifierExtension;
   if (r) {
     const duration = target === "r5" ? generalQuantityForR5(r.courseLength) : quantityForR6(r.courseLength);
     const lengthRange = r.courseLengthRange ? serializeRange(r.courseLengthRange, target) : undefined;
-    const start = target === "r6" ? simpleQuantityForR6(r.startOffset) : undefined;
-    const end = target === "r6" ? simpleQuantityForR6(r.endOffset) : undefined;
+    // Keep supplied core values, but do not promote retained carrier facts
+    // into a cadence that cannot represent them. Their Timing carrier remains.
+    const promoteOffsets = target === "r6" && canUseCoreTimingOffsets(r);
+    const start = target === "r6" && (promoteOffsets || prior?.startOffset !== undefined)
+      ? simpleQuantityForR6(r.startOffset) : undefined;
+    const end = target === "r6" && (promoteOffsets || prior?.endOffset !== undefined)
+      ? simpleQuantityForR6(r.endOffset) : undefined;
+    if (target === "r6" && (r.startOffset !== undefined && start === undefined ||
+        r.endOffset !== undefined && end === undefined)) {
+      const retained = withRetainedTimingOffsets(modifierExtension, {
+        startOffset: start === undefined ? simpleQuantityForR6(r.startOffset) : undefined,
+        endOffset: end === undefined ? simpleQuantityForR6(r.endOffset) : undefined,
+      });
+      if (!equalStructuredValues(retained, modifierExtension)) modifierExtension = retained;
+    }
     // Clinical zero frequency and signed/fractional offsets are carried by
     // their typed extensions. Reuse and reconstruction must compare the same
     // positiveInt/unsignedInt-compatible wire values.
@@ -1237,7 +1251,8 @@ function timingToWire(t: CanonicalTiming | undefined, target: "r5" | "r6"): Fhir
     original &&
     original.event === events &&
     original.code === t.code &&
-    original.repeat === repeat
+    original.repeat === repeat &&
+    original.modifierExtension === modifierExtension
   )
     return original;
   const output: Record<string, unknown> = Object.assign({}, t.provenance);
@@ -1246,6 +1261,7 @@ function timingToWire(t: CanonicalTiming | undefined, target: "r5" | "r6"): Fhir
   // are internal immutable values, not an editing API that infers event identity.
   assign(output, "code", t.code);
   assign(output, "repeat", repeat);
+  assign(output, "modifierExtension", modifierExtension);
   return output;
 }
 /** Only changed known semantics replace their owned wire annotations.

@@ -8109,6 +8109,47 @@ describe("current interchange and source-selected callback contracts", () => {
 
 
 describe("opaque nested dosage representation", () => {
+  it("retains a fresh nested R6 dosage with a qualified concept annotation", () => {
+    const dosage: FhirR6Dosage = {
+      text: "Take 1 tablet by mouth",
+      route: { text: "oral", _text: { id: "route-note", extension: [{
+        url: "urn:clinic:review-threshold", valueQuantity: { value: 5, unit: "mg", comparator: "~" }
+      }] } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      extension: [{ id: "fallback", url: "urn:clinic:fallback-dose", valueDosage: dosage }]
+    }] }] };
+    const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+    const before = fresh(source), r5 = toFhirR5Dosages(fresh(source));
+    const retained = r5[0].extension!.find(item => item.url === "urn:clinic:fallback-dose")!;
+    expect(retained.valueDosage).toBeUndefined();
+    expect(retained.extension?.length).toBeGreaterThan(0);
+    expect(toDosageDetails(fresh(r5)).step![0].component[0].extension!
+      .find(item => item.url === "urn:clinic:fallback-dose")).toEqual(source.step![0].component[0].extension![0]);
+    expect(source).toEqual(before);
+  });
+
+  it("retains a fresh nested R5 site with only a text annotation", () => {
+    const dosage: FhirDosage = {
+      site: { _text: { id: "site-note", extension: [{ url: "urn:clinic:site-note", valueString: "Left eye" }] } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }]
+    };
+    const source: FhirDosage[] = [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      extension: [{ id: "fallback", url: "urn:clinic:fallback-dose", valueDosage: dosage }]
+    }];
+    const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+    const before = fresh(source), r6 = toDosageDetails(fresh(source));
+    const retained = r6.step![0].component[0].extension!.find(item => item.url === "urn:clinic:fallback-dose")!;
+    expect(retained.valueDosage).toBeUndefined();
+    expect(retained.extension?.length).toBeGreaterThan(0);
+    expect(toFhirR5Dosages(fresh(r6))[0].extension!.find(item => item.url === "urn:clinic:fallback-dose"))
+      .toEqual(source[0].extension![0]);
+    expect(source).toEqual(before);
+  });
+
   it("retains a fresh R5-only dosage shape across an R6 extension boundary", () => {
     const dosage = { sequence: 2, text: "Use 1 drop in the left eye",
       site: { text: "left eye" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }] };

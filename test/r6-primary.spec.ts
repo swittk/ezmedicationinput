@@ -9641,8 +9641,13 @@ describe("fresh Timing-local period offset import", () => {
       ] }]
     } };
     const before = JSON.stringify(source), converted = toDosageDetails([fresh(source)]);
+    const projected = projectCanonicalCourse(importCanonicalCourse(fresh(source)));
     expect(source.timing?.repeat).toBeUndefined();
-    for (const input of [source, converted]) {
+    for (const output of [converted.step![0].component[0], projected.fhir[0], projected.fhirNext.step![0].component[0]]) {
+      expect(output.timing?.repeat).toBeUndefined();
+      expect(output.timing?.modifierExtension).toEqual(source.timing!.modifierExtension);
+    }
+    for (const input of [source, converted, fresh(projected.fhir), fresh(projected.fhirNext)]) {
       const saved = JSON.stringify(input), schedule = importCanonicalCourse(input).stages[0].administrations[0].schedule!;
       expect(schedule.code).toEqual(source.timing!.code);
       expect(schedule.recurrence?.startOffset).toMatchObject(quantity);

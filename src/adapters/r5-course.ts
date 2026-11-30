@@ -2252,10 +2252,13 @@ function reconcileNativeRetainedCourse(
               : {}),
           })),
         };
-        if (old.timing?.repeat && (old.timing.repeat.startOffset || old.timing.repeat.endOffset)) {
+        // The imported native facts include both core and Timing-local carrier
+        // offsets. Their wire representation must not change restoration.
+        const offsets = sourceMember(old, sequence).native.schedule?.recurrence;
+        if (offsets?.startOffset !== undefined || offsets?.endOffset !== undefined) {
           local.timingOffsets = {
-            startOffset: old.timing.repeat.startOffset,
-            endOffset: old.timing.repeat.endOffset,
+            startOffset: simpleQuantityForR5(offsets.startOffset),
+            endOffset: simpleQuantityForR5(offsets.endOffset),
           };
           local.baseline.timing = offsetCadenceFingerprint(baseline.timing);
         }
