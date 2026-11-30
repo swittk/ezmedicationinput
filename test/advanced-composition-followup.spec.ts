@@ -4280,7 +4280,7 @@ describe("round37 upper-only timing and stage origins", () => {
         for (const style of ["short", "long"] as const) {
           const text = formatSig(input, style, { ...options, locale });
           const span = minimum === undefined ? "<=30" : minimum === 15 ? "15-30" : "30";
-          if (style === "short") expect(text).toContain((locale === "en" ? "over" : "นาน") + span + "min");
+          if (style === "short") expect(text).toContain((locale === "en" ? "over" : "นาน") + span + (locale === "en" ? "min" : "นาที"));
           else if (minimum === undefined) expect(text).toContain(locale === "en" ? "over up to 30 minutes" : "ไม่เกิน 30 นาที");
           else expect(text).toContain(locale === "en" ? (minimum === 15 ? "over 15 to 30 minutes" : "over 30 minutes")
             : (minimum === 15 ? "15 ถึง 30 นาที" : "30 นาที"));

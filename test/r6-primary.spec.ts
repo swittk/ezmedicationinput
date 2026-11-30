@@ -4499,7 +4499,7 @@ describe("round 28 phase-window and offset previews", () => {
     for (const input of [batch.fhirNext, ...batch.fhir]) {
       for (const locale of ["en", "th"]) {
         const short = formatSig(input, "short", { locale, realizationMode: "normalized" });
-        expect(short).toContain(operator + "2h");
+        expect(short).toContain(operator + (locale === "en" ? "2h" : "2ชั่วโมง"));
         const long = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(long).toContain(locale === "th"
           ? (qualifier === "at most" ? "ไม่เกิน " : qualifier === "at least" ? "อย่างน้อย " : "ประมาณ ") + "2"

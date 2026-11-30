@@ -5092,7 +5092,7 @@ describe("topical product forms and workflow", () => {
       }
     };
     expect(formatSig(rangedDuration, "short", { locale: "en" })).toContain("over30-60min");
-    expect(formatSig(rangedDuration, "short", { locale: "th" })).toContain("นาน30-60min");
+    expect(formatSig(rangedDuration, "short", { locale: "th" })).toContain("นาน30-60นาที");
 
     const bounded = parseSig("infuse 1 g IV q8h for 5 days");
     expect(bounded.fhir.timing?.repeat?.duration).toBeUndefined();

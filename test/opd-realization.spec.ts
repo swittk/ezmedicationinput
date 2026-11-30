@@ -3765,8 +3765,8 @@ describe("current anatomical labels and guarded infusion amounts", () => {
             expect(text.indexOf("SBP > 160")).toBeLessThan(text.indexOf("Otherwise hold"));
             if (duration) expect(text).toContain(locale === "en" ? "2 hours" : "2 ชั่วโมง");
             else expect(text).not.toContain(locale === "en" ? "2 hours" : "2 ชั่วโมง");
-          } else if (duration) expect(text).toContain("2h");
-          else expect(text).not.toContain("2h");
+          } else if (duration) expect(text).toContain(locale === "en" ? "2h" : "2ชั่วโมง");
+          else expect(text).not.toContain(locale === "en" ? "2h" : "2ชั่วโมง");
           expect(text.match(/20 mL\/h/gu)).toHaveLength(1);
         }
         let calls = 0;
