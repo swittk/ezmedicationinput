@@ -199,6 +199,12 @@ const extensionPrimitiveFields = [
   "_valuePositiveInt", "_valueUnsignedInt"
 ] as const;
 export function quantityAnnotationExtensions(
+  source: FhirR6Extension[], target: "r5"
+): FhirExtension[];
+export function quantityAnnotationExtensions(
+  source: FhirR6Extension[], target: "r5" | "r6"
+): FhirR6Extension[];
+export function quantityAnnotationExtensions(
   source: FhirR6Extension[], target: "r5" | "r6"
 ): FhirR6Extension[] {
   let result: FhirR6Extension[] | undefined;

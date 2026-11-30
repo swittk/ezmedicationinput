@@ -10176,7 +10176,7 @@ function completionAfterAcceptedAdministration(
     // implicit successor. A supply diagnostic may ask for its earliest bound,
     // but never installs that bound as an actual phase cutover.
     if (!sameDuration && purpose === "exact") return undefined;
-    const durationEnd = (value: number, unit: DurationUnit): Date | undefined => {
+    const durationEnd = (value: number, unit: DurationUnit): Date | null | undefined => {
       // Zero is a possible earliest completion, not an interval to advance.
       if (value === 0) return last;
       // Standard duration ranges use the scalar duration's elapsed UCUM policy.

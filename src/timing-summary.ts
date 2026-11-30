@@ -133,7 +133,7 @@ export function timingCodingFromSig(
         normalized === "WK" || normalized === "MO"))
     return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
   const standardEvents = timingPreviewDescriptor(meaning ?? normalized)?.when;
-  if (schedule?.when?.some(event => !standardEvents?.includes(event)))
+  if (schedule?.when?.some(event => !standardEvents || standardEvents.indexOf(event) < 0))
     return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
   return coding;
 }
