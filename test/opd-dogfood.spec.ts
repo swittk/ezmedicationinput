@@ -6157,7 +6157,8 @@ describe("independent current FHIR field fidelity", () => {
     const before = persist(row), r6 = toDosageDetails([row]);
     for (const input of [row, r6, persist(toFhirR5Dosages(r6))]) {
       expect(importCanonicalCourse(input).stages[0].administrations[0].targetCount).toBe(2);
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/both ears|each ear/u);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(code === "181178004" ? /both ear canals|each ear canal/u : /both ears|each ear/u);
       expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC",
         durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(8);
     }

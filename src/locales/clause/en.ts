@@ -715,6 +715,14 @@ function realizeGeneratedPrnReasonEnglish(reason: CanonicalPrnReasonExpr, locali
   if (!reason.spatialRelation && !findingSite && localizedText) return localizedText;
   const definition = coding?.code ? findPrnReasonDefinitionByCoding(system, findingSite?.focusCode ?? coding.code) : undefined;
   const display = definition?.text ?? definition?.coding?.display;
+  // A finding-site Coding names the whole finding. Only its registered
+  // generic focus label licenses adding the omitted site; fuller supplied
+  // wording already belongs to that whole concept.
+  if (findingSite && !reason.spatialRelation && localizedText) {
+    const label = localizedText.toLowerCase();
+    if (label !== definition?.text?.toLowerCase() && label !== definition?.coding?.display?.toLowerCase())
+      return localizedText;
+  }
   const text = localizedText ?? (display ? display.charAt(0).toLowerCase() + display.slice(1) : undefined);
   if (!text) return undefined;
   const spatial = reason.spatialRelation;

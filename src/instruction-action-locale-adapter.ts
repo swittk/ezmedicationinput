@@ -593,7 +593,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       return time ? `${body} ${time}` : body;
     }
     case "object-duration": {
-      const object = c.theme && c.site ? siteRelationObject(c) : c.theme ?? c.site;
+      const object = c.site ? siteRelationObject(c) : c.theme;
       const time = realizeTimeArgument(c);
       return `${c.label}${object ? ` ${object}` : ""}${renderEnglishAccompaniment(c)}${c.duration ? ` for ${c.duration}` : ""}${time ? ` ${time}` : ""}`;
     }
@@ -755,7 +755,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return time ? `${body}${time}` : body;
     }
     case "object-duration": {
-      const object = c.theme && c.site ? siteRelationObject(c) : c.theme ?? c.site;
+      const object = c.site ? siteRelationObject(c) : c.theme;
       const time = realizeTimeArgument(c);
       return `${c.label}${object ?? ""}${renderThaiAccompaniment(c)}${c.duration ? ` ${c.duration}` : ""}${time ?? ""}`;
     }

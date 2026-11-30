@@ -39,8 +39,9 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
   let medicationConditions = adapter.medicationConditions ?? previous?.medicationConditions;
   const calendar = medicationConditions?.calendar;
   // This cue identifies one exclusion; list-scanning expressions keep their
-  // own global semantics. Normalize once so shared probes cannot consume it.
-  if (calendar?.cue.global) medicationConditions = { ...medicationConditions!,
+  // own global semantics. Normalize global search once and own sticky state;
+  // the shared cue matcher preserves its anchoring.
+  if (calendar?.cue.global || calendar?.cue.sticky) medicationConditions = { ...medicationConditions!,
     calendar: { ...calendar, cue: new RegExp(calendar.cue.source, calendar.cue.flags.replace("g", "")) }
   };
   ADAPTERS.set(locale, { ...adapter, locale,

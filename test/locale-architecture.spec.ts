@@ -1,3 +1,4 @@
+import { containsCalendarExclusionCue, matchCalendarExclusion } from "../src/hpsg/rules/condition-rules";
 import { planBoundaries } from "../src/regimen/planner";
 import { realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
@@ -911,6 +912,28 @@ describe("typed spatial administration and coded reasons", () => {
 
 
 describe("registered calendar cue semantics", () => {
+
+  it.each(["iyu", "giyu"])("keeps owned sticky cue anchoring independent of prior probes (%s)", flags => {
+    const original = getAdviceLocaleAdapter("en");
+    const source = "except Mondays and Fridays", prefix = "Take 1 tablet daily ";
+    const cue = new RegExp("\\bexcept\\b", flags);
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: { ...original.medicationConditions!,
+        calendar: { ...original.medicationConditions!.calendar, cue } } });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(containsCalendarExclusionCue(source, "en")).toBe(true);
+        expect(matchCalendarExclusion(source, { locale: "en" })).toMatchObject({
+          start: 0, end: source.length, excluded: ["mon", "fri"]
+        });
+        expect(containsCalendarExclusionCue(prefix + source, "en")).toBe(false);
+        expect(matchCalendarExclusion(prefix + source, { locale: "en" })).toBeUndefined();
+        expect(matchCalendarExclusion(prefix + source, { locale: "en" }, undefined, undefined, prefix.length))
+          .toMatchObject({ start: prefix.length, end: prefix.length + source.length, excluded: ["mon", "fri"] });
+      }
+      expect(cue.lastIndex).toBe(0);
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+
   it.each(["iu", "giu"])("keeps a single-search calendar claim with cue flags %s", flags => {
     const original = getAdviceLocaleAdapter("en");
     const source = "Take 1 tablet daily except Mondays and Fridays";

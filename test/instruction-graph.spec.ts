@@ -10267,14 +10267,23 @@ describe("registered advice and instruction constituent retention", () => {
           i18n: { en: "a finger", th: "นิ้วมือ" } },
         { role: AdviceArgumentRole.Duration, text: "1 minute", quantity: { value: 1, unit: "min" } }
       ] };
-    const row: FhirDosage = { extension: [buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame] })!] };
-    const before = JSON.stringify(row);
-    for (const input of [JSON.parse(JSON.stringify(row)), JSON.parse(JSON.stringify(toDosageDetails([row])))]) {
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Press the punctum with a finger for 1 minute.");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("กดรูเปิดท่อน้ำตาด้วยนิ้วมือ 1 นาที.");
+    const fixtures = [
+      { args: frame.args, relation: AdviceRelation.With,
+        en: "Press the punctum with a finger for 1 minute.", th: "กดรูเปิดท่อน้ำตาด้วยนิ้วมือ 1 นาที." },
+      { args: frame.args.slice(1), relation: AdviceRelation.With,
+        en: "Press with a finger for 1 minute.", th: "กดด้วยนิ้วมือ 1 นาที." },
+      { args: [{ ...frame.args[0], role: AdviceArgumentRole.Site }, frame.args[2]], relation: undefined,
+        en: "Press the punctum for 1 minute.", th: "กดรูเปิดท่อน้ำตา 1 นาที." }
+    ];
+    for (const fixture of fixtures) {
+      const action = { ...frame, args: fixture.args, relation: fixture.relation };
+      const row: FhirDosage = { extension: [buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [action] })!] };
+      const before = JSON.stringify(row);
+      for (const input of [JSON.parse(JSON.stringify(row)), JSON.parse(JSON.stringify(toDosageDetails([row])))]) {
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(fixture.en);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(fixture.th);
+      }
+      expect(JSON.stringify(row)).toBe(before);
     }
-    expect(JSON.stringify(row)).toBe(before);
   });
 });

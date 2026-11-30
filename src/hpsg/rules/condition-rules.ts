@@ -65,8 +65,16 @@ export interface CalendarExclusion {
   dates: string[];
 }
 
+/** Each single-search probe starts at its selected source origin. Sticky
+ * anchoring remains intact; registration owns the only stateful cue copy. */
+function calendarExclusionPattern(lexicon: MedicationConditionLexicalFeatures["calendar"]): RegExp {
+  const cue = lexicon.cue;
+  if (cue.sticky) cue.lastIndex = 0;
+  return cue;
+}
+
 export function containsCalendarExclusionCue(source: string, locale?: string): boolean {
-  return medicationConditionLexicalFeatures(locale ?? inferMedicationLocale(source)).calendar.cue.test(source);
+  return calendarExclusionPattern(medicationConditionLexicalFeatures(locale ?? inferMedicationLocale(source)).calendar).test(source);
 }
 
 /** A universal weekday quantifier denotes the existing complete weekday
@@ -127,7 +135,7 @@ export function matchCalendarExclusion(
   // Match from the lexical sign's own source offset. Another earlier
   // exclusion is a separate constituent, never this sign's payload.
   const lexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(source)).calendar;
-  const cue = lexicon.cue.exec(source.slice(from));
+  const cue = calendarExclusionPattern(lexicon).exec(source.slice(from));
   if (!cue) return undefined;
   const cueStart = cue.index + from;
   const clauseEnd = source.indexOf(";", cueStart) >= 0
@@ -651,7 +659,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
   const word = normalizeTokenLower(lead);
   const action = resolveMedicationInstructionAction(word, context.options);
   const relation = resolveActionRelationSurface(word);
-  const isExclusion = CALENDAR_EXCLUSION_TOKENS.has(word) || medicationConditionLexicalFeatures(context.options?.locale).calendar.cue.test(lead.original);
+  const isExclusion = CALENDAR_EXCLUSION_TOKENS.has(word) || calendarExclusionPattern(medicationConditionLexicalFeatures(context.options?.locale).calendar).test(lead.original);
   const negativeLead = NEGATIVE_ACTION_DIRECTIVE_LEADS.has(word);
   if (!isExclusion && !action?.argumentParserConfig?.medicationConditionEffect &&
       !action?.primaryAdministrationHead && relation !== AdviceRelation.On && !negativeLead) return undefined;
@@ -779,7 +787,7 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
   return lexicalRule("hpsg.lex.clinical.calendar-exclusion", (context, start) => {
     const lead = context.tokens[start];
     if (!lead || context.state.consumed.has(lead.index) ||
-        !CALENDAR_EXCLUSION_TOKENS.has(normalizeTokenLower(lead)) && !medicationConditionLexicalFeatures(context.options?.locale).calendar.cue.test(lead.sourceText ?? lead.original)) {
+        !CALENDAR_EXCLUSION_TOKENS.has(normalizeTokenLower(lead)) && !calendarExclusionPattern(medicationConditionLexicalFeatures(context.options?.locale).calendar).test(lead.sourceText ?? lead.original)) {
       return [];
     }
     const clauseBoundary = context.tokens.find((token, index) => {
