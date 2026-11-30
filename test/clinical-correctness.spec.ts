@@ -5301,3 +5301,90 @@ describe("calendar frequency across eligible weekdays", () => {
     }
   });
 });
+
+
+describe("continuing administration caps across unrelated stage cuts", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  type Kind = "rolling" | "lifetime";
+  type Shape = "single" | "split" | "reverse" | "independent";
+  const fixture = (kind: Kind, shape: Shape) => {
+    const cap = kind === "rolling" ? " max 1 drop per 48 hours" : "";
+    const cut = kind === "rolling" ? 1 : 2;
+    const right = "Instill 1 drop OD at 08:00 daily for 5 days" + cap;
+    const left = `instill 1 drop OS at 20:00 daily for ${cut} days then 2 drops OS at 20:00 daily for ${5 - cut} days`;
+    const source = shape === "single" ? right : shape === "independent"
+      ? `Instill 1 drop OD at 08:00 daily for ${cut} days${cap} then instill 1 drop OD at 08:00 daily for ${5 - cut} days${cap}`
+      : shape === "reverse" ? left + "; " + right : right + "; " + left;
+    const native = structuredClone(parseBatch(source).meta.canonical.course!);
+    // A supported typed lifetime limit; no English lifetime-maximum grammar is assumed.
+    if (kind === "lifetime") for (const stage of native.stages) for (const member of stage.administrations)
+      if (member.target?.coding?.some(code => code.code === "1290032005"))
+        member.limits = [{ scope: "lifetime", amount: { value: 3, unit: "drop" } }];
+    const projected = projectCanonicalCourse(native);
+    return { native, "fresh R5": fresh(toFhirR5Dosages(projected.fhir)), "fresh R6": fresh(projected.fhirNext) };
+  };
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  const instant = (day: number, hour: string) => `2027-01-0${day}T${hour}:00:00.000Z`;
+  const cases: Array<{ kind: Kind; shape: Shape; totals: number[] }> = [
+    { kind: "rolling", shape: "single", totals: [1, 2, 3, 2] },
+    { kind: "rolling", shape: "split", totals: [4, 9, 12, 10] },
+    { kind: "rolling", shape: "reverse", totals: [4, 9, 12, 10] },
+    { kind: "rolling", shape: "independent", totals: [2, 3, 3, 2] },
+    { kind: "lifetime", shape: "single", totals: [2, 3, 3, 3] },
+    { kind: "lifetime", shape: "split", totals: [4, 9, 11, 10] },
+    { kind: "lifetime", shape: "reverse", totals: [4, 9, 11, 10] },
+    { kind: "lifetime", shape: "independent", totals: [2, 4, 5, 4] }
+  ];
+  describe.each(["native", "fresh R5", "fresh R6"] as const)("in %s", form => {
+    it.each(cases)("preserves the $kind cap owner through $shape windows", ({ kind, shape, totals }) => {
+      const input = fixture(kind, shape)[form], before = structuredClone(input);
+      const parallel = shape === "split" || shape === "reverse";
+      const right = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
+        .filter(member => member.target?.coding?.some(code => code.code === "1290032005"));
+      expect(right).toHaveLength(shape === "single" ? 1 : 2);
+      for (const member of right) {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(member.limits).toContainEqual(expect.objectContaining({
+          scope: kind === "rolling" ? "period" : "lifetime",
+          amount: expect.objectContaining({ value: kind === "rolling" ? 1 : 3, unit: "drop" })
+        }));
+      }
+      if (kind === "rolling") {
+        const rightDays = shape === "independent" ? [1, 2, 4] : [1, 3, 5];
+        const expected = [...rightDays.map(day => instant(day, "08")),
+          ...(parallel ? [1, 2, 3, 4, 5].map(day => instant(day, "20")) : [])].sort();
+        expect(nextDueDoses(input, { ...query, limit: 20 }).map(at => new Date(at).toISOString())).toEqual(expected);
+        // Querying later without actual history must not invent an earlier administration.
+        const lateExpected = [...[2, 4].map(day => instant(day, "08")),
+          ...(parallel ? [2, 3, 4, 5].map(day => instant(day, "20")) : [])].sort();
+        expect(nextDueDoses(input, { ...query, from: "2027-01-02T00:00:00Z", limit: 20 })
+          .map(at => new Date(at).toISOString())).toEqual(lateExpected);
+      }
+      for (const [index, durationValue] of [2, 4, 5].entries())
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: totals[index], unit: "drop" });
+      expect(calculateTotalUnits({ dosage: input, ...query, from: "2027-01-02T00:00:00Z",
+        durationValue: 4, durationUnit: "d" })).toMatchObject({ totalUnits: totals[3], unit: "drop" });
+      expect(input).toEqual(before);
+    });
+
+    it.each([
+      { kind: "rolling" as const, shape: "split" as const, total: 10 },
+      { kind: "rolling" as const, shape: "reverse" as const, total: 10 },
+      { kind: "lifetime" as const, shape: "split" as const, total: 9 },
+      { kind: "lifetime" as const, shape: "reverse" as const, total: 9 }
+    ])("combines actual prior use with accepted future $kind use across $shape cuts", ({ kind, shape, total }) => {
+      const input = fixture(kind, shape)[form], before = structuredClone(input);
+      const context = { ...query, from: "2027-01-02T00:00:00Z", priorDoseTimes: ["2027-01-01T08:00:00Z"] };
+      if (kind === "rolling") {
+        const expected = [...[3, 5].map(day => instant(day, "08")), ...[2, 3, 4, 5].map(day => instant(day, "20"))].sort();
+        expect(nextDueDoses(input, { ...context, limit: 20 }).map(at => new Date(at).toISOString())).toEqual(expected);
+      }
+      // Lifetime limits constrain supply only; no lifetime scheduling oracle is introduced.
+      expect(calculateTotalUnits({ dosage: input, ...context, durationValue: 4, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: total, unit: "drop" });
+      expect(input).toEqual(before);
+    });
+  });
+});

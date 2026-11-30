@@ -3613,7 +3613,7 @@ function hasRepeatedStep(course: CanonicalCourse): boolean {
   for (const stage of course.stages) if (stage.count !== undefined && stage.count > 1) return true;
   return false;
 }
-/** Component-local accepted administrations across repeat-cycle boundaries.
+/** Member-local accepted administrations across cycle or continuing-stage boundaries.
  * Allocate only for a course that actually declares a rolling cap. */
 type RollingCycleUsage = Map<string, string[]>;
 /** Lifetime supply is a quantity ceiling, not a ban on concrete scheduling.
@@ -3707,6 +3707,21 @@ function hasContinuingUntimedAllowance(course: CanonicalCourse): boolean {
   }
   return false;
 }
+/** An unrelated stage cut cannot reopen one authored member's cap. */
+function hasContinuingCap(course: CanonicalCourse, kind: "rolling" | "lifetime"): boolean {
+  if (course.stages.length < 2) return false;
+  let stagesBySource: Map<number, number> | undefined;
+  for (let index = 0; index < course.stages.length; index++) {
+    for (const member of course.stages[index].administrations) {
+      if (member.sourceMember === undefined || !(kind === "lifetime" ? hasLifetimeLimit(member)
+        : hasPeriodLimits(member) || getTimingOccurrenceCap(member.schedule?.recurrence))) continue;
+      const priorStage = stagesBySource?.get(member.sourceMember);
+      if (priorStage !== undefined && priorStage !== index) return true;
+      (stagesBySource ??= new Map()).set(member.sourceMember, index);
+    }
+  }
+  return false;
+}
 type EmitCycleOpportunity = (
   iso: string | undefined, key: string, member: CanonicalAdministration,
   quota: CycleEventQuota
@@ -3760,8 +3775,8 @@ function definitelyNonOverlappingCycle(course: CanonicalCourse, cycle?: Canonica
   return true;
 }
 
-function rollingCycleKey(stage: number, component: number): string {
-  return stage + ":" + component;
+function rollingCycleKey(stage: number, component: number, sourceMember?: number): string {
+  return sourceMember === undefined ? stage + ":" + component : "source:" + sourceMember;
 }
 function rollingPriorTimes(
   usage: RollingCycleUsage | undefined,
@@ -3782,9 +3797,9 @@ function trimRollingCycleHistory<T extends string | SupplyAllocation>(
   for(let index=0;index<course.stages.length;index++) {
     const members=course.stages[index].administrations;
     for(let memberIndex=0;memberIndex<members.length;memberIndex++) {
-      const key=rollingCycleKey(index,memberIndex),times=usage.get(key);
-      if(!times?.length)continue;
       const member=members[memberIndex];
+      const key=rollingCycleKey(index,memberIndex,member.sourceMember),times=usage.get(key);
+      if(!times?.length)continue;
       let oldest=upcoming.getTime(),found=false;
       for(const limit of member.limits??[]) {
         if(limit.scope!=="period")continue;
@@ -3890,6 +3905,7 @@ function scheduleTreatmentRelativeCourse(
   if (!timeZone) throw new Error("timeZone is required for relative treatment-step scheduling");
   const from = coerceDate(options.from, "from");
   const anchor = options.orderedAt !== undefined ? coerceDate(options.orderedAt, "orderedAt") : from;
+  if (!collect && !rollingUsage && hasContinuingCap(course, "rolling")) rollingUsage = new Map();
   const doses: string[] = [];
   let sharedCounts: Map<string, SharedCycleCountAllowance> | undefined;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
@@ -3934,7 +3950,7 @@ function scheduleTreatmentRelativeCourse(
         if (--pending === 0 && latest) consume(planner.next(latest));
       };
       const scheduleMember = (member: ResolvedAdministrationWindow, memberIndex: number, resumed = false): void => {
-        const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex);
+        const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex, member.administration.sourceMember);
         const trackCompletion = dependencies && member.administration.sourceMember !== undefined &&
           dependencies.waiting.has(member.administration.sourceMember) &&
           finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined;
@@ -9239,7 +9255,8 @@ function calculateCourseTotalUnits(
     );
   const anchor = options.orderedAt === undefined ? queryStart : coerceDate(options.orderedAt, "orderedAt");
   const repeatedStep = hasRepeatedStep(course);
-  if (repeatedStep) lifetimeUsage ??= lifetimeCycleUsage(course);
+  if (!lifetimeUsage && (repeatedStep || hasContinuingCap(course, "lifetime")))
+    lifetimeUsage = lifetimeCycleUsage(course);
   if (!capacityOnly && !course.cycleInterval && (hasSharedAdministrationCount(course) || repeatedStep &&
       (hasRollingCycleLimit(course) || hasTimedRangedCaps(course)))) {
     return qualifyCourseSupply(course,
@@ -9337,6 +9354,7 @@ function calculateCourseTotalUnits(
     }
     return qualifyCourseSupply(course, sumCourseUnits(entries, options, undefined, unitResult));
   }
+  if (!rollingUsage && hasContinuingCap(course, "rolling")) rollingUsage = new Map();
   const anchored = options.orderedAt !== undefined;
   const assumedTreatmentStart = course.stages.length > 1 && !anchored;
   const treatmentStart = anchored ? coerceDate(options.orderedAt!, "orderedAt") : queryStart;
@@ -9491,8 +9509,7 @@ function calculateCourseTotalUnits(
         if (sourceAllowance || count === undefined || (options.priorCount === undefined &&
             ((dosage.amounts?.[0]?.range && hasPeriodLimits(dosage)) ||
              (!options.priorDoseTimes?.length && (!cap || buckets * cap.max <= count))))) {
-          const key = dosage.sourceMember === undefined
-            ? rollingCycleKey(index, member.sourceIndex ?? memberIndex) : "source:" + dosage.sourceMember;
+          const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex, dosage.sourceMember);
           let plan = capacityWindows.get(key);
           if (!plan) capacityWindows.set(key, plan = { dosage, windows: [] });
           // An unrelated global cut does not open another original-source
@@ -9536,7 +9553,7 @@ function calculateCourseTotalUnits(
         end: new Date(nominalEnd - 1).toISOString(),
       };
       bounded.schedule.recurrence = boundedRepeat;
-      const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex);
+      const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex, dosage.sourceMember);
       const weighted = rangeUsage && dosage.amounts?.[0]?.range && hasUntimedSupplyCapacity(dosage);
       const rangeAccepted: SupplyAllocation[] | undefined = weighted ? [] : undefined;
       const rangePrior = weighted ? rangeUsage!.get(key) : undefined;
