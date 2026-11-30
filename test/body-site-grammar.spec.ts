@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { RouteCode } from "../src/types";
 import {
   resolveBodySitePhrase, resolveBodySiteRestrictionPredicate,
   formBodySiteRestriction, realizeBodySiteRestriction
@@ -571,5 +572,31 @@ describe("fresh typed site restriction meaning is authoritative", () => {
       expect(output.site?.extension?.find(extension => extension.url === BODY_SITE_RESTRICTION_EXTENSION_URL)).toEqual(marker);
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+});
+
+describe("focused review lexical site identity", () => {
+  it("retains the left-ear target through a locative focus restriction", () => {
+    const target = resolveBodySitePhrase("left ear")!;
+    const parsed = parseSig("Instill 1 drop inside the left ear only daily");
+    const restricted = parsed.meta.canonical.clauses[0].site;
+    expect(parsed.fhir.route?.coding?.[0]?.code).toBe("10547007");
+    expect(target.coding?.code).toBeTruthy();
+    expect(restricted?.spatialRelation?.targetCoding).toMatchObject({ code: target.coding!.code, system: target.coding!.system });
+    expect(restricted?.spatialRelation?.targetText).toBe("left ear only");
+    expect(resolveBodySitePhrase("inside painful left ear")?.spatialRelation?.targetCoding).toBeUndefined();
+  });
+
+  it("retains external-locative and registered finer-site route ownership", () => {
+    const external = parseSig("Apply 0.2 g of cream outside the left ear only");
+    expect(external.fhir.route?.coding?.[0]?.code).not.toBe(RouteCode["Otic route"]);
+    const finer = parseSig("Apply 0.2 g of cream inside the left outer ear only", {
+      siteCodeMap: { "left outer ear": {
+        text: "left outer ear", routeHint: RouteCode["Topical route"]
+      } }
+    });
+    expect(finer.fhir.route?.coding?.[0]?.code).toBe(RouteCode["Topical route"]);
+    expect(finer.meta.canonical.clauses[0].site?.spatialRelation?.targetText).toBe("left outer ear only");
+    expect(finer.meta.canonical.clauses[0].site?.spatialRelation?.targetCoding).toBeUndefined();
   });
 });

@@ -782,3 +782,23 @@ describe("registered completion defaults for unfinished input", () => {
     } finally { registerSuggestLocaleAdapter(original); }
   });
 });
+
+describe("focused review authored clock completions", () => {
+  it.each(["en", "th"])("does not reinterpret a word ending in at as a clock lead (%s)", locale => {
+    const input = "Take 1 tablet now; repeat 1";
+    expect(getSuggestLocaleAdapter(locale).directTimeSuggestions?.(input, 2)).toBeUndefined();
+  });
+
+  it.each([
+    ["Take 1 tablet at 08:30", "en", ["Take 1 tablet at 08:30"]],
+    ["Take 1 tablet at 8:30", "en", ["Take 1 tablet at 8:30 am", "Take 1 tablet at 8:30 pm"]],
+    ["รับประทาน 1 เม็ด @07:30", "th", ["รับประทาน 1 เม็ด เวลา 07:30"]],
+    ["รับประทาน 1 เม็ด @7:30", "th", ["รับประทาน 1 เม็ด เวลา 07:30", "รับประทาน 1 เม็ด เวลา 19:30"]],
+    ["รับประทาน 1 เม็ด เวลา08:30", "th", ["รับประทาน 1 เม็ด เวลา 08:30"]]
+  ] as const)("preserves the authored clock in %s", (input, locale, expected) => {
+    expect(getSuggestLocaleAdapter(locale).directTimeSuggestions?.(input, 2)).toEqual(expected);
+    const suggestions = suggestSig(input, { locale, limit: 2 });
+    expect(suggestions.slice(0, expected.length)).toEqual(expected);
+    if (expected.length === 1) expect(suggestions.join(" ")).not.toMatch(/\bpm\b/iu);
+  });
+});

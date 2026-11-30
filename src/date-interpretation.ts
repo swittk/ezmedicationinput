@@ -52,6 +52,11 @@ export interface MedicationDateLexicalFeatures {
   requiredLead: string;
   list: string;
   yearfulList: string;
+  listScans: readonly [RegExp, RegExp];
+  leadPrefix: RegExp;
+  leadListAnchored: RegExp;
+  listAnchored: RegExp;
+  yearfulListAnchored: RegExp;
   leads: ReadonlyArray<{ pattern: RegExp; relation: MedicationDateRelation }>;
 }
 
@@ -103,6 +108,14 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
     requiredLead: DATE_LEAD_REQUIRED_SOURCE,
     list: DATE_LIST_SOURCE,
     yearfulList: UNANCHORED_YEARFUL_DATE_LIST_SOURCE,
+    listScans: [
+      new RegExp(`(${DATE_LEAD_REQUIRED_SOURCE})(${DATE_LIST_SOURCE})`, "giu"),
+      new RegExp(`(${UNANCHORED_YEARFUL_DATE_LIST_SOURCE})`, "giu")
+    ],
+    leadPrefix: new RegExp(`^${DATE_LEAD_REQUIRED_SOURCE}`, "iu"),
+    leadListAnchored: new RegExp(`^(${DATE_LEAD_REQUIRED_SOURCE})(${DATE_LIST_SOURCE})`, "iu"),
+    listAnchored: new RegExp(`^(${DATE_LIST_SOURCE})`, "iu"),
+    yearfulListAnchored: new RegExp(`^(${UNANCHORED_YEARFUL_DATE_LIST_SOURCE})`, "iu"),
     leads: [
       { pattern: new RegExp(`^(?:${DATE_START_INCLUSIVE_LEAD_SOURCE})$`, "iu"), relation: "start-inclusive" },
       { pattern: new RegExp(`^(?:${DATE_START_EXCLUSIVE_LEAD_SOURCE})$`, "iu"), relation: "start-exclusive" },
@@ -603,12 +616,14 @@ export function findMedicationDateListSpans(
   if (input.indexOf("/") < 0 && input.indexOf("-") < 0 && !lexicon.monthToken.test(input)) return [];
   const output: MedicationDateListMatch[] = [];
   const seen = new Set<string>();
-  const patterns = [
-    new RegExp(`(${lexicon.requiredLead})(${lexicon.list})`, "giu"),
-    new RegExp(`(${lexicon.yearfulList})`, "giu")
-  ];
+  const patterns = lexicon.listScans;
   for (const pattern of patterns) {
-    for (let match = pattern.exec(input); match; match = pattern.exec(input)) {
+    for (let cursor = 0; cursor <= input.length;) {
+      pattern.lastIndex = cursor;
+      const match = pattern.exec(input);
+      if (!match) break;
+      // Keep this scan's position before invoking registered date resolvers.
+      cursor = pattern.lastIndex + (match[0].length === 0 ? 1 : 0);
       const parsed = parseMatchedDateList(input, match.index, match[0], options, lexicon, locale,
         pattern === patterns[0] ? match[1] : "");
       if (parsed) {
@@ -618,7 +633,6 @@ export function findMedicationDateListSpans(
           output.push(parsed);
         }
       }
-      if (match[0].length === 0) pattern.lastIndex += 1;
     }
   }
   output.sort((left, right) => left.start - right.start || right.end - left.end);
@@ -644,10 +658,10 @@ export function parseMedicationDateListAt(
     (input.indexOf("/", start) < 0 && input.indexOf("-", start) < 0 && !lexicon.monthToken.test(input.slice(start)))
   ) return undefined;
   const source = input.slice(start);
-  const hasExplicitLead = new RegExp(`^${lexicon.requiredLead}`, "iu").test(source);
+  const hasExplicitLead = lexicon.leadPrefix.test(source);
   const pattern = hasExplicitLead
-    ? new RegExp(`^(${lexicon.requiredLead})(${lexicon.list})`, "iu")
-    : new RegExp(`^(${licensedDateContext ? lexicon.list : lexicon.yearfulList})`, "iu");
+    ? lexicon.leadListAnchored
+    : licensedDateContext ? lexicon.listAnchored : lexicon.yearfulListAnchored;
   const match = source.match(pattern);
   if (!match) return undefined;
   return parseMatchedDateList(input, start, match[0], options, lexicon, locale,

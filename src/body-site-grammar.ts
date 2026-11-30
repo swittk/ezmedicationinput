@@ -669,12 +669,20 @@ function featureDisplayText(features: BodySiteFeatureStructure): string {
   return getInstructionActionLocaleAdapter("en").bodySiteDisplay!(features);
 }
 
+/** Exact anatomy retains precedence over focus-only modifier inheritance. */
+export function resolveBodySiteAnatomyDefinition(
+  canonical: string, customSiteMap?: Record<string, BodySiteDefinition>
+): BodySiteDefinition | undefined {
+  return lookupDefinitionForCanonical(canonical, customSiteMap) ??
+    modifiedBodySiteDefinition(canonical, customSiteMap, false)?.definition;
+}
+
 function resolveFeatureCoding(
   features: BodySiteFeatureStructure,
   customSiteMap?: Record<string, BodySiteDefinition>
 ): BodySiteCode | undefined {
   if (features.kind === "locative") return resolveFeatureCoding(features.target, customSiteMap);
-  const direct = lookupDefinitionForCanonical(features.canonical, customSiteMap);
+  const direct = resolveBodySiteAnatomyDefinition(features.canonical, customSiteMap);
   // A registered, deliberately uncoded target stays uncoded. Display wording
   // cannot change that identity or replace a finer coded part with its whole.
   if (direct) return cloneBodySiteCode(direct.coding);

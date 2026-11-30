@@ -80,11 +80,13 @@ const GENERIC_ADAPTER: SuggestLocaleAdapter = {
 function directTimeSuggestions(input: string, limit: number, locale = "en"): string[] | undefined {
   const normalized = input.trim().replace(/\s+/gu, " ");
   const match = normalized.match(locale === "th"
-    ? /^(.*?)(เวลา|at|@)\s*(\d{1,2})(?::(\d{0,2}))?$/iu
-    : /^(.*?)(at|@)\s*(\d{1,2})(?::(\d{0,2}))?$/i);
+    ? /^(.*?)(เวลา|\bat|@)\s*(\d{1,2})(?::(\d{0,2}))?$/iu
+    : /^(.*?)(\bat|@)\s*(\d{1,2})(?::(\d{0,2}))?$/i);
   if (!match) return undefined;
   const leading = (match[1] ?? "").trim().replace(/\s+/gu, " ");
-  const hour = Number.parseInt(match[3], 10);
+  const rawHour = match[3];
+  const hour = Number.parseInt(rawHour, 10);
+  const unqualifiedHour = rawHour.length === 1 || rawHour[0] !== "0";
   if (!Number.isFinite(hour) || hour < 0 || hour > 23) return [];
   const rawMinute = match[4];
   const minute = rawMinute === undefined || rawMinute === ""
@@ -95,12 +97,12 @@ function directTimeSuggestions(input: string, limit: number, locale = "en"): str
   if (Number.parseInt(minute, 10) > 59) return [];
   const lead = leading ? `${leading} ` : "";
   if (locale === "th" && (match[2] === "เวลา" || match[2] === "@")) {
-    const hours = match[2] === "@" && hour >= 1 && hour <= 12
+    const hours = match[2] === "@" && unqualifiedHour && hour >= 1 && hour <= 12
       ? [hour % 12, hour % 12 + 12]
       : [hour];
     return hours.slice(0, limit).map(value => `${lead}เวลา ${value < 10 ? `0${value}` : String(value)}:${minute}`);
   }
-  if (hour >= 1 && hour <= 12) {
+  if (unqualifiedHour && hour >= 1 && hour <= 12) {
     return [`${lead}at ${hour}:${minute} am`, `${lead}at ${hour}:${minute} pm`].slice(0, limit);
   }
   return [`${lead}at ${hour < 10 ? `0${hour}` : String(hour)}:${minute}`].slice(0, limit);

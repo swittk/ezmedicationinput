@@ -789,20 +789,39 @@ export function courseContinuationDurationAt(
 export function doseRangeNumberAt(tokens: readonly LexToken[], start: number, limit: number) {
   const token = tokens[start];
   if (!token || start >= limit) return undefined;
-  if (token.kind === LexKind.NumberRange && token.low !== undefined && token.high !== undefined &&
-      token.high >= token.low) {
-    return { range: { low: token.low, high: token.high }, numericIndex: start };
+  let low: number, high: number, numericIndex: number;
+  let lowerHasMultiplier = false;
+  if (token.kind === LexKind.NumberRange && token.low !== undefined && token.high !== undefined) {
+    low = token.low;
+    high = token.high;
+    numericIndex = start;
+  } else {
+    const pairedConnector = token.kind === LexKind.Number
+      ? undefined : RANGE_HEAD_CONNECTORS.get(token.canonical ?? token.lower);
+    const lowIndex = pairedConnector ? start + 1 : start;
+    const lowToken = tokens[lowIndex];
+    if (lowIndex >= limit || lowToken?.kind !== LexKind.Number || lowToken.value === undefined) return undefined;
+    const lowerMillion = millionDoseNumberAt(tokens, lowIndex, limit, lowToken.value);
+    const connectorIndex = (lowerMillion?.numericIndex ?? lowIndex) + 1;
+    const connector = tokens[connectorIndex], highToken = tokens[connectorIndex + 1];
+    if (connectorIndex + 1 >= limit || !connector || (pairedConnector
+        ? (connector.canonical ?? connector.lower) !== pairedConnector
+        : !RANGE_CONNECTORS.has(connector.canonical ?? connector.lower)) ||
+        highToken?.kind !== LexKind.Number || highToken.value === undefined) return undefined;
+    low = lowerMillion?.value ?? lowToken.value;
+    lowerHasMultiplier = lowerMillion !== undefined;
+    high = highToken.value;
+    numericIndex = connectorIndex + 1;
   }
-  const pairedConnector = token.kind === LexKind.Number ? undefined :
-    RANGE_HEAD_CONNECTORS.get(token.canonical ?? token.lower);
-  const lowIndex = pairedConnector ? start + 1 : start;
-  const low = tokens[lowIndex], connector = tokens[lowIndex + 1], high = tokens[lowIndex + 2];
-  if (lowIndex + 2 >= limit || low?.kind !== LexKind.Number || low.value === undefined) return undefined;
-  if (!connector || (pairedConnector
-      ? (connector.canonical ?? connector.lower) !== pairedConnector
-      : !RANGE_CONNECTORS.has(connector.canonical ?? connector.lower)) ||
-      high?.kind !== LexKind.Number || high.value === undefined || high.value < low.value) return undefined;
-  return { range: { low: low.value, high: high.value }, numericIndex: lowIndex + 2 };
+  const multiplier = numericIndex + 1 < limit ? tokens[numericIndex + 1] : undefined;
+  if (multiplier && MILLION_DOSE_MULTIPLIER_TOKENS.has(multiplier.canonical ?? multiplier.lower)) {
+    // A repeated lower-endpoint multiplier already owns that endpoint's scale.
+    if (!lowerHasMultiplier) low *= 1_000_000;
+    high *= 1_000_000;
+    numericIndex += 1;
+  }
+  if (high < low) return undefined;
+  return { range: { low, high }, numericIndex };
 }
 
 /** Authored comparative dose NPs. Only complete number+medication-unit
@@ -1006,7 +1025,10 @@ export function parseClockToken<T extends LexToken>(
   const meridiem = meridiemToken ? normalizeTokenLower(meridiemToken) : undefined;
   let hour: number;
   let minute = 0;
-  const compactMeridiem = lower.match(/^([0-9]{1,2})(?:[:.]([0-9]{2}))?\s*(am|pm)$/);
+  // Compact meridiem recognition belongs to the registered lexer provider.
+  // This reader converts only the provider's canonical clock representation.
+  const compactMeridiem = token.canonical
+    ? lower.match(/^([0-9]{1,2})(?:[:.]([0-9]{2}))?\s*(am|pm)$/) : undefined;
   if (compactMeridiem) {
     hour = parseInt(compactMeridiem[1], 10);
     minute = compactMeridiem[2] === undefined ? 0 : parseInt(compactMeridiem[2], 10);

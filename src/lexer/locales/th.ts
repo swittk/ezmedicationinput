@@ -1,3 +1,4 @@
+import { englishCompactClockLexeme } from "./en";
 import { findMedicationDateListSpans } from "../../date-interpretation";
 import type { ParseOptions } from "../../types";
 import {
@@ -932,11 +933,12 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     const token = prepared[cursor];
     // Thai digits in a compact comparative number retain their original
     // source while sharing the existing numeric grammar with ASCII digits.
-    const canonical = token.canonical ?? canonicalLocaleLexeme(token.lower) ??
+    const clock = token.canonical ? undefined : englishCompactClockLexeme(token.lower);
+    const canonical = token.canonical ?? canonicalLocaleLexeme(token.lower) ?? clock ??
       (/^[~≈<>≥≤]/u.test(token.lower) && /[๐-๙]/u.test(token.lower)
         ? token.lower.replace(/[๐-๙]/gu, digit => String(digit.charCodeAt(0) - 0x0e50))
         : undefined);
-    normalized.push(canonical ? { ...token, canonical } : { ...token });
+    normalized.push(canonical ? { ...token, canonical, ...(clock ? { kind: LexKind.TimeLike } : {}) } : { ...token });
     cursor += 1;
   }
 

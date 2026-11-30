@@ -5,6 +5,7 @@ import { listMedicationInstructionActions } from "../instruction-action-terminol
 import { listMedicationInstructionConcepts } from "../instruction-concept-terminology";
 import { getRelationLocaleSuggestionLexemes } from "../relation-terminology";
 import { LexToken } from "./token-types";
+import { applyEnglishLocaleLexicon } from "./locales/en";
 import {
   applyThaiLocaleLexicon,
   listThaiMedicationLocaleLexemes
@@ -60,7 +61,7 @@ export function applyLocaleLexicon(
   locale?: string
 ): LexToken[] {
   const resolvedLocale = baseLanguageTag(locale) ?? inferMedicationLocale(input, "en");
-  const pack = getMedicationLexerLocalePack(resolvedLocale);
+  const pack = getMedicationLexerLocalePack(resolvedLocale) ?? getMedicationLexerLocalePack("en");
   return pack ? pack.apply(tokens, input) : cloneAndReindex(tokens);
 }
 
@@ -91,6 +92,8 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
   }
   return result;
 }
+
+registerMedicationLexerLocalePack({ locale: "en", apply: applyEnglishLocaleLexicon });
 
 registerMedicationLexerLocalePack({
   locale: "th",

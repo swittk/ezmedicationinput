@@ -10,8 +10,8 @@ import {
 import { getDayOfWeekMeaning, getPrimarySiteMeaningCandidate, getRouteMeaning, hasDayOfWeekMeaning, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../../lexer/meaning";
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
-import { AdviceArgumentRole, RouteCode } from "../../types";
-import { resolveBodySiteLexeme, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { AdviceArgumentRole, RouteCode, type BodySiteDefinition } from "../../types";
+import { resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import {
@@ -298,12 +298,16 @@ function trimBraceRange(
  * External locatives do not inherit that route, and a product-only default
  * must not erase the more specific licensed internal-site interpretation.
  */
-function routeHintForSite(resolved: ResolvedBodySitePhrase | undefined): RouteCode | undefined {
-  const direct = resolved?.definition?.routeHint ??
-    DEFAULT_BODY_SITE_SNOMED[resolved?.canonical ?? ""]?.routeHint;
+function routeHintForSite(
+  resolved: ResolvedBodySitePhrase | undefined, customSiteMap?: Record<string, BodySiteDefinition>
+): RouteCode | undefined {
+  const definition = resolved?.definition ?? DEFAULT_BODY_SITE_SNOMED[resolved?.canonical ?? ""];
+  const direct = definition?.routeHint;
   if (direct) return direct;
   const features = resolved?.features;
   if (features?.kind !== "locative" || features.relation !== "inside") return undefined;
+  const selected = resolveBodySiteAnatomyDefinition(features.target.canonical, customSiteMap);
+  if (selected) return selected.internalRouteHint ?? selected.routeHint;
   const target = features.target.kind === "nominal"
     ? features.target.canonical
     : features.target.whole.canonical;
@@ -312,7 +316,7 @@ function routeHintForSite(resolved: ResolvedBodySitePhrase | undefined): RouteCo
   // class, not the entire source phrase ("the left lower eyelid").
   const words = target.split(" ");
   const nounStart = BODY_SITE_BARE_NOMINAL_PREFIXES.has(words[0]) ? 1 : 0;
-  const anatomy = DEFAULT_BODY_SITE_SNOMED[words.slice(nounStart).join(" ")];
+  const anatomy = resolveBodySiteAnatomyDefinition(words.slice(nounStart).join(" "), customSiteMap);
   return anatomy?.internalRouteHint ?? anatomy?.routeHint;
 }
 
@@ -744,7 +748,7 @@ export function siteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       range = { start, end };
     }
-    const routeHint = routeHintForSite(resolved);
+    const routeHint = routeHintForSite(resolved, context.options?.siteCodeMap);
     const featureScore = resolved
       ? BODY_SITE_FEATURE_SCORE_BONUS.get(resolved.features.kind) ?? 0
       : 0;
@@ -836,7 +840,7 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         continue;
       }
       const displayText = resolved.displayText ?? sourceText;
-      const routeHint = routeHintForSite(resolved);
+      const routeHint = routeHintForSite(resolved, context.options?.siteCodeMap);
       const featureScore = BODY_SITE_FEATURE_SCORE_BONUS.get(resolved.features.kind) ?? 0;
       signs.push(
         lexicalSign({

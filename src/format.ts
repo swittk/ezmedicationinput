@@ -358,7 +358,7 @@ export function describeAdministrationDuration(
   const duration = value !== undefined && max !== undefined && max !== value
     ? lower + (short ? "-" : text.range) + stripTrailingZero(max)
     : lower;
-  if (short) return text.administrationShortPrefix + duration + unit;
+  if (short) return text.administrationShortPrefix + duration + text.administrationUnit(unit, value, max, true, words);
   const label = text.administrationUnit(unit, value, max, false, words);
   return `${prefix} ${duration} ${label}`;
 }

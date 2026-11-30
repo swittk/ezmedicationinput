@@ -125,6 +125,9 @@ export function timingCodingFromSig(
     return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
   const coding = { system: FHIR_GTS_TIMING_SYSTEM, code: normalized };
   const meaning = timingCodeMeaning(coding);
+  const standardEvents = timingPreviewDescriptor(meaning ?? normalized)?.when;
+  if (schedule?.when?.some(event => !standardEvents?.includes(event)))
+    return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
   if (meaning === normalized) return coding;
   // Compare an event shorthand through its registered event, not its label.
   const events = TIMING_ABBREVIATIONS[normalized.toLowerCase()]?.when;

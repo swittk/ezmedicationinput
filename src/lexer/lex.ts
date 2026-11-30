@@ -41,10 +41,7 @@ function classifyLexKind(value: string): {
     return { kind: LexKind.Ordinal };
   }
 
-  if (
-    /^@?\d{1,2}([:.]\d{2})?\s*(am|pm)?$/i.test(lower) ||
-    /^\d{1,2}\s*(am|pm)$/i.test(lower)
-  ) {
+  if (/^@?\d{1,2}([:.]\d{2})?$/.test(lower)) {
     return { kind: LexKind.TimeLike };
   }
 

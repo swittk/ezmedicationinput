@@ -1,4 +1,6 @@
 import { lexInput } from "../src/lexer/lex";
+import { parseMedicationGuard } from "../src/medication-condition";
+import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
 import { scanSurfaceTokens } from "../src/lexer/surface";
 import { SurfaceTokenKind } from "../src/lexer/token-types";
@@ -8230,6 +8232,82 @@ describe("a8e review per-night dose ownership", () => {
       expect(member.amounts?.[0].rate).toMatchObject({ value: 2, unit: "mg/h" });
       expect(member.amounts?.[0].quantity).toBeUndefined();
       expect(input).toEqual(before);
+    }
+  });
+});
+
+describe("focused review shared million dose range", () => {
+  it.each([
+    ["Inject between 1 and 2 million units", 1000000, 2000000],
+    ["Inject 1-2 million units", 1000000, 2000000],
+    ["Inject 1 to 2 million units", 1000000, 2000000],
+    ["Inject between 1 million and 2 million units daily at 08:00", 1000000, 2000000],
+    ["Inject between 1 million and 1500000 units", 1000000, 1500000],
+    ["Inject between 1 and 2 units", 1, 2]
+  ] as const)("preserves both independently understood dose bounds: %s", (source, low, high) => {
+    const parsed = parsePublicSig(source);
+    const member = parsed.meta.canonical.course!.stages[0].administrations[0];
+    expect(member.amounts?.[0].range).toMatchObject({
+      low: { value: low, unit: "U" }, high: { value: high, unit: "U" }
+    });
+    expect(member.amounts?.[0].quantity).toBeUndefined();
+    if (source.endsWith("at 08:00")) expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+    for (const dosage of [parsed.fhir[0], parsed.fhirNext.step[0].component[0]]) {
+      expect(dosage.doseAndRate?.[0].doseRange).toMatchObject({
+        low: { value: low, unit: "U" }, high: { value: high, unit: "U" }
+      });
+    }
+  });
+
+  it("preserves a shared million range through dimensional rate composition", () => {
+    const parsed = parsePublicSig("Infuse between 1 and 2 million units per hour");
+    const range = {
+      low: { value: 1000000, code: "[iU]/h" },
+      high: { value: 2000000, code: "[iU]/h" }
+    };
+    expect(parsed.meta.canonical.course!.stages[0].administrations[0].amounts?.[0].rateRange).toMatchObject(range);
+    for (const dosage of [parsed.fhir[0], parsed.fhirNext.step[0].component[0]]) {
+      expect(dosage.doseAndRate?.[0].rateRange).toMatchObject(range);
+    }
+  });
+
+  it("uses the Thai short duration label while keeping the English compact unit", () => {
+    const parsed = parsePublicSig("Infuse 50 mL over 30 minutes");
+    const course = parsed.meta.canonical.course!;
+    expect(formatSig(course, "short", { locale: "th" })).toContain("นาน30นาที");
+    expect(formatSig(course, "short", { locale: "en" })).toContain("over30min");
+    expect(parsed.meta.canonical.clauses[0].schedule)
+      .toMatchObject({ administrationDuration: 30, administrationDurationUnit: "min" });
+  });
+});
+
+
+describe("focused review registered lexical owners", () => {
+  it.each([
+    ["Take 1 tablet at 7pm", "19:00:00"],
+    ["Take 1 tablet at 12am", "00:00:00"],
+    ["รับประทาน 1 เม็ด at 7pm", "19:00:00"]
+  ])("retains the provider-normalized compact clock in %s", (source, expected) => {
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.canonical.clauses[0].schedule?.timeOfDay).toEqual([expected]);
+    expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toEqual([expected]);
+    expect(parsed.fhirNext.step[0].component[0].timing?.repeat?.timeOfDay).toEqual([expected]);
+  });
+
+  it("uses the inferred condition provider consistently when closing a medication limit", () => {
+    const original = getAdviceLocaleAdapter("th");
+    registerAdviceLocaleAdapter({ ...original, medicationConditions: {
+      ...original.medicationConditions!, measurementChange: /น้ำหนักเพิ่มขึ้น\s+2\s+kg/iu
+    } });
+    try {
+      const source = "Take 1 tablet only if น้ำหนักเพิ่มขึ้น 2 kg at most 2 tablets per day";
+      const inferred = parseMedicationGuard(source);
+      const explicit = parseMedicationGuard(source, undefined, undefined, { locale: "th" });
+      expect(inferred?.condition).toEqual({ kind: "text", text: "น้ำหนักเพิ่มขึ้น 2 kg" });
+      expect(inferred?.end).toBe(source.indexOf("at most"));
+      expect(inferred).toEqual(explicit);
+    } finally {
+      registerAdviceLocaleAdapter(original);
     }
   });
 });

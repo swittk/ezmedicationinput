@@ -654,18 +654,18 @@ export function guardHasMeasurement(value: MedicationCondition): boolean {
 }
 
 /** Only the final predicate daughter supplies scope for a following bare limit. */
-function guardFinalPredicateMaximumScope(value: HpsgGuardExpression, options?: ParseOptions): MaximumPredicateScope {
+function guardFinalPredicateMaximumScope(value: HpsgGuardExpression, lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions): MaximumPredicateScope {
   if (value.kind === "coordination") {
     const last = value.parts[value.parts.length - 1];
-    return last ? guardFinalPredicateMaximumScope(last, options) : "unresolved";
+    return last ? guardFinalPredicateMaximumScope(last, lexicon, options) : "unresolved";
   }
-  if (value.kind === "negation") return guardFinalPredicateMaximumScope(value.operand, options);
+  if (value.kind === "negation") return guardFinalPredicateMaximumScope(value.operand, lexicon, options);
   if (value.kind !== "predicate") return "unresolved";
   if (value.value.kind === "measurement") return "measurement";
   return value.value.kind === "state" && Boolean(resolveSymptomDefinition(
       value.value.name, options?.prnReasonMap, options?.symptomMap)) ||
     value.dayInvariant === true || value.value.kind === "text" &&
-      medicationConditionAtomLexeme(value.value.text, medicationConditionLexicalFeatures(options?.locale)).licensesBareIf === true
+      medicationConditionAtomLexeme(value.value.text, lexicon).licensesBareIf === true
     ? "condition" : "unresolved";
 }
 
@@ -1110,7 +1110,7 @@ function parseMedicationGuardAt(
       // independent limit ownership; a period can still belong to history.
       const expression = predicate?.synsem.cont.guard?.expression;
       if (!isIndependentMaximum(lexicalContext, index, maximum,
-          expression ? guardFinalPredicateMaximumScope(expression, options) : "unresolved")) continue;
+          expression ? guardFinalPredicateMaximumScope(expression, lexicon, options) : "unresolved")) continue;
       end = capStart;
       scopedGuard = guard;
       break;
