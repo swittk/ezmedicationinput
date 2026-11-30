@@ -879,7 +879,7 @@ function describeOccurrenceCapEnglish(schedule: CanonicalScheduleExpr | undefine
 const ENGLISH_DURATION_WORDING: DurationWording = {
   locale: "en", coursePrefix: "for", administrationPrefix: "over",
   administrationShortPrefix: "over", range: " to ", upper: "up to ", lower: "at least ",
-  administrationUnit: (unit, value, maximum, _short, words) => words.timeUnit(unit, maximum ?? value) ?? unit
+  administrationUnit: (unit, value, maximum, short, words) => short ? unit : words.timeUnit(unit, maximum ?? value) ?? unit
 };
 
 function shouldUseGenericMedicationObject(clause: CanonicalSigClause): boolean {
