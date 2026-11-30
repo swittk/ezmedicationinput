@@ -5,7 +5,7 @@ import { EventTiming, FhirPeriodUnit } from "../types";
 import {
   COUNT_CONNECTOR_WORDS_DATA,
   COURSE_CONTINUATION_MODIFIERS, DURATION_LEAD_TOKENS, EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES,
-  OCCURRENCE_COUNT_MODIFIERS, normalizeTokenLower,
+  OCCURRENCE_COUNT_MODIFIERS, normalizeTokenLower, doseRangeNumberAt,
   COUNT_MARKER_TOKENS_DATA,
   EVERY_INTERVAL_TOKENS_DATA,
   FREQUENCY_ADVERB_UNITS_DATA,
@@ -242,7 +242,8 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   }
   if (!value || !(value.kind === LexKind.Number || value.kind === LexKind.NumberRange ||
       FREQUENCY_NUMBER_WORDS[normalizeTokenLower(value)] !== undefined)) return undefined;
-  let unitIndex = valueIndex + 1;
+  const range = doseRangeNumberAt(tokens, valueIndex, tokens.length);
+  let unitIndex = (range?.numericIndex ?? valueIndex) + 1;
   const trailingModifier = tokens[unitIndex] && OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(tokens[unitIndex]));
   if (!hasModifier && !trailingModifier) return undefined;
   if (trailingModifier) unitIndex++;

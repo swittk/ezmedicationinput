@@ -378,6 +378,7 @@ export const FREQUENCY_SIMPLE_WORDS_DATA = numberRecord(source.frequencySimpleWo
 export const FREQUENCY_NUMBER_WORDS_DATA = numberRecord(source.frequencyNumberWords);
 /** Coded course-end events remain advisory until an actual bound is known. */
 export const OPEN_ENDED_COURSE_END_CONDITIONS = source.openEndedCourseEndConditions;
+export const OPEN_ENDED_COURSE_END_LEADS = setOf(source.openEndedCourseEndLeads);
 /** Nominal quantifiers and event membership for typed medication-dose references. */
 export const DOSE_TARGET_NOMINAL_MODIFIERS = setOf(source.doseTargetNominalModifiers);
 export const DOSE_TARGET_SLOT_HEADS = setOf(source.doseTargetSlotHeads);

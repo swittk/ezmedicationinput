@@ -1,3 +1,4 @@
+import { followingCourseDurationHeaderAt } from "../src/hpsg/timing-lexicon";
 import { describe, expect, it } from "vitest";
 import {
   calculateTotalUnits, formatSig, lintSig, nextDueDoses, parseSig, parseSigAsync, suggestSig, toDosageDetails,
@@ -10,7 +11,7 @@ import { canonicalToFhir, getTimingClocks, TIMING_ADDITIONAL_CLOCK_EXTENSION_URL
   TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL } from "../src/fhir";
 import { courseFromR6, courseToR5, courseToR6 } from "../src/adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalCourse } from "../src/canonical/course";
-import { parseClauseState } from "../src/parser";
+import { parseClauseState, tokenize } from "../src/parser";
 import { createBoundaryPlan } from "../src/regimen/planner";
 import { buildRegimenGraph } from "../src/regimen/regimen";
 import { recognizeCycles } from "../src/hpsg/rules/timing-rules";
@@ -9043,4 +9044,114 @@ describe("review3f shared allowance through global cuts", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
   });
+});
+
+describe("declared open-ended course end leads", () => {
+  const endings = [
+    { ending: "the next appointment", code: "1287351008", display: "Until next appointment", clocked: false },
+    { ending: "symptoms improve", code: "1287353006", display: "Until symptoms improve", clocked: false },
+    { ending: "the next appointment at 8 AM", code: "1287351008", display: "Until next appointment", clocked: true },
+    { ending: "8 AM the next appointment", code: "1287351008", display: "Until next appointment", clocked: true }
+  ];
+  it.each(endings.flatMap(ending => ["until", "till"].flatMap(lead => ["native", "r5", "r6"].map(form => ({ ...ending, lead, form })))) )(
+    "retains $lead $ending as a typed end in $form", ({ ending, code, display, clocked, lead, form }) => {
+      const phrase = `${lead} ${ending}`, source = `Take 1 tablet daily ${phrase}`;
+      const parsed = parseSig(source), saved = JSON.stringify(parsed);
+      const instruction = parsed.meta.canonical.clauses[0].additionalInstructions?.find(value => value.coding?.code === code);
+      expect(instruction?.coding).toMatchObject({ system: "http://snomed.info/sct", code, display });
+      expect(instruction?.text).toBe(clocked ? phrase : display);
+      const span = instruction?.evidence?.[0].spans?.[0];
+      expect(span).toMatchObject({ start: source.indexOf(lead), end: source.length, text: phrase });
+      expect(source.slice(span!.start, span!.end)).toBe(phrase);
+      const input = form === "native" ? parsed.meta.canonical.course! : JSON.parse(JSON.stringify(form === "r5" ? parsed.fhir : parsed.fhirNext));
+      const before = JSON.stringify(input), native = importCanonicalCourse(input), members = native.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(members[0].schedule?.explicitEvents).toBeUndefined();
+      const rows = projectCanonicalCourse(native).fhir;
+      expect(rows[0].additionalInstruction?.flatMap(value => value.coding ?? [])).toContainEqual(expect.objectContaining({ code }));
+      expect(rows[0].timing?.repeat?.boundsPeriod).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain((clocked ? phrase : display).toLowerCase());
+      expect(native.instruction).toBe(source);
+      expect(parsed.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  );
+  it.each(["before", "by"])("keeps %s separate from the until end relation", lead => {
+    const source = `Take 1 tablet daily ${lead} the next appointment`, parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), native = importCanonicalCourse(input), rows = projectCanonicalCourse(native).fhir;
+      expect(rows.flatMap(row => row.additionalInstruction ?? []).flatMap(value => value.coding ?? []).some(coding => coding.code === "1287351008")).toBe(false);
+      expect(native.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(native.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each(["until", "till"])("keeps a dated %s end with the calendar owner", lead => {
+    const source = `Take 1 tablet daily ${lead} Oct 5, 2026`, parsed = parseSig(source, { datePolicy: { referenceDate: "2026-10-01" } });
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), native = importCanonicalCourse(input), rows = projectCanonicalCourse(native).fhir;
+      expect(rows[0].timing?.repeat?.boundsPeriod?.end).toBe("2026-10-05");
+      expect(rows.flatMap(row => row.additionalInstruction ?? []).flatMap(value => value.coding ?? []).some(coding => coding.code === "1287351008")).toBe(false);
+      expect(native.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+describe("following course numeric range ownership", () => {
+  const fixtures: Array<{ duration: string; value: number; maximum?: number }> = [
+    { duration: "another 2 to 3 days", value: 2, maximum: 3 },
+    { duration: "next 2 to 3 days", value: 2, maximum: 3 },
+    { duration: "the following 2 to 3 days", value: 2, maximum: 3 },
+    { duration: "another 2 through 3 days", value: 2, maximum: 3 },
+    { duration: "another 2–3 days", value: 2, maximum: 3 },
+    { duration: "next 2–3 days", value: 2, maximum: 3 },
+    { duration: "the following 2–3 days", value: 2, maximum: 3 },
+    { duration: "another 2 days", value: 2 }, { duration: "another day", value: 1 }
+  ];
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  it.each(fixtures.flatMap(fixture => ["native", "r5", "r6"].map(form => ({ ...fixture, form }))))(
+    "retains For $duration on its succeeding phase in $form", ({ duration, value, maximum, form }) => {
+      const headerText = `For ${duration}`, source = `For 2 days take 1 tablet at 08:00. ${headerText}, take 2 tablets at 08:00.`;
+      const parsed = parseSig(source), saved = JSON.stringify(parsed), tokens = tokenize(source);
+      const start = tokens.findIndex(token => token.sourceStart === source.lastIndexOf("For ")), header = followingCourseDurationHeaderAt(tokens, start);
+      expect(header).toBeDefined();
+      expect(source.slice(tokens[start].sourceStart, tokens[header!.tokenEnd - 1].sourceEnd)).toBe(headerText);
+      const schedule = parsed.meta.canonical.clauses[1].schedule!;
+      expect(schedule).toMatchObject({ duration: value, durationUnit: "d", ...(maximum === undefined ? {} : { durationMax: maximum }) });
+      const evidence = schedule.evidence?.flatMap(value => value.spans).find(span => span.text === headerText);
+      expect(evidence).toBeDefined();
+      expect(source.slice(evidence!.start, evidence!.end)).toBe(headerText);
+      const input = form === "native" ? parsed.meta.canonical.course! : JSON.parse(JSON.stringify(form === "r5" ? parsed.fhir : parsed.fhirNext));
+      const before = JSON.stringify(input), native = importCanonicalCourse(input);
+      expect(native.stages).toHaveLength(2);
+      expect(native.stages.map(stage => stage.administrations.length)).toEqual([1, 1]);
+      const members = native.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([{ value: 1, unit: "tab" }, { value: 2, unit: "tab" }]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["08:00:00"]]);
+      expect(members[0].schedule?.recurrence?.courseLength?.value).toBe(2);
+      const repeat = members[1].schedule!.recurrence!;
+      if (maximum === undefined) {
+        expect(repeat.courseLength?.value).toBe(value);
+        expect(repeat.courseLength?.code ?? repeat.courseLength?.unit).toBe("d");
+        expect(repeat.courseLengthRange).toBeUndefined();
+      } else {
+        expect(repeat.courseLength).toBeUndefined();
+        expect(repeat.courseLengthRange).toMatchObject({ low: { value }, high: { value: maximum } });
+        for (const end of [repeat.courseLengthRange!.low!, repeat.courseLengthRange!.high!]) expect(end.code ?? end.unit).toBe("d");
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("2 to 3 days");
+      }
+      const totalDays = 2 + (maximum ?? value);
+      expect(nextDueDoses(input, { ...query, limit: 6 })).toEqual(Array.from({ length: totalDays }, (_, index) => `2027-01-0${index + 1}T08:00:00+00:00`));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 2 + 2 * (maximum ?? value), unit: "tab" });
+      expect(native.instruction).toBe(source);
+      expect(parsed.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  );
 });

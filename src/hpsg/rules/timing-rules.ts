@@ -48,6 +48,7 @@ import {
   ACTION_SEQUENCE_MARKERS,
   OPEN_ENDED_MARKERS,
   OPEN_ENDED_COURSE_END_CONDITIONS,
+  OPEN_ENDED_COURSE_END_LEADS,
   ALTERNATE_EVENT_CADENCES,
   CLOCK_LEAD_TOKENS,
   COMPACT_LIST_SEPARATORS,
@@ -2953,14 +2954,14 @@ export function durationNominalAt(
   const valueToken = tokens[cursor];
   if (!valueToken || cursor >= limit) return undefined;
   const valueWord = normalizeTokenLower(valueToken);
-  const range = valueToken.kind === LexKind.NumberRange ? parseNumericRange(valueWord) : undefined;
+  const ranged = doseRangeNumberAt(tokens, cursor, limit);
+  const range = ranged?.range;
   const value = range?.low ?? (valueToken.kind === LexKind.Number ? valueToken.value :
     headed && valueWord === "first" ? 1 : FREQUENCY_NUMBER_WORDS[valueWord]);
   // Unheaded cardinal words are ambiguous dose modifiers. They need the same
   // duration/continuation license as in the ordinary course grammar.
   if (!headed && !marked && !hasModifier && valueToken.kind !== LexKind.Number) return undefined;
-  if (range && range.high < range.low) return undefined;
-  cursor += 1;
+  cursor = (ranged?.numericIndex ?? cursor) + 1;
   const trailingModifier = tokens[cursor];
   const hasTrailingModifier = headed && trailingModifier &&
     OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(trailingModifier));
@@ -3454,7 +3455,7 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   let definition: typeof OPEN_ENDED_COURSE_END_CONDITIONS[number] | undefined;
   if (!relativeDay) {
     // These terminology entries describe UNTIL, not every relative end relation.
-    if (normalizeTokenLower(lead) !== "until") return undefined;
+    if (!OPEN_ENDED_COURSE_END_LEADS.has(normalizeTokenLower(lead))) return undefined;
     for (const candidate of OPEN_ENDED_COURSE_END_CONDITIONS) {
       const matches = candidate.kind === 'next-event'
         ? candidate.modifiers?.indexOf(left) !== -1 && candidate.heads?.indexOf(right) !== -1

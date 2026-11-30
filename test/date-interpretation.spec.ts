@@ -2481,7 +2481,7 @@ describe("inherited date fields preserve their resolved calendar roles", () => {
 
 
 import { getMedicationLexerLocalePack as reviewedDatePack, registerMedicationLexerLocalePack as registerReviewedDatePack } from "../src/lexer/locale";
-import { parseMedicationDateListAt as reviewedDateAt } from "../src/date-interpretation";
+import { parseMedicationDateListAt as reviewedDateAt, compileMedicationDateLexicon } from "../src/date-interpretation";
 describe("reviewed registered month prefilter", () => {
   it.each(["ตุลาคม", "ต.ค."])("admits the literal registered month %s without an optional boundary override", month => {
     const original = reviewedDatePack("th")!;
@@ -2538,5 +2538,55 @@ describe("review5ca registered calendar lexemes", () => {
         durationValue: 7, durationUnit: FhirPeriodUnit.Day, timeZone: "UTC" }).totalUnits).toBe(count);
       expect(input).toEqual(saved);
     }
+  });
+});
+
+describe("stock and registered month admission boundaries", () => {
+  it("keeps a stock month fragment inside doctor out of the date prefilter", () => {
+    const source = "Take 1 tablet daily. Call your doctor if dizzy.";
+    expect(compileMedicationDateLexicon({}).monthToken.test(source)).toBe(false);
+    expect(compileMedicationDateLexicon({ listSeparator: String.raw`\s+and\s+` }).monthToken.test(source)).toBe(false);
+    expect(findMedicationDateListSpans(source)).toEqual([]);
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.explicitEvents).toBeUndefined();
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each(["Oct 5, 2026", "5 October 2026"].flatMap(date => ["native", "r5", "r6"].map(form => ({ date, form }))))(
+    "admits the complete stock date $date in $form", ({ date, form }) => {
+      const source = `Take 1 tablet on ${date} at 08:00`, options = { datePolicy: { referenceDate: "2026-10-01" } };
+      expect(compileMedicationDateLexicon({}).monthToken.test(source)).toBe(true);
+      const spans = findMedicationDateListSpans(source, options);
+      expect(spans).toHaveLength(1);
+      expect(spans[0].events[0].isoDate).toBe("2026-10-05");
+      expect(source.slice(spans[0].start, spans[0].end)).toBe(spans[0].sourceText);
+      const parsed = parseBatch(source, options), saved = JSON.stringify(parsed);
+      const input = form === "native" ? parsed.meta.canonical.course! : JSON.parse(JSON.stringify(form === "r5" ? parsed.fhir : parsed.fhirNext));
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.explicitEvents).toEqual(["2026-10-05"]);
+      expect(nextDueDoses(input, { orderedAt: "2026-10-01T00:00:00Z", from: "2026-10-01T00:00:00Z", timeZone: "UTC", limit: 2 }))
+        .toEqual(["2026-10-05T08:00:00+00:00"]);
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  );
+  it("honors explicit empty and nonempty provider month boundaries", () => {
+    expect(compileMedicationDateLexicon({ monthBoundary: "" }).monthToken.test("doctor")).toBe(true);
+    const months = [{ month: 10, forms: ["oct"] }];
+    expect(compileMedicationDateLexicon({ months, monthBoundary: "" }).monthToken.test("doctor")).toBe(true);
+    const bounded = compileMedicationDateLexicon({ months, monthBoundary: String.raw`\b` });
+    expect(bounded.monthToken.test("doctor")).toBe(false);
+    expect(bounded.monthToken.test("Oct 5, 2026")).toBe(true);
+  });
+  it.each(["ตุลาคม", "ต.ค."])("keeps an unbounded registered non-ASCII month %s", month => {
+    const features = compileMedicationDateLexicon({ months: [{ month: 10, forms: [month] }] });
+    expect(features.monthToken.test(`วันที่ 5 ${month} 2569`)).toBe(true);
   });
 });

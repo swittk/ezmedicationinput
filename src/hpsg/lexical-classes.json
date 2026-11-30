@@ -1414,6 +1414,10 @@
     "every",
     "each"
   ],
+  "openEndedCourseEndLeads": [
+    "until",
+    "till"
+  ],
   "openEndedCourseEndConditions": [
     {
       "kind": "next-event",
@@ -3261,6 +3265,7 @@
     "จนถึง"
   ],
   "calendarDateLexicon": {
+    "monthBoundary": "\\b",
     "months": [
       {
         "month": 1,

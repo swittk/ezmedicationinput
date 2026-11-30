@@ -89,9 +89,10 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
     `${ISO_DATE_SOURCE}|${NUMERIC_DATE_SOURCE}|${TEXTUAL_DATE_SOURCE}|\\d{1,2}`,
     "giu"
   );
-  // This is only a fast admission filter; the structural date patterns own
-  // boundaries. Literal registered forms may start/end outside ASCII words.
-  const boundary = configured.monthBoundary ?? "";
+  // Stock month words use their declared boundaries. Registered forms may
+  // start/end outside ASCII words and retain their own optional boundary.
+  const boundary = configured.monthBoundary ??
+    (configured.months ? "" : lexicalSource.calendarDateLexicon.monthBoundary);
   const NAMED_MONTH_TOKEN_RE = new RegExp(`${boundary}${NAMED_MONTH_NAME_SOURCE}${boundary}`, "iu");
   return {
     namedMonths: NAMED_MONTHS,
