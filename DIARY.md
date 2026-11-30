@@ -17286,3 +17286,12 @@ Eight fresh-FHIR scalar/ranged cases failed before correction; four opposing cas
 Maximum-supply explanations now assert the upper infusion-duration endpoint only when the accepted quantity attains it. A tighter joint period or administration ceiling is described as evaluation of the duration range together with applicable quantity limits. This uses the existing measured range and accepted plan; it does not change arithmetic or infer a particular allocation. Dispensing-rounding cannot turn a lower accepted amount into an upper-duration claim.
 
 Three wording regressions failed while their numeric totals already passed. Eight fresh native/R5/R6 cases cover binding and nonbinding period caps, uncapped ranges, exact durations, administration caps and dispensing-rounding. All eight focused cases, all 1,082 scheduling tests and strict TypeScript pass.
+
+
+## 2026-11-30 — Preserve declared anatomical and restriction meaning
+
+The target-count fallback now consumes the existing typed bilateral identity for a registered code even when compatible authored wording has no lexical count. Explicit counts retain precedence, while uncoded unknown wording remains unknown. The compatible-text path also returns a declared refinement of an unqualified parent before building a display vocabulary. No anatomy identities, vocabulary or cache are added.
+
+Fresh site restrictions preserve their supplied lemma, form and focus instead of re-parsing a paraphrase and erasing declared meaning. Untyped raw predicates remain raw, and original extension content stays unchanged. The existing right-eye negative selection control now uses the actual registered right-eye code.
+
+Nine regressions failed before correction. All 18 focused cases and 1,569 anatomy, review-integrity, R6 and date tests pass, including the strict public consumer check and separate strict source checking. That broader public check exposed older-target typing errors in the recently added date fixtures; the fixtures now use the existing period enum and supported array reduction without changing their clinical assertions.

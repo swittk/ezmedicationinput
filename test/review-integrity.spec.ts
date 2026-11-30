@@ -7426,7 +7426,7 @@ describe("review89 public boundaries and shared site semantics", () => {
     expect(bodySiteSelectionIncludes(target, member)).toBe(true);
     expect(bodySiteSelectionIncludes(member, target)).toBe(true);
     expect(bodySiteSelectionIncludes(target, { ...member, administrationTargetCount: 2 })).toBe(false);
-    expect(bodySiteSelectionIncludes(target, { text: "right eye", coding: { system: coding.system, code: "1290034006" } })).toBe(false);
+    expect(bodySiteSelectionIncludes(target, { text: "right eye", coding: { system: coding.system, code: "1290032005" } })).toBe(false);
     expect(extension).toEqual(before);
   });
 });

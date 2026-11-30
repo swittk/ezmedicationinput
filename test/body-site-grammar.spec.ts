@@ -513,3 +513,63 @@ describe("review semantic site identity and route labels", () => {
     expect(formatSig(row, "long", { locale: "th" })).toContain(th);
   });
 });
+
+
+import * as bodySitePublic from "../src/index";
+describe("declared bilateral anatomy survives compatible authored wording", () => {
+  it.each([
+    { code: "40638003", text: "left and right eyes", count: 2 },
+    { code: "34338003", text: "left and right ears", count: 2, ear: true },
+    { code: "40638003", text: undefined, count: 2 },
+    { code: "1290032005", text: "right eye", count: 1 },
+    { code: "81745001", text: "both eyes", count: 2 },
+    { code: bodySitePublic.buildSnomedBodySiteLateralityPostcoordinationCode("81745001", bodySitePublic.SNOMED_CT_BILATERAL_QUALIFIER_CODE), text: "left and right eyes", count: 2 },
+    { code: "40638003", text: "ocular targets", count: 4, explicit: true },
+    { code: undefined, text: "left and right eyes", count: 1 },
+  ])("$code / $text", config => {
+    const site = { ...(config.text ? { text: config.text } : {}),
+      ...(config.code ? { coding: [{ system: "http://snomed.info/sct", code: config.code }] } : {}),
+      ...(config.explicit ? { extension: [{ url: "urn:ezmedicationinput:body-site-administration-target-count", valueInteger: config.count }] } : {}) };
+    expect(bodySitePublic.getBodySiteAdministrationTargetCount(site)).toBe(config.count > 1 ? config.count : undefined);
+    const row: bodySitePublic.FhirDosage = { site, doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: bodySitePublic.FhirPeriodUnit.Day } } };
+    const course = bodySitePublic.importCanonicalCourse(row), r6 = bodySitePublic.projectCanonicalCourse(course).fhirNext;
+    for (const dosage of [row, course, r6]) {
+      const before = JSON.stringify(dosage);
+      expect(bodySitePublic.calculateTotalUnits({ dosage, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 1, durationUnit: "d", context: { dosageForm: config.ear ? "ear drops, solution" : "eye drops, solution" } }).totalUnits).toBe(config.count);
+      const projected = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(dosage)).fhir[0];
+      if (config.text) expect(projected.site?.text).toBe(config.text);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  it.each(["36701003", "69948000", "40927001", "63762007", "69273007", "244506005"])("uses declared bilateral identity %s without new vocabulary", code => {
+    expect(bodySitePublic.getBodySiteAdministrationTargetCount({ text: "supplied anatomical wording", coding: [{ system: "http://snomed.info/sct", code }] })).toBe(2);
+  });
+});
+
+describe("fresh typed site restriction meaning is authoritative", () => {
+  it.each([
+    { text: "rash is present", form: "existential", typed: true },
+    { text: "there is rash", form: "existential", typed: true },
+    { text: "rash is present", form: "raw", typed: false },
+  ])("$text / $form", config => {
+    const marker = { url: BODY_SITE_RESTRICTION_EXTENSION_URL, extension: [
+      { url: "relation", valueCode: "where" }, { url: "sourceText", valueString: "where " + config.text },
+      { url: "predicateText", valueString: config.text }, { url: "predicateForm", valueCode: config.form },
+      ...(config.typed ? [{ url: "predicateLemma", valueString: "rash" }, { url: "predicateFocusText", valueString: "rash" }] : []),
+      { url: "urn:test:restriction-note", valueString: "preserve supplied marker" },
+    ] };
+    const row: bodySitePublic.FhirDosage = { method: { text: "Apply" }, site: { text: "skin", extension: [marker] },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: bodySitePublic.FhirPeriodUnit.Day } } };
+    const course = bodySitePublic.importCanonicalCourse(row), r6 = bodySitePublic.projectCanonicalCourse(course).fhirNext;
+    for (const input of [row, course, r6]) {
+      const before = JSON.stringify(input);
+      expect(bodySitePublic.formatSig(input, "long", { locale: "th" })).toContain(config.typed ? "ที่มีผื่น" : config.text);
+      const output = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(input)).fhir[0];
+      expect(output.site?.extension?.find(extension => extension.url === BODY_SITE_RESTRICTION_EXTENSION_URL)).toEqual(marker);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

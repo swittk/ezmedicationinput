@@ -1,6 +1,5 @@
 import { resolveCourseLanguage } from "./i18n";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity } from "./canonical/compile";
-import { resolveBodySiteRestrictionPredicate } from "./body-site-grammar";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
 import {
   setDosageCondition, setDosageExcludedDates, setDosageExcludedWeekdays, attachQualifiedR5AmountDetails,
@@ -869,12 +868,9 @@ function parseBodySiteRestrictionExtensions(
     const predicateText = restrictionExtensionChild(extension, "predicateText")?.valueString?.trim();
     if (relation !== "where" || !predicateText) continue;
     const storedLemma = restrictionExtensionChild(extension, "predicateLemma")?.valueString?.trim() || undefined;
-    // A fresh wire submission can replace the live predicate text while
-    // retaining a formerly inferred lexical identity. Reconcile once at the
-    // import boundary; the complete source extension remains unchanged.
-    const changedPredicate = storedLemma !== undefined &&
-      resolveBodySiteRestrictionPredicate(predicateText).lemma !== storedLemma;
-    const rawForm = changedPredicate ? "raw" : restrictionExtensionChild(extension, "predicateForm")?.valueCode;
+    // Declared typed meaning is supplied data. Wording need not be a stock
+    // lexical form, and import does not re-parse it to erase that meaning.
+    const rawForm = restrictionExtensionChild(extension, "predicateForm")?.valueCode;
     const form = rawForm === "state" || rawForm === "existential" || rawForm === "raw"
       ? rawForm
       : "raw";
@@ -886,10 +882,9 @@ function parseBodySiteRestrictionExtensions(
       markerRange: restrictionRangeFromExtension(extension, "marker"),
       predicate: {
         text: predicateText,
-        lemma: changedPredicate ? undefined : storedLemma,
+        lemma: storedLemma,
         form,
-        focusText: changedPredicate ? undefined :
-          restrictionExtensionChild(extension, "predicateFocusText")?.valueString?.trim() || undefined,
+        focusText: restrictionExtensionChild(extension, "predicateFocusText")?.valueString?.trim() || undefined,
         range: restrictionRangeFromExtension(extension, "predicate")
       }
     });

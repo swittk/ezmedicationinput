@@ -180,6 +180,10 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding, "system" 
   const codedCode = codedIdentity?.siteCode ?? coding.code;
   const canonical = definition.text ?? key;
   const textLaterality = splitBodySiteLaterality(canonical);
+  // A declared refinement of an unqualified parent already preserves the
+  // authored anatomy. It needs no rendered label or vocabulary lookup.
+  if (!codedIdentity && !BODY_SITE_REFINEMENTS[codedCode]?.lateralityCode &&
+      refinesBodySite(textCode.code, codedCode)) return text;
   const codedText = getBodySiteText(coding as BodySiteCode);
   // A postcoordinated identity supplies anatomy and laterality directly;
   // provider wording is only used to present the selected site.
@@ -394,7 +398,7 @@ function inferredBodySiteTargetCount(
     ? selectPreferredSiteCoding(site as FhirR6CodeableConcept)
     : codings;
   if ((coding?.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM &&
-      parseSnomedBodySiteLateralityPostcoordinationCode(coding?.code)?.lateralityCode ===
+      bodySiteSelectionIdentity({ coding: coding as BodySiteCode })?.lateralityCode ===
         SNOMED_CT_BILATERAL_QUALIFIER_CODE) return 2;
   return undefined;
 }

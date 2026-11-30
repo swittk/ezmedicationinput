@@ -2511,12 +2511,13 @@ describe("review5ca registered calendar lexemes", () => {
         expect(spans[0].events.map(event => event.isoDate)).toEqual(["2026-10-05", "2026-10-06"]);
         const parsed = parseBatch(source, options);
         for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
-          const saved = structuredClone(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+          const saved = structuredClone(input), members = importCanonicalCourse(input).stages.reduce(
+            (all, stage) => all.concat(stage.administrations), [] as import("../src/canonical/course").CanonicalAdministration[]);
           expect(members).toHaveLength(1);
           expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
           expect(members[0].schedule?.explicitEvents).toEqual(["2026-10-05", "2026-10-06"]);
           expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-10-05T00:00:00Z", from: "2026-10-05T00:00:00Z",
-            durationValue: 2, durationUnit: "d", timeZone: "UTC" }).totalUnits).toBe(2);
+            durationValue: 2, durationUnit: FhirPeriodUnit.Day, timeZone: "UTC" }).totalUnits).toBe(2);
           expect(input).toEqual(saved);
         }
       }
@@ -2534,7 +2535,7 @@ describe("review5ca registered calendar lexemes", () => {
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const saved = structuredClone(input);
       expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
-        durationValue: 7, durationUnit: "d", timeZone: "UTC" }).totalUnits).toBe(count);
+        durationValue: 7, durationUnit: FhirPeriodUnit.Day, timeZone: "UTC" }).totalUnits).toBe(count);
       expect(input).toEqual(saved);
     }
   });
