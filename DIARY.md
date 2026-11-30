@@ -17627,3 +17627,8 @@ Guarded authored directions retain an elapsed administration delay even without 
 Mixed-unit infusion duration endpoints use the existing typed low/high retention encoding instead of an invalid core Range. Both authored quantities, units, qualifiers and range metadata remain active and recoverable. Matching-unit endpoints continue to use valueRange.
 
 Validation used the qualified b109 installed package for bounded new-finding baselines, 41 targeted source checks, the two donor-clock controls after the final missing-frequency refinement, and strict Node 24 compilation. Completed qualification and performance evidence were not rerun.
+
+
+### PR14 b109 review — preserve conditional activity daughters during integration
+
+The first e00 combined source run retained 13,696 passing checks and exposed five existing conditional-activity failures from applying directive licensing before the HPSG condition owner could receive its action daughter. Keep lexical action admission intact and use the existing current-frame relation owner to retain an embedded modal activity specifically beneath Until. Both prefixed and bare candidates now stay in that complement, while ordinary IF conditions retain their typed activity and scope. All 35 selected existing condition, warning and Until checks pass after this correction; the failed full-run evidence remains preserved.

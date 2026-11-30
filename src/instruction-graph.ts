@@ -291,10 +291,8 @@ export function actionMatchAt(
           resolveMedicationInstructionAction(candidate, options)
         : resolveMedicationInstructionAction(candidate, options);
       if (definition) {
-        const directive = actionDirectiveLicenseAt(parts, index);
-        if (directive === false) continue;
         if ((definition.directiveOnlyAliases?.indexOf(normalizeActionSurface(candidate)) ?? -1) >= 0 &&
-            !actionAtDirectiveBoundary(parts, index) && !directive) continue;
+            !actionAtDirectiveBoundary(parts, index) && !actionDirectiveLicenseAt(parts, index)) continue;
         // A recognized nominal owns its modifier, even when the modifier is
         // also a verb: "contact lenses" is an object, "open wounds" a site,
         // and "double vision" is diplopia, not an instruction to double a dose.
@@ -2421,8 +2419,7 @@ function prefixedActionAt(
 ): PrefixedActionMatch | undefined {
   const prefixStart = ACTION_DIRECTIVE_SUBJECTS.has(key(parts[index])) ? index + 1 : index;
   for (const prefix of ACTION_DIRECTIVE_PREFIXES) {
-    if (!directivePrefixMatches(parts, prefixStart, prefix) ||
-        !directivePrefixIsLicensed(parts, prefixStart, prefix)) continue;
+    if (!directivePrefixMatches(parts, prefixStart, prefix)) continue;
     const complementStart = prefixStart + prefix.parts.length;
     const actionIndex = prefix.complement === "contact-clause"
       ? complementStart + 1 : complementStart;
@@ -2490,6 +2487,10 @@ function actionCandidateBelongsToCurrentFrame(
     const token = key(parts[cursor]);
     if (/^[,;:.]$/u.test(token) || ACTION_SEQUENCE_MARKERS.has(token)) break;
     const relation = resolveActionRelationSurface(token);
+    // An Until complement can contain a modal activity without introducing a
+    // second directive. Conditional scopes still receive their action daughter
+    // from the ordinary lexical matcher before the HPSG owner attaches it.
+    if (relation === AdviceRelation.Until && actionDirectiveLicenseAt(parts, index) === false) return true;
     if (relationHasSemanticClass(relation, "accompaniment") || relationHasSemanticClass(relation, "locative")) {
       const quantity = parseQuantityArgument(parts, cursor + 1, index, input, 0, options);
       if (quantity?.span && quantity.span.start === parts[cursor + 1].sourceStart) {
@@ -2934,7 +2935,9 @@ export function parseInstructionActions(
         end = index;
         break;
       }
-      if (prefixedActionAt(parts, index, options)) {
+      const nextPrefixed = prefixedActionAt(parts, index, options);
+      if (nextPrefixed && !actionCandidateBelongsToCurrentFrame(parts, nextPrefixed.actionIndex,
+          argumentStart, startingMatch?.definition, sourceText, options)) {
         const previousKey = key(parts[index - 1]);
         end = ACTION_COORDINATION_CONNECTORS.has(previousKey) ? index - 1 : index;
         break;
