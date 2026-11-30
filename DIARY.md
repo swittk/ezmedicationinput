@@ -17517,3 +17517,12 @@ Sixteen focused new cases first produced seven failures and nine opposing passes
 A complete BID Timing code can carry exact local start/end offsets without an explicit repeat object. The canonical boundary now asks the existing Timing codec for those offsets before deciding whether a recurrence exists. Plain Timing without modifiers retains its direct path, and explicitly supplied core offsets, including zero, continue to take precedence.
 
 The independent frozen observation used one fresh R5 fixture and two public import routes: direct import lost both 8-hour offsets, while conversion followed by import retained them; input purity passed on both. That baseline was not rerun. The focused source check adds only this fixture and passes all eight selected tests, including the existing explicit/zero-offset, active-window, ordinary daily and qualified-offset controls. The new fixture asserts typed retention and purity, not an exact schedule. Full candidate qualification remains separate.
+
+
+## 2026-11-30 — Share calendar frequency across clock windows
+
+Whole-week and normalized month/year windows now offer their opening clock to the existing calendar frequency allowance. A once-weekly dose allowed on Monday or Thursday between 08:00 and 10:00 executes on January 4 and 11, with one tablet in the first seven days. Eligible windows no longer create independent weekly allowances.
+
+Both ordinary execution and finite-count history use the same calendar path. The existing private origin, eligibility, deferred quantity allowance and recorded-use context is forwarded without new public options or quota state. Exact opening and closing endpoints remain required before an allowance is spent; daily, subday and fractional elapsed windows keep their current loop.
+
+The focused red run had six failures and one passing unused-PRN control. All 23 selected cases now pass: ten added cases and thirteen existing daily, subday, calendar, fractional, DST and history controls. Native and fresh R5/R6 preserve dose, cadence, window and caller inputs. The late two-dose query retains its second weekly dose, ranged supply shares the same allowance, and recorded PRN use consumes that allowance without inferring unused past opportunities. Three endpoint preservation controls also passed before the source change.

@@ -8770,3 +8770,108 @@ describe("a8e review independent fixed-stage clock plans", () => {
     }
   });
 });
+
+
+describe("a8e review calendar frequency across clock windows", () => {
+  const forms = ["native", "r5", "r6"] as const;
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC" };
+  const weekly = (): FhirDosage => ({
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: Unit.Week,
+      dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday],
+      boundsPeriod: { start: "2027-01-04", end: "2027-01-17" },
+      extension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-timing-clock-window",
+        extension: [{ url: "start", valueTime: "08:00:00" }, { url: "end", valueTime: "10:00:00" },
+          { url: "endInclusive", valueBoolean: false }] }],
+    } },
+  });
+  const inputFor = (form: typeof forms[number], row: FhirDosage) => form === "native"
+    ? importCanonicalCourse([fresh(row)]) : form === "r5" ? [fresh(row)]
+    : { step: [{ component: [fresh(row)] }] };
+
+  it.each(forms)("spends one weekly administration across Monday and Thursday windows (%s)", form => {
+    const input = inputFor(form, weekly()), before = fresh(input);
+    expect.soft(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+      "2027-01-04T08:00:00+00:00", "2027-01-11T08:00:00+00:00",
+    ]);
+    expect.soft(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: Unit.Day }))
+      .toMatchObject({ totalUnits: 1, unit: "tab" });
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: Unit.Week,
+      dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday],
+      clockWindow: { start: "08:00:00", end: "10:00:00", endInclusive: false } });
+    expect(input).toEqual(before);
+  });
+
+  it("infers only one prior weekly administration before a late finite-count query", () => {
+    const row = weekly(); row.timing!.repeat!.count = 2;
+    for (const form of forms) {
+      const input = inputFor(form, row), before = fresh(input);
+      const later = { ...query, from: "2027-01-08T00:00:00Z" };
+      expect.soft(nextDueDoses(input, { ...later, limit: 2 })).toEqual(["2027-01-11T08:00:00+00:00"]);
+      expect.soft(calculateTotalUnits({ dosage: input, ...later, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("shares the weekly allowance with ranged quantity admission", () => {
+    const row = weekly();
+    row.doseAndRate = [{ doseRange: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }];
+    for (const form of forms) {
+      const input = inputFor(form, row), before = fresh(input);
+      expect.soft(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "maximum" });
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each([false, true])("reserves PRN weekly capacity only for recorded use: actual=%s", used => {
+    const row = weekly(); row.asNeeded = true;
+    row.doseAndRate = [{ doseRange: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }];
+    for (const form of forms) {
+      const input = inputFor(form, row), before = fresh(input);
+      const later = { ...query, from: "2027-01-07T00:00:00Z",
+        ...(used ? { priorDoseTimes: ["2027-01-05T09:00:00Z"] } : {}) };
+      expect.soft(calculateTotalUnits({ dosage: input, ...later, durationValue: 4, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: used ? 0 : 2, unit: "tab", quantityKind: "maximum" });
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each([
+    { endpoint: "opening", start: "02:30:00", end: "05:00:00",
+      due: ["2027-03-17T02:30:00-04:00", "2027-03-21T02:30:00-04:00"] },
+    { endpoint: "closing", start: "00:30:00", end: "02:30:00",
+      due: ["2027-03-17T00:30:00-04:00", "2027-03-21T00:30:00-04:00"] },
+  ])("retains the exact $endpoint endpoint of each weekly window through a DST gap", fixture => {
+    const row = weekly();
+    row.timing!.repeat!.dayOfWeek = [FhirDayOfWeek.Sunday, FhirDayOfWeek.Wednesday];
+    row.timing!.repeat!.boundsPeriod = { start: "2027-03-07", end: "2027-03-28" };
+    row.timing!.repeat!.extension![0].extension = [
+      { url: "start", valueTime: fixture.start }, { url: "end", valueTime: fixture.end },
+      { url: "endInclusive", valueBoolean: false },
+    ];
+    const spring = { orderedAt: "2027-03-07T00:00:00-05:00", from: "2027-03-14T00:00:00-05:00",
+      timeZone: "America/New_York" };
+    for (const form of forms) {
+      const input = inputFor(form, row), before = fresh(input);
+      expect(nextDueDoses(input, { ...spring, limit: 2 })).toEqual(fixture.due);
+      expect(calculateTotalUnits({ dosage: input, ...spring, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("retains the rejection of equal weekly window endpoints", () => {
+    const row = weekly();
+    row.timing!.repeat!.extension![0].extension![1].valueTime = "08:00:00";
+    for (const form of forms) {
+      const input = inputFor(form, row), before = fresh(input);
+      expect(() => nextDueDoses(input, { ...query, limit: 1 })).toThrow(/WAKE precedes HS/);
+      expect(input).toEqual(before);
+    }
+  });
+});

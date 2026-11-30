@@ -5841,7 +5841,10 @@ function generateWakingHoursIntervalSeries(
   limit: number,
   dayFilter: Set<string>,
   enforceDayFilter: boolean,
-  calendarDays: CalendarDaySelection | undefined
+  calendarDays: CalendarDaySelection | undefined,
+  calendarOptions?: Pick<PhaseCountOptions, "eligibleFrom" | "clockOrigin" | "calendarEligibility" |
+    "deferredCalendarAllowances" | "countedActualTimes">,
+  inferPast = true
 ): string[] | undefined {
   const window = intervalEventWindow(repeat);
   const suppliedClockWindow = getTimingClockWindow(repeat);
@@ -5872,6 +5875,38 @@ function generateWakingHoursIntervalSeries(
   const firstWindowDay = overnight && orderedAt
     ? addLocalDays(startOfLocalDay(orderedAt, timeZone), -1, timeZone) : null;
   const calendarCadence = normalizedCalendarInterval(repeat.period, repeat.periodUnit);
+  if (repeat.periodUnit === DurationUnit.Week && positiveInteger(repeat.period) !== undefined ||
+      calendarCadence?.months !== undefined) {
+    // Calendar windows offer their opening clock to the existing period allowance.
+    // Subday intervals below still restart within each daily window.
+    const calendarAnchor = calendarOptions?.clockOrigin ??
+      resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
+    const calendarEligibility = calendarOptions?.calendarEligibility;
+    const results: string[] = [];
+    let checkedWindow: Date | undefined;
+    const opensWindow = (at: Date): boolean => {
+      if (checkedWindow === at) return true;
+      const sleepDay = overnight ? addLocalDays(at, 1, timeZone) : at;
+      const sleep = makeZonedDateFromDay(sleepDay, timeZone, sleepClock);
+      if (!sleep) return false;
+      if (sleep <= at) {
+        throw new Error("Cannot execute a waking-hours interval unless configured WAKE precedes HS");
+      }
+      checkedWindow = at;
+      return true;
+    };
+    visitClockOccurrences(repeat, [{ time: wakeClock, dayShift: 0 }], calendarAnchor,
+      from, orderedAt, courseEnd, timeZone, limit, dayFilter, enforceDayFilter, calendarDays, at => {
+        // The visitor can omit quota state when every opportunity fits. Both
+        // admission paths still require the exact closing endpoint to exist.
+        if (!opensWindow(at)) return false;
+        results.push(formatZonedIso(at, timeZone));
+        return results.length >= limit;
+      }, calendarOptions?.eligibleFrom, calendarOptions?.clockOrigin,
+      at => opensWindow(at) && (!calendarEligibility || calendarEligibility(at)),
+      calendarOptions?.deferredCalendarAllowances, calendarOptions?.countedActualTimes, inferPast);
+    return results;
+  }
   const elapsedPeriod = calendarCadence ? undefined : elapsedPeriodMilliseconds(repeat);
   const continuousElapsed = elapsedPeriod !== undefined && elapsedPeriod >= MINUTES_PER_DAY * 60000;
   let cadenceAnchor = calendarCadence || continuousElapsed
@@ -6210,13 +6245,15 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
     repeat,
     config,
     from,
-    orderedAt,
+    effectiveOrderedAt,
     courseEnd,
     timeZone,
     effectiveLimit,
     dayFilter,
     enforceDayFilter,
-    calendarDays
+    calendarDays,
+    options as PhaseCountOptions,
+    !dosage.asNeeded
   );
   if (wakingHours) return wakingHours;
   const elapsedOrigin = clockAnchoredElapsedOrigin(repeat, baseTime, timeZone);
@@ -6452,7 +6489,7 @@ function derivePriorCountFromHistory(
   };
   const waking = generateWakingHoursIntervalSeries(timing, repeat, config, orderedAt,
     orderedAt, from, timeZone, normalizedCount ?? 100000, dayFilter,
-    enforceDayFilter, calendarDays);
+    enforceDayFilter, calendarDays, { clockOrigin, calendarEligibility });
   if (waking) return waking.length;
   const elapsedOrigin = clockAnchoredElapsedOrigin(
     repeat,
