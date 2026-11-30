@@ -24,7 +24,7 @@ import { resolveBodySitePhrase, realizeBodySiteRestriction } from "../../body-si
 import { resolveBodySiteSpatialTargetText } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, RouteCode } from "../../types";
-import { isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
+import { signedTimingEventOffset, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
 import { scheduleOf, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -74,20 +74,34 @@ const WHEN_TEXT: Partial<Record<EventTiming, string>> = {
   [EventTiming.Immediate]: "immediately"
 };
 
-const EVENT_OFFSET_TEXT: Partial<Record<EventTiming, string>> = {
-  [EventTiming["Before Sleep"]]: "before bedtime",
-  [EventTiming.Morning]: "after the scheduled morning time",
-  [EventTiming["Early Morning"]]: "after the scheduled early morning time",
-  [EventTiming["Late Morning"]]: "after the scheduled late morning time",
-  [EventTiming.Noon]: "after noon",
-  [EventTiming.Afternoon]: "after the scheduled afternoon time",
-  [EventTiming["Early Afternoon"]]: "after the scheduled early afternoon time",
-  [EventTiming["Late Afternoon"]]: "after the scheduled late afternoon time",
-  [EventTiming.Evening]: "after the scheduled evening time",
-  [EventTiming["Early Evening"]]: "after the scheduled early evening time",
-  [EventTiming["Late Evening"]]: "after the scheduled late evening time",
-  [EventTiming.Night]: "after the scheduled night time",
-  [EventTiming.Immediate]: "after the immediate dose time"
+const EVENT_OFFSET_TARGET_TEXT: Partial<Record<EventTiming, string>> = {
+  [EventTiming["Before Sleep"]]: "bedtime",
+  [EventTiming["Wake"]]: "waking",
+  [EventTiming["Meal"]]: "meals",
+  [EventTiming["Before Meal"]]: "meals",
+  [EventTiming["After Meal"]]: "meals",
+  [EventTiming["Breakfast"]]: "breakfast",
+  [EventTiming["Before Breakfast"]]: "breakfast",
+  [EventTiming["After Breakfast"]]: "breakfast",
+  [EventTiming["Lunch"]]: "lunch",
+  [EventTiming["Before Lunch"]]: "lunch",
+  [EventTiming["After Lunch"]]: "lunch",
+  [EventTiming["Dinner"]]: "dinner",
+  [EventTiming["Before Dinner"]]: "dinner",
+  [EventTiming["After Dinner"]]: "dinner",
+  [EventTiming["Morning"]]: "the scheduled morning time",
+  [EventTiming["Early Morning"]]: "the scheduled early morning time",
+  [EventTiming["Late Morning"]]: "the scheduled late morning time",
+  [EventTiming["Noon"]]: "noon",
+  [EventTiming["Afternoon"]]: "the scheduled afternoon time",
+  [EventTiming["Early Afternoon"]]: "the scheduled early afternoon time",
+  [EventTiming["Late Afternoon"]]: "the scheduled late afternoon time",
+  [EventTiming["Evening"]]: "the scheduled evening time",
+  [EventTiming["Early Evening"]]: "the scheduled early evening time",
+  [EventTiming["Late Evening"]]: "the scheduled late evening time",
+  [EventTiming["Night"]]: "the scheduled night time",
+  [EventTiming["After Sleep"]]: "sleep",
+  [EventTiming["Immediate"]]: "the immediate dose time",
 };
 
 export const DAY_NAMES: Record<string, string> = ENGLISH_DAY_NAMES;
@@ -543,10 +557,17 @@ function formatEventOffsetEnglish(
   schedule: CanonicalScheduleExpr,
   event?: EventTiming
 ): string {
-  if (event) eventText = EVENT_OFFSET_TEXT[event] ?? eventText;
+  let value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
+  const anchor = event ? EVENT_OFFSET_TARGET_TEXT[event] : undefined;
+  if (event && anchor) {
+    const exact = schedule.offsetMin === undefined && schedule.offsetMax === undefined && schedule.offset !== undefined;
+    const signed = signedTimingEventOffset(event, exact ? schedule.offset! : 1);
+    const before = signed < 0 || signed === 0 && signedTimingEventOffset(event, 1) < 0;
+    eventText = `${before ? "before" : "after"} ${anchor}`;
+    if (exact) value = Math.abs(schedule.offset!);
+  }
   if (schedule.offsetMin !== undefined && schedule.offsetMax !== undefined)
     return `${formatEventOffsetQuantityEnglish(schedule.offsetMin, schedule.offsetMax)} ${eventText}`;
-  const value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
   if (value === undefined) return eventText;
   if (value === 0 && schedule.offset !== undefined) return `immediately ${eventText}`;
   const quantity = formatEventOffsetQuantityEnglish(value);
@@ -717,7 +738,7 @@ function appendSiteRestrictionsEnglish(
   const parts = [sitePhrase];
   for (const restriction of restrictions) {
     // The selected predicate may cover only part of the authored restriction.
-    const relative = realizeBodySiteRestriction(restriction, "en");
+    const relative = realizeBodySiteRestriction(restriction, "en") ?? restriction.sourceText;
     if (relative && !parts.some((part) => part.toLowerCase().includes(relative.toLowerCase()))) {
       parts.push(relative);
     }
@@ -770,13 +791,13 @@ function formatSite(
   if (isVaginalRoute && (lower === "vagina" || lower === "vaginal")) {
     return undefined;
   }
-  const perTargetNoun = doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit)
-    ? resolvedSite?.definition?.perTargetText : undefined;
+  const perTargetDose = doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit);
+  const perTargetNoun = perTargetDose ? resolvedSite?.definition?.perTargetText : undefined;
   let noun = perTargetNoun ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
   if (perTargetNoun && resolvedSite?.nominalModifiers?.length) noun += " " + resolvedSite.nominalModifiers.join(" ");
   const count = clause.site?.administrationTargetCount;
   if (count !== undefined && count > 1 && count !== resolvedSite?.definition?.administrationTargetCount)
-    noun += " (" + words.applicationSites(count) + ")";
+    noun += " (" + (perTargetDose && !perTargetNoun ? "per administration target; " : "") + words.applicationSites(count) + ")";
   // A broader authored site and an independent spatial target both contribute
   // to the phrase. Already complete source wording owns the same target once.
   const resolvedSpatialSite = renderSpatialSiteEnglish(

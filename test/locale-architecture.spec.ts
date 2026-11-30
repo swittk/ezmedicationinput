@@ -31,6 +31,7 @@ import {
   formatCanonicalAdministration,
   formatSigBatch,
   fromFhir,
+  calculateTotalUnits,
   buildBodySiteSpatialRelationExtension,
   buildSnomedFindingSitePostcoordinationCode,
   toDosageDetails,
@@ -756,5 +757,96 @@ describe("conventional ophthalmic route label vocabulary", () => {
     expect(projected.fhir[0].route).toEqual(route);
     expect(projected.fhirNext.step[0].component[0].route).toEqual(route);
     expect(JSON.stringify(source)).toBe(before);
+  });
+});
+
+
+describe("complete registered locale defaults and authored route scope", () => {
+  const timing = { repeat: { frequency: 1, period: 1, periodUnit: "d" as const } };
+  it.each(["", "Reviewed."])("keeps a source-less roundtrip callback result unchanged: %j", output => {
+    const row: FhirDosage = { timing, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      maxDosePerAdministration: { value: 2, unit: "tab" } };
+    const before = JSON.stringify(row);
+    const plain = formatSig(row, "long", { realizationMode: "roundtrip" });
+    expect(plain).toContain("1 tablet");
+    expect(plain).toContain("once daily");
+    expect(plain).toContain("max per administration: 2 tab");
+    let calls = 0;
+    const options: FormatOptions = { realizationMode: "roundtrip", i18n: { formatLong: context => {
+      calls++;
+      expect(context.defaultText).toBe(plain);
+      expect(context.formatDefault("long")).toBe(plain);
+      expect(context.clause.dose?.value).toBe(1);
+      return output;
+    } } };
+    expect(formatSig(row, "long", options)).toBe(output);
+    expect(calls).toBe(1);
+    expect(formatSigBatch([row], "long", options)).toBe(output);
+    expect(calls).toBe(2);
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it("keeps native Thai course qualifiers with a formatLong-only registration", () => {
+    const original = resolveSigLocalization("th")!;
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ timing,
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      condition: [{ code: { coding: [{ system: "http://loinc.org", code: "8480-6" }], text: "sbp" },
+        operation: "gt", valueQuantity: { value: 160 }, text: "SBP > 160" }] }] }] };
+    const inputs = [source, toFhirR5Dosages(source)];
+    const defaults = inputs.map(input => formatSig(input, "long", { locale: "th" }));
+    expect(defaults[0]).toContain("เฉพาะเมื่อ SBP > 160");
+    let calls = 0;
+    try {
+      registerSigLocalization({ locale: "th", formatLong: context => {
+        calls++;
+        expect(context.defaultText).toBe(defaults[0]);
+        expect(context.formatDefault("long")).toBe(context.defaultText);
+        return "[" + context.defaultText + "]";
+      } });
+      for (const input of inputs) {
+        expect(formatSig(input, "long", { locale: "th" })).toBe("[" + defaults[0] + "]");
+        expect(formatSig(input, "long", { locale: "en", i18n: { inherit: "th" } })).toBe("[" + defaults[0] + "]");
+      }
+      expect(calls).toBe(4);
+    } finally { registerSigLocalization(original); }
+  });
+
+  it.each([
+    { code: RouteCode["Topical route"], text: "topical", restriction: " to intact skin only", method: { text: "Apply" } },
+    { code: RouteCode["Sublingual route"], text: "sublingual", restriction: " while seated", method: undefined },
+    { code: RouteCode["Buccal route"], text: "buccal", restriction: " against the left cheek only", method: undefined },
+  ])("retains authored $text detail when its stock route is already expressed by the Thai verb", fixture => {
+    for (const restricted of [false, true]) {
+      const text = fixture.text + (restricted ? fixture.restriction : "");
+      const source: FhirR6DosageInstruction = { step: [{ component: [{ method: fixture.method,
+        route: { text, coding: [{ system: "http://snomed.info/sct", code: fixture.code }] } }] }] };
+      const before = JSON.stringify(source);
+      for (const input of [source, toFhirR5Dosages(source)]) {
+        const actual = formatSig(input, "long", { locale: "th" });
+        if (restricted) expect(actual).toContain(text);
+        else expect(actual).not.toContain(text);
+      }
+      expect(JSON.stringify(source)).toBe(before);
+    }
+  });
+
+  it.each([
+    { unit: "pump", count: 2, total: 4, perTarget: true },
+    { unit: "g", count: 2, total: 2, perTarget: false },
+    { unit: "pump", count: 1, total: 2, perTarget: false },
+  ])("distinguishes $unit dose scope across $count generic targets", fixture => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ timing,
+      doseAndRate: [{ doseQuantity: { value: 1, unit: fixture.unit } }],
+      site: { concept: { text: "affected area", extension: [{
+        url: "urn:ezmedicationinput:body-site-administration-target-count", valueInteger: fixture.count
+      }] } } }] }] };
+    for (const input of [source, toFhirR5Dosages(source)]) {
+      const en = formatSig(input, "long", { locale: "en" });
+      const th = formatSig(input, "long", { locale: "th" });
+      expect(en.includes("per administration target")).toBe(fixture.perTarget);
+      expect(th.includes("แต่ละจุด")).toBe(fixture.perTarget);
+      expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(fixture.total);
+    }
   });
 });

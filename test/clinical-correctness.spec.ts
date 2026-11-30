@@ -3552,7 +3552,7 @@ describe("round52 live site and partial-direction previews", () => {
           const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
           expect(th).toContain("ตาขวา");
           expect(th).not.toMatch(/ตาซ้าย|ตาทั้งสอง|ทั้งสองข้าง|ตาแต่ละข้าง/u);
-          expect(th.match(/1 หยด/gu)).toHaveLength(1);
+          expect(th.match(/(?:^|[^\p{N}.])1 หยด(?=$|[\s.,;])/gu)).toHaveLength(1);
         }
         expect(input).toEqual(before);
       }

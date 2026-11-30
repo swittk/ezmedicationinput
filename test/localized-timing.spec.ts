@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { filterLocalizedWhenEvents } from "../src/localized-timing";
-import { EventTiming, FhirPeriodUnit } from "../src/types";
+import { EventTiming, FhirPeriodUnit, type FhirR6DosageInstruction } from "../src/types";
 import { timingCodingFromSig, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYSTEM } from "../src/timing-summary";
-import { parseSig, toDosageDetails, toFhirR5Dosages } from "../src";
+import { parseSig, toDosageDetails, toFhirR5Dosages, formatSig, nextDueDoses } from "../src";
 import { getTimingClockWindow, getTimingEventWindow } from "../src/fhir";
 import { findMedicationDateListSpans, parseMedicationDateListAt } from "../src/date-interpretation";
 
@@ -153,5 +153,38 @@ describe("restricted generated timing identity", () => {
     expect(r6.step[0].component[0].timing?.code).toEqual(code);
     expect(toFhirR5Dosages(r6)[0].timing?.code).toEqual(code);
     expect(input).toEqual(before);
+  });
+});
+
+
+describe("signed exact event offset realization", () => {
+  it.each([
+    { event: EventTiming.Noon, offset: -30, en: "30 minutes before noon", th: "ก่อนเที่ยง 30 นาที", clock: "11:30:00" },
+    { event: EventTiming.Noon, offset: 30, en: "30 minutes after noon", th: "หลังเที่ยง 30 นาที", clock: "12:30:00" },
+    { event: EventTiming["Before Breakfast"], offset: -30, en: "30 minutes after breakfast", th: "หลังอาหารเช้า 30 นาที", clock: "08:30:00" },
+    { event: EventTiming["Before Breakfast"], offset: 30, en: "30 minutes before breakfast", th: "ก่อนอาหารเช้า 30 นาที", clock: "07:30:00" },
+    { event: EventTiming.Breakfast, offset: -30, en: "30 minutes before breakfast", th: "ก่อนอาหารเช้า 30 นาที", clock: "07:30:00" },
+    { event: EventTiming.Breakfast, offset: 30, en: "30 minutes after breakfast", th: "หลังอาหารเช้า 30 นาที", clock: "08:30:00" },
+    { event: EventTiming.Noon, offset: 0, en: "immediately after noon", th: "หลังเที่ยงทันที", clock: "12:00:00" },
+    { event: EventTiming.Noon, offset: -0.5, en: "30 seconds before noon", th: "ก่อนเที่ยง 30 วินาที", clock: "11:59:30" },
+  ])("keeps $event offset $offset faithful in execution and both locale previews", fixture => {
+    const url = "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-exact";
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [fixture.event],
+        extension: [{ url, ...(Number.isInteger(fixture.offset) ? { valueInteger: fixture.offset } : { valueDecimal: fixture.offset }) }] } }
+    }] }] };
+    const before = JSON.stringify(source);
+    const rows = toFhirR5Dosages(source);
+    for (const input of [source, rows]) {
+      expect(formatSig(input, "long", { locale: "en" })).toContain(fixture.en);
+      expect(formatSig(input, "long", { locale: "th" })).toContain(fixture.th);
+      expect(nextDueDoses(input, { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z",
+        timeZone: "UTC", limit: 1, eventClock: { NOON: "12:00", CM: "08:00" } })).toEqual(["2026-01-05T" + fixture.clock + "+00:00"]);
+    }
+    const projected = toDosageDetails(rows).step?.[0].component?.[0].timing?.repeat;
+    const retainedOffset = projected?.extension?.find(x => x.url === url);
+    expect(projected?.offset ?? retainedOffset?.valueInteger ?? retainedOffset?.valueDecimal).toBe(fixture.offset);
+    expect(JSON.stringify(source)).toBe(before);
   });
 });

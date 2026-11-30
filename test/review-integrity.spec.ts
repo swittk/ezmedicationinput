@@ -7795,6 +7795,17 @@ describe("review2623 active phase and authored restriction sources", () => {
       expect(site?.extension).toEqual(input[0].site?.extension);
     expect(imported.longText).toContain(fixture.expected.locale === "th" ? "คัน" : "itchy");
     if (fixture.expected.locale === "th") expect(imported.longText).not.toContain("where");
+    if (fixture.expected.locale === "en") {
+      const provider = getInstructionActionLocaleAdapter("en");
+      try {
+        for (const supplied of [undefined, "where the clinic predicate applies"]) {
+          registerInstructionActionLocaleAdapter({ ...provider, bodySiteRestriction: () => supplied });
+          const preview = fromFhirDosage(structuredClone(input[0]), { locale: "en", realizationMode: "normalized" });
+          expect(preview.longText).toContain(supplied ?? fixture.expected.authoredSource);
+          if (supplied) expect(preview.longText).not.toContain(fixture.expected.authoredSource!);
+        }
+      } finally { registerInstructionActionLocaleAdapter(provider); }
+    }
     expect(native).toEqual(saved); expect(fixture.input).toEqual(original);
   });
 });

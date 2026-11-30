@@ -1,6 +1,7 @@
 import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish } from "./locales/clause/en";
 import { bodySiteTextConflictsWithCoding, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { joinLocalizedList } from "./utils/text";
+import { signedTimingEventOffset } from "./timing-summary";
 import type { CourseLanguage } from "./localization";
 import { ENGLISH_COURSE, ENGLISH_CLAUSE_TIMING, routeCodeFromDisplayText, retainedRouteDisplayText } from "./locales/course/en";
 import { THAI_COURSE, THAI_CLAUSE_TIMING, THAI_DAY_NAMES } from "./locales/course/th";
@@ -198,6 +199,7 @@ const THAI_ADMINISTRATION_WINDOW_TRANSLATIONS = new Map(
 );
 
 interface NativeClauseRendering {
+  course: CourseLanguage;
   long: typeof formatLongEnglish;
   short: typeof formatShortEnglish;
   timing: typeof ENGLISH_CLAUSE_TIMING;
@@ -206,6 +208,7 @@ interface NativeClauseRendering {
 const NATIVE_CLAUSE_RENDERING = Symbol("native-clause-rendering");
 type NativeLocalization = SigLocalization & { [NATIVE_CLAUSE_RENDERING]?: NativeClauseRendering };
 const ENGLISH_NATIVE_RENDERING: NativeClauseRendering = {
+  course: ENGLISH_COURSE,
   long: formatLongEnglish, short: formatShortEnglish, timing: ENGLISH_CLAUSE_TIMING, dose: formatDoseEnglish
 };
 const REGISTERED_LOCALIZATIONS = new Map<string, {
@@ -306,12 +309,13 @@ export function resolveSigLocalization(
     targetKey ??
     "custom";
 
+  const inheritedCourse = inherited?.course ?? (inherited ? registeredNativeClauseRendering(inherited)?.course : undefined);
   const result: NativeLocalization = {
     locale: resolvedLocale,
     [NATIVE_CLAUSE_RENDERING]: (config as NativeLocalization)[NATIVE_CLAUSE_RENDERING] ??
       registeredNativeClauseRendering(inherited) ?? registeredNativeClauseRendering(base) ?? ENGLISH_NATIVE_RENDERING,
-    ...(config?.course ?? inherited?.course ?? base?.course
-      ? {course:config?.course ?? inherited?.course ?? base?.course} : {})
+    ...(config?.course ?? inheritedCourse ?? base?.course
+      ? {course:config?.course ?? inheritedCourse ?? base?.course} : {})
   };
 
   result.formatDose = config.formatDose ?? inherited?.formatDose ?? base?.formatDose;
@@ -353,10 +357,11 @@ export function resolveCourseLanguage(locale?: string, config?: SigLocalizationC
   if (config?.course) return config.course;
   // Per-call inheritance overrides a registered base exactly as clause
   // callbacks do. The output locale tag is a label, not an inheritance veto.
-  const inherited=config?.inherit?registeredLocalization(config.inherit.toLowerCase())?.course:undefined;
-  if(inherited)return inherited;
+  const inherited = config?.inherit ? registeredLocalization(config.inherit.toLowerCase()) : undefined;
+  if (inherited?.course) return inherited.course;
   const key = (config?.locale ?? locale ?? "en").toLowerCase();
-  return registeredLocalization(key)?.course ?? ENGLISH_COURSE;
+  const selected = resolved ?? inherited ?? registeredLocalization(key);
+  return selected?.course ?? resolveNativeClauseRendering(selected).course;
 }
 
 export type SigTranslation = SigLocalization;
@@ -388,6 +393,7 @@ function createThaiLocalization(): SigLocalization {
 
 registerSigLocalization(createThaiLocalization());
 const THAI_NATIVE_RENDERING: NativeClauseRendering = {
+  course: THAI_COURSE,
   long: formatLongThai, short: formatShortThai, timing: THAI_CLAUSE_TIMING,
   dose: REGISTERED_LOCALIZATIONS.get("th")!.localization.formatDose!
 };
@@ -443,19 +449,34 @@ const WHEN_TEXT_THAI: Partial<Record<EventTiming, string>> = {
   [EventTiming.Immediate]: "ทันที"
 };
 
-const EVENT_OFFSET_TEXT_THAI: Partial<Record<EventTiming, string>> = {
-  [EventTiming.Morning]: "หลังเวลาเช้า",
-  [EventTiming["Early Morning"]]: "หลังเวลาเช้าตรู่",
-  [EventTiming["Late Morning"]]: "หลังเวลาสาย",
-  [EventTiming.Noon]: "หลังเที่ยง",
-  [EventTiming.Afternoon]: "หลังเวลาบ่าย",
-  [EventTiming["Early Afternoon"]]: "หลังเวลาบ่ายต้น",
-  [EventTiming["Late Afternoon"]]: "หลังเวลาบ่ายแก่",
-  [EventTiming.Evening]: "หลังเวลาเย็น",
-  [EventTiming["Early Evening"]]: "หลังเวลาหัวค่ำ",
-  [EventTiming["Late Evening"]]: "หลังเวลาดึก",
-  [EventTiming.Night]: "หลังเวลากลางคืน",
-  [EventTiming.Immediate]: "หลังเวลาที่ให้ยาทันที"
+const EVENT_OFFSET_TARGET_TEXT_THAI: Partial<Record<EventTiming, string>> = {
+  [EventTiming["Before Sleep"]]: "นอน",
+  [EventTiming["Wake"]]: "ตื่นนอน",
+  [EventTiming["Meal"]]: "อาหาร",
+  [EventTiming["Before Meal"]]: "อาหาร",
+  [EventTiming["After Meal"]]: "อาหาร",
+  [EventTiming["Breakfast"]]: "อาหารเช้า",
+  [EventTiming["Before Breakfast"]]: "อาหารเช้า",
+  [EventTiming["After Breakfast"]]: "อาหารเช้า",
+  [EventTiming["Lunch"]]: "อาหารกลางวัน",
+  [EventTiming["Before Lunch"]]: "อาหารกลางวัน",
+  [EventTiming["After Lunch"]]: "อาหารกลางวัน",
+  [EventTiming["Dinner"]]: "อาหารเย็น",
+  [EventTiming["Before Dinner"]]: "อาหารเย็น",
+  [EventTiming["After Dinner"]]: "อาหารเย็น",
+  [EventTiming["Morning"]]: "เวลาเช้า",
+  [EventTiming["Early Morning"]]: "เวลาเช้าตรู่",
+  [EventTiming["Late Morning"]]: "เวลาสาย",
+  [EventTiming["Noon"]]: "เที่ยง",
+  [EventTiming["Afternoon"]]: "เวลาบ่าย",
+  [EventTiming["Early Afternoon"]]: "เวลาบ่ายต้น",
+  [EventTiming["Late Afternoon"]]: "เวลาบ่ายแก่",
+  [EventTiming["Evening"]]: "เวลาเย็น",
+  [EventTiming["Early Evening"]]: "เวลาหัวค่ำ",
+  [EventTiming["Late Evening"]]: "เวลาดึก",
+  [EventTiming["Night"]]: "เวลากลางคืน",
+  [EventTiming["After Sleep"]]: "นอน",
+  [EventTiming["Immediate"]]: "เวลาที่ให้ยาทันที",
 };
 
 export const DAY_NAMES_THAI: Record<string, string> = THAI_DAY_NAMES;
@@ -1001,7 +1022,7 @@ function shouldSuppressRoutePhraseThai(
     (clause.route?.code === RouteCode["Sublingual route"] && verb === "อมใต้ลิ้น") ||
     (clause.route?.code === RouteCode["Buccal route"] && verb === "อมกระพุ้งแก้ม")
   ) {
-    return true;
+    return !retainedRouteDisplayText(clause.route?.text, clause.route?.code);
   }
   if (hasSite || explicitDosePart) {
     return false;
@@ -1012,7 +1033,7 @@ function shouldSuppressRoutePhraseThai(
   switch (clause.route?.code) {
     case RouteCode["Topical route"]:
     case RouteCode["Transdermal route"]:
-      return true;
+      return !retainedRouteDisplayText(clause.route?.text, clause.route?.code);
     default:
       return false;
   }
@@ -1379,10 +1400,17 @@ function formatEventOffsetThai(
   schedule: CanonicalScheduleExpr,
   event?: EventTiming
 ): string {
-  if (event) eventText = EVENT_OFFSET_TEXT_THAI[event] ?? eventText;
+  let value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
+  const anchor = event ? EVENT_OFFSET_TARGET_TEXT_THAI[event] : undefined;
+  if (event && anchor) {
+    const exact = schedule.offsetMin === undefined && schedule.offsetMax === undefined && schedule.offset !== undefined;
+    const signed = signedTimingEventOffset(event, exact ? schedule.offset! : 1);
+    const before = signed < 0 || signed === 0 && signedTimingEventOffset(event, 1) < 0;
+    eventText = `${before ? "ก่อน" : "หลัง"}${anchor}`;
+    if (exact) value = Math.abs(schedule.offset!);
+  }
   if (schedule.offsetMin !== undefined && schedule.offsetMax !== undefined)
     return `${eventText} ${formatEventOffsetQuantityThai(schedule.offsetMin, schedule.offsetMax)}`;
-  const value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
   if (value === undefined) return eventText;
   if (value === 0 && schedule.offset !== undefined) return `${eventText}ทันที`;
   const quantity = formatEventOffsetQuantityThai(value);
@@ -1560,7 +1588,8 @@ function formatSiteThai(clause: CanonicalSigClause, grammar: ThaiRouteGrammar, w
   // this owner. Complete or opaque authored translations retain priority.
   const selectedTranslation = authoredTranslation && baseTranslation === authoredTranslation && selectedLaterality
     ? authoredTranslation + (selectedLaterality.localeSuffixes.th?.[0] ?? "") : authoredTranslation;
-  const translated = perTargetSiteThai(clause) ?? structuralTranslation ??
+  const perTarget = perTargetSiteThai(clause);
+  const translated = perTarget ?? structuralTranslation ??
     selectedTranslation ?? (text
       ? translateSiteThai(text, codingCode, clause.site?.spatialRelation)
       : translateSpatialSiteThai(undefined, clause.site?.spatialRelation)) ?? codingCode;
@@ -1569,7 +1598,8 @@ function formatSiteThai(clause: CanonicalSigClause, grammar: ThaiRouteGrammar, w
   }
   const count = clause.site?.administrationTargetCount;
   const scoped = count !== undefined && count > 1 && count !== resolvedSite?.definition?.administrationTargetCount
-    ? translated + " (" + words.applicationSites(count) + ")" : translated;
+    ? translated + " (" + (!perTarget && doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit)
+      ? "แต่ละจุด; " : "") + words.applicationSites(count) + ")" : translated;
   const translatedSite = appendSiteRestrictionsThai(clause, scoped);
   if (clause.route?.code === RouteCode["Nasal route"]) {
     return `เข้า${translatedSite}`;

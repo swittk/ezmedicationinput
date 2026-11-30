@@ -1501,7 +1501,6 @@ function provisionalFhirDisplay(
 ): string {
   const words=resolveCourseLanguage(options?.locale,options?.i18n,localization);
   const prefix=words.incompleteInterpretation;
-  const recognized = formatCanonicalClause(clause, style, localization, options).trim();
   const maximums: string[] = [];
   const readableQuantity = (quantity: FhirQuantity | undefined): string | undefined => {
     if (quantity?.value === undefined || !Number.isFinite(quantity.value)) return undefined;
@@ -1524,9 +1523,13 @@ function provisionalFhirDisplay(
     if (amount.rateExpression)
       maximums.push(unevaluatedExpressionText(amount.rateExpression, "rate",words));
   }
-  const body = joinGeneratedClauses([recognized, ...maximums].filter(Boolean));
-  if (!showIncompleteLabel) return body || words.retainedStructure;
-  return body ? `${prefix}: ${body}` : `${prefix}. ${words.retainedStructure}.`;
+  const nativeDefault = (target: "short" | "long") => {
+    const recognized = formatNativeCanonicalClause(clause, target, localization, options).trim();
+    const body = joinGeneratedClauses([recognized, ...maximums].filter(Boolean));
+    if (!showIncompleteLabel) return body || words.retainedStructure;
+    return body ? `${prefix}: ${body}` : `${prefix}. ${words.retainedStructure}.`;
+  };
+  return formatCanonicalClause(clause, style, localization, options, nativeDefault);
 }
 
 function fromFhirDosageInternal(
