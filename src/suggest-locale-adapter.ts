@@ -239,7 +239,12 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
   directTimeSuggestions: (input, limit) => directTimeSuggestions(input, limit, "th"),
   acceptsSurface: (surface) => THAI_SCRIPT.test(surface),
   allowsAdjacentArgument: (action) => THAI_SCRIPT.test(action),
-  prnReasonLocale: (input) => activeThaiPrnMarker(input) >= 0 ? "th" : EN_ADAPTER.prnReasonLocale?.(input),
+  prnReasonLocale(input) {
+    if (activeThaiPrnMarker(input) >= 0) return "th";
+    const english = englishPrnLead(input);
+    if (!english) return undefined;
+    return THAI_SCRIPT.test(english[2] ?? "") ? "th" : "en";
+  },
   unitSuggestionUsesLocaleLexemes: true,
   preferRawSiteMapSurfaces: true,
   compactRelationSuggestions: true,

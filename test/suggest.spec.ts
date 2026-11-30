@@ -670,3 +670,59 @@ it("review89 honors the registered PRN vocabulary selector and uses explicit loc
     expect(supplied).not.toContain("headache");
   } finally { registerSuggestLocaleAdapter(original); }
 });
+
+
+describe("mixed-script PRN reason completion", () => {
+  it.each([undefined, "th"])("completes custom Thai reasons after English leads (locale=%s)", locale => {
+    for (const lead of ["PRN", "as needed", "as needed for"]) {
+      for (const prescription of ["รับประทาน 1 เม็ด", "รับประทาน 1 เม็ด เมื่อปวด; 1 tab"]) {
+        const prefix = `${prescription} ${lead}`;
+        const options = { locale, prnReasons: ["ปวดเข่า", "pain"], limit: 5 };
+        const before = structuredClone(options);
+        expect(suggestSig(`${prefix} ปว`, options)).toContain(`${prefix} ปวดเข่า`);
+        expect(options).toStrictEqual(before);
+      }
+    }
+  });
+
+  it.each([undefined, "th"])("keeps English reason tails English after a Thai prefix (locale=%s)", locale => {
+    for (const lead of ["PRN", "as needed", "as needed for"]) {
+      for (const prescription of ["รับประทาน 1 เม็ด", "รับประทาน 1 เม็ด เมื่อปวด; 1 tab"]) {
+        const prefix = `${prescription} ${lead}`;
+        const options = { locale, prnReasons: ["ปวดเข่า", "pain"], limit: 5 };
+        const before = structuredClone(options);
+        expect(suggestSig(`${prefix} pa`, options)).toContain(`${prefix} pain`);
+        expect(options).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("keeps reason-tail selection with the registered provider under another locale", () => {
+    const original = getSuggestLocaleAdapter("qv");
+    registerSuggestLocaleAdapter({ ...getSuggestLocaleAdapter("th"), locale: "qv" });
+    try {
+      const options = { locale: "qv", prnReasons: ["ปวดเข่า", "pain"], limit: 5 };
+      const before = structuredClone(options);
+      expect(suggestSig("1 tab PRN ปว", options)).toContain("1 tab PRN ปวดเข่า");
+      expect(suggestSig("1 tab PRN pa", options)).toContain("1 tab PRN pain");
+      expect(options).toStrictEqual(before);
+    } finally { registerSuggestLocaleAdapter({ ...original, locale: "qv" }); }
+  });
+
+  it("honors an explicit provider vocabulary override for a Thai partial reason", () => {
+    const original = getSuggestLocaleAdapter("th");
+    let offered: string[] = [];
+    registerSuggestLocaleAdapter({ ...original, prnReasonLocale: () => "en", directPrnCompletion(_input, reasons) {
+      offered = reasons;
+      return ["clinic PRN completion"];
+    } });
+    try {
+      const options = { locale: "th", prnReasons: ["ปวดเข่า", "pain"], limit: 5 };
+      const before = structuredClone(options);
+      expect(suggestSig("รับประทาน 1 เม็ด PRN ปว", options)).toEqual(["clinic PRN completion"]);
+      expect(offered).toContain("pain");
+      expect(offered).not.toContain("ปวดเข่า");
+      expect(options).toStrictEqual(before);
+    } finally { registerSuggestLocaleAdapter(original); }
+  });
+});
