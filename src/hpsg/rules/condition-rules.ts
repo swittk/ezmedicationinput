@@ -389,6 +389,7 @@ function withholdingDoseTarget(
   context: HpsgClauseContext, frame: AdviceFrame
 ): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
   const target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> = {};
+  const selectors: typeof target[] = [];
   const nominalSpans: Array<AdviceFrame["span"] & { allowsSite: boolean }> = [];
   for (const argument of frame.args) {
     if (argument.quantity && (argument.role === AdviceArgumentRole.Amount ||
@@ -452,24 +453,40 @@ function withholdingDoseTarget(
       const clock = parseClockToken(token, next);
       if (clock) {
         target.timeOfDay = [...new Set([...(target.timeOfDay ?? []), clock.value])];
+        selectors.push({ timeOfDay: [clock.value] });
         for (let offset = 0; offset < clock.tokens.length; offset++) eventTokens.add(index + offset);
         continue;
       }
+      const selector: typeof target = {};
       const meridiemRange = DOSE_TARGET_MERIDIEM_CLOCK_RANGES.get(word);
-      if (meridiemRange) (target.clockRanges ??= []).push({ ...meridiemRange });
+      if (meridiemRange) {
+        (target.clockRanges ??= []).push({ ...meridiemRange });
+        selector.clockRanges = [{ ...meridiemRange }];
+      }
       const quantifier = DOSE_TARGET_QUANTIFIERS.get(word);
       if (quantifier) target.quantifier = quantifier;
       let eventEnd = Math.min(context.tokens.length, index + MAX_EVENT_TIMING_EXPRESSION_PARTS);
       while (eventEnd > index && context.tokens[eventEnd - 1].sourceEnd > span.end) eventEnd--;
       const event = resolveEventTimingExpression(words, index, eventEnd);
-      if (!event) continue;
+      if (!event) {
+        if (selector.clockRanges) selectors.push(selector);
+        continue;
+      }
       for (let offset = 0; offset < event.length; offset++) eventTokens.add(index + offset);
       const members = doseTargetEventFamily(event.timing);
       const clockRange = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event.timing);
-      if (clockRange) (target.clockRanges ??= []).push({ ...clockRange });
+      if (clockRange) {
+        (target.clockRanges ??= []).push({ ...clockRange });
+        (selector.clockRanges ??= []).push({ ...clockRange });
+      }
       target.when = [...new Set([...(target.when ?? []), ...members])];
+      selector.when = [...members];
+      selectors.push(selector);
     }
   }
+  // Preserve each source-named slot with its own event aliases and clock
+  // fallback. The flat aggregate still owns binding and quantified cardinality.
+  if (selectors.length > 1) target.members = selectors;
   return target;
 }
 

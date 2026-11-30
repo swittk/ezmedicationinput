@@ -7215,14 +7215,32 @@ describe("guard discovery after a noncomposing marker", () => {
 
 
 describe("review b109 condition selection and provider connectors", () => {
-  it("reports an unresolved compound target without discarding its matched member", () => {
-    const source = "Take 1 tablet at 08:00 and 20:00; if dizzy, hold the morning dose and hold the noon dose";
+  it.each([
+    "Take 1 tablet at 08:00 and 20:00; if dizzy, hold the morning dose and hold the noon dose",
+    "Take 1 tablet at 08:00 and 20:00 daily for 1 day; hold the morning and noon doses if dizzy"
+  ])("reports an unresolved compound target without discarding its matched member: %s", source => {
     const parsed = parsePublicSig(source);
     expect(parsed.warnings).toContain("Unresolved medication-condition target: confirm which administration the instruction refers to.");
     const members = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
     expect(members.find(member => member.schedule?.recurrence?.clocks?.includes("08:00:00"))?.predicate)
       .toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy", expected: true } });
     expect(members.find(member => member.schedule?.recurrence?.clocks?.includes("20:00:00"))?.predicate).toBeUndefined();
+    expect(parsed.input).toBe(source);
+  });
+
+  it.each([
+    ["in the morning", "MORN", "morning", false],
+    ["before breakfast", "ACM", "morning", false],
+    ["in the morning", "MORN", "morning and early morning", true]
+  ] as const)("accounts for named selectors against the supplied %s event: %s, %s", (anchor, event, target, unresolved) => {
+    const source = "Take 1 tablet " + anchor + "; hold the " + target + " dose if dizzy";
+    const parsed = parsePublicSig(source);
+    expect(parsed.warnings.includes("Unresolved medication-condition target: confirm which administration the instruction refers to.")).toBe(unresolved);
+    const members = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy", expected: true } });
+    expect(parsed.fhir[0].timing?.repeat?.when).toEqual([event]);
+    expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toBeUndefined();
     expect(parsed.input).toBe(source);
   });
 

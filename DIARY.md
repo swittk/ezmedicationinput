@@ -17639,3 +17639,12 @@ The first e00 combined source run retained 13,696 passing checks and exposed fiv
 Code completion now preserves whether the minimum interval was actually supplied. A compatible maximum-only QOD constraint keeps its concrete two-day schedule and its maximum supply classification, including when the completed cadence equals the authored upper bound. Existing exact and code-only QOD controls remain scheduled, and the Q4H upper-only fix remains intact.
 
 Three existing duration round-trip assertions now inspect the active typed low/high quantities for mixed units, retaining their endpoint values, annotations and marker identity. This changes no historical-edit behavior. All four integration failures and their existing O2/O3 controls pass in a 37-test targeted run; the original e00 full-run failure remains preserved.
+
+
+### PR14 c519 follow-up — report partially unresolved named dose targets
+
+The existing withholding target owner now retains each source-named clock or event selector in its existing member representation. A selector keeps its meal/daypart aliases and clock fallback together. The aggregate target continues to own binding, partitioning and both/all cardinality; the scope owner checks the retained groups only to report incomplete coverage after the aggregate binding succeeds.
+
+A morning-and-noon reference now reports the existing unresolved-target warning while preserving its matched morning condition and unaffected evening dose. A supplied morning or breakfast event satisfies the morning selector without demanding an invented clock or every alias. An explicitly named early-morning selector remains separate from a broad morning selector, and unknown range binding is unchanged.
+
+Twenty-six unique focused target cases pass across the retained initial run and corrected three-row event fixture; strict source compilation passes. The initial event fixture used a nonexistent enum member in its expected value, corrected to the literal ACM code; that raw failed assertion remains in the private evidence. Completed c519 qualification and the other independent observations were not replayed.

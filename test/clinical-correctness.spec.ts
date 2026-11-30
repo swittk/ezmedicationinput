@@ -5581,6 +5581,7 @@ describe("review e082 conditional scope families", () => {
   it.each(["morning and evening", "08:00 and evening", "evening and 08:00"])(
     "holds selected morning and evening doses while retaining the afternoon: %s", target => {
     const p = parseBatch("Take 1 tablet at 08:00, 14:00 and 20:00; hold the " + target + " doses if dizzy");
+    expect(p.warnings).not.toContain("Unresolved medication-condition target: confirm which administration the instruction refers to.");
     for (const input of [p.meta.canonical.course, p.fhir, p.fhirNext]) {
       const q = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
       expect(nextDueDoses(input, { ...q, evaluateCondition: condition =>

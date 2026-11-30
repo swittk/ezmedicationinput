@@ -1553,7 +1553,10 @@ export function scopeMedicationConditionTargets(
     let clinical = donor.primaryClause.clinicalAdjuncts;
     const target = clinical?.conditionTarget;
     if (!target) continue;
-    const targets = target.members ?? [target];
+    // A frame's own anchors retain aggregate binding/cardinality; its members
+    // retain named-slot coverage. An outer action-frame group has no anchors.
+    const targets = target.members && !target.when?.length && !target.timeOfDay?.length && !target.clockRanges?.length
+      ? target.members : [target];
     const calendarTarget = targets.some(member => member.excludedWeekdays?.length || member.excludedDates?.length);
     const predicate = calendarTarget ? undefined : clinical?.condition;
     const dayConstant = Boolean(predicate && clinical?.calendarDayCondition &&
@@ -1599,6 +1602,12 @@ export function scopeMedicationConditionTargets(
         unresolved = true;
         continue;
       }
+      // A partially matched nominal union keeps every valid binding while
+      // reporting any source-named slot without an eligible supplied anchor.
+      if (member.members?.some(selector => !selected.some(index => {
+        const anchors = selectedConditionAnchors(states[index].primaryClause.schedule, selector);
+        return anchors.times.length > 0 || anchors.events.length > 0;
+      }))) unresolved = true;
       bindings.push({ target: member, selected });
     }
     if (!bindings.length && !unresolved) {
