@@ -17446,3 +17446,7 @@ Eleven focused native/fresh-R5/fresh-R6 cases first produced five failures and s
 ### 2026-11-30 — a8e review: keep coadministration advice exact
 
 I1 removes the overbroad take/use/administer-with-alcohol proof from standalone avoidance and the next-day drowsiness composite. Negative coadministration frames and literal directions remain recoverable; affirmative Avoid and negative Drink keep their exact coding. Earlier contrary oracles are corrected. Four ordinary negation forms preserve native/R5/R6 directions and raw source. Focused red:9 failed/34 passed; green:43 passed;160 skips uncredited.
+
+### 2026-11-30 — a8e review: complete clinical test oracles
+
+B6 now checks the exact eye code owning each hold, including the unguarded opposing member. B7 requires both the prohibition and condition in R5/R6 warning text. B10 matches a complete dose token and rejects decimal/fractional suffix matches. All13 selected product cases pass;950 skipped cases uncredited. Separate data-only checks accept2 and reject1.2/12/1/2/2.1 in both EN/TH dose patterns (10checks). These strengthen existing clinical assertions without a production change.

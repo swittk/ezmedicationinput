@@ -3581,7 +3581,7 @@ describe("complete native clause defaults", () => {
       for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
         for (const style of ["short", "long"] as const) {
           const text = formatSig(input, style, { locale, realizationMode: "normalized" });
-          expect(text).toMatch(locale === "en" ? /(?<!\d)2 (?:tab|tablets)(?![A-Za-z])/u : /(?<!\d)2 เม็ด/u);
+          expect(text).toMatch(locale === "en" ? /(?<![\d.\/])2 (?:tab|tablets)(?![A-Za-z])/u : /(?<![\d.\/])2 เม็ด/u);
           expect(text.match(/SBP > 160/gu)).toHaveLength(1);
           if (kind === "occurrence") {
             expect(text).toContain(occurrenceText + " " + guardText);
@@ -3625,7 +3625,7 @@ describe("complete native clause defaults", () => {
           if (structuredDose) {
             const primary = text.split("Recheck BP")[0].split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ")[0];
             expect(primary).toContain(occurrenceText + " " + guardText);
-            expect(primary).toMatch(locale === "en" ? /(?<!\d)2 (?:tab|tablets)(?![A-Za-z])/u : /(?<!\d)2 เม็ด/u);
+            expect(primary).toMatch(locale === "en" ? /(?<![\d.\/])2 (?:tab|tablets)(?![A-Za-z])/u : /(?<![\d.\/])2 เม็ด/u);
           } else expect(text).toContain(source + " " + guardText);
           expect(text).toContain(source);
         }

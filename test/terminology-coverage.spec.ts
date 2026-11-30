@@ -964,13 +964,13 @@ describe("review65 anatomical selection and spatial carriers", () => {
 describe("anatomy ownership with omitted counts and retained refinements", () => {
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   it.each([
-    { site: "bilateral eyes", target: "both eyes", count: undefined, codes: ["40638003"], counts: [2], predicates: 1, due: 0, withheld: 0, allowed: 4 },
-    { site: "bilateral eyes", target: "both eyes", count: 2, codes: ["40638003"], counts: [2], predicates: 1, due: 0, withheld: 0, allowed: 4 },
+    { site: "bilateral eyes", target: "both eyes", count: undefined, codes: ["40638003"], counts: [2], predicateCodes: ["40638003"], predicates: 1, due: 0, withheld: 0, allowed: 4 },
+    { site: "bilateral eyes", target: "both eyes", count: 2, codes: ["40638003"], counts: [2], predicateCodes: ["40638003"], predicates: 1, due: 0, withheld: 0, allowed: 4 },
     // An explicitly different configured count remains authoritative.
-    { site: "bilateral eyes", target: "both eyes", count: 3, codes: ["40638003"], counts: [3], predicates: 0, due: 2, withheld: 6, allowed: 6 },
-    { site: "bilateral eyes", target: "the left eye", count: undefined, codes: ["1290031003", "1290032005"], counts: [null, null], predicates: 1, due: 2, withheld: 2, allowed: 4 },
-    { site: "the left eye", target: "the left eye", count: undefined, codes: ["1290031003"], counts: [null], predicates: 1, due: 0, withheld: 0, allowed: 2 },
-    { site: "the left eye", target: "the right eye", count: undefined, codes: ["1290031003"], counts: [null], predicates: 0, due: 2, withheld: 2, allowed: 2 },
+    { site: "bilateral eyes", target: "both eyes", count: 3, codes: ["40638003"], counts: [3], predicateCodes: [], predicates: 0, due: 2, withheld: 6, allowed: 6 },
+    { site: "bilateral eyes", target: "the left eye", count: undefined, codes: ["1290031003", "1290032005"], counts: [null, null], predicateCodes: ["1290031003"], predicates: 1, due: 2, withheld: 2, allowed: 4 },
+    { site: "the left eye", target: "the left eye", count: undefined, codes: ["1290031003"], counts: [null], predicateCodes: ["1290031003"], predicates: 1, due: 0, withheld: 0, allowed: 2 },
+    { site: "the left eye", target: "the right eye", count: undefined, codes: ["1290031003"], counts: [null], predicateCodes: [], predicates: 0, due: 2, withheld: 2, allowed: 2 },
   ])("binds the supplied $site count $count hold on $target", fixture => {
     const options: ParseOptions = fixture.site === "bilateral eyes" ? { siteCodeMap: { "bilateral eyes": {
       text: "bilateral eyes", coding: { system: SNOMED, code: "40638003" },
@@ -985,6 +985,8 @@ describe("anatomy ownership with omitted counts and retained refinements", () =>
       expect(members.map(member => member.target?.coding?.[0]?.code).sort()).toEqual([...fixture.codes].sort());
       expect(members.map(member => member.targetCount ?? null).sort()).toEqual([...fixture.counts].sort());
       expect(members.filter(member => member.predicate)).toHaveLength(fixture.predicates);
+      expect(members.filter(member => member.predicate).map(member => member.target?.coding?.[0]?.code).sort())
+        .toEqual([...fixture.predicateCodes].sort());
       for (const member of members) expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
       expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toHaveLength(fixture.due);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day,

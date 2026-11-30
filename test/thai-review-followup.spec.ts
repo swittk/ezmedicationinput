@@ -879,7 +879,13 @@ describe("review89 followup fresh clinical wording", () => {
         const projected = projectCanonicalCourse(importCanonicalCourse(input));
         for (const rows of [projected.fhir[0].additionalInstruction, projected.fhirNext.step![0].component[0].additionalInstruction]) {
           expect(rows?.length).toBeGreaterThan(0);
-          for (const row of rows!) expect(row.text?.toLowerCase()).toContain("if dizzy");
+          for (const row of rows!) {
+            const warning = row.text?.toLowerCase();
+            expect(warning).toContain("if dizzy");
+            expect(warning).toMatch(source.includes("driving")
+              ? /(?:avoid driving|(?:do not|don't) drive)/
+              : /(?:avoid alcohol|(?:do not|don't) drink alcohol)/);
+          }
         }
       }
     }
