@@ -664,3 +664,30 @@ describe("registered default language dispatch", () => {
   });
 
 });
+
+
+describe("replacement lexer segmentation capability", () => {
+  it("retains the selected pack's segmentation when a legacy replacement omits the flag", () => {
+    const original = getMedicationLexerLocalePack("th")!;
+    const replacement = { locale: "th", apply: original.apply };
+    const source = "ห้ามเคี้ยวแคปซูล";
+    try {
+      registerMedicationLexerLocalePack(replacement);
+      expect(getMedicationLexerLocalePack("th")?.requiresWordSegmentation).toBe(true);
+      expect(getMedicationLexerLocalePack("th")?.defaultCalendars).toEqual(["buddhist", "gregory"]);
+      const actions = parseInstructionActions(source);
+      expect(actions).toHaveLength(1);
+      expect(actions[0]).toMatchObject({ polarity: "negate", predicate: { lemma: "chew" },
+        sourceText: source, span: { start: 0, end: source.length } });
+      expect(replacement).toEqual({ locale: "th", apply: original.apply });
+    } finally { registerMedicationLexerLocalePack(original); }
+  });
+
+  it.each([false, true])("honors an explicit segmentation capability of %s", requiresWordSegmentation => {
+    const original = getMedicationLexerLocalePack("th")!;
+    try {
+      registerMedicationLexerLocalePack({ locale: "th", apply: original.apply, requiresWordSegmentation });
+      expect(getMedicationLexerLocalePack("th")?.requiresWordSegmentation).toBe(requiresWordSegmentation);
+    } finally { registerMedicationLexerLocalePack(original); }
+  });
+});

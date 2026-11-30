@@ -94,7 +94,7 @@ function directTimeSuggestions(input: string, limit: number, locale = "en"): str
       : rawMinute;
   if (Number.parseInt(minute, 10) > 59) return [];
   const lead = leading ? `${leading} ` : "";
-  if (locale === "th" && match[2].toLowerCase() !== "at")
+  if (locale === "th" && match[2] === "เวลา")
     return [`${lead}เวลา ${hour < 10 ? `0${hour}` : String(hour)}:${minute}`].slice(0, limit);
   if (hour >= 1 && hour <= 12) {
     return [`${lead}at ${hour}:${minute} am`, `${lead}at ${hour}:${minute} pm`].slice(0, limit);
@@ -213,7 +213,8 @@ function resolveEnglishSuggestAdapter(adapter: SuggestLocaleAdapter): SuggestLoc
   const resolved: SuggestLocaleAdapter = {
     ...adapter,
     directTimeSuggestions: adapter.directTimeSuggestions ?? EN_ADAPTER.directTimeSuggestions,
-    directRelationSuggestions: adapter.directRelationSuggestions ?? EN_ADAPTER.directRelationSuggestions
+    directRelationSuggestions: adapter.directRelationSuggestions ?? EN_ADAPTER.directRelationSuggestions,
+    actionDisplay: adapter.actionDisplay ?? EN_ADAPTER.actionDisplay
   };
   const complete = adapter.directPrnCompletion;
   if (complete !== EN_ADAPTER.directPrnCompletion) {
@@ -242,8 +243,9 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
   prnReasonLocale(input) {
     if (activeThaiPrnMarker(input) >= 0) return "th";
     const english = englishPrnLead(input);
-    if (!english) return undefined;
-    return THAI_SCRIPT.test(english[2] ?? "") ? "th" : "en";
+    // An unfinished reason supplies no language evidence beyond the selected locale.
+    if (!english?.[2]) return undefined;
+    return THAI_SCRIPT.test(english[2]) ? "th" : "en";
   },
   unitSuggestionUsesLocaleLexemes: true,
   preferRawSiteMapSurfaces: true,

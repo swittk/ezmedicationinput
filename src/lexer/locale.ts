@@ -33,8 +33,10 @@ let localePackRevision = 0;
 
 export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePack): void {
   const locale = baseLanguageTag(pack.locale) ?? pack.locale.toLowerCase();
+  const previous = LOCALE_PACKS.get(locale);
   LOCALE_PACKS.set(locale, { ...pack, locale,
-    defaultCalendars: pack.defaultCalendars ?? LOCALE_PACKS.get(locale)?.defaultCalendars,
+    requiresWordSegmentation: pack.requiresWordSegmentation ?? previous?.requiresWordSegmentation,
+    defaultCalendars: pack.defaultCalendars ?? previous?.defaultCalendars,
     ...(pack.dateLexicon ? { dateLexicalFeatures: compileMedicationDateLexicon(pack.dateLexicon) } : {})
   });
   localePackRevision += 1;

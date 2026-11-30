@@ -519,7 +519,7 @@ describe("review suggestion provider replacement ownership", () => {
       registerSuggestLocaleAdapter(replacement);
       const resolved = getSuggestLocaleAdapter(locale);
       expect(resolved.directRelationSuggestions).toBe(locale === "en" ? original.directRelationSuggestions : undefined);
-      expect(resolved.actionDisplay).toBeUndefined();
+      expect(resolved.actionDisplay).toBe(locale === "en" ? original.actionDisplay : undefined);
       expect(resolved.allowsAdjacentArgument).toBeUndefined();
       expect(resolved.prnReasonLocale).toBeUndefined();
       if (locale === "en") expect(resolved.directTimeSuggestions?.(clockInput, 2)).toEqual(stockClocks);
@@ -625,8 +625,10 @@ describe("review89 language completion ownership", () => {
       .toEqual(["รับประทาน 1 เม็ด at 8:00 am", "รับประทาน 1 เม็ด at 8:00 pm"]);
     expect(suggestSig("รับประทาน 1 เม็ด AT 8:3", { locale, limit: 2 }))
       .toEqual(["รับประทาน 1 เม็ด at 8:30 am", "รับประทาน 1 เม็ด at 8:30 pm"]);
-    for (const lead of ["เวลา", "@"]) expect(suggestSig(`รับประทาน 1 เม็ด ${lead}8`, { locale, limit: 2 }))
+    expect(suggestSig("รับประทาน 1 เม็ด เวลา8", { locale, limit: 2 }))
       .toEqual(["รับประทาน 1 เม็ด เวลา 08:00"]);
+    expect(suggestSig("รับประทาน 1 เม็ด @8", { locale, limit: 2 }))
+      .toEqual(["รับประทาน 1 เม็ด at 8:00 am", "รับประทาน 1 เม็ด at 8:00 pm"]);
     expect(suggestSig("รับประทาน 1 เม็ด at 20", { locale, limit: 2 }))
       .toEqual(["รับประทาน 1 เม็ด at 20:00"]);
   });
@@ -723,6 +725,46 @@ describe("mixed-script PRN reason completion", () => {
       expect(offered).toContain("pain");
       expect(offered).not.toContain("ปวดเข่า");
       expect(options).toStrictEqual(before);
+    } finally { registerSuggestLocaleAdapter(original); }
+  });
+});
+
+
+describe("registered completion defaults for unfinished input", () => {
+  it.each([undefined, "th"])("uses the selected Thai vocabulary for an empty PRN reason (locale=%s)", locale => {
+    const options = { locale, prnReasons: ["ปวดศีรษะ"], limit: 1 };
+    const before = structuredClone(options);
+    expect(suggestSig("รับประทาน 1 เม็ด PRN", options)).toEqual(["รับประทาน 1 เม็ด PRN ปวดศีรษะ"]);
+    expect(options).toEqual(before);
+    expect(suggestSig("1 tab PRN", { prnReasons: ["headache"], limit: 1 })).toEqual(["1 tab PRN headache"]);
+  });
+
+  it.each([undefined, "th"])("offers both halves of an unqualified Thai @ clock (locale=%s)", locale => {
+    const options = { locale, limit: 2 }, before = structuredClone(options);
+    expect(suggestSig("รับประทาน 1 เม็ด @8", options))
+      .toEqual(["รับประทาน 1 เม็ด at 8:00 am", "รับประทาน 1 เม็ด at 8:00 pm"]);
+    expect(suggestSig("รับประทาน 1 เม็ด @8:3", options))
+      .toEqual(["รับประทาน 1 เม็ด at 8:30 am", "รับประทาน 1 เม็ด at 8:30 pm"]);
+    expect(suggestSig("รับประทาน 1 เม็ด เวลา8", options)).toEqual(["รับประทาน 1 เม็ด เวลา 08:00"]);
+    expect(suggestSig("รับประทาน 1 เม็ด @20", options)).toEqual(["รับประทาน 1 เม็ด at 20:00"]);
+    expect(options).toEqual(before);
+  });
+
+  it("supplies the stock English display hook for a legacy replacement while honoring explicit overrides", () => {
+    const original = getSuggestLocaleAdapter("en");
+    const { actionDisplay: _display, ...replacement } = original;
+    const options = { locale: "en", limit: 5, instructionActionMap: {
+      "flush-line": { code: "flush-line", semanticClass: "administration" as const, display: "Irrigate the catheter",
+        aliases: ["flush-line"], procedural: false, acceptsAmount: true, definesDose: true }
+    } };
+    const before = structuredClone(options);
+    try {
+      registerSuggestLocaleAdapter(replacement);
+      expect(suggestSig("Irrig", options)).toEqual(["Irrigate the catheter"]);
+      registerSuggestLocaleAdapter({ ...replacement, actionDisplay: () => "Clinic irrigation" });
+      expect(suggestSig("Clinic irr", options)).toEqual(["Clinic irrigation"]);
+      expect(suggestSig("Irrig", options)).toEqual([]);
+      expect(options).toEqual(before);
     } finally { registerSuggestLocaleAdapter(original); }
   });
 });

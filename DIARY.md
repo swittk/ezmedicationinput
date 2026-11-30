@@ -17420,3 +17420,10 @@ The four original assertions and all 68 retained calendar controls now pass toge
 - B9: registered upper-arm labels now retain the authored region in English and Thai realization; their existing coding and the ordinary arm entries are unchanged. Corrected the existing spatial preview oracle to require upper arm.
 - Focused regressions: 4 failures and 4 opposing passes before the fix; all 8 selected cases pass afterward. Native/R5/R6 preview meaning, field preservation and input purity are checked. 599 skipped cases are not credited.
 - Independent architecture producer 9916 remains separate evidence and will be consumed on the next exact installed artifact. No per-target wording expansion for O9 (owner 9917).
+
+
+## 2026-11-30 — Preserve registered locale completion defaults
+
+A legacy Thai lexer replacement now inherits its selected pack's word-segmentation capability when omitted, while explicit true and false remain authoritative. Thai PRN completion falls back to the selected locale when the reason is still empty; nonempty mixed-language reasons and explicit provider vocabulary hooks keep their existing behavior. An unqualified Thai `@8` again offers both morning and evening, while `เวลา8` remains a 24-hour completion. Legacy English suggestion providers receive the stock action-display hook when omitted, and explicit hooks continue to own their output.
+
+The focused preparation reproduced six failures and passed two explicit segmentation controls. The corrections pass 45 selected tests, including input preservation, provider replacement, mixed-lead and latest-lead PRN behavior, 24-hour clocks, and explicit hook overrides. Two older completion expectations were aligned with the restored public contract: the `@` ambiguity and the stock English display fallback. Public Thai examples retained their action facts even before the segmentation fix, so the demonstrated lexer regression is loss of a registered capability rather than a claimed dose error. Full candidate qualification remains separate.
