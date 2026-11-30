@@ -17468,3 +17468,11 @@ The canonical import boundary now reads independently supplied Timing-local R5 s
 The execution boundary also passes the existing explicit alternative-choice map to its known administration-offset precondition. A typed member explicitly assigned to a different branch cannot execute and no longer blocks the selected exact branch. The engine still validates and resolves the complete choice group. Selecting the qualified-offset branch remains an explicit refusal; missing choice does not select a default; an unknown explicit branch reaches the engine's existing choice error. Qualified source remains available for import/export.
 
 The focused red run had eight failures and three opposing passes. All 54 selected checks now pass, including native and fresh R5/R6 date/supply oracles, core-offset precedence, plain daily cadence, selected/unselected branches, option/input preservation, and the retained qualified-offset acceptance and diagnostic controls. No engine policy, public option, error code, historical-edit machinery, or additional parser was introduced. Full candidate qualification remains separate.
+
+## 2026-11-30 — Retain complete procedural timing arguments
+
+The existing following-duration header now carries its selected numeric range to the instruction graph. “Wait for 2 to 3 more minutes” retains both bounds through native and fresh R5/R6 previews, while exact and implicit-single durations remain exact.
+
+The public instruction-frame path now reuses an already selected Time daughter when its source span covers a later temporal relation. An OR clock choice remains one argument rather than acquiring an additional standalone evening clock. Ordinary SIG parsing already produced the correct alternatives; that behavior, conjunctive clock lists and an uncovered breakfast relation are retained.
+
+Seven focused cases changed from two failures and five passes to all passing. Six existing native/R5/R6 following-course range and implicit-single controls also pass. Source text, complete argument spans, quantities and caller inputs remain preserved.

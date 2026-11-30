@@ -215,13 +215,13 @@ export function mapIntervalUnit(token: string):
 }
 
 /** Bounded lexical constituent for a fronted following treatment course.
- * The planner reuses its source extent; duration semantics remain owned by
- * the ordinary duration lexical rule.
+ * The planner reuses its source extent; duration consumers retain the
+ * same selected numeric daughter.
  * @param tokens Source lexical tokens.
  * @param start Candidate duration-lead index.
  */
 export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], start: number):
-  { valueIndex: number; tokenEnd: number; implicitSingle?: boolean } | undefined {
+  { valueIndex: number; tokenEnd: number; implicitSingle?: boolean; range?: { low: number; high: number } } | undefined {
   const lead = tokens[start];
   if (!lead || !DURATION_LEAD_TOKENS.has(normalizeTokenLower(lead))) return undefined;
   let cursor = start + 1;
@@ -249,7 +249,7 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   if (trailingModifier) unitIndex++;
   const unit = tokens[unitIndex];
   if (!unit || !mapIntervalUnit(normalizeTokenLower(unit))) return undefined;
-  return { valueIndex, tokenEnd: unitIndex + 1 };
+  return { valueIndex, tokenEnd: unitIndex + 1, ...(range ? { range: range.range } : {}) };
 }
 
 export function mapFrequencyAdverb(token: string): FhirPeriodUnit | undefined {

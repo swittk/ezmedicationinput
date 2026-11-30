@@ -1051,7 +1051,7 @@ function durationArgumentAt(
   const rangeConnector = parts[cursor + 1];
   const rangeHigh = parts[cursor + 2];
   const rangeUnitToken = parts[cursor + 3];
-  const separatedRange =
+  const separatedRange = !following &&
     valueToken.kind === "NUMBER" && valueToken.value !== undefined &&
     rangeConnector && RANGE_CONNECTORS.has(key(rangeConnector)) &&
     rangeHigh?.kind === "NUMBER" && rangeHigh.value !== undefined &&
@@ -1078,7 +1078,10 @@ function durationArgumentAt(
 
   let quantity: AdviceArgument["quantity"] | undefined;
   let normalizedValue: string | number | undefined;
-  if (valueToken.kind === "NUMBER" && valueToken.value !== undefined) {
+  if (following?.range) {
+    quantity = { range: following.range, unit };
+    normalizedValue = following.range.low + "-" + following.range.high;
+  } else if (valueToken.kind === "NUMBER" && valueToken.value !== undefined) {
     quantity = { value: valueToken.value, unit };
     normalizedValue = valueToken.value;
   } else if (valueToken.kind === "NUMBER_RANGE") {
@@ -2197,7 +2200,12 @@ function buildActionFrame(
   // earlier complement, including a material amount or procedure duration.
   const temporalEnd = temporalIndex >= 0 && durationStart !== undefined && temporalIndex < durationStart
     ? Math.min(semanticEnd, durationStart) : semanticEnd;
-  const nextTimes = relationTimes && relationTimes.length > 1 ? relationTimes
+  // A choice is one complete Time daughter even when it spans two overt
+  // temporal relations. Its covered relation cannot add another clock.
+  const selectedTimeSpan = relationTimes?.length === 1 ? relationTimes[0].span : undefined;
+  const nextTimes = relationTimes && (relationTimes.length > 1 || selectedTimeSpan && temporalIndex >= 0 &&
+      offset + parts[temporalIndex].sourceStart >= selectedTimeSpan.start &&
+      offset + parts[temporalIndex].sourceStart < selectedTimeSpan.end) ? relationTimes
     : temporalIndex >= 0 && relationHasGrammarFeature(temporalRelation, "timeComplement")
       ? timeArgumentsFromParts(parts, temporalIndex + 1, temporalEnd, input, offset, temporalRelation, temporalEnd, options,
           false, definition.semanticClass === "course") : undefined;

@@ -9983,3 +9983,72 @@ describe("fresh generic method coding with authored technique", () => {
     }
   );
 });
+
+
+describe("a8e review complete instruction timing daughters", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([
+    ["Wait for 2 to 3 more minutes", { range: { low: 2, high: 3 }, unit: "min" }],
+    ["Wait for 2 to 3 minutes", { range: { low: 2, high: 3 }, unit: "min" }],
+    ["Wait for 2 more minutes", { value: 2, unit: "min" }],
+    ["Wait for another minute", { value: 1, unit: "min" }]
+  ] as const)("keeps the complete selected duration in %s", (source, expected) => {
+    const parsed = parsePublicSig(source);
+    const frame = parseInstructionActions(source)[0], duration = frame.args.find(arg => arg.role === AdviceArgumentRole.Duration);
+    expect(duration?.quantity).toEqual(expected);
+    expect(duration?.text).toBe(source.slice(5));
+    expect(duration?.span).toEqual({ start: 5, end: source.length });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), output = projectCanonicalCourse(importCanonicalCourse(input));
+      const restored = parseInstructionGraphExtension(output.fhir[0].extension);
+      expect(restored?.actions[0].args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity).toEqual(expected);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      if ("range" in expected) expect(preview).toMatch(/2\s*(?:-|–|to)\s*3/);
+      else expect(preview).toContain(expected.value + " minute");
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each(["or", "and"])("keeps the selected %s clock connective without a duplicate argument", connective => {
+    const source = "Swallow 1 tablet at 08:00 " + connective + " at 20:00";
+    const actions = parseInstructionActions(source), graph = { sourceText: source, actions };
+    const saved = structuredClone(graph);
+    const extension = buildInstructionGraphExtension(graph)!;
+    const restored = parseInstructionGraphExtension([fresh(extension)])!;
+    for (const current of [graph, restored]) {
+      const frame = current.actions[0], times = frame.args.filter(arg => arg.role === AdviceArgumentRole.Time);
+      expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity).toEqual({ value: 1, unit: "tab" });
+      expect(times).toHaveLength(connective === "or" ? 1 : 2);
+      if (connective === "or") {
+        expect(times[0].text).toBe("08:00 or at 20:00");
+        expect(realizeInstructionGraph(current, "en")).toContain("08:00 or at 20:00");
+      } else expect(times.map(time => time.normalized)).toEqual(["08:00:00", "20:00:00"]);
+    }
+    expect(graph).toEqual(saved);
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toContain("8:00 am");
+      expect(preview).toContain("8:00 pm");
+      if (connective === "or") expect(preview).toContain("Choose one:");
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("keeps an uncovered breakfast relation after a complete clock", () => {
+    const source = "Swallow 1 tablet at 08:00 before breakfast", frame = parseInstructionActions(source)[0];
+    expect(frame.args.filter(arg => arg.role === AdviceArgumentRole.Time).map(arg => ({
+      normalized: arg.normalized, relation: arg.relation
+    }))).toEqual([
+      { normalized: "08:00:00", relation: AdviceRelation.On },
+      { normalized: "CM", relation: AdviceRelation.Before }
+    ]);
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toContain("before breakfast");
+      expect(preview).toContain("8:00 am");
+      expect(input).toEqual(before);
+    }
+  });
+});
