@@ -276,8 +276,11 @@ function treatmentBoundaryRangeText(
 function boundaryEventText(
   boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string
 ): string | undefined {
+  // A bare origin can clarify a review note. An authored displacement must
+  // still resolve through the position owner; a unit alone is not a point.
   if (!boundary || boundary.anchor === "treatment-start" &&
-      boundary.displacement?.value !== undefined && boundary.displacement.value >= 0) return undefined;
+      (boundary.displacement || boundary.displacementRange) &&
+      !(boundary.displacement?.value !== undefined && boundary.displacement.value < 0)) return undefined;
   let context = boundary.contextCode?.text?.trim();
   if (!context) for (const coding of boundary.contextCode?.coding ?? []) {
     const display = coding.display?.trim();
