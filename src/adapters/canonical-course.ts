@@ -2040,7 +2040,9 @@ function administrationToWire(
     output.modifierExtension = modifiers.length ? modifiers : undefined;
   }
   const phaseParticipant = a.sourceMember !== undefined && (a.phasePredecessors !== undefined ||
-    a.schedule?.recurrence?.count !== undefined || a.schedule?.recurrence?.countMax !== undefined);
+    a.schedule?.recurrence?.count !== undefined || a.schedule?.recurrence?.countMax !== undefined ||
+    a.schedule?.recurrence?.occurrenceCap !== undefined ||
+    a.limits?.some(limit => limit.scope === "period" || limit.scope === "lifetime"));
   if (
     a.phaseOrigin || a.phaseStart || a.phaseEnd || phaseParticipant ||
     (source &&
