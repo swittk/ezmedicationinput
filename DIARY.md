@@ -17442,3 +17442,7 @@ Ordinary maximum-period articles now use the existing shared nominal-article voc
 The existing fixed-time quantity owner now retains a per-night medication amount with its declared night anchor. Dayparts remain outside elapsed infusion-rate and rolling-limit semantics. Calendar-restricted monthly/weekly shorthand retains its local code identity and complete selector, while unrestricted monthly/weekly cadence retains its standard timing code.
 
 Eleven focused native/fresh-R5/fresh-R6 cases first produced five failures and six passing oppositions. All eleven now pass, together with two existing hourly-rate/cumulative-limit controls. The changes preserve supplied inputs, original text, dose units and typed calendar selectors. Full integrated qualification and practical performance assessment remain separate.
+
+### 2026-11-30 — a8e review: keep coadministration advice exact
+
+I1 removes the overbroad take/use/administer-with-alcohol proof from standalone avoidance and the next-day drowsiness composite. Negative coadministration frames and literal directions remain recoverable; affirmative Avoid and negative Drink keep their exact coding. Earlier contrary oracles are corrected. Four ordinary negation forms preserve native/R5/R6 directions and raw source. Focused red:9 failed/34 passed; green:43 passed;160 skips uncredited.

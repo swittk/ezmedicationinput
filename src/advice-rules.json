@@ -642,27 +642,6 @@
                 }
               ]
             }
-          },
-          {
-            "frame": {
-              "predicateLemmas": [
-                "take",
-                "use",
-                "administer"
-              ],
-              "relations": [
-                "with"
-              ],
-              "polarity": "negate",
-              "argConcepts": [
-                {
-                  "conceptIds": [
-                    "alcohol"
-                  ],
-                  "role": "substance"
-                }
-              ]
-            }
           }
         ]
       }
@@ -1068,27 +1047,6 @@
                   ],
                   "polarity": "negate",
                   "relations": null,
-                  "argConcepts": [
-                    {
-                      "conceptIds": [
-                        "alcohol"
-                      ],
-                      "role": "substance"
-                    }
-                  ]
-                }
-              },
-              {
-                "frame": {
-                  "predicateLemmas": [
-                    "take",
-                    "use",
-                    "administer"
-                  ],
-                  "relations": [
-                    "with"
-                  ],
-                  "polarity": "negate",
                   "argConcepts": [
                     {
                       "conceptIds": [

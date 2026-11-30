@@ -139,25 +139,25 @@ describe("additional instruction rule inventory", () => {
       "do not take with alcohol",
       { start: 0, end: 24 }
     );
-    expect(noAlcoholByNegatedAdministration[0]?.coding?.code).toBe("419822006");
+    expect(noAlcoholByNegatedAdministration[0]?.coding?.code).not.toBe("419822006");
 
     const contractedAlcohol = parseAdditionalInstructions(
       "don't take with alcohol",
       { start: 0, end: 23 }
     );
-    expect(contractedAlcohol[0]?.coding?.code).toBe("419822006");
+    expect(contractedAlcohol[0]?.coding?.code).not.toBe("419822006");
 
     const mustNotAlcohol = parseAdditionalInstructions(
       "must not take with alcohol",
       { start: 0, end: 26 }
     );
-    expect(mustNotAlcohol[0]?.coding?.code).toBe("419822006");
+    expect(mustNotAlcohol[0]?.coding?.code).not.toBe("419822006");
 
     const mustntAlcohol = parseAdditionalInstructions(
       "mustn't take with alcohol",
       { start: 0, end: 24 }
     );
-    expect(mustntAlcohol[0]?.coding?.code).toBe("419822006");
+    expect(mustntAlcohol[0]?.coding?.code).not.toBe("419822006");
 
     const genericNegatedMedication = parseAdditionalInstructions(
       "don't take with ibuprofen",
@@ -462,7 +462,7 @@ describe("alcohol advice action and polarity proof", () => {
     { source: "Avoid alcohol", lemma: "avoid", negative: false, avoidance: true },
     { source: "No alcohol", lemma: "drink", negative: true, avoidance: true },
     { source: "Do not drink alcohol", lemma: "drink", negative: true, avoidance: true },
-    { source: "Do not take with alcohol", lemma: "take", negative: true, avoidance: true },
+    { source: "Do not take with alcohol", lemma: "take", negative: true, avoidance: false },
     { source: "Drink alcohol", lemma: "drink", negative: false, avoidance: false },
     { source: "Take with alcohol", lemma: "take", negative: false, avoidance: false }
   ])("requires actual avoidance meaning for $source", ({ source, lemma, negative, avoidance }) => {
@@ -576,7 +576,8 @@ describe("complete drowsiness composite meaning", () => {
   });
 
   it.each([
-    ["Avoid alcohol", true], ["Do not drink alcohol", true], ["Do not take with alcohol", true],
+    ["Avoid alcohol", true], ["Do not drink alcohol", true], ["Do not take with alcohol", false],
+    ["Do not use with alcohol", false], ["Do not administer with alcohol", false],
     ["Drink alcohol", false], ["Take with alcohol", false], ["Mix with alcohol", false]
   ] as const)("requires owned alcohol avoidance in the next-day warning: %s", (source, expected) => {
     const template = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "418071006")!;
@@ -2134,4 +2135,31 @@ describe("review65 comparison and scoped warning fidelity", () => {
         else expect(codes).not.toContain("418954008");
       }
     });
+});
+
+describe("review a8e coadministration restriction", () => {
+  it.each(["do not", "don't", "must not", "mustn't"])("retains %s take with alcohol without broader avoidance coding", negative => {
+    const source = negative + " take with alcohol";
+    const rows = parseAdditionalInstructions(source, { start: 0, end: source.length });
+    const frames = rows.flatMap(row => row.frames);
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toMatchObject({ polarity: AdvicePolarity.Negate,
+      predicate: { lemma: "take" }, relation: AdviceRelation.With });
+    expect(frames[0].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: AdviceArgumentRole.Substance, conceptId: "alcohol" }),
+    ]));
+    expect(rows.some(row => row.coding?.code === "419822006")).toBe(false);
+    expect(matchComposedAdviceCodings(frames).some(definition => definition.coding?.code === "419822006")).toBe(false);
+    const sig = "Take 1 tablet daily. " + source + ".";
+    const parsed = parsePublicSig(sig), course = parsed.meta.canonical.course!;
+    for (const input of [course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(preview).toContain("with alcohol");
+      expect(preview).toMatch(/(?:do not|don't|must not|mustn't) take/);
+      expect(preview).not.toContain("avoid alcohol");
+      expect(input).toEqual(before);
+    }
+    expect(parsed.fhirNext.renderedInstruction).toBe(sig);
+  });
 });
