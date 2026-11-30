@@ -17372,3 +17372,10 @@ Two calendar expectations were also reconciled with the unchanged declared weekd
 ## 2026-11-30 — Preserve opaque unit suffixes during annotation comparison
 
 The UCUM annotation helper now returns the original code when its existing group walk has not consumed the complete root input. Removing annotations therefore cannot erase a substantive unmatched trailing character and equate two distinct opaque codes. One public opposing control reproduced an incorrect four-unit cap instead of six units with an unevaluable foreign identity. All 17 grouped/ungrouped annotation, nested factor, unit/case and foreign-system controls pass after the narrow boundary correction. Valid grouped comparison and authored values remain intact; no general unit validator or converter was introduced.
+
+
+## 2026-11-30 — Keep repeated conditional markers outside measurement identity
+
+Ordinary coordinated guards such as `If SBP > 160 and if heart rate < 90` previously retained the repeated marker inside the second measurement name. The existing typed guard grammar now recognizes a registered positive marker at the exact left edge of a coordinated predicate and composes its marker and predicate daughters through the existing head-marker phrase. Predicate identity stays clinical while all marker tokens and source spans remain available. Measurement vocabulary, Boolean precedence, negative polarity, execution and FHIR owners are unchanged.
+
+The independent bounded native/fresh R5/fresh R6 matrix reproduced 12 affected failures beside 12 passing controls. The sibling matrix reproduced four additional affected cases beside six passing controls. Both matrices now pass all 34 cases and 484 checks. All 40 new focused tests and 37 retained controls pass, including exact measurement names, six truth/unknown profiles, due dates, registered markers, embedded marker-shaped measurement words, complete source spans, negation and independent administrations. These are focused source results before complete qualification of the consolidated candidate.
