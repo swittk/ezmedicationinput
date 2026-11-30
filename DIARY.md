@@ -17490,3 +17490,12 @@ A nonfinal stage now reuses its already inherited calendar start quantity and an
 Month-day selectors now join weekdays in the existing unguarded, non-PRN dated-selection predicate. The parallel-course projection carries that selector to the shared owner, leaving the exact replacement instant to the existing execution lookup. A daily right-eye phase followed by a monthly day-15 successor therefore remains active through January 14 instead of ending at the January 3 calendar floor.
 
 Nine focused cases changed from two supported failures and seven passing oppositions to all passing across native and fresh R5/R6 forms. The monthly replacement gives the independently expected 16 drops over January 1–15. Exact timestamps, date-only replacements, weekday/clock selection, optional-use admission and final open phases retain their prior semantics. No execution-engine source change or new calendar solver was needed.
+
+
+## 2026-11-30 — Use registered patch and ophthalmic label meaning in Thai
+
+The existing Thai Apply selector now recognizes the registered transdermal-patch identity on Object and Theme arguments, even when no dose unit is present. Normalized graph realization uses the patch verb while generic patches, explicit caller labels and non-patch objects retain their established wording. Coding and concept identities survive the existing graph codec unchanged.
+
+The existing route vocabulary now includes the exact conventional label “for ophthalmic use.” Fresh R5/native/R6 previews select the Thai eye-drop verb and route phrase, while the original FHIR text and primitive annotations remain intact. The existing qualified-head handling preserves unknown qualifiers; unrelated containing phrases remain authored text, and explicit route codes retain precedence. Shared route matching is unchanged.
+
+All 12 selected tests pass. Patch validation remains at the typed-frame and normalized-graph owner; additional advice-only clause-lowering observations are retained separately as diagnostics. Full candidate qualification remains separate.

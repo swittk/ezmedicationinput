@@ -977,7 +977,8 @@ export function selectThaiApplyLabel(
 ): string | undefined {
   if (actionCode !== "apply" || label !== getMedicationInstructionAction("apply")?.i18n?.th) return undefined;
   const patch = unit === "patch" || args?.some(arg =>
-    (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) && arg.conceptId === "patch");
+    (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
+      (arg.conceptId === "patch" || arg.conceptId === "transdermal-patch"));
   return patch ? getMedicationInstructionAction("apply_patch")?.i18n?.th : undefined;
 }
 

@@ -1,4 +1,5 @@
-import { realizeInstructionAction } from "../src/instruction-graph";
+import { realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
+import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { getPrimitiveTranslation } from "../src/fhir-translations";
 import { describe, expect, it } from "vitest";
 import { resolveSigLocalization } from "../src/i18n";
@@ -11,7 +12,7 @@ import {
   resolveMedicationInstructionAction
 } from "../src/instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../src/instruction-concept-terminology";
-import { AdviceArgumentRole, AdviceRelation, RouteCode, type FhirDosage, type FhirR6DosageInstruction, type FormatOptions } from "../src/types";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation, RouteCode, type AdviceFrame, type FhirDosage, type FhirR6DosageInstruction, type FormatOptions } from "../src/types";
 import { suggestSig } from "../src/suggest";
 import { localizeAdviceRelation } from "../src/relation-terminology";
 import { shouldJoinAdjacentSourceTokens } from "../src/locale-detection";
@@ -23,6 +24,7 @@ import {
   registerSigLocalization,
   getInstructionActionLocaleAdapter,
   getMedicationInstructionAction,
+  getMedicationInstructionConcept,
   parseInstructionActions,
   formatSig,
   formatCanonicalCourse,
@@ -689,5 +691,70 @@ describe("replacement lexer segmentation capability", () => {
       registerMedicationLexerLocalePack({ locale: "th", apply: original.apply, requiresWordSegmentation });
       expect(getMedicationLexerLocalePack("th")?.requiresWordSegmentation).toBe(requiresWordSegmentation);
     } finally { registerMedicationLexerLocalePack(original); }
+  });
+});
+
+
+describe("registered Thai patch identity without a dose unit", () => {
+  const frame = (conceptId: string | undefined, role: AdviceArgumentRole, label?: string): AdviceFrame => {
+    const action = getMedicationInstructionAction("apply")!, concept = conceptId ? getMedicationInstructionConcept(conceptId)! : undefined;
+    const text = concept?.display ?? "cream", sourceText = "Apply " + text;
+    return { force: AdviceForce.Instruction,
+      predicate: { lemma: action.code, display: action.display, semanticClass: action.semanticClass,
+        i18n: label ? { th: label } : action.i18n },
+      args: [{ role, text, normalized: text, ...(concept ? { conceptId: concept.code, coding: concept.coding } : {}),
+        i18n: concept?.i18n ?? { th: "ครีม" } }], sourceText, span: { start: 0, end: sourceText.length }, sequenceIndex: 0 };
+  };
+  const cases = [
+    { name: "transdermal Object", concept: "transdermal-patch", role: AdviceArgumentRole.Object, label: undefined, verb: "แปะ", object: "แผ่นแปะยาผ่านผิวหนัง" },
+    { name: "transdermal Theme", concept: "transdermal-patch", role: AdviceArgumentRole.Theme, label: undefined, verb: "แปะ", object: "แผ่นแปะยาผ่านผิวหนัง" },
+    { name: "generic patch", concept: "patch", role: AdviceArgumentRole.Object, label: undefined, verb: "แปะ", object: "แผ่นแปะ" },
+    { name: "explicit caller label", concept: "transdermal-patch", role: AdviceArgumentRole.Object, label: "ติด", verb: "ติด", object: "แผ่นแปะยาผ่านผิวหนัง" },
+    { name: "nonpatch object", concept: undefined, role: AdviceArgumentRole.Object, label: undefined, verb: "ทา", object: "ครีม" }
+  ];
+  it.each(cases)("keeps $name with its typed identity and selected label", fixture => {
+    const action = frame(fixture.concept, fixture.role, fixture.label);
+    const graph = { sourceText: action.sourceText, sourceLocale: "en", actions: [action] }, before = JSON.stringify(graph);
+    expect(action.args.some(arg => arg.role === AdviceArgumentRole.Amount || arg.quantity)).toBe(false);
+    expect(realizeInstructionAction(action, "th")).toBe(fixture.verb + fixture.object);
+    expect(realizeInstructionGraph(graph, "th", { preferSourceText: false })).toBe(fixture.verb + fixture.object);
+    const marker = buildInstructionGraphExtension(graph)!;
+    const reopened = parseInstructionGraphExtension([JSON.parse(JSON.stringify(marker))])!;
+    expect(reopened.actions[0].args[0]).toMatchObject({ role: fixture.role, ...(fixture.concept ? { conceptId: fixture.concept } : {}) });
+    expect(reopened.actions[0].args[0].coding).toEqual(action.args[0].coding);
+    expect(realizeInstructionGraph(reopened, "th", { preferSourceText: false })).toBe(fixture.verb + fixture.object);
+    expect(JSON.stringify(graph)).toBe(before);
+  });
+});
+
+
+describe("conventional ophthalmic route label vocabulary", () => {
+  const cases = [
+    { name: "conventional label", text: "for ophthalmic use", code: undefined, expected: "หยอดครั้งละ 1 หยด ที่ดวงตา." },
+    { name: "existing exact label", text: "ophthalmic", code: undefined, expected: "หยอดครั้งละ 1 หยด ที่ดวงตา." },
+    { name: "unknown qualifier", text: "for ophthalmic use only after clinic review", code: undefined, expected: undefined },
+    { name: "unregistered containing phrase", text: "clinic ophthalmic preparation", code: undefined, expected: "ใช้ครั้งละ 1 หยด clinic ophthalmic preparation." },
+    { name: "explicit different code", text: "for ophthalmic use", code: RouteCode["Otic route"], expected: undefined }
+  ];
+  it.each(cases)("retains $name through native and fresh wire previews", fixture => {
+    const route = { text: fixture.text, _text: { id: "authored-route-label" },
+      ...(fixture.code ? { coding: [{ system: "http://snomed.info/sct", code: fixture.code }] } : {}) };
+    const source: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }], route };
+    const before = JSON.stringify(source), native = importCanonicalCourse(source), projected = projectCanonicalCourse(native);
+    const forms = [source, native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))];
+    for (const input of forms) {
+      const saved = JSON.stringify(input), preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (fixture.expected) expect(preview).toBe(fixture.expected);
+      else {
+        expect(preview).toMatch(/^หยอดครั้งละ 1 หยด/u);
+        if (fixture.code) expect(preview).not.toContain("ที่ดวงตา");
+        else expect(preview).toContain(fixture.text);
+      }
+      expect(importCanonicalCourse(input).stages[0].administrations[0].route).toEqual(route);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(projected.fhir[0].route).toEqual(route);
+    expect(projected.fhirNext.step[0].component[0].route).toEqual(route);
+    expect(JSON.stringify(source)).toBe(before);
   });
 });
