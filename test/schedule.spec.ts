@@ -6662,16 +6662,16 @@ describe("review d41 selected calendar and successor owners", () => {
     }
   });
 
-  it("retains the unclocked weekly allowance and the no-frequency clock opportunities", () => {
+  it("retains the weekly allowance with authored or omitted frequency", () => {
     const options = { ...query, orderedAt: "2026-01-01T00:00:00Z", limit: 3 };
     for (const clocks of [undefined, ["09:00:00"]]) {
       const repeat = { period: 1, periodUnit: Unit.Week, dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday],
         ...(clocks ? { clocks } : { frequency: 1 }) };
       for (const dosage of forms(course(member(repeat)))) {
-        expect(nextDueDoses(dosage, options)).toEqual((clocks ? ["01", "05", "08"] : ["01", "08", "15"])
+        expect(nextDueDoses(dosage, options)).toEqual(["01", "08", "15"]
           .map(day => "2026-01-" + day + (clocks ? "T09:00:00+00:00" : "T00:00:00+00:00")));
         expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: Unit.Day }))
-          .toMatchObject({ totalUnits: clocks ? 2 : 1, unit: "tab" });
+          .toMatchObject({ totalUnits: 1, unit: "tab" });
       }
     }
   });
