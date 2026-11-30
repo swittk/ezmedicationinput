@@ -9158,3 +9158,82 @@ describe("following course numeric range ownership", () => {
     }
   );
 });
+
+
+describe("review6c calendar and quantity boundaries", () => {
+  const forms = (input: FhirR6DosageInstruction | FhirDosage[]) => {
+    const course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+    return [course, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))];
+  };
+
+  it("retains the finite predecessor of a dated event-anchored successor", () => {
+    const source = "Take 1 tablet at 06:00 starting 1 December 2026 for 7 days, then 2 tablets at breakfast starting 3 December 2026";
+    const parsed = parseSig(source);
+    const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-03T00:00:00Z", timeZone: "UTC" };
+    for (const input of forms(parsed.fhirNext)) {
+      const before = JSON.stringify(input);
+      // Event-relative starts do not prove an earlier calendar cut. Retain
+      // the original seven-day course and the existing sequential completion.
+      expect(nextDueDoses(input, { ...query, limit: 6 })).toEqual([
+        "2026-12-03T06:00:00+00:00", "2026-12-04T06:00:00+00:00", "2026-12-05T06:00:00+00:00",
+        "2026-12-06T06:00:00+00:00", "2026-12-07T06:00:00+00:00", "2026-12-08T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  const infusion = (low: number, high: number | undefined, unit: FhirPeriodUnit): FhirR6DosageInstruction => ({ step: [
+    { component: [{ doseAndRate: [{ doseQuantity: { value: 100, unit: "mL" } }],
+      timing: { repeat: { count: 1, duration: low, durationMax: high, durationUnit: unit } } }] },
+    { component: [{ doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }],
+      timing: { repeat: { period: 24, periodUnit: FhirPeriodUnit.Hour } } }] }
+  ] });
+  it.each([
+    { label: "zero lower hour bound", low: 0, high: 2, unit: FhirPeriodUnit.Hour, fixed: 1,
+      orderedAt: "2026-12-01T08:00:00Z", from: "2026-12-01T08:30:00Z", timeZone: "UTC", completion: "2026-12-01T09:00:00+00:00" },
+    { label: "standard elapsed day bound over DST", low: 1, high: 2, unit: FhirPeriodUnit.Day, fixed: 1,
+      orderedAt: "2026-10-31T12:00:00-04:00", from: "2026-11-01T10:30:00-05:00", timeZone: "America/New_York", completion: "2026-11-01T11:00:00-05:00" }
+  ])("retains possible maintenance supply for $label", fixture => {
+    const query = { orderedAt: fixture.orderedAt, from: fixture.from, timeZone: fixture.timeZone };
+    for (const input of forms(infusion(fixture.low, fixture.high, fixture.unit))) {
+      const before = JSON.stringify(input);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Hour }))
+        .toThrowError(/duration range.*unresolved/i);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence)
+        .toMatchObject({ occurrenceDuration: fixture.low, occurrenceDurationMax: fixture.high, occurrenceDurationUnit: fixture.unit });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    // An allowed exact duration puts a 10 mL maintenance dose in this window.
+    // A duration range therefore cannot establish a complete zero supply.
+    for (const input of forms(infusion(fixture.fixed, undefined, fixture.unit))) {
+      expect(nextDueDoses(input, { ...query, limit: 1 })).toEqual([fixture.completion]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Hour }))
+        .toMatchObject({ totalUnits: 10, unit: "mL" });
+    }
+  });
+
+  it.each([
+    { code: "[tsp_us]", maximum: 7, count: 1 },
+    { code: "[tsp_us]", maximum: 9.9, count: 2 },
+    { code: "[tsp_m]", maximum: 9.9, count: 1 }
+  ])("uses the authored $code measure for a $maximum mL rolling cap", fixture => {
+    const ucum = "http://unitsofmeasure.org";
+    const quantity = { value: 1, unit: "teaspoon", code: fixture.code, system: ucum,
+      extension: [{ url: "urn:clinic:authored-unit", valueString: "Retain the supplied spoon measure" }] };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: quantity }],
+      timing: { repeat: { period: 8, periodUnit: FhirPeriodUnit.Hour } },
+      maxDosePerPeriod: [{ numerator: { value: fixture.maximum, unit: "mL", code: "mL", system: ucum },
+        denominator: { value: 24, unit: "h", code: "h", system: ucum } }] };
+    const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+    for (const input of forms([row])) {
+      const before = JSON.stringify(input);
+      const total = calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day });
+      expect(total.totalUnits).toBe(fixture.count);
+      expect(total.explanation ?? "").not.toContain("unevaluable");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].doseAndRate?.[0]?.doseQuantity).toEqual(quantity);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

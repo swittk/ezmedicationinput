@@ -1933,7 +1933,7 @@ const UCUM_DOSE_UNIT_CODES: Record<string, string> = {
   kg: "kg", g: "g", mg: "mg", mcg: "ug", ug: "ug", microg: "ug", ng: "ng",
   L: "L", mL: "mL", dL: "dL", mcL: "uL", uL: "uL", nL: "nL", cm3: "cm3",
   IU: "[iU]", U: "[iU]", "[iU]": "[iU]", tsp: "5.mL", tbsp: "15.mL",
-  "[tsp_m]": "[tsp_m]", "[tbs_m]": "[tbs_m]",
+  "[tsp_m]": "[tsp_m]", "[tbs_m]": "[tbs_m]", "[tsp_us]": "[tsp_us]",
   // The source labels retain *what* is measured (product ribbon, BSA, drops).
   // UCUM conveys only the physical measure, never a calibrated device dose.
   cm: "cm", "[in_i]": "[in_i]", "%": "%",

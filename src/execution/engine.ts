@@ -10130,7 +10130,7 @@ function completionAfterAcceptedAdministration(
   if (durationRange) {
     const { low, high } = durationRange;
     const lowUnit = getQuantityDurationUnit(low), highUnit = getQuantityDurationUnit(high);
-    if (!low?.value || !high?.value || getQuantityComparator(low) || getQuantityComparator(high) ||
+    if (low?.value === undefined || !high?.value || getQuantityComparator(low) || getQuantityComparator(high) ||
         !lowUnit || !highUnit) return undefined;
     // The custom range carrier retains its established civil interval policy:
     // whole days/weeks are civil; fractional days and smaller units are elapsed.
@@ -10148,9 +10148,18 @@ function completionAfterAcceptedAdministration(
     // implicit successor. A supply diagnostic may ask for its earliest bound,
     // but never installs that bound as an actual phase cutover.
     if (!sameDuration && purpose === "exact") return undefined;
-    let end = createIntervalStepper({ period: low.value, periodUnit: lowUnit }, zone)?.(last);
+    const durationEnd = (value: number, unit: DurationUnit): Date | undefined => {
+      // Zero is a possible earliest completion, not an interval to advance.
+      if (value === 0) return last;
+      // Standard duration ranges use the scalar duration's elapsed UCUM policy.
+      // The custom range carrier retains its civil interval policy above.
+      const seconds = !repeat?.occurrenceDurationRange && INFUSION_TIME_SECONDS[unit];
+      return seconds ? new Date(last.getTime() + value * seconds * 1000)
+        : createIntervalStepper({ period: value, periodUnit: unit }, zone)?.(last);
+    };
+    let end = durationEnd(low.value, lowUnit);
     if (!sameDuration && end) {
-      const highEnd = createIntervalStepper({ period: high.value, periodUnit: highUnit }, zone)?.(last);
+      const highEnd = durationEnd(high.value, highUnit);
       if (!highEnd) return undefined;
       if (purpose === "latest" ? highEnd > end : highEnd < end) end = highEnd;
     }
