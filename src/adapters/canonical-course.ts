@@ -38,6 +38,7 @@ import type {
   FhirR6Range,
   FhirRatio,
   ParseBatchResult,
+  NextDueDoseOptions,
   FhirCodeableConcept,
   FhirExtension,
   FhirR6Extension,
@@ -383,6 +384,9 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
   if (r) {
     const annotations = r.extension?.length ? timingAnnotations(r) : undefined;
     const native = r as NonNullable<FhirR6Timing["repeat"]>;
+    // The shared Timing bridge also owns independently supplied R5 offsets.
+    const bridged = t.modifierExtension && (native.startOffset === undefined || native.endOffset === undefined)
+      ? quantityTimingForWire(t as FhirR6Timing, "r6")?.repeat : undefined;
     out.recurrence = {
       count: r.count,
       countMax: r.countMax,
@@ -413,8 +417,8 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
       occurrenceCap: annotations?.occurrenceCap,
       clockWindow: annotations?.clockWindow,
       eventWindow: annotations?.eventWindow,
-      startOffset: measureFromWire(native.startOffset),
-      endOffset: measureFromWire(native.endOffset),
+      startOffset: measureFromWire(native.startOffset ?? bridged?.startOffset),
+      endOffset: measureFromWire(native.endOffset ?? bridged?.endOffset),
       provenance: record(r),
     };
     if (annotations?.sharedCount) out.recurrence.sharedCount = annotations.sharedCount;
@@ -1026,9 +1030,17 @@ export function isR6DosageInstruction(input: object): input is FhirR6DosageInstr
 }
 /** The known offset modifier carries an exact displacement. Qualified source
  * remains editable, but cannot license an unshifted exact execution. */
-function requireExactAdministrationOffset(a: CanonicalAdministration): CanonicalAdministration {
+function requireExactAdministrationOffset(
+  a: CanonicalAdministration, alternativeChoices?: NextDueDoseOptions["alternativeChoices"]
+): CanonicalAdministration {
   // A live native scalar, including zero, owns execution over retained source.
   if (typeof a.delayMinutes === "number" || !a.provenance || a.provenance.format === "syntax") return a;
+  // Only an explicit different branch can exclude this member. The engine
+  // retains group validation and selection; no missing choice implies a default.
+  if (a.choice && alternativeChoices) {
+    const selected = alternativeChoices[a.choice.groupId];
+    if (selected !== undefined && selected !== a.choice.branchId) return a;
+  }
   const source = a.provenance.data as Partial<FhirR6Dosage>;
   const retained = a.provenance.retained;
   const modifiers = retained && "modifierExtension" in retained ? retained.modifierExtension : source.modifierExtension;
@@ -1039,8 +1051,10 @@ function requireExactAdministrationOffset(a: CanonicalAdministration): Canonical
   return a;
 }
 
-function requireExactCourseAdministrationOffsets(course: CanonicalCourse): CanonicalCourse {
-  for (const stage of course.stages) for (const member of stage.administrations) requireExactAdministrationOffset(member);
+function requireExactCourseAdministrationOffsets(
+  course: CanonicalCourse, alternativeChoices?: NextDueDoseOptions["alternativeChoices"]
+): CanonicalCourse {
+  for (const stage of course.stages) for (const member of stage.administrations) requireExactAdministrationOffset(member, alternativeChoices);
   return course;
 }
 
@@ -1050,17 +1064,18 @@ export function inputToCanonical(
     | readonly FhirDosage[]
     | FhirR6DosageInstructionInput
     | ParseBatchResult
-    | CanonicalScheduleInput
+    | CanonicalScheduleInput,
+  alternativeChoices?: NextDueDoseOptions["alternativeChoices"]
 ): CanonicalScheduleInput {
   if (input && !Array.isArray(input)) {
-    if ("kind" in input && input.kind === "course") return requireExactCourseAdministrationOffsets(input as CanonicalCourse);
-    if ("kind" in input && input.kind === "administration") return requireExactAdministrationOffset(input as CanonicalAdministration);
-    if ("items" in input) return requireExactCourseAdministrationOffsets(input.meta.canonical.course ?? courseFromR6(input.fhirNext));
-    if (isR6DosageInstruction(input)) return requireExactCourseAdministrationOffsets(courseFromR6(input));
+    if ("kind" in input && input.kind === "course") return requireExactCourseAdministrationOffsets(input as CanonicalCourse, alternativeChoices);
+    if ("kind" in input && input.kind === "administration") return requireExactAdministrationOffset(input as CanonicalAdministration, alternativeChoices);
+    if ("items" in input) return requireExactCourseAdministrationOffsets(input.meta.canonical.course ?? courseFromR6(input.fhirNext), alternativeChoices);
+    if (isR6DosageInstruction(input)) return requireExactCourseAdministrationOffsets(courseFromR6(input), alternativeChoices);
   }
   if (Array.isArray(input)) {
     if (input.length && "kind" in input[0]) {
-      for (const member of input as CanonicalAdministration[]) requireExactAdministrationOffset(member);
+      for (const member of input as CanonicalAdministration[]) requireExactAdministrationOffset(member, alternativeChoices);
       return input as CanonicalAdministration[];
     }
     const rows = input as readonly FhirDosage[];
@@ -1071,19 +1086,19 @@ export function inputToCanonical(
         )
       )
     )
-      return requireExactCourseAdministrationOffsets(courseFromR5(rows));
+      return requireExactCourseAdministrationOffsets(courseFromR5(rows), alternativeChoices);
     return rows.map((row) => {
       const a = administrationFromR5(row);
       // Whole-course accounting conservatively reports persisted dosage
       // maxima as constraints; a standalone scalar retains its historical
       // exact single-row accounting contract.
       if (!a.safety && a.limits?.length) a.safety = { maximaDeclared: true };
-      return requireExactAdministrationOffset(a);
+      return requireExactAdministrationOffset(a, alternativeChoices);
     });
   }
   const raw = input as FhirDosage;
-  if (raw.modifierExtension?.some((e) => e.url === DOSAGE_DETAILS_R5_URL)) return requireExactCourseAdministrationOffsets(courseFromR5([raw]));
-  return requireExactAdministrationOffset(administrationFromR5(raw));
+  if (raw.modifierExtension?.some((e) => e.url === DOSAGE_DETAILS_R5_URL)) return requireExactCourseAdministrationOffsets(courseFromR5([raw]), alternativeChoices);
+  return requireExactAdministrationOffset(administrationFromR5(raw), alternativeChoices);
 }
 
 /** Projection helpers always overwrite modeled clinical fields, including
