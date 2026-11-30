@@ -17720,3 +17720,10 @@ The combined run exposed two overbroad locale changes. Date replacement now dist
 Exact zero offsets retain neutral event wording only when the typed event has no before/after relation. A shared timing-summary check preserves immediate before/after wording, including meal groups and before-sleep events; English and Thai keep the same event policy. The original seven directional-immediacy assertions remain unchanged. The new before-breakfast zero control now requires the same immediacy, while noon and with-breakfast zero controls retain neutral wording and all signed execution/wire checks stay active.
 
 Validation: all 79 focused checks across the six affected existing suites pass, including the nine integration failures and their provider/zero/signed oppositions; strict Node 24 source compilation passes. The original 0c6 full-run failure remains preserved. No full suite, installed replay or benchmark was rerun.
+
+
+### PR14 0c6 qualification followthrough — keep grouped UCUM comparisons consistent
+
+The combined qualification exposed nine grouped dose/cap comparisons where the B11 annotation change collapsed an annotated scalar group but left its unannotated equivalent grouped. Restrict singleton collapse to denominator groups in the shared comparison walk and process grouped spellings consistently. This keeps the supported hourly-rate fix while preserving scalar grouped identities, including the existing unresolved grouped-mg/grouped-g opposition. Original quantities and codes remain untouched.
+
+All 22 existing focused unit cases now pass: the nine failures, their grouped-unit oppositions and the annotated hourly-rate controls. The public-contract fixture now uses FhirPeriodUnit.Day and its strict check passes; strict source compilation also passes. The first followthrough attempt exposed the grouped-mass opposition and was narrowed without weakening its expectation. Both raw failures and corrections are retained in review4237-lexical. No new tests, full qualification or performance run was added.

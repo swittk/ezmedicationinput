@@ -2000,9 +2000,9 @@ const SNOMED_UNIT_BY_CODE = new Map<string, string>(
 /** Remove non-dimensional UCUM annotations for comparison only.
  * Callers retain their own terminology, supported-unit and case rules. */
 export function stripUcumAnnotations(code: string): string {
-  if (code.indexOf("{") < 0) return code;
+  if (code.indexOf("{") < 0 && code.indexOf("(") < 0) return code;
   let index = 0;
-  const stripGroup = (): string => {
+  const stripGroup = (denominator = false): string => {
     const units: string[] = [];
     const groupStart = index;
     let start = index, factorStart = index, factor = "";
@@ -2015,11 +2015,13 @@ export function stripUcumAnnotations(code: string): string {
         if (end >= 0) { index = end; continue; }
       }
       if (char === "(") {
+        const groupedDenominator = denominator || code[index - 1] === "/";
         index++;
-        const group = stripGroup();
-        // An annotation-only factor can leave a singleton group such as (h).
-        // Keep boundaries around products and quotients with substantive dimensions.
-        if (group) factor += code[index] === ")" && !group.includes(".") && !group.includes("/")
+        const group = stripGroup(groupedDenominator);
+        // A singleton denominator such as (h) shares the bare rate dimension.
+        // Scalar groups keep their existing comparison identity, while products
+        // and quotients retain their substantive dimensional boundaries.
+        if (group) factor += groupedDenominator && code[index] === ")" && !group.includes(".") && !group.includes("/")
           ? group : "(" + group + (code[index] === ")" ? ")" : "");
         continue;
       }

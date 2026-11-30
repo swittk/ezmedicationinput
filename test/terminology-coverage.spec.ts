@@ -1134,7 +1134,7 @@ describe("annotated singleton UCUM groups retain the supported hourly rate", () 
     for (const dosage of [native, projected.fhir, projected.fhirNext]) {
       const snapshot = JSON.stringify(dosage);
       expect(calculateTotalUnits({ dosage, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
-        timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(20);
+        timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(20);
       expect(projectCanonicalCourse(importCanonicalCourse(dosage)).fhir[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
       expect(JSON.stringify(dosage)).toBe(snapshot);
     }
