@@ -9808,3 +9808,109 @@ describe("preposed instruction guard groups", () => {
     expect(JSON.stringify(graph)).toBe(before);
   });
 });
+
+describe("coordinated Time relation boundaries", () => {
+  const fixtures = [
+    { time: "at 08:00 and 20:00", vehicle: "with water", facts: [["08:00:00", AdviceRelation.On, "08:00"], ["20:00:00", AdviceRelation.On, "20:00"]], phrase: "at 08:00:00 at 20:00:00" },
+    { time: "at 08:00 and at 20:00", vehicle: "with water", facts: [["08:00:00", AdviceRelation.On, "08:00"], ["20:00:00", AdviceRelation.On, "20:00"]], phrase: "at 08:00:00 at 20:00:00" },
+    { time: "at 08:00 and 20:00", vehicle: "without water", facts: [["08:00:00", AdviceRelation.On, "08:00"], ["20:00:00", AdviceRelation.On, "20:00"]], phrase: "at 08:00:00 at 20:00:00" },
+    { time: "after breakfast and after dinner", vehicle: "with water", facts: [["CM", AdviceRelation.After, "breakfast"], ["CV", AdviceRelation.After, "dinner"]], phrase: "after breakfast after dinner" },
+    { time: "at 08:00 or 20:00", vehicle: "with water", facts: [["08:00 or 20:00", AdviceRelation.On, "08:00 or 20:00"]], phrase: "at 08:00 or 20:00" },
+    { time: "at 08:00 or at 20:00", vehicle: "with water", facts: [["08:00 or at 20:00", AdviceRelation.On, "08:00 or at 20:00"]], phrase: "at 08:00 or at 20:00" },
+    { time: "at 08:00 or 20:00", vehicle: "", facts: [["08:00 or 20:00", AdviceRelation.On, "08:00 or 20:00"]], phrase: "at 08:00 or 20:00" },
+    { time: "at 08:00 and 20:00", vehicle: "", facts: [["08:00:00", AdviceRelation.On, "08:00"], ["20:00:00", AdviceRelation.On, "20:00"]], phrase: "at 08:00:00 at 20:00:00" },
+    { time: "at 08:00", vehicle: "with water", facts: [["08:00:00", AdviceRelation.On, "08:00"]], phrase: "at 08:00:00" }
+  ] as const;
+  it.each(fixtures.flatMap(fixture => ["native", "r5", "r6"].map(form => ({ ...fixture, form }))))(
+    "retains $time before $vehicle in $form", ({ time, vehicle, facts, phrase, form }) => {
+      const source = `Rinse mouth ${time}${vehicle ? " " + vehicle : ""}`;
+      const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+      const input = form === "native" ? parsed.meta.canonical.course! : JSON.parse(JSON.stringify(form === "r5" ? parsed.fhir : parsed.fhirNext));
+      const before = JSON.stringify(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.length ?? 0).toBe(0);
+      const graph = members[0].syntax!.instructionGraph!, frame = graph.actions[0];
+      expect(graph.actions).toHaveLength(1);
+      expect(frame.predicate.lemma).toBe("rinse_mouth");
+      const times = frame.args.filter(arg => arg.role === AdviceArgumentRole.Time);
+      expect(times.map(arg => [arg.normalized, arg.relation, arg.text])).toEqual(facts);
+      for (const argument of times) {
+        expect(source.slice(argument.span!.start, argument.span!.end)).toBe(argument.text);
+        if (vehicle) expect(argument.span!.end).toBeLessThan(source.indexOf(vehicle));
+      }
+      const substances = frame.args.filter(arg => arg.role === AdviceArgumentRole.Substance);
+      expect(substances).toHaveLength(vehicle ? 1 : 0);
+      if (vehicle) {
+        expect(substances[0]).toMatchObject({ text: "water", normalized: "water", relation: vehicle.startsWith("without") ? AdviceRelation.Without : AdviceRelation.With });
+        expect(source.slice(substances[0].span!.start, substances[0].span!.end)).toBe("water");
+      }
+      if (time.includes(" or ")) expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(`Rinse mouth${vehicle ? " " + vehicle : ""} ${phrase}.`);
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      for (const term of time.includes("breakfast") ? ["หลังอาหารเช้า", "หลังอาหารเย็น"] : time.includes("20:00") ? ["08:00", "20:00"] : ["08:00"])
+        expect(thai.split(term), thai).toHaveLength(2);
+      if (vehicle) expect(thai).toContain(vehicle.startsWith("without") ? "โดยไม่ใช้น้ำ" : "ด้วยน้ำ");
+      expect(graph.sourceText).toBe(source);
+      expect(parsed.input).toBe(source);
+      expect(parsed.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  );
+});
+
+describe("negated amountless typed accompaniment", () => {
+  const fixtures = [
+    { relation: AdviceRelation.With, negated: true, object: false, frameRelation: false },
+    { relation: AdviceRelation.Without, negated: true, object: false, frameRelation: false },
+    { relation: AdviceRelation.With, negated: true, object: false, frameRelation: true },
+    { relation: AdviceRelation.With, negated: true, object: true, frameRelation: false },
+    { relation: AdviceRelation.With, negated: false, object: false, frameRelation: false },
+    { relation: AdviceRelation.Without, negated: false, object: false, frameRelation: false },
+    { relation: undefined, negated: true, object: true, frameRelation: false }
+  ];
+  it.each(fixtures.flatMap(fixture => ["native", "r5", "r6"].map(form => ({ ...fixture, form }))))(
+    "keeps $relation with negation=$negated / object=$object / frame relation=$frameRelation in $form", fixture => {
+      const { relation, negated, object, frameRelation, form } = fixture;
+      const frame: AdviceFrame = { force: AdviceForce.Instruction, polarity: negated ? AdvicePolarity.Negate : AdvicePolarity.Affirm,
+        predicate: { lemma: "chew", display: "Chew", realizer: "relation-duration", i18n: { th: "เคี้ยว" } },
+        sourceText: "", span: { start: 0, end: 0 }, ...(frameRelation ? { relation } : {}), args: [
+          ...(object ? [{ role: AdviceArgumentRole.Object, text: "the tablet", normalized: "tablet", i18n: { en: "the tablet", th: "ยาเม็ด" } }] : []),
+          ...(relation ? [{ role: AdviceArgumentRole.Substance, text: "food", normalized: "food", i18n: { en: "food", th: "อาหาร" }, ...(frameRelation ? {} : { relation }) }] : [])
+        ] };
+      const graph: CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en", actions: [frame] };
+      const savedGraph = JSON.stringify(graph), r5: FhirDosage[] = [{ extension: [buildInstructionGraphExtension(graph)!] }], r6 = toDosageDetails(r5);
+      const input = form === "native" ? importCanonicalCourse(r6) : JSON.parse(JSON.stringify(form === "r5" ? r5 : r6));
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      const reopened = member.syntax!.instructionGraph!.actions[0];
+      expect(reopened.polarity).toBe(frame.polarity);
+      expect(reopened.args).toHaveLength(frame.args.length);
+      expect(reopened.args.some(arg => arg.quantity)).toBe(false);
+      expect(member.amounts?.length ?? 0).toBe(0);
+      if (relation) {
+        const substance = reopened.args.find(arg => arg.role === AdviceArgumentRole.Substance)!;
+        expect(substance.relation ?? reopened.relation).toBe(relation);
+        expect(substance.text).toBe("food");
+      }
+      const english = `${negated ? "Do not chew" : "Chew"}${object ? " the tablet" : ""}${relation ? " " + relation + " food" : ""}.`;
+      const thai = `${negated ? "ห้าม" : ""}เคี้ยว${object ? "ยาเม็ด" : ""}${relation ? (relation === AdviceRelation.With ? "ด้วย" : "โดยไม่ใช้") + "อาหาร" : ""}.`;
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(english);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(thai);
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(graph)).toBe(savedGraph);
+    }
+  );
+  it("passes the completed accompaniment to the registered negation provider", () => {
+    const original = getInstructionActionLocaleAdapter("en"), calls: Array<string | undefined> = [];
+    registerInstructionActionLocaleAdapter({ ...original, renderNegated(input, complete) {
+      calls.push(complete); return original.renderNegated(input, complete);
+    } });
+    try {
+      const frame: AdviceFrame = { force: AdviceForce.Instruction, polarity: AdvicePolarity.Negate,
+        predicate: { lemma: "chew", display: "Chew", realizer: "relation-duration" }, sourceText: "", span: { start: 0, end: 0 },
+        args: [{ role: AdviceArgumentRole.Substance, text: "food", normalized: "food", relation: AdviceRelation.With }] };
+      expect(realizeInstructionAction(frame, "en")).toBe("Do not chew with food");
+      expect(calls).toEqual(["Chew with food"]);
+    } finally { registerInstructionActionLocaleAdapter(original); }
+  });
+});

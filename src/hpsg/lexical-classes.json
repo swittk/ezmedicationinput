@@ -744,6 +744,7 @@
     "an"
   ],
   "doseNumberWords": {
+    "zero": 0,
     "a": 1,
     "an": 1,
     "one": 1,

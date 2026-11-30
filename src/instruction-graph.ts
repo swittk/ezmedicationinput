@@ -657,6 +657,18 @@ function timeArgumentsFromParts(
   nominalComplement = false, complete = false
 ): AdviceArgument[] | undefined {
   const members = argumentCoordinationMembers(parts, start, endExclusive);
+  let coordinatedEnd = endExclusive;
+  // Bound the Time daughters before selecting their connective. A later
+  // nominal relation owns its own words and any coordination within them.
+  if (members.length > 1) for (let index = 0; index < members.length; index++) {
+    const member = members[index];
+    const overt = resolveActionRelationSurfaceByGrammarFeature(key(parts[member.start]), "timeComplement");
+    const nextRelation = relationIndex(parts, member.start + (overt ? 1 : 0), member.end, options);
+    if (nextRelation < 0) continue;
+    member.end = coordinatedEnd = nextRelation;
+    members.length = index + 1;
+    break;
+  }
   const alternative = members.some(member => coordinationConnectorKind(member.connector) === "disjunction");
   // Temporal activity relations already retain a complete opaque choice.
   if (alternative && relationHasGrammarFeature(relation, "activityFallback")) return undefined;
@@ -681,7 +693,7 @@ function timeArgumentsFromParts(
     // A licensed choice is one complete temporal complement, never a list
     // of conjunctive event obligations. Keep its original connective.
     if (alternative) {
-      const bounds = semanticArgumentBounds(parts, start, endExclusive);
+      const bounds = semanticArgumentBounds(parts, start, coordinatedEnd);
       const complete = argumentFromParts(parts, bounds.start, bounds.endExclusive,
         input, AdviceArgumentRole.Time, options);
       return complete ? [{ ...complete, role: AdviceArgumentRole.Time, relation,
@@ -838,7 +850,6 @@ function relationIndex(parts: Lexeme[], start: number, endExclusive: number, opt
 // sharing the registered cardinal meanings with ordinary HPSG quantities.
 const INSTRUCTION_NUMBER_WORDS = new Map(DOSE_NUMBER_WORDS);
 for (const article of INSTRUCTION_NOMINAL_ARTICLES) INSTRUCTION_NUMBER_WORDS.delete(article);
-INSTRUCTION_NUMBER_WORDS.set("zero", 0);
 
 interface InstructionQuantityUnitMatch { unit: string; endExclusive: number; }
 
@@ -4953,6 +4964,9 @@ function realizeAction(
   const realized = negated ? adapter.renderNegated(input, genericText ??
       (realizerKey === "mix-substance" || realizerKey === "amount-duration" || realizerKey === "site-relation" ||
         realizerKey === "object-amount-material" ||
+        realizerKey === "relation-duration" && frame.args.some(arg =>
+          arg.role === AdviceArgumentRole.Substance &&
+          relationHasSemanticClass(arg.relation ?? frame.relation, "accompaniment")) ||
         (realizerKey === "relation-duration" || realizerKey === "object-time") && firstArguments[AdviceArgumentRole.Amount]?.quantity
           ? adapter.render(realizerKey, input) : undefined))
     : genericText ?? adapter.render(realizerKey, input) ?? DEFAULT_ACTION_REALIZER(input);
