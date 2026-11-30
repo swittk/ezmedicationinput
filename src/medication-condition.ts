@@ -82,14 +82,19 @@ export interface MedicationGuardLeadLexeme {
 export function medicationGuardLeadLexeme(source: string, licensedConsequent = false,
   lexicon = medicationConditionLexicalFeatures()): MedicationGuardLeadLexeme | undefined {
   const explicit = lexicon.guardLead.exec(source);
-  const numeric = explicit ? undefined : lexicon.numericGuard.exec(source);
-  const day = explicit || numeric ? undefined : lexicon.contextDayGuard.exec(source);
+  const numeric = lexicon.numericGuard.exec(source);
+  const day = lexicon.contextDayGuard.exec(source);
   const circumstance = licensedConsequent ? lexicon.circumstantialGuard.exec(source) : undefined;
   const bare = licensedConsequent ? lexicon.bareLead.exec(source) : undefined;
-  const lead = explicit ?? numeric ?? day ?? circumstance ?? bare;
+  let lead = explicit ?? numeric ?? day ?? circumstance ?? bare;
   if (!lead) return undefined;
+  // Source order owns independent guards; marker precedence only breaks ties.
+  if (numeric && numeric.index < lead.index) lead = numeric;
+  if (day && day.index < lead.index) lead = day;
+  if (circumstance && circumstance.index < lead.index) lead = circumstance;
+  if (bare && bare.index < lead.index) lead = bare;
   return { start: lead.index, end: lead.index + lead[0].length,
-    marker: lexicon.unlessLead.test(lead[0]) ? "unless" : explicit ? "only-if" : "if",
+    marker: lexicon.unlessLead.test(lead[0]) ? "unless" : lead === explicit ? "only-if" : "if",
     ...(lead === circumstance ? { circumstantial: true as const } : {}) };
 
 }

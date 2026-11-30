@@ -4809,10 +4809,19 @@ describe("review language event offset direction", () => {
 describe("independent guarded alternative scopes", () => {
   const choice = "Take 2 tablets at bedtime only if systolic BP > 100; otherwise take 1 tablet at bedtime";
   const independent = "Take 1 tablet in the morning only if systolic BP > 120";
+  const numericChoice = "If systolic BP > 100, take 2 tablets at bedtime; otherwise take 1 tablet at bedtime";
   const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
     durationValue: 1, durationUnit: "d", timeZone: "UTC" } as const;
   it.each([
     { name: "single choice", source: choice, selected: 0, fallback: 1 },
+    { name: "numeric guard before explicit postposed", source: numericChoice + "; " + independent,
+      selected: 0, fallback: 1, independent: 2 },
+    { name: "numeric guard before explicit fronted", source: numericChoice + "; Only if systolic BP > 120, take 1 tablet in the morning",
+      selected: 0, fallback: 1, independent: 2 },
+    { name: "postposed numeric guard before explicit", source: "Take 2 tablets at bedtime if systolic BP > 100; otherwise take 1 tablet at bedtime; " + independent,
+      selected: 0, fallback: 1, independent: 2 },
+    { name: "explicit guard before numeric", source: choice + "; If systolic BP > 120, take 1 tablet in the morning",
+      selected: 0, fallback: 1, independent: 2 },
     { name: "earlier guard", source: independent + "; " + choice, selected: 1, fallback: 2, independent: 0 },
     { name: "earlier fronted guard", source: "Only if systolic BP > 120, take 1 tablet in the morning; " + choice,
       selected: 1, fallback: 2, independent: 0 },

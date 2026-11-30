@@ -17226,3 +17226,10 @@ Eleven controls cover capped/uncapped/ranged original allowances, timed and no-c
 ## 2026-11-30 — Preserve ordinary reverse-conversion output shape
 
 The complete-output performance preflight found that adding administration maximum support also created an own maxDosePerAdministration field with an undefined value on ordinary reverse-converted schedule syntax. Emit this optional field only when an administration maximum exists, and clear a stale inherited syntax value when the native limits no longer contain it. The existing native-to-syntax owner retains defined limits without changing the frozen complete-output comparator or ordinary clinical meaning. The adverse preflight is preserved. The rebuilt correction passes all 28 frozen complete-output workflows; full qualification follows on the corrected candidate.
+
+
+## 2026-11-30 — Keep mixed guard markers in authored order
+
+An earlier numeric IF was skipped when a later independent instruction used ONLY IF, causing the first conditional dose and its fallback to lose their intended scope. The shared registered guard-lead selector now chooses the earliest source position and retains existing lexical precedence only for a tie. Marker classification follows the selected match. This keeps scope in the existing typed guard construction without another condition parser or new caller restrictions.
+
+Three ordinary numeric-before-explicit cases failed before correction; the reverse order was already sound. Four added source controls assert the actual doses, distinct choice branches and independent predicate across native, fresh R5 and fresh R6, including threshold, unknown-condition and explicit-choice opposition. All 24 focused controls and all 1,895 tests in clinical correctness, primary R6 and advanced composition pass. Ordinary no-guard recognition retains the same lexical probes; full candidate qualification and practical paired performance remain required.
