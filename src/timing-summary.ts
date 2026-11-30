@@ -113,25 +113,29 @@ export function timingCodingFromSig(
 ): { system: string; code: string } | undefined {
   const normalized = code?.toUpperCase();
   if (!normalized || !FHIR_GTS_TIMING_CODES.has(normalized)) return undefined;
-  // A standard cadence describes the complete recurrence. A finite count is
-  // not a repeat bound; keep its shorthand without claiming an unrestricted GTS.
+  const coding = { system: FHIR_GTS_TIMING_SYSTEM, code: normalized };
+  const meaning = timingCodeMeaning(coding);
+  // Free SIG event shorthand must first have the standard code's meaning.
+  // A restriction cannot grant an identity that the shorthand never had.
+  if (meaning !== normalized) {
+    const events = TIMING_ABBREVIATIONS[normalized.toLowerCase()]?.when;
+    if (events?.length !== 1 || events[0] !== meaning) return undefined;
+  }
+  // Counts, explicit dates and daily windows restrict the recurrence itself.
+  // Ordinary course bounds alone do not change its standard cadence identity.
   if (schedule?.count !== undefined || schedule?.countMax !== undefined ||
-      schedule?.sharedCount?.count !== undefined || schedule?.sharedCount?.countMax !== undefined)
+      schedule?.sharedCount?.count !== undefined || schedule?.sharedCount?.countMax !== undefined ||
+      schedule?.calendarEvents?.length || schedule?.clockWindow || schedule?.eventWindow)
     return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
   // Authored clocks or a calendar subset retain the same local-code map key.
   if ((schedule?.dayOfWeek?.length || schedule?.dayOfMonth?.length || schedule?.timeOfDay?.length) &&
       (TIMING_CODE_DAILY_FREQUENCIES[normalized] || TIMING_CODE_HOURLY_PERIODS[normalized] ||
         normalized === "WK" || normalized === "MO"))
     return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
-  const coding = { system: FHIR_GTS_TIMING_SYSTEM, code: normalized };
-  const meaning = timingCodeMeaning(coding);
   const standardEvents = timingPreviewDescriptor(meaning ?? normalized)?.when;
   if (schedule?.when?.some(event => !standardEvents?.includes(event)))
     return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
-  if (meaning === normalized) return coding;
-  // Compare an event shorthand through its registered event, not its label.
-  const events = TIMING_ABBREVIATIONS[normalized.toLowerCase()]?.when;
-  return events?.length === 1 && events[0] === meaning ? coding : undefined;
+  return coding;
 }
 
 const MORNING_TIMING_PREVIEW: typeof TIMING_ABBREVIATIONS[string] = {

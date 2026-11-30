@@ -587,6 +587,15 @@ describe("focused review lexical site identity", () => {
     expect(resolveBodySitePhrase("inside painful left ear")?.spatialRelation?.targetCoding).toBeUndefined();
   });
 
+  it("keeps the known internal route for a coded custom focused target without a route hint", () => {
+    const coding = { system: "urn:clinic:site", code: "custom-left-ear", display: "Left ear" };
+    const parsed = parseSig("Instill 1 drop inside the left ear only daily", {
+      siteCodeMap: { "left ear": { coding } }
+    });
+    expect(parsed.fhir.route?.coding?.[0]?.code).toBe(RouteCode["Otic route"]);
+    expect(parsed.meta.canonical.clauses[0].site?.spatialRelation?.targetCoding).toMatchObject(coding);
+  });
+
   it("retains external-locative and registered finer-site route ownership", () => {
     const external = parseSig("Apply 0.2 g of cream outside the left ear only");
     expect(external.fhir.route?.coding?.[0]?.code).not.toBe(RouteCode["Otic route"]);

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { filterLocalizedWhenEvents } from "../src/localized-timing";
-import { EventTiming } from "../src/types";
+import { EventTiming, FhirPeriodUnit } from "../src/types";
 import { timingCodingFromSig, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYSTEM } from "../src/timing-summary";
-import { parseSig } from "../src";
+import { parseSig, toDosageDetails, toFhirR5Dosages } from "../src";
+import { getTimingClockWindow, getTimingEventWindow } from "../src/fhir";
 import { findMedicationDateListSpans, parseMedicationDateListAt } from "../src/date-interpretation";
 
 describe("filterLocalizedWhenEvents", () => {
@@ -98,5 +99,59 @@ describe("focused review prepared date grammar", () => {
       expect(parseMedicationDateListAt("January 5, 2026 and January 6, 2026", 0, undefined, true)?.events)
         .toEqual(spans[0].events);
     }
+  });
+});
+
+
+describe("restricted generated timing identity", () => {
+  it("keeps authored calendar dates beside a local AM identity", () => {
+    const parsed = parseSig("Take 1 tablet AM on January 5, 2026 and January 7, 2026");
+    const dates = ["2026-01-05", "2026-01-07"];
+    expect(parsed.meta.canonical.course!.stages[0].administrations[0].schedule?.explicitEvents).toEqual(dates);
+    for (const dosage of [parsed.fhir[0], parsed.fhirNext.step[0].component[0]]) {
+      expect(dosage.timing?.event).toEqual(dates);
+      expect(dosage.timing?.code).toEqual({
+        coding: [{ system: SIG_TIMING_SHORTHAND_SYSTEM, code: "AM" }], text: "AM"
+      });
+    }
+  });
+
+  it.each([
+    { source: "Take 1 tablet q3h while awake.", field: "eventWindow" as const,
+      window: { start: EventTiming.Wake, end: EventTiming["Before Sleep"] }, read: getTimingEventWindow },
+    { source: "Take 1 tablet q3h from 07:00 to 19:00 for 7 days.", field: "clockWindow" as const,
+      window: { start: "07:00:00", end: "19:00:00", endInclusive: true }, read: getTimingClockWindow }
+  ])("retains the restricting window beside local Q3H: $source", fixture => {
+    const parsed = parseSig(fixture.source);
+    expect(parsed.meta.canonical.course!.stages[0].administrations[0].schedule?.recurrence?.[fixture.field])
+      .toEqual(fixture.window);
+    for (const dosage of [parsed.fhir[0], parsed.fhirNext.step[0].component[0]]) {
+      expect(fixture.read(dosage.timing?.repeat)).toEqual(fixture.window);
+      expect(dosage.timing?.code).toEqual({
+        coding: [{ system: SIG_TIMING_SHORTHAND_SYSTEM, code: "Q3H" }], text: "Q3H"
+      });
+    }
+  });
+
+  it.each([
+    ["Take 1 tablet AM", "AM"],
+    ["Take 1 tablet q3h", "Q3H"],
+    ["Take 1 tablet q3h for 7 days", "Q3H"]
+  ])("keeps unrestricted timing or course bounds alone standard: %s", (source, code) => {
+    const parsed = parseSig(source);
+    for (const dosage of [parsed.fhir[0], parsed.fhirNext.step[0].component[0]]) {
+      expect(dosage.timing?.code?.coding).toEqual([{ system: FHIR_GTS_TIMING_SYSTEM, code }]);
+    }
+  });
+
+  it("preserves an independently authored standard coding with explicit dates", () => {
+    const code = { coding: [{ system: FHIR_GTS_TIMING_SYSTEM, code: "QD" }], text: "Clinician-authored daily code" };
+    const input = { timing: { code, event: ["2026-01-05", "2026-01-07"],
+      repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+    const before = structuredClone(input);
+    const r6 = toDosageDetails([input]);
+    expect(r6.step[0].component[0].timing?.code).toEqual(code);
+    expect(toFhirR5Dosages(r6)[0].timing?.code).toEqual(code);
+    expect(input).toEqual(before);
   });
 });

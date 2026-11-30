@@ -292,6 +292,17 @@ function trimBraceRange(
   return { start, end };
 }
 
+/** A coded custom anatomy may omit a hint while retaining its known focus.
+ * Uncoded or finer definitions never borrow a whole anatomy's route. */
+function routeHintFromAnatomy(
+  definition: BodySiteDefinition | undefined, canonical: string, internal = false
+): RouteCode | undefined {
+  const direct = (internal ? definition?.internalRouteHint : undefined) ?? definition?.routeHint;
+  if (direct || !definition?.coding?.code) return direct;
+  const stock = resolveBodySiteAnatomyDefinition(canonical);
+  return (internal ? stock?.internalRouteHint : undefined) ?? stock?.routeHint;
+}
+
 /**
  * A typed internal locative can inherit the route of its anatomical target:
  * for example, a product placed INSIDE an ocular site uses the ocular route.
@@ -302,12 +313,12 @@ function routeHintForSite(
   resolved: ResolvedBodySitePhrase | undefined, customSiteMap?: Record<string, BodySiteDefinition>
 ): RouteCode | undefined {
   const definition = resolved?.definition ?? DEFAULT_BODY_SITE_SNOMED[resolved?.canonical ?? ""];
-  const direct = definition?.routeHint;
+  const direct = routeHintFromAnatomy(definition, resolved?.resolutionCanonical ?? resolved?.canonical ?? "");
   if (direct) return direct;
   const features = resolved?.features;
   if (features?.kind !== "locative" || features.relation !== "inside") return undefined;
   const selected = resolveBodySiteAnatomyDefinition(features.target.canonical, customSiteMap);
-  if (selected) return selected.internalRouteHint ?? selected.routeHint;
+  if (selected) return routeHintFromAnatomy(selected, features.target.canonical, true);
   const target = features.target.kind === "nominal"
     ? features.target.canonical
     : features.target.whole.canonical;
@@ -316,8 +327,9 @@ function routeHintForSite(
   // class, not the entire source phrase ("the left lower eyelid").
   const words = target.split(" ");
   const nounStart = BODY_SITE_BARE_NOMINAL_PREFIXES.has(words[0]) ? 1 : 0;
-  const anatomy = resolveBodySiteAnatomyDefinition(words.slice(nounStart).join(" "), customSiteMap);
-  return anatomy?.internalRouteHint ?? anatomy?.routeHint;
+  const canonical = words.slice(nounStart).join(" ");
+  const anatomy = resolveBodySiteAnatomyDefinition(canonical, customSiteMap);
+  return routeHintFromAnatomy(anatomy, canonical, true);
 }
 
 function shouldUseSiteRouteHint(sourceText: string, routeHint: RouteCode | undefined): routeHint is RouteCode {
