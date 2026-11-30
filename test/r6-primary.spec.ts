@@ -38,7 +38,7 @@ import {
 } from "../src/dosage-course";
 
 import { COURSE_CYCLE_COUNT_EXTENSION_URL } from "../src/dosage-course";
-import { getQuantityComparator, quantityForR5, quantityFromR5, simpleQuantityForR5, quantityAnnotationExtensions } from "../src/fhir-quantity-operator";
+import { DOSAGE_RECONCILIATION_SOURCE_URL, getQuantityComparator, quantityForR5, quantityFromR5, simpleQuantityForR5, quantityAnnotationExtensions } from "../src/fhir-quantity-operator";
 import { getDoseQuantityUnit } from "../src/maps";
 import { getPrimitiveTranslation, mergeTranslationPrimitiveElement } from "../src/fhir-translations";
 
@@ -9440,5 +9440,121 @@ describe("registered condition wording in R6 projection", () => {
       expect(JSON.stringify(predicate)).toBe(saved);
       expect(JSON.stringify(parsed)).toBe(parsedSaved);
     } finally { registerSigLocalization(original); }
+  });
+});
+
+
+describe("qualified administration offset execution boundary", () => {
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  const note = { url: "urn:clinic:offset-note", valueString: "Retain authored uncertainty" };
+  const codes = { "~": "100000000055", ">=": "100000000053" };
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
+  const base = (): FhirR6Dosage => ({
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"],
+      boundsDuration: { value: 2, code: "d", unit: "d" } } }
+  });
+  const quantity = (value: number): import("../src/types").FhirR6Quantity => ({
+    id: "offset-quantity", value, _value: { id: "offset-value" }, code: "min", unit: "min",
+    system: "http://unitsofmeasure.org", extension: [fresh(note)]
+  });
+  const offset = (row: FhirDosage | FhirR6Dosage) => row.modifierExtension?.find(value => value.url === ADMINISTRATION_OFFSET_EXTENSION_URL);
+  const qualified = (operator: keyof typeof codes, representation: "ema" | "native") => {
+    const value = quantity(30);
+    if (representation === "native") value.comparator = operator;
+    else value.extension!.push({ url: EMA_QUANTITY_COMPARATOR_EXTENSION_URL,
+      valueCoding: { system: EMA_QUANTITY_OPERATOR_SYSTEM, code: codes[operator] } });
+    const row = { ...base(), modifierExtension: [{ id: "offset-marker", url: ADMINISTRATION_OFFSET_EXTENSION_URL, valueQuantity: value }] };
+    const input: FhirDosage | FhirR6DosageInstruction = representation === "ema" ? row as FhirDosage : { step: [{ component: [row] }] };
+    return { row, input };
+  };
+  const fixtures = (["~", ">="] as const).flatMap(operator => (["ema", "native"] as const).map(representation => ({ operator, representation })));
+  const forms = ["raw", "fresh-r5", "fresh-r6", "native-course", "native-administration", "native-array"] as const;
+  it.each(fixtures)("preserves the active $representation $operator offset without inventing an exact scalar", ({ operator, representation }) => {
+    const { row, input } = qualified(operator, representation), before = JSON.stringify(input);
+    const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    expect(native.stages[0].administrations[0].delayMinutes).toBeUndefined();
+    for (const wire of [row, fresh(projected.fhir[0]), fresh(projected.fhirNext.step[0].component[0])]) {
+      const marker = offset(wire), value = marker!.valueQuantity!;
+      expect(marker!.id).toBe("offset-marker");
+      expect(value).toMatchObject({ id: "offset-quantity", value: 30, code: "min", _value: { id: "offset-value" } });
+      expect(value.extension).toContainEqual(note);
+      expect(getQuantityComparator(value)).toBe(operator);
+      expect(getAdministrationOffsetMinutes(wire)).toBeUndefined();
+    }
+    for (const reopened of [fresh(projected.fhir), fresh(projected.fhirNext)])
+      expect(importCanonicalCourse(reopened).stages[0].administrations[0].delayMinutes).toBeUndefined();
+    expect(JSON.stringify(input)).toBe(before);
+  });
+  it.each(fixtures.flatMap(fixture => forms.map(form => ({ ...fixture, form }))))(
+    "refuses exact execution of $representation $operator in $form", ({ operator, representation, form }) => {
+      const { input } = qualified(operator, representation), native = importCanonicalCourse(input);
+      const member = native.stages[0].administrations[0], projected = projectCanonicalCourse(native);
+      const views: Record<typeof forms[number], Parameters<typeof nextDueDoses>[0]> = {
+        raw: input, "fresh-r5": fresh(projected.fhir), "fresh-r6": fresh(projected.fhirNext),
+        "native-course": native, "native-administration": member, "native-array": [member]
+      };
+      const value = views[form], before = JSON.stringify(value);
+      expect(() => nextDueDoses(value, query)).toThrow(/qualified administration offset/i);
+      expect(() => calculateTotalUnits({ dosage: value, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(/qualified administration offset/i);
+      expect(JSON.stringify(value)).toBe(before);
+    }
+  );
+  it.each([0, 5].flatMap(minutes => [false, true].map(equality => ({ minutes, equality })) ))(
+    "executes exact $minutes minutes with equality metadata $equality", ({ minutes, equality }) => {
+      const value = quantity(minutes);
+      if (equality) value.extension!.push({ url: EMA_QUANTITY_COMPARATOR_EXTENSION_URL,
+        valueCoding: { system: EMA_QUANTITY_OPERATOR_SYSTEM, code: "100000000049" } });
+      const row = { ...base(), modifierExtension: [{ url: ADMINISTRATION_OFFSET_EXTENSION_URL, valueQuantity: value }] } as FhirDosage;
+      const before = JSON.stringify(row), native = importCanonicalCourse(row), projected = projectCanonicalCourse(native);
+      expect(getAdministrationOffsetMinutes(row)).toBe(minutes);
+      expect(native.stages[0].administrations[0].delayMinutes).toBe(minutes);
+      const expected = [1, 2].map(day => `2027-01-0${day}T08:${minutes === 0 ? "00" : "05"}:00+00:00`);
+      for (const input of [row, native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+        const saved = JSON.stringify(input);
+        expect(nextDueDoses(input, query)).toEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+        expect(JSON.stringify(input)).toBe(saved);
+      }
+      expect(JSON.stringify(row)).toBe(before);
+    }
+  );
+  it.each([undefined, 5])("ignores archived qualification beside an active delay of %s", minutes => {
+    const archived = offset(qualified("~", "native").row)!;
+    const row = { ...base(), extension: [{ url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [archived] }],
+      ...(minutes === undefined ? {} : { modifierExtension: [{ url: ADMINISTRATION_OFFSET_EXTENSION_URL, valueQuantity: quantity(minutes) }] }) } as FhirDosage;
+    const before = JSON.stringify(row), native = importCanonicalCourse(row), projected = projectCanonicalCourse(native);
+    expect(native.stages[0].administrations[0].delayMinutes).toBe(minutes);
+    for (const input of [row, native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const saved = JSON.stringify(input);
+      expect(nextDueDoses(input, query)).toEqual([1, 2].map(day => `2027-01-0${day}T08:${minutes === 5 ? "05" : "00"}:00+00:00`));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(row)).toBe(before);
+  });
+  it.each([0, 5])("keeps an authored native delay of %i authoritative over retained source qualification", minutes => {
+    const native = importCanonicalCourse(qualified("~", "native").input);
+    const member = native.stages[0].administrations[0];
+    member.delayMinutes = minutes;
+    for (const input of [native, member, [member]]) {
+      const before = JSON.stringify(input);
+      expect(nextDueDoses(input, query)).toEqual([1, 2].map(day => `2027-01-0${day}T08:${minutes === 0 ? "00" : "05"}:00+00:00`));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("keeps the existing absent-marker and unsupported-unit dispositions", () => {
+    for (const modifierExtension of [undefined, [{ url: ADMINISTRATION_OFFSET_EXTENSION_URL,
+      valueQuantity: { value: 30, code: "mg", comparator: ">=" as const } }]]) {
+      const row = { ...base(), modifierExtension } as FhirDosage;
+      const before = JSON.stringify(row), native = importCanonicalCourse(row);
+      expect(getAdministrationOffsetMinutes(row)).toBeUndefined();
+      expect(native.stages[0].administrations[0].delayMinutes).toBeUndefined();
+      expect(nextDueDoses(row, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: row, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      expect(JSON.stringify(row)).toBe(before);
+    }
   });
 });

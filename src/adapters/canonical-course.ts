@@ -1024,6 +1024,26 @@ export function isR6DosageInstruction(input: object): input is FhirR6DosageInstr
   }
   return false;
 }
+/** The known offset modifier carries an exact displacement. Qualified source
+ * remains editable, but cannot license an unshifted exact execution. */
+function requireExactAdministrationOffset(a: CanonicalAdministration): CanonicalAdministration {
+  // A live native scalar, including zero, owns execution over retained source.
+  if (typeof a.delayMinutes === "number" || !a.provenance || a.provenance.format === "syntax") return a;
+  const source = a.provenance.data as Partial<FhirR6Dosage>;
+  const retained = a.provenance.retained;
+  const modifiers = retained && "modifierExtension" in retained ? retained.modifierExtension : source.modifierExtension;
+  const quantity = modifiers?.find(value => value.url === ADMINISTRATION_OFFSET_EXTENSION_URL)?.valueQuantity;
+  if (quantity?.value !== undefined && Number.isFinite(quantity.value) &&
+      (quantity.code ?? quantity.unit) === "min" && getQuantityComparator(quantity))
+    throw new Error("A qualified administration offset cannot be executed as an exact delay.");
+  return a;
+}
+
+function requireExactCourseAdministrationOffsets(course: CanonicalCourse): CanonicalCourse {
+  for (const stage of course.stages) for (const member of stage.administrations) requireExactAdministrationOffset(member);
+  return course;
+}
+
 export function inputToCanonical(
   input:
     | FhirDosage
@@ -1033,13 +1053,16 @@ export function inputToCanonical(
     | CanonicalScheduleInput
 ): CanonicalScheduleInput {
   if (input && !Array.isArray(input)) {
-    if ("kind" in input && (input.kind === "course" || input.kind === "administration"))
-      return input as CanonicalCourse | CanonicalAdministration;
-    if ("items" in input) return input.meta.canonical.course ?? courseFromR6(input.fhirNext);
-    if (isR6DosageInstruction(input)) return courseFromR6(input);
+    if ("kind" in input && input.kind === "course") return requireExactCourseAdministrationOffsets(input as CanonicalCourse);
+    if ("kind" in input && input.kind === "administration") return requireExactAdministrationOffset(input as CanonicalAdministration);
+    if ("items" in input) return requireExactCourseAdministrationOffsets(input.meta.canonical.course ?? courseFromR6(input.fhirNext));
+    if (isR6DosageInstruction(input)) return requireExactCourseAdministrationOffsets(courseFromR6(input));
   }
   if (Array.isArray(input)) {
-    if (input.length && "kind" in input[0]) return input as CanonicalAdministration[];
+    if (input.length && "kind" in input[0]) {
+      for (const member of input as CanonicalAdministration[]) requireExactAdministrationOffset(member);
+      return input as CanonicalAdministration[];
+    }
     const rows = input as readonly FhirDosage[];
     if (
       rows.some((row) =>
@@ -1048,19 +1071,19 @@ export function inputToCanonical(
         )
       )
     )
-      return courseFromR5(rows);
+      return requireExactCourseAdministrationOffsets(courseFromR5(rows));
     return rows.map((row) => {
       const a = administrationFromR5(row);
       // Whole-course accounting conservatively reports persisted dosage
       // maxima as constraints; a standalone scalar retains its historical
       // exact single-row accounting contract.
       if (!a.safety && a.limits?.length) a.safety = { maximaDeclared: true };
-      return a;
+      return requireExactAdministrationOffset(a);
     });
   }
   const raw = input as FhirDosage;
-  if (raw.modifierExtension?.some((e) => e.url === DOSAGE_DETAILS_R5_URL)) return courseFromR5([raw]);
-  return administrationFromR5(raw);
+  if (raw.modifierExtension?.some((e) => e.url === DOSAGE_DETAILS_R5_URL)) return requireExactCourseAdministrationOffsets(courseFromR5([raw]));
+  return requireExactAdministrationOffset(administrationFromR5(raw));
 }
 
 /** Projection helpers always overwrite modeled clinical fields, including

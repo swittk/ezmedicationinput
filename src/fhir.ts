@@ -275,7 +275,7 @@ export function getAdministrationOffsetMinutes(dosage: FhirDosage | FhirR6Dosage
   const quantity = dosage.modifierExtension?.find(extension =>
     extension.url === ADMINISTRATION_OFFSET_EXTENSION_URL)?.valueQuantity;
   return quantity?.value !== undefined && Number.isFinite(quantity.value) &&
-    (quantity.code ?? quantity.unit) === "min" && !quantity.comparator ? quantity.value : undefined;
+    (quantity.code ?? quantity.unit) === "min" && !getQuantityComparator(quantity) ? quantity.value : undefined;
 }
 
 /** Modifier retaining a course duration alongside its absolute calendar bounds. */
