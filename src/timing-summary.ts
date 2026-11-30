@@ -287,7 +287,7 @@ export function getMealTimingGroup(
     }
     if (!relation) {
       relation = detail.relation;
-    } else if (relation !== detail.relation && detail.relation !== "with") {
+    } else if (relation !== detail.relation) {
       break;
     }
     meals.push(detail.meal);

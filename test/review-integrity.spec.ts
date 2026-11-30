@@ -7614,3 +7614,28 @@ describe("finite source allowance previews across phase cuts", () => {
     expect(JSON.stringify(input)).toBe(before);
   });
 });
+
+
+describe("meal grouping retains each relation", () => {
+  const fixtures = [
+    { when: ["ACM", "CD"], en: ["before breakfast", "with lunch"], th: ["ก่อนอาหารเช้า", "พร้อมอาหารกลางวัน"] },
+    { when: ["PCM", "CD"], en: ["after breakfast", "with lunch"], th: ["หลังอาหารเช้า", "พร้อมอาหารกลางวัน"] },
+    { when: ["CM", "ACD"], en: ["with breakfast", "before lunch"], th: ["พร้อมอาหารเช้า", "ก่อนอาหารกลางวัน"] },
+    { when: ["CM", "PCD"], en: ["with breakfast", "after lunch"], th: ["พร้อมอาหารเช้า", "หลังอาหารกลางวัน"] },
+    { when: ["ACM", "ACD"], en: ["before breakfast and lunch"], th: ["ก่อนอาหารเช้า และกลางวัน"] },
+    { when: ["CM", "CD"], en: ["with breakfast and lunch"], th: ["พร้อมอาหารเช้า และกลางวัน"] }
+  ];
+  it.each(fixtures.flatMap(fixture => (["en", "th"] as const).map(locale => ({ ...fixture, locale }))))(
+    "preserves $when in $locale across independent projections", fixture => {
+      const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, when: fixture.when as EventTiming[] } } };
+      const course = importCanonicalCourse(row);
+      for (const input of [row, course, projectCanonicalCourse(course).fhirNext]) {
+        const before = JSON.stringify(input);
+        const text = formatSig(input, "long", { locale: fixture.locale, groupMealTimingsByRelation: true });
+        for (const phrase of fixture[fixture.locale]) expect(text).toContain(phrase);
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].timing!.repeat!.when).toEqual(fixture.when);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+});
