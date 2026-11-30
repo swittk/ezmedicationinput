@@ -7116,7 +7116,7 @@ describe("fresh structured import meaning and annotations", () => {
     expect(course.stages[0].administrations[0].siteSpatialRelation?.targetText).toBe(supplied ? "left upper arm" : "upper arm");
     for (const input of [course, importCanonicalCourse(structuredClone(projected.fhir)), importCanonicalCourse(structuredClone(projected.fhirNext))]) {
       const preview = formatCanonicalCourse(input, "long", { realizationMode: "normalized", locale: "en" });
-      expect(preview).toContain(supplied ? "below the left arm" : "below the arm");
+      expect(preview).toContain(supplied ? "below the left upper arm" : "below the upper arm");
     }
     for (const site of [projected.fhir[0].site, projected.fhirNext.step![0].component[0].site]) {
       const nodes = site!.extension!.find(item => item.url === BODY_SITE_SPATIAL_RELATION_EXTENSION_URL)!.extension!;
@@ -7864,5 +7864,58 @@ describe("review2623 nested Timing offsets", () => {
     const profile = JSON.parse(readFileSync(new URL("../fhir/r5/medication-r6-course-details.json", import.meta.url), "utf8"));
     expect(profile.context).toContainEqual({ type: "element", expression: "Timing" });
     expect(profile.differential.element.find((item: { id: string }) => item.id === "Extension").isModifier).toBe(true);
+  });
+});
+
+describe("review a8e spatial specificity", () => {
+  it.each([
+    ["knee", "left knee", "left knee"],
+    ["left knee", "knee", "left knee"],
+    ["graft scar", "left knee", "graft scar"],
+  ])("retains compatible specific spatial text from %s and %s", (legacy, text, expected) => {
+    const fields = [
+      { url: "relationText", valueString: "below" },
+      { url: "targetText", valueString: legacy },
+      { url: "target", valueCodeableConcept: { text } },
+    ];
+    const spatial = { url: BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, extension: fields };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "patch" } }], site: { extension: [spatial] },
+    }] }] };
+    const before = structuredClone(source), course = importCanonicalCourse(source);
+    const projected = projectCanonicalCourse(course);
+    for (const input of [course, importCanonicalCourse(structuredClone(projected.fhir)),
+      importCanonicalCourse(structuredClone(projected.fhirNext))]) {
+      expect(formatCanonicalCourse(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain(expected);
+    }
+    for (const site of [projected.fhir[0].site, projected.fhirNext.step![0].component[0].site]) {
+      const retained = site!.extension!.find(value => value.url === spatial.url)!.extension!;
+      for (const field of fields) expect(retained).toContainEqual(field);
+    }
+    expect(source).toEqual(before);
+  });
+  it.each([
+    ["ear", "368588007"],
+    ["left external auditory canal", "117590005"],
+    ["right ear", "368588007"],
+  ])("retains the selected specific coded target for %s and %s", (text, code) => {
+    const concept = { text, coding: [{ system: "http://snomed.info/sct", code }] };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      method: { coding: [{ system: "http://snomed.info/sct", code: "421257003" }] },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }], site: { concept },
+    }] }] };
+    const before = structuredClone(source), course = importCanonicalCourse(source);
+    const projected = projectCanonicalCourse(course);
+    for (const input of [course, importCanonicalCourse(structuredClone(projected.fhir)),
+      importCanonicalCourse(structuredClone(projected.fhirNext))]) {
+      const preview = formatCanonicalCourse(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toContain("left");
+      expect(preview).toContain("canal");
+      expect(preview).not.toContain("right ear");
+    }
+    expect(projected.fhir[0].site).toMatchObject(concept);
+    expect(projected.fhirNext.step![0].component[0].site!.concept).toMatchObject(concept);
+    expect(source).toEqual(before);
   });
 });

@@ -499,7 +499,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "1162715001", display: "All teeth" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["arm", "upper arm", "แขน"],
+      names: ["arm", "แขน"],
       definition: {
         coding: { code: "302538001", display: "Entire upper arm" },
         text: "arm",
@@ -508,7 +508,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["left arm", "left upper arm", "แขนซ้าย"],
+      names: ["left arm", "แขนซ้าย"],
       definition: {
         coding: { code: "368208006", display: "Left upper arm structure" },
         text: "left arm",
@@ -517,11 +517,38 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["right arm", "right upper arm", "แขนขวา"],
+      names: ["right arm", "แขนขวา"],
       definition: {
         coding: { code: "368209003", display: "Right upper arm" },
         text: "right arm",
         i18n: { th: "แขนขวา" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["upper arm"],
+      definition: {
+        coding: { code: "302538001", display: "Entire upper arm" },
+        text: "upper arm",
+        i18n: { th: "ต้นแขน" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["left upper arm"],
+      definition: {
+        coding: { code: "368208006", display: "Left upper arm structure" },
+        text: "left upper arm",
+        i18n: { th: "ต้นแขนซ้าย" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["right upper arm"],
+      definition: {
+        coding: { code: "368209003", display: "Right upper arm" },
+        text: "right upper arm",
+        i18n: { th: "ต้นแขนขวา" },
         routeHint: RouteCode["Topical route"]
       }
     },

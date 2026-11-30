@@ -17413,3 +17413,10 @@ Only the two documented existing weekly/monthly runtime oracles changed: the aut
 Candidate f2cbd59 completed 13,414 normal tests with four failures: two date-list-to-Sunday projections, the ordinary transdermal-patch Monday oracle, and existing Thai single-Monday wording. Removing the weekly default for every weekday selector also removed the established unambiguous single-weekday representation. The existing HPSG default is restored only when exactly one weekday is selected and no independent count, cap, cadence, event, or clock is present. Multi-weekday selections remain free of the incorrect one-dose weekly restriction; no regimen complement or execution rule changes.
 
 The four original assertions and all 68 retained calendar controls now pass together (72 actual selected passes). No test or clinical expectation changed. The former candidate's failed full run remains preserved; the next exact commit requires a fresh complete qualification.
+
+### 2026-11-30 — a8e review: preserve compatible anatomical specificity
+
+- I2/I3: normalized previews use declared site refinement and laterality relationships to retain the more specific compatible target, including left knee from the retained concept and left auditory canal from its coding. The two independently supplied spatial text fields remain literal wire data. Unknown authored phrases and genuine laterality conflicts keep the existing behavior.
+- B9: registered upper-arm labels now retain the authored region in English and Thai realization; their existing coding and the ordinary arm entries are unchanged. Corrected the existing spatial preview oracle to require upper arm.
+- Focused regressions: 4 failures and 4 opposing passes before the fix; all 8 selected cases pass afterward. Native/R5/R6 preview meaning, field preservation and input purity are checked. 599 skipped cases are not credited.
+- Independent architecture producer 9916 remains separate evidence and will be consumed on the next exact installed artifact. No per-target wording expansion for O9 (owner 9917).

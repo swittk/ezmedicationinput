@@ -202,6 +202,7 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding, "system" 
     return codedLaterality && !textLaterality
       ? bodySiteTextWithLaterality(definition.text ?? text, codedLaterality) ?? text : text;
   }
+  if (refinesBodySite(codedCode, textCode.code)) return codedText ?? text;
   if (textRefinement && !textRefinement.lateralized && !textLaterality && codedLaterality) {
     const parentCode = codedIdentity?.siteCode ?? (registeredLaterality
       ? DEFAULT_BODY_SITE_SNOMED[registeredLaterality.baseText]?.coding?.code : undefined);
@@ -290,9 +291,25 @@ export function resolveBodySiteTargetText(
 /** Realization may use a retained equivalent Coding's label without changing
  * the selected anatomical identity or materializing text into its wire carrier. */
 export function resolveBodySiteSpatialTargetText(relation: BodySiteSpatialRelation): string | undefined {
-  return (relation.targetText !== undefined && relation.targetCoding
-    ? resolveBodySiteTargetText({ text: relation.targetText, coding: relation.targetCoding })
-    : relation.targetText) ?? relation.targetCoding?.display ??
+  let targetText = relation.targetText;
+  const conceptText = relation.targetConcept?.text;
+  if (targetText && conceptText && targetText !== conceptText) {
+    const authored = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(targetText)];
+    const retained = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(conceptText)];
+    const authoredCode = authored?.coding, retainedCode = retained?.coding;
+    if (authoredCode?.code && retainedCode?.code &&
+        (authoredCode.system ?? SNOMED_SYSTEM) === (retainedCode.system ?? SNOMED_SYSTEM)) {
+      const laterality = splitBodySiteLaterality(retained.text ?? conceptText);
+      const unqualified = laterality && !splitBodySiteLaterality(authored.text ?? targetText)
+        ? DEFAULT_BODY_SITE_SNOMED[laterality.baseText]?.coding?.code : undefined;
+      if (refinesBodySite(retainedCode.code, authoredCode.code) ||
+          unqualified && (unqualified === authoredCode.code || refinesBodySite(unqualified, authoredCode.code)))
+        targetText = conceptText;
+    }
+  }
+  return (targetText !== undefined && relation.targetCoding
+    ? resolveBodySiteTargetText({ text: targetText, coding: relation.targetCoding })
+    : targetText) ?? relation.targetCoding?.display ??
     resolveBodySiteTargetText({ coding: relation.targetCoding }) ?? relation.targetConcept?.text ??
     relation.targetConcept?.coding?.find(coding => coding.display)?.display;
 }
