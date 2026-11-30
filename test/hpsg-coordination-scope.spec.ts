@@ -23,6 +23,7 @@ import {
 import { applyCoordinatedCadenceScopes } from '../src/regimen/coordination-scope';
 import { createBoundaryPlan, takeBoundaryParsedState } from '../src/regimen/planner';
 import { unifySynsem } from "../src/hpsg/unification";
+import { HPSG_TYPE_SYSTEM, validateFeatureStructure } from "../src/hpsg/type-system";
 import type { BoundaryPlan, HpsgClinicalAdjunctFeature, HpsgInstructionFeature } from '../src/hpsg/signature';
 import { parseMedicationGuard, selectHpsgCoordinationScopeConstruction } from '../src/hpsg/constructions';
 import type { CoordinationScopeFacts } from '../src/hpsg/signature';
@@ -6817,4 +6818,126 @@ describe("compound advice antecedent ownership", () => {
         expect(JSON.stringify(input)).toBe(before);
       }
     });
+});
+
+
+describe("coordinated conditional marker ownership", () => {
+  const dose = "take 1 tablet daily for 2 days";
+  const query = { orderedAt: "2027-01-01T09:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const dues = ["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"];
+  const profiles: Array<{ values: Record<string, number>; all: boolean | undefined; any: boolean | undefined }> = [
+    { values: { sbp: 170, "heart rate": 80 }, all: true, any: true },
+    { values: { sbp: 170, "heart rate": 100 }, all: false, any: true },
+    { values: { sbp: 150, "heart rate": 80 }, all: false, any: true },
+    { values: { sbp: 150, "heart rate": 100 }, all: false, any: false },
+    { values: { sbp: 170 }, all: undefined, any: true },
+    { values: { "heart rate": 100 }, all: false, any: undefined }
+  ];
+  const fronted = ["If", "Only if"].flatMap(lead => ["and", "or"].flatMap(connector => ["", "if "].map(repeated => {
+    const guard = `${lead} SBP > 160 ${connector} ${repeated}heart rate < 90`;
+    return { source: `${guard}, ${dose}`, guard, connector };
+  })));
+  const siblings = ["and", "or"].flatMap(connector => {
+    const front = `If SBP > 160 ${connector} only if heart rate < 90`;
+    const tail = `if SBP > 160 ${connector} if heart rate < 90`;
+    return [{ source: `${front}, ${dose}`, guard: front, connector }, { source: `${dose} ${tail}`, guard: tail, connector }];
+  });
+  it.each([...fronted, ...siblings].flatMap(fixture => ["native", "r5", "r6"].map(form => ({ ...fixture, form }))))(
+    "keeps measurement identity and three-valued truth in $form: $source", fixture => {
+      const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+      const input = fixture.form === "native" ? parsed.meta.canonical.course!
+        : JSON.parse(JSON.stringify(fixture.form === "r5" ? parsed.fhir : parsed.fhirNext));
+      const before = JSON.stringify(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const kind = fixture.connector === "and" ? "all" : "any";
+      expect(members[0].predicate).toMatchObject({ kind, conditions: [
+        { kind: "measurement", name: "sbp", operation: "gt", value: 160 },
+        { kind: "measurement", name: "heart rate", operation: "lt", value: 90 }
+      ] });
+      for (const profile of profiles) {
+        const expected = profile[kind];
+        expect(evaluateMedicationCondition(members[0].predicate!, profile.values)).toBe(expected);
+        expect(nextDueDoses(input, { ...query, evaluateCondition: condition => evaluateMedicationCondition(condition, profile.values) }))
+          .toEqual(expected === true ? dues : []);
+      }
+      if (fixture.form === "native") {
+        const guard = parseMedicationGuard(fixture.source)!;
+        expect(guard.text).toBe(fixture.guard);
+        expect(fixture.source.slice(guard.start, guard.end)).toBe(fixture.guard);
+        expect(guard.sign.tokens.map(token => [token.sourceStart, token.sourceEnd])).toEqual(tokenize(fixture.source)
+          .filter(token => token.sourceStart >= guard.start && token.sourceEnd <= guard.end)
+          .map(token => [token.sourceStart, token.sourceEnd]));
+        expect(validateFeatureStructure(guard.sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+      }
+      expect(parsed.input).toBe(fixture.source);
+      expect(parsed.fhirNext.renderedInstruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  );
+
+  it("uses registered conditional marker recognition at the coordinated boundary", () => {
+    const base = getAdviceLocaleAdapter("en"), features = base.medicationConditions!, locale = "qz";
+    registerAdviceLocaleAdapter({ ...base, locale, medicationConditions: { ...features,
+      guardLead: /\bguardwhen\b/iu, tokenCue: /^guardwhen$/iu, sourceCue: /\bguardwhen\b/iu,
+      boundaries: { ...features.boundaries, frontedLead: /^\s*guardwhen\b/iu } } });
+    const source = `guardwhen SBP > 160 and guardwhen heart rate < 90, ${dose}`;
+    const options = { locale }, savedOptions = JSON.stringify(options), parsed = parsePublicSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "all", conditions: [
+        { kind: "measurement", name: "sbp", operation: "gt", value: 160 },
+        { kind: "measurement", name: "heart rate", operation: "lt", value: 90 }
+      ] });
+      expect(nextDueDoses(input, { ...query, evaluateCondition: condition => evaluateMedicationCondition(condition, { sbp: 170, "heart rate": 80 }) }))
+        .toEqual(dues);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(options)).toBe(savedOptions);
+  });
+
+  it("preserves a marker-shaped word inside an authored measurement name", () => {
+    const parsed = parsePublicSig(`If SBP > 160 and serum IF level > 5, ${dose}`);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "all", conditions: [
+        { name: "sbp", operation: "gt", value: 160 }, { name: "serum if level", operation: "gt", value: 5 }
+      ] });
+      expect(nextDueDoses(input, { ...query, evaluateCondition: condition => evaluateMedicationCondition(condition, { sbp: 170, "serum if level": 6 }) }))
+        .toEqual(dues);
+    }
+  });
+
+  it("keeps a coordinated explicit marker outside its negated predicate", () => {
+    const source = `Only if SBP > 160 and only if not fasting, ${dose}`, parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "all", conditions: [
+        { kind: "measurement", name: "sbp", operation: "gt", value: 160 },
+        { kind: "not", condition: { kind: "state", name: "fasting", expected: true } }
+      ] });
+      for (const [fasting, expected] of [[true, false], [false, true], [undefined, undefined]] as const) {
+        const observations = { sbp: 170, ...(fasting === undefined ? {} : { fasting }) };
+        expect(evaluateMedicationCondition(member.predicate!, observations)).toBe(expected);
+        expect(nextDueDoses(input, { ...query, evaluateCondition: condition => evaluateMedicationCondition(condition, observations) }))
+          .toEqual(expected === true ? dues : []);
+      }
+    }
+  });
+
+  it("keeps separate guarded administrations independent", () => {
+    const source = `If SBP > 160, ${dose}; if heart rate < 90, take 2 tablets daily for 2 days`;
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+      expect(members[1].predicate).toMatchObject({ kind: "measurement", name: "heart rate", operation: "lt", value: 90 });
+      expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect(members.map(member => evaluateMedicationCondition(member.predicate!, { sbp: 170, "heart rate": 100 }))).toEqual([true, false]);
+      expect(members.map(member => evaluateMedicationCondition(member.predicate!, { sbp: 150, "heart rate": 80 }))).toEqual([false, true]);
+    }
+  });
 });

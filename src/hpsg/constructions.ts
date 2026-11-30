@@ -797,9 +797,25 @@ function guardPredicateConstituent(
   while (end > start && /[\s.!?;,]/u.test(context.source[end - 1])) end--;
   if (start >= end) return undefined;
   const tokenRange = (from: number, to: number) => tokens.filter(token => token.sourceStart < to && from < token.sourceEnd);
-  const atom = (from: number, to: number): HpsgSign | undefined => {
+  const atom = (from: number, to: number, coordinated = false): HpsgSign | undefined => {
     const members = tokenRange(from, to);
     if (!members.length) return undefined;
+    if (coordinated) {
+      const lead = medicationGuardLeadLexeme(context.source.slice(from, to), false, context.lexicon);
+      if (lead?.start === 0 && lead.marker !== "unless") {
+        let predicateStart = from + lead.end;
+        while (predicateStart < to && /\s/u.test(context.source[predicateStart])) predicateStart++;
+        const markerTokens = tokenRange(from, from + lead.end), predicate = atom(predicateStart, to);
+        if (markerTokens.length && predicate) {
+          // A repeated positive lead marks this predicate daughter; it is not
+          // part of the measurement name. Keep its source tokens in the phrase.
+          const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,
+            synsem: { head: {}, valence: {}, cont: { guard: { marker: lead.marker } } }, score: 1 });
+          return guardMother(marker, predicate, "head-marker-phrase", predicate.synsem,
+            "hpsg.cx.guard.coordinated-marker", "right");
+        }
+      }
+    }
     const prefixLength = conditionNegationPrefixLength(context.source.slice(from, to), context.lexicon);
     if (prefixLength !== undefined) {
       const negatorTokens = tokenRange(from, from + prefixLength);
@@ -827,7 +843,7 @@ function guardPredicateConstituent(
   };
   for (const term of conditionSourceLexemes(context.source, start, end, context.lexicon)) {
     if (!term.operator) {
-      const sign = atom(term.start, term.end);
+      const sign = atom(term.start, term.end, operators.length > 0);
       if (!sign) return undefined;
       nodes.push(sign);
     } else {
