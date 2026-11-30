@@ -755,16 +755,16 @@ function qualifyClinicalSign(
   }
   const dose = sign?.synsem.head.dose;
   const quantity = dose?.clinicalQuantity;
-  if (!sign || !dose || !quantity) return undefined;
-  const projectedDose = quantity.projectedDose
+  if (!sign || !dose || !quantity && dose.value === undefined) return undefined;
+  const projectedDose = quantity?.projectedDose
     ? { ...quantity.projectedDose, comparator } : undefined;
-  const clinicalQuantity = {
+  const clinicalQuantity = quantity ? {
     ...quantity,
     // Explicit active-in-carrier quantity has a distinct rateNumerator.
     // The leading number belongs only to its projected drug dose.
     numerator: quantity.rateNumerator ? quantity.numerator : { ...quantity.numerator, comparator },
     ...(projectedDose ? { projectedDose } : {})
-  };
+  } : undefined;
   const tokens = [...context.tokens.slice(phraseStart, numericStart), ...sign.tokens]
     .sort((a, b) => a.index - b.index);
   return lexicalSign({
@@ -772,7 +772,9 @@ function qualifyClinicalSign(
     tokens,
     synsem: { ...sign.synsem, head: {
       ...sign.synsem.head,
-      dose: { ...dose, ...(projectedDose ? { comparator } : {}), clinicalQuantity }
+      // A ranged runtime leaves its volume as a scalar dose, with no point rate.
+      dose: { ...dose, ...(projectedDose || !quantity ? { comparator } : {}),
+        ...(clinicalQuantity ? { clinicalQuantity } : {}) }
     } },
     warnings: sign.warnings, score: sign.score + numericStart - phraseStart + 2
   });

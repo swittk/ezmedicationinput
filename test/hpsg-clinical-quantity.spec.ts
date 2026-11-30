@@ -7989,3 +7989,39 @@ describe("normalized infusion maximum ownership", () => {
     }
   });
 });
+
+describe("qualified infusion volumes with runtime ranges", () => {
+  it.each([
+    { source: "about 500 mL IV over 30–60 min", comparator: "~", maximum: 60 },
+    { source: "approximately 500 mL IV over 30–60 min", comparator: "~", maximum: 60 },
+    { source: "at least 500 mL IV over 30–60 min", comparator: ">=", maximum: 60 },
+    { source: "500 mL IV over 30–60 min", comparator: undefined, maximum: 60 },
+    { source: "Infuse about 500 mL IV over 30–60 min", comparator: "~", maximum: 60 },
+    { source: "about 500 mL IV over 30 min", comparator: "~", maximum: undefined },
+  ])("retains the authored amount and runtime in $source", ({ source, comparator, maximum }) => {
+    const parsed = parsePublicSig(source), saved = structuredClone(parsed);
+    const native = importCanonicalCourse(parsed);
+    expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 500, unit: "mL" });
+    expect(parsed.meta.canonical.clauses[0].dose?.comparator).toBe(comparator);
+    for (const input of [native, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 500, unit: "mL" });
+      expect(members[0].amounts?.[0].quantity?.comparator).toBe(comparator);
+      const recurrence = members[0].schedule?.recurrence;
+      if (maximum !== undefined) {
+        expect(recurrence?.occurrenceDurationRange).toMatchObject({
+          low: { value: 30, unit: "min" }, high: { value: maximum, unit: "min" }
+        });
+      } else {
+        expect(recurrence).toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+        expect(recurrence?.occurrenceDurationMax).toBeUndefined();
+      }
+      expect(recurrence?.courseLength).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});
