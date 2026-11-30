@@ -7137,21 +7137,22 @@ function visitClockOccurrences(
   // counts administrations across the selected weekday/clock opportunities.
   // Shifted anchors retain their chronological merge policy. When every
   // possible opportunity fits, the ordinary clock walk needs no quota state.
-  const frequencyPeriodMonths = (enforceDayFilter || calendarDays !== undefined) &&
-    (repeat.periodUnit === DurationUnit.Month || repeat.periodUnit === DurationUnit.Year)
+  const frequencyPeriodMonths = repeat.periodUnit === DurationUnit.Month || repeat.periodUnit === DurationUnit.Year
     ? normalizedCalendarInterval(repeat.period ?? 1, repeat.periodUnit)?.months : undefined;
+  const wholeWeeks = repeat.periodUnit === DurationUnit.Week ? positiveInteger(repeat.period ?? 1) : undefined;
+  const calendarAllowanceApplies = enforceDayFilter || calendarDays !== undefined ||
+    (repeat.period !== undefined && (wholeWeeks !== undefined || frequencyPeriodMonths !== undefined));
   // Fractional weeks retain their existing alignment; a seven-day quota
   // cannot stand in for their authored fractional period.
   const defaultForPeriod = defaultFrequency &&
     (repeat.periodUnit !== DurationUnit.Week || positiveInteger(repeat.period) !== undefined);
   const frequency = (repeat.periodUnit === DurationUnit.Week || frequencyPeriodMonths !== undefined) &&
-    (enforceDayFilter || calendarDays !== undefined)
+    calendarAllowanceApplies
     ? positiveInteger(repeat.frequency ?? (defaultForPeriod ? 1 : undefined)) : undefined;
-  const wholeWeeks = enforceDayFilter ? positiveInteger(repeat.period ?? 1) : undefined;
   const frequencyPeriodDays = (wholeWeeks ?? 1) * 7;
-  // Weekly allowances span all selected days in their period. Month/year
-  // allowances retain the existing stride between eligible calendar months.
-  const fullPeriodFrequency = frequency !== undefined &&
+  // Filtered weekly allowances span all selected days in their period.
+  // Unfiltered clocks and month/year selectors retain their original date grid.
+  const fullPeriodFrequency = frequency !== undefined && enforceDayFilter &&
     repeat.periodUnit === DurationUnit.Week && wholeWeeks !== undefined;
   const maximumOpportunities = (enforceDayFilter ? dayFilter.size : 7) * expanded.length *
     (frequencyPeriodMonths === undefined ? wholeWeeks ?? 1 : Math.ceil(frequencyPeriodMonths * 31 / 7));

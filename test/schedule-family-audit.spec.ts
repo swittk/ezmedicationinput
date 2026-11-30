@@ -649,12 +649,12 @@ describe("regimen clock-frequency normalization", () => {
       name: "an unanchored weekly cadence",
       schedule: { period: 1, periodUnit: FhirPeriodUnit.Week, timeOfDay: clocks },
       durationValue: 2,
-      total: 4,
+      total: 2,
       expected: [
         "2024-01-01T08:00:00+00:00",
-        "2024-01-01T20:00:00+00:00",
         "2024-01-08T08:00:00+00:00",
-        "2024-01-08T20:00:00+00:00"
+        "2024-01-15T08:00:00+00:00",
+        "2024-01-22T08:00:00+00:00"
       ]
     },
     {
@@ -717,9 +717,9 @@ describe("regimen clock-frequency normalization", () => {
       limit: 4
     })).toEqual([
       "2024-01-01T08:00:00+00:00",
-      "2024-01-01T20:00:00+00:00",
       "2024-02-01T08:00:00+00:00",
-      "2024-02-01T20:00:00+00:00"
+      "2024-03-01T08:00:00+00:00",
+      "2024-04-01T08:00:00+00:00"
     ]);
     expect(calculateTotalUnits({
       dosage,
@@ -728,7 +728,7 @@ describe("regimen clock-frequency normalization", () => {
       timeZone: "UTC",
       durationValue: 2,
       durationUnit: FhirPeriodUnit.Month
-    }).totalUnits).toBe(4);
+    }).totalUnits).toBe(2);
   });
 
   it("leaves an annual multi-clock cadence explicit", () => {
