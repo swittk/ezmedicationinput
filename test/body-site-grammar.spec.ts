@@ -437,6 +437,8 @@ describe("standards-accurate middle versus median body-site qualifier", () => {
 
 describe("review semantic site identity and route labels", () => {
   it.each([
+    ["ear canal", "368588007", "left ear canal"],
+    ["heel", "723606006", "left heel"],
     ["both heels", "56459004:272741003=51440002", "both heels"],
     ["heel", "56459004:272741003=51440002", "both heels"],
     ["left heel", "56459004:272741003=7771000", "left heel"],
@@ -607,5 +609,19 @@ describe("focused review lexical site identity", () => {
     expect(finer.fhir.route?.coding?.[0]?.code).toBe(RouteCode["Topical route"]);
     expect(finer.meta.canonical.clauses[0].site?.spatialRelation?.targetText).toBe("left outer ear only");
     expect(finer.meta.canonical.clauses[0].site?.spatialRelation?.targetCoding).toBeUndefined();
+  });
+});
+
+
+describe("review e082 registered site restriction fallback", () => {
+  it.each([undefined, "where the clinic predicate applies"])("keeps a site when the provider returns %s", wording => {
+    const original = getInstructionActionLocaleAdapter("en");
+    try {
+      registerInstructionActionLocaleAdapter({ ...original, bodySiteRestriction: () => wording });
+      const site = resolveBodySitePhrase("skin where itchy")!;
+      expect(site.displayText).toBe("skin " + (wording ?? "where itchy"));
+      expect(site.restrictions?.[0].sourceText).toBe("where itchy");
+      expect(site.restrictions?.[0].predicate.lemma).toBe("itching");
+    } finally { registerInstructionActionLocaleAdapter(original); }
   });
 });

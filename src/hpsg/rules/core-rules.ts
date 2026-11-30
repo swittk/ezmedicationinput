@@ -942,6 +942,16 @@ function explicitScalarDoseLexicalEnd(
       : "";
     if (DOSE_FRACTION_DENOMINATOR_WORDS.has(denominatorLower)) cursor += 1;
   }
+  // A spelled multiplier belongs to the same numeric daughter as the dose
+  // rule, including mixed fractions and their optional partitive/article.
+  const next = cursor < limit ? normalizeTokenLower(tokens[cursor]) : "";
+  if (MILLION_DOSE_MULTIPLIER_TOKENS.has(next) || DOSE_UNIT_CONNECTORS.has(next)) {
+    const number = plainClinicalNumberAt({ tokens, options, limit }, start,
+      numeratorValue ?? DOSE_FRACTION_WORDS.get(lower));
+    if (number && number.numericIndex >= cursor &&
+        MILLION_DOSE_MULTIPLIER_TOKENS.has(normalizeTokenLower(tokens[number.numericIndex])))
+      cursor = number.numericIndex + 1;
+  }
   return directDoseUnitAfter({ tokens, options, limit }, cursor)?.end;
 }
 

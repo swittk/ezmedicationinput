@@ -19,6 +19,8 @@ export interface MedicationLocaleLexeme {
 export interface MedicationLexerLocalePack {
   locale: string;
   apply(tokens: readonly LexToken[], input: string): LexToken[];
+  /** Provider-owned canonical token completion retained by vocabulary replacements. */
+  completeTokens?(tokens: readonly LexToken[], input: string): LexToken[];
   listLexemes?(): MedicationLocaleLexeme[];
   /** Word boundaries require this pack before advice can select lexical heads. */
   requiresWordSegmentation?: boolean;
@@ -36,6 +38,7 @@ export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePac
   const locale = baseLanguageTag(pack.locale) ?? pack.locale.toLowerCase();
   const previous = LOCALE_PACKS.get(locale);
   LOCALE_PACKS.set(locale, { ...pack, locale,
+    completeTokens: pack.completeTokens ?? previous?.completeTokens,
     requiresWordSegmentation: pack.requiresWordSegmentation ?? previous?.requiresWordSegmentation,
     defaultCalendars: pack.defaultCalendars ?? previous?.defaultCalendars,
     ...(pack.dateLexicon ? { dateLexicalFeatures: compileMedicationDateLexicon(pack.dateLexicon) } : {})
@@ -62,7 +65,10 @@ export function applyLocaleLexicon(
 ): LexToken[] {
   const resolvedLocale = baseLanguageTag(locale) ?? inferMedicationLocale(input, "en");
   const pack = getMedicationLexerLocalePack(resolvedLocale) ?? getMedicationLexerLocalePack("en");
-  return pack ? pack.apply(tokens, input) : cloneAndReindex(tokens);
+  if (!pack) return cloneAndReindex(tokens);
+  const applied = pack.apply(tokens, input);
+  return pack.completeTokens && pack.completeTokens !== pack.apply
+    ? pack.completeTokens(applied, input) : applied;
 }
 
 /** Parser-owned locale lexemes for bounded autocomplete/discovery surfaces. */
@@ -93,7 +99,9 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
   return result;
 }
 
-registerMedicationLexerLocalePack({ locale: "en", apply: applyEnglishLocaleLexicon });
+registerMedicationLexerLocalePack({
+  locale: "en", apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
+});
 
 registerMedicationLexerLocalePack({
   locale: "th",

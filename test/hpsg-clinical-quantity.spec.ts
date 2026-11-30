@@ -3129,7 +3129,7 @@ describe("round42 infusion arguments and saved action lookup", () => {
     expect(parsed.input).toBe(source);
   });
 
-  it.each(["intravenous", "IV", "intravenously", ", intravenous"])(
+  it.each(["intravenous", "IV", "intravenous route", "intravenously", ", intravenous"])(
     "keeps the infusion duration beyond the already recognized IV route %s", route => {
     const parsed = parsePublicSig("5 mL/h " + route + " for 2 hours");
     const clause = parsed.meta.canonical.clauses[0];
@@ -3163,6 +3163,7 @@ describe("round42 infusion arguments and saved action lookup", () => {
 
 describe("round43 IV route after carrier volume", () => {
   it.each([
+    ["50 mL", "intravenous route", "over"],
     ["50mL", "intravenous", "over"],
     ["50 mL", "intravenous", "over"],
     ["50mL", "intravenous", "for"],
@@ -8309,5 +8310,48 @@ describe("focused review registered lexical owners", () => {
     } finally {
       registerAdviceLocaleAdapter(original);
     }
+  });
+});
+
+
+describe("review e082 lexical constituent ownership", () => {
+  it.each([
+    ["Infuse 2 mg in 50 mL normal saline intravenous route over 1 hour", 2, "mg", "normal saline"],
+    ["Infuse 50 mL intravenous route over 1 hour", 50, "mL", undefined]
+  ] as const)("keeps the complete IV route separate from carrier material: %s", (source, value, unit, material) => {
+    const parsed = parsePublicSig(source), clause = parsed.meta.canonical.clauses[0];
+    expect(clause.dose).toEqual({ value, unit });
+    expect(clause.route?.code).toBe("47625008");
+    expect(clause.clinicalQuantity?.carrierMaterial?.text).toBe(material);
+    for (const row of [parsed.fhir[0], parsed.fhirNext.step[0].component[0]]) {
+      expect(row.route?.coding).toContainEqual(expect.objectContaining({ code: "47625008" }));
+      expect(row.doseAndRate?.[0].rateRatio).toMatchObject({
+        numerator: { value: 50, unit: "mL" }, denominator: { value: 1, unit: "h" }
+      });
+    }
+  });
+
+  it.each([["2.4 million", 2400000], ["two and a half million", 2500000], ["half a million", 500000]] as const)(
+    "keeps a later guarded administration independent with %s IU", (quantity, value) => {
+      const source = `Take 1 tablet only if SBP > 160 and swallow ${quantity} IU only if heart rate < 90`;
+      const parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(2);
+        expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, value]);
+        expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+        expect(members[1].predicate).toMatchObject({ kind: "measurement", name: "heart rate", operation: "lt", value: 90 });
+      }
+    });
+
+  it("preserves English compact clocks through an ordinary replacement lexer", () => {
+    const original = getMedicationLexerLocalePack("en")!;
+    try {
+      registerMedicationLexerLocalePack({ locale: "en", apply: tokens => tokens.map(token => ({ ...token })) });
+      expect(parsePublicSig("Take 1 tablet @7pm", { locale: "en" }).fhir[0].timing?.repeat?.timeOfDay).toEqual(["19:00:00"]);
+      registerMedicationLexerLocalePack({ locale: "en", apply: tokens => tokens.map(token =>
+        token.original === "@7pm" ? { ...token, canonical: "08:00" } : { ...token }) });
+      expect(parsePublicSig("Take 1 tablet @7pm", { locale: "en" }).fhir[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00"]);
+    } finally { registerMedicationLexerLocalePack(original); }
   });
 });

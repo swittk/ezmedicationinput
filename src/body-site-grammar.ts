@@ -909,7 +909,7 @@ function resolveQualifiedBodySite(
     const predicate = resolveBodySiteRestrictionPredicate(targetText);
     const symptom = predicate.lemma ? resolveSymptomDefinition(predicate.lemma) : undefined;
     const restriction = formBodySiteRestriction(predicate, undefined, lookupCanonical.slice(match.start + 1));
-    const relative = realizeBodySiteRestriction(restriction, "en")!;
+    const relative = realizeBodySiteRestriction(restriction, "en") ?? restriction.sourceText;
     // Existing qualifier consumers receive a view of the shared predicate,
     // not a second recognizer or a competing clinical interpretation.
     const qualifier: BodySiteQualifierFeatures = {

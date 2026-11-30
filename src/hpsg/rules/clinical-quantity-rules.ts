@@ -227,10 +227,11 @@ function durationAfter(
       const next = context.tokens[index + 1];
       // Only a route marker or an optional comma may intervene between a
       // rate and its duration. Never cross into another clinical action.
-      if (getRouteMeaning(context.tokens[index])?.code === RouteCode["Intravenous route"] ||
-          (token === "," && next && available(context, index + 1) &&
-            (INFUSION_DURATION_LEADS.has(normalizeTokenLower(next)) ||
-              getRouteMeaning(next)?.code === RouteCode["Intravenous route"]))) continue;
+      const route = intravenousRouteAt(context, index);
+      if (route) { index = route.end - 1; continue; }
+      if (token === "," && next && available(context, index + 1) &&
+          (INFUSION_DURATION_LEADS.has(normalizeTokenLower(next)) ||
+            intravenousRouteAt(context, index + 1))) continue;
       break;
     }
     const duration = infusionDurationAt(context, index + 1, true);
@@ -258,10 +259,17 @@ function tokensAt(context: HpsgClauseContext, indices: number[]) {
 }
 
 /** The route construction owns configured coding and terminology for a marked IV daughter. */
-function intravenousRouteAt(context: HpsgClauseContext, index: number): HpsgRouteFeature | undefined {
-  const token = context.tokens[index];
-  if (!token || !available(context, index) || getRouteMeaning(token)?.code !== RouteCode["Intravenous route"]) return undefined;
-  return routeLexicalRule().match({ ...context, limit: index + 1 }, index)[0]?.synsem.head.route;
+function intravenousRouteAt(
+  context: HpsgClauseContext, index: number
+): { route: HpsgRouteFeature; end: number } | undefined {
+  if (!available(context, index) || INFUSION_DURATION_LEADS.has(normalizeTokenLower(context.tokens[index]))) return undefined;
+  const sign = routeLexicalRule().match(context, index)[0];
+  const route = sign?.synsem.head.route;
+  // A configured route retains its selected code even when its written marker
+  // is the registered IV daughter.
+  const markedIV = getRouteMeaning(context.tokens[index])?.code === RouteCode["Intravenous route"];
+  return route && (markedIV || route.code === RouteCode["Intravenous route"])
+    ? { route, end: index + sign.tokens.length } : undefined;
 }
 
 function clinicalSign(
@@ -352,11 +360,11 @@ function activeDoseInCarrierOverTime(
     const token = context.tokens[cursor];
     const word = normalizeTokenLower(token);
     if (INFUSION_DURATION_LEADS.has(word) || SITE_TRAILING_INSTRUCTION_WORDS.has(word) ||
-        (getRouteMeaning(token)?.code === RouteCode["Intravenous route"] &&
-          available(context, cursor + 1) &&
-          (INFUSION_DURATION_LEADS.has(normalizeTokenLower(context.tokens[cursor + 1])) ||
-            SITE_TRAILING_INSTRUCTION_WORDS.has(normalizeTokenLower(context.tokens[cursor + 1])))) ||
         token.kind !== LexKind.Word) break;
+    const route = intravenousRouteAt(context, cursor);
+    if (route && available(context, route.end) &&
+        (INFUSION_DURATION_LEADS.has(normalizeTokenLower(context.tokens[route.end])) ||
+          SITE_TRAILING_INSTRUCTION_WORDS.has(normalizeTokenLower(context.tokens[route.end])))) break;
     cursor++;
   }
   const materialEnd = cursor;
@@ -366,7 +374,8 @@ function activeDoseInCarrierOverTime(
   const routeIndex = cursor;
   const markedRoute = intravenousRouteAt(context, cursor);
   const markedIV = markedRoute !== undefined;
-  if (markedIV) cursor++;
+  const routeEnd = markedRoute?.end ?? cursor;
+  if (markedRoute) cursor = markedRoute.end;
   // Manner modifiers are independent daughters, not carrier material. Leave
   // their tokens available to the existing instruction lexicon.
   while (available(context, cursor) &&
@@ -408,14 +417,14 @@ function activeDoseInCarrierOverTime(
     context,
     "hpsg.lex.clinicalQuantity.activeDoseInCarrierOverTime",
     Array.from({ length: durationEnd - start }, (_, offset) => start + offset)
-      .filter(index => index < mannerStart || index >= mannerEnd || markedIV && index === routeIndex),
+      .filter(index => index < mannerStart || index >= mannerEnd || markedIV && index >= routeIndex && index < routeEnd),
     clinicalQuantity,
     activeRange ? { range: activeRange, unit: activeDose.unit } : clinicalQuantity.projectedDose,
     { ...durationRangeSchedule(duration), sourceRanges: [{
       start: overToken.sourceStart, end: context.tokens[durationEnd - 1].sourceEnd
     }] },
     undefined,
-    markedRoute
+    markedRoute?.route
   );
 }
 
@@ -429,21 +438,23 @@ function fixedVolumeOverTime(
   const unitToken = context.tokens[start + 1];
   const unit = attachedUnit ?? (unitToken && normalizeTokenLower(unitToken));
   const unitShift = attachedUnit ? -1 : 0;
+  if (!unit) return undefined;
+  const numerator = volumeOrMassTerm(value, unit);
+  if (!numerator || numerator.dimension !== "volume") return undefined;
   // IV may be written between a volume and its administration duration:
   // "Infuse 500 mL IV over 2 hours". License that exact route phrase as a
   // typed lexical contribution; don't reinterpret arbitrary intervening text.
-  const markedRoute = intravenousRouteAt(context, start + 2 + unitShift);
-  const markedIV = markedRoute !== undefined;
-  const shift = (markedIV ? 1 : 0) + unitShift;
+  const routeStart = start + 2 + unitShift;
+  const markedRoute = intravenousRouteAt(context, routeStart);
+  const shift = (markedRoute ? markedRoute.end - routeStart : 0) + unitShift;
   const overToken = context.tokens[start + 2 + shift];
-  if (!unit || !overToken) return undefined;
+  if (!overToken) return undefined;
   const durationLead = normalizeTokenLower(overToken);
   const lead = INFUSION_DURATION_LEADS.get(durationLead);
   const dimensionalLead = lead !== undefined;
   if (!dimensionalLead && !resolveActionRelationSurface(durationLead, ["temporal"])) return undefined;
-  const numerator = volumeOrMassTerm(value, unit);
   const duration = infusionDurationAt(context, start + 3 + shift, true);
-  if (!numerator || numerator.dimension !== "volume" || !duration) return undefined;
+  if (!duration) return undefined;
   const method = precedingMedicationInstructionAction(context, start + 2 + shift);
   const methodOwned = selectedMethodOwnsAdministrationDuration(context, start + 2 + shift, durationLead, method);
   if (!dimensionalLead && !methodOwned) return undefined;
@@ -461,7 +472,7 @@ function fixedVolumeOverTime(
       undefined, { value, unit: numerator.unit }, {
         ...durationRangeSchedule(duration),
         sourceRanges: [{ start: overToken.sourceStart, end: context.tokens[duration.end - 1].sourceEnd }]
-      }, undefined, markedRoute);
+      }, undefined, markedRoute?.route);
   }
   const durationQualifier = duration.comparator ? { comparator: duration.comparator } : {};
   const clinicalQuantity: HpsgClinicalQuantityFeature = {
@@ -482,7 +493,7 @@ function fixedVolumeOverTime(
       start: overToken.sourceStart, end: context.tokens[duration.end - 1].sourceEnd
     }] },
     undefined,
-    markedRoute
+    markedRoute?.route
   );
 }
 
