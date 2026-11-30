@@ -9,7 +9,7 @@ import { numericAdministrationLimits } from "../src/canonical/course";
 import { convertQuantityValue } from "../src/utils/units";
 import { getQuantityComparator } from "../src/fhir-quantity-operator";
 import { importCanonicalCourse, projectCanonicalCourse, type FhirR6Extension, type FhirR6Dosage, EventTiming, type FhirR6DosageInstruction, type FhirR6Quantity } from "../src/index";
-import { DOSAGE_RECONCILIATION_SOURCE_URL, PARALLEL_COMPONENT_PHASE_ORIGIN_URL } from "../src/dosage-course";
+import { DOSAGE_DETAILS_R5_URL, DOSAGE_RECONCILIATION_SOURCE_URL, PARALLEL_COMPONENT_PHASE_ORIGIN_URL } from "../src/dosage-course";
 import { EMA_QUANTITY_COMPARATOR_EXTENSION_URL, EMA_QUANTITY_OPERATOR_SYSTEM } from "../src/fhir-quantity-operator";
 import { TIMING_ADDITIONAL_CLOCK_EXTENSION_URL, getTimingClocks } from "../src/fhir";
 import { courseToR6 } from "../src/adapters/canonical-course";
@@ -1859,15 +1859,24 @@ describe("round75 opaque temporal unit ownership", () => {
     return { step: [{ start: { ...event, ...(location === "stage-start" ? { offsetDuration: local }
       : { offsetRange: { low: local, high: { ...local, value: 9 } } }) }, component: [member] }] };
   };
-  const retained = (wire: FhirR6DosageInstruction, location: Location) => location === "repeat-cycle" ? wire.repeatCycle
-    : location === "start-offset" ? wire.step![0].component[0].timing!.repeat!.startOffset
-    : location === "stage-start" ? wire.step![0].start!.offsetDuration : wire.step![0].start!.offsetRange;
+  const retained = (wire: FhirR6DosageInstruction, location: Location) => {
+    if (location === "start-offset") {
+      const timing = wire.step![0].component[0].timing!;
+      const carrier = timing.modifierExtension?.find(item => item.url === DOSAGE_DETAILS_R5_URL)
+        ?.extension?.find(item => item.url === "timingOffsets");
+      return timing.repeat?.startOffset ?? carrier?.extension?.find(item => item.url === "startOffset")?.valueQuantity;
+    }
+    return location === "repeat-cycle" ? wire.repeatCycle
+      : location === "stage-start" ? wire.step![0].start!.offsetDuration : wire.step![0].start!.offsetRange;
+  };
 
   it.each(locations)("keeps a local-coded %s uninterpreted in both languages and interchange forms", location => {
     const raw = source(location), snapshot = persist(raw);
     for (const input of [persist(raw), persist(toFhirR5Dosages(persist(raw)))]) {
       const before = persist(input);
       const native = importCanonicalCourse(input);
+      if (location === "start-offset")
+        expect(native.stages[0].administrations[0].schedule?.recurrence?.startOffset).toEqual(local);
       for (const value of [input, native]) for (const locale of ["en", "th"] as const) {
         const text = formatSig(value, "long", { locale, realizationMode: "normalized" });
         expect(text).toContain("7 treatment blocks");
@@ -1881,6 +1890,9 @@ describe("round75 opaque temporal unit ownership", () => {
       for (let pass = 0; pass < 2; pass++) {
         expect(retained(saved, location)).toEqual(retained(raw, location));
         saved = toDosageDetails(persist(toFhirR5Dosages(persist(saved))));
+        expect(retained(saved, location)).toEqual(retained(raw, location));
+        if (location === "start-offset")
+          expect(saved.step![0].component[0].timing?.repeat?.startOffset).toBeUndefined();
       }
       expect(input).toEqual(before);
     }

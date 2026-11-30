@@ -7992,7 +7992,18 @@ describe("review d41 current primary and event offset previews", () => {
     }] }] };
     source.step[0].component[0].doseAndRate = source.step[0].component[0].doseAndRate!.slice(0, count);
     const before = fresh(source), native = importCanonicalCourse(source), projected = projectCanonicalCourse(native);
-    for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+    const { endOffset, ...cadence } = source.step[0].component[0].timing!.repeat!;
+    const retainedEndOffset = (timing: FhirR6Dosage["timing"]) => timing?.repeat?.endOffset ??
+      timing?.modifierExtension?.find(item => item.url === DOSAGE_DETAILS_R5_URL)
+        ?.extension?.find(item => item.url === "timingOffsets")
+        ?.extension?.find(item => item.url === "endOffset")?.valueQuantity;
+    let saved = fresh(projected.fhirNext);
+    for (let save = 0; save < 2; save++) {
+      saved = toDosageDetails(fresh(toFhirR5Dosages(saved)));
+      expect(saved.step[0].component[0].timing?.repeat).toEqual(cadence);
+      expect(retainedEndOffset(saved.step[0].component[0].timing)).toEqual(endOffset);
+    }
+    for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext), fresh(saved)]) {
       const original = fresh(input);
       for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
@@ -8011,7 +8022,8 @@ describe("review d41 current primary and event offset previews", () => {
       }
       const current = importCanonicalCourse(input), row = projectCanonicalCourse(current).fhirNext.step[0].component[0];
       expect(row.doseAndRate).toEqual(source.step[0].component[0].doseAndRate);
-      expect(row.timing?.repeat).toMatchObject(source.step[0].component[0].timing!.repeat!);
+      expect(row.timing?.repeat).toMatchObject(cadence);
+      expect(retainedEndOffset(row.timing)).toEqual(endOffset);
       expect(row.safety?.doseLimit).toEqual(source.step[0].component[0].safety!.doseLimit);
       expect(row.extension).toContainEqual(note);
       expect(input).toEqual(original);

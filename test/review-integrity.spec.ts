@@ -4287,11 +4287,29 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
     expect(imported.fhir).toHaveLength(1);
     expect(imported.warnings).toEqual([expect.stringContaining("tim-11/tim-12")]);
     expect(imported.longText).toContain("Dosing starts 8 days");
-    expect(toDosageDetails(toFhirR5Dosages(course))).toEqual(course);
+    const original = course.step[0].component[0];
+    const { startOffset, ...cadence } = original.timing!.repeat!;
+    const retained: FhirR6DosageInstruction = { step: [{ component: [{
+      ...original, timing: { repeat: cadence, modifierExtension: [{
+        url: DOSAGE_DETAILS_R5_URL, extension: [{ url: "timingOffsets", extension: [{
+          url: "startOffset", valueQuantity: startOffset,
+        }] }],
+      }] },
+    }] }] };
+    let saved = course;
+    for (let pass = 0; pass < 2; pass++) {
+      saved = toDosageDetails(JSON.parse(JSON.stringify(toFhirR5Dosages(saved))));
+      expect(saved).toEqual(retained);
+      expect(importCanonicalCourse(saved).stages[0].administrations[0].schedule?.recurrence?.startOffset).toEqual(startOffset);
+      expect(fromFhir(saved).longText).toContain("Dosing starts 8 days");
+    }
     const execution = { from: "2026-11-02T00:00:00+07:00",
       orderedAt: "2026-11-02T00:00:00+07:00", timeZone: "Asia/Bangkok", limit: 5 };
     expect(() => nextDueDoses(imported, execution)).toThrow(/R6 period offsets need/);
     expect(() => calculateTotalUnits({ dosage: course, ...execution,
+      durationValue: 28, durationUnit: FhirPeriodUnit.Day })).toThrow(/R6 period offsets need/);
+    expect(() => nextDueDoses(saved, execution)).toThrow(/R6 period offsets need/);
+    expect(() => calculateTotalUnits({ dosage: saved, ...execution,
       durationValue: 28, durationUnit: FhirPeriodUnit.Day })).toThrow(/R6 period offsets need/);
     // Actual invalid SimpleQuantity values still fail the current-R6 type gate.
     const malformed: FhirR6DosageInstruction = { step: [{ component: [{

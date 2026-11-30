@@ -5600,13 +5600,24 @@ describe("round78 interchange owner contracts", () => {
       frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Week, startOffset, endOffset,
     } };
     const input = course({ timing }), before = persist(input);
+    const offsets = (value: FhirR6Timing) => {
+      const fields = value.modifierExtension?.find(item => item.url === DOSAGE_DETAILS_R5_URL)
+        ?.extension?.find(item => item.url === "timingOffsets")?.extension;
+      return {
+        startOffset: value.repeat?.startOffset ?? fields?.find(item => item.url === "startOffset")?.valueQuantity,
+        endOffset: value.repeat?.endOffset ?? fields?.find(item => item.url === "endOffset")?.valueQuantity,
+      };
+    };
     let wire = persist(input);
     for (let save = 0; save < 2; save++) {
       const saved = persist(wire);
       wire = toDosageDetails(persist(toFhirR5Dosages(wire)));
-      expect(saved.step![0].component[0].timing!.repeat!.startOffset).toEqual(startOffset);
-      expect(wire.step![0].component[0].timing!.repeat!.startOffset).toEqual(startOffset);
-      expect(wire.step![0].component[0].timing!.repeat!.endOffset).toEqual(endOffset);
+      expect(offsets(saved.step![0].component[0].timing!).startOffset).toEqual(startOffset);
+      const current = wire.step![0].component[0].timing!;
+      expect(current.repeat).toEqual({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Week });
+      expect(offsets(current)).toEqual({ startOffset, endOffset });
+      const recurrence = importCanonicalCourse(persist(wire)).stages[0].administrations[0].schedule!.recurrence!;
+      expect({ startOffset: recurrence.startOffset, endOffset: recurrence.endOffset }).toEqual({ startOffset, endOffset });
     }
     expect(input).toEqual(before);
     const invalid: FhirR6Timing = { repeat: { startOffset: {
