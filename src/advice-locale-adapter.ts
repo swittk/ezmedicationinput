@@ -143,9 +143,10 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
         day: entry.day as FhirDayOfWeek,
         patterns: entry.exclusionPatterns.map(pattern => new RegExp(pattern.source, pattern.flags))
       })),
-      groups: lexicalSource.calendarWeekdayGroups.map(form => ({
-        pattern: new RegExp("\\b" + form.replace(/[.*+?^$(){}|[\]\\]/gu, "\\$&") + "\\b", "giu"),
-        days: meaningVocabulary.dayGroups[form as keyof typeof meaningVocabulary.dayGroups] as FhirDayOfWeek[]
+      groups: (Object.keys(meaningVocabulary.dayGroups) as Array<keyof typeof meaningVocabulary.dayGroups>).map(form => ({
+        pattern: new RegExp((/^[a-z]/iu.test(form) ? "\\b" : "") +
+          form.replace(/[.*+?^$(){}|[\]\\]/gu, "\\$&") + (/[a-z]$/iu.test(form) ? "\\b" : ""), "giu"),
+        days: meaningVocabulary.dayGroups[form] as FhirDayOfWeek[]
       })),
       connectors: new RegExp(lexicalSource.calendarDayListConnectors, "giu"),
       universalQuantifiers: new Set(lexicalSource.calendarUniversalDayQuantifiers),

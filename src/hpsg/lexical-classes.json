@@ -1401,12 +1401,6 @@
     }
   ],
   "calendarWeekdayPrefix": "วัน",
-  "calendarWeekdayGroups": [
-    "weekend",
-    "weekends",
-    "weekday",
-    "weekdays"
-  ],
   "calendarDayListConnectors": "\\b(?:and|or|on|the|every|each)\\b|(?:และ|หรือ|วัน|ทุก)|[\\s,\\/&+]+",
   "calendarExclusionCue": "\\b(?:except|excluding)\\b|ยกเว้น(?!\\s*กรณี)|เว้น(?=\\s*วัน\\s*(?:พฤหัสบดี|อาทิตย์|จันทร์|อังคาร|พฤหัส|ศุกร์|เสาร์|จัน|อัง|พุธ|ศุก|เสา|อาท|พฤ|อา|จ|อ|พ|ศ|ส))",
   "calendarExclusionWeekdayCue": "เว้น",

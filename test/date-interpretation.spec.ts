@@ -2495,3 +2495,47 @@ describe("reviewed registered month prefilter", () => {
     } finally { registerReviewedDatePack(original); }
   });
 });
+
+
+describe("review5ca registered calendar lexemes", () => {
+  it.each([String.raw`\s*,\s*|\s+and\s+`, String.raw`(?:\s*,\s*|\s+and\s+)`])
+  ("owns every date after the provider separator %s", listSeparator => {
+    const original = reviewedDatePack("th")!;
+    registerReviewedDatePack({ ...original, dateLexicon: { ...original.dateLexicon, listSeparator } });
+    try {
+      for (const separator of [", ", " and "]) {
+        const source = "Take 1 tablet on 5 October 2026" + separator + "6 October 2026";
+        const options = { locale: "th" };
+        const spans = findMedicationDateListSpans(source, options);
+        expect(spans).toHaveLength(1);
+        expect(spans[0].events.map(event => event.isoDate)).toEqual(["2026-10-05", "2026-10-06"]);
+        const parsed = parseBatch(source, options);
+        for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+          const saved = structuredClone(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+          expect(members).toHaveLength(1);
+          expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(members[0].schedule?.explicitEvents).toEqual(["2026-10-05", "2026-10-06"]);
+          expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-10-05T00:00:00Z", from: "2026-10-05T00:00:00Z",
+            durationValue: 2, durationUnit: "d", timeZone: "UTC" }).totalUnits).toBe(2);
+          expect(input).toEqual(saved);
+        }
+      }
+    } finally { registerReviewedDatePack(original); }
+  });
+  it.each([
+    ...["wknd", "weekend", "weekends"].map(group => ({ source: "Take 1 tablet daily except " + group, count: 5 })),
+    ...["workday", "workdays", "weekday", "weekdays"].map(group => ({ source: "Take 1 tablet daily except " + group, count: 2 })),
+    { source: "รับประทาน 1 เม็ด วันละครั้ง ยกเว้นวันหยุด", count: 5 },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง ยกเว้นวันทำงาน", count: 2 },
+    { source: "Take 1 tablet daily", count: 7 },
+    { source: "Take 1 tablet on wknd", count: 2 }
+  ])("keeps the declared weekday group in $source", ({ source, count }) => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const saved = structuredClone(input);
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+        durationValue: 7, durationUnit: "d", timeZone: "UTC" }).totalUnits).toBe(count);
+      expect(input).toEqual(saved);
+    }
+  });
+});
