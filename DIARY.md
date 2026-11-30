@@ -17689,3 +17689,12 @@ Thai previews retain the exact registered route label when no specialized wordin
 The reported swallow/crush loss does not reproduce on the supported public parse, projected additional instructions or independent graph path: the negated crush action and text already survive. No normalization change was made for that private-helper claim. The route-probe reorder is a speculative performance suggestion, so the qualified practical-performance result remains unchanged.
 
 Validation: 38 focused existing checks pass across four files, with strict Node 24 source compilation. These checks cover signed and zero offsets, grouped meal bounds, provider replacement, weekday relations and supplied wording, coded routes, meal/water controls and monthly-clock summaries. Raw installed baselines and dispositions remain in review4237-locale. Completed source qualification, installed replay and performance were not repeated.
+
+
+### PR14 4237 review B5 — keep modal inability in its conditional antecedent
+
+Negated warning prefixes now use the same directive-boundary license as positive modal warnings. The existing conditional-advice owner recognizes an embedded modal frame and selects its separate delimited consequent, just as it already does for a finite effect antecedent. The lexical action matcher and its daughters stay available to HPSG; the closed condition remains responsible for excluding antecedent activities from commanded actions.
+
+“If you can not swallow tablets, contact your pharmacist” now contains the contact action governed by the complete inability condition, without a standalone swallowing prohibition. The existing might-not/could-not family, may-not sibling and positive-can control retain the same ownership. Independently licensed modal warnings and Until complements remain intact.
+
+Existing installed-4237 baseline files were recovered without rerunning them. Twenty-nine unique focused checks pass, including all five prior clinical activity-scope regression cases, and strict Node 24 source compilation passes. The initial nine new assertions omitted a comma that the source scope correctly preserves; those raw fixture failures remain in review4237-modal, followed by the corrected nine-case pass. No qualification, benchmark or independent replay was repeated.

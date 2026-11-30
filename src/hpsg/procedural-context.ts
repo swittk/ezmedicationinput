@@ -1,5 +1,5 @@
 import {
-  parseInstructionActions, isSupplementalHydrationInstruction, frameActionDefinition, actionMatchAt
+  parseInstructionActions, isSupplementalHydrationInstruction, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
 } from "../instruction-graph";
 import { AdviceArgumentRole, AdvicePolarity, EventTiming, type AdviceFrame } from "../types";
 import { EVENT_TIMING_TOKENS } from "../maps";
@@ -92,14 +92,15 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     frame ??= frames.find(candidate => candidate.span.start >= predicateEnd &&
       !context.tokens.some(boundary => boundary.sourceStart >= token.sourceEnd &&
         boundary.sourceEnd <= candidate.span.start && /^[;.!?]$/u.test(boundary.original)));
-    // A finite effect in a fronted condition describes the antecedent. Its
-    // delimited directive owns the advice, including its temporal daughters.
-    if (!postfix && frame?.predicate.semanticClass === "effect" && !frame.modality) {
-      const effect = frame;
-      const following = frames.find(candidate => candidate.span.start >= effect.span.end &&
-        !context.tokens.some(boundary => boundary.sourceStart >= effect.span.start &&
+    // A finite effect or embedded modal activity describes the antecedent.
+    // Its separate delimited directive owns the advice and temporal daughters.
+    if (!postfix && frame && (frame.predicate.semanticClass === "effect" && !frame.modality ||
+        actionFrameHasEmbeddedModal(context.tokens, frame, context.options))) {
+      const antecedent = frame;
+      const following = frames.find(candidate => candidate.span.start >= antecedent.span.end &&
+        !context.tokens.some(boundary => boundary.sourceStart >= antecedent.span.start &&
           boundary.sourceEnd <= candidate.span.start && /^[;.!?]$/u.test(boundary.original)));
-      if (following && instructionActionsAreSequenced(context, effect.span.start, following.span.start)) frame = following;
+      if (following && instructionActionsAreSequenced(context, antecedent.span.start, following.span.start)) frame = following;
     }
     if (!frame) continue;
     const definition = frameActionDefinition(frame, context.options);

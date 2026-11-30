@@ -187,7 +187,7 @@ function actionAtDirectiveBoundary(parts: Lexeme[], index: number): boolean {
 function directivePrefixIsLicensed(
   parts: Lexeme[], start: number, prefix: (typeof ACTION_DIRECTIVE_PREFIXES)[number]
 ): boolean {
-  return prefix.force !== AdviceForce.Warning || prefix.polarity === AdvicePolarity.Negate ||
+  return prefix.force !== AdviceForce.Warning ||
     actionAtDirectiveBoundary(parts, ACTION_DIRECTIVE_SUBJECTS.has(key(parts[start - 1])) ? start - 1 : start);
 }
 
@@ -2443,6 +2443,17 @@ function prefixedActionAt(
     };
   }
   return undefined;
+}
+
+/** Preserve the lexical daughter while the conditional owner selects whether
+ * its modal predicate belongs to an antecedent or an independent directive. */
+export function actionFrameHasEmbeddedModal(
+  parts: Lexeme[], frame: AdviceFrame, options?: ParseOptions
+): boolean {
+  if (frame.force !== AdviceForce.Warning || frame.modality === undefined) return false;
+  const start = parts.findIndex(part => part.sourceStart === frame.span.start);
+  const prefixed = start < 0 ? undefined : prefixedActionAt(parts, start, options);
+  return prefixed !== undefined && actionDirectiveLicenseAt(parts, prefixed.actionIndex) === false;
 }
 
 function negatedActionAt(

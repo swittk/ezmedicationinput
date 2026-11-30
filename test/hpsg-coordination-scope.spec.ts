@@ -7313,3 +7313,43 @@ describe("review 4237 aggregate guard ownership", () => {
     expect(parsed.input).toBe(source);
   });
 });
+
+
+describe("modal antecedents retain their conditional action owner", () => {
+  it.each(["can not", "might not", "could not", "may not", "can"])("keeps %s swallow in the condition on contacting the pharmacist", modal => {
+    const source = `If you ${modal} swallow tablets, contact your pharmacist`;
+    const conditionText = `If you ${modal} swallow tablets,`;
+    const parsed = parsePublicSig(source), original = structuredClone(parsed);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const graphs = course.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph ? [member.syntax.instructionGraph] : []);
+      expect(graphs).toHaveLength(1);
+      const graph = graphs[0];
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["call"]);
+      expect(graph.actions[0].polarity).not.toBe(AdvicePolarity.Negate);
+      expect(graph.relations?.filter(relation => relation.kind === AdviceRelation.If))
+        .toEqual([expect.objectContaining({ text: conditionText, toActionIndex: 0, span: { start: 0, end: conditionText.length } })]);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toContain(conditionText);
+      expect(preview).toContain("call your pharmacist");
+      expect(preview).not.toMatch(/(?:^|[.;])\s*(?:do not|can|might|could|may) swallow/iu);
+      expect(course.instruction).toBe(source);
+      expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+
+  it.each(["can not", "might not", "could not", "may not"])("retains the independently licensed %s warning", modal => {
+    const source = `If dizzy, you ${modal} drive`;
+    const parsed = parsePublicSig(source);
+    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    expect(graph.actions).toHaveLength(1);
+    expect(graph.actions[0]).toMatchObject({ force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+      predicate: { lemma: "drive" }, sourceText: `you ${modal} drive` });
+    expect(graph.relations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: AdviceRelation.If, text: "If dizzy,", toActionIndex: 0 })
+    ]));
+  });
+});
