@@ -7290,7 +7290,7 @@ describe("reviewed selected method duration licenses", () => {
     const stock = getMedicationInstructionAction("infuse")!;
     const definition = { ...stock, code: "pump", display: "Pump", aliases: ["pump"], i18n: {},
       administrationDurationIntroducers: licenses };
-    for (const source of ["Pump 100 mL for 30 minutes", "Pump 100 mL in 2 hours for 30 minutes"]) {
+    for (const source of ["Pump 100 mL for 30 minutes", "Pump 100 mL in 2 hours for 30 minutes", "Pump 100 mL in 2 hours, for 30 minutes"]) {
       const parsed = parsePublicSig(source, { instructionActionMap: { pump: definition } });
       const hasIn = source.includes(" in "), allowsIn = licenses?.includes("in"), allowsFor = licenses?.includes("for");
       for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
@@ -7306,7 +7306,7 @@ describe("reviewed selected method duration licenses", () => {
   });
   it.each([[], ["in"]].map(licenses => ({ licenses })))("honors explicit stock Infuse override $licenses in the volume construction", ({ licenses }) => {
     const definition = { ...getMedicationInstructionAction("infuse")!, administrationDurationIntroducers: licenses };
-    for (const source of ["Infuse 100 mL for 30 minutes", "Infuse 100 mL in 2 hours for 30 minutes"]) {
+    for (const source of ["Infuse 100 mL for 30 minutes", "Infuse 100 mL in 2 hours for 30 minutes", "Infuse 100 mL in 2 hours, for 30 minutes"]) {
       const parsed = parsePublicSig(source, { instructionActionMap: { infuse: definition } });
       for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
         const course = importCanonicalCourse(input), member = course.stages[0].administrations[0], r = member.schedule?.recurrence;
@@ -7872,6 +7872,67 @@ describe("review65 quantity-wire compact compound limit periods", () => {
       expect(limit?.period).toMatchObject({ value: 1, unit: "d" });
       expect(calculateTotalUnits({ dosage: input, from: "2026-01-05T00:00:00Z",
         orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(2);
+    }
+  });
+});
+
+
+describe("review5ca licensed quantity boundaries", () => {
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [
+    parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)
+  ];
+  it.each(["", ","].flatMap(separator => ["over", "for"].map(lead => ({ separator, lead }))))
+  ("keeps onset before a licensed $separator $lead runtime", ({ separator, lead }) => {
+    const parsed = parsePublicSig("Infuse 500 mL in 2 hours" + separator + " " + lead + " 30 minutes");
+    for (const input of views(parsed)) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 500, unit: "mL" });
+      expect(course.stages[0].start?.displacement).toMatchObject({ value: 2, unit: "h" });
+      expect(member.schedule?.recurrence).toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+    }
+  });
+  it.each(["via peripheral line", "peripheral-line", "line"].flatMap(alias => [true, false].map(before => ({ alias, before }))))
+  ("uses the registered route constituent $alias before=$before for its rate", ({ alias, before }) => {
+    const source = before ? alias + " 100 mL/hr" : "100 mL/hr " + alias;
+    const parsed = parsePublicSig(source, { routeMap: { [alias]: RouteCode["Intravenous route"] } });
+    for (const input of views(parsed)) {
+      const saved = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].rate).toMatchObject({ value: 100, unit: "mL/h" });
+      expect(member.amounts?.[0].quantity).toBeUndefined();
+      expect(member.route?.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: "47625008" })]));
+      expect(input).toEqual(saved);
+    }
+  });
+  it("keeps the complete registered route ahead of an overlapping suffix", () => {
+    const parsed = parsePublicSig("via peripheral line 100 mL/hr", { routeMap: {
+      "via peripheral line": RouteCode["Intravenous route"], line: RouteCode["Oral route"]
+    } });
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].rate).toMatchObject({ value: 100, unit: "mL/h" });
+      expect(member.route?.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: "47625008" })]));
+    }
+  });
+  it.each([undefined, { "via peripheral line": RouteCode["Oral route"] }, { iv: RouteCode["Oral route"] }])
+  ("does not license a rate from an unknown or non-IV route %j", routeMap => {
+    const source = routeMap?.iv ? "100 mL/hr IV" : "100 mL/hr via peripheral line";
+    const parsed = parsePublicSig(source, { routeMap });
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toBeUndefined();
+      if (routeMap) expect(member.route?.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: "26643006" })]));
+    }
+  });
+  it.each(["max", "max."])("keeps %s occurrence ceilings separate from fixed frequency", maximum => {
+    const parsed = parsePublicSig("Take 1 tablet as needed for pain, " + maximum + " 3 doses daily");
+    for (const input of views(parsed)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].asNeeded).toBe(true);
+      expect(members[0].schedule?.recurrence?.occurrenceCap).toEqual({ max: 3, period: 1, periodUnit: "d" });
+      expect(members[0].schedule?.recurrence?.frequency).toBeUndefined();
     }
   });
 });

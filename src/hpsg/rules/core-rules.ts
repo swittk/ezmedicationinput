@@ -397,11 +397,15 @@ function routeTokenIsSitePrepositionBeforeResolvableSite(
   return false;
 }
 
-export function routeLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
+/** An exact end lets an adjacent constituent request this same route owner. */
+export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.route", (context, start) => {
     const signs: HpsgSign[] = [];
     const maxSpan = Math.min(24, context.limit - start);
-    for (let span = maxSpan; span >= 1; span -= 1) {
+    const firstSpan = exactEnd === undefined ? maxSpan : exactEnd - start;
+    if (firstSpan > maxSpan || firstSpan < 1) return signs;
+    const lastSpan = exactEnd === undefined ? 1 : firstSpan;
+    for (let span = firstSpan; span >= lastSpan; span -= 1) {
       const tokens = tokensAvailable(context, start, span);
       if (!tokens) {
         continue;

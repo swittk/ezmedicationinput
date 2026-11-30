@@ -152,7 +152,9 @@ export function precedingMedicationInstructionAction(context: HpsgClauseContext,
     const candidate = context.tokens[index];
     if (!candidate) break;
     const lower = normalizeTokenLower(candidate);
-    if (isPunctuation(lower) || ACTION_SEQUENCE_MARKERS.has(lower)) break;
+    // A comma can separate complements of the same action; hard punctuation
+    // and an explicit phase sequence still close that action's ownership.
+    if (lower !== "," && isPunctuation(lower) || ACTION_SEQUENCE_MARKERS.has(lower)) break;
     const definition = resolveMedicationInstructionAction(lower, context.options);
     if (definition) return definition;
   }
@@ -172,9 +174,10 @@ export function selectedMethodOwnsAdministrationDuration(
   // An ambiguous IN interval remains onset when its next daughter supplies
   // a distinct runtime licensed by this same selected action.
   if (relation === AdviceRelation.In) {
-    const following = context.tokens[duration.end];
+    const runtimeLead = duration.end + (context.tokens[duration.end]?.original === "," ? 1 : 0);
+    const following = context.tokens[runtimeLead];
     const next = following && normalizeTokenLower(following);
-    const runtime = next && next !== relation && clinicalDurationAt(context, duration.end + 1, true);
+    const runtime = next && next !== relation && clinicalDurationAt(context, runtimeLead + 1, true);
     if (runtime && licensesAdministrationDuration(definition, next, runtime.unit)) return false;
   }
   return true;
@@ -379,6 +382,14 @@ export function maximumCountLeadAt(
   return undefined;
 }
 
+/** Maximum abbreviations share one optional trailing punctuation token. */
+export function maximumCountValueIndex(
+  context: QuantityLexicalContext, lead: NonNullable<ReturnType<typeof maximumCountLeadAt>>
+): number {
+  const index = lead.headStart + lead.tokens.length;
+  return context.tokens[index]?.original === "." && quantityTokenAvailable(context, index) ? index + 1 : index;
+}
+
 export function occurrenceCapPeriodAt(
   context: QuantityLexicalContext,
   start: number
@@ -496,14 +507,8 @@ export function maximumDosePerPeriodAt(
     candidate.comparator === "<=" && candidate.words.length === lead.length &&
     candidate.words.every((word, index) => normalizeTokenLower(lead[index]) === word));
 
-  let cursor = headStart + lead.length;
-  const matched = [...lead];
-  const punctuation = context.tokens[cursor];
-  if (punctuation && !context.state?.consumed.has(punctuation.index) &&
-      punctuation.original === ".") {
-    matched.push(punctuation);
-    cursor += 1;
-  }
+  let cursor = maximumCountValueIndex(context, maximumHead);
+  const matched = context.tokens.slice(headStart, cursor);
 
   const leadingPeriod = occurrenceCapPeriodAt(context, cursor);
   const periodFirst = leadingPeriod?.tokens.length === 1

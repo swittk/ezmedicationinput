@@ -606,22 +606,38 @@ function weightQuantity(
   });
 }
 
+/** Explicit route registrations use the same adjacent lexical constituent as
+ * route projection. Ordinary annotated single-token routes keep their fast path. */
+function rateRouteCode(context: HpsgClauseContext, index: number, before = false): RouteCode | undefined {
+  const token = context.tokens[index];
+  if (!token || !available(context, index)) return undefined;
+  if (!context.options?.routeMap) return getRouteMeaning(token)?.code;
+  const route = routeLexicalRule(before ? index + 1 : undefined);
+  if (!before) return route.match(context, index)[0]?.synsem.head.route?.code;
+  // The existing route owner admits at most 24 tokens. Each lookbehind asks
+  // for one complete adjacent span, never a second alias lookup or full parse.
+  for (let start = Math.max(0, index - 23); start <= index; start++) {
+    const match = route.match(context, start)[0]?.synsem.head.route;
+    if (match) return match.code;
+  }
+  return undefined;
+}
+
 /** Shared lexical rate-head ownership, including a local route or AT marker. */
 export function clinicalRateHeadAt(
   context: HpsgClauseContext, phraseStart: number, end: number, allowPrecedingDose = false, period = 1
 ): { licensed: boolean; rateSpecific: boolean; marker: number | undefined } {
-  const cue = context.tokens[phraseStart - 1]?.original === ","
-    ? context.tokens[phraseStart - 2] : context.tokens[phraseStart - 1];
+  const cueIndex = phraseStart - (context.tokens[phraseStart - 1]?.original === "," ? 2 : 1);
+  const cue = context.tokens[cueIndex];
   const marker = separateRateMarker(context, phraseStart);
-  const next = context.tokens[end];
-  const after = next?.original === "," ? context.tokens[end + 1] : next;
+  const afterIndex = end + (context.tokens[end]?.original === "," ? 1 : 0);
   // A route cannot turn the maximum head or its numeric daughter into a rate.
   const maximum = MAXIMUM_COUNT_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[phraseStart])) ||
     cue && MAXIMUM_COUNT_LEAD_TOKENS.has(normalizeTokenLower(cue));
   const markedRate = marker !== undefined || context.tokens[phraseStart].lower.startsWith("@") ||
-    !maximum && (getRouteMeaning(cue)?.code === RouteCode["Intravenous route"] &&
+    !maximum && (rateRouteCode(context, cueIndex, true) === RouteCode["Intravenous route"] &&
       (period <= 1 || allowPrecedingDose || !hasPrecedingMedicationAmount(context, phraseStart)) ||
-      getRouteMeaning(after)?.code === RouteCode["Intravenous route"]);
+      rateRouteCode(context, afterIndex) === RouteCode["Intravenous route"]);
   // A unit-denominator maximum can constrain the selected infusion's flow.
   // The dimensional caller excludes authored cumulative windows; only an
   // infusion-specific head may share this constraint with its preceding dose.

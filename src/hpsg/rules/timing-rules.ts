@@ -103,6 +103,7 @@ import {
   isEndBoundDaypartAt,
   courseEndClockAt,
   maximumCountLeadAt,
+  maximumCountValueIndex,
   maximumDosePerPeriodAt,
   maximumDosePeriodAt,
   compactMaximumPeriodAt,
@@ -784,7 +785,7 @@ export function maximumOccurrenceAt(
 ): { tokens: Token[]; headStart: number; count: number; occurrenceScope: "generic" | "medication";
   period?: NonNullable<ReturnType<typeof maximumDosePeriodAt>> } | undefined {
   if (!lead) return undefined;
-  const valueIndex = lead.headStart + lead.tokens.length;
+  const valueIndex = maximumCountValueIndex(context, lead);
   const valueToken = context.tokens[valueIndex], occurrenceToken = context.tokens[valueIndex + 1];
   // Once/twice/thrice lexicalize both the cardinal and occurrence noun.
   const fusedCount = valueToken ? FREQUENCY_SIMPLE_WORDS[normalizeTokenLower(valueToken)] : undefined;
@@ -797,7 +798,7 @@ export function maximumOccurrenceAt(
       count === undefined || !explicitOccurrence && fusedCount === undefined) return undefined;
   const countTokens = explicitOccurrence ? [valueToken, occurrenceToken] : [valueToken];
   const period = compact?.period ?? maximumDosePeriodAt(context, valueIndex + countTokens.length);
-  return { tokens: [...lead.tokens, ...countTokens, ...(period?.tokens ?? [])],
+  return { tokens: [...context.tokens.slice(lead.headStart, valueIndex), ...countTokens, ...(period?.tokens ?? [])],
     headStart: lead.headStart, count,
     occurrenceScope: fusedCount !== undefined && !explicitOccurrence ||
       explicitOccurrence && FREQUENCY_TIMES_WORDS.has(compact?.unitSurface ?? occurrenceSurface!)
