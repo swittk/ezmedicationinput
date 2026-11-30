@@ -1,4 +1,6 @@
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import { appendClinicalConditionText, resolveCourseLanguage } from "./i18n";
+import { inferMedicationLocale } from "./locale-detection";
 import {courseFromR5} from "./adapters/r5-course";
 import { getTimingClocks, TIMING_ADDITIONAL_CLOCK_EXTENSION_URL } from "./fhir";
 import {courseFromR6,courseToR6,administrationFromR6,administrationToR5,selectR5Maximum,r5MaximumDoseBasis,periodMaximumToR5,type R5MaximumSelection} from "./adapters/canonical-course";
@@ -561,7 +563,7 @@ export function setDosageCondition(
       url: DOSAGE_RECONCILIATION_SOURCE_URL,
       extension: encodeR5RetainedFields({ component: { condition: expanded.condition } }),
     }];
-    expanded.condition = condition ? [conditionToR6(condition)] : [];
+    expanded.condition = condition ? [conditionToR6(condition, dosage)] : [];
   }
   let previous: FhirExtension | undefined, additional: FhirExtension[] | undefined;
   for (const value of dosage.modifierExtension ?? []) if (value.url === DOSAGE_CONDITION_R5_URL) {
@@ -679,19 +681,25 @@ export function setDosageExcludedWeekdays(dosage: FhirDosage, days: FhirDayOfWee
     days.length < 2 ? days : [...new Set(days)]);
 }
 
-function describe(condition: MedicationCondition): string {
+/** Authored leaf wording supplies locale evidence when no row source exists. */
+function conditionSourceText(condition: MedicationCondition): string {
   switch (condition.kind) {
     case "measurement":
-      return `${condition.name} ${condition.operation} ${condition.value}${condition.unit ? " " + condition.unit : ""}`;
-    case "state": return condition.expected ? condition.name : `not ${condition.name}`;
+    case "state": return condition.text ?? condition.name;
     case "text": return condition.text;
-    case "not": return `not (${describe(condition.condition)})`;
-    case "all": return condition.conditions.map(describe).join(" AND ");
-    case "any": return condition.conditions.map(describe).join(" OR ");
+    case "not": return conditionSourceText(condition.condition);
+    case "all":
+    case "any": return condition.conditions.map(conditionSourceText).join(" ");
   }
 }
 
-export function conditionToR6(condition: MedicationCondition): FhirR6DosageCondition {
+/** Project a complete predicate; existing locale/source context selects only
+ * its generated wording, never the encoded clinical meaning or authored text. */
+export function conditionToR6(condition: MedicationCondition, context?: {
+  locale?: string;
+  text?: string;
+  extension?: readonly (FhirExtension | FhirR6Extension)[];
+}): FhirR6DosageCondition {
   if (condition.kind === "measurement") {
     return {
       // Keep the existing explicit condition-kind code AND add any exact
@@ -725,10 +733,17 @@ export function conditionToR6(condition: MedicationCondition): FhirR6DosageCondi
   }
   // FHIR R6 condition[] is OR. A whole Boolean expression must stay ONE
   // condition, with the logical tree retained in a declared extension.
+  let text = condition.kind === "text" ? condition.text : undefined;
+  if (text === undefined) {
+    const sourceLocale = context?.extension?.find(value => value.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL)
+      ?.extension?.find(value => value.url === "sourceLocale")?.valueCode;
+    const locale = context?.locale ?? sourceLocale ?? inferMedicationLocale(context?.text || conditionSourceText(condition));
+    text = appendClinicalConditionText("", condition, resolveCourseLanguage(locale));
+  }
   return {
     code: { coding: [{ system: INTERNAL_CONDITION_CODE_SYSTEM, code: "expression",
       display: "Medication conditional expression" }] },
-    text: describe(condition),
+    text,
     extension: [{ url: DOSAGE_CONDITION_R6_LOGIC_URL,
         extension: [encodeConditionPredicate(condition)] }]
   };
@@ -1135,7 +1150,7 @@ export function toEzDosages(dosages:readonly(FhirDosage|EzDosage)[]):EzDosage[] 
     const dates=needsDates?getDosageExcludedDates(input):undefined;
     if(!result)result=dosages.slice(0,index);
     const row:EzDosage=Object.assign({},input);
-    if(predicate)row.condition=[conditionToR6(predicate)];
+    if(predicate)row.condition=[conditionToR6(predicate, input)];
     if(safety){
       // These two external editing owners and their saved baseline must not
       // share mutable quantities or Ratio annotations. Copy only lifted external

@@ -1454,7 +1454,7 @@ export function formatCanonicalCourse(
         // an unconditional dose when the original source text is absent.
         const startQuantity = step.start
           ? treatmentStepOffsetQuantity(step.start)
-          : index === 0
+          : index === 0 && !datedStart
           ? { value: 0, unit: "d" }
           : startDays !== undefined
           ? { value: startDays, unit: "d" }

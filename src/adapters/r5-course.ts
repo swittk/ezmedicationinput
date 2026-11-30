@@ -80,12 +80,17 @@ function retentionForAdministration(
   const raw = a.provenance?.format === "r6" ? (a.provenance.data as FhirR6Dosage) : a.provenance?.retained;
   const expandedSource = a.provenance?.format === "r5" ? (a.provenance.data as EzDosage) : undefined;
   const originalCondition = raw?.condition ?? expandedSource?.condition;
+  const conditionContext = a.predicate ? {
+    locale: a.syntax?.instructionGraph?.sourceLocale,
+    text: a.text ?? row.text,
+    extension: row.extension ?? raw?.extension ?? expandedSource?.extension
+  } : row;
   const condition =
     originalCondition !== undefined &&
     equalStructuredValues(getDosageCondition({ condition: originalCondition }), a.predicate)
       ? originalCondition
       : a.predicate
-      ? [conditionToR6(a.predicate)]
+      ? [conditionToR6(a.predicate, conditionContext)]
       : undefined;
   const safety = safetyToWire(
     a.safety,
@@ -116,7 +121,7 @@ function retentionForAdministration(
     if (a.siteReference) row.siteReference = a.siteReference;
   }
   const predicate = r5ConditionBaseline(row);
-  const regeneratedCondition = row.condition ?? (predicate ? [conditionToR6(predicate)] : undefined);
+  const regeneratedCondition = row.condition ?? (predicate ? [conditionToR6(predicate, conditionContext)] : undefined);
   if (!equalStructuredValues(condition, regeneratedCondition)) {
     component.condition = condition;
     baseline.condition = compactProjectionFingerprint(predicate);
@@ -746,7 +751,7 @@ function restoreComponentDelta(
       retained.condition = delta.condition;
     } else if (
       !equalStructuredValues(
-        row.condition ?? (fresh.predicate ? [conditionToR6(fresh.predicate)] : undefined),
+        row.condition ?? (fresh.predicate ? [conditionToR6(fresh.predicate, row)] : undefined),
         delta.condition
       )
     ) {

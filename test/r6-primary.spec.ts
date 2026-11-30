@@ -1,3 +1,4 @@
+import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
 import type { CanonicalCourse } from "../src/canonical/course";
 import { parseAdditionalInstructions } from "../src/advice";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, parseBodySiteSpatialRelationExtension, buildBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
@@ -9284,5 +9285,160 @@ describe("grouped UCUM annotation factors in quantity limits", () => {
       expect(projected.fhirNext.step[0].component[0].doseAndRate?.[0].doseRange).toEqual(range);
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+});
+
+
+describe("dated first-stage opening with a relative end", () => {
+  const boundary = (value: number) => ({
+    contextCode: { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] },
+    offsetDuration: { value, code: "h", unit: "h", system: "http://unitsofmeasure.org" }
+  });
+  const query = { orderedAt: "2027-01-01T08:00:00Z", from: "2027-01-01T08:00:00Z", timeZone: "UTC", limit: 8 };
+  it.each(["dated", "undated", "explicit-start"].flatMap(mode => ["native", "r5", "r6"].map(form => ({ mode, form }))))(
+    "retains the $mode opening and its actual due window in $form", ({ mode, form }) => {
+      const course: FhirR6DosageInstruction = { step: [{
+        ...(mode === "explicit-start" ? { start: boundary(0) } : {}), end: boundary(12),
+        component: [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+          timing: { repeat: { frequency: 4, period: 1, periodUnit: FhirPeriodUnit.Day,
+            timeOfDay: ["08:00:00", "12:00:00", "16:00:00", "20:00:00"],
+            ...(mode !== "undated" ? { boundsPeriod: { start: "2027-01-01T12:00:00Z" } } : {})
+          } }
+        }]
+      }] };
+      const saved = JSON.stringify(course), input = form === "native" ? importCanonicalCourse(course)
+        : JSON.parse(JSON.stringify(form === "r5" ? toFhirR5Dosages(course) : course));
+      const before = JSON.stringify(input);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.startsWith(mode === "dated" ? "Until 12 hours after treatment start:"
+        : "From treatment start until 12 hours after treatment start:")).toBe(true);
+      expect(th.startsWith(mode === "dated" ? "จนถึง12 ชั่วโมงหลังเริ่มการรักษา:"
+        : "ตั้งแต่เริ่มการรักษาจนถึง12 ชั่วโมงหลังเริ่มการรักษา:")).toBe(true);
+      if (mode !== "undated") {
+        expect(en).toContain("starting 2027-01-01T12:00:00Z");
+        expect(th).toContain("ตั้งแต่วันที่ 1/1/2570 เวลา 12:00:00Z");
+      }
+      const expected = [...(mode === "undated" ? ["2027-01-01T08:00:00+00:00"] : []),
+        "2027-01-01T12:00:00+00:00", "2027-01-01T16:00:00+00:00"];
+      expect(nextDueDoses(input, query)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: expected.length, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(course)).toBe(saved);
+    }
+  );
+});
+
+
+describe("registered condition wording in R6 projection", () => {
+  const thaiSource = "รับประทาน 1 เม็ด ทุกวัน ถ้า SBP > 160 และ HR < 90";
+  const englishSource = "Take 1 tablet daily only if SBP > 160 and HR < 90";
+  const predicate: MedicationCondition = { kind: "all", conditions: [
+    { kind: "measurement", name: "sbp", operation: "gt", value: 160, text: "SBP > 160" },
+    { kind: "measurement", name: "hr", operation: "lt", value: 90, text: "HR < 90" }
+  ] };
+  const thaiText = "เฉพาะเมื่อ SBP > 160 และ HR < 90.";
+  const englishText = "only if SBP > 160 and HR < 90.";
+  const fixtures = [
+    { name: "inferred Thai with Latin leaves", source: thaiSource, locale: undefined, text: thaiText },
+    { name: "English source with a Thai preview request", source: englishSource, locale: "th", text: englishText },
+    { name: "English opposition", source: englishSource, locale: undefined, text: englishText }
+  ];
+  it.each(fixtures.flatMap(fixture => ["native", "r5", "r6"].map(form => ({ ...fixture, form }))))(
+    "uses $name in $form", fixture => {
+      const parsed = parseSig(fixture.source, fixture.locale ? { locale: fixture.locale } : undefined);
+      const saved = JSON.stringify(parsed), input = fixture.form === "native" ? parsed.meta.canonical.course!
+        : JSON.parse(JSON.stringify(fixture.form === "r5" ? parsed.fhir : parsed.fhirNext));
+      const before = JSON.stringify(input), native = importCanonicalCourse(input);
+      const members = native.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toEqual(predicate);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const wire = projectCanonicalCourse(native).fhirNext.step[0].component[0];
+      expect(wire.condition).toHaveLength(1);
+      expect(wire.condition![0].text).toBe(fixture.text);
+      expect(getDosageCondition(wire)).toEqual(predicate);
+      expect(native.instruction).toBe(fixture.source);
+      expect(parsed.fhirNext.renderedInstruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  );
+  it.each([[thaiSource, thaiText], [englishSource, englishText]])(
+    "infers from the whole authored R5 source when Latin leaves have no locale: %s", (source, text) => {
+      const row: FhirDosage = { text: source, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+      setDosageCondition(row, predicate);
+      const saved = JSON.stringify(row);
+      for (const input of [importCanonicalCourse([row]), JSON.parse(JSON.stringify([row])), toDosageDetails(JSON.parse(JSON.stringify([row])))]) {
+        const before = JSON.stringify(input), native = importCanonicalCourse(input);
+        const wire = projectCanonicalCourse(native).fhirNext.step[0].component[0];
+        expect(wire.condition![0].text).toBe(text);
+        expect(getDosageCondition(wire)).toEqual(predicate);
+        expect(native.stages[0].administrations[0].text).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(row)).toBe(saved);
+    }
+  );
+  const nested = (names: string[]): MedicationCondition => ({ kind: "any", conditions: [
+    { kind: "not", condition: { kind: "state", name: names[0], text: names[0], expected: true } },
+    { kind: "all", conditions: [
+      { kind: "state", name: names[1], text: names[1], expected: true },
+      { kind: "state", name: names[2], text: names[2], expected: false }
+    ] }
+  ] });
+  it.each([
+    { predicate: nested(["ไข้", "คัน", "ผื่น"]), text: "เฉพาะเมื่อ ไม่ (ไข้) หรือ (คัน และ ไม่ ผื่น)." },
+    { predicate: nested(["fever", "itching", "rash"]), text: "only if not (fever) or (itching and not rash)." },
+    { predicate: { kind: "not", condition: { kind: "measurement", name: "sbp", operation: "gt", value: 160, text: "ความดัน SBP > 160" } } as MedicationCondition,
+      text: "เว้นแต่ SBP > 160." }
+  ])("keeps the complete source-free authored predicate in $text", ({ predicate: condition, text }) => {
+    const before = JSON.stringify(condition), projected = conditionToR6(condition);
+    expect(projected.text).toBe(text);
+    expect(getDosageCondition({ condition: [projected] })).toEqual(condition);
+    const course: FhirR6DosageInstruction = { step: [{ component: [{ condition: [projected] }] }] };
+    const rows = JSON.parse(JSON.stringify(toFhirR5Dosages(course))), saved = JSON.stringify(rows);
+    expect(getDosageCondition(toDosageDetails(rows).step[0].component[0])).toEqual(condition);
+    expect(JSON.stringify(rows)).toBe(saved);
+    expect(JSON.stringify(condition)).toBe(before);
+  });
+  it("preserves authored atomic wording separately from generated compound wording", () => {
+    const atoms: Array<Extract<MedicationCondition, { kind: "measurement" | "state" | "text" }>> = [
+      { kind: "measurement", name: "sbp", operation: "gt", value: 170, text: "Original SBP > 160" },
+      { kind: "state", name: "fever", expected: false, text: "Original patient wording" },
+      { kind: "text", text: "Patient-specific condition AND wording" }
+    ];
+    for (const condition of atoms) {
+      const before = JSON.stringify(condition), wire = conditionToR6(condition);
+      expect(wire.text).toBe(condition.text);
+      expect(getDosageCondition({ condition: [wire] })).toEqual(condition);
+      expect(JSON.stringify(condition)).toBe(before);
+    }
+  });
+  it("uses an actual selected provider override before inferred source language", () => {
+    const original = resolveSigLocalization("th")!;
+    registerSigLocalization({ ...original, course: { ...original.course!,
+      onlyIf: "WIRE_IF", unless: "WIRE_UNLESS", allSeparator: " BOTH ", anySeparator: " EITHER ", notPrefix: "NEG ",
+      measurementName: name => "[" + name + "]"
+    } });
+    try {
+      const saved = JSON.stringify(predicate), projected = conditionToR6({ kind: "not", condition: predicate }, { locale: "th", text: englishSource });
+      expect(projected.text).toBe("WIRE_UNLESS [sbp] > 160 BOTH [hr] < 90.");
+      expect(getDosageCondition({ condition: [projected] })).toEqual({ kind: "not", condition: predicate });
+      expect(conditionToR6(nested(["fever", "itching", "rash"]), { locale: "th", text: englishSource }).text)
+        .toBe("WIRE_IF NEG (fever) EITHER (itching BOTH NEG rash).");
+      const parsed = parseSig(thaiSource, { locale: "th" }), parsedSaved = JSON.stringify(parsed);
+      expect(parsed.fhirNext.step[0].component[0].condition![0].text).toBe("WIRE_IF [sbp] > 160 BOTH [hr] < 90.");
+      const row = JSON.parse(JSON.stringify(parsed.fhir[0]));
+      const changed = JSON.parse(JSON.stringify(predicate)) as Extract<MedicationCondition, { kind: "all" | "any" }>;
+      (changed.conditions[0] as Extract<MedicationCondition, { kind: "measurement" }>).value = 170;
+      setDosageCondition(row, changed);
+      expect(row.condition[0].text).toBe("WIRE_IF [sbp] > 170 BOTH [hr] < 90.");
+      expect(getDosageCondition(row)).toEqual(changed);
+      expect(JSON.stringify(predicate)).toBe(saved);
+      expect(JSON.stringify(parsed)).toBe(parsedSaved);
+    } finally { registerSigLocalization(original); }
   });
 });

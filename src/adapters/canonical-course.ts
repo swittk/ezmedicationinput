@@ -1941,7 +1941,11 @@ function administrationToWire(
             return valueQuantity === condition.valueQuantity ? condition : { ...condition, valueQuantity };
           })
         : a.predicate
-        ? [conditionToR6(a.predicate)]
+        ? [conditionToR6(a.predicate, {
+            locale: clause?.instructionGraph?.sourceLocale ?? a.syntax?.instructionGraph?.sourceLocale,
+            text: a.text ?? clause?.rawText,
+            extension: output.extension as FhirExtension[] | undefined
+          })]
         : undefined
     );
   }
