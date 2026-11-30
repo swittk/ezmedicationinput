@@ -1974,32 +1974,46 @@ const SNOMED_UNIT_BY_CODE = new Map<string, string>(
  * Callers retain their own terminology, supported-unit and case rules. */
 export function stripUcumAnnotations(code: string): string {
   if (code.indexOf("{") < 0) return code;
-  const units: string[] = [];
-  let start = 0, factorStart = 0, factor = "";
-  let factors: string[] = [];
-  for (let index = 0; index <= code.length; index++) {
-    const char = code[index];
-    if (char === "{") {
-      const end = code.indexOf("}", index + 1);
-      // Annotation text is opaque, including any multiplication or division signs.
-      if (end >= 0) { index = end; continue; }
+  let index = 0;
+  const stripGroup = (): string => {
+    const units: string[] = [];
+    const groupStart = index;
+    let start = index, factorStart = index, factor = "";
+    let factors: string[] = [];
+    for (; index <= code.length; index++) {
+      const char = code[index];
+      if (char === "{") {
+        const end = code.indexOf("}", index + 1);
+        // Annotation text is opaque, including multiplication, division and parentheses.
+        if (end >= 0) { index = end; continue; }
+      }
+      if (char === "(") {
+        index++;
+        const group = stripGroup();
+        // Keep a dimensional group's boundary attached to its product. A group
+        // containing only annotations contributes the same unity as a bare one.
+        if (group) factor += "(" + group + (code[index] === ")" ? ")" : "");
+        continue;
+      }
+      if (index === code.length || char === ")" || char === "/" || char === ".") {
+        // An annotation-only factor contributes unity, so its adjacent product
+        // separator is not part of the remaining dimensional expression.
+        if (factor || index === factorStart) factors.push(factor);
+        factor = "";
+        factorStart = index + 1;
+        if (char === ".") continue;
+        const unit = factors.join(".");
+        // A standalone annotation still denotes the caller's presentation count.
+        if (unit || index === start) units.push(unit);
+        else if (start === groupStart) units.push(index === code.length || char === ")" ? "" : "1");
+        if (index === code.length || char === ")") return units.join("/");
+        start = index + 1;
+        factors = [];
+      } else factor += char;
     }
-    if (index === code.length || char === "/" || char === ".") {
-      // An annotation-only factor contributes unity, so its adjacent product
-      // separator is not part of the remaining dimensional expression.
-      if (factor || index === factorStart) factors.push(factor);
-      factor = "";
-      factorStart = index + 1;
-      if (char === ".") continue;
-      const unit = factors.join(".");
-      // A standalone annotation still denotes the caller's presentation count.
-      if (unit || index === start) units.push(unit);
-      else if (start === 0) units.push(index === code.length ? "" : "1");
-      start = index + 1;
-      factors = [];
-    } else factor += char;
-  }
-  return units.join("/");
+    return units.join("/");
+  };
+  return stripGroup();
 }
 
 /** Resolve standard codes and plain unit labels to the same calculation unit.

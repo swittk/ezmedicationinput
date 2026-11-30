@@ -17325,3 +17325,10 @@ Three native-array failures reproduced in the existing five source cases. Those 
 The existing course-preview label pass now recognizes a finite original source member repeated across distinct stages at the same typed phase origin. Its private numeric label identity stays separate from authored shared-count group IDs, which retain precedence. The existing provider-owned shared-allowance wording states the total once. Each ordinary displayed component omits only the already labelled count from a temporary formatting view; every phase component, authored value and custom callback default stays complete. Explicit stage repetitions retain the existing local-allowance guard.
 
 Five focused preview failures reproduced before correction. Ten focused controls now pass for capped/uncapped PRN, timed once, scalar/upper finite totals, native and fresh R5/R6, unsplit and genuinely continuing instructions, separately authored once phases, Thai wording and one complete custom callback per member. Strict TypeScript passes. The consolidated owner suite and packaged/public qualification remain the next gate.
+
+
+## 2026-11-30 — Retain grouped UCUM comparison identity after annotation removal
+
+The existing calculation-only annotation stripper now retains each parenthesized product boundary while removing annotation-only factors. Leading, trailing and nested annotation factors no longer leave a dangling product separator. The same single traversal and existing annotation handling apply within each group; ordinary unannotated units still return immediately. The unit conversion table and prescribed quantities/codes are unchanged.
+
+Eight fresh-FHIR dose-range/period-cap cases failed before correction: a comparable daily ceiling was ignored solely because grouping left a different stripped code. All 16 new public native/R5/R6 cases and six retained infusion annotation controls now pass, with exact expected supply, unchanged due dates, preserved endpoints/codes, different-unit/case/foreign-system opposition and immutable inputs. Strict TypeScript passes; consolidated qualification remains outstanding.

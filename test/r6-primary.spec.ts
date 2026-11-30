@@ -9234,3 +9234,54 @@ describe("review65 quantity-wire unknown-scope siblings", () => {
     expect(JSON.stringify(source)).toBe(before);
   });
 });
+
+
+describe("grouped UCUM annotation factors in quantity limits", () => {
+  const ucum = "http://unitsofmeasure.org";
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    { dose: "(mg)", cap: "(mg)" },
+    { dose: "(mg{dose})", cap: "(mg)" },
+    { dose: "(mg.{dose})", cap: "(mg)" },
+    { dose: "({dose}.mg)", cap: "(mg)" },
+    { dose: "(mg)", cap: "(mg.{dose})" },
+    { dose: "(mg)", cap: "({dose}.mg)" },
+    { dose: "(mg.{dose}.{oral})", cap: "(mg)" },
+    { dose: "(mg.{oral/in.day})", cap: "(mg)" },
+    { dose: "(mg.({dose}))", cap: "(mg)" },
+    { dose: "((mg.{dose}).{oral})", cap: "((mg))" },
+    { dose: "(mg.{dose})", cap: "(mg.{dose})" },
+    { dose: "mg.{dose}", cap: "mg" },
+    { dose: "{dose}.mg", cap: "mg" },
+    { dose: "(mg)", cap: "(g)", unresolved: true },
+    { dose: "(Mg.{dose})", cap: "(mg)", unresolved: true },
+    { dose: "(mg.{dose})", cap: "(mg)", system: "urn:clinic:local-units", unresolved: true }
+  ])("compares $dose with $cap while retaining both authored codes", fixture => {
+    const system = fixture.system ?? ucum;
+    const quantity = (value: number, code: string) => ({ value, unit: code, system, code });
+    const range = { low: quantity(1, fixture.dose), high: quantity(3, fixture.dose) };
+    const maximum = quantity(2, fixture.cap);
+    const source: FhirDosage[] = [{ doseAndRate: [{ doseRange: range }],
+      maxDosePerPeriod: [{ numerator: maximum, denominator: { value: 1, unit: "d", system: ucum, code: "d" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["09:00:00"] } }
+    }];
+    const native = importCanonicalCourse(source);
+    const r6 = JSON.parse(JSON.stringify(projectCanonicalCourse(native).fhirNext));
+    for (const input of [source, native, r6]) {
+      const before = JSON.stringify(input);
+      const supply = calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" });
+      expect(supply).toMatchObject({ totalUnits: fixture.unresolved ? 6 : 4, quantityKind: "maximum" });
+      expect(/unevaluable/i.test(supply.explanation ?? "")).toBe(Boolean(fixture.unresolved));
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+        "2026-01-05T09:00:00+00:00", "2026-01-06T09:00:00+00:00"
+      ]);
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].range).toEqual(range);
+      expect(member.limits?.[0].amount).toEqual(maximum);
+      const projected = projectCanonicalCourse(course);
+      expect(projected.fhir[0].doseAndRate?.[0].doseRange).toEqual(range);
+      expect(projected.fhirNext.step[0].component[0].doseAndRate?.[0].doseRange).toEqual(range);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
