@@ -1,3 +1,4 @@
+import { clinicalMassTerm } from "../quantity-lexicon";
 import { medicationConditionLexicalFeatures } from "../../medication-condition";
 import { resolveCompoundAdviceNominalEndingAt } from "../../advice";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
@@ -2648,7 +2649,8 @@ export function maximumDosePerPeriodRule(): HpsgLexicalRule<HpsgClauseContext> {
     // An explicit maximum with a numeric window is a cumulative ceiling.
     // Comparative infusion constraints retain their existing licensed owner.
     const rateHead = maximum.rateDenominator && !("daypart" in period) && !("administration" in period) && (period.period === 1 || comparative) &&
-      clinicalRatePeriodUnit(period.periodUnit) && volumeOrMassTerm(amount, unit)
+      clinicalRatePeriodUnit(period.periodUnit) && (volumeOrMassTerm(amount, unit) ||
+        unit.endsWith("/kg") && clinicalMassTerm(amount, unit.slice(0, -3)))
       ? clinicalRateHeadAt(context, headStart, headStart + matched.length,
           comparative && period.period <= 1, period.period) : undefined;
     // The earlier clinical quantity rule already owns a licensed rate, including

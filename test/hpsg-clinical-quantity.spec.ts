@@ -7878,6 +7878,16 @@ describe("review65 quantity-wire compact compound limit periods", () => {
 
 
 describe("review5ca licensed quantity boundaries", () => {
+  it.each(["", ","].flatMap(separator => ["for", "over"].map(lead => ({ separator, lead }))))
+  ("retains the simple selected infusion runtime after $separator $lead", ({ separator, lead }) => {
+    const parsed = parsePublicSig("Infuse 500 mL" + separator + " " + lead + " 30 minutes");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 500, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+    }
+  });
   const views = (parsed: ReturnType<typeof parsePublicSig>) => [
     parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)
   ];
@@ -7933,6 +7943,49 @@ describe("review5ca licensed quantity boundaries", () => {
       expect(members[0].asNeeded).toBe(true);
       expect(members[0].schedule?.recurrence?.occurrenceCap).toEqual({ max: 3, period: 1, periodUnit: "d" });
       expect(members[0].schedule?.recurrence?.frequency).toBeUndefined();
+    }
+  });
+});
+
+
+describe("normalized infusion maximum ownership", () => {
+  const infuse = "Infuse 0.1 mcg/kg/min for 1 hour";
+  it.each<{ source: string; rate?: number; unit?: string; total: number; outputUnit: string; rateMaximum?: boolean;
+    cap?: { amount: number; unit: string; period: number; periodUnit: string } }>([
+    { source: infuse, rate: 0.1, unit: "ug/kg/min", total: 120, outputUnit: "ug" },
+    ...[", maximum 0.2 mcg/kg/min", ", maximum 0.2 mcg per kg per minute", ", do not exceed 0.2 mcg/kg/min"].map(suffix =>
+      ({ source: infuse + suffix, rate: 0.1, unit: "ug/kg/min", total: 120, outputUnit: "ug", rateMaximum: true })),
+    { source: "Infuse at 0.1 mcg/kg/min for 1 hour, maximum 0.2 mcg/kg/min", rate: 0.1, unit: "ug/kg/min", total: 120, outputUnit: "ug", rateMaximum: true },
+    { source: "Infuse 1 mg/h for 1 hour, maximum 2 mg/h", rate: 1, unit: "mg/h", total: 1, outputUnit: "mg", rateMaximum: true },
+    { source: infuse + ", maximum 12 mcg/kg per 60 minutes", rate: 0.1, unit: "ug/kg/min", total: 120, outputUnit: "ug",
+      cap: { amount: 12, unit: "ug/kg", period: 60, periodUnit: "min" } },
+    { source: infuse + ", maximum 10 mcg/kg per day", rate: 0.1, unit: "ug/kg/min", total: 120, outputUnit: "ug",
+      cap: { amount: 10, unit: "ug/kg", period: 1, periodUnit: "d" } },
+    { source: "Take 0.1–0.2 mg/kg once as needed, maximum 0.1 mg/kg per hour", total: 2, outputUnit: "mg",
+      cap: { amount: 0.1, unit: "mg/kg", period: 1, periodUnit: "h" } }
+  ])("retains the existing rate or cumulative owner in $source", c => {
+    const parsed = parsePublicSig(c.source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const saved = structuredClone(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      if (c.rate !== undefined) expect(members[0].amounts?.[0].rate).toMatchObject({ value: c.rate, unit: c.unit });
+      const limits = members[0].limits ?? [];
+      if (c.cap) expect(limits.map(limit => ({ scope: limit.scope, amount: limit.amount?.value, unit: limit.amount?.code ?? limit.amount?.unit,
+        period: limit.period?.value, periodUnit: limit.period?.code ?? limit.period?.unit }))).toEqual([{ scope: "period", ...c.cap }]);
+      else expect(limits).toEqual([]);
+      const supply = calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        durationValue: 1, durationUnit: FhirPeriodUnit.Hour, timeZone: "UTC", patientWeightKg: 20 });
+      expect(supply).toMatchObject({ totalUnits: c.total, unit: c.outputUnit });
+      if (!c.cap) {
+        expect(supply.quantityKind).toBe("scheduled");
+        expect(supply.explanation ?? "").not.toMatch(/unevaluable maximum-dose/);
+      }
+      if (c.rateMaximum) {
+        const preview = formatSig(input, "long", { locale: "en" });
+        expect(preview).toMatch(/maximum|not exceed/i);
+        expect(preview).not.toMatch(/max per period/i);
+      }
+      expect(input).toEqual(saved);
     }
   });
 });
