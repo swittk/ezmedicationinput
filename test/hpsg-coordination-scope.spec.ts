@@ -25,7 +25,7 @@ import { createBoundaryPlan, takeBoundaryParsedState } from '../src/regimen/plan
 import { unifySynsem } from "../src/hpsg/unification";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure } from "../src/hpsg/type-system";
 import type { BoundaryPlan, HpsgClinicalAdjunctFeature, HpsgInstructionFeature } from '../src/hpsg/signature';
-import { parseMedicationGuard, selectHpsgCoordinationScopeConstruction } from '../src/hpsg/constructions';
+import { parseMedicationGuard, parseMedicationGuards, selectHpsgCoordinationScopeConstruction } from '../src/hpsg/constructions';
 import type { CoordinationScopeFacts } from '../src/hpsg/signature';
 import { parseSig, parseSigAsync } from './helpers/r5-parser';
 import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
@@ -6938,6 +6938,166 @@ describe("coordinated conditional marker ownership", () => {
       expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2]);
       expect(members.map(member => evaluateMedicationCondition(member.predicate!, { sbp: 170, "heart rate": 100 }))).toEqual([true, false]);
       expect(members.map(member => evaluateMedicationCondition(member.predicate!, { sbp: 150, "heart rate": 80 }))).toEqual([false, true]);
+    }
+  });
+});
+
+describe("independent coordinated guard ownership", () => {
+  const forms = ["native", "r5", "r6"] as const;
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const fixtures = [" and ", "; ", ". "].flatMap(join => [false, true].map(fallback => ({ join, fallback, period: "" })));
+  fixtures.push({ join: " and ", fallback: true, period: "." });
+  it.each(fixtures.flatMap(fixture => forms.map(form => ({ ...fixture, form }))))(
+    "retains independent doses and the nearest alternative in $form: $join / $fallback / $period",
+    ({ join, fallback, period, form }) => {
+      const source = `Take 1 tablet at 08:00 only if SBP > 160${join}take 2 tablets at 20:00 only if SBP > 180${fallback ? ", otherwise take 1 tablet at 20:00" : ""}${period}`;
+      const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+      const input = form === "native" ? parsed.meta.canonical.course! : JSON.parse(JSON.stringify(form === "r5" ? parsed.fhir : parsed.fhirNext));
+      const before = JSON.stringify(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(fallback ? 3 : 2);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject((fallback ? [1, 2, 1] : [1, 2]).map(value => ({ value, unit: "tab" })));
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual(fallback ? [["08:00:00"], ["20:00:00"], ["20:00:00"]] : [["08:00:00"], ["20:00:00"]]);
+      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160, text: "SBP > 160" });
+      expect(members[1].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 180, text: "SBP > 180" });
+      if (fallback) {
+        expect(members[0].choice).toBeUndefined();
+        expect(members[2].predicate).toEqual({ kind: "not", condition: members[1].predicate });
+        expect(members[2].choice?.groupId).toBe(members[1].choice?.groupId);
+        expect(members[2].choice?.branchId).not.toBe(members[1].choice?.branchId);
+        expect(() => nextDueDoses(input, query)).toThrow(/alternativeChoices/);
+      }
+      for (const sbp of [150, 170, 190, undefined]) {
+        const observations = sbp === undefined ? {} : { sbp };
+        const truth: Array<boolean | undefined> = sbp === undefined ? [undefined, undefined] : [sbp > 160, sbp > 180];
+        if (fallback) truth.push(sbp === undefined ? undefined : sbp <= 180);
+        expect(members.map(member => evaluateMedicationCondition(member.predicate!, observations))).toEqual(truth);
+        const choice = fallback ? members[sbp !== undefined && sbp > 180 ? 1 : 2].choice! : undefined;
+        const expected = sbp === undefined || !fallback && sbp <= 160 ? []
+          : sbp > 160 && (fallback || sbp > 180) ? ["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"]
+          : fallback ? ["2027-01-01T20:00:00+00:00", "2027-01-02T20:00:00+00:00"]
+          : ["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"];
+        expect(nextDueDoses(input, { ...query, ...(choice ? { alternativeChoices: { [choice.groupId]: choice.branchId } } : {}),
+          evaluateCondition: condition => evaluateMedicationCondition(condition, observations) })).toEqual(expected);
+      }
+      if (form === "native") {
+        const guards = parseMedicationGuards(source);
+        expect(guards).toHaveLength(2);
+        expect(guards.map(guard => guard.text.trim())).toEqual(["only if SBP > 160", "only if SBP > 180"]);
+        expect(guards[0].alternative).toBeUndefined();
+        expect(Boolean(guards[1].alternative)).toBe(fallback);
+        for (const guard of guards) {
+          expect(source.slice(guard.start, guard.end)).toBe(guard.text);
+          expect(guard.sign.tokens.map(token => [token.sourceStart, token.sourceEnd])).toEqual(tokenize(source)
+            .filter(token => token.sourceStart >= guard.start && token.sourceEnd <= guard.end).map(token => [token.sourceStart, token.sourceEnd]));
+          expect(validateFeatureStructure(guard.sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+        }
+      }
+      expect(parsed.input).toBe(source);
+      expect(parsed.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  );
+  it.each(["and", "or"])("keeps %s inside one predicate without a second administration", connector => {
+    const source = `Take 1 tablet at 08:00 only if SBP > 160 ${connector} only if heart rate < 90`;
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toMatchObject({ kind: connector === "and" ? "all" : "any", conditions: [
+        { kind: "measurement", name: "sbp", operation: "gt", value: 160 },
+        { kind: "measurement", name: "heart rate", operation: "lt", value: 90 }
+      ] });
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+    }
+  });
+});
+
+describe("strict comparative guard vocabulary", () => {
+  const fixtures = [
+    { words: "more than", operation: "gt", fronted: false }, { words: "more than", operation: "gt", fronted: true },
+    { words: "greater than", operation: "gt", fronted: false }, { words: "no more than", operation: "le", fronted: false },
+    { words: "not more than", operation: "le", fronted: false }, { words: "at most", operation: "le", fronted: false }
+  ];
+  const query = { orderedAt: "2027-01-01T09:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
+  const dues = ["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"];
+  it.each(fixtures.flatMap(fixture => ["native", "r5", "r6"].map(form => ({ ...fixture, form }))))(
+    "preserves threshold equality for $words in $form / fronted=$fronted", ({ words, operation, fronted, form }) => {
+      const condition = `systolic blood pressure is ${words} 100 mmHg`, dose = "take 1 tablet daily for 2 days";
+      const source = fronted ? `If ${condition}, ${dose}` : `${dose} only if ${condition}`;
+      const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+      const input = form === "native" ? parsed.meta.canonical.course! : JSON.parse(JSON.stringify(form === "r5" ? parsed.fhir : parsed.fhirNext));
+      const before = JSON.stringify(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.predicate).toEqual({ kind: "measurement", name: "systolic blood pressure", operation, value: 100, unit: "mmHg", text: condition });
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 2 } });
+      expect(member.schedule?.recurrence?.courseLength?.code ?? member.schedule?.recurrence?.courseLength?.unit).toBe("d");
+      for (const value of [99, 100, 101, undefined]) {
+        const observations = value === undefined ? {} : { "systolic blood pressure": value };
+        const expected = value === undefined ? undefined : operation === "gt" ? value > 100 : value <= 100;
+        expect(evaluateMedicationCondition(member.predicate!, observations)).toBe(expected);
+        expect(nextDueDoses(input, { ...query, evaluateCondition: predicate => evaluateMedicationCondition(predicate, observations) })).toEqual(expected ? dues : []);
+      }
+      const guard = parseMedicationGuard(source)!;
+      expect(source.slice(guard.start, guard.end).trim()).toBe(fronted ? `If ${condition}` : `only if ${condition}`);
+      expect(parsed.input).toBe(source);
+      expect(parsed.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  );
+});
+
+describe("selected provider circumstantial guard admission", () => {
+  const query = { orderedAt: "2027-01-01T09:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
+  const dues = ["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"];
+  it.each(["stock", "token-cue", "circumstantial-cue"].flatMap(provider => ["native", "r5", "r6"].map(form => ({ provider, form }))))(
+    "attaches withholding from the $provider provider in $form", ({ provider, form }) => {
+      const custom = provider !== "stock", locale = custom ? provider === "token-cue" ? "qv" : "qw" : "en";
+      const base = getAdviceLocaleAdapter("en"), features = base.medicationConditions!;
+      if (custom) registerAdviceLocaleAdapter({ ...base, locale, medicationConditions: { ...features,
+        circumstantialGuard: /\bamid\s+days\s+with\s+/iu, sourceCue: /\b(?:amid|only\s+if|unless|if)\b/iu,
+        ...(provider === "token-cue" ? { tokenCue: /^(?:amid|only|unless|if)$/iu } : { circumstantialCue: /^amid$/iu })
+      } });
+      const options = { locale }, savedOptions = JSON.stringify(options);
+      const source = `Take 1 tablet daily for 2 days; ${custom ? "amid" : "on"} days with dizziness, skip this dose`;
+      const parsed = parsePublicSig(source, options), saved = JSON.stringify(parsed);
+      const input = form === "native" ? parsed.meta.canonical.course! : JSON.parse(JSON.stringify(form === "r5" ? parsed.fhir : parsed.fhirNext));
+      const before = JSON.stringify(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 2 } });
+      expect(members[0].schedule?.recurrence?.courseLength?.code ?? members[0].schedule?.recurrence?.courseLength?.unit).toBe("d");
+      expect(members[0].predicate).toEqual({ kind: "not", condition: { kind: "state", name: "dizziness", expected: true, text: "dizziness" } });
+      for (const dizziness of [true, false, undefined]) {
+        const observations = dizziness === undefined ? {} : { dizziness }, expected = dizziness === undefined ? undefined : !dizziness;
+        expect(evaluateMedicationCondition(members[0].predicate!, observations)).toBe(expected);
+        expect(nextDueDoses(input, { ...query, evaluateCondition: condition => evaluateMedicationCondition(condition, observations) })).toEqual(expected ? dues : []);
+      }
+      const guard = parseMedicationGuard(source, undefined, true, options)!;
+      expect(source.slice(guard.start, guard.end)).toBe(guard.text);
+      expect(guard.text).toBe(`${custom ? "amid" : "on"} days with dizziness`);
+      expect(validateFeatureStructure(guard.sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+      expect(parsed.input).toBe(source);
+      expect(parsed.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(parsed)).toBe(saved);
+      expect(JSON.stringify(options)).toBe(savedOptions);
+    }
+  );
+  it("keeps ordinary on and clock complements outside clinical guards", () => {
+    const source = "Take 1 tablet on Monday at 08:00", parsed = parsePublicSig(source);
+    expect(medicationConditionLexicalFeatures("en").tokenCue.test("on")).toBe(false);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toBeUndefined();
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ dayOfWeek: ["mon"], clocks: ["08:00:00"] });
+      expect(JSON.stringify(input)).toBe(before);
     }
   });
 });

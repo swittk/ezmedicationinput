@@ -41,6 +41,8 @@ export interface MedicationConditionLexicalFeatures {
   measurementChange: RegExp;
   observationWindow: RegExp;
   circumstantialGuard: RegExp;
+  /** Optional token admission for circumstantial leads, separate from ordinary guard markers. */
+  circumstantialCue?: RegExp;
   bareLead: RegExp;
 }
 
@@ -67,9 +69,6 @@ function stateName(value: string, lexicon: MedicationConditionLexicalFeatures): 
   return result.replace(/[\s,.;]+$/gu, "").trim();
 }
 
-export const CIRCUMSTANTIAL_CONDITION_HEADS = new Set(
-  lexicalSource.circumstantialConditionLeads.map(parts => parts[0])
-);
 export interface MedicationGuardLeadLexeme {
   start: number;
   end: number;

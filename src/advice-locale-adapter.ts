@@ -161,6 +161,9 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
     measurementChange: MEASUREMENT_CHANGE,
     observationWindow: OBSERVATION_WINDOW,
     circumstantialGuard: CIRCUMSTANTIAL_GUARD_LEAD,
+    circumstantialCue: new RegExp(
+      "^(?:" + [...new Set(lexicalSource.circumstantialConditionLeads.map(parts => parts[0]))].join("|") + ")$", "iu"
+    ),
     bareLead: BARE_CONDITIONAL_LEAD,
     connectors: new RegExp(conditionLexicon.connectors, "giu"),
     boundaries: { frontedLead: new RegExp("^\\s*(?:" + GUARD_LEAD.source + ")", GUARD_LEAD.flags),

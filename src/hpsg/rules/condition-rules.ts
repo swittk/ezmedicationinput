@@ -1,7 +1,7 @@
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
 import { CALENDAR_EXCLUSION_TOKENS } from "../lexical-classes";
-import { medicationGuardLeadLexeme, CIRCUMSTANTIAL_CONDITION_HEADS } from "../../medication-condition";
+import { medicationGuardLeadLexeme } from "../../medication-condition";
 import { registeredActivityDayAt, isProceduralInstructionFrame } from "./instruction-rules";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { frameActionDefinition } from "../../instruction-graph";
@@ -971,8 +971,10 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const calendarWithholding = targetedWithholdingCalendarAt(context, start);
     if (calendarWithholding) return [calendarWithholding];
     if (actionEventRelationAt(context, start)) return [];
-    const lexicalConditional = CIRCUMSTANTIAL_CONDITION_HEADS.has(normalizeTokenLower(lead))
-      ? medicationGuardLeadLexeme(context.state.input.slice(lead.sourceStart), true) : undefined;
+    const lexicon = medicationConditionLexicalFeatures(context.options?.locale);
+    const lower = normalizeTokenLower(lead);
+    const lexicalConditional = (lexicon.circumstantialCue?.test(lower) || lexicon.tokenCue.test(lower))
+      ? medicationGuardLeadLexeme(context.state.input.slice(lead.sourceStart), true, lexicon) : undefined;
     const relation = lexicalConditional?.start === 0 && lexicalConditional.circumstantial
       ? AdviceRelation.If : resolveActionRelationSurface(normalizeTokenLower(lead));
     if (!relation || !relationHasGrammarFeature(relation, "conditionalTail")) return [];

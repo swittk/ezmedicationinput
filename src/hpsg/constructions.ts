@@ -10,7 +10,7 @@ import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning 
 import type { Token } from "../parser-state";
 import type { MedicationCondition, ParseOptions } from "../types";
 import { actionMatchAt } from "../instruction-graph";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, coordinationConnectorKind, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
 import { maximumOccurrenceAt, isIndependentMaximum, type MaximumPredicateScope } from "./rules/timing-rules";
@@ -929,52 +929,56 @@ function parseMedicationGuardAt(
   // alternative. A later independent instruction cannot replace an earlier ELSE.
   let otherwise = noDose && (!alternateCue || noDose.index <= alternateCue.index)
     ? { start: lead.end + noDose.index, end: lead.end + noDose.index + noDose[0].length } : undefined;
-  if (otherwise || alternative) {
-    end = (otherwise ?? alternative)!.start;
-    // A later independently guarded administration owns its own alternative.
-    // Close this guard before that instruction, retaining both source scopes.
-    // A continued predicate without a new administration keeps its ownership.
-    if (!scope) {
-      let cursor = lead.end + medicationGuardClauseBoundary(source.slice(lead.end, end)) + 1;
-      let tokenIndex = 0;
-      while (cursor < end) {
-        const clauseEnd = cursor + medicationGuardClauseBoundary(source.slice(cursor, end));
-        const clause = source.slice(cursor, clauseEnd);
-        const next = medicationGuardLeadLexeme(clause, withholdingConsequent, lexicon);
-        while (tokenIndex < tokens.length && tokens[tokenIndex].sourceStart < cursor) tokenIndex++;
-        if (next) {
-          const markerStart = cursor + next.start, markerEnd = cursor + next.end;
-          let independent = false;
-          const fronted = !clause.slice(0, next.start).trim();
-          for (let index = tokenIndex; index < tokens.length && tokens[index].sourceStart < clauseEnd; index++) {
-            if (fronted ? tokens[index].sourceStart < markerEnd : tokens[index].sourceStart >= markerStart) continue;
-            const match = administrationAt(index);
-            if (match && (!match.definition.procedural ||
-                contextualDoseLexicalEnd(tokens, index + match.length, options) !== undefined)) {
-              independent = true;
-              break;
-            }
+  if (otherwise || alternative) end = (otherwise ?? alternative)!.start;
+  // A later independently guarded administration owns its own alternative.
+  // The first punctuation span can contain a coordinated administration too;
+  // a Boolean predicate continuation has no complete administration daughter.
+  if (!scope) {
+    let cursor = lead.end;
+    let tokenIndex = 0;
+    while (cursor < end) {
+      const clauseEnd = cursor + medicationGuardClauseBoundary(source.slice(cursor, end));
+      const clause = source.slice(cursor, clauseEnd);
+      const next = medicationGuardLeadLexeme(clause, withholdingConsequent, lexicon);
+      while (tokenIndex < tokens.length && tokens[tokenIndex].sourceStart < cursor) tokenIndex++;
+      if (next) {
+        const markerStart = cursor + next.start, markerEnd = cursor + next.end;
+        let independentStart: number | undefined;
+        const fronted = !clause.slice(0, next.start).trim();
+        for (let index = tokenIndex; index < tokens.length && tokens[index].sourceStart < clauseEnd; index++) {
+          if (fronted ? tokens[index].sourceStart < markerEnd : tokens[index].sourceStart >= markerStart) continue;
+          let actionIndex = index;
+          if (cursor === lead.end) {
+            if (coordinationConnectorKind(normalizeTokenLower(tokens[index])) === "unknown") continue;
+            actionIndex = consequentIndexAt(index + 1);
+            if (actionIndex >= tokens.length || tokens[actionIndex].sourceStart >= markerStart) continue;
           }
-          if (!independent && fronted && clauseEnd < end) {
-            let index = tokenIndex;
-            while (index < tokens.length && tokens[index].sourceStart <= clauseEnd) index++;
-            index = consequentIndexAt(index < tokens.length ? index : -1);
-            const match = administrationAt(index);
-            independent = Boolean(match && tokens[index].sourceStart < end && (!match.definition.procedural ||
-              contextualDoseLexicalEnd(tokens, index + match.length, options) !== undefined));
-          }
-          if (independent) {
-            end = cursor;
-            alternative = undefined;
-            otherwise = undefined;
+          const match = administrationAt(actionIndex);
+          if (match && (!match.definition.procedural ||
+              contextualDoseLexicalEnd(tokens, actionIndex + match.length, options) !== undefined)) {
+            independentStart = cursor === lead.end ? tokens[index].sourceStart : cursor;
             break;
           }
         }
-        cursor = clauseEnd + 1;
+        if (independentStart === undefined && fronted && cursor > lead.end && clauseEnd < end) {
+          let index = tokenIndex;
+          while (index < tokens.length && tokens[index].sourceStart <= clauseEnd) index++;
+          index = consequentIndexAt(index < tokens.length ? index : -1);
+          const match = administrationAt(index);
+          if (match && tokens[index].sourceStart < end && (!match.definition.procedural ||
+              contextualDoseLexicalEnd(tokens, index + match.length, options) !== undefined)) independentStart = cursor;
+        }
+        if (independentStart !== undefined) {
+          end = independentStart;
+          alternative = undefined;
+          otherwise = undefined;
+          break;
+        }
       }
+      cursor = clauseEnd + 1;
     }
-    tail = source.slice(lead.end, end);
   }
+  tail = source.slice(lead.end, end);
   const markerTokens = tokens.filter(token => token.sourceStart < lead.end && lead.start < token.sourceEnd);
   if (!markerTokens.length) return undefined;
   const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,
