@@ -8559,7 +8559,10 @@ describe("selected alternatives retain common successor dependencies", () => {
         total = (fixture.unequal && index ? 4 : index + 1) + 3 + (fixture.parallel ? (fixture.unequal ? 3 : 2) : 0) + (fixture.concurrent ? 4 : 0);
       }
       const options = { ...query, ...(selection ? { alternativeChoices: { [selection.groupId]: selection.branchId } } : {}) };
-      for (const input of [course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const inputs = [course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+      // The public native-array input is the untouched single authored stage.
+      if (course.stages.length === 1) inputs.push(course.stages[0].administrations);
+      for (const input of inputs) {
         const before = JSON.stringify(input);
         expect(nextDueDoses(input, { ...options, limit: 10 })).toEqual(expected);
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: "d" }).totalUnits).toBe(total);

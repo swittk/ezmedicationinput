@@ -5449,7 +5449,7 @@ function scalarCourseAdministration(course: CanonicalCourse): CanonicalAdministr
 }
 export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDoseOptions): string[] {
   if (Array.isArray(dosage))
-    return nextDueDoses(courseFromCanonicalRows(selectedAlternativeMembers(dosage, options)), options);
+    return nextDueDoses(courseFromCanonicalRows(dosage), options);
   if (dosage && "stages" in dosage) {
     const course = executionCourseWithPeriodOffsets(
       selectedAlternativeCourse(dosage as CanonicalCourse, options)

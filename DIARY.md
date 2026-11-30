@@ -17311,3 +17311,10 @@ Six regression cases failed before correction. Fifteen focused fresh native/R5/R
 The shared Time realizer now admits a registered direct-Time hook from the typed relation's structural capability. A provider may decline with undefined, preserving the explicit relation. Existing stock concept/clock and lexical recognition remains inside the stock adapters, including their weekday and bedtime wording; non-direct Before relations retain their governor. Apply/Reapply independently retain their default Site preposition when a separate Time owns the frame relation. Direct-object actions remain direct.
 
 Seven focused cases failed before correction. Eleven controls cover Apply/Reapply and direct-object opposition, external provider recognition and decline, non-direct relations and stock clock/weekday/bedtime/opaque-Time behavior. All 1,803 instruction-graph, OPD realization and review-integrity tests and strict TypeScript pass. An initial incidental article assertion was corrected before the final red baseline; the meaningful attachment and Time assertions remain unchanged.
+
+
+## 2026-11-30 — Select native-array alternatives through the course owner
+
+The public administration-array scheduler now constructs its course before selecting alternatives. Early row selection had removed the discarded branch identities before the shared course selector could prune only those dependencies from common successors. Untouched native single-stage arrays now use the same selection and dependency owner as full courses; no additional selector or caller repair is introduced.
+
+Three native-array failures reproduced in the existing five source cases. Those cases now also retain the original stage array and verify both branch choices, supply, required concurrent predecessors, nonalternative opposition and input preservation. All five focused cases, all 2,670 scheduling, schedule-family and primary-R6 tests, and strict TypeScript pass.
