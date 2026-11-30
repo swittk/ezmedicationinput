@@ -225,7 +225,14 @@ export function parseTimingAdministrationDuration(
 ): (Partial<NonNullable<HpsgClinicalQuantityFeature["administrationDuration"]>> & {
   range?: import("./canonical/course").CanonicalRange;
 }) | undefined {
-  const range = extension?.valueRange;
+  const endpoints = extension?.extension;
+  const lowEndpoint = endpoints?.find(child => child.url === "low")?.valueQuantity;
+  const highEndpoint = endpoints?.find(child => child.url === "high")?.valueQuantity;
+  const metadata = endpoints?.find(child => child.url === "rangeMetadata");
+  const range = extension?.valueRange ?? (lowEndpoint && highEndpoint ? {
+    ...(metadata ? readRetainedField(metadata) as FhirR6Range : undefined),
+    low: lowEndpoint as FhirR6SimpleQuantity, high: highEndpoint as FhirR6SimpleQuantity
+  } : undefined);
   if (range) {
     let low = quantityFromR5(range.low);
     let high = quantityFromR5(range.high);
@@ -1743,11 +1750,14 @@ export function serializeCanonicalSchedule(
   }
   if (schedule?.administrationDurationRange) {
     const { low, high, ...metadata } = schedule.administrationDurationRange;
-    repeat.extension = [...(repeat.extension ?? []), {
-      url: TIMING_ADMINISTRATION_DURATION_EXTENSION_URL,
-      valueRange: { ...metadata, ...(low ? { low: simpleQuantityForR5(low) } : {}),
-        ...(high ? { high: simpleQuantityForR5(high) } : {}) }
-    }];
+    const range = { ...metadata, ...(low ? { low: simpleQuantityForR5(low) } : {}),
+      ...(high ? { high: simpleQuantityForR5(high) } : {}) };
+    // Reuse the course-duration endpoint encoding: independent authored units
+    // remain active quantities instead of becoming an invalid core Range.
+    const retained = projectCourseDurationRange(range).source;
+    repeat.extension = [...(repeat.extension ?? []), retained
+      ? { ...retained, url: TIMING_ADMINISTRATION_DURATION_EXTENSION_URL }
+      : { url: TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, valueRange: range }];
     hasRepeat = true;
   } else if (schedule && (schedule.administrationDuration !== undefined || schedule.administrationDurationMax !== undefined) &&
       schedule.administrationDurationUnit && !schedule.administrationDurationComparator) {

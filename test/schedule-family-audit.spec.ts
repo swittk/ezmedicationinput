@@ -3587,6 +3587,19 @@ describe("round 33 complete timing-code evidence", () => {
       repeat: { frequency: 1, period: 4, periodMax: 7, periodUnit: FhirPeriodUnit.Hour } };
     expect(nextDueDoses(q4h, query)).toEqual(["2026-01-01T00:00:00+00:00", "2026-01-01T04:00:00+00:00"]);
     expect(calculateTotalUnits({ dosage: q4h, ...query, durationValue: 8, durationUnit: FhirPeriodUnit.Hour }).totalUnits).toBe(2);
+    const upperOnly: FhirDosage = { ...q4h, timing: { ...q4h.timing,
+      repeat: { frequency: 1, periodMax: 6, periodUnit: FhirPeriodUnit.Hour } } };
+    const before = structuredClone(upperOnly), later = { ...query, from: "2026-01-01T06:00:00Z" };
+    for (const dosage of [upperOnly, toDosageDetails([upperOnly])]) {
+      expect(nextDueDoses(dosage, later)).toEqual(["2026-01-01T08:00:00+00:00", "2026-01-01T12:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...later, durationValue: 1, durationUnit: FhirPeriodUnit.Hour }).totalUnits).toBe(0);
+    }
+    expect(upperOnly).toEqual(before);
+    const uncoded: FhirDosage = { ...q4h, timing: { repeat: {
+      frequency: 1, period: 4, periodMax: 6, periodUnit: FhirPeriodUnit.Hour
+    } } };
+    expect(nextDueDoses(uncoded, later)).toEqual(["2026-01-01T08:00:00+00:00", "2026-01-01T12:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: uncoded, ...later, durationValue: 1, durationUnit: FhirPeriodUnit.Hour }).totalUnits).toBe(0);
   });
 });
 
@@ -6598,6 +6611,16 @@ describe("authored next-day and inherited recurrence ownership", () => {
       expect(calculateTotalUnits({ dosage, ...query, durationValue: 21, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(11);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    const calendarOnly = parseSig("Take 1 tablet daily at 08:00 for 7 days, then take 2 tablets weekly on Monday and Wednesday at the same time");
+    expect(calendarOnly.meta.canonical.course!.stages[1].administrations[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+    const selected = parseSig("Take 1 tablet daily at 08:00 for 7 days, then take 2 tablets twice weekly on Monday and Wednesday at the same time");
+    for (const dosage of [selected.meta.canonical.course!, selected.fhir, selected.fhirNext]) {
+      expect(importCanonicalCourse(dosage).stages[1].administrations[0].schedule?.recurrence)
+        .toMatchObject({ frequency: 2, period: 1, periodUnit: "wk", dayOfWeek: ["mon", "wed"], clocks: ["08:00:00"] });
+      expect(nextDueDoses(dosage, { ...query, from: "2026-12-08T00:00:00Z", limit: 3 })).toEqual([
+        "2026-12-09T08:00:00+00:00", "2026-12-14T08:00:00+00:00", "2026-12-16T08:00:00+00:00"
+      ]);
+    }
   });
 
   it("does not choose three clocks from four for a local TID cadence", () => {

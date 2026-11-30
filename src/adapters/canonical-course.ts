@@ -1542,6 +1542,20 @@ export function selectR5Maximum(
       (coded ? maximumComparisonUnitKey(coded.comparisonBasis ?? coded.quantity) : undefined);
     const compatible = (dimension === undefined ? undefined : current.groups.get(dimension)) ?? coded;
     if (compatible) selected = compatible;
+    if (coded && compatible && coded !== compatible) {
+      // The dose can bridge a code-only clinic cap and a dimensional cap even
+      // when neither cap supplies enough identity to compare to the other.
+      const codedBasis = coded.comparisonBasis ?? coded.quantity;
+      const compatibleBasis = compatible.comparisonBasis ?? compatible.quantity;
+      const codedValue = convertQuantityValue(coded.quantity.value!, codedBasis, dose);
+      const compatibleValue = convertQuantityValue(compatible.quantity.value!, compatibleBasis, dose);
+      if (codedValue !== null && compatibleValue !== null) {
+        const equal = sameConvertedQuantityValue(codedValue, compatibleValue, codedBasis, dose) ||
+          sameConvertedQuantityValue(codedValue, compatibleValue, compatibleBasis, dose);
+        if (preferMaximum(equal ? compatibleValue : codedValue, coded.strict, coded.index,
+            compatibleValue, compatible.strict, compatible.index)) selected = coded;
+      }
+    }
   }
   current.quantity = selected.quantity; current.definite = selected.definite;
   current.strict = selected.strict; current.index = selected.index;

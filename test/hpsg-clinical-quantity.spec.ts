@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { parseClauseSign, parseClauseState, tokenize } from "../src/parser";
 import { explicitDoseLexicalEnd } from "../src/hpsg/rules/core-rules";
 import { projectHpsgSignToState } from "../src/hpsg/projection";
-import { canonicalFromFhir, canonicalToFhir, getAnchoredCourseDuration, parserStateFromFhir, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL } from "../src/fhir";
+import { canonicalFromFhir, canonicalToFhir, getAnchoredCourseDuration, parserStateFromFhir, parseTimingAdministrationDuration, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL } from "../src/fhir";
 import {
   calculateTotalUnits, evaluateMedicationCondition, importCanonicalCourse, projectCanonicalCourse,
   getEmaQuantityComparator, getMedicationInstructionAction,
@@ -2855,23 +2855,38 @@ describe("round38 independent occurrence duration endpoints", () => {
   it.each([
     [{ value: 90, unit: "min", code: "min" }, { value: 2, unit: "h", code: "h" }, "90 minutes", "2 hours", "90 นาที", "2 ชั่วโมง"],
     [{ value: 1, unit: "hour", code: "h", comparator: ">=" }, { value: 120, unit: "minutes", code: "min", comparator: "<" }, "1 hour", "120 minutes", "อย่างน้อย 1 ชั่วโมง", "น้อยกว่า 120 นาที"],
+    [{ value: 1, unit: "h", code: "h" }, { value: 2, unit: "h", code: "h" }, "1", "2 hours", "1", "2 ชั่วโมง"],
     [undefined, { value: 2, unit: "h", code: "h" }, undefined, "2 hours", undefined, "ไม่เกิน 2 ชั่วโมง"],
     [{ value: 90, unit: "min", code: "min" }, undefined, "90 minutes", undefined, "อย่างน้อย 90 นาที", undefined],
   ] as const)("retains every endpoint through R5/current R6 and canonical preview", (low, high, lowText, highText, lowThai, highThai) => {
-    let row: FhirDosage = { doseAndRate: [{ rateQuantity: { value: 100, unit: "mL/h" } }],
-      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, extension: [{
-        url: TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, id: "duration-range",
-        valueRange: { ...(low ? { low: { ...low, id: "low" } } : {}),
-          ...(high ? { high: { ...high, id: "high" } } : {}) }
-      }] } } };
+    const duration = { id: "duration-range", ...(low ? { low: { ...low, id: "low" } } : {}),
+      ...(high ? { high: { ...high, id: "high" } } : {}) };
+    let row: FhirDosage = projectCanonicalCourse({ kind: "course", stages: [{ administrations: [{
+      kind: "administration", amounts: [{ rate: { value: 100, unit: "mL/h" } }],
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+        occurrenceDurationRange: duration } }
+    }] }] }).fhir[0];
+    const readRange = (marker: Parameters<typeof parseTimingAdministrationDuration>[0]) => {
+      const mixed = low && high && (low.unit !== high.unit || low.code !== high.code);
+      if (mixed) {
+        expect(marker?.valueRange).toBeUndefined();
+        expect(marker?.extension?.find(child => child.url === "low")?.valueQuantity)
+          .toMatchObject({ value: low.value, unit: low.unit, code: low.code, id: "low" });
+        expect(marker?.extension?.find(child => child.url === "high")?.valueQuantity)
+          .toMatchObject({ value: high.value, unit: high.unit, code: high.code, id: "high" });
+      } else expect(marker?.valueRange).toBeDefined();
+      const retained = parseTimingAdministrationDuration(marker)?.range;
+      expect(retained?.id).toBe("duration-range");
+      return retained;
+    };
     for (let pass = 0; pass < 3; pass++) {
       const before = JSON.stringify(row);
       const clause = canonicalFromFhir(row);
       expect(clause.schedule?.administrationDurationRange?.low?.value).toBe(low?.value);
       expect(clause.schedule?.administrationDurationRange?.high?.value).toBe(high?.value);
       const detail = toDosageDetails([row]);
-      const r6Range = detail.step[0].component[0].timing?.repeat?.extension?.find(
-        item => item.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL)?.valueRange;
+      const r6Range = readRange(detail.step[0].component[0].timing?.repeat?.extension?.find(
+        item => item.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL));
       for (const side of ["low", "high"] as const) {
         const authored = side === "low" ? low : high;
         const original = authored ? { value: authored.value, unit: authored.unit, code: authored.code, id: side } : undefined;
@@ -2911,7 +2926,7 @@ describe("round38 independent occurrence duration endpoints", () => {
       const written = toFhirR5Dosages(detail)[0];
       expect(written.timing?.repeat?.duration).toBeUndefined();
       expect(written.timing?.repeat?.durationMax).toBeUndefined();
-      const range = written.timing?.repeat?.extension?.find(item => item.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL)?.valueRange;
+      const range = readRange(written.timing?.repeat?.extension?.find(item => item.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL));
       for (const side of ["low", "high"] as const) {
         const expected = side === "low" ? low : high;
         if (expected) expect(range?.[side]).toMatchObject({ value: expected.value, unit: expected.unit, code: expected.code, id: side });
@@ -2920,9 +2935,8 @@ describe("round38 independent occurrence duration endpoints", () => {
       }
       const clauseWritten = canonicalToFhir(clause);
       expect(clauseWritten.timing?.repeat?.duration).toBeUndefined();
-      expect(clauseWritten.timing?.repeat?.extension?.some(item => item.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL && item.valueRange)).toBe(true);
-      const clauseRange = clauseWritten.timing?.repeat?.extension?.find(
-        item => item.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL)?.valueRange;
+      const clauseRange = readRange(clauseWritten.timing?.repeat?.extension?.find(
+        item => item.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL));
       for (const side of ["low", "high"] as const) {
         const expected = side === "low" ? low : high;
         if (expected) expect(clauseRange?.[side]).toMatchObject({

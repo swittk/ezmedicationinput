@@ -700,7 +700,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       : displayOnly;
     schedule.timingTextIsLiteral = literalTimingText ? true : undefined;
     result.schedule=schedule;
-  }else result.schedule=undefined;
+  }else result.schedule=a.delayMinutes !== undefined ? { administrationOffsetMinutes: a.delayMinutes } : undefined;
   result.clinicalAdjuncts=Object.assign({},base?.clinicalAdjuncts,{condition:a.predicate,
     calendarDayCondition:a.calendarPredicate,excludedDates:a.excludedDates,excludedWeekdays:a.excludedWeekdays});
   result.patientInstruction=a.patientInstruction;

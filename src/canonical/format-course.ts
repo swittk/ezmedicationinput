@@ -28,6 +28,7 @@ import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalCl
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import {
   resolveSigLocalization,
+  resolveNativeClauseRendering,
   resolveSigDoseFormatter,
   hasClauseFormatOverride,
   resolveCourseLanguage,
@@ -951,13 +952,21 @@ function formatCanonicalBaseNative(
     ...primaryDirections,
     current: joinGeneratedClauses(primaryDirections?.current ? [primaryDirections.current, ...ranges] : ranges)
   };
+  const authoredDelay = authoredQualifiers ? displayClause.schedule?.administrationOffsetMinutes : undefined;
+  if (authoredDelay !== undefined) displayClause = { ...displayClause,
+    schedule: { ...displayClause.schedule, administrationOffsetMinutes: undefined } };
   let rendered = formatNativeCanonicalClause(displayClause, style, env.localization, options,
     style === "long" ? authoredPrimary : undefined, primaryDirections, sharedCountAlreadyDisplayed);
   // Earlier source-only returns do not claim that the selected graph was shown.
   if (sharedInstructions && !sharedInstructions.alreadyRendered)
     sharedInstructions.rendered = true;
   if (authoredQualifiers) {
-    const directions = composeNativePrimaryDirections("", a.text!, a.predicate, words, undefined, clause);
+    let directions = composeNativePrimaryDirections("", a.text!, a.predicate, words, undefined, clause);
+    // The elapsed delay qualifies this administration, before independent
+    // advice is joined. Its wording remains owned by the native locale.
+    if (authoredDelay !== undefined && Number.isFinite(authoredDelay))
+      directions = directions.replace(/[.。]$/u, "") + " (" +
+        resolveNativeClauseRendering(env.localization).timing.offset(authoredDelay) + ").";
     rendered = a.additionalInstructions?.length || a.patientInstruction
       ? directions + " " + rendered : directions;
   }

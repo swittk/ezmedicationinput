@@ -406,6 +406,7 @@ export function numericAdministrationLimits(
   let administration: CanonicalMeasure | undefined;
   let lifetime: CanonicalMeasure | undefined;
   let administrationUnit: CanonicalMeasure | undefined, lifetimeUnit: CanonicalMeasure | undefined;
+  let administrationValue: number | undefined, lifetimeValue: number | undefined;
   let multiple = false;
   let dose: CanonicalMeasure | undefined;
   let doseResolved = false;
@@ -443,19 +444,24 @@ export function numericAdministrationLimits(
       continue;
     }
     const previous = limit.scope === "administration" ? administration : lifetime;
-    // Compare in the selected bound's authored unit. The shared converted
-    // equality policy tolerates conversion rounding but keeps same-scale
-    // authored values exact, regardless of the dose's comparison unit.
+    const previousValue = limit.scope === "administration" ? administrationValue : lifetimeValue;
+    // A code-only cap and a dimensional cap can both match the dose without
+    // matching one another. Keep their common-basis values alongside the
+    // authored winner. Direct comparison still preserves exact same-scale values.
     const compared = previous ? convertQuantityValue(bound.value, bound, previous, strength) : null;
-    const tighter = !previous || compared !== null &&
-      (sameConvertedQuantityValue(compared, previous.value!, bound, previous, strength)
-        ? strictMaximum && previous.comparator !== "<" : compared < previous.value!);
+    const equal = previous && (compared !== null
+      ? sameConvertedQuantityValue(compared, previous.value!, bound, previous, strength)
+      : sameConvertedQuantityValue(value, previousValue!, bound, target, strength) ||
+        sameConvertedQuantityValue(value, previousValue!, previous, target, strength));
+    const tighter = !previous || (equal
+      ? strictMaximum && previous.comparator !== "<"
+      : (compared ?? value) < (compared !== null ? previous.value! : previousValue!));
     if (limit.scope === "administration") {
       administrationUnit ??= target;
-      if (tighter) administration = bound;
+      if (tighter) { administration = bound; administrationValue = value; }
     } else {
       lifetimeUnit ??= target;
-      if (tighter) lifetime = bound;
+      if (tighter) { lifetime = bound; lifetimeValue = value; }
     }
   }
   return { administration, lifetime, multiple };

@@ -17616,3 +17616,14 @@ Fresh spatial relations retain a more specific target label beside an independen
 An explicit compound unit keeps a spaced numeric rate range together after “at”, before the existing clock-shaped operand check. The Thai quantity owner recombines a leading decimal after its declared compact per-dose cue, preserving ASCII and Thai digits and exact source spans. Ordinary sentence points and existing clock/dose boundaries remain distinct. These changes use the current spatial, anatomy, numeric and Thai lexical owners.
 
 Bounded installed-b109 observations reproduced the four losses. The focused source tests cover the corrections, original wire labels, existing arm-identity opposition, and ordinary numeric punctuation. B6 remains a declined optimization suggestion: the existing practical performance decision is PASS under owner6120, with raw flags and the single eye confirmation preserved; no additional locale cache or repeated benchmark was introduced.
+
+
+### PR14 b109 review — common dose basis and retained temporal constraints
+
+Clinic-coded and dimensional maxima now intersect through their common authored dose basis when the caps cannot compare directly. The native administration/lifetime selector retains its original winning quantity, exact same-scale comparison and strict-bound tie break. The R5 selector compares both matching groups before exposing its singular maximum, while the bridge retains every supplied limit.
+
+Guarded authored directions retain an elapsed administration delay even without a separate recurrence; the existing localized delay wording stays with the administration before independent advice. Explicit weekly counts use administrations per selected day when deciding whether to copy a donor clock, while the existing missing-frequency, calendar-period and anchor guards remain. A compatible timing code can complete a missing minimum interval beside its retained upper bound, so Q4H remains four-hourly for due and supply calculations.
+
+Mixed-unit infusion duration endpoints use the existing typed low/high retention encoding instead of an invalid core Range. Both authored quantities, units, qualifiers and range metadata remain active and recoverable. Matching-unit endpoints continue to use valueRange.
+
+Validation used the qualified b109 installed package for bounded new-finding baselines, 41 targeted source checks, the two donor-clock controls after the final missing-frequency refinement, and strict Node 24 compilation. Completed qualification and performance evidence were not rerun.

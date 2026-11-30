@@ -793,11 +793,15 @@ export function scopeSequentialPhaseSemantics(
          schedule?.periodUnit === "mo" || schedule?.periodUnit === "a");
       const successorFrequency = schedule?.frequency ??
         (schedule?.period !== undefined || schedule?.periodUnit !== undefined ? 1 : undefined);
+      const selectedWeekdays = schedule?.frequency !== undefined && schedule.periodUnit === "wk" && calendarPeriod === 1
+        ? schedule.dayOfWeek?.length || 1 : 1;
+      // A weekly frequency counts the selected days; donor clocks count slots
+      // within one such day. Leave every existing period/anchor guard intact.
       const matchesSuccessorCadence = successorFrequency === undefined || (
-        successorFrequency === donorAnchorCount &&
+        successorFrequency / selectedWeekdays === donorAnchorCount &&
         (singleCalendarAnchor || (schedule?.period === undefined || schedule.period === 1) &&
           (schedule?.periodUnit === undefined || schedule.periodUnit === 'd')) &&
-        (schedule?.frequencyMax === undefined || schedule.frequencyMax === donorAnchorCount)
+        (schedule?.frequencyMax === undefined || schedule.frequencyMax / selectedWeekdays === donorAnchorCount)
       );
       const onsetOnlyContinuation = edge.relation.semanticLicense === "dose-continuation" &&
         (schedule?.treatmentStartOffsetDays !== undefined || Boolean(schedule?.phaseStartReference)) &&

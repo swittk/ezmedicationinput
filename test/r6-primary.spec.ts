@@ -5587,6 +5587,35 @@ describe("current FHIR graph annotations and compatible dose ceilings", () => {
     expect(input).toEqual(before);
   });
 
+  it("intersects clinic-coded and dimensional caps through the authored dose basis", () => {
+    const clinic = { system: "urn:clinic:volume", code: "mL" };
+    const ucum = { system: "http://unitsofmeasure.org", code: "mL", unit: "mL" };
+    const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z",
+      timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day };
+    for (const scope of ["administration", "lifetime"] as const) {
+      for (const quantities of [
+        [{ value: 10, ...clinic }, { value: 6, ...ucum }],
+        [{ value: 6, ...clinic }, { value: 10, ...ucum }]
+      ]) for (const limits of [quantities, [...quantities].reverse()]) {
+        const input: FhirR6DosageInstruction = { step: [{ component: [{
+          doseAndRate: [{ doseRange: {
+            low: { value: 4, ...clinic, unit: "mL" }, high: { value: 12, ...clinic, unit: "mL" }
+          } }],
+          timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } },
+          safety: { doseLimit: limits.map(valueQuantity => ({ scope, valueQuantity })) }
+        }] }] };
+        const before = fresh(input), rows = toFhirR5Dosages(input);
+        expect(scope === "administration" ? rows[0].maxDosePerAdministration : rows[0].maxDosePerLifetime)
+          .toEqual(quantities.find(quantity => quantity.value === 6));
+        for (const dosage of [input, rows])
+          expect(calculateTotalUnits({ dosage, ...query })).toMatchObject({ totalUnits: 6, unit: "mL" });
+        expect(toDosageDetails(fresh(rows)).step[0].component[0].safety?.doseLimit)
+          .toEqual(input.step[0].component[0].safety!.doseLimit);
+        expect(input).toEqual(before);
+      }
+    }
+  });
+
   it.each(["quantity", "range"] as const)("exposes the compatible ceiling for a %s dose in either limit order", kind => {
     const volume = { value: 10, unit: "mL", id: "volume-cap" };
     const mass = { value: 20, comparator: "<" as const, unit: "mg", id: "mass-cap" };
@@ -6702,6 +6731,31 @@ describe("independent route labels and bedtime event anchors", () => {
 
 
 describe("current cadence and authored dose condition ownership", () => {
+  it("retains an elapsed delay beside guarded authored directions and independent advice", () => {
+    const condition: MedicationCondition = { kind: "measurement", name: "sbp", operation: "gt", value: 160, text: "SBP > 160" };
+    for (const [delay, advice] of [[120, undefined], [120, "Otherwise hold."], [undefined, undefined]] as const) {
+      const input: FhirR6DosageInstruction = { step: [{ component: [{
+        text: "Take 1 tablet", condition: [conditionToR6(condition)], patientInstruction: advice,
+        ...(delay === undefined ? {} : { modifierExtension: [{
+          url: "urn:ezmedicationinput:StructureDefinition:medication-administration-offset",
+          valueQuantity: { value: delay, unit: "min", code: "min", system: "http://unitsofmeasure.org" }
+        }] })
+      }] }] };
+      const before = structuredClone(input);
+      for (const value of [input, toFhirR5Dosages(input)]) {
+        const output = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
+        expect(output).toContain("Take 1 tablet only if SBP > 160");
+        if (delay === undefined) expect(output).not.toMatch(/120|delay|after/u);
+        else expect(output).toContain("120 minutes");
+        if (advice) {
+          expect(output).toContain(advice);
+          expect(output.slice(output.indexOf(advice))).not.toContain("SBP");
+        }
+      }
+      expect(input).toEqual(before);
+    }
+  });
+
   it("qualifies current daily directions before independent advice while retaining the authored dose", () => {
     const source = "Swallow 1 tablet whole";
     const predicate: MedicationCondition = { kind: "measurement", name: "sbp", operation: "gt", value: 160, text: "SBP > 160" };

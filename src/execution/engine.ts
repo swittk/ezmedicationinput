@@ -553,7 +553,8 @@ function prepareTimingCodeCadence(dosage: CanonicalAdministration): CanonicalAdm
   const timing = dosage.schedule;
   const repeat = timing?.recurrence;
   if (!timing?.code || timing.explicitEvents?.length || repeat && (
-      repeat.frequencyMax !== undefined || repeat.periodMax !== undefined ||
+      repeat.frequencyMax !== undefined ||
+      repeat.periodMax !== undefined && (repeat.period !== undefined || repeat.periodUnit === undefined) ||
       repeat.frequency !== undefined && repeat.period !== undefined && repeat.periodUnit !== undefined ||
       repeat.anchors?.length)) return dosage;
   const coding = executionTimingCoding(timing);
@@ -610,6 +611,10 @@ function prepareTimingCodeCadence(dosage: CanonicalAdministration): CanonicalAdm
     }
   }
   const cadence: CanonicalRecurrence = { frequency, period, periodUnit };
+  // An upper interval bound does not replace a compatible coded cadence when
+  // its numeric minimum is absent. Retain the authored maximum on this copy.
+  if (repeat?.periodMax !== undefined && (!positiveNumber(repeat.periodMax) || period > repeat.periodMax))
+    return dosage;
   if (daily !== undefined && !matchesDailyCodeCadence(daily, cadence)) return dosage;
   // An authored elapsed interval already means one occurrence per interval.
   // Keep it when the hourly code completes the same cadence; daily clinic
