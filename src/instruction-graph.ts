@@ -6800,9 +6800,26 @@ function realizeInstructionGraphInternal(
   let prePrevious: typeof previous;
   let postPrevious: typeof previous;
   let firstPost: typeof previous;
-  for (const node of nodes) {
+  for (let nodeIndex = 0; nodeIndex < nodes.length; nodeIndex++) {
+    let node = nodes[nodeIndex];
     const ownerIndex = node.actionIndex ?? node.conditionTargetActionIndex;
     const owner = ownerIndex === undefined ? undefined : graph.actions[ownerIndex];
+    if (node.conditionTargetActionIndex !== undefined && owner && node.end <= owner.span.start &&
+        nodes[nodeIndex + 1]?.conditionTargetActionIndex === ownerIndex &&
+        nodes[nodeIndex + 1].end <= owner.span.start) {
+      // Every contiguous preposed guard belongs to this action, so realize
+      // their conjunction before attaching the action's continuation.
+      const conditions = [node.text];
+      let last = node;
+      while (nodes[nodeIndex + 1]?.conditionTargetActionIndex === ownerIndex &&
+          nodes[nodeIndex + 1].end <= owner.span.start) {
+        last = nodes[++nodeIndex];
+        conditions.push(last.text);
+      }
+      const conditionLocale = sourceScopedActions?.has(node.conditionTargetActionIndex) ? sourceLocale : locale;
+      node = { ...node, end: last.end,
+        text: getAdviceLocaleAdapter(conditionLocale).joinArguments(conditions) ?? conditions.join(", ") };
+    }
     let beforePrimary = false;
     if (preview && primary) {
       const order = ownerIndex !== undefined && primaryAction >= 0 && ownerIndex !== primaryAction
@@ -6816,11 +6833,8 @@ function realizeInstructionGraphInternal(
     if (!previous) output = presentSentence
       ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "") : node.text;
     else {
-      const conditional = !previous.understood && node.understood
-        ? graph.relations?.find(relation => relation.fromActionIndex === undefined &&
-            relation.toActionIndex === node.actionIndex &&
-            relation.span?.start === previous!.start && relation.span?.end === previous!.end)
-        : undefined;
+      const conditional = !previous.understood && node.understood && node.actionIndex !== undefined &&
+        previous.conditionTargetActionIndex === node.actionIndex;
       const postposedConditional = !node.understood && node.conditionTargetActionIndex !== undefined &&
         (previous.understood ? node.conditionTargetActionIndex === previous.actionIndex
           : previous.postposedCondition && node.conditionTargetActionIndex === previous.conditionTargetActionIndex);

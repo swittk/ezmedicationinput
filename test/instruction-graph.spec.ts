@@ -9610,3 +9610,108 @@ describe("typed Site and Time keep independent realization ownership", () => {
     expect(framePublic.realizeInstructionGraph(graph, "en")).toContain(fixture.expected);
   });
 });
+
+
+describe("preposed instruction guard groups", () => {
+  function guardedGraph(source: string, actionTexts: string[],
+    conditions: Array<[string, number, AdviceRelation]>): CanonicalInstructionGraph {
+    return { sourceText: source, sourceLocale: "en",
+      actions: actionTexts.map(text => {
+        const frame = parseInstructionActions(text)[0], start = source.indexOf(text);
+        return { ...frame, span: { start, end: start + text.length }, args: frame.args.map(arg => ({
+          ...arg, span: arg.span ? { start: arg.span.start + start, end: arg.span.end + start } : undefined
+        })) };
+      }),
+      relations: conditions.map(([text, toActionIndex, kind]) => {
+        const start = source.indexOf(text);
+        return { kind, toActionIndex, text, span: { start, end: start + text.length } };
+      })
+    };
+  }
+
+  it.each([
+    { source: "If awake and if able to swallow, swallow 1 tablet", conditions: [
+      ["If awake", 0, AdviceRelation.If], ["if able to swallow", 0, AdviceRelation.If]
+    ] },
+    { source: "If awake, if able to swallow and unless vomiting, swallow 1 tablet", conditions: [
+      ["If awake", 0, AdviceRelation.If], ["if able to swallow", 0, AdviceRelation.If],
+      ["unless vomiting", 0, AdviceRelation.Unless]
+    ] }
+  ] as Array<{ source: string; conditions: Array<[string, number, AdviceRelation]> }>)(
+    "attaches every guard to the same administration: $source", ({ source, conditions }) => {
+      const graph = guardedGraph(source, ["swallow 1 tablet"], conditions);
+      const before = JSON.stringify(graph);
+      const restored = parseInstructionGraphExtension([buildInstructionGraphExtension(graph)!])!;
+      for (const candidate of [graph, restored]) expect(realizeInstructionGraph(candidate, "en")).toBe(source);
+      expect(JSON.stringify(graph)).toBe(before);
+    });
+
+  it.each([
+    ["If awake", AdviceRelation.If], ["Unless vomiting", AdviceRelation.Unless]
+  ] as const)("keeps a single preposed guard unchanged: %s", (text, kind) => {
+    const source = `${text}, swallow 1 tablet`;
+    expect(realizeInstructionGraph(guardedGraph(source, ["swallow 1 tablet"], [[text, 0, kind]]), "en")).toBe(source);
+  });
+
+  it("keeps a postposed guard after an action with a preposed group", () => {
+    const source = "If awake and if able to swallow, swallow 1 tablet unless vomiting";
+    const graph = guardedGraph(source, ["swallow 1 tablet"], [
+      ["If awake", 0, AdviceRelation.If], ["if able to swallow", 0, AdviceRelation.If],
+      ["unless vomiting", 0, AdviceRelation.Unless]
+    ]);
+    expect(realizeInstructionGraph(graph, "en")).toBe(source);
+  });
+
+  it("keeps a following action outside the preceding guard group", () => {
+    const source = "If awake and if able to swallow, swallow 1 tablet then drink water";
+    const graph = guardedGraph(source, ["swallow 1 tablet", "drink water"], [
+      ["If awake", 0, AdviceRelation.If], ["if able to swallow", 0, AdviceRelation.If]
+    ]);
+    graph.relations!.push({ kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 1 });
+    expect(realizeInstructionGraph(graph, "en"))
+      .toBe("If awake and if able to swallow, swallow 1 tablet; then drink water");
+  });
+
+  it("keeps guards for independent target actions separate", () => {
+    const source = "If awake and if able to swallow, swallow 1 tablet; if thirsty, drink water";
+    const graph = guardedGraph(source, ["swallow 1 tablet", "drink water"], [
+      ["If awake", 0, AdviceRelation.If], ["if able to swallow", 0, AdviceRelation.If],
+      ["if thirsty", 1, AdviceRelation.If]
+    ]);
+    expect(realizeInstructionGraph(graph, "en")).toBe(source);
+  });
+
+  it("realizes a shared guard group separately for each explicit target", () => {
+    const source = "If awake and if able to swallow, swallow 1 tablet; drink water";
+    const graph = guardedGraph(source, ["swallow 1 tablet", "drink water"], [
+      ["If awake", 0, AdviceRelation.If], ["if able to swallow", 0, AdviceRelation.If],
+      ["If awake", 1, AdviceRelation.If], ["if able to swallow", 1, AdviceRelation.If]
+    ]);
+    expect(realizeInstructionGraph(graph, "en"))
+      .toBe("If awake and if able to swallow, swallow 1 tablet; If awake and if able to swallow, drink water");
+  });
+
+  it("delegates the full guard group and its continuation to registered locale providers", () => {
+    const source = "If awake and if able to swallow, swallow 1 tablet";
+    const graph = guardedGraph(source, ["swallow 1 tablet"], [
+      ["If awake", 0, AdviceRelation.If], ["if able to swallow", 0, AdviceRelation.If]
+    ]);
+    const before = JSON.stringify(graph), joined: string[][] = [], continued: unknown[][] = [];
+    const advice = getAdviceLocaleAdapter("en"), action = getInstructionActionLocaleAdapter("en");
+    registerAdviceLocaleAdapter({ ...advice, joinArguments(texts) {
+      joined.push([...texts]); return texts.join(" & ");
+    } });
+    registerInstructionActionLocaleAdapter({ ...action, conditionalContinuation(text, imperative, precedingText) {
+      continued.push([text, imperative, precedingText]); return " => " + action.continuationText(text, true);
+    } });
+    try {
+      expect(realizeInstructionGraph(graph, "en")).toBe("If awake & if able to swallow => swallow 1 tablet");
+      expect(joined).toEqual([["If awake", "if able to swallow"]]);
+      expect(continued).toEqual([["Swallow 1 tablet", true, "If awake & if able to swallow"]]);
+    } finally {
+      registerAdviceLocaleAdapter(advice);
+      registerInstructionActionLocaleAdapter(action);
+    }
+    expect(JSON.stringify(graph)).toBe(before);
+  });
+});
