@@ -779,7 +779,10 @@ function formatSite(
     noun += " (" + words.applicationSites(count) + ")";
   // A broader authored site and an independent spatial target both contribute
   // to the phrase. Already complete source wording owns the same target once.
-  const spatialIncluded = spatialSite && (lower.includes(spatialSite.toLowerCase()) ||
+  const resolvedSpatialSite = renderSpatialSiteEnglish(
+    resolvedSite?.spatialRelation, grammar, clause.site?.administrationTargetCount, words);
+  const spatialIncluded = spatialSite && (resolvedSpatialSite?.toLowerCase() === spatialSite.toLowerCase() ||
+    lower.includes(spatialSite.toLowerCase()) ||
     spatial?.relationText && targetText && lower.includes(`${spatial.relationText} ${targetText}`.toLowerCase()));
   if (spatialSite && !spatialIncluded) noun += ` ${spatialSite}`;
   if (resolvedSite?.features.kind === "locative" || directObject)
