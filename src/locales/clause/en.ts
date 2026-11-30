@@ -555,7 +555,8 @@ function formatActivityTimingEnglish(schedule: CanonicalScheduleExpr | undefined
 function formatEventOffsetEnglish(
   eventText: string,
   schedule: CanonicalScheduleExpr,
-  event?: EventTiming
+  event?: EventTiming,
+  mealGroup?: MealTimingGroup
 ): string {
   let value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
   const anchor = event ? EVENT_OFFSET_TARGET_TEXT[event] : undefined;
@@ -563,7 +564,11 @@ function formatEventOffsetEnglish(
     const exact = schedule.offsetMin === undefined && schedule.offsetMax === undefined && schedule.offset !== undefined;
     const signed = signedTimingEventOffset(event, exact ? schedule.offset! : 1);
     const before = signed < 0 || signed === 0 && signedTimingEventOffset(event, 1) < 0;
-    eventText = `${before ? "before" : "after"} ${anchor}`;
+    if (mealGroup) {
+      const relation = before ? "before" : "after";
+      if (relation !== mealGroup.relation)
+        eventText = summarizeMealTimingGroup({ ...mealGroup, relation });
+    } else eventText = `${before ? "before" : "after"} ${anchor}`;
     if (exact) value = Math.abs(schedule.offset!);
   }
   if (schedule.offsetMin !== undefined && schedule.offsetMax !== undefined)

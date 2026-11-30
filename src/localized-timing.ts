@@ -12,7 +12,7 @@ export interface LocalizedTimingGrammar {
   readonly whenText: Partial<Record<EventTiming, string>>;
   joinList(parts: string[]): string;
   summarizeMealTimingGroup(group: MealTimingGroup): string;
-  formatEventOffset?(eventText: string, schedule: CanonicalScheduleExpr, event?: EventTiming): string;
+  formatEventOffset?(eventText: string, schedule: CanonicalScheduleExpr, event?: EventTiming, mealGroup?: MealTimingGroup): string;
   bedtimeJoinStyle?(dailyCount: number | undefined): BedtimeJoinStyle;
 }
 
@@ -93,12 +93,13 @@ function applyLocalizedEventOffset(
   phrase: string,
   event: EventTiming,
   schedule: CanonicalScheduleExpr | undefined,
-  grammar: LocalizedTimingGrammar
+  grammar: LocalizedTimingGrammar,
+  mealGroup?: MealTimingGroup
 ): string {
   if (!schedule ||
       (schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined) ||
       !grammar.formatEventOffset) return phrase;
-  return grammar.formatEventOffset(phrase, schedule, event);
+  return grammar.formatEventOffset(phrase, schedule, event, mealGroup);
 }
 
 export function collectLocalizedWhenPhrases(
@@ -129,7 +130,7 @@ export function collectLocalizedWhenPhrases(
   for (const code of filtered) {
     if (groupedCodes.has(code)) {
       if (!insertedGroup) {
-        phrases.push(applyLocalizedEventOffset(grammar.summarizeMealTimingGroup(mealGroup), code, schedule, grammar));
+        phrases.push(applyLocalizedEventOffset(grammar.summarizeMealTimingGroup(mealGroup), code, schedule, grammar, mealGroup));
         insertedGroup = true;
       }
       continue;

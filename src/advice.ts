@@ -263,8 +263,8 @@ interface AdviceFrameMatcher {
   relations?: AdviceRelation[] | null;
   force?: AdviceForce;
   polarity?: AdvicePolarity;
-  /** null requires an unmodal frame; an omitted constraint accepts either. */
-  modality?: AdviceModality | null;
+  /** A list accepts those modalities; null requires an unmodal frame; omission accepts either. */
+  modality?: AdviceModality | AdviceModality[] | null;
   argConcepts?: AdviceArgConceptMatcher[];
   argLiterals?: { roles: AdviceArgumentRole[]; value: string }[];
 }
@@ -275,7 +275,7 @@ interface AdviceFrameMatcherSource {
   relations?: string[] | null;
   force?: string;
   polarity?: string;
-  modality?: string | null;
+  modality?: string | string[] | null;
   argConcepts?: AdviceArgConceptMatcherSource[];
   argLiterals?: { roles: string[]; value: string }[];
 }
@@ -685,7 +685,9 @@ function buildAdviceFrameMatcher(source: AdviceFrameMatcherSource): AdviceFrameM
     force: source.force ? mapAdviceForce(source.force) : undefined,
     polarity: mapAdvicePolarity(source.polarity),
     modality: source.modality === null ? null
-      : source.modality ? requiredEnumValue<AdviceModality>(AdviceModality, source.modality, "advice modality") : undefined,
+      : Array.isArray(source.modality)
+        ? source.modality.map(value => requiredEnumValue<AdviceModality>(AdviceModality, value, "advice modality"))
+        : source.modality ? requiredEnumValue<AdviceModality>(AdviceModality, source.modality, "advice modality") : undefined,
     argConcepts: argConcepts.length ? argConcepts : undefined,
     argLiterals: source.argLiterals?.map(argument => ({ roles: argument.roles.map(mapAdviceArgumentRole), value: argument.value }))
   };
@@ -778,7 +780,9 @@ function frameMatches(frame: AdviceFrame, matcher: AdviceFrameMatcher): boolean 
   )) {
     return false;
   }
-  if (matcher.modality !== undefined && frame.modality !== (matcher.modality ?? undefined)) return false;
+  if (matcher.modality !== undefined && (Array.isArray(matcher.modality)
+    ? frame.modality === undefined || matcher.modality.indexOf(frame.modality) < 0
+    : frame.modality !== (matcher.modality ?? undefined))) return false;
   for (const literal of matcher.argLiterals ?? []) {
     if (!frame.args.some(argument => literal.roles.indexOf(argument.role) >= 0 &&
         (argument.normalized ?? normalizeAdditionalInstructionKey(argument.text)) === literal.value)) return false;

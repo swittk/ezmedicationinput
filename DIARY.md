@@ -17598,3 +17598,12 @@ The b109 review corrections keep an embedded modal predicate inside its existing
 The condition lexical owner now gives a stateful provider disjunction classifier a local cursor, preserving sticky anchoring and ordinary stateless-provider allocation behavior. RatioRange SimpleQuantity endpoints and their declared annotations use the existing Quantity operator codec, preserving the original extension and restoring current R6 approximation through R5. Occurrence-capped recurrence now uses the established local timing-shorthand identity while unrestricted Q6H retains its standard code.
 
 Existing tests now evaluate the authored dizziness condition, verify ordered stage/R5-sequence/R6-step grouping, and distinguish capped from unrestricted timing codes. Forty-nine unique focused checks pass across the retained initial and corrected-oracle runs; strict source compilation passes. Failed draft-oracle and local typing results remain in the private evidence. No completed candidate qualification or broad independent replay was repeated.
+
+
+## 2026-11-30 — Retain grouped meal targets and equivalent warning codes
+
+Grouped event offsets carry the existing typed meal group into locale realization. English and Thai retain every meal target when adding an offset, including when a signed offset changes the relation. Single-event wording, no-offset grouping, authored values and the existing meal summaries retain their owners.
+
+The existing drowsiness-driving and drowsiness-driving-alcohol matchers accept both recognized possibility modalities, may and can. Their affirmative cause, complete driving/machinery restriction, condition and alcohol-scope requirements remain intact. The shared frame matcher accepts a bounded modality list without duplicating the rules or expanding warning vocabulary.
+
+Existing warning assertions check complete SNOMED system/code pairs in both FHIR projections. Existing signed-offset assertions separately verify valid native fields and the exact extension for negative, fractional and neutral-meal offsets. Focused checks cover both locale previews, persisted forms, scope opposition and caller-object immutability.

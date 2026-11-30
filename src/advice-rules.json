@@ -768,7 +768,7 @@
                   ]
                 }
               ],
-              "modality": "may"
+              "modality": ["may", "can"]
             }
           },
           {
@@ -871,7 +871,7 @@
                   ]
                 }
               ],
-              "modality": "may"
+              "modality": ["may", "can"]
             }
           },
           {

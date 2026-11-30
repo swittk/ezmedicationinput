@@ -1398,7 +1398,8 @@ function formatActivityTimingThai(schedule: CanonicalScheduleExpr | undefined): 
 function formatEventOffsetThai(
   eventText: string,
   schedule: CanonicalScheduleExpr,
-  event?: EventTiming
+  event?: EventTiming,
+  mealGroup?: MealTimingGroup
 ): string {
   let value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
   const anchor = event ? EVENT_OFFSET_TARGET_TEXT_THAI[event] : undefined;
@@ -1406,7 +1407,11 @@ function formatEventOffsetThai(
     const exact = schedule.offsetMin === undefined && schedule.offsetMax === undefined && schedule.offset !== undefined;
     const signed = signedTimingEventOffset(event, exact ? schedule.offset! : 1);
     const before = signed < 0 || signed === 0 && signedTimingEventOffset(event, 1) < 0;
-    eventText = `${before ? "ก่อน" : "หลัง"}${anchor}`;
+    if (mealGroup) {
+      const relation = before ? "before" : "after";
+      if (relation !== mealGroup.relation)
+        eventText = summarizeMealTimingGroupThai({ ...mealGroup, relation });
+    } else eventText = `${before ? "ก่อน" : "หลัง"}${anchor}`;
     if (exact) value = Math.abs(schedule.offset!);
   }
   if (schedule.offsetMin !== undefined && schedule.offsetMax !== undefined)

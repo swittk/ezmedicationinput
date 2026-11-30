@@ -183,8 +183,57 @@ describe("signed exact event offset realization", () => {
         timeZone: "UTC", limit: 1, eventClock: { NOON: "12:00", CM: "08:00" } })).toEqual(["2026-01-05T" + fixture.clock + "+00:00"]);
     }
     const projected = toDosageDetails(rows).step?.[0].component?.[0].timing?.repeat;
-    const retainedOffset = projected?.extension?.find(x => x.url === url);
-    expect(projected?.offset ?? retainedOffset?.valueInteger ?? retainedOffset?.valueDecimal).toBe(fixture.offset);
+    for (const repeat of [rows[0].timing?.repeat, projected]) {
+      const retainedOffset = repeat?.extension?.find(x => x.url === url);
+      if (fixture.offset < 0 || !Number.isInteger(fixture.offset) || fixture.event === EventTiming.Breakfast) {
+        expect(repeat?.offset).toBeUndefined();
+        expect(retainedOffset).toMatchObject(Number.isInteger(fixture.offset)
+          ? { valueInteger: fixture.offset } : { valueDecimal: fixture.offset });
+      } else {
+        expect(repeat?.offset).toBe(fixture.offset);
+      }
+    }
+    expect(JSON.stringify(source)).toBe(before);
+  });
+});
+
+describe("grouped meal offsets retain every meal anchor", () => {
+  const exactUrl = "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-exact";
+  const minUrl = "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-min";
+  const maxUrl = "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-max";
+  const beforeMeals = [EventTiming["Before Breakfast"], EventTiming["Before Dinner"]];
+  it.each([
+    { name: "positive before-meal offset", when: beforeMeals, offset: { offset: 30 },
+      en: "30 minutes before breakfast and dinner", th: "ก่อนอาหารเช้า และเย็น 30 นาที" },
+    { name: "negative before-meal offset", when: beforeMeals,
+      offset: { extension: [{ url: exactUrl, valueInteger: -30 }] },
+      en: "30 minutes after breakfast and dinner", th: "หลังอาหารเช้า และเย็น 30 นาที" },
+    { name: "neutral meal offset", when: [EventTiming.Breakfast, EventTiming.Dinner],
+      offset: { extension: [{ url: exactUrl, valueInteger: 30 }] },
+      en: "30 minutes after breakfast and dinner", th: "หลังอาหารเช้า และเย็น 30 นาที" },
+    { name: "no offset", when: beforeMeals, offset: {},
+      en: "before breakfast and dinner", th: "ก่อนอาหารเช้า และเย็น" },
+    { name: "bounded before-meal offset", when: beforeMeals,
+      offset: { extension: [{ url: minUrl, valueInteger: 15 }, { url: maxUrl, valueInteger: 30 }] },
+      en: "15–30 minutes before breakfast and dinner", th: "ก่อนอาหารเช้า และเย็น 15–30 นาที" }
+  ])("preserves both meal targets for $name through native, R5 and R6 previews", fixture => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
+        when: fixture.when, ...fixture.offset } }
+    }] }] };
+    const before = JSON.stringify(source), rows = toFhirR5Dosages(source);
+    const projected = toDosageDetails(rows);
+    for (const input of [source, rows, projected]) {
+      const saved = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en", groupMealTimingsByRelation: true })).toContain(fixture.en);
+      expect(formatSig(input, "long", { locale: "th", groupMealTimingsByRelation: true })).toContain(fixture.th);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    for (const repeat of [rows[0].timing?.repeat, projected.step?.[0].component?.[0].timing?.repeat]) {
+      expect(repeat?.when).toEqual(fixture.when);
+      if (fixture.offset.extension) expect(repeat?.extension).toEqual(expect.arrayContaining(fixture.offset.extension));
+    }
     expect(JSON.stringify(source)).toBe(before);
   });
 });

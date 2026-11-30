@@ -765,17 +765,20 @@ describe("equivalent unscoped alcohol prohibitions", () => {
     ["Avoid alcohol.", true], ["Do not drink alcohol.", true],
     ["Drink alcohol.", false], ["Do not drink alcohol if dizzy.", false]
   ] as const)("keeps exact composite warning scope for %s", (tail, expected) => {
-    const source = "May cause drowsiness. If affected do not drive or operate machinery. " + tail;
-    const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
-      const codes: Array<string | undefined> = [];
-      for (const row of rows) for (const concept of row.additionalInstruction ?? [])
-        for (const coding of concept.coding ?? []) codes.push(coding.code);
-      expect(codes.indexOf("418914006") >= 0).toBe(expected);
+    for (const modality of ["May", "Can"]) {
+      const source = modality + " cause drowsiness. If affected do not drive or operate machinery. " + tail;
+      const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const projected = projectCanonicalCourse(importCanonicalCourse(input));
+        for (const rows of [projected.fhir, projected.fhirNext.step!.flatMap(step => step.component)]) {
+          const codings = rows.flatMap(row => (row.additionalInstruction ?? []).flatMap(concept => concept.coding ?? []));
+          expect(codings.some(coding => coding.system === "http://snomed.info/sct" && coding.code === "418914006")).toBe(expected);
+          expect(codings.some(coding => coding.system === "http://snomed.info/sct" && coding.code === "418954008")).toBe(true);
+        }
+      }
+      expect(parsed.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(parsed)).toBe(before);
     }
-    expect(parsed.fhirNext.renderedInstruction).toBe(source);
-    expect(JSON.stringify(parsed)).toBe(before);
   });
 });
 
