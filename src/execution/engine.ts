@@ -8701,8 +8701,9 @@ function calculateTotalUnitsSingle(
   }
   const doseQuantity = dosage.amounts?.[0]?.quantity?.value ?? 0;
   const targetMultiplier = getAdministrationTargetMultiplier(dosage, context);
-  let totalUnits = roundCalculatedUnits(supplyAccounting?.acceptedQuantity ??
-    measuredRangeQuantity ?? count * doseQuantity * targetMultiplier);
+  const acceptedQuantity = supplyAccounting?.acceptedQuantity ??
+    measuredRangeQuantity ?? count * doseQuantity * targetMultiplier;
+  let totalUnits = roundCalculatedUnits(acceptedQuantity);
   // An excluded endpoint is a supremum even without a rolling-cap plan.
   // A tighter closed administration maximum was selected in prepareMeasuredDose;
   // a smaller lifetime ceiling can likewise supply an attainable interior total.
@@ -8750,8 +8751,16 @@ function calculateTotalUnitsSingle(
   if (maximalTiming.frequencyMaximum)
     maximumExplanations.push("the prescribed frequency range was evaluated for maximum supply");
   if (maximalTiming.periodMinimum) maximumExplanations.push("the shortest executable period bound was used");
-  if (maximalTiming.infusionDurationMaximum)
-    maximumExplanations.push("the upper bound of the infusion-duration range was used");
+  if (maximalTiming.infusionDurationMaximum) {
+    const high = dosage.amounts?.[0]?.range?.high;
+    const upperDose = high?.value !== undefined && doseForLimits
+      ? convertQuantityValue(high.value, high, doseForLimits, strength) : doseQuantity;
+    const attainedUpper = upperDose !== null &&
+      Math.min(acceptedQuantity, lifetimeMaximum ?? Infinity) >= count * upperDose * targetMultiplier - 1e-9;
+    maximumExplanations.push(attainedUpper
+      ? "the upper bound of the infusion-duration range was used"
+      : "the infusion-duration range was evaluated jointly with the applicable quantity limits");
+  }
   if (lifetimeMaximum !== undefined)
     maximumExplanations.push(
       (supplyAccounting?.usedQuantity ?? 0) > 0

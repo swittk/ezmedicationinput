@@ -17279,3 +17279,10 @@ Three ordinary parallel-choice regressions failed before the correction. Five pu
 A shared total count no longer makes the first administration's occurrence limit a group policy. The existing chronological allowance owner keeps generated civil-bucket counters and rolling occurrence history with each member, while quantity history and the finite group allowance remain shared. The existing ranged-dose planner consumes those same member policies for civil bounds, rolling partitions and candidate admission. Uncapped members retain their own available opportunities, and different member quantity bounds continue through the existing allocator.
 
 Eight fresh-FHIR scalar/ranged cases failed before correction; four opposing cases already passed. The retained suite covers both member orders, daily and twenty-four-hour occurrence windows, no-cap and no-shared controls, native/fresh R5/R6 input preservation, twenty-day courses and unequal dose endpoints. All 36 focused sibling controls, all 2,662 scheduling/schedule-family/primary-R6 tests and strict TypeScript checking pass. No new scheduling or quantity solver is introduced.
+
+
+## 2026-11-30 — Explain the accepted infusion-duration quantity
+
+Maximum-supply explanations now assert the upper infusion-duration endpoint only when the accepted quantity attains it. A tighter joint period or administration ceiling is described as evaluation of the duration range together with applicable quantity limits. This uses the existing measured range and accepted plan; it does not change arithmetic or infer a particular allocation. Dispensing-rounding cannot turn a lower accepted amount into an upper-duration claim.
+
+Three wording regressions failed while their numeric totals already passed. Eight fresh native/R5/R6 cases cover binding and nonbinding period caps, uncapped ranges, exact durations, administration caps and dispensing-rounding. All eight focused cases, all 1,082 scheduling tests and strict TypeScript pass.

@@ -8646,3 +8646,32 @@ describe("shared member occurrence limits in range allocation", () => {
     }
   });
 });
+
+
+describe("infusion duration explanations follow the accepted quantity", () => {
+  it.each([
+    { cap: 30, ranged: true, total: 30, upper: false },
+    { cap: 20, ranged: true, total: 20, upper: false },
+    { cap: 40, ranged: true, total: 40, upper: true },
+    { cap: undefined, ranged: true, total: 40, upper: true },
+    { cap: undefined, ranged: false, total: 20, upper: false },
+    { cap: 30, ranged: false, total: 20, upper: false },
+    { cap: 30, ranged: true, total: 50, upper: false, round: 50 },
+    { cap: undefined, ranged: true, total: 30, upper: false, administration: 15 },
+  ])("cap=$cap, ranged=$ranged, round=$round", config => {
+    const r5: FhirDosage[] = [{ timing: { repeat: { frequency: 2, period: 1, periodUnit: Unit.Day,
+      timeOfDay: ["08:00:00", "20:00:00"], duration: 1, ...(config.ranged ? { durationMax: 2 } : {}), durationUnit: Unit.Hour } },
+      doseAndRate: [{ rateQuantity: { value: 10, unit: "mL/h", code: "mL/h", system: "http://unitsofmeasure.org" } }],
+      ...(config.cap ? { maxDosePerPeriod: [{ numerator: { value: config.cap, unit: "mL" }, denominator: { value: 24, unit: "h" } }] } : {}),
+      ...(config.administration ? { maxDosePerAdministration: { value: config.administration, unit: "mL" } } : {}) }];
+    const course = importCanonicalCourse(r5), r6 = projectCanonicalCourse(course).fhirNext;
+    for (const dosage of [r5, course, r6]) {
+      const before = JSON.stringify(dosage);
+      const result = calculateTotalUnits({ dosage, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 1, durationUnit: "d", roundToMultiple: config.round });
+      expect(result).toMatchObject({ totalUnits: config.total, unit: "mL" });
+      expect(/upper bound of the infusion-duration range was used/i.test(result.explanation ?? "")).toBe(config.upper);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+});
