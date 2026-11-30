@@ -4039,7 +4039,9 @@ function scheduleTreatmentRelativeCourse(
         if (eventStatus) localOptions.explicitEventStatus = eventStatus;
         if (collect) {
           localOptions.priorDoseTimes = undefined;
-          if (originalRepeat?.periodUnit === DurationUnit.Week && originalRepeat.frequency !== undefined) {
+          if (originalRepeat && (originalRepeat.periodUnit === DurationUnit.Week ||
+              originalRepeat.periodUnit === DurationUnit.Month || originalRepeat.periodUnit === DurationUnit.Year) &&
+              (originalRepeat.frequency !== undefined || originalRepeat.period !== undefined)) {
             localOptions.deferredCalendarAllowances = quota.calendarAllowances = { events: new Map(), periods: new Map() };
             if (!localOptions.countedActualTimes && options.priorDoseTimes?.length)
               localOptions.countedActualTimes = new Set(options.priorDoseTimes.map(value => coerceDate(value, "priorDoseTimes").getTime()));
@@ -6282,6 +6284,7 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
   if (dayFilteredSeriesRepeat) {
     return generateDayFilteredPeriodSeries({
       recurrence: dayFilteredSeriesRepeat,
+      defaultFrequency: repeat.period !== undefined,
       timeZone,
       dayFilter,
       anchorDay: startOfLocalDay(baseTime, timeZone),
@@ -6509,6 +6512,7 @@ function derivePriorCountFromHistory(
   if (dayFilteredSeriesRepeat) {
     const generated = generateDayFilteredPeriodSeries({
       recurrence: dayFilteredSeriesRepeat,
+      defaultFrequency: repeat.period !== undefined,
       timeZone,
       dayFilter,
       anchorDay: startOfLocalDay(orderedAt, timeZone),
@@ -7022,6 +7026,8 @@ function inferredLocalClock(at: Date, timeZone: string): string {
 }
 type DayFilteredPeriodSeriesOptions = {
   recurrence: CanonicalRecurrence;
+  /** A temporary shorthand period must not create an authored frequency default. */
+  defaultFrequency: boolean;
   timeZone: string;
   dayFilter: Set<string>;
   anchorDay: Date;
@@ -7055,7 +7061,7 @@ type DayFilteredPeriodSeriesOptions = {
 function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions): string[] {
   const { recurrence: repeat, timeZone, dayFilter, anchorDay, from, to,
     orderedAt, eligibleFrom, calendarEligibility, deferredCalendarAllowances, countedActualTimes,
-    inferPast, limit, defaultClock, calendarDays } = options;
+    inferPast, defaultFrequency, limit, defaultClock, calendarDays } = options;
   if (limit <= 0) return [];
   const results: string[] = [];
   const seen = new Set<string>();
@@ -7065,7 +7071,7 @@ function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions
       const iso = formatZonedIso(at, timeZone);
       if (!seen.has(iso)) { seen.add(iso); results.push(iso); }
       return results.length >= limit;
-    }, eligibleFrom, undefined, calendarEligibility, deferredCalendarAllowances, countedActualTimes, inferPast);
+    }, eligibleFrom, undefined, calendarEligibility, deferredCalendarAllowances, countedActualTimes, inferPast, defaultFrequency);
   return results;
 }
 /** Resolved clock entries are sorted by dayShift. The last entry determines
@@ -7101,7 +7107,8 @@ function visitClockOccurrences(
   calendarDays: CalendarDaySelection | undefined, emit: (at: Date) => boolean,
   eligibleFrom?: Date, clockOrigin?: Date, calendarEligibility?: (date: Date) => boolean,
   deferredCalendarAllowances?: CalendarFrequencyAllowances,
-  countedActualTimes?: ReadonlySet<number>, inferPast = true
+  countedActualTimes?: ReadonlySet<number>, inferPast = true,
+  defaultFrequency = repeat.period !== undefined
 ): void {
   const fromTime = from.getTime();
   const orderedTime = orderedAt?.getTime();
@@ -7114,24 +7121,37 @@ function visitClockOccurrences(
   // counts administrations across the selected weekday/clock opportunities.
   // Shifted anchors retain their chronological merge policy. When every
   // possible opportunity fits, the ordinary clock walk needs no quota state.
-  const frequency = repeat.periodUnit === DurationUnit.Week &&
+  const frequencyPeriodMonths = (enforceDayFilter || calendarDays !== undefined) &&
+    (repeat.periodUnit === DurationUnit.Month || repeat.periodUnit === DurationUnit.Year)
+    ? normalizedCalendarInterval(repeat.period ?? 1, repeat.periodUnit)?.months : undefined;
+  const frequency = (repeat.periodUnit === DurationUnit.Week || frequencyPeriodMonths !== undefined) &&
     (enforceDayFilter || calendarDays !== undefined)
-    ? positiveInteger(repeat.frequency) : undefined;
+    ? positiveInteger(repeat.frequency ?? (defaultFrequency ? 1 : undefined)) : undefined;
   const wholeWeeks = enforceDayFilter ? positiveInteger(repeat.period ?? 1) : undefined;
   const frequencyPeriodDays = (wholeWeeks ?? 1) * 7;
-  const fullPeriodFrequency = frequency !== undefined && wholeWeeks !== undefined;
+  const fullPeriodFrequency = frequency !== undefined &&
+    (frequencyPeriodMonths !== undefined || wholeWeeks !== undefined);
+  const maximumOpportunities = (enforceDayFilter ? dayFilter.size : 7) * expanded.length *
+    (frequencyPeriodMonths === undefined ? wholeWeeks ?? 1 : Math.ceil(frequencyPeriodMonths * 31 / 7));
   const periodFrequency = frequency !== undefined &&
-    (frequency < (enforceDayFilter ? dayFilter.size : 7) * (wholeWeeks ?? 1) * expanded.length ||
-      countedActualTimes?.size) ? frequency : undefined;
+    (frequency < maximumOpportunities || countedActualTimes?.size) ? frequency : undefined;
   const anchorNumber = periodFrequency === undefined && !fullPeriodFrequency
     ? 0 : getLocalDayNumber(cadenceAnchor, timeZone);
+  const anchorMonth = periodFrequency !== undefined && frequencyPeriodMonths !== undefined
+    ? getLocalMonthIndex(cadenceAnchor, timeZone) : 0;
+  const periodOf = (day: Date, dayNumber?: number) => frequencyPeriodMonths === undefined
+    ? Math.floor(((dayNumber ?? getLocalDayNumber(day, timeZone)) - anchorNumber) / frequencyPeriodDays)
+    : Math.floor((getLocalMonthIndex(day, timeZone) - anchorMonth) / frequencyPeriodMonths);
   if (periodFrequency !== undefined) {
-    // Earlier opportunities spend this complete repeat period's allowance,
-    // even when the query begins in a later week of that period.
-    const period = Math.max(0, Math.floor((getLocalDayNumber(currentDay, timeZone) - anchorNumber) / frequencyPeriodDays));
-    currentDay = addLocalDays(cadenceAnchor, period * frequencyPeriodDays, timeZone);
+    // Earlier opportunities spend this complete source period's allowance.
+    // Month/year periods begin with their source calendar month, even when
+    // the order itself starts partway through that month.
+    const period = Math.max(0, periodOf(currentDay));
+    currentDay = frequencyPeriodMonths === undefined
+      ? addLocalDays(cadenceAnchor, period * frequencyPeriodDays, timeZone)
+      : addCalendarMonths(addLocalDays(cadenceAnchor, 1 - getTimeParts(cadenceAnchor, timeZone).day, timeZone),
+        period * frequencyPeriodMonths, timeZone);
   }
-  const periodOf = (day: number) => Math.floor((day - anchorNumber) / frequencyPeriodDays);
   let actualPeriods = deferredCalendarAllowances?.actualPeriods;
   if (!actualPeriods && periodFrequency !== undefined && countedActualTimes?.size) {
     actualPeriods = new Map();
@@ -7156,7 +7176,7 @@ function visitClockOccurrences(
               (fullPeriodFrequency ? sourceDay < anchorNumber
                 : !clockCadenceEligible(nominalDay, cadenceAnchor, repeat, timeZone, enforceDayFilter)) ||
               resolveExpandedTime(nominalDay, entry, timeZone)?.getTime() !== at) continue;
-          const candidate = periodOf(sourceDay);
+          const candidate = periodOf(nominalDay, sourceDay);
           if (matchedPeriod !== undefined && matchedPeriod !== candidate) {
             matchedPeriod = undefined;
             break;
@@ -7164,7 +7184,7 @@ function visitClockOccurrences(
           matchedPeriod = candidate;
         }
       }
-      const period = matchedPeriod ?? periodOf(getLocalDayNumber(actualDate, timeZone));
+      const period = matchedPeriod ?? periodOf(actualDate);
       if (period < 0) continue;
       let times = actualPeriods.get(period);
       if (!times) actualPeriods.set(period, times = new Set());
@@ -7209,7 +7229,7 @@ function visitClockOccurrences(
     const sourceDay = periodFrequency !== undefined || fullPeriodFrequency
       ? getLocalDayNumber(currentDay, timeZone) : 0;
     if (periodFrequency !== undefined) {
-      const period = periodOf(sourceDay);
+      const period = periodOf(currentDay, sourceDay);
       if (period !== selectedPeriod) {
         selectedPeriod = period;
         // Queued events retain their source period's allowance across a boundary.
@@ -7441,6 +7461,7 @@ function countScheduleEvents(
   if (dayFilteredSeriesRepeat) {
     const generated = generateDayFilteredPeriodSeries({
       recurrence: dayFilteredSeriesRepeat,
+      defaultFrequency: repeat.period !== undefined,
       timeZone,
       dayFilter,
       anchorDay: startOfLocalDay(baseTime, timeZone),
@@ -7767,7 +7788,8 @@ function measureRangedSchedule(
   const eventStatus: ExplicitEventStatus | undefined = dosage.schedule?.explicitEvents?.length
     ? { possible: false, from } : undefined;
   const calendarAllowances: CalendarFrequencyAllowances | undefined =
-    repeat?.periodUnit === DurationUnit.Week && repeat.frequency !== undefined
+    repeat && (repeat.periodUnit === DurationUnit.Week || repeat.periodUnit === DurationUnit.Month ||
+      repeat.periodUnit === DurationUnit.Year) && (repeat.frequency !== undefined || repeat.period !== undefined)
       ? { events: new Map(), periods: new Map() } : undefined;
   const candidates = nextDueDoses(execution, {
     ...options, from: begin, orderedAt: origin, priorCount: undefined,

@@ -1,6 +1,6 @@
 import { DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL } from "../src/dosage-course";
 import { describe, expect, it } from "vitest";
-import type { FhirR6DosageInstruction, CanonicalCourse } from "../src";
+import type { FhirR6DosageInstruction, FhirDosage, CanonicalCourse } from "../src";
 import { formatParseBatch, parseInstructionActions, importCanonicalCourse, projectCanonicalCourse, FhirPeriodUnit, FhirDayOfWeek, EventTiming } from "../src";
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { retainDraftSteps } from "../src/adapters/canonical-course";
@@ -4325,7 +4325,7 @@ describe("reviewed current preview timing and header ownership", () => {
   it.each([
     { days: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], frequency: undefined,
       en: "every 1 month on Monday and Thursday", th: "ทุก 1 เดือน ในวันจันทร์ และ วันพฤหัสบดี",
-      due: ["2027-01-04T00:00:00+00:00", "2027-01-07T00:00:00+00:00"], total: 2 },
+      due: ["2027-01-04T00:00:00+00:00", "2027-02-01T00:00:00+00:00"], total: 1 },
     { days: [FhirDayOfWeek.Monday], frequency: undefined,
       en: "once monthly on Monday", th: "เดือนละครั้ง ในวันจันทร์",
       due: ["2027-01-04T00:00:00+00:00", "2027-02-01T00:00:00+00:00"], total: 1 },
@@ -5137,6 +5137,167 @@ describe("review2623 excluded ranged event possibilities", () => {
       if (typeof fixture.expected === "number") expect(calculate()).toMatchObject({ totalUnits: fixture.expected, unit: "tab" });
       else expect(calculate).toThrowError(expect.objectContaining({ code: fixture.expected }));
       expect(input).toEqual(saved);
+    }
+  });
+});
+
+
+describe("calendar frequency across eligible weekdays", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const days = [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday];
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const views = (repeat: NonNullable<FhirDosage["timing"]>["repeat"]) => {
+    const r5: FhirDosage[] = [{
+      extension: [{ url: "urn:clinic:calendar-frequency-note", valueString: "retain" }],
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat }
+    }];
+    const native = importCanonicalCourse(fresh(r5));
+    return [native, fresh(r5), fresh(projectCanonicalCourse(native).fhirNext)];
+  };
+  const nativeViews = (course: CanonicalCourse) => {
+    const projected = projectCanonicalCourse(course);
+    return [course, fresh(projected.fhir), fresh(projected.fhirNext)];
+  };
+  const cases: Array<{ label: string; unit: FhirPeriodUnit; frequency?: number;
+    days?: FhirDayOfWeek[]; clock?: string; due: string[]; total: number }> = [
+    { label: "monthly omitted frequency", unit: FhirPeriodUnit.Month,
+      due: ["2027-01-04", "2027-02-01"], total: 1 },
+    { label: "monthly explicit once", unit: FhirPeriodUnit.Month, frequency: 1,
+      due: ["2027-01-04", "2027-02-01"], total: 1 },
+    { label: "monthly explicit twice", unit: FhirPeriodUnit.Month, frequency: 2,
+      due: ["2027-01-04", "2027-01-07"], total: 2 },
+    { label: "monthly single weekday", unit: FhirPeriodUnit.Month, days: [FhirDayOfWeek.Monday],
+      due: ["2027-01-04", "2027-02-01"], total: 1 },
+    { label: "weekly omitted frequency", unit: FhirPeriodUnit.Week,
+      due: ["2027-01-04", "2027-01-11"], total: 1 },
+    { label: "weekly explicit once", unit: FhirPeriodUnit.Week, frequency: 1,
+      due: ["2027-01-04", "2027-01-11"], total: 1 },
+    { label: "weekly explicit twice", unit: FhirPeriodUnit.Week, frequency: 2,
+      due: ["2027-01-04", "2027-01-07"], total: 2 },
+    { label: "daily omitted frequency", unit: FhirPeriodUnit.Day,
+      due: ["2027-01-04", "2027-01-07"], total: 2 },
+    { label: "daily explicit once", unit: FhirPeriodUnit.Day, frequency: 1,
+      due: ["2027-01-04", "2027-01-07"], total: 2 },
+    { label: "monthly clocked once", unit: FhirPeriodUnit.Month, frequency: 1, clock: "08:00:00",
+      due: ["2027-01-04", "2027-02-01"], total: 1 },
+    { label: "monthly clocked twice", unit: FhirPeriodUnit.Month, frequency: 2, clock: "08:00:00",
+      due: ["2027-01-04", "2027-01-07"], total: 2 },
+    { label: "annual once", unit: FhirPeriodUnit.Year, frequency: 1,
+      due: ["2027-01-04", "2028-01-03"], total: 1 },
+    { label: "annual twice", unit: FhirPeriodUnit.Year, frequency: 2,
+      due: ["2027-01-04", "2027-01-07"], total: 2 },
+    { label: "annual clocked once", unit: FhirPeriodUnit.Year, frequency: 1, clock: "08:00:00",
+      due: ["2027-01-04", "2028-01-03"], total: 1 },
+    { label: "weekly clocked omitted frequency", unit: FhirPeriodUnit.Week, clock: "08:00:00",
+      due: ["2027-01-04", "2027-01-11"], total: 1 }
+  ];
+  it.each(cases)("uses the authored period cardinality for $label in native, R5, and R6", fixture => {
+    for (const input of views({ period: 1, periodUnit: fixture.unit, dayOfWeek: fixture.days ?? days,
+      ...(fixture.frequency === undefined ? {} : { frequency: fixture.frequency }),
+      ...(fixture.clock ? { timeOfDay: [fixture.clock] } : {}),
+      boundsPeriod: { start: "2027-01-01", end: fixture.unit === FhirPeriodUnit.Year ? "2028-12-31" : "2027-02-28" }
+    })) {
+      const before = JSON.stringify(input), recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule!.recurrence!;
+      expect(recurrence.frequency).toBe(fixture.frequency);
+      expect(recurrence).toMatchObject({ period: 1, periodUnit: fixture.unit, dayOfWeek: fixture.days ?? days });
+      const due = nextDueDoses(input, query);
+      expect(due.map(at => at.slice(0, 10))).toEqual(fixture.due);
+      if (fixture.clock) expect(due.every(at => at.slice(11, 19) === fixture.clock)).toBe(true);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: fixture.total, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([false, true])("keeps every selected weekday when no period was authored (clocked: %s)", clocked => {
+    for (const input of views({ dayOfWeek: days, ...(clocked ? { timeOfDay: ["08:00:00"] } : {}) })) {
+      const before = JSON.stringify(input);
+      expect(nextDueDoses(input, query).map(at => at.slice(0, 10))).toEqual(["2027-01-04", "2027-01-07"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      const repeat = importCanonicalCourse(input).stages[0].administrations[0].schedule!.recurrence!;
+      expect(repeat.period).toBeUndefined(); expect(repeat.frequency).toBeUndefined();
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    { frequency: undefined, clocked: false }, { frequency: 1, clocked: false },
+    { frequency: undefined, clocked: true }, { frequency: 1, clocked: true }
+  ])("keeps a monthly allowance anchored to its source month on later queries ($frequency/$clocked)", fixture => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{
+      kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      schedule: { recurrence: { period: 1, periodUnit: FhirPeriodUnit.Month, dayOfWeek: days, count: 2,
+        ...(fixture.frequency === undefined ? {} : { frequency: fixture.frequency }),
+        ...(fixture.clocked ? { clocks: ["08:00:00"] } : {}),
+        calendarWindow: { start: "2027-01-15" }, weekdayOrdinal: 1 } }
+    }] }] };
+    for (const input of nativeViews(course)) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule!.recurrence!.weekdayOrdinal).toBe(1);
+      const before = JSON.stringify(input), context = { ...query, orderedAt: "2027-01-15T00:00:00Z" };
+      // January's first weekdays predate the order. The next selected period
+      // starts on Feb 1, not the Feb 15 anniversary of the treatment start.
+      expect(nextDueDoses(input, { ...context, from: "2027-02-01T00:00:00Z" }).map(at => at.slice(0, 10)))
+        .toEqual(["2027-02-01", "2027-03-01"]);
+      expect(nextDueDoses(input, { ...context, from: "2027-02-20T00:00:00Z" }).map(at => at.slice(0, 10)))
+        .toEqual(["2027-03-01"]);
+      expect(calculateTotalUnits({ dosage: input, ...context, from: "2027-02-01T00:00:00Z",
+        durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
+      expect(calculateTotalUnits({ dosage: input, ...context, from: "2027-02-20T00:00:00Z",
+        durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(0);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("retains the origin-derived weekday position when no ordinal was authored", () => {
+    for (const input of views({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Month,
+      dayOfWeek: days, timeOfDay: ["08:00:00"], boundsPeriod: { start: "2027-01-15" }
+    })) {
+      const before = JSON.stringify(input);
+      expect(nextDueDoses(input, { ...query, orderedAt: "2027-01-15T00:00:00Z", from: "2027-02-01T00:00:00Z" })
+        .map(at => at.slice(0, 10))).toEqual(["2027-02-15", "2027-03-15"]);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule!.recurrence!.weekdayOrdinal).toBeUndefined();
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("uses actual monthly administrations in the existing constrained course replay", () => {
+    const course: CanonicalCourse = { kind: "course", cycleInterval: { value: 2, unit: FhirPeriodUnit.Month }, cycleCount: 1,
+      stages: [{ administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+        schedule: { recurrence: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Month,
+          dayOfWeek: days, clocks: ["08:00:00", "20:00:00"], calendarWindow: { start: "2027-01-01" } } },
+        limits: [{ scope: "period", amount: { value: 2, unit: "tab" }, period: { value: 1, unit: FhirPeriodUnit.Day } }]
+      }] }] };
+    for (const input of nativeViews(course)) {
+      const before = JSON.stringify(input), later = { ...query, from: "2027-01-06T00:00:00Z" };
+      const recorded = { ...later, priorDoseTimes: ["2027-01-04T10:00:00Z"] };
+      expect(nextDueDoses(input, later)).toEqual(["2027-02-01T08:00:00+00:00", "2027-02-01T20:00:00+00:00"]);
+      expect(nextDueDoses(input, recorded)).toEqual(["2027-01-07T08:00:00+00:00", "2027-02-01T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...later, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(0);
+      expect(calculateTotalUnits({ dosage: input, ...recorded, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
+      expect(nextDueDoses(input, { ...recorded, priorDoseTimes: ["2027-01-04T09:00:00Z", "2027-01-04T20:00:00Z"] }))
+        .toEqual(["2027-02-01T08:00:00+00:00", "2027-02-01T20:00:00+00:00"]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([undefined, 1])("spends monthly ranged supply allowance after the quantity cap admits a dose (%s)", frequency => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{
+      kind: "administration", amounts: [{ range: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }],
+      schedule: { recurrence: { period: 1, periodUnit: FhirPeriodUnit.Month, dayOfWeek: days,
+        ...(frequency === undefined ? {} : { frequency }), clocks: ["08:00:00", "20:00:00"],
+        calendarWindow: { start: "2027-01-04" } } },
+      limits: [{ scope: "period", amount: { value: 2, unit: "tab" }, period: { value: 24, unit: FhirPeriodUnit.Hour } }]
+    }] }] };
+    for (const input of nativeViews(course)) {
+      const before = JSON.stringify(input), context = { ...query,
+        orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+        priorDoseTimes: ["2027-01-03T20:00:00Z"] };
+      // A prior two-tablet administration blocks the first clock until 20:00.
+      // Rejection at 08:00 cannot consume this month's one administration.
+      expect(nextDueDoses(input, context)).toEqual(["2027-01-04T20:00:00+00:00", "2027-02-01T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...context, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      expect(JSON.stringify(input)).toBe(before);
     }
   });
 });
