@@ -17552,3 +17552,20 @@ The unchanged default-synonym inventory assertion and two reasonable one-drop ca
 ## 2026-11-30T08:50:33.890996+00:00 — Thai clock completion target compatibility
 
 Exact1185d9d passed13,552 tests and failed only the existing public strict TypeScript contract: String.padStart is unavailable under the established ES2015 library. Reuse the neighboring numeric-padding expression. Clock choices, provider dispatch, source meaning and compiler settings remain intact; no polyfill. Preserve the failed receipt. Existing literal Thai/English completion and strict-contract tests will run in the next exact qualification; no additional fixture or lower gate.
+
+
+## 2026-11-30 — Preserve shared clinical facts across grammar, execution and interchange
+
+Numeric dose ranges retain both endpoints through shared or repeated million multipliers, including the existing dimensional-rate path. Compatible-unit comparison now distinguishes exact U.S. and metric teaspoon/tablespoon measures while leaving authored quantities, codes and labels intact. Standard administration-duration ranges use the scalar elapsed-time policy, retain a zero lower endpoint, and keep potentially due maintenance supply unresolved; custom calendar ranges retain their civil-time policy.
+
+A dated event replacement closes an otherwise open predecessor at its selected event, including the existing meal offset. The compiler retains the selected same-track dependency and execution resolves it through the ordinary event-clock owner. An explicitly finite predecessor keeps its authored completion; an independent eye retains its own schedule.
+
+Instruction argument selection keeps an earlier Time beside a later Duration and selects configured action Coding before a colliding stock display. The first selected anatomical target remains separate from a later accompaniment of the same role. Time-only withholding stays within its dose track; explicit anatomical and collective targets retain their existing reach across independent administrations. All four cause-warning rule families require the conditions represented by their codes, so a conditional drowsiness warning cannot acquire an unconditional stock code. Unknown relation wording continues through the existing opaque-source owner.
+
+Focus-restricted locative anatomy supplies both target Coding and the internal route through the existing anatomy resolver. English previews retain a broader supplied site together with its spatial target and preserve independently supplied route technique after verbs such as Swallow. Shared allowances appear once even when only some alternative arms share the unconditional member's total.
+
+Current FHIR conversion retains upper-only administration duration, resolves header language through the effective localization, and carries period-limit annotations through the existing quantity codec in both directions. The current-R6-only VirtualServiceDetail value uses the existing typed retention representation through R5; other opaque value choices remain intact. Existing codec helpers moved to their leaf owner without adding another projection framework.
+
+Compact meridiem recognition now belongs to the registered lexer providers. Date patterns are prepared with their lexicon and each scan owns its cursor. Short administration durations use the locale callback, and clock suggestions preserve a word-boundary lead and the single meaning of an authored leading-zero time. Existing clinical assertions now check unaffected-side Coding and cadence, imported tablet identity, conditional warning Coding and an exact primary dose.
+
+Focused source checks cover the corrected families and their meaningful opposing cases. Obsolete draft aliases, fractional result-count normalization, unlicensed vocabulary expansion and stale saved-row migration remain outside the supported contract.
