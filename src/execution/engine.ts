@@ -850,7 +850,8 @@ function isSingleAdministrationRepeat(
 function isUntimedSupplyAllowance(
   dosage: CanonicalAdministration, repeat = dosage.schedule?.recurrence
 ): boolean {
-  return Boolean(repeat && isUnscheduledAdministrationAllowance(repeat, dosage.schedule?.explicitEvents) &&
+  return Boolean(!dosage.schedule?.code && repeat &&
+    isUnscheduledAdministrationAllowance(repeat, dosage.schedule?.explicitEvents) &&
     (dosage.asNeeded || finiteCompletionCount(repeat) === undefined || parseActivityTimingExtensions(repeat)?.length));
 }
 function minDate(left: Date, right: Date | null): Date {
