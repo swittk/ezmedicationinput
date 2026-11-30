@@ -17698,3 +17698,16 @@ Negated warning prefixes now use the same directive-boundary license as positive
 “If you can not swallow tablets, contact your pharmacist” now contains the contact action governed by the complete inability condition, without a standalone swallowing prohibition. The existing might-not/could-not family, may-not sibling and positive-can control retain the same ownership. Independently licensed modal warnings and Until complements remain intact.
 
 Existing installed-4237 baseline files were recovered without rerunning them. Twenty-nine unique focused checks pass, including all five prior clinical activity-scope regression cases, and strict Node 24 source compilation passes. The initial nine new assertions omitted a comma that the source scope correctly preserves; those raw fixture failures remain in review4237-modal, followed by the corrected nine-case pass. No qualification, benchmark or independent replay was repeated.
+
+
+### PR14 4237 review — preserve current FHIR carriers and public stage labels
+
+The shared Timing offset writer keeps an authored nonnegative integer offset when the supplied when primitive is annotation-only. Neutral meal codes and an absent when element keep their existing exact-offset carrier policy; no event identity is inferred.
+
+The leaf Timing codec consumes an offsets-only R5 modifier once native R6 start/end offsets fully carry its meaning. Wrapper and field annotations remain in the existing inert source carrier. Unknown siblings, missing typed values, or conflicting native values keep the modifier active. Native SimpleQuantity annotations remain on their quantities.
+
+Public R5 course-step metadata now uses the same restored authored sequence labels as its emitted dosage rows. Current compact rows keep their internal dense phase ordinals, and their existing retained-label mapping also associates supplied public step metadata during import. A fresh sequence-10 row with count two remains one stage with two administrations.
+
+The PRN parser-state summary suggestion was declined: that decoder has no production callers or public package export, while the exact installed public preview already retains pain behind the left ear and preserves its typed spatial annotation. No locale helper export was added.
+
+The three public losses were reproduced once on the qualified 4237 installed package. Thirty-seven final focused source cases are covered by the initial run and the two updated primitive-slot fixtures; strict Node 24 source compilation passes. The initial run's stale assertion expected loss of the valid annotated offset, corrected in the existing fixture. A duplicate new fixture was removed. Raw failures and the baseline driver's corrected public-result property remain recorded; completed qualification and performance evidence were not repeated.

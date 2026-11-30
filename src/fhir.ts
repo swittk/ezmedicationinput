@@ -1685,17 +1685,16 @@ export function serializeCanonicalContext(
   return dosage;
 }
 
-/** Core Timing offsets require a nonnegative integer and a qualified event anchor. */
+/** Core Timing offsets require a nonnegative integer and a supplied when
+ * element without a neutral meal code. An extension-only primitive is still
+ * a supplied element; its annotation does not invent an event identity. */
 export function canUseCoreTimingOffset(when: readonly (string | null)[] | undefined, offset: number | undefined): boolean {
   if (offset === undefined || offset < 0 || !Number.isInteger(offset) || !when?.length) return false;
-  let hasEvent = false;
   for (const event of when) {
-    if (event === null) continue;
     if (event === EventTiming.Meal || event === EventTiming.Breakfast ||
         event === EventTiming.Lunch || event === EventTiming.Dinner) return false;
-    hasEvent = true;
   }
-  return hasEvent;
+  return true;
 }
 
 /** Shared wire Timing/source metadata serializer. This projects the already

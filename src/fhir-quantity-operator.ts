@@ -24,6 +24,7 @@ export const TIMING_OFFSETS_BRIDGE_SHAPE = {
   endOffset: { value: "valueQuantity" }
 } as const;
 const timingOffsetFields = Object.keys(TIMING_OFFSETS_BRIDGE_SHAPE) as Array<keyof typeof TIMING_OFFSETS_BRIDGE_SHAPE>;
+import { equalStructuredValues } from "./stable-structure";
 import type { FhirExtension, FhirQuantity, FhirR6Quantity, FhirSimpleQuantity,
   FhirR6SimpleQuantity, FhirR6Period, FhirR6Range, FhirR6Timing, FhirR6TimingRepeat, FhirR6Coding, FhirR6CodeableConcept, FhirR6Reference, FhirR6Expression, FhirR6Extension, FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
 
@@ -435,6 +436,29 @@ export function quantityTimingForWire(timing: FhirR6Timing | undefined, target: 
     for (const key of ["_dayOfWeek", "_timeOfDay", "_when"] as const)
       if (source[key]) setRepeat(key, quantityPrimitiveArrayForWire(source[key], target));
     set("repeat", target === "r5" && Object.keys(current).length === 0 ? undefined : current);
+    if (target === "r6" && marker?.extension?.length === 1 && retainedOffsets?.extension?.length &&
+        retainedOffsets.extension.every(field => timingOffsetFields.some(key => field.url === key &&
+          field.valueQuantity !== undefined &&
+          equalStructuredValues(current[key], simpleQuantityForR6(field.valueQuantity))))) {
+      // This offsets-only modifier is fully represented by native fields.
+      // Unknown siblings, incomplete values, and conflicting native offsets
+      // keep the modifier active instead of being silently consumed.
+      const kept = result.modifierExtension!.filter(item => item !== marker);
+      set("modifierExtension", kept.length ? kept : undefined);
+      const generated = { url: DOSAGE_DETAILS_R5_URL, extension: [{
+        url: "timingOffsets", extension: retainedOffsets.extension.map(field => ({
+          url: field.url, valueQuantity: field.valueQuantity
+        }))
+      }] };
+      if (!equalStructuredValues(marker, generated)) {
+        // Wrapper/field annotations remain inert source; Quantity annotations
+        // have already travelled with the native SimpleQuantity itself.
+        const sourceMarker = timing.modifierExtension!.find(item => item.url === DOSAGE_DETAILS_R5_URL)!;
+        const source = { url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [sourceMarker] };
+        if (!result.extension?.some(item => equalStructuredValues(item, source)))
+          set("extension", [...(result.extension ?? []), source]);
+      }
+    }
   }
   return result;
 }

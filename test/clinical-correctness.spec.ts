@@ -4708,6 +4708,25 @@ describe("translated independent course directions with structured doses", () =>
 
 
 describe("review3f authored sparse R5 sequences", () => {
+  it("keeps public repetition metadata keyed to the emitted authored sequence", () => {
+    const rows: FhirDosage[] = [{ sequence: 10, text: "Take the supplied dose twice.",
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { count: 1, timeOfDay: ["09:00:00"] } } }];
+    const metadata = { step: [{ sequence: 10, count: 2 }] };
+    const before = structuredClone({ rows, metadata });
+    const native = toDosageDetails(rows, undefined, metadata), batch = fromFhir(native);
+    expect(batch.fhir[0].sequence).toBe(10);
+    expect(batch.course?.step).toMatchObject([{ sequence: 10, count: 2 }]);
+    const restored = toDosageDetails(batch.fhir, undefined, batch.course);
+    expect(restored.step).toHaveLength(1);
+    expect(restored.step![0].count).toBe(2);
+    expect(restored.step![0].component).toHaveLength(1);
+    expect(restored.step![0].component[0].text).toBe(rows[0].text);
+    expect(nextDueDoses(restored, { orderedAt: "2026-01-01T00:00:00Z",
+      from: "2026-01-01T00:00:00Z", timeZone: "UTC", limit: 3 }))
+      .toEqual(["2026-01-01T09:00:00+00:00", "2026-01-02T09:00:00+00:00"]);
+    expect({ rows, metadata }).toEqual(before);
+  });
   it.each([false, true])("preserves external labels and dense stage semantics (concurrent %s)", concurrent => {
     const note = { url: "urn:clinic:sequence-note", valueString: "authored ordering" };
     const rows = (concurrent ? [

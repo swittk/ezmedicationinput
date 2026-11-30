@@ -376,7 +376,7 @@ export function projectNativeR5Course(
   const rows: EzDosage[] = [];
   let strictRows: FhirDosage[] | undefined;
   let labelsCompatible = true, previousLabel: number | undefined;
-  let restoredLabels: Array<{ row: EzDosage; strict: EzDosage; source: FhirExtension }> | undefined;
+  let restoredLabels: Array<{ row: EzDosage; strict: EzDosage; source: FhirExtension; ordinal: number }> | undefined;
   for (let stageIndex = 0; stageIndex < course.stages.length; stageIndex++) {
     const stage = course.stages[stageIndex],
       step = steps[stageIndex];
@@ -511,13 +511,20 @@ export function projectNativeR5Course(
       rows.push(row);
       strictRows?.push(strict);
       if (labelsCompatible && retainedSequence?.valueDecimal !== undefined && label !== stageIndex + 1)
-        (restoredLabels ??= []).push({ row, strict, source: retainedSequence });
+        (restoredLabels ??= []).push({ row, strict, source: retainedSequence, ordinal: stageIndex + 1 });
     }
     if (stageLabel !== undefined) previousLabel = stageLabel;
   }
-  if (labelsCompatible && restoredLabels) for (const { row, strict, source } of restoredLabels) {
-    row.sequence = strict.sequence = source.valueDecimal!;
-    if (source._valueDecimal !== undefined) row._sequence = strict._sequence = source._valueDecimal;
+  if (labelsCompatible && restoredLabels) {
+    const labels = new Map<number, number>();
+    for (const { row, strict, source, ordinal } of restoredLabels) {
+      row.sequence = strict.sequence = source.valueDecimal!;
+      if (source._valueDecimal !== undefined) row._sequence = strict._sequence = source._valueDecimal;
+      labels.set(ordinal, source.valueDecimal!);
+    }
+    // Public metadata addresses the emitted R5 labels; the compact carrier
+    // keeps its dense stage ordinal for native grouping.
+    for (const step of metadata) step.sequence = labels.get(step.sequence) ?? step.sequence;
   }
   if (!rows.length && (course.stages.length || course.instruction !== undefined || hasHeader))
     rows.push(createR5EmptyCourseCarrier(header, steps, course.instruction));
@@ -1087,6 +1094,7 @@ function reconcileNativeCompactCourse(
   >();
   let historicalRows: Array<FhirDosage | EzDosage> | undefined;
   let historicalIndices: number[] | undefined;
+  let publicSequences: Map<number, number> | undefined;
   const localRows = dosages.map((dosage, index) => {
     const marker = compactCourseMarker(dosage);
     let historical = false;
@@ -1192,7 +1200,14 @@ function reconcileNativeCompactCourse(
     }
     if (!previous || value.rowIndex < previous.rowIndex)
       metadata.set(value.sequence, { step, rowIndex: value.rowIndex, marker });
-    return { value, marker };
+    const requested = dosage.sequence ?? 1;
+    const externalSequence = dosage.extension?.find(item => item.url === DOSAGE_RETAINED_R5_SEQUENCE_URL);
+    // The same unchanged authored label owns both its row and public step
+    // metadata. Native compact phase keys remain dense ordinals.
+    const retainedOrdinal = externalSequence?.valueDecimal === requested ? value.sequence : undefined;
+    if (retainedOrdinal !== undefined && requested !== retainedOrdinal)
+      (publicSequences ??= new Map()).set(requested, retainedOrdinal);
+    return { value, marker, retainedOrdinal };
   });
   // Mixed saved rows keep their own boundary codec. Reconcile the historical
   // subset once; never let the presence of an unrelated compact row erase a
@@ -1334,8 +1349,8 @@ function reconcileNativeCompactCourse(
   }
   const editedSequences = new Set<number>();
   for (const step of editedCourse?.step ?? []) {
-    const { sequence, ...fields } = step;
-    if (!Number.isInteger(sequence) || sequence < 1) {
+    const { sequence: suppliedSequence, ...fields } = step;
+    if (!Number.isInteger(suppliedSequence) || suppliedSequence < 1) {
       sources.push(retainedCourseStepSource(step));
       addWarning(
         warnings,
@@ -1343,6 +1358,7 @@ function reconcileNativeCompactCourse(
       );
       continue;
     }
+    const sequence = publicSequences?.get(suppliedSequence) ?? suppliedSequence;
     if (editedSequences.has(sequence)) {
       sources.push(retainedCourseStepSource(step));
       addWarning(
@@ -1501,11 +1517,8 @@ function reconcileNativeCompactCourse(
   live.forEach((dosage, index) => {
     const requested = dosage.sequence ?? 1;
     const local = localRows[index];
-    const externalSequence = dosage.extension?.find(item => item.url === DOSAGE_RETAINED_R5_SEQUENCE_URL);
-    // An unchanged authored label is independent of the bridge's dense index.
     // Unmarked R5 input continues to group directly by its supplied sequence.
-    const retainedOrdinal = local && externalSequence?.valueDecimal === requested
-      ? local.value.sequence : undefined;
+    const retainedOrdinal = local?.retainedOrdinal;
     const sequence = retainedOrdinal ?? (Number.isInteger(requested) && requested >= 1 ? requested : 1);
     if (retainedOrdinal === undefined && sequence !== requested)
       addWarning(

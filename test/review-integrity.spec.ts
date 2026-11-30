@@ -7825,7 +7825,9 @@ describe("review2623 nested Timing offsets", () => {
     expect(Object.hasOwn(wire.repeat!, "startOffset")).toBe(false);
     expect(Object.hasOwn(wire.repeat!, "endOffset")).toBe(false);
     expect(wire.repeat).toMatchObject({ frequency: 21, period: 28, periodUnit: "d" });
-    const rebuilt = toDosageDetails(fresh), repeat = timing(rebuilt.step![0].component[0], fixture.expected.location).repeat!;
+    const rebuilt = toDosageDetails(fresh), restored = timing(rebuilt.step![0].component[0], fixture.expected.location);
+    const repeat = restored.repeat!;
+    expect(restored.modifierExtension?.some(item => item.url === DOSAGE_DETAILS_R5_URL)).not.toBe(true);
     for (const key of ["startOffset", "endOffset"] as const)
       expect(repeat[key]).toEqual(fixture.expected.offsets ? fixture.expected[key] : undefined);
     expect(repeat).toMatchObject({ frequency: 21, period: 28, periodUnit: "d" });
@@ -7854,12 +7856,32 @@ describe("review2623 nested Timing offsets", () => {
     const before = structuredClone(input), r6 = toDosageDetails(input);
     const nested = timing(r6.step![0].component[0], "nested");
     expect(nested.repeat?.startOffset).toEqual(quantity);
+    expect(nested.modifierExtension).toContainEqual(carrier);
     expect(Object.hasOwn(nested.repeat!.startOffset!, "comparator")).toBe(false);
     const r5 = toFhirR5Dosages(JSON.parse(JSON.stringify(r6)));
     const returned = timing(r5[0], "nested");
     expect(Object.hasOwn(returned.repeat!, "startOffset")).toBe(false);
     expect(returned.modifierExtension?.find(item => item.url === DOSAGE_DETAILS_R5_URL)).toEqual(carrier);
     expect(returned.id).toBe("nested-timing"); expect(input).toEqual(before);
+  });
+  it("retires an offsets-only Timing modifier while retaining its authored annotations as source", () => {
+    const offset = { value: 7, unit: "d" };
+    const carrier: FhirExtension = { id: "authored-offset-carrier", url: DOSAGE_DETAILS_R5_URL, extension: [
+      { id: "offset-fields", url: "timingOffsets", extension: [
+        { id: "end-field", url: "endOffset", _url: { id: "field-url" }, valueQuantity: offset }
+      ] }
+    ] };
+    const input: FhirDosage[] = [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "mg" } }],
+      extension: [{ url: clinic, valueTiming: {
+        repeat: { frequency: 21, period: 28, periodUnit: FhirPeriodUnit.Day },
+        modifierExtension: [carrier]
+      } }] }];
+    const before = structuredClone(input);
+    const restored = timing(toDosageDetails(input).step![0].component[0], "nested");
+    expect(restored.repeat).toEqual({ frequency: 21, period: 28, periodUnit: FhirPeriodUnit.Day, endOffset: offset });
+    expect(restored.modifierExtension).toBeUndefined();
+    expect(restored.extension).toContainEqual({ url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [carrier] });
+    expect(input).toEqual(before);
   });
   it("retains a lone nested end offset without inventing cadence", () => {
     const input: FhirR6DosageInstruction = { step: [{ component: [{

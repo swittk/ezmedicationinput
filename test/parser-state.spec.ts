@@ -782,21 +782,19 @@ describe("current FHIR exact-offset projection", () => {
       expect(input).toEqual(original);
     }
   });
-  it.each([false, true])("retains primitive-only when slots with a usable anchor %s", usable => {
+  it.each([false, true])("retains an authored offset with primitive-only when slots and a known anchor %s", usable => {
     const when = usable ? [null, EventTiming["Before Breakfast"]] : [null];
-    const repeat = { when, _when: when.map((_, index) => index ? null : { id: "unknown-event", extension: [{
+    const repeat = { when, offset: 30, _when: when.map((_, index) => index ? null : { id: "unknown-event", extension: [{
       url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
     }] }), extension: [extension] };
     const component = { doseAndRate: [{ doseQuantity: amount }], timing: { repeat } };
-    const input = { step: [{ component: [component] }] }, original = fresh(input);
-    const projected = projectCanonicalCourse(importCanonicalCourse(input));
-    for (const row of [projected.fhir[0], projected.fhirNext.step[0].component[0]]) {
-      expect(row.timing?.repeat?.when).toEqual(when);
-      expect(row.timing?.repeat?._when).toEqual(repeat._when);
-      expect(row.timing?.repeat?.extension).toContainEqual(extension);
-      expect(row.timing?.repeat?.offset).toBe(usable ? 30 : undefined);
+    for (const input of [component, { step: [{ component: [component] }] }]) {
+      const original = fresh(input), projected = projectCanonicalCourse(importCanonicalCourse(input));
+      for (const row of [projected.fhir[0], projected.fhirNext.step[0].component[0]]) {
+        expect(row.timing?.repeat).toEqual(repeat);
+      }
+      expect(input).toEqual(original);
     }
-    expect(input).toEqual(original);
   });
   it("does not invent a core when anchor for an independently supplied exact offset", () => {
     const repeat = { extension: [extension], id: "unanchored-repeat" };
