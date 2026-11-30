@@ -40,6 +40,7 @@ import {
   DAYPART_INTERVAL_TOKENS,
   DOSE_FRACTION_ARTICLES,
   EVENT_ARTICLE_TOKENS,
+  INSTRUCTION_NOMINAL_ARTICLES,
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS,
   DOSE_COMPARATOR_PREFIXES,
   MAXIMUM_COUNT_LEAD_SEQUENCES,
@@ -458,7 +459,8 @@ export function maximumDosePeriodAt(
 
   let cursor = start + 1;
   const articleLower = normalizeTokenLower(first);
-  const article = DOSE_FRACTION_ARTICLES.has(articleLower) || EVENT_ARTICLE_TOKENS.has(articleLower);
+  const article = DOSE_FRACTION_ARTICLES.has(articleLower) || EVENT_ARTICLE_TOKENS.has(articleLower) ||
+    INSTRUCTION_NOMINAL_ARTICLES.has(articleLower);
   if (article) cursor++;
   const modifier = context.tokens[cursor];
   const rollingModifier = modifier && !context.state?.consumed.has(modifier.index) &&

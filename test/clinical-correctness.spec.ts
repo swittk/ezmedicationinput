@@ -5412,3 +5412,54 @@ describe("fractional-week cadence beside an omitted frequency", () => {
     expect(course).toEqual(before);
   });
 });
+
+
+describe("a8e review quantity periods and calendar coding", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([
+    ["in any 24 hours", 24, FhirPeriodUnit.Hour, 9],
+    ["in any day", 1, FhirPeriodUnit.Day, 9],
+    ["in 24 hours", 24, FhirPeriodUnit.Hour, 9],
+    ["", undefined, undefined, 3]
+  ] as const)("retains the clinical maximum period %s", (periodText, period, periodUnit, total) => {
+    const source = "Take 1 tablet every 6 hours for 3 days, maximum 3 doses" + (periodText ? " " + periodText : "");
+    const parsed = parseBatch(source);
+    expect(parsed.items[0].meta.canonical.clauses[0].rawText).toBe(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      if (period !== undefined) {
+        expect(member.schedule?.recurrence?.occurrenceCap).toEqual({ max: 3, period, periodUnit });
+        expect(member.schedule?.recurrence?.countMax).toBeUndefined();
+      } else {
+        expect(member.schedule?.recurrence?.countMax).toBe(3);
+        expect(member.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+      }
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z",
+        from: "2027-01-01T00:00:00Z", durationValue: 3, durationUnit: FhirPeriodUnit.Day,
+        timeZone: "UTC" }).totalUnits).toBe(total);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each([
+    ["Take 1 tablet on the first Monday of every month", "MO", true, 1],
+    ["Take 1 tablet every month", "MO", false, undefined],
+    ["Take 1 tablet every week on Monday", "WK", true, undefined],
+    ["Take 1 tablet every week", "WK", false, undefined]
+  ] as const)("keeps the exact timing-code meaning for %s", (source, code, restricted, ordinal) => {
+    const parsed = parseBatch(source, { datePolicy: { referenceDate: "2027-01-01" } });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const output = projectCanonicalCourse(course), member = course.stages[0].administrations[0];
+      const expectedSystem = restricted ? "urn:ezmedicationinput:CodeSystem:timing-shorthand"
+        : "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation";
+      expect(output.fhir[0].timing?.code?.coding).toContainEqual({ system: expectedSystem, code });
+      if (restricted) expect(member.schedule?.recurrence?.dayOfWeek).toEqual(["mon"]);
+      expect(member.schedule?.recurrence?.weekdayOrdinal).toBe(ordinal);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      if (ordinal === 1) expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("first Monday");
+      expect(input).toEqual(before);
+    }
+  });
+});

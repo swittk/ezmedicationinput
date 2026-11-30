@@ -17434,3 +17434,11 @@ The focused preparation reproduced six failures and passed two explicit segmenta
 An ordinary PRN clause before an independent numeric condition caused guard discovery to stop when the first lexical `if` did not compose as a medication guard. The existing HPSG candidate reader now distinguishes an exhausted search from a rejected candidate and reports the consumed marker boundary. Discovery advances from that boundary; accepted conditions still advance through their own alternative. The first PRN clause remains PRN, and the later BP predicate and fallback retain their separate doses.
 
 The combined source failed in native, fresh R5, and fresh R6 forms before the change; its six standalone opposing cases already passed. All 58 selected checks now pass, covering exact doses, complete predicates, missing-observation truth, choice ownership, source spans, input preservation, repeated conditional markers, and independent administrations. No renderer, scheduler, or secondary parser was added. Full candidate qualification remains separate.
+
+## 2026-11-30 — Preserve dose periods and restricted calendar identities
+
+Ordinary maximum-period articles now use the existing shared nominal-article vocabulary, so “maximum 3 doses in any 24 hours” and “in any day” retain their period instead of becoming a whole-course count. The three-day one-tablet q6h oracle remains nine tablets under that period cap; a count-only maximum remains three.
+
+The existing fixed-time quantity owner now retains a per-night medication amount with its declared night anchor. Dayparts remain outside elapsed infusion-rate and rolling-limit semantics. Calendar-restricted monthly/weekly shorthand retains its local code identity and complete selector, while unrestricted monthly/weekly cadence retains its standard timing code.
+
+Eleven focused native/fresh-R5/fresh-R6 cases first produced five failures and six passing oppositions. All eleven now pass, together with two existing hourly-rate/cumulative-limit controls. The changes preserve supplied inputs, original text, dose units and typed calendar selectors. Full integrated qualification and practical performance assessment remain separate.

@@ -8205,3 +8205,31 @@ describe("independent carrier volumes with ranged runtimes", () => {
     expect(input).toStrictEqual(before);
   });
 });
+
+
+describe("a8e review per-night dose ownership", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each(["night", "day"] as const)("retains the independently authored dose per %s", denominator => {
+    const source = "Take 2 mg/" + denominator, parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "mg" });
+      expect(member.amounts?.[0].rate).toBeUndefined();
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      expect(member.schedule?.recurrence?.anchors).toEqual(denominator === "night" ? [EventTiming.Night] : undefined);
+      if (denominator === "night")
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/2 mg.*night/i);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("preserves a licensed hourly infusion as a rate", () => {
+    const parsed = parsePublicSig("Infuse at 2 mg/hour");
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].rate).toMatchObject({ value: 2, unit: "mg/h" });
+      expect(member.amounts?.[0].quantity).toBeUndefined();
+      expect(input).toEqual(before);
+    }
+  });
+});

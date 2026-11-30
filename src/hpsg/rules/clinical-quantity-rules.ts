@@ -668,7 +668,9 @@ function fixedTimeQuantity(
   const parts = expression.compact.split("/");
   if (parts.length !== 2) return undefined;
   const scalar = volumeOrMassTerm(value, parts[0]);
-  const denominator = clinicalTimeDenominator(parts[1], doseQuantityPeriodUnit);
+  const daypart = DAYPART_INTERVAL_TOKENS.get(parts[1]);
+  const denominator = clinicalTimeDenominator(parts[1],
+    daypart && !maximum ? mapIntervalUnit : doseQuantityPeriodUnit);
   if (!scalar || !denominator) return undefined;
   // Calendar-denominated maximums remain cumulative dose limits, even when
   // an infusion method independently licenses an unqualified daily flow.
@@ -681,6 +683,8 @@ function fixedTimeQuantity(
   // or local head; the earlier volume cannot lend the administration cue.
   const completesVolume = comparator === undefined || comparator === "~";
   const head = clinicalRateHeadAt(context, phraseStart, expression.end, completesVolume, denominator.value);
+  // A declared daypart anchors an administration, not an elapsed infusion rate.
+  if (daypart && head.rateSpecific) return undefined;
   const indices = [
     ...(head.marker !== undefined ? [head.marker] : []),
     ...Array.from({ length: expression.end - start }, (_, offset) => start + offset)
@@ -694,7 +698,8 @@ function fixedTimeQuantity(
     const dose = { ...(range ? { range } : { value }), unit: numerator.unit };
     return clinicalSign(context, "hpsg.lex.clinicalQuantity.dailyDose", indices, range ? undefined : {
       representation: "dose", status: "resolved", numerator, denominators: [], projectedDose: { value, unit: numerator.unit }
-    }, dose, { frequency: 1, period: denominator.value, periodUnit: denominator.unit });
+    }, dose, { frequency: 1, period: denominator.value, periodUnit: denominator.unit,
+      ...(daypart ? { when: [daypart] } : {}) });
   }
   const duration = durationAfter(context, expression.end);
   // A clause-initial rate with its own elapsed duration is a complete typed

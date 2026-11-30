@@ -120,7 +120,8 @@ export function timingCodingFromSig(
     return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
   // Authored clocks or a calendar subset retain the same local-code map key.
   if ((schedule?.dayOfWeek?.length || schedule?.dayOfMonth?.length || schedule?.timeOfDay?.length) &&
-      (TIMING_CODE_DAILY_FREQUENCIES[normalized] || TIMING_CODE_HOURLY_PERIODS[normalized]))
+      (TIMING_CODE_DAILY_FREQUENCIES[normalized] || TIMING_CODE_HOURLY_PERIODS[normalized] ||
+        normalized === "WK" || normalized === "MO"))
     return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
   const coding = { system: FHIR_GTS_TIMING_SYSTEM, code: normalized };
   const meaning = timingCodeMeaning(coding);
