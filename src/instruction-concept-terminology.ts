@@ -104,7 +104,9 @@ export function cloneMedicationInstructionConceptComponents(
 ): MedicationInstructionConceptDefinition["components"] {
   return components?.map(component => ({
     role: component.role, text: component.text,
-    ...(component.coding ? { coding: cloneCoding(component.coding) } : {})
+    ...(component.coding ? { coding: cloneCoding(component.coding) } : {}),
+    ...(component.sourceId !== undefined ? { sourceId: component.sourceId } : {}),
+    ...(component.sourceExtensions ? { sourceExtensions: component.sourceExtensions } : {})
   }));
 }
 

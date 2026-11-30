@@ -542,6 +542,8 @@ export interface BoundarySite extends Range {
   connectorKind?: CoordinationConnectorKind;
   /** Typed antecedent complement selected by an explicit alternative marker. */
   complementCondition?: MedicationCondition;
+  /** The selected antecedent is invariant within its calendar day. */
+  complementDayConstant?: boolean;
   surface: string;
 }
 export interface Evidence {
@@ -628,6 +630,8 @@ export interface BoundaryRelation {
   rule: string;
   semanticLicense?: Proposal["semanticLicense"];
   complementCondition?: MedicationCondition;
+  /** The selected antecedent is invariant within its calendar day. */
+  complementDayConstant?: boolean;
   range: Range;
 }
 

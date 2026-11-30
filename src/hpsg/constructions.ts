@@ -10,7 +10,7 @@ import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning 
 import type { Token } from "../parser-state";
 import type { MedicationCondition, ParseOptions } from "../types";
 import { actionMatchAt } from "../instruction-graph";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, coordinationConnectorKind, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, coordinationConnectorKind, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
 import { maximumOccurrenceAt, isIndependentMaximum, type MaximumPredicateScope } from "./rules/timing-rules";
@@ -968,7 +968,8 @@ function parseMedicationGuardAt(
         for (; tokenIndex < tokens.length && tokens[tokenIndex].sourceStart < candidateEnd; tokenIndex++) {
           let actionIndex = tokenIndex;
           if (cursor === lead.end) {
-            if (coordinationConnectorKind(normalizeTokenLower(tokens[tokenIndex])) === "unknown") continue;
+            const marker = normalizeTokenLower(tokens[tokenIndex]);
+            if (coordinationConnectorKind(marker) === "unknown" && !ACTION_SEQUENCE_MARKERS.has(marker)) continue;
             actionIndex = consequentIndexAt(tokenIndex + 1);
             // This candidate may become eligible at a subsequent marker.
             if (actionIndex >= tokens.length || tokens[actionIndex].sourceStart >= markerStart) break;

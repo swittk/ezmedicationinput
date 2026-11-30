@@ -1,3 +1,4 @@
+import { equalStructuredValues } from "../stable-structure";
 import { inferMedicationLocale } from "../locale-detection";
 import { lexInput } from '../lexer/lex';
 import { containsCalendarExclusionCue, matchCalendarExclusion } from '../hpsg/rules/condition-rules';
@@ -369,7 +370,8 @@ function withAlternativeBoundary(
   tokens: readonly Token[],
   sites: readonly BoundarySite[],
   alternative: Range,
-  condition: MedicationCondition
+  condition: MedicationCondition,
+  dayConstant: boolean
 ): BoundarySite[] {
   const tokenIndex = tokens.findIndex(token => token.sourceEnd > alternative.start);
   const rightIndex = tokens.findIndex(token => token.sourceStart >= alternative.end);
@@ -384,6 +386,7 @@ function withAlternativeBoundary(
     rightIndex,
     kind: 'alternative',
     complementCondition: condition.kind === 'not' ? condition.condition : { kind: 'not', condition },
+    ...(dayConstant ? { complementDayConstant: true } : {}),
     surface: input.slice(alternative.start, alternative.end)
   });
   return next.sort((left, right) =>
@@ -589,7 +592,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     ? guardsForInput()
     : medicationGuardsWithMultipleDoseCandidates(sites, guardsForInput);
   if (clinicalGuards) for (const guard of clinicalGuards) {
-    if (guard.alternative) sites = withAlternativeBoundary(input, tokens, sites, guard.alternative, guard.condition);
+    if (guard.alternative) sites = withAlternativeBoundary(input, tokens, sites, guard.alternative, guard.condition,
+      Boolean(guard.sign.synsem.cont.clinicalAdjunct?.calendarDayCondition &&
+        equalStructuredValues(guard.sign.synsem.cont.clinicalAdjunct.calendarDayCondition, guard.condition)));
   }
   const dateSpans = findMedicationDateListSpans(input, options);
   const customSiteHints = buildCustomSiteHints(options?.siteCodeMap);
@@ -1329,6 +1334,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           semanticLicense: decision.selected.semanticLicense,
           connectorKind: semanticConnectorKind(site),
           ...(site.complementCondition ? { complementCondition: site.complementCondition } : {}),
+          ...(site.complementDayConstant ? { complementDayConstant: true } : {}),
           range: { start: site.start, end: site.end } });
       }
       start = site.end;

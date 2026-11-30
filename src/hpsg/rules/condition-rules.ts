@@ -456,7 +456,7 @@ function withholdingDoseTarget(
         continue;
       }
       const meridiemRange = DOSE_TARGET_MERIDIEM_CLOCK_RANGES.get(word);
-      if (meridiemRange) target.clockRange = { ...meridiemRange };
+      if (meridiemRange) (target.clockRanges ??= []).push({ ...meridiemRange });
       const quantifier = DOSE_TARGET_QUANTIFIERS.get(word);
       if (quantifier) target.quantifier = quantifier;
       let eventEnd = Math.min(context.tokens.length, index + MAX_EVENT_TIMING_EXPRESSION_PARTS);
@@ -466,7 +466,7 @@ function withholdingDoseTarget(
       for (let offset = 0; offset < event.length; offset++) eventTokens.add(index + offset);
       const members = doseTargetEventFamily(event.timing);
       const clockRange = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event.timing);
-      if (clockRange) target.clockRange = { ...clockRange };
+      if (clockRange) (target.clockRanges ??= []).push({ ...clockRange });
       target.when = [...new Set([...(target.when ?? []), ...members])];
     }
   }
@@ -731,7 +731,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
       rangeEnd = days.tokens[days.tokens.length - 1].sourceEnd;
     }
     const target = withholdingDoseTarget(context, frame);
-    if (!target.dose && !target.site && !target.when?.length && !target.timeOfDay?.length && !target.clockRange && !target.quantifier) continue;
+    if (!target.dose && !target.site && !target.when?.length && !target.timeOfDay?.length && !target.clockRanges?.length && !target.quantifier) continue;
     const range = { start: rangeStart, end: rangeEnd };
     const members = overlappingAvailableTokens(context, range.start, range.end);
     const selectedFrame = calendarSpan ? {

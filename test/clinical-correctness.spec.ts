@@ -5556,3 +5556,42 @@ describe("a8e review selected calendar phase endpoints", () => {
     expect(administrationHasDatedSelectedStart(member)).toBe(false);
   });
 });
+
+
+describe("review e082 conditional scope families", () => {
+  it("keeps sequence-separated guards independent", () => {
+    const p = parseBatch("Take 1 tablet only if glucose > 120 then take 2 tablets only if glucose > 200");
+    for (const input of [p.meta.canonical.course, p.fhir, p.fhirNext]) {
+      const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+      expect(members.map(a => a.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect(members.map(a => a.predicate)).toMatchObject([
+        { kind: "measurement", name: "glucose", operation: "gt", value: 120 },
+        { kind: "measurement", name: "glucose", operation: "gt", value: 200 }
+      ]);
+    }
+  });
+  it("holds morning and evening while retaining the afternoon dose", () => {
+    const p = parseBatch("Take 1 tablet at 08:00, 14:00 and 20:00; hold the morning and evening doses if dizzy");
+    for (const input of [p.meta.canonical.course, p.fhir, p.fhirNext]) {
+      const q = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
+      expect(nextDueDoses(input, { ...q, evaluateCondition: () => false }).map(at => at.slice(11,16)))
+        .toEqual(["14:00", "14:00", "14:00"]);
+      expect(nextDueDoses(input, { ...q, evaluateCondition: () => true }).map(at => at.slice(11,16)))
+        .toEqual(["08:00", "14:00", "20:00"]);
+    }
+  });
+  it.each([["it is a dialysis day", true], ["glucose > 120", false]] as const)(
+    "retains the selected calendar-day domain on ELSE: %s", (guard, dayConstant) => {
+      const p = parseBatch("Take 1 tablet daily only if " + guard + "; otherwise take 2 tablets daily");
+      for (const input of [p.meta.canonical.course, p.fhir, p.fhirNext]) {
+        const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+        expect(members.map(a => a.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+        const expected = dayConstant ? { kind: "text", text: "it is a dialysis day" }
+          : { kind: "measurement", name: "glucose", operation: "gt", value: 120 };
+        expect(members[0].predicate).toMatchObject(expected);
+        expect(members[1].predicate).toMatchObject({ kind: "not", condition: expected });
+        expect(members.map(a => Boolean(a.calendarPredicate))).toEqual([dayConstant, dayConstant]);
+        if (dayConstant) for (const a of members) expect(a.calendarPredicate).toEqual(a.predicate);
+      }
+    });
+});

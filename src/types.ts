@@ -2260,7 +2260,7 @@ export interface CanonicalClinicalAdjuncts {
     /** Explicit existing clock slots selected by the nominal dose object. */
     timeOfDay?: string[];
     /** Lexical daypart membership over already stated clocks; creates no times. */
-    clockRange?: { startHour: number; endHour: number };
+    clockRanges?: { startHour: number; endHour: number }[];
     quantifier?: "all" | "both";
     /** Coordinated targets retain each independently qualified dose and slot. */
     members?: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>[];

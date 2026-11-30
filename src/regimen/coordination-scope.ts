@@ -1232,7 +1232,7 @@ function hasExplicitConditionTarget(
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
 ): boolean {
   return Boolean(target.dose || target.site || target.when?.length || target.timeOfDay?.length ||
-    target.clockRange || target.quantifier || target.members?.some(hasExplicitConditionTarget));
+    target.clockRanges?.length || target.quantifier || target.members?.some(hasExplicitConditionTarget));
 }
 
 /** An unqualified nominal amount names the standing dose without replacing
@@ -1396,14 +1396,13 @@ function selectedConditionAnchors(
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
 ): { times: string[]; events: NonNullable<CanonicalScheduleExpr["when"]> } {
   const times = (schedule?.timeOfDay ?? []).filter(clock => (target.timeOfDay?.indexOf(clock) ?? -1) >= 0);
-  if (!times.length && target.clockRange && !target.timeOfDay?.length) {
-    const range = target.clockRange;
+  if (target.clockRanges && !target.timeOfDay?.length) for (const range of target.clockRanges) {
     const within = (schedule?.timeOfDay ?? []).filter(clock => {
       const hour = Number(clock.slice(0, 2));
       return hour >= range.startHour && hour < range.endHour;
     });
     // A singular daypart dose must have a unique existing clock antecedent.
-    if (within.length === 1) times.push(within[0]);
+    if (within.length === 1 && times.indexOf(within[0]) < 0) times.push(within[0]);
   }
   const events = (schedule?.when ?? []).filter(event => (target.when?.indexOf(event) ?? -1) >= 0);
   return { times, events };
@@ -1446,7 +1445,7 @@ function partitionConditionTargetStates(
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
   donorIndex: number
 ): number {
-  const targetsAnchors = Boolean(target.when?.length || target.timeOfDay?.length || target.clockRange);
+  const targetsAnchors = Boolean(target.when?.length || target.timeOfDay?.length || target.clockRanges?.length);
   if (!target.site && !targetsAnchors) return donorIndex;
   const terminal = planSegmentIndex(plan, segments[donorIndex]);
   const paths = terminal === undefined ? undefined : relationPathsTo(plan, terminal);
@@ -1582,7 +1581,7 @@ export function scopeMedicationConditionTargets(
         const clause = states[index].primaryClause;
         if (!clause.dose && !clause.method && !clause.schedule) continue;
         if (!matchesConditionTarget(clause, member)) continue;
-        if (member.when?.length || member.timeOfDay?.length || member.clockRange) {
+        if (member.when?.length || member.timeOfDay?.length || member.clockRanges?.length) {
           const anchors = selectedConditionAnchors(clause.schedule, member);
           const count = anchors.times.length + anchors.events.length;
           if (!count) continue;
@@ -1941,7 +1940,7 @@ export function applyCoordinatedCadenceScopes(
     if (pass.direction === 'leading' && relation.complementCondition) {
       const clause = right.state.primaryClause;
       composeMedicationCondition(clause.clinicalAdjuncts ?? (clause.clinicalAdjuncts = {}),
-        relation.complementCondition, false);
+        relation.complementCondition, Boolean(relation.complementDayConstant));
     }
 
     const selected = selectHpsgCoordinationScopeConstruction(factsFor(

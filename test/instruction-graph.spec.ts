@@ -10111,3 +10111,69 @@ describe("review6c supported instruction owners", () => {
     } else expect(parsed.meta.canonical.clauses[0].dose).toBeUndefined();
   });
 });
+
+
+describe("review e082 instruction argument ownership", () => {
+  it.each(["Dissolve 1 tablet before each dose in 100 mL water", "Dissolve 1 tablet in 100 mL water before each dose"])(
+    "separates measured vehicle and dose-relative Time: %s", source => {
+      const frame = parseInstructionActions(source)[0];
+      const water = frame.args.filter(a => a.conceptId === "water");
+      expect(water).toHaveLength(1);
+      expect(water[0]).toMatchObject({ role: AdviceArgumentRole.Substance, relation: AdviceRelation.In,
+        text: "100 mL water", quantity: { value: 100, unit: "mL" } });
+      expect(frame.args.find(a => a.conceptId === "each-dose"))
+        .toMatchObject({ role: AdviceArgumentRole.Time, relation: AdviceRelation.Before });
+      expect(frame.args.find(a => a.role === AdviceArgumentRole.Theme)?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const restored = parseInstructionGraphExtension([buildInstructionGraphExtension({ sourceText: source, actions: [frame] })!])!;
+      expect(restored.actions[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Substance, relation: AdviceRelation.In,
+          text: "100 mL water", quantity: expect.objectContaining({ value: 100, unit: "mL" }) }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, relation: AdviceRelation.Before, conceptId: "each-dose" })
+      ]));
+    });
+  it("preserves configured component annotations through construction and wire conversion", () => {
+    const definition = resolvePublicConcept("occlusive dressing")!;
+    const configured = { ...definition, components: definition.components!.map((c,i) => ({
+      ...c, sourceId: "clinic-part-" + i,
+      sourceExtensions: [{ url: "urn:clinic:component-note", valueString: "retain this component" }]
+    })) };
+    const actions = parseInstructionActions("Cover with clinic dressing", 0, { instructionConceptMap: { "clinic dressing": configured } });
+    expect(actions[0].args[0].components).toEqual(configured.components);
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({ sourceText: "", actions })!] };
+    const r6 = toDosageDetails([row]);
+    for (const item of [row, ...r6.step.flatMap(s => s.component), ...toFhirR5Dosages(r6)])
+      expect(parseInstructionGraphExtension(item.extension)!.actions[0].args[0].components).toEqual(configured.components);
+  });
+  it.each(["orally", "clinicroute"])("recognizes the registered route boundary: %s", route => {
+    const actions = parseInstructionActions("Take 1 tablet " + route + " daily", 0,
+      { routeMap: { clinicroute: "26643006" as import("../src/types").RouteCode } });
+    expect(actions[0].sourceText).toBe("Take 1 tablet");
+    expect(actions[0].args.map(a => a.role)).toEqual([AdviceArgumentRole.Amount]);
+    expect(actions[0].args[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+  });
+  it("retains typed Duration on a Thai prohibition with a Site", () => {
+    const base = parseInstructionActions("Do not apply cream to the eyelids")[0];
+    const frame: AdviceFrame = { ...base, sourceText: "", relation: undefined, args: [
+      { role: AdviceArgumentRole.Theme, text: "cream", i18n: { en: "cream", th: "ครีม" } },
+      { role: AdviceArgumentRole.Site, text: "eyelids", i18n: { en: "the eyelids", th: "เปลือกตา" }, relation: AdviceRelation.To },
+      { role: AdviceArgumentRole.Duration, text: "more than 10 minutes", quantity: { value: 10, unit: "min", comparator: ">" } }
+    ] };
+    expect(realizeInstructionAction(frame, "en")).toBe("Do not apply cream to the eyelids for more than 10 minutes");
+    expect(realizeInstructionAction(frame, "th")).toBe("ห้ามทาครีมไปยังเปลือกตาเป็นเวลา มากกว่า 10 นาที");
+    expect(realizeInstructionAction({ ...frame, args: frame.args.slice(0,2) }, "th")).toBe("ห้ามทาครีมไปยังเปลือกตา");
+  });
+  it("preserves explicit ordering across the primary preview partition", () => {
+    const source = "Rinse mouth; take 1 tablet; wash hands", actions = parseInstructionActions(source);
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions,
+      primaryAdministrationSpan: actions[1].span, primaryOwnership: { administrationActionIndex: 1 },
+      relations: [{ kind: AdviceRelation.Before, fromActionIndex: 2, toActionIndex: 0 }] };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      extension: [buildInstructionGraphExtension(graph)!] };
+    for (const input of [row, toDosageDetails([row])]) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(text.indexOf("wash hands")).toBeLessThan(text.indexOf("rinse mouth")); expect(text).toContain("1 tablet");
+    }
+    expect(realizeInstructionGraph(graph, "en", { position: "pre", preferSourceText: false })).toBe("wash hands; rinse mouth");
+    expect(realizeInstructionGraph(graph, "en", { position: "post", preferSourceText: false })?.toLowerCase()).toBe("take 1 tablet");
+  });
+});

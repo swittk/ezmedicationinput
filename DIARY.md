@@ -17576,3 +17576,8 @@ Focused source checks cover the corrected families and their meaningful opposing
 Generated timing identity now accounts for explicit dates and daily clock/event windows, while ordinary course bounds retain standard cadence identity. Free PM remains evening text without an afternoon code; externally authored codes remain unchanged. Coded custom anatomy can retain its known route when no route hint is supplied, without extending internal routes to uncoded, finer or external sites. English site realization reuses the selected anatomical spatial relation, retaining independent broader-site targets without repeating existing anatomy.
 
 Requested regional header translations retain their full locale tag while the formatter may use its base language. Existing Thai short infusion assertions now follow the locale-owned unit wording; authored quantities, comparators and English compact units are unchanged. Focused checks covered these owners and their existing opposing cases before the successor qualification.
+
+
+## 2026-11-30 — guarded dose scope and instruction ownership
+
+The e082 review exposed distinct clock-daypart targets, sequence guard boundaries, ELSE day-domain retention, and instruction ownership gaps. Keep named clock ranges separate, carry the selected calendar domain with its complement, preserve component annotations, and derive preview partition from the existing action group traversal. Registered routes respect typed material/nominal complements; temporal clauses before a measured vehicle keep their Time role. Thai negated attachments continue through existing duration realization. Focused new/opposing cases pass (24); failed draft and fixture outputs remain private evidence. Integrated qualification follows the lane merges.

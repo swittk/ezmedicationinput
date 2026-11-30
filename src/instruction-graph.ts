@@ -32,6 +32,7 @@ import {
   stripBodySiteSourceLead
 } from "./body-site-context-terminology";
 import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
+import { hasRouteMeaning } from "./lexer/meaning";
 import { normalizeUnit } from "./unit-lexicon";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import { resolveEventTimingExpression } from "./event-timing-expression";
@@ -148,17 +149,7 @@ import {
 type ActionDefinition = MedicationInstructionActionDefinition;
 type Lexeme = ReturnType<typeof lexInput>[number];
 const SNOMED_SYSTEM = "http://snomed.info/sct";
-const ACTION_ROUTE_TAIL_SURFACES = new Set([
-  "sl", "sublingual", "sublingually",
-  "buccal", "buccally",
-  "po", "orally",
-  "im", "intramuscularly",
-  "iv", "intravenously",
-  "sc", "sq", "subq", "subcutaneously",
-  "topically", "transdermally",
-  "rectally", "vaginally",
-  "intranasally", "ophthalmically", "otically"
-]);
+
 
 function key(part: Lexeme | undefined): string {
   if (!part) return "";
@@ -1626,7 +1617,8 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // The relation enclosing the selected material owns its amount. Earlier
   // locations remain separate constituents, not part of the vehicle nominal.
   while (materialRelationIndex >= argumentStart && materialTargetEnd < absolutePrimary &&
-      relationHasSemanticClass(materialRelation, "locative")) {
+      (relationHasSemanticClass(materialRelation, "locative") ||
+       relationHasSemanticClass(materialRelation, "temporal"))) {
     const nextRelation = actionArgumentRelation(key(parts[materialTargetEnd]));
     if (!relationHasGrammarFeature(nextRelation, "accompanimentComplement") &&
         !relationHasSemanticClass(nextRelation, "accompaniment") &&
@@ -2720,7 +2712,17 @@ function actionTailIsRegimenModifier(
   if (PRN_LEADS.has(token) || actionTailStartsPhrase(parts, index, AS_NEEDED_LEAD_PHRASES)) {
     return true;
   }
-  if (ACTION_ROUTE_TAIL_SURFACES.has(token)) return true;
+  if (!actionArgumentRelation(token) &&
+      (options?.routeMap?.[token] || hasRouteMeaning({ lower: token }))) {
+    const previousRelation = actionArgumentRelation(key(parts[index - 1]));
+    const nominal = resolveMedicationInstructionConcept(token, options) ?? (next
+      ? resolveMedicationInstructionConcept(token + " " + key(next), options) : undefined);
+    // A route word inside an independently licensed material/nominal daughter
+    // does not end that daughter (for example a patch or an oral syringe).
+    if (!nominal && !relationHasSemanticClass(previousRelation, "locative") &&
+        !relationHasSemanticClass(previousRelation, "accompaniment") &&
+        !relationHasGrammarFeature(previousRelation, "accompanimentComplement")) return true;
+  }
   const previous = parts[index - 1];
   const previousValue = previous
     ? previous.kind === "NUMBER" || previous.kind === "NUMBER_RANGE" ||
@@ -5987,7 +5989,7 @@ export function attachInstructionGraphPrimaryConditions(
   if (conditions.length > 1) conditions.sort((a, b) => a.start - b.start);
   for (const condition of conditions) if (condition.position === "post" && !guardedPrimary) {
     const continuation = adapter.postposedCondition(condition.text, body);
-    body += /^\s/u.test(continuation) ? continuation : " " + continuation;
+    body += continuation;
   }
   for (let index = conditions.length - 1; index >= 0; index -= 1) {
     const condition = conditions[index];
@@ -6368,6 +6370,7 @@ function realizeInstructionGraphInternal(
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
   let sourceScopedActions: Set<number> | undefined;
   const temporalOrder = instructionGraphTemporalOrder(graph);
+  let temporalBeforePrimary: Set<number> | undefined;
   if (sourceLanguage !== targetLanguage) for (const relation of graph.relations ?? []) {
     if (relation.fromActionIndex === undefined && relation.text && relation.toActionIndex !== undefined &&
         relationHasGrammarFeature(relation.kind, "conditionScope") &&
@@ -6379,6 +6382,9 @@ function realizeInstructionGraphInternal(
   }
   const inRequestedPosition = (start: number, end: number, actionIndex?: number): boolean => {
     if (!primary || position === "all") return true;
+    // When edges change source order, the shared group walk below owns the
+    // final partition, including actions whose primary placement is indirect.
+    if (temporalOrder?.differsFromSource && primaryAction >= 0 && actionIndex !== undefined) return true;
     if (primaryAction >= 0 && actionIndex !== undefined && actionIndex !== primaryAction) {
       const order = temporalOrder?.compare(actionIndex, primaryAction) ?? 0;
       if (order) return position === "pre" ? order < 0 : order > 0;
@@ -6770,14 +6776,14 @@ function realizeInstructionGraphInternal(
     return (leftOwner?.span.start ?? left.start) - (rightOwner?.span.start ?? right.start) ||
       left.start - right.start || (left.rowIndex ?? Number.MAX_SAFE_INTEGER) - (right.rowIndex ?? Number.MAX_SAFE_INTEGER);
   });
-  if (temporalOrder?.differsFromSource && nodes.length > 1) {
+  if (temporalOrder?.differsFromSource && nodes.length > 0) {
     // Include omitted actions in the edge walk so their predecessors still
     // precede their successors. Emit each condition with its owning action.
-    type Group = { start: number; nodes: typeof nodes; before: Group[] };
+    type Group = { start: number; nodes: typeof nodes; before: Group[]; actionIndex?: number };
     const actions = new Map<number, Group>();
     const groups: Group[] = [];
     for (let index = 0; index < graph.actions.length; index++) {
-      const group: Group = { start: graph.actions[index].span.start, nodes: [], before: [] };
+      const group: Group = { start: graph.actions[index].span.start, nodes: [], before: [], actionIndex: index };
       actions.set(index, group);
       groups.push(group);
     }
@@ -6795,6 +6801,9 @@ function realizeInstructionGraphInternal(
     groups.sort((left, right) => left.start - right.start);
     for (const group of groups) group.before.sort((left, right) => left.start - right.start);
     const visited = new Set<Group>();
+    const primaryGroup = primaryAction >= 0 ? actions.get(primaryAction) : undefined;
+    let reachedPrimary = false;
+    if (primaryGroup) temporalBeforePrimary = new Set();
     nodes.length = 0;
     for (const group of groups) {
       if (visited.has(group)) continue;
@@ -6810,6 +6819,9 @@ function realizeInstructionGraphInternal(
           }
           continue;
         }
+        if (current.group === primaryGroup) reachedPrimary = true;
+        else if (!reachedPrimary && current.group.actionIndex !== undefined)
+          temporalBeforePrimary?.add(current.group.actionIndex);
         nodes.push(...current.group.nodes);
         pending.pop();
       }
@@ -6843,12 +6855,18 @@ function realizeInstructionGraphInternal(
         text: getAdviceLocaleAdapter(conditionLocale).joinArguments(conditions) ?? conditions.join(", ") };
     }
     let beforePrimary = false;
-    if (preview && primary) {
+    if ((preview || position !== "all") && primary) {
       const order = ownerIndex !== undefined && primaryAction >= 0 && ownerIndex !== primaryAction
         ? temporalOrder?.compare(ownerIndex, primaryAction) ?? 0 : 0;
-      beforePrimary = order ? order < 0 : (owner?.span.end ?? node.end) <= primary.start;
-      output = beforePrimary ? preOutput : postOutput;
-      previous = beforePrimary ? prePrevious : postPrevious;
+      beforePrimary = temporalBeforePrimary && ownerIndex !== undefined && ownerIndex !== primaryAction
+        ? temporalBeforePrimary.has(ownerIndex)
+        : order ? order < 0 : (owner?.span.end ?? node.end) <= primary.start;
+      if (!preview) {
+        if (position === "pre" ? !beforePrimary : beforePrimary) continue;
+      } else {
+        output = beforePrimary ? preOutput : postOutput;
+        previous = beforePrimary ? prePrevious : postPrevious;
+      }
     }
     const presentSentence = node.actionIndex !== undefined && node.rowIndex === undefined
       ? preview?.presentGraphAction : undefined;

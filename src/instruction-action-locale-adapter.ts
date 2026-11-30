@@ -1034,7 +1034,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   },
   render: renderThai,
   renderNegated(c, completeAction) {
-    const object = c.site ?? c.theme ?? c.substance ?? c.material;
+    let object = c.site ?? c.theme ?? c.substance ?? c.material;
     const relationTarget = c.activity ?? c.time;
     // Descriptive effects express possibility; a directed negation denies permission.
     const prefix = c.frame.modality === AdviceModality.May && c.frame.predicate.semanticClass !== "effect"
@@ -1044,7 +1044,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     if (objectRelation && relationHasGrammarFeature(objectRelation, "negatedObjectAttachment")) {
       const relation = localizeAdviceRelation(objectRelation, c.locale) ?? objectRelation;
       const attachment = negatedAttachmentArguments(c);
-      return `${prefix}${c.label}${attachment.theme ?? ""}${relation}${attachment.target}`;
+      object = `${attachment.theme ?? ""}${relation}${attachment.target}`;
     }
     if (relationTarget && c.frame.relation === AdviceRelation.Without) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
