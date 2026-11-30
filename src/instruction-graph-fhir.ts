@@ -434,7 +434,10 @@ export function buildInstructionGraphExtension(
       add(relationNested, valueInteger("spanEnd", relation.span.end));
     }
     if (sourceCoding && !currentCoding) add(relationNested, valueCoding("sourceKindCoding", sourceCoding));
-    addFieldSources(relationNested, relation.sourceExtensions);
+    // Field identity follows the displaced Coding, never its generated replacement.
+    const fieldSources = sourceCoding && !currentCoding ? relation.sourceExtensions?.map(field =>
+      field.url === "kindCoding" ? { ...field, url: "sourceKindCoding" } : field) : relation.sourceExtensions;
+    addFieldSources(relationNested, fieldSources);
     nested.push({ url: "graphRelation", ...(relation.sourceId !== undefined ? { id: relation.sourceId } : {}),
       extension: relationNested });
   }

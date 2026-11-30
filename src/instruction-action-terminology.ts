@@ -591,7 +591,10 @@ export function resolveMedicationInstructionActionForMethod(
   }
   if (authored && (!coding?.code || sameMethodCoding(authored.administrationMethod, coding) ||
       sameMethodCoding(authored.coding, coding) ||
-      authored.externalCodings?.some(value => sameMethodCoding(value, coding))))
+      authored.externalCodings?.some(value => sameMethodCoding(value, coding)) ||
+      // The declared generic Administer method does not contradict a specific
+      // authored administration method. Specific coded methods retain precedence.
+      authored.administrationMethod && (coded ??= resolveMedicationInstructionActionByMethod(coding, options))?.code === "administer"))
     return qualified && !includeQualifiedHead ? undefined : authored;
   return coded ?? resolveMedicationInstructionActionByMethod(coding, options) ??
     (qualified && !includeQualifiedHead ? undefined : authored);

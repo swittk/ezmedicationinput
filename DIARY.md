@@ -17450,3 +17450,12 @@ I1 removes the overbroad take/use/administer-with-alcohol proof from standalone 
 ### 2026-11-30 — a8e review: complete clinical test oracles
 
 B6 now checks the exact eye code owning each hold, including the unguarded opposing member. B7 requires both the prohibition and condition in R5/R6 warning text. B10 matches a complete dose token and rejects decimal/fractional suffix matches. All13 selected product cases pass;950 skipped cases uncredited. Separate data-only checks accept2 and reject1.2/12/1/2/2.1 in both EN/TH dose patterns (10checks). These strengthen existing clinical assertions without a production change.
+
+
+## 2026-11-30 — Preserve fresh relation field identity and authored method detail
+
+When a fresh linked graph relation supplies a SNOMED Before or After coding, projection selects the existing formal relationship coding and retains the original coding. Its complete field annotations now travel with that retained coding; the original field ID no longer identifies the generated replacement. Already-active formal codings and unlinked relation codings keep their original field IDs.
+
+The existing method terminology resolver also recognizes that its declared generic Administer action does not contradict a more specific authored administration method. English and Thai whole-swallowing instructions retain their full wording, as does a plain Swallow method. Matching specific codings remain compatible, conflicting specific codings retain precedence, and code-only generic input still uses Administer. All authored method and coding annotations remain in native and R5/R6 values.
+
+The valid fresh-input regressions produced 11 failures with 13 opposing passes before the fixes; all 27 selected checks now pass, including unchanged-input and codec reimport checks. An initial graph test omitted required action spans/source text; that fixture preparation failure was separated from the product evidence before the real red run. No historical-edit behavior was added. Full candidate qualification remains separate.

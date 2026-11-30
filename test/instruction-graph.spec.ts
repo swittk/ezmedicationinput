@@ -9914,3 +9914,72 @@ describe("negated amountless typed accompaniment", () => {
     } finally { registerInstructionActionLocaleAdapter(original); }
   });
 });
+
+
+describe("fresh graph relation field identity", () => {
+  it.each([AdviceRelation.Before, AdviceRelation.After].flatMap(kind => [
+    { kind, linked: true, formal: false }, { kind, linked: true, formal: true }, { kind, linked: false, formal: false }
+  ]))("keeps annotated $kind coding with its original field (linked=$linked, formal=$formal)", ({ kind, linked, formal }) => {
+    const field: FhirExtension = { id: "clinic-relation-field", url: "kindCoding", valueCoding: {
+      id: "clinic-coding", system: formal ? "http://hl7.org/fhir/action-relationship-type" : "http://snomed.info/sct",
+      code: formal ? kind : kind === AdviceRelation.Before ? "421718005" : "255234002",
+      _code: { id: "clinic-code" }, extension: [{ url: "urn:clinic:relation-note", valueString: "Preserve this coding" }]
+    } };
+    const graph: FhirExtension = { url: "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph", extension: [
+      ...["wash", "apply"].map((lemma, index) => ({ url: "action", extension: [
+        { url: "sequenceIndex", valueInteger: index }, { url: "force", valueCode: "sequence" },
+        { url: "predicateLemma", valueString: lemma }, { url: "semanticClass", valueString: "administration" },
+        { url: "spanStart", valueInteger: index === 0 ? 0 : 12 },
+        { url: "spanEnd", valueInteger: index === 0 ? 10 : 23 },
+        { url: "sourceText", valueString: index === 0 ? "Wash hands" : "Apply cream" }
+      ] })),
+      { url: "graphRelation", extension: [field, ...(linked ? [{ url: "fromActionIndex", valueInteger: 0 }] : []),
+        { url: "toActionIndex", valueInteger: 1 }] }
+    ] };
+    const before = JSON.stringify(graph), parsed = parseInstructionGraphExtension([graph])!;
+    expect(parsed.actions).toHaveLength(2);
+    expect(parsed.relations?.[0]).toMatchObject({ kind, toActionIndex: 1 });
+    const rebuilt = buildInstructionGraphExtension(parsed)!;
+    const fields = rebuilt.extension!.find(value => value.url === "graphRelation")!.extension!;
+    const displaced = linked && !formal;
+    expect(fields.find(value => value.url === (displaced ? "sourceKindCoding" : "kindCoding")))
+      .toEqual({ ...field, url: displaced ? "sourceKindCoding" : "kindCoding" });
+    if (displaced) {
+      const active = fields.find(value => value.url === "kindCoding")!;
+      expect(active.id).toBeUndefined();
+      expect(active.valueCoding).toMatchObject({ system: "http://hl7.org/fhir/action-relationship-type", code: kind });
+    }
+    const fresh = JSON.parse(JSON.stringify(rebuilt));
+    expect(buildInstructionGraphExtension(parseInstructionGraphExtension([fresh])!)).toEqual(rebuilt);
+    expect(JSON.stringify(graph)).toBe(before);
+  });
+});
+
+describe("fresh generic method coding with authored technique", () => {
+  const cases = [
+    { name: "specific English technique", text: "Swallow whole", code: "738990001", expected: "Swallow whole" },
+    { name: "specific Thai technique", text: "กลืนทั้งเม็ด", code: "738990001", expected: "กลืนทั้งเม็ด" },
+    { name: "specific plain method", text: "Swallow", code: "738990001", expected: "Swallow" },
+    { name: "matching specific coding", text: "Swallow whole", code: "738995006", expected: "Swallow whole" },
+    { name: "conflicting specific coding", text: "Swallow whole", code: "738992009", expected: "Chew" },
+    { name: "code-only generic method", text: undefined, code: "738990001", expected: "Administer" }
+  ];
+  it.each(cases.flatMap(fixture => ["native", "r5", "r6"].map(form => ({ ...fixture, form }))))(
+    "preserves $name through $form", fixture => {
+      const method = { ...(fixture.text ? { text: fixture.text, _text: { id: "authored-technique" } } : {}),
+        coding: [{ system: "http://snomed.info/sct", code: fixture.code, _code: { id: "authored-method" } }] };
+      const source: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], method };
+      const before = JSON.stringify(source), native = importCanonicalCourse(source), projected = projectCanonicalCourse(native);
+      const input = fixture.form === "native" ? native : JSON.parse(JSON.stringify(fixture.form === "r5" ? projected.fhir : projected.fhirNext));
+      const saved = JSON.stringify(input);
+      expect(fromFhirDosage(source, { locale: "en" }).longText).toMatch(new RegExp("^" + fixture.expected + " 1 tablet"));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(new RegExp("^" + fixture.expected + " 1 tablet"));
+      expect(native.stages[0].administrations[0].method).toEqual(method);
+      expect(projected.fhir[0].method).toEqual(method);
+      expect(projected.fhirNext.step[0].component[0].method).toEqual(method);
+      expect(JSON.stringify(input)).toBe(saved);
+      expect(JSON.stringify(source)).toBe(before);
+    }
+  );
+});
