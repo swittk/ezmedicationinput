@@ -7140,9 +7140,13 @@ function visitClockOccurrences(
   const frequencyPeriodMonths = (enforceDayFilter || calendarDays !== undefined) &&
     (repeat.periodUnit === DurationUnit.Month || repeat.periodUnit === DurationUnit.Year)
     ? normalizedCalendarInterval(repeat.period ?? 1, repeat.periodUnit)?.months : undefined;
+  // Fractional weeks retain their existing alignment; a seven-day quota
+  // cannot stand in for their authored fractional period.
+  const defaultForPeriod = defaultFrequency &&
+    (repeat.periodUnit !== DurationUnit.Week || positiveInteger(repeat.period) !== undefined);
   const frequency = (repeat.periodUnit === DurationUnit.Week || frequencyPeriodMonths !== undefined) &&
     (enforceDayFilter || calendarDays !== undefined)
-    ? positiveInteger(repeat.frequency ?? (defaultFrequency ? 1 : undefined)) : undefined;
+    ? positiveInteger(repeat.frequency ?? (defaultForPeriod ? 1 : undefined)) : undefined;
   const wholeWeeks = enforceDayFilter ? positiveInteger(repeat.period ?? 1) : undefined;
   const frequencyPeriodDays = (wholeWeeks ?? 1) * 7;
   const fullPeriodFrequency = frequency !== undefined &&

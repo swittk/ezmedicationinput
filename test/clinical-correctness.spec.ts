@@ -5388,3 +5388,27 @@ describe("continuing administration caps across unrelated stage cuts", () => {
     });
   });
 });
+
+
+describe("fractional-week cadence beside an omitted frequency", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  it.each([
+    { name: "one seventh of a week", period: 1 / 7, periodUnit: FhirPeriodUnit.Week,
+      due: ["2027-01-04T08:00:00+00:00", "2027-01-07T08:00:00+00:00"], total: 2 },
+    { name: "equivalent one day", period: 1, periodUnit: FhirPeriodUnit.Day,
+      due: ["2027-01-04T08:00:00+00:00", "2027-01-07T08:00:00+00:00"], total: 2 },
+    { name: "integral one week", period: 1, periodUnit: FhirPeriodUnit.Week,
+      due: ["2027-01-04T08:00:00+00:00", "2027-01-11T08:00:00+00:00"], total: 1 }
+  ])("preserves the existing $name alignment", ({ period, periodUnit, due, total }) => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{
+      kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      schedule: { recurrence: { period, periodUnit, dayOfWeek: ["mon", "thu"], clocks: ["08:00:00"] } }
+    }] }] };
+    const before = structuredClone(course);
+    expect(nextDueDoses(course, query)).toEqual(due);
+    expect(calculateTotalUnits({ dosage: course, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: total, unit: "tab" });
+    expect(course.stages[0].administrations[0].schedule!.recurrence!.frequency).toBeUndefined();
+    expect(course).toEqual(before);
+  });
+});
