@@ -4,7 +4,7 @@ import { cloneBodySiteSpatialRelation } from "../src/body-site-spatial";
 import { formatSig, resolveMedicationInstructionAction, listMedicationInstructionActions, getMedicationInstructionAction, getMedicationInstructionConcept, parseInstructionActions, buildMedicationInstructionConceptCodeSystem, buildMedicationInstructionActionCodeSystem } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
 import { findAdditionalInstructionDefinitionByCoding } from "../src/advice";
-import { RouteCode, FhirPeriodUnit, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
+import { RouteCode, FhirPeriodUnit, type FhirDosage, type FhirR6Dosage, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { getDoseQuantityUnit, getStandardDoseUnitCoding } from "../src/maps";
 import { medicationInstructionConceptCodings, getMedicationInstructionConcept as getInternalInstructionConcept } from "../src/instruction-concept-terminology";
@@ -770,10 +770,18 @@ describe("equivalent unscoped alcohol prohibitions", () => {
       const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
       for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
         const projected = projectCanonicalCourse(importCanonicalCourse(input));
-        for (const rows of [projected.fhir, projected.fhirNext.step!.flatMap(step => step.component)]) {
-          const codings = rows.flatMap(row => (row.additionalInstruction ?? []).flatMap(concept => concept.coding ?? []));
-          expect(codings.some(coding => coding.system === "http://snomed.info/sct" && coding.code === "418914006")).toBe(expected);
-          expect(codings.some(coding => coding.system === "http://snomed.info/sct" && coding.code === "418954008")).toBe(true);
+        const r6Rows: FhirR6Dosage[] = [];
+        for (const step of projected.fhirNext.step ?? []) r6Rows.push(...step.component);
+        for (const rows of [projected.fhir, r6Rows]) {
+          let hasAlcoholWarning = false, hasDrivingWarning = false;
+          for (const row of rows) for (const concept of row.additionalInstruction ?? [])
+            for (const coding of concept.coding ?? []) {
+              if (coding.system !== "http://snomed.info/sct") continue;
+              if (coding.code === "418914006") hasAlcoholWarning = true;
+              if (coding.code === "418954008") hasDrivingWarning = true;
+            }
+          expect(hasAlcoholWarning).toBe(expected);
+          expect(hasDrivingWarning).toBe(true);
         }
       }
       expect(parsed.fhirNext.renderedInstruction).toBe(source);
