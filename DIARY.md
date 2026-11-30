@@ -17510,3 +17510,10 @@ Weight resolution trims only its calculation label before recognizing the per-ki
 The existing maximum-supply planner can now compare independent member clock plans across stages whose authored treatment-relative starts and ends do not depend on prior completion. The two-stage repeating fixture supplies the feasible 1+2=3 tablets while keeping its authored 06:30/noon due clocks. Course/stage shared policies, shared counts and phase dependencies retain the existing joint-plan decision. No alternative solver was introduced.
 
 Sixteen focused new cases first produced seven failures and nine opposing passes. All sixteen now pass through fresh R5, native and R6 views where applicable; nine existing independent/shared-cap controls also pass, for 25 selected executions. Skipped tests receive no pass credit. These source checks precede exact integrated qualification and practical performance assessment.
+
+
+## 2026-11-30 — Retain Timing-local offsets without a repeat object
+
+A complete BID Timing code can carry exact local start/end offsets without an explicit repeat object. The canonical boundary now asks the existing Timing codec for those offsets before deciding whether a recurrence exists. Plain Timing without modifiers retains its direct path, and explicitly supplied core offsets, including zero, continue to take precedence.
+
+The independent frozen observation used one fresh R5 fixture and two public import routes: direct import lost both 8-hour offsets, while conversion followed by import retained them; input purity passed on both. That baseline was not rerun. The focused source check adds only this fixture and passes all eight selected tests, including the existing explicit/zero-offset, active-window, ordinary daily and qualified-offset controls. The new fixture asserts typed retention and purity, not an exact schedule. Full candidate qualification remains separate.

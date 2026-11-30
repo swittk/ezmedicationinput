@@ -9575,6 +9575,28 @@ describe("fresh Timing-local period offset import", () => {
   } });
   const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
   const expected = [5, 6, 7, 8, 9, 12].map(day => `2027-01-${String(day).padStart(2, "0")}T08:00:00+00:00`);
+
+  it("reads Timing-local offsets for a code-defined schedule without a repeat object", () => {
+    const quantity = { value: 8, code: "h", unit: "h", system: "http://unitsofmeasure.org" };
+    const source: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: {
+      code: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "BID" }] },
+      modifierExtension: [{ id: "timing-source", url: DOSAGE_DETAILS_R5_URL, extension: [
+        { url: "timingOffsets", extension: [
+          { url: "startOffset", valueQuantity: fresh(quantity) }, { url: "endOffset", valueQuantity: fresh(quantity) }
+        ] }
+      ] }]
+    } };
+    const before = JSON.stringify(source), converted = toDosageDetails([fresh(source)]);
+    expect(source.timing?.repeat).toBeUndefined();
+    for (const input of [source, converted]) {
+      const saved = JSON.stringify(input), schedule = importCanonicalCourse(input).stages[0].administrations[0].schedule!;
+      expect(schedule.code).toEqual(source.timing!.code);
+      expect(schedule.recurrence?.startOffset).toMatchObject(quantity);
+      expect(schedule.recurrence?.endOffset).toMatchObject(quantity);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(source)).toBe(before);
+  });
   it.each(["raw-r5", "native", "fresh-r5", "fresh-r6"])("imports the full five-day active window in %s", form => {
     const source = weekly(), before = JSON.stringify(source), native = importCanonicalCourse(source), projected = projectCanonicalCourse(native);
     const inputs: Record<string, Parameters<typeof nextDueDoses>[0]> = {

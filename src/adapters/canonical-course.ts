@@ -380,13 +380,15 @@ function timingPrimitiveValues<T>(source: Array<T | null> | undefined): T[] | un
 function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): CanonicalTiming | undefined {
   if (!t) return undefined;
   const out: CanonicalTiming = { code: t.code, explicitEvents: getTimingEvents(t), provenance: record(t) };
-  const r = t.repeat;
+  const core = t.repeat as FhirR6Timing["repeat"];
+  // A complete timing code can carry local offsets without a repeat object.
+  // The shared bridge supplies that recurrence while explicit core offsets win.
+  const bridged = t.modifierExtension && (core?.startOffset === undefined || core?.endOffset === undefined)
+    ? quantityTimingForWire(t as FhirR6Timing, "r6")?.repeat : undefined;
+  const r = t.repeat ?? bridged;
   if (r) {
     const annotations = r.extension?.length ? timingAnnotations(r) : undefined;
     const native = r as NonNullable<FhirR6Timing["repeat"]>;
-    // The shared Timing bridge also owns independently supplied R5 offsets.
-    const bridged = t.modifierExtension && (native.startOffset === undefined || native.endOffset === undefined)
-      ? quantityTimingForWire(t as FhirR6Timing, "r6")?.repeat : undefined;
     out.recurrence = {
       count: r.count,
       countMax: r.countMax,
