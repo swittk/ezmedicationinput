@@ -815,8 +815,9 @@ export function doseRangeNumberAt(tokens: readonly LexToken[], start: number, li
   }
   const multiplier = numericIndex + 1 < limit ? tokens[numericIndex + 1] : undefined;
   if (allowMillion && multiplier && MILLION_DOSE_MULTIPLIER_TOKENS.has(multiplier.canonical ?? multiplier.lower)) {
-    // A repeated lower-endpoint multiplier already owns that endpoint's scale.
-    if (!lowerHasMultiplier) low *= 1_000_000;
+    // Share the multiplier only while preserving ordered bounds. A larger
+    // authored lower endpoint already has its full magnitude.
+    if (!lowerHasMultiplier && low <= high) low *= 1_000_000;
     high *= 1_000_000;
     numericIndex += 1;
   }

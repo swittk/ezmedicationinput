@@ -528,6 +528,31 @@ describe("review semantic site identity and route labels", () => {
 import * as bodySitePublic from "../src/index";
 describe("declared bilateral anatomy survives compatible authored wording", () => {
   it.each([
+    { text: "both knees", count: 2 },
+    { text: "both knees", code: "36701003", count: 2 },
+    { text: "both knees", count: 3, explicit: true },
+    { text: "supplied anatomical wording", count: 1 }
+  ])("preserves known target counts for a patch at $text", config => {
+    const site = { text: config.text,
+      ...(config.code ? { coding: [{ system: "http://snomed.info/sct", code: config.code }] } : {}),
+      ...(config.explicit ? { extension: [{ url: "urn:ezmedicationinput:body-site-administration-target-count", valueInteger: config.count }] } : {}) };
+    const row: bodySitePublic.FhirDosage = { site, doseAndRate: [{ doseQuantity: { value: 1, unit: "patch" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: bodySitePublic.FhirPeriodUnit.Day } } };
+    const before = JSON.stringify(row), native = bodySitePublic.importCanonicalCourse(row);
+    const projected = bodySitePublic.projectCanonicalCourse(native);
+    for (const dosage of [native, projected.fhir, projected.fhirNext]) {
+      const snapshot = JSON.stringify(dosage);
+      expect(bodySitePublic.calculateTotalUnits({ dosage, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(config.count);
+      const recovered = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(dosage)).fhir[0].site;
+      expect(recovered?.text).toBe(config.text);
+      if (config.code) expect(recovered?.coding).toEqual(site.coding);
+      if (config.explicit) expect(recovered?.extension).toEqual(site.extension);
+      expect(JSON.stringify(dosage)).toBe(snapshot);
+    }
+    expect(JSON.stringify(row)).toBe(before);
+  });
+  it.each([
     { code: "40638003", text: "left and right eyes", count: 2 },
     { code: "34338003", text: "left and right ears", count: 2, ear: true },
     { code: "40638003", text: undefined, count: 2 },
@@ -648,5 +673,30 @@ describe("fresh spatial target labels", () => {
       expect(reopened.targetConcept).toEqual(relation.targetConcept);
     }
     expect(relation).toEqual(before);
+  });
+});
+
+
+describe("attributive site composition retains each registered locale", () => {
+  it("fills Thai from the complete modifier split without replacing the English override", () => {
+    const source = "Do not inject into bruised irritated scalp";
+    const frames = bodySitePublic.parseInstructionActions(source, 0, { siteCodeMap: {
+      "irritated scalp": { text: "irritated scalp", i18n: { en: "irritated scalp" } }
+    } });
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toMatchObject({ polarity: "negate", sourceText: source, predicate: { lemma: "inject" } });
+    expect(frames[0].args?.find(arg => arg.role === "site")).toMatchObject({
+      text: "bruised irritated scalp", i18n: {
+        en: "bruised irritated scalp", th: "หนังศีรษะที่ช้ำและระคายเคือง"
+      }
+    });
+  });
+
+  it("keeps an exact registered full phrase ahead of modifier composition", () => {
+    const i18n = { en: "the supplied scalp target", th: "หนังศีรษะตามที่ระบุ" };
+    const frames = bodySitePublic.parseInstructionActions("Do not inject into bruised irritated scalp", 0, { siteCodeMap: {
+      "bruised irritated scalp": { text: "bruised irritated scalp", i18n }
+    } });
+    expect(frames[0].args?.find(arg => arg.role === "site")?.i18n).toEqual(i18n);
   });
 });

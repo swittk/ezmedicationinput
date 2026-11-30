@@ -408,6 +408,8 @@ function inferredBodySiteTargetCount(
       bodySiteContext: options?.bodySiteContext
     });
     count = normalizeAdministrationTargetCount(resolved?.definition?.administrationTargetCount);
+    if (count === undefined && bodySiteSelectionIdentity({ coding: resolved?.definition?.coding })?.lateralityCode ===
+        SNOMED_CT_BILATERAL_QUALIFIER_CODE) count = 2;
     if (key !== undefined) {
       if (defaultTargetCounts.size >= TARGET_COUNT_CACHE_LIMIT)
         defaultTargetCounts.delete(defaultTargetCounts.keys().next().value!);

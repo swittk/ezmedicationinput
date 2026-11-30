@@ -292,24 +292,23 @@ function composeClinicalAttributiveSite(
 ): Record<string, string> | undefined {
   const words = normalized.split(/\s+/u).filter(Boolean);
   if (words.length < 2) return undefined;
+  const result: Record<string, string> = {};
   for (let start = 1; start < words.length; start += 1) {
     const definition = lookupDefinitionForCanonical(words.slice(start).join(" "), customSiteMap);
     if (!definition?.i18n) continue;
     const modifiers = words.slice(0, start).map(word =>
       SITE_RESTRICTION_PREDICATES.get(word)?.i18n ?? resolveSymptomDefinition(word)?.conditionI18n);
     if (modifiers.some(value => !value)) continue;
-    const result: Record<string, string> = {};
     for (const adapter of registeredInstructionActionLocaleAdapters()) {
-      if (!adapter.composeAttributiveSite) continue;
+      if (result[adapter.locale] !== undefined || !adapter.composeAttributiveSite) continue;
       const head = localizedValue(definition.i18n, adapter.locale);
       if (!head) continue;
       const qualifiers = modifiers.map(value => localizedValue(value, adapter.locale));
       if (qualifiers.some(value => !value)) continue;
       result[adapter.locale] = adapter.composeAttributiveSite(head, qualifiers as string[], normalized);
     }
-    if (Object.keys(result).length) return result;
   }
-  return undefined;
+  return Object.keys(result).length ? result : undefined;
 }
 
 function isAdjectivalSitePhrase(phrase: string): boolean {

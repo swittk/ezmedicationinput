@@ -6,7 +6,7 @@ import { isMedicationAdministrationMethod } from "./method-lexicon";
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
   normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
-  additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt,
+  additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
   DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_UNIT_CONNECTORS, COMPOUND_DOSE_UNITS,
   ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, coordinationConnectorKind
 } from "./lexical-classes";
@@ -166,6 +166,7 @@ export function medicationAmountAt(
   }
   if (token.kind !== LexKind.Word) return undefined;
   const lower = normalizeTokenLower(token);
+  if (compactMillionDoseNumber(lower) !== undefined) return directDoseUnitAfter(context, index + 1);
   const qualified = doseComparatorNumberAt(context.tokens, index, limit, lower);
   const attached = qualified ? undefined : attachedNumberUnitAt(lower);
   const rawUnit = qualified?.rawUnit ?? attached?.rawUnit;

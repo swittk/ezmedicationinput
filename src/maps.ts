@@ -2017,9 +2017,10 @@ export function stripUcumAnnotations(code: string): string {
       if (char === "(") {
         index++;
         const group = stripGroup();
-        // Keep a dimensional group's boundary attached to its product. A group
-        // containing only annotations contributes the same unity as a bare one.
-        if (group) factor += "(" + group + (code[index] === ")" ? ")" : "");
+        // An annotation-only factor can leave a singleton group such as (h).
+        // Keep boundaries around products and quotients with substantive dimensions.
+        if (group) factor += code[index] === ")" && !group.includes(".") && !group.includes("/")
+          ? group : "(" + group + (code[index] === ")" ? ")" : "");
         continue;
       }
       if (index === code.length || char === ")" || char === "/" || char === ".") {

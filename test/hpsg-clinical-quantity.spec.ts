@@ -1724,6 +1724,24 @@ describe("fractional million and attached dimensional rate families", () => {
 
 describe("compact million multiplier stays distinct from an attached medication unit", () => {
   it.each([
+    ["Inject .5m units, at most 1 million units daily", 500000, 1000000],
+    ["Inject 2m units, at most 3 million units daily", 2000000, 3000000]
+  ] as const)("retains the complete preceding amount before a daily cap: %s", (source, dose, maximum) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: dose, unit: "U" });
+      expect(getQuantityComparator(member.amounts?.[0].quantity)).toBeUndefined();
+      expect(member.limits).toEqual(expect.arrayContaining([
+        expect.objectContaining({ scope: "period", amount: expect.objectContaining({ value: maximum, unit: "U" }),
+          period: expect.objectContaining({ value: 1, unit: "d" }) })
+      ]));
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.maxDosePerPeriod).toMatchObject([{ numerator: { value: maximum, unit: "U" }, denominator: { value: 1, unit: "d" } }]);
+      expect(row.timing?.repeat?.frequency).toBeUndefined();
+    }
+  });
+  it.each([
     ["approximately 2.4M IU IM once", 2400000, "~"],
     ["~2.4M IU IM once", 2400000, "~"],
     [">=2.4m IU IM once", 2400000, ">="],
@@ -8259,6 +8277,9 @@ describe("focused review shared million dose range", () => {
     ["Inject between 1 and 2 million units", 1000000, 2000000],
     ["Inject 1-2 million units", 1000000, 2000000],
     ["Inject 1 to 2 million units", 1000000, 2000000],
+    ["Inject 500000 to 1 million units", 500000, 1000000],
+    ["Inject between 500000 and 1 million units", 500000, 1000000],
+    ["Inject 500000-1 million units", 500000, 1000000],
     ["Inject between 1 million and 2 million units daily at 08:00", 1000000, 2000000],
     ["Inject between 1 million and 1500000 units", 1000000, 1500000],
     ["Inject between 1 and 2 units", 1, 2]
@@ -8277,11 +8298,14 @@ describe("focused review shared million dose range", () => {
     }
   });
 
-  it("preserves a shared million range through dimensional rate composition", () => {
-    const parsed = parsePublicSig("Infuse between 1 and 2 million units per hour");
+  it.each([
+    ["Infuse between 1 and 2 million units per hour", 1000000, 2000000],
+    ["Infuse between 500000 and 1 million units per hour", 500000, 1000000]
+  ] as const)("preserves both million range magnitudes through dimensional composition: %s", (source, low, high) => {
+    const parsed = parsePublicSig(source);
     const range = {
-      low: { value: 1000000, code: "[iU]/h" },
-      high: { value: 2000000, code: "[iU]/h" }
+      low: { value: low, code: "[iU]/h" },
+      high: { value: high, code: "[iU]/h" }
     };
     expect(parsed.meta.canonical.course!.stages[0].administrations[0].amounts?.[0].rateRange).toMatchObject(range);
     for (const dosage of [parsed.fhir[0], parsed.fhirNext.step[0].component[0]]) {

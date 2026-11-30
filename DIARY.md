@@ -17667,3 +17667,14 @@ Maximum-supply preparation now produces a separate recurrence only when an indep
 The shared administration window retains the displaced cycle opening as an additional eligibility floor for absolute events, including completion probes. A dated member cannot reopen the same January 8 01:00 event in the next weekly cycle; cadence origin and independent administrations remain intact.
 
 Each of the four findings was reproduced once on the exact qualified 4237 installed package. Twenty-five focused source cases, including existing oppositions and strengthened fixtures, and strict Node 24 source compilation pass. No completed qualification, performance run or independent replay was repeated.
+
+
+### PR14 4237 review — preserve bilateral targets and complete quantity meanings
+
+Known text-only bilateral sites now use their registered anatomical identity for per-target counting, matching the same supplied code while preserving explicit count markers. A daily patch at both knees therefore supplies two patches even when the optional Coding is absent.
+
+The existing million range reader shares an upper multiplier only when the resulting bounds remain ordered. When shared scaling would reverse the bounds, the fully authored lower magnitude remains literal: 500000 to 1 million units stays 500000–1000000, while 1 to 2 million retains its shared scale. Explicit endpoint multipliers and the final ordered-range check remain authoritative. The complete-amount owner also uses the existing compact-million scalar helper, preserving .5m units as a 500000-unit dose before its separate daily cap. The working 2m phrase remains a control.
+
+Attributive site composition keeps its first available split independently for each registered locale, so an English-only custom intermediate phrase no longer hides recoverable Thai qualifiers. Exact full-phrase definitions keep precedence. UCUM annotation removal now collapses a redundant singleton group in its comparison view, allowing the existing 10 mL/h rate over two hours to calculate 20 mL from mL/(h.{infusion}); substantive grouped dimensions and the authored code remain unchanged.
+
+All five findings have bounded installed-4237 witnesses and substantive dispositions under review4237-lexical. Fifty-eight focused checks in the existing anatomy, quantity and terminology suites pass, with Node 24 strict source compilation. Completed qualification, performance and independent replays were not repeated. Raw failing probes, including one fixture API error, remain preserved and distinguished from product defects.

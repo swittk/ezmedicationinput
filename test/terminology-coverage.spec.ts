@@ -6,7 +6,7 @@ import { parseSig } from "./helpers/r5-parser";
 import { findAdditionalInstructionDefinitionByCoding } from "../src/advice";
 import { RouteCode, FhirPeriodUnit, type FhirDosage, type FhirR6Dosage, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
-import { getDoseQuantityUnit, getStandardDoseUnitCoding } from "../src/maps";
+import { getDoseQuantityUnit, getStandardDoseUnitCoding, stripUcumAnnotations } from "../src/maps";
 import { medicationInstructionConceptCodings, getMedicationInstructionConcept as getInternalInstructionConcept } from "../src/instruction-concept-terminology";
 import { getMedicationInstructionAction as getInternalInstructionAction } from "../src/instruction-action-terminology";
 
@@ -1121,5 +1121,31 @@ describe("complex first spatial children", () => {
       expect(input).toStrictEqual(snapshot);
     }
     expect(supplied).toStrictEqual(before);
+  });
+});
+
+
+describe("annotated singleton UCUM groups retain the supported hourly rate", () => {
+  it.each(["mL/(h.{infusion})", "mL/h"])("calculates the authored 10 mL/h for two hours: %s", code => {
+    const rate = { value: 10, unit: "mL/h", system: "http://unitsofmeasure.org", code };
+    const row: FhirDosage = { method: { text: "Infuse" }, doseAndRate: [{ rateQuantity: rate }],
+      timing: { repeat: { count: 1, duration: 2, durationUnit: FhirPeriodUnit.Hour } } };
+    const before = JSON.stringify(row), native = importCanonicalCourse(row), projected = projectCanonicalCourse(native);
+    for (const dosage of [native, projected.fhir, projected.fhirNext]) {
+      const snapshot = JSON.stringify(dosage);
+      expect(calculateTotalUnits({ dosage, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(20);
+      expect(projectCanonicalCourse(importCanonicalCourse(dosage)).fhir[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
+      expect(JSON.stringify(dosage)).toBe(snapshot);
+    }
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it.each([
+    ["mg/(kg.h){infusion}", "mg/(kg.h)"],
+    ["mg/(kg/h){infusion}", "mg/(kg/h)"],
+    ["mg/(kg.{patient}.h)", "mg/(kg.h)"]
+  ])("preserves substantive dimensional grouping in %s", (code, expected) => {
+    expect(stripUcumAnnotations(code)).toBe(expected);
   });
 });
