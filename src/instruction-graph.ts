@@ -1423,7 +1423,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // day/calendar qualifier is not executable, keep it as an editable Time
   // argument rather than rendering an unconditional withholding directive.
   const localTime = relIndex >= argumentStart && relIndex + 1 < segmentEnd &&
-    !duration && !c.conditionalTail &&
+    (!duration || durationIndex !== undefined && durationIndex >= c.relationTargetEnd) && !c.conditionalTail &&
     relationHasGrammarFeature(c.relation, "timeComplement")
       ? argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, AdviceArgumentRole.Time, options)
       : undefined;
@@ -3033,15 +3033,15 @@ export function frameActionDefinition(
 ): ActionDefinition | undefined {
   const definition = getMedicationInstructionAction(frame.predicate.lemma, options);
   if (!options?.instructionActionMap) return definition;
-  // A stored code can collide with a different configured lexical surface.
-  // The frame's selected wording distinguishes definitions sharing that code.
-  const named = frame.predicate.display
-    ? resolveMedicationInstructionAction(frame.predicate.display, options) : undefined;
-  if (named?.code === frame.predicate.lemma) return named;
+  // A stored code or display can collide with a different lexical action.
+  // Selected Coding owns identity before wording supplies the fallback.
   const selected = resolveMedicationInstructionActionForMethod({
     text: frame.predicate.display, coding: frame.predicate.codings?.[0]
   }, options);
-  return selected?.code === frame.predicate.lemma ? selected : definition;
+  if (selected?.code === frame.predicate.lemma) return selected;
+  const named = frame.predicate.display
+    ? resolveMedicationInstructionAction(frame.predicate.display, options) : undefined;
+  return named?.code === frame.predicate.lemma ? named : definition;
 }
 
 /** Complete medication nominals already resolved by the registered concept owner. */

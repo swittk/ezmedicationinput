@@ -674,6 +674,7 @@
         "allOf": [
           {
             "frame": {
+              "relations": null,
               "predicateLemmas": [
                 "cause"
               ],
@@ -755,6 +756,7 @@
         "allOf": [
           {
             "frame": {
+              "relations": null,
               "predicateLemmas": [
                 "cause"
               ],
@@ -857,6 +859,7 @@
         "allOf": [
           {
             "frame": {
+              "relations": null,
               "predicateLemmas": [
                 "cause"
               ],
@@ -1003,6 +1006,7 @@
             "frame": {
               "polarity": "affirm",
               "modality": null,
+              "relations": null,
               "predicateLemmas": [
                 "cause"
               ],

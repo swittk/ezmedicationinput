@@ -871,6 +871,10 @@ describe("review65 anatomical selection and spatial carriers", () => {
       expect(selected).toBeDefined(); expect(opposite).toBeDefined();
       expect([family[side], memberCode]).toContain(selected.site?.coding?.[0].code);
       expect(selected.timing?.repeat?.dayOfWeek).toEqual(["mon", "tue", "wed", "thu", "sat", "sun"]);
+      expect([family[side === "left" ? "right" : "left"],
+        family.parent + ":272741003=" + (side === "left" ? "24028007" : "7771000")])
+        .toContain(opposite.site?.coding?.[0].code);
+      expect(opposite.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       expect(opposite.timing?.repeat?.dayOfWeek).toBeUndefined();
       expect(JSON.stringify(input)).toBe(before);
     }

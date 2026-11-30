@@ -734,8 +734,9 @@ function formatSite(
   let text = clause.site?.text?.trim();
   const spatial = clause.site?.spatialRelation;
   const targetText = (spatial?.targetText ?? spatial?.targetCoding?.display)?.trim();
-  if (!text || targetText && text.toLowerCase() === targetText.toLowerCase()) {
-    const spatialSite = renderSpatialSiteEnglish(spatial, grammar, clause.site?.administrationTargetCount, words);
+  const spatialSite = renderSpatialSiteEnglish(spatial, grammar, clause.site?.administrationTargetCount, words);
+  if (!text || targetText && text.toLowerCase() === targetText.toLowerCase() ||
+      spatialSite && text.toLowerCase() === spatialSite.toLowerCase()) {
     if (spatialSite) {
       return appendSiteRestrictionsEnglish(clause, spatialSite);
     }
@@ -776,6 +777,11 @@ function formatSite(
   const count = clause.site?.administrationTargetCount;
   if (count !== undefined && count > 1 && count !== resolvedSite?.definition?.administrationTargetCount)
     noun += " (" + words.applicationSites(count) + ")";
+  // A broader authored site and an independent spatial target both contribute
+  // to the phrase. Already complete source wording owns the same target once.
+  const spatialIncluded = spatialSite && (lower.includes(spatialSite.toLowerCase()) ||
+    spatial?.relationText && targetText && lower.includes(`${spatial.relationText} ${targetText}`.toLowerCase()));
+  if (spatialSite && !spatialIncluded) noun += ` ${spatialSite}`;
   if (resolvedSite?.features.kind === "locative" || directObject)
     return appendSiteRestrictionsEnglish(clause, noun);
   const preferredPreposition = resolvedSite?.preferredPreposition;
@@ -899,6 +905,7 @@ function shouldSuppressRoutePhrase(
   grammar: RouteGrammar,
   verb: string
 ): boolean {
+  if (retainedRouteDisplayText(clause.route?.text, clause.route?.code)) return false;
   if (
     clause.route?.code === RouteCode["Topical route"] &&
     resolveMedicationInstructionAction(verb)?.code === "shampoo"

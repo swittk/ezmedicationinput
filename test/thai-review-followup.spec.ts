@@ -313,7 +313,7 @@ describe("round34 qualified Thai fractions", () => {
       const native = importCanonicalCourse(wire);
       expect(native.stages).toHaveLength(1);
       expect(native.stages[0].administrations).toHaveLength(1);
-      expect(native.stages[0].administrations[0].amounts![0].quantity).toMatchObject({ value: 0.5, comparator });
+      expect(native.stages[0].administrations[0].amounts![0].quantity).toMatchObject({ value: 0.5, unit: "tab", comparator });
     }
     expect(getQuantityComparator(parsed.fhir[0].doseAndRate![0].doseQuantity)).toBe(comparator);
     expect(getQuantityComparator(parsed.fhirNext.step![0].component[0].doseAndRate![0].doseQuantity)).toBe(comparator);
@@ -882,6 +882,8 @@ describe("review89 followup fresh clinical wording", () => {
           for (const row of rows!) {
             const warning = row.text?.toLowerCase();
             expect(warning).toContain("if dizzy");
+            if (!source.includes("driving"))
+              expect(row.coding?.some(coding => coding.system === "http://snomed.info/sct" && coding.code === "419822006")).not.toBe(true);
             expect(warning).toMatch(source.includes("driving")
               ? /(?:avoid driving|(?:do not|don't) drive)/
               : /(?:avoid alcohol|(?:do not|don't) drink alcohol)/);

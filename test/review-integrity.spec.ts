@@ -3581,7 +3581,7 @@ describe("complete native clause defaults", () => {
       for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
         for (const style of ["short", "long"] as const) {
           const text = formatSig(input, style, { locale, realizationMode: "normalized" });
-          expect(text).toMatch(locale === "en" ? /(?<![\d.\/])2 (?:tab|tablets)(?![A-Za-z])/u : /(?<![\d.\/])2 เม็ด/u);
+          expect(text).toMatch(locale === "en" ? /^(?:Take |Use )?2 (?:tab|tablets)(?![A-Za-z])/u : /^(?:รับประทานครั้งละ )?2 เม็ด/u);
           expect(text.match(/SBP > 160/gu)).toHaveLength(1);
           if (kind === "occurrence") {
             expect(text).toContain(occurrenceText + " " + guardText);
@@ -3625,7 +3625,7 @@ describe("complete native clause defaults", () => {
           if (structuredDose) {
             const primary = text.split("Recheck BP")[0].split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ")[0];
             expect(primary).toContain(occurrenceText + " " + guardText);
-            expect(primary).toMatch(locale === "en" ? /(?<![\d.\/])2 (?:tab|tablets)(?![A-Za-z])/u : /(?<![\d.\/])2 เม็ด/u);
+            expect(primary).toMatch(locale === "en" ? /^(?:Current: )?(?:Take |Use )?2 (?:tab|tablets)(?![A-Za-z])/u : /^(?:ปัจจุบัน: )?(?:(?:รับประทาน|ใช้)ครั้งละ )?2 เม็ด/u);
           } else expect(text).toContain(source + " " + guardText);
           expect(text).toContain(source);
         }
@@ -7917,5 +7917,45 @@ describe("review a8e spatial specificity", () => {
     expect(projected.fhir[0].site).toMatchObject(concept);
     expect(projected.fhirNext.step![0].component[0].site!.concept).toMatchObject(concept);
     expect(source).toEqual(before);
+  });
+});
+
+
+describe("review6c clinical boundary realization", () => {
+  it.each(["Oral route", "Oral route via oral syringe"])("retains independently supplied oral technique: %s", text => {
+    const row: FhirDosage = { route: { text, coding: [{ system: "http://snomed.info/sct", code: "26643006" }] },
+      method: { text: "Swallow", coding: [{ system: "http://snomed.info/sct", code: "421521009" }] },
+      doseAndRate: [{ doseQuantity: { value: 5, unit: "mL" } }] };
+    const result = fromFhirDosage(row);
+    expect(result.longText).toContain("Swallow 5 mL");
+    if (text.includes("syringe")) expect(result.longText).toContain("oral syringe");
+    else expect(result.longText).toBe("Swallow 5 mL.");
+  });
+
+  it.each(["abdominal skin", "around the navel", "abdominal skin around the navel"])(
+    "keeps a structured spatial relation beside its supplied site: %s", text => {
+      const spatial = buildBodySiteSpatialRelationExtension({ relationText: "around", targetText: "navel" })!;
+      const input: FhirR6DosageInstruction = { step: [{ component: [{
+        site: { concept: { text }, extension: [spatial] },
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }]
+      }] }] };
+      const result = fromFhir(input);
+      expect(result.longText).toContain("around the navel");
+      expect(result.longText.match(/navel/gu)).toHaveLength(1);
+      if (text.includes("abdominal")) expect(result.longText).toContain("abdominal skin");
+    });
+
+  it("keeps a morning exclusion within its independent eye track", () => {
+    const parsed = parseSig("1 drop OD every morning for 1 week then 2 drops OD every morning; " +
+      "1 drop OS every morning, skip the morning dose on Mondays");
+    const clauses = parsed.meta.canonical.clauses;
+    expect(clauses.map(clause => clause.dose?.value)).toEqual([1, 2, 1]);
+    for (const clause of clauses.slice(0, 2)) {
+      expect(clause.schedule?.when).toEqual([EventTiming.Morning]);
+      expect(clause.clinicalAdjuncts?.excludedWeekdays).toBeUndefined();
+      expect(clause.schedule?.dayOfWeek).toBeUndefined();
+    }
+    expect(clauses[2].clinicalAdjuncts?.excludedWeekdays).toEqual([FhirDayOfWeek.Monday]);
+    expect(clauses[2].schedule?.dayOfWeek).not.toContain(FhirDayOfWeek.Monday);
   });
 });

@@ -183,11 +183,17 @@ export function instructionSiteRelation(
 }
 
 function siteRelationObject(input: InstructionActionRealizationInput): string | undefined {
-  if (input.theme && input.site)
-    return joinLocalizedTokens(input.locale, [input.theme, instructionSiteRelation(input), input.site]);
-  const container = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Container);
-  const object = input.site ?? input.theme ??
-    (relationHasSemanticClass(container?.relation, "accompaniment") ? undefined : input.container);
+  let site = input.site, theme = input.theme, container = input.container;
+  // A selected accompaniment keeps its role without also becoming the target.
+  for (const arg of input.frame.args) {
+    if (!relationHasSemanticClass(arg.relation, "accompaniment")) continue;
+    if (arg.role === AdviceArgumentRole.Site) site = undefined;
+    else if (arg.role === AdviceArgumentRole.Theme) theme = undefined;
+    else if (arg.role === AdviceArgumentRole.Container) container = undefined;
+  }
+  if (theme && site)
+    return joinLocalizedTokens(input.locale, [theme, instructionSiteRelation(input), site]);
+  const object = site ?? theme ?? container;
   return object ? joinLocalizedTokens(input.locale, [instructionSiteRelation(input), object]) : undefined;
 }
 

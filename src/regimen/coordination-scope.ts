@@ -1204,6 +1204,16 @@ function relationPathsTo(
   return paths;
 }
 
+/** A time-only reference is local to its dose track. Explicit anatomical,
+ * dose or collective targets can still select their named administrations. */
+function conditionTargetAcceptsPath(
+  target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
+  path: BoundaryRelation[] | undefined
+): boolean {
+  return Boolean(path && (target.site || target.dose || target.quantifier ||
+    path.every(relation => relation.kind !== 'independent')));
+}
+
 function composeMedicationCondition(
   clinical: NonNullable<CanonicalSigClause["clinicalAdjuncts"]>,
   condition: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["condition"]>,
@@ -1443,7 +1453,7 @@ function partitionConditionTargetStates(
   for (let index = 0; index <= donorIndex; index++) {
     if (index !== donorIndex) {
       const member = planSegmentIndex(plan, segments[index]);
-      if (member === undefined || !paths?.has(member)) continue;
+      if (member === undefined || !conditionTargetAcceptsPath(target, paths?.get(member))) continue;
     }
     if (target.site) {
       const state = states[index];
@@ -1567,7 +1577,7 @@ export function scopeMedicationConditionTargets(
         if (!explicitTarget && index !== donorIndex) continue;
         if (index !== donorIndex) {
           const source = planSegmentIndex(plan, segments[index]);
-          if (source === undefined || !paths?.has(source)) continue;
+          if (source === undefined || !conditionTargetAcceptsPath(member, paths?.get(source))) continue;
         }
         const clause = states[index].primaryClause;
         if (!clause.dose && !clause.method && !clause.schedule) continue;

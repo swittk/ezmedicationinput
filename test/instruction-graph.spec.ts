@@ -10052,3 +10052,52 @@ describe("a8e review complete instruction timing daughters", () => {
     }
   });
 });
+
+
+describe("review6c supported instruction owners", () => {
+  it.each([true, false])("retains a first Time independently of the later Duration (time=%s)", timed => {
+    const source = "Close your eyes" + (timed ? " at bedtime" : "") + " for 1 minute";
+    const parsed = parsePublicSig(source);
+    const frame = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
+    expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
+      .toMatchObject({ value: 1, unit: "min" });
+    expect(frame.args.filter(arg => arg.role === AdviceArgumentRole.Time)).toHaveLength(timed ? 1 : 0);
+    if (timed) expect(parsed.longText).toContain("at bedtime");
+    expect(parsed.longText).toContain("1 minute");
+  });
+
+  it.each([false, true])("codes only an unconditional drowsiness warning (conditional=%s)", conditional => {
+    const source = "May cause drowsiness" + (conditional ? " if taken with alcohol" : "") +
+      ". If affected, do not drive or operate machinery.";
+    const parsed = parsePublicSig(source);
+    const codes = parsed.fhir.flatMap(row => row.additionalInstruction?.flatMap(value =>
+      value.coding?.map(coding => coding.code) ?? []) ?? []);
+    if (conditional) {
+      expect(codes).not.toContain("418639000");
+      expect(codes).not.toContain("418954008");
+      expect(codes).not.toContain("418914006");
+      expect(parsed.longText).toContain("if taken with alcohol");
+    } else expect(codes).toContain("418954008");
+  });
+
+  it.each([AdviceRelation.With, undefined])("keeps Site accompaniment distinct from a direct wash target (%s)", relation => {
+    const original = parseInstructionActions("Wash your hands")[0];
+    const frame: AdviceFrame = { ...original, args: [{ role: AdviceArgumentRole.Site,
+      text: "hands", normalized: "hands", relation, i18n: { en: "the hands", th: "มือ" } }] };
+    expect(realizeInstructionAction(frame, "en")).toBe(relation ? "Wash with the hands" : "Wash the hands");
+    expect(realizeInstructionAction(frame, "th")).toBe(relation ? "ล้างด้วยมือ" : "ล้างมือ");
+  });
+
+  it.each(["Oral rinse", "Rinse"])("retains selected custom action Coding before a stock display: %s", surface => {
+    const options: ParseOptions = { instructionActionMap: { "oral rinse": {
+      ...getMedicationInstructionAction("rinse")!, code: "rinse", display: "Rinse", aliases: [],
+      coding: { system: "urn:clinic:actions", code: "oral-rinse", display: "Rinse" },
+      definesDose: true, acceptsAmount: true
+    } } };
+    const parsed = parsePublicSig(surface + " 5 mL", options);
+    if (surface === "Oral rinse") {
+      expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 5, unit: "mL" });
+      expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 5, unit: "mL" });
+    } else expect(parsed.meta.canonical.clauses[0].dose).toBeUndefined();
+  });
+});
