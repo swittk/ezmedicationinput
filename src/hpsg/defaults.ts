@@ -643,23 +643,6 @@ function applyMonthlyDefaultForDayFilters(state: ParserState): void {
   state.periodUnit = FhirPeriodUnit.Day;
 }
 
-function applyWeeklyDefaultForDayFilters(state: ParserState): void {
-  if (
-    state.dayOfWeek.length &&
-    state.occurrenceCap === undefined &&
-    state.frequency === undefined &&
-    state.frequencyMax === undefined &&
-    state.period === undefined &&
-    state.periodMax === undefined &&
-    state.periodUnit === undefined &&
-    !state.when.length &&
-    !state.timeOfDay?.length
-  ) {
-    state.period = 1;
-    state.periodUnit = FhirPeriodUnit.Week;
-  }
-}
-
 export function applyHpsgDefaultConstraints(
   state: ParserState,
   tokens: readonly { lower: string; canonical?: string; index: number }[],
@@ -672,7 +655,6 @@ export function applyHpsgDefaultConstraints(
   applySingleDoseDefault(state, options);
   applyRouteSiteDefault(state);
   applyMonthlyDefaultForDayFilters(state);
-  applyWeeklyDefaultForDayFilters(state);
   applyCoordinatedWeekdayFrequency(state);
   applyAdministrationDurationSemantics(state, options);
   applySmartMealExpansion(state, options);

@@ -7149,8 +7149,10 @@ function visitClockOccurrences(
     ? positiveInteger(repeat.frequency ?? (defaultForPeriod ? 1 : undefined)) : undefined;
   const wholeWeeks = enforceDayFilter ? positiveInteger(repeat.period ?? 1) : undefined;
   const frequencyPeriodDays = (wholeWeeks ?? 1) * 7;
+  // Weekly allowances span all selected days in their period. Month/year
+  // allowances retain the existing stride between eligible calendar months.
   const fullPeriodFrequency = frequency !== undefined &&
-    (frequencyPeriodMonths !== undefined || wholeWeeks !== undefined);
+    repeat.periodUnit === DurationUnit.Week && wholeWeeks !== undefined;
   const maximumOpportunities = (enforceDayFilter ? dayFilter.size : 7) * expanded.length *
     (frequencyPeriodMonths === undefined ? wholeWeeks ?? 1 : Math.ceil(frequencyPeriodMonths * 31 / 7));
   const periodFrequency = frequency !== undefined &&

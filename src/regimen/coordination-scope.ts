@@ -1742,16 +1742,13 @@ function resolveWeekdayComplements(
     const days = domain.filter(day => !antecedent.has(day));
     // Empty complements do not license a default-every-day recurrence.
     if (!days.length) continue;
+    // A weekday complement selects days without supplying an independent cadence.
     recipient.dayOfWeek = days;
-    if (recipient.period === undefined) {
-      recipient.period = 1;
-      recipient.periodUnit = FhirPeriodUnit.Week;
-    }
     delete recipient.timingReference;
     right.additionalInstructions = right.additionalInstructions?.filter(instruction =>
       !instruction.evidence?.some(item =>
         (item.scheduleFields?.indexOf('timingReference') ?? -1) >= 0));
-    const fields: ScheduleSemanticField[] = ['dayOfWeek', 'period', 'periodUnit', 'timingReference'];
+    const fields: ScheduleSemanticField[] = ['dayOfWeek', 'timingReference'];
     const rule = 'hpsg.cx.coordination.weekday-set-complement';
     const evidence: CanonicalEvidence = { rule, spans: [], scheduleFields: fields,
       note: 'The explicitly named remaining weekdays are the calendar-domain complement of the adjacent source weekday set.' };
