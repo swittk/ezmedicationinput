@@ -682,7 +682,7 @@ function resolvedSitePlacement(options: TimingSummaryOptions | undefined): "natu
 /** One locale-owned allowance label for a selected shared administration group. */
 export function formatSharedAdministration(
   body: string,
-  shared: NonNullable<CanonicalScheduleExpr["sharedCount"]>,
+  shared: Pick<NonNullable<CanonicalScheduleExpr["sharedCount"]>, "count" | "countMax">,
   localization?: SigLocalization
 ): string {
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);

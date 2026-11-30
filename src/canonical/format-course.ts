@@ -471,19 +471,41 @@ export function formatCourseChoices<T>(
 type PreviewChoiceGroups = Map<string, { branches: Set<string>; stages: Set<number> }>;
 /** Branch labels are stable across stage headings. The choice is made once
  * for the course, while each stage retains its own timing and dose wording. */
-type PreviewSharedGroups = Map<string, {
-  shared: NonNullable<CanonicalScheduleExpr["sharedCount"]>; firstStage: number; acrossStages: boolean
-}>;
+type PreviewSharedGroup = {
+  shared: Pick<NonNullable<CanonicalScheduleExpr["sharedCount"]>, "count" | "countMax">;
+  firstStage: number;
+  acrossStages: boolean;
+  sourceOrigin?: CanonicalMeasure;
+};
+// Numeric source-member identities stay separate from authored string group IDs.
+// These descriptors exist only for labels in this one preview.
+type PreviewSharedGroups = Map<string | number, PreviewSharedGroup>;
+function previewSourceAllowanceMatches(group: PreviewSharedGroup, member: CanonicalAdministration): boolean {
+  const repeat = member.schedule?.recurrence;
+  return group.sourceOrigin !== undefined && equalStructuredValues(group.sourceOrigin, member.phaseOrigin) &&
+    group.shared.count === repeat?.count && group.shared.countMax === repeat?.countMax;
+}
 function previewChoiceGroups(course: CanonicalCourse, sharedGroups?: PreviewSharedGroups): PreviewChoiceGroups {
   const groups: PreviewChoiceGroups = new Map();
   for (let index = 0; index < course.stages.length; index++) {
     const stage = course.stages[index];
     for (const member of stage.administrations) {
-      const shared = member.schedule?.recurrence?.sharedCount;
-      if (sharedGroups && shared && !stageRepeatsSharedAllowance(stage)) {
-        const group = sharedGroups.get(shared.groupId);
-        if (group) group.acrossStages ||= group.firstStage !== index;
-        else sharedGroups.set(shared.groupId, { shared, firstStage: index, acrossStages: false });
+      const repeat = member.schedule?.recurrence, shared = repeat?.sharedCount;
+      if (sharedGroups && !stageRepeatsSharedAllowance(stage)) {
+        const count = repeat?.countMax ?? repeat?.count;
+        const sourceId = !shared && member.phaseOrigin && count !== undefined && Number.isFinite(count) && count > 0
+          ? member.sourceMember : undefined;
+        const groupId = shared?.groupId ?? sourceId;
+        if (groupId !== undefined) {
+          const group = sharedGroups.get(groupId);
+          if (group) {
+            if (shared || previewSourceAllowanceMatches(group, member)) group.acrossStages ||= group.firstStage !== index;
+          } else sharedGroups.set(groupId, {
+            shared: shared ?? { count: repeat?.count, countMax: repeat?.countMax },
+            sourceOrigin: shared ? undefined : member.phaseOrigin,
+            firstStage: index, acrossStages: false
+          });
+        }
       }
       const choice = member.choice;
       if (!choice) continue;
@@ -1081,7 +1103,7 @@ export function formatCanonicalCourse(
     labels.set(groupId, branches);
     stages.push(words.choicePrefix + [...branches.values()].map(label => "(" + label + ")").join(words.anySeparator) + ".");
   }
-  let sharedLabels: Map<string, string> | undefined;
+  let sharedLabels: Map<string | number, string> | undefined;
   const sharedPreambles: string[] = [];
   for (const [groupId, group] of sharedGroups ?? []) {
     if (!group.acrossStages) continue;
@@ -1103,8 +1125,12 @@ export function formatCanonicalCourse(
     let rendered = formatCourseChoices(
       step.administrations,
       (component, sharedCountAlreadyDisplayed) => {
-        const groupId = component.schedule?.recurrence?.sharedCount?.groupId;
-        const sharedLabel = groupId === undefined ? undefined : stageSharedLabels?.get(groupId);
+        const groupId = component.schedule?.recurrence?.sharedCount?.groupId ?? component.sourceMember;
+        const sharedGroup = groupId === undefined ? undefined : sharedGroups?.get(groupId);
+        const sourceAllowance = typeof groupId === "number" && sharedGroup !== undefined &&
+          previewSourceAllowanceMatches(sharedGroup, component);
+        const sharedLabel = groupId === undefined || typeof groupId === "number" && !sourceAllowance
+          ? undefined : stageSharedLabels?.get(groupId);
         const clause = compiled?.get(component) ?? clauseForAdministration(component, options);
         const nativeDefault = (style: "short" | "long"): string => {
           const repeat = component.schedule?.recurrence;
@@ -1314,6 +1340,12 @@ export function formatCanonicalCourse(
             alreadyRendered: sharedInstructions!.some(previous => equalStructuredValues(previous, instructionView)),
             rendered: false
           } : undefined;
+          if (sourceAllowance && sharedLabel !== undefined && !customFormatter && display.schedule?.recurrence) {
+            // The label states this original finite allowance once across cuts.
+            // Keep every phase component and all original callback/source facts.
+            const { count: _count, countMax: _countMax, ...recurrence } = display.schedule.recurrence;
+            display = { ...display, schedule: { ...display.schedule, recurrence } };
+          }
           const recognized = formatCanonicalBaseNative(
             display,
             style,

@@ -7543,3 +7543,74 @@ describe("fresh preview values preserve scope technique and provider ownership",
     } finally { registerSigLocalization(original); }
   });
 });
+
+
+describe("finite source allowance previews across phase cuts", () => {
+  const otherTrack = "; instill 1 drop OS daily for 1 day then 2 drops OS daily";
+  const forms = (source: string) => {
+    const parsed = parseSig(source);
+    expect(parsed.input).toBe(source);
+    return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  };
+  it.each([
+    ["capped PRN", "Instill 1 drop OD once as needed for pain, maximum 1 drop per day", 1, undefined],
+    ["uncapped PRN", "Instill 1 drop OD once as needed for pain", 1, undefined],
+    ["timed once", "Instill 1 drop OD once", 1, undefined],
+    ["finite PRN total", "Instill 1 drop OD for 3 doses as needed for pain", 3, undefined],
+    ["finite PRN upper total", "Instill 1 drop OD for up to 3 doses as needed for pain", undefined, 3]
+  ] as const)("labels one original %s allowance without removing its later phase", (_name, primary, count, countMax) => {
+    for (const input of forms(primary + otherTrack)) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const originals = course.stages.map(stage => stage.administrations[0]);
+      expect(originals.map(member => member.sourceMember)).toEqual([0, 0]);
+      expect(originals.map(member => member.schedule?.recurrence?.count)).toEqual([count, count]);
+      expect(originals.map(member => member.schedule?.recurrence?.countMax)).toEqual([countMax, countMax]);
+      for (const style of ["long", "short"] as const) {
+        const text = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        expect(text).toContain(`a total of ${count ?? "up to " + countMax} administration`);
+        expect(text.match(/a total of/g)).toHaveLength(1);
+        expect(text.match(/\(1\)/g)).toHaveLength(3);
+        expect(text).not.toMatch(/drop once(?! daily)\b|drop x1\b|drop 3 times\b/);
+        expect(text).toContain(style === "long" ? "2 drops" : "2 drop");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each([
+    ["unsplit once", "Instill 1 drop OD once as needed for pain; instill 1 drop OS daily"],
+    ["continuing daily", "Instill 1 drop OD daily" + otherTrack],
+    ["separately authored once", "Instill 1 drop OD once then instill 1 drop OD once"]
+  ] as const)("keeps %s outside cross-stage source labels", (_name, source) => {
+    for (const input of forms(source)) {
+      const before = JSON.stringify(input);
+      for (const style of ["long", "short"] as const)
+        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).not.toContain("Schedule sharing");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("keeps every custom formatter default complete with one callback per member", () => {
+    const course = forms("Instill 1 drop OD once as needed for pain" + otherTrack)[0];
+    const before = JSON.stringify(course), defaults: string[] = [];
+    const text = formatSig(course, "long", { locale: "en", realizationMode: "normalized", i18n: {
+      inherit: "en", formatLong: context => {
+        defaults.push(context.defaultText);
+        expect(context.formatDefault("long")).toBe(context.defaultText);
+        return context.defaultText;
+      }
+    } });
+    expect(defaults).toHaveLength(4);
+    expect(defaults.filter(value => /drop once.*right eye/u.test(value))).toHaveLength(2);
+    expect(text).not.toContain("Schedule sharing");
+    expect(JSON.stringify(course)).toBe(before);
+  });
+  it("uses the registered Thai allowance wording for the same source identity", () => {
+    const input = forms("Instill 1 drop OD once as needed for pain" + otherTrack)[2];
+    const before = JSON.stringify(input);
+    const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(text).toContain("ให้ยา 1 ครั้งรวมทั้งชุด");
+    expect(text.match(/\(1\)/g)).toHaveLength(3);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+});

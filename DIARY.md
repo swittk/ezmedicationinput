@@ -17318,3 +17318,10 @@ Seven focused cases failed before correction. Eleven controls cover Apply/Reappl
 The public administration-array scheduler now constructs its course before selecting alternatives. Early row selection had removed the discarded branch identities before the shared course selector could prune only those dependencies from common successors. Untouched native single-stage arrays now use the same selection and dependency owner as full courses; no additional selector or caller repair is introduced.
 
 Three native-array failures reproduced in the existing five source cases. Those cases now also retain the original stage array and verify both branch choices, supply, required concurrent predecessors, nonalternative opposition and input preservation. All five focused cases, all 2,670 scheduling, schedule-family and primary-R6 tests, and strict TypeScript pass.
+
+
+## 2026-11-30 — Label one finite source allowance across global phase cuts
+
+The existing course-preview label pass now recognizes a finite original source member repeated across distinct stages at the same typed phase origin. Its private numeric label identity stays separate from authored shared-count group IDs, which retain precedence. The existing provider-owned shared-allowance wording states the total once. Each ordinary displayed component omits only the already labelled count from a temporary formatting view; every phase component, authored value and custom callback default stays complete. Explicit stage repetitions retain the existing local-allowance guard.
+
+Five focused preview failures reproduced before correction. Ten focused controls now pass for capped/uncapped PRN, timed once, scalar/upper finite totals, native and fresh R5/R6, unsplit and genuinely continuing instructions, separately authored once phases, Thai wording and one complete custom callback per member. Strict TypeScript passes. The consolidated owner suite and packaged/public qualification remain the next gate.
