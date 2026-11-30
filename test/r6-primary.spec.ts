@@ -8586,7 +8586,7 @@ describe("retained header locale selection", () => {
       extension: [{ url: "lang", valueCode: "th" }, { url: "content", valueString: translated }] }] }, step: [] };
   it.each([
     { locale: "th" }, { i18n: { locale: "th" } }, { locale: "en", i18n: { locale: "th" } },
-    { i18n: { inherit: "th" } }
+    { i18n: { inherit: "th" } }, { locale: "en", i18n: { inherit: "th" } }
   ])("uses the existing resolved locale for an independent text-only header: %j", options => {
     const before = JSON.stringify(input), native = importCanonicalCourse(input);
     expect(fromFhir(input, options).longText).toContain(translated);
@@ -9702,4 +9702,91 @@ describe("qualified offsets on unselected alternatives", () => {
     expect(JSON.stringify(input)).toBe(saved);
     expect(JSON.stringify(source)).toBe(before);
   });
+});
+
+
+describe("review6c current FHIR and formatter contracts", () => {
+  it.each([undefined, 15])("preserves a 30-minute upper administration duration with lower bound %s", lower => {
+    const row: FhirDosage = { timing: { repeat: {
+      ...(lower === undefined ? { _duration: { extension: [{
+        url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+      }] } } : { duration: lower }), durationMax: 30, durationUnit: FhirPeriodUnit.Minute
+    } } };
+    const state = parserStateFromFhir(row), canonical = canonicalFromFhir(row);
+    expect(state.primaryClause.schedule).toMatchObject({ administrationDurationMax: 30,
+      administrationDurationUnit: FhirPeriodUnit.Minute });
+    expect(state.primaryClause.schedule?.administrationDuration).toBe(lower);
+    expect(state.primaryClause.schedule?.administrationDurationMax).toBe(canonical.schedule?.administrationDurationMax);
+    const saved = parserStateToFhir(state).timing!.repeat!;
+    expect(saved.durationMax).toBe(30);
+    expect(saved.duration).toBe(lower);
+    if (lower === undefined) expect(saved._duration).toEqual(row.timing!.repeat!._duration);
+  });
+
+  it("converts nested period-maximum Ratio annotations through the R5 quantity codec", () => {
+    const plain = { url: "urn:clinic:limit-note", valueString: "Retain the authored period limit" };
+    const annotation: FhirR6Extension = { url: "urn:clinic:measured-limit", extension: [
+      { url: "measurement", valueQuantity: { value: 4, comparator: "~", unit: "mg" } }
+    ] };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "mg" } }],
+      safety: { doseLimit: [{ scope: "period", valueQuantity: { value: 5, unit: "mg" },
+        period: { value: 1, unit: "d", system: "http://unitsofmeasure.org", code: "d" },
+        extension: [annotation, plain] }] }
+    }] }] };
+    const rows = toFhirR5Dosages(input), limit = rows[0].maxDosePerPeriod![0];
+    const measured = limit.extension!.find(value => value.url === annotation.url)!.extension![0].valueQuantity!;
+    expect(measured.value).toBe(4);
+    expect(measured.comparator).toBeUndefined();
+    expect(getEmaQuantityComparator(measured)).toBe("~");
+    expect(limit.extension).toContainEqual(plain);
+    const restored = toDosageDetails(rows).step![0].component[0].safety!.doseLimit![0];
+    expect(restored.extension).toContainEqual(annotation);
+    expect(restored.extension).toContainEqual(plain);
+  });
+
+  it.each(["first", "last"] as const)("states one shared total when only one choice arm shares the %s unconditional member's allowance", placement => {
+    const member = (clock: string, branchId?: string, shared = true): CanonicalCourse["stages"][number]["administrations"][number] => ({
+      kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      ...(branchId ? { choice: { groupId: "evening-choice", branchId } } : {}),
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, clocks: [clock],
+        ...(shared ? { sharedCount: { groupId: "one-allowance", count: 4 } } : { count: 2 }) } }
+    });
+    const always = member("08:00:00"), alternatives = [member("20:00:00", "a"), member("18:00:00", "b", false)];
+    const input: CanonicalCourse = { kind: "course", stages: [{ administrations: placement === "first"
+      ? [always, ...alternatives] : [...alternatives, always] }] };
+    const text = formatCanonicalCourse(input, "long", { locale: "en" });
+    expect(text.match(/\b4\b/gu)).toHaveLength(1);
+    expect(text).toContain("Choose one:");
+    expect(text).toContain("8:00 am");
+    expect(text).toContain("8:00 pm");
+    expect(text).toContain("6:00 pm");
+    expect(text.match(/\b2\b/gu)).toHaveLength(1);
+  });
+});
+
+
+it("review6c retains an R6 VirtualServiceDetail in the existing typed R5 carrier", () => {
+  const service: FhirR6Extension = { id: "supervised-dose", url: "urn:clinic:supervised-administration",
+    valueVirtualServiceDetail: { channelType: { system: "urn:clinic:channel", code: "video" },
+      addressUrl: "https://clinic.example/administration", additionalInfo: ["https://clinic.example/instructions"],
+      _addressUrl: { id: "authored-link" }, extension: [{ url: "urn:clinic:service-note", valueString: "Call the nurse" }] } };
+  const contact: FhirR6Extension = { url: "urn:clinic:telephone", valueContactPoint: { system: "phone", value: "+1-555-0100" } };
+  const input: FhirR6DosageInstruction = { extension: [service], step: [{ component: [{
+    extension: [service, contact], doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    safety: { doseLimit: [{ scope: "period", valueQuantity: { value: 4, unit: "tab" },
+      period: { value: 1, unit: "d", system: "http://unitsofmeasure.org", code: "d" }, extension: [service] }] }
+  }] }] };
+  const before = JSON.stringify(input), rows = toFhirR5Dosages(input);
+  expect(JSON.stringify(rows)).not.toContain('"valueVirtualServiceDetail":');
+  expect(rows[0].extension).toContainEqual(contact);
+  const returned = toDosageDetails(rows);
+  expect(returned.extension).toContainEqual(service);
+  expect(returned.step![0].component[0].extension).toContainEqual(service);
+  expect(returned.step![0].component[0].extension).toContainEqual(contact);
+  expect(returned.step![0].component[0].safety!.doseLimit![0].extension).toContainEqual(service);
+  const independentlySuppliedR5: FhirDosage = { maxDosePerPeriod: rows[0].maxDosePerPeriod };
+  const importedMaximum = toDosageDetails([independentlySuppliedR5]).step![0].component[0].safety!.doseLimit![0];
+  expect(importedMaximum.extension).toContainEqual(service);
+  expect(JSON.stringify(input)).toBe(before);
 });

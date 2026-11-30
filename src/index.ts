@@ -88,7 +88,7 @@ export function formatCanonicalAdministration(
 /** Select current header wording at the same public boundary for native and raw R6 inputs. */
 function selectedCourseHeaderTranslation(primitive: FhirR6PrimitiveElement | undefined, options?: FormatOptions): string | undefined {
   return getPrimitiveTranslation(primitive,
-    options?.i18n?.locale ?? options?.locale ?? resolveSigLocalization(options?.locale, options?.i18n)?.locale);
+    resolveSigLocalization(options?.locale, options?.i18n)?.locale ?? options?.i18n?.locale ?? options?.locale);
 }
 /** Decode interchange annotations at the public boundary; native composition
  * receives only the selected authored display text and retains the source. */

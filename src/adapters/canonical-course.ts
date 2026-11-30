@@ -566,6 +566,7 @@ export function safetyToWire(
         : { scope: limit.scope, ...(scopeMetadata ? { _scope: scopeMetadata } : {}) };
       const common = {
         ...metadata,
+        ...(metadata.extension ? { extension: quantityAnnotationExtensions(metadata.extension, "r6") } : {}),
         ...scope,
         ...(period ? { period: quantityForR6(period) } : {}),
         ...(limit.text !== undefined ? { text: limit.text } : {}),
@@ -1552,9 +1553,11 @@ export function selectR5Maximum(
 export function periodMaximumToR5(amount: CanonicalMeasure, period: CanonicalMeasure, source?: object): FhirRatio {
   const { scope: _scope, _scope: _scopeMetadata, valueQuantity: _amount, valueInteger: _count, _valueInteger: _countMetadata,
     valueExpression: _expression, period: _period, text: _text, _text: _textMetadata,
-    numerator: _numerator, denominator: _denominator, ...metadata
+    numerator: _numerator, denominator: _denominator, extension, ...metadata
   } = (source ?? {}) as Record<string, unknown>;
-  return { ...metadata, numerator: generalQuantityForR5(amount), denominator: simpleQuantityForR5(period) };
+  return { ...metadata,
+    ...(extension ? { extension: quantityAnnotationExtensions(extension as FhirR6Extension[], "r5") } : {}),
+    numerator: generalQuantityForR5(amount), denominator: simpleQuantityForR5(period) };
 }
 
 /** Write the requested external shape directly from clinical facts. The

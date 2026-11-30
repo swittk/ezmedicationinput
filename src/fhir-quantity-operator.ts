@@ -24,7 +24,7 @@ export const TIMING_OFFSETS_BRIDGE_SHAPE = {
   endOffset: { value: "valueQuantity" }
 } as const;
 const timingOffsetFields = Object.keys(TIMING_OFFSETS_BRIDGE_SHAPE) as Array<keyof typeof TIMING_OFFSETS_BRIDGE_SHAPE>;
-import type { FhirQuantity, FhirR6Quantity, FhirSimpleQuantity,
+import type { FhirExtension, FhirQuantity, FhirR6Quantity, FhirSimpleQuantity,
   FhirR6SimpleQuantity, FhirR6Period, FhirR6Range, FhirR6Timing, FhirR6TimingRepeat, FhirR6Coding, FhirR6CodeableConcept, FhirR6Reference, FhirR6Expression, FhirR6Extension, FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
 
 export const EMA_QUANTITY_COMPARATOR_EXTENSION_URL =
@@ -131,6 +131,64 @@ function editedOperator(
   } };
 }
 
+/** Preserve an unfamiliar field as explicit typed extension content, never an
+ * opaque JSON string. Known FHIR fields use their declared datatype schemas;
+ * this escape hatch only retains future/unrecognized native fields verbatim.
+ * @param url The enclosing field name.
+ * @param value The actual source value; no clinical interpretation is inferred.
+ */
+export function retainField(url: string, value: unknown): FhirExtension {
+  if (typeof value === "string") return { url, valueString: value };
+  if (typeof value === "boolean") return { url, valueBoolean: value };
+  if (typeof value === "number") return { url, valueDecimal: value };
+  const kind = value === null ? "null" : Array.isArray(value) ? "array" : "object";
+  const children: FhirExtension[] = [{ url: "kind", valueCode: kind }];
+  if (Array.isArray(value)) {
+    for (const item of value) children.push(retainField("item", item));
+  } else if (value && typeof value === "object") {
+    for (const key of Object.keys(value)) {
+      const part = (value as Record<string, unknown>)[key];
+      if (part !== undefined) children.push({ url: "field", extension: [
+        { url: "name", valueString: key }, retainField("value", part)
+      ] });
+    }
+  }
+  return { url, extension: children };
+}
+
+/** Restore one retained name/value pair as a literal enumerable field. */
+export function restoreRetainedField(result: Record<string, unknown>, child: FhirR6Extension): void {
+  const name = child.extension?.find(part => part.url === "name")?.valueString;
+  const value = child.extension?.find(part => part.url === "value");
+  if (name !== undefined && value) Object.defineProperty(result, name, {
+    value: readRetainedField(value), enumerable: true, writable: true, configurable: true
+  });
+}
+
+/** Read retained fields without evaluating them or reparsing serialized text.
+ * @param node One preserved field extension.
+ */
+export function readRetainedField(node: FhirR6Extension): unknown {
+  if (node.valueString !== undefined) return node.valueString;
+  if (node.valueBoolean !== undefined) return node.valueBoolean;
+  if (node.valueDecimal !== undefined) return node.valueDecimal;
+  const children = node.extension ?? [];
+  const kind = children.find(child => child.url === "kind")?.valueCode;
+  if (kind === "null") return null;
+  if (kind === "array") return children.filter(child => child.url === "item").map(readRetainedField);
+  const result: Record<string, unknown> = {};
+  for (const child of children) {
+    if (child.url !== "field") continue;
+    restoreRetainedField(result, child);
+  }
+  return result;
+}
+
+/** R5 has no Extension.valueVirtualServiceDetail choice. Keep its literal
+ * current-R6 payload in the existing typed retention representation. */
+const R6_VIRTUAL_SERVICE_DETAIL_R5_URL =
+  "urn:ezmedicationinput:StructureDefinition:r6-virtual-service-detail";
+
 /** Quantity/Duration, Ratio/Range, Period, Reference/CodeableReference, Identifier,
  * Expression, Coding/Concept and their declared primitive annotations share the operator bridge.
  * Other Extension value choices remain opaque. */
@@ -145,11 +203,20 @@ export function quantityAnnotationExtensions(
 ): FhirR6Extension[] {
   let result: FhirR6Extension[] | undefined;
   for (let index = 0; index < source.length; index++) {
-    const item = source[index];
+    const original = source[index];
     // Retired wire values remain literal source, not current annotations.
-    if (item.url === DOSAGE_RECONCILIATION_SOURCE_URL) {
-      result?.push(item);
+    if (original.url === DOSAGE_RECONCILIATION_SOURCE_URL) {
+      result?.push(original);
       continue;
+    }
+    let item = original;
+    if (target === "r5" && item.valueVirtualServiceDetail !== undefined) {
+      const { valueVirtualServiceDetail, ...annotation } = item;
+      item = { ...annotation, extension: [retainField(R6_VIRTUAL_SERVICE_DETAIL_R5_URL, valueVirtualServiceDetail)] };
+    } else if (target === "r6" && item.extension?.length === 1 &&
+        item.extension[0].url === R6_VIRTUAL_SERVICE_DETAIL_R5_URL) {
+      const { extension, ...annotation } = item;
+      item = { ...annotation, valueVirtualServiceDetail: readRetainedField(extension[0]) };
     }
     const quantity = target === "r5" ? quantityForR5(item.valueQuantity) : quantityFromWire(item.valueQuantity);
     const duration = target === "r5" ? quantityForR5(item.valueDuration) : quantityFromWire(item.valueDuration);
@@ -215,7 +282,7 @@ export function quantityAnnotationExtensions(
       if (current === item) current = { ...item };
       current[field] = primitive;
     }
-    if (current !== item) result ??= source.slice(0, index);
+    if (current !== original) result ??= source.slice(0, index);
     result?.push(current);
   }
   return result ?? source;

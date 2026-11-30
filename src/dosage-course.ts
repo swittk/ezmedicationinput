@@ -10,7 +10,8 @@ import {projectNativeR5Course} from "./adapters/r5-course";
 import { cloneStructuredValue, equalStructuredValues } from "./stable-structure";
 import { findSymptomDefinitionByCoding } from "./symptom-terminology";
 import { getDoseQuantityUnit } from "./maps";
-import { DOSAGE_DETAILS_R5_URL, TIMING_OFFSETS_BRIDGE_SHAPE, DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, quantityFromR5, quantityForR6, quantityForR5 as generalQuantityForR5, simpleQuantityForR5, quantityAnnotationExtensions } from "./fhir-quantity-operator";
+import { DOSAGE_DETAILS_R5_URL, TIMING_OFFSETS_BRIDGE_SHAPE, DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, quantityFromR5, quantityForR6, quantityForR5 as generalQuantityForR5, simpleQuantityForR5, quantityAnnotationExtensions, retainField, readRetainedField, restoreRetainedField } from "./fhir-quantity-operator";
+export { retainField, readRetainedField } from "./fhir-quantity-operator";
 import { FhirDayOfWeek, FhirDosage, FhirExtension, FhirR6Extension, FhirQuantity, FhirRatio, FhirR6Dosage, FhirR6DosageCondition, FhirR6DosageInstruction, FhirR6DosageStep, FhirR6DosageInstructionInput, FhirR6DosageSafety, FhirR6DoseLimit, FhirR6Quantity, FhirR6TimingRepeat, FhirTimingRepeat, MedicationCondition, EzDosage, EzCourseMetadata, EzCourseStep } from "./types";
 
 /** R5 and R6 tim-8 requires the lower-count Element beside countMax, not a numeric
@@ -2578,59 +2579,6 @@ const PREDICATE: Record<string, BridgeField> = {
 };
 PREDICATE.condition = { fields: PREDICATE };
 PREDICATE.conditions = { fields: PREDICATE, repeated: true };
-
-/** Preserve an unfamiliar field as explicit typed extension content, never an
- * opaque JSON string. Known FHIR fields use the named datatype schemas above;
- * this escape hatch only retains future/unrecognized native fields verbatim.
- * @param url The enclosing field name.
- * @param value The actual source value; no clinical interpretation is inferred.
- */
-export function retainField(url: string, value: unknown): FhirExtension {
-  if (typeof value === "string") return { url, valueString: value };
-  if (typeof value === "boolean") return { url, valueBoolean: value };
-  if (typeof value === "number") return { url, valueDecimal: value };
-  const kind = value === null ? "null" : Array.isArray(value) ? "array" : "object";
-  const children: FhirExtension[] = [{ url: "kind", valueCode: kind }];
-  if (Array.isArray(value)) {
-    for (const item of value) children.push(retainField("item", item));
-  } else if (value && typeof value === "object") {
-    for (const key of Object.keys(value)) {
-      const part = (value as Record<string, unknown>)[key];
-      if (part !== undefined) children.push({ url: "field", extension: [
-        { url: "name", valueString: key }, retainField("value", part)
-      ] });
-    }
-  }
-  return { url, extension: children };
-}
-
-/** Restore one retained name/value pair as a literal enumerable field. */
-function restoreRetainedField(result: Record<string, unknown>, child: FhirR6Extension): void {
-  const name = child.extension?.find(part => part.url === "name")?.valueString;
-  const value = child.extension?.find(part => part.url === "value");
-  if (name !== undefined && value) Object.defineProperty(result, name, {
-    value: readRetainedField(value), enumerable: true, writable: true, configurable: true
-  });
-}
-
-/** Read retained fields without evaluating them or reparsing serialized text.
- * @param node One preserved field extension.
- */
-export function readRetainedField(node: FhirR6Extension): unknown {
-  if (node.valueString !== undefined) return node.valueString;
-  if (node.valueBoolean !== undefined) return node.valueBoolean;
-  if (node.valueDecimal !== undefined) return node.valueDecimal;
-  const children = node.extension ?? [];
-  const kind = children.find(child => child.url === "kind")?.valueCode;
-  if (kind === "null") return null;
-  if (kind === "array") return children.filter(child => child.url === "item").map(readRetainedField);
-  const result: Record<string, unknown> = {};
-  for (const child of children) {
-    if (child.url !== "field") continue;
-    restoreRetainedField(result, child);
-  }
-  return result;
-}
 
 /** Map a typed object into named FHIR children. Unfamiliar Extension objects are
  * copied intact under their source slot, including their original URLs/types.

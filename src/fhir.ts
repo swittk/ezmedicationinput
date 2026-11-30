@@ -2482,7 +2482,8 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
   const administrationDurationMarker = repeat?.extension?.find(
     extension => extension.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL);
   const administrationDuration = parseTimingAdministrationDuration(administrationDurationMarker, repeat);
-  if (repeat?.duration !== undefined && repeat.durationUnit || administrationDuration) {
+  if (repeat?.duration !== undefined || repeat?.durationMax !== undefined ||
+      repeat?.durationUnit !== undefined || administrationDuration) {
     state.primaryClause.schedule = {
       ...(state.primaryClause.schedule ?? {}),
       administrationDuration: administrationDuration?.range ? undefined : repeat?.duration ?? administrationDuration?.value,

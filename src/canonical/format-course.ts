@@ -372,7 +372,7 @@ export function formatCourseChoices<T>(
   if (members.length === 1 && !choiceOf(members[0])) return memberText(render(members[0]));
   type RenderedMember = { text: string; sharedGroup?: string };
   let sharedCounts: Map<string, NonNullable<CanonicalScheduleExpr["sharedCount"]>> | undefined;
-  const groupMembers = (items: readonly RenderedMember[], outerGroup?: string): string[] => {
+  const groupMembers = (items: readonly RenderedMember[], suppressedGroups?: ReadonlySet<string>): string[] => {
     const slots: Array<RenderedMember | { group: string }> = [];
     const groups = new Map<string, string[]>();
     for (const item of items) {
@@ -393,7 +393,7 @@ export function formatCourseChoices<T>(
       else {
         const group = groups.get(slot.group)!;
         const body = joinMembers(group);
-        const shared = !memberFormatOverride && slot.group !== outerGroup ? sharedCounts?.get(slot.group) : undefined;
+        const shared = !memberFormatOverride && !suppressedGroups?.has(slot.group) ? sharedCounts?.get(slot.group) : undefined;
         const labelled = shared ? formatSharedAdministration(body, shared, localization) : body;
         output.push(group.length > 1 ? "(" + labelled + ")" : labelled);
       }
@@ -457,7 +457,7 @@ export function formatCourseChoices<T>(
       if (!common) outerGroup = undefined;
     }
     for (const [branchId, branch] of branches) {
-      const text = (hasSharedGroups ? groupMembers(branch, outerGroup) : branch.map(item => item.text)).join(separator);
+      const text = (hasSharedGroups ? groupMembers(branch, unconditionalSharedGroups) : branch.map(item => item.text)).join(separator);
       if (!text) continue;
       if (body) body += labels ? separator : words.anySeparator;
       const grouped = branch.length > 1 ? "(" + text + ")" : text;
