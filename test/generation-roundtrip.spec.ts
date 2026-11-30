@@ -3774,8 +3774,10 @@ describe("round39 external interchange ownership and positional primitives", () 
       for (const current of [output.fhir[0], output.fhirNext.step![0].component[0]]) {
         const active = current.timing!.repeat!.extension!.find(item => item.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL)!;
         expect(active.id).toBe("duration-range");
-        expect(active.valueRange!.low).toMatchObject({ value: 90, unit: "min" });
-        expect(active.valueRange!.high).toEqual(high);
+        expect(active.valueRange).toBeUndefined();
+        expect(active.extension?.find(item => item.url === "low")?.valueQuantity)
+          .toMatchObject({ value: 90, unit: "min" });
+        expect(active.extension?.find(item => item.url === "high")?.valueQuantity).toEqual(high);
         expect(current.timing!.repeat!.duration).toBeUndefined();
       }
       input = save === 1 ? output.fhir[0] : output.fhirNext;

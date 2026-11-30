@@ -7723,6 +7723,7 @@ function prepareMaximumSupplyTiming(dosage: CanonicalAdministration, preserveCad
   periodMinimum: boolean;
   infusionDurationMaximum: boolean;
 } {
+  const authoredMinimumPeriod = dosage.schedule?.recurrence?.period;
   dosage = prepareTimingCodeCadence(dosage);
   const repeat = dosage.schedule?.recurrence;
   if (!repeat)
@@ -7776,8 +7777,10 @@ function prepareMaximumSupplyTiming(dosage: CanonicalAdministration, preserveCad
   }
   const period = positiveNumber(repeat.period);
   const periodMax = positiveNumber(repeat.periodMax);
-  if (periodMax && (!period || periodMax >= period) && periodMax !== period &&
-      !dosage.schedule?.explicitEvents?.length) {
+  // A code can complete the execution copy at the authored upper endpoint;
+  // it does not turn an upper-only constraint into an authored exact interval.
+  if (periodMax && (!period || periodMax >= period) &&
+      (periodMax !== period || authoredMinimumPeriod === undefined) && !dosage.schedule?.explicitEvents?.length) {
     // Only a lower interval endpoint bounds maximum supply. A compatible
     // declared timing code can independently supply that exact cadence; an
     // upper-only constraint remains preserved without selecting its endpoint.

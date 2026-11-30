@@ -2973,8 +2973,11 @@ it("keeps an explicitly added upper duration endpoint with its authored unit and
     const saved = toFhirR5Dosages(wire);
     const marker = saved[0].timing!.repeat!.extension!.find(item => item.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL)!;
     expect(marker.id).toBe("authored-duration");
-    expect(marker.valueRange?.low).toMatchObject({ value: 90, unit: "min" });
-    expect(marker.valueRange?.high).toMatchObject({ value: 2, unit: "h" });
+    expect(marker.valueRange).toBeUndefined();
+    expect(marker.extension?.find(item => item.url === "low")?.valueQuantity)
+      .toMatchObject({ value: 90, unit: "min" });
+    expect(marker.extension?.find(item => item.url === "high")?.valueQuantity)
+      .toMatchObject({ value: 2, unit: "h" });
     expect(saved[0].timing!.repeat!.durationMax).toBeUndefined();
     wire = toDosageDetails(JSON.parse(JSON.stringify(saved)));
   }
