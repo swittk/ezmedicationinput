@@ -4156,23 +4156,23 @@ interface ChronologicalCapPolicy {
   caps: ExecutableQuantityCap[];
   heads: number[];
   range?: ExecutableDoseRange;
-}
-interface ChronologicalCapLedger {
-  caps: ExecutableQuantityCap[];
-  times: number[];
-  heads: number[];
-  /** Member period policies share the committed history and group count. */
-  memberCaps?: Map<string, ChronologicalCapPolicy>;
-  mixedRangePolicy?: boolean;
-  range?: ExecutableDoseRange;
-  rangePlan?: TimedRangeLedger;
-  quantityPrefix?: number[];
-  remainingQuantity?: number;
   occurrence?: CanonicalOccurrenceCapExpr;
   occurrenceKey?: string;
   occurrenceUsed: number;
+  /** Generated occurrences belong to this member, unlike shared quantities. */
+  occurrenceTimes?: number[];
   /** Supplied actual doses grouped once, not rescanned for every bucket. */
   priorByBucket?: Map<string, number[]>;
+}
+interface ChronologicalCapLedger extends ChronologicalCapPolicy {
+  times: number[];
+  /** Member period policies share the committed history and group count. */
+  memberCaps?: Map<string, ChronologicalCapPolicy>;
+  memberOccurrence?: boolean;
+  mixedRangePolicy?: boolean;
+  rangePlan?: TimedRangeLedger;
+  quantityPrefix?: number[];
+  remainingQuantity?: number;
 }
 function upperBoundTimestamp(sorted: readonly number[], target: number): number {
   let low = 0,
@@ -4201,7 +4201,8 @@ interface ChronologicalAcceptor {
 function maximumTimedRangePlan(
   ledger: TimedRangeLedger, sourceRange: ExecutableDoseRange, priorTimes: readonly number[],
   zone: string, from: number,
-  rangeFor?: (event: UncommittedCycleEvent) => ExecutableDoseRange
+  rangeFor?: (event: UncommittedCycleEvent) => ExecutableDoseRange,
+  memberPolicies?: ReadonlyMap<string, ChronologicalCapPolicy>
 ): UncommittedCycleEvent[] {
   const candidates = ledger.candidates;
   if (!candidates.length) return [];
@@ -4214,7 +4215,7 @@ function maximumTimedRangePlan(
     }
     return result;
   };
-  const authoredOccurrence = getTimingOccurrenceCap(candidates[0].member.schedule?.recurrence);
+  const authoredOccurrence = memberPolicies ? undefined : getTimingOccurrenceCap(candidates[0].member.schedule?.recurrence);
   const rollingOccurrence = elapsedOccurrencePeriod(authoredOccurrence);
   const occurrence = rollingOccurrence ? undefined : authoredOccurrence;
   const lifetimeUpper = range.maximum === undefined ? undefined : Math.min(range.maximum,
@@ -4222,7 +4223,7 @@ function maximumTimedRangePlan(
   // With only a lifetime allowance, accepted complete-dose slots already
   // attain the count bound. Prove their uniform amount before preparing
   // rolling-window partitions or search state; selected events are chronological.
-  if (lifetimeUpper !== undefined && !rangeFor && !range.caps.length && !authoredOccurrence && !priorTimes.length &&
+  if (lifetimeUpper !== undefined && !rangeFor && !range.caps.length && !authoredOccurrence && !memberPolicies && !priorTimes.length &&
       (!ledger.selected.length || ledger.selected[0].at >= from)) {
     const uniform = uniformRangeQuantity(ledger.selected.length, range, lifetimeUpper);
     if (uniform && uniform.count === ledger.selected.length)
@@ -4240,8 +4241,15 @@ function maximumTimedRangePlan(
   }
   const futureCounts = new Map<CycleCountAllowance, number>();
   let calendarCounts: Map<CycleCountAllowance, { future: number; past: number }> | undefined;
-  const futureBuckets = occurrence ? new Map<string, number>() : undefined;
+  const futureBuckets = occurrence || memberPolicies ? new Map<string, number>() : undefined;
+  const memberBucketMaximums = memberPolicies ? new Map<string, number>() : undefined;
   const capPartitions: Array<{ width: number; maximum: number; bucket: number; slots: number; last: number; total: number }> = [];
+  const memberPartitions = memberPolicies ? new Map<string, typeof capPartitions[number]>() : undefined;
+  if (memberPolicies) for (const [key, policy] of memberPolicies) {
+    const width = elapsedOccurrencePeriod(policy.occurrence);
+    if (width) memberPartitions!.set(key, { width, maximum: policy.occurrence!.max * range.high,
+      bucket: 0, slots: 0, last: 0, total: 0 });
+  }
   // A member-specific cap constrains its own event, not every event in the
   // group. Only a common policy can provide this global partition bound.
   for (const cap of rangeFor ? [] : range.caps) {
@@ -4257,11 +4265,34 @@ function maximumTimedRangePlan(
     return Math.min(partition.slots * range.high, Math.max(0, partition.maximum - recorded));
   };
   let firstFuture = Infinity;
+  const addPartitionSlot = (partition: typeof capPartitions[number], at: number) => {
+    const bucket = Math.floor((at - firstFuture) / partition.width);
+    if (bucket !== partition.bucket) {
+      partition.total += partitionSupply(partition);
+      partition.bucket = bucket;
+      partition.slots = 0;
+    }
+    partition.slots++;
+    partition.last = at;
+  };
+  const civilBucket = (event: UncommittedCycleEvent) => {
+    const policy = memberPolicies?.get(event.key);
+    const local = memberPolicies ? policy?.occurrence : occurrence;
+    if (!local || elapsedOccurrencePeriod(local)) return "";
+    const civil = occurrenceCapBucketKey(new Date(event.at), local, zone);
+    if (!memberPolicies) return civil;
+    const key = `${event.key}:${civil}`;
+    memberBucketMaximums!.set(key, local.max);
+    const actual = policy?.priorByBucket?.get(civil);
+    if (actual) priorBuckets.set(key, actual);
+    return key;
+  };
   for (const event of candidates) {
-    const bucket = occurrence ? occurrenceCapBucketKey(new Date(event.at), occurrence, zone) : "";
+    const bucket = civilBucket(event);
+    const memberPartition = memberPartitions?.get(event.key);
     if (event.at >= from) {
       futureCounts.set(cycleCountAllowance(event.quota), (futureCounts.get(cycleCountAllowance(event.quota)) ?? 0) + 1);
-      if (futureBuckets) futureBuckets.set(bucket, (futureBuckets.get(bucket) ?? 0) + 1);
+      if (futureBuckets && !memberPartition) futureBuckets.set(bucket, (futureBuckets.get(bucket) ?? 0) + 1);
       firstFuture = Math.min(firstFuture, event.at);
       if (event.calendarAllowance) {
         const counts = (calendarCounts ??= new Map()).get(event.calendarAllowance) ?? { future: 0, past: 0 };
@@ -4270,16 +4301,8 @@ function maximumTimedRangePlan(
       }
       // Every partition spans less than a rolling window. Its supply is
       // bounded by both the cap and its actual available dose slots.
-      for (const partition of capPartitions) {
-        const bucket = Math.floor((event.at - firstFuture) / partition.width);
-        if (bucket !== partition.bucket) {
-          partition.total += partitionSupply(partition);
-          partition.bucket = bucket;
-          partition.slots = 0;
-        }
-        partition.slots++;
-        partition.last = event.at;
-      }
+      for (const partition of capPartitions) addPartitionSlot(partition, event.at);
+      if (memberPartition) addPartitionSlot(memberPartition, event.at);
     }
     buckets.push(bucket);
     const actual = priorBuckets.get(bucket);
@@ -4295,8 +4318,8 @@ function maximumTimedRangePlan(
     pastQuotaCounts.set(cycleCountAllowance(event.quota), (pastQuotaCounts.get(cycleCountAllowance(event.quota)) ?? 0) + 1);
     const calendar = event.calendarAllowance && calendarCounts?.get(event.calendarAllowance);
     if (calendar) calendar.past++;
-    if (occurrence) {
-      const bucket = occurrenceCapBucketKey(new Date(event.at), occurrence, zone);
+    const bucket = civilBucket(event);
+    if (bucket) {
       pastBucketCounts ??= new Map();
       pastBucketCounts.set(bucket, (pastBucketCounts.get(bucket) ?? 0) + 1);
     }
@@ -4320,13 +4343,16 @@ function maximumTimedRangePlan(
     }
     upper = Math.min(upper, calendarUpper + otherSlots * range.high);
   }
-  if (occurrence && futureBuckets) {
+  if (futureBuckets) {
     let occurrenceUpper = 0;
     for (const [bucket, count] of futureBuckets) {
-      const remaining = Math.max(0, occurrence.max - (priorBuckets.get(bucket)?.length ?? 0) -
+      const maximum = occurrence?.max ?? memberBucketMaximums?.get(bucket) ?? Infinity;
+      const remaining = Math.max(0, maximum - (priorBuckets.get(bucket)?.length ?? 0) -
         (pastBucketCounts?.get(bucket) ?? 0));
       occurrenceUpper += Math.min(count, remaining) * range.high;
     }
+    if (memberPartitions) for (const partition of memberPartitions.values())
+      occurrenceUpper += partition.total + partitionSupply(partition);
     upper = Math.min(upper, occurrenceUpper);
   }
   for (const partition of capPartitions)
@@ -4431,15 +4457,17 @@ function maximumTimedRangePlan(
       const calendar = event.calendarAllowance, calendarCount = calendar ? usedQuota.get(calendar) ?? 0 : 0;
       const calendarMax = calendar ? ledger.quotas.get(calendar) : undefined;
       const bucketCount = usedBucket.get(bucket) ?? 0;
+      const candidateOccurrence = memberPolicies ? memberPolicies.get(event.key)?.occurrence : authoredOccurrence;
       let occurrenceUsed = bucketCount + supplied[index];
-      if (rollingOccurrence) {
-        const since = quantityCapWindowStart(new Date(event.at), authoredOccurrence!, zone);
+      if (elapsedOccurrencePeriod(candidateOccurrence)) {
+        const since = quantityCapWindowStart(new Date(event.at), candidateOccurrence!, zone);
         occurrenceUsed = upperBoundTimestamp(priorTimes, event.at) - upperBoundTimestamp(priorTimes, since);
-        for (let prior = chosen.length - 1; prior >= 0 && chosen[prior].at > since; prior--) occurrenceUsed++;
+        for (let prior = chosen.length - 1; prior >= 0 && chosen[prior].at > since; prior--)
+          if (!memberPolicies || chosen[prior].key === event.key) occurrenceUsed++;
       }
       if ((quotaMax === undefined || quotaCount < quotaMax) &&
           (calendarMax === undefined || calendarCount < calendarMax) &&
-          (!authoredOccurrence || occurrenceUsed < authoredOccurrence.max)) {
+          (!candidateOccurrence || occurrenceUsed < candidateOccurrence.max)) {
         chosen.push(event); usedQuota.set(quota, quotaCount + 1); usedBucket.set(bucket, bucketCount + 1);
         if (calendar) usedQuota.set(calendar, calendarCount + 1);
         const plan = consider(chosen);
@@ -4477,6 +4505,17 @@ function chronologicalCapAcceptor(
 ): ChronologicalAcceptor {
   const ledgers = new Map<string, ChronologicalCapLedger>();
   let hasRanges = false;
+  const priorOccurrenceBuckets = (occurrence: CanonicalOccurrenceCapExpr | undefined) => {
+    if (!occurrence || elapsedOccurrencePeriod(occurrence) || !prior.length) return undefined;
+    const buckets = new Map<string, number[]>();
+    for (const timestamp of prior) {
+      const bucket = occurrenceCapBucketKey(new Date(timestamp), occurrence, zone);
+      let values = buckets.get(bucket);
+      if (!values) buckets.set(bucket, (values = []));
+      values.push(timestamp);
+    }
+    return buckets;
+  };
   const ensureState = (event: UncommittedCycleEvent): ChronologicalCapLedger => {
     const key = event.quota.shared?.key ?? event.key;
     let state = ledgers.get(key);
@@ -4499,16 +4538,7 @@ function chronologicalCapAcceptor(
       const occurrence = getTimingOccurrenceCap(event.member.schedule?.recurrence);
       const rollingOccurrence = elapsedOccurrencePeriod(occurrence);
       if (rollingOccurrence) caps = [...caps, occurrence!];
-      let priorByBucket: Map<string, number[]> | undefined;
-      if (occurrence && !rollingOccurrence && prior.length) {
-        priorByBucket = new Map();
-        for (const timestamp of prior) {
-          const bucket = occurrenceCapBucketKey(new Date(timestamp), occurrence, zone);
-          let values = priorByBucket.get(bucket);
-          if (!values) priorByBucket.set(bucket, (values = []));
-          values.push(timestamp);
-        }
-      }
+      const priorByBucket = priorOccurrenceBuckets(occurrence);
       state = {
         caps,
         times: [],
@@ -4521,8 +4551,12 @@ function chronologicalCapAcceptor(
         occurrenceUsed: 0,
         priorByBucket,
       };
-      if (event.quota.shared)
-        state.memberCaps = new Map([[event.key, { caps, heads: state.heads, range }]]);
+      if (event.quota.shared) {
+        state.memberOccurrence = Boolean(occurrence);
+        state.memberCaps = new Map([[event.key, { caps, heads: state.heads, range,
+          occurrence, occurrenceUsed: 0, priorByBucket,
+          occurrenceTimes: rollingOccurrence ? [] : undefined }]]);
+      }
       ledgers.set(key, state);
     }
     return state;
@@ -4536,9 +4570,13 @@ function chronologicalCapAcceptor(
     const range = authoredRange && state.range
       ? rangeInComparisonUnit(authoredRange, state.range.unit, context) : authoredRange;
     const quantityCaps = range?.caps ?? executableQuantityCaps(event.member, context, false, requireExactPeriod);
-    const caps = elapsedOccurrencePeriod(state.occurrence) ? [...quantityCaps, state.occurrence!] : quantityCaps;
-    policy = { caps, heads: new Array(caps.length).fill(0), range };
+    const occurrence = getTimingOccurrenceCap(event.member.schedule?.recurrence);
+    const rollingOccurrence = elapsedOccurrencePeriod(occurrence);
+    const caps = rollingOccurrence ? [...quantityCaps, occurrence!] : quantityCaps;
+    policy = { caps, heads: new Array(caps.length).fill(0), range, occurrence, occurrenceUsed: 0,
+      priorByBucket: priorOccurrenceBuckets(occurrence), occurrenceTimes: rollingOccurrence ? [] : undefined };
     state.memberCaps.set(event.key, policy);
+    state.memberOccurrence ||= Boolean(occurrence);
     if (range && state.range) {
       const priorRange = state.range;
       const differentBounds = range.low !== priorRange.low || range.high !== priorRange.high ||
@@ -4598,7 +4636,7 @@ function chronologicalCapAcceptor(
         const witness = shared.rangeWitness;
         if (witness && witness.remaining > 0) {
           const at = new Date(event.at), after = witness.after ?? -Infinity;
-          const occurrence = state.occurrence;
+          const occurrence = policy.occurrence;
           if (memberRange && rangeDoseFits(witness.quantity, memberRange) &&
               (memberRange.strictHigh ? witness.quantity < memberRange.high : witness.quantity <= memberRange.high) &&
               (quantityCaps ?? []).every(cap => {
@@ -4623,20 +4661,21 @@ function chronologicalCapAcceptor(
     const quantity = memberRange?.low;
     if (memberRange && state.remainingQuantity !== undefined && at >= from &&
         !rangeDoseFits(state.remainingQuantity, memberRange)) return false;
-    const occurrence = state.occurrence;
+    const occurrence = policy.occurrence;
     const rollingOccurrence = elapsedOccurrencePeriod(occurrence);
     const date = caps.length || occurrence ? new Date(at) : undefined;
     for (let index = 0; index < caps.length; index++) {
       const cap = caps[index],
         since = quantityCapWindowStart(date!, cap, zone);
+      const times = cap === occurrence && policy.occurrenceTimes ? policy.occurrenceTimes : state.times;
       let head = heads[index];
       if (cap.periodUnit === DurationUnit.Month || cap.periodUnit === DurationUnit.Year) {
         // Clamping March 30/31 back into February can move this cutoff
         // backwards. Membership is reversible; elapsed-window heads remain
         // amortized O(1) and never pay a binary search.
-        head = upperBoundTimestamp(state.times, since);
+        head = upperBoundTimestamp(times, since);
       } else {
-        while (head < state.times.length && state.times[head] <= since) head++;
+        while (head < times.length && times[head] <= since) head++;
       }
       heads[index] = head;
       const previously = prior.length
@@ -4648,20 +4687,20 @@ function chronologicalCapAcceptor(
         const available = cap.max - used;
         if (cap.strict || memberRange.strictLow || memberRange.low === 0
           ? available <= memberRange.low + 1e-10 : available < memberRange.low - 1e-10) return false;
-      } else if (state.times.length - head + previously >= cap.max) return false;
+      } else if (times.length - head + previously >= cap.max) return false;
     }
     if (occurrence && !rollingOccurrence) {
       const bucket = occurrenceCapBucketKey(date!, occurrence, zone);
-      if (state.occurrenceKey !== bucket) {
-        state.occurrenceKey = bucket;
-        state.occurrenceUsed = 0;
+      if (policy.occurrenceKey !== bucket) {
+        policy.occurrenceKey = bucket;
+        policy.occurrenceUsed = 0;
       }
       // Recorded administrations reserve their whole civil occurrence bucket.
       // Nominal replay must not spend that allowance before the recorded clock.
       // Rolling quantity windows above continue to use actual timestamps.
-      const supplied = state.priorByBucket?.get(bucket);
+      const supplied = policy.priorByBucket?.get(bucket);
       const past = supplied?.length ?? 0;
-      if (state.occurrenceUsed + past >= occurrence.max) return false;
+      if (policy.occurrenceUsed + past >= occurrence.max) return false;
     }
     if (allowance.remaining !== undefined) allowance.remaining--;
     if (event.calendarAllowance?.remaining !== undefined) event.calendarAllowance.remaining--;
@@ -4692,7 +4731,8 @@ function chronologicalCapAcceptor(
         }
       }
     }
-    if (occurrence && !rollingOccurrence) state.occurrenceUsed++;
+    if (occurrence && !rollingOccurrence) policy.occurrenceUsed++;
+    if (rollingOccurrence && policy.occurrenceTimes) policy.occurrenceTimes.push(at);
     return true;
   };
   return Object.assign(accept, { wantsRangeCandidate(event: UncommittedCycleEvent): boolean {
@@ -4706,7 +4746,8 @@ function chronologicalCapAcceptor(
     const selected = events.filter(event => !ledgers.get(event.quota.shared?.key ?? event.key)?.rangePlan && event.at >= from);
     for (const state of ledgers.values()) if (state.rangePlan)
       selected.push(...maximumTimedRangePlan(state.rangePlan, state.range!, prior, zone, from,
-        state.mixedRangePolicy ? event => state.memberCaps!.get(event.key)!.range! : undefined));
+        state.mixedRangePolicy ? event => state.memberCaps!.get(event.key)!.range! : undefined,
+        state.memberOccurrence ? state.memberCaps : undefined));
     selected.sort((a, b) => a.at - b.at || a.serial - b.serial);
     return selected;
   } });

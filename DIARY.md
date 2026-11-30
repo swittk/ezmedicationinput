@@ -17272,3 +17272,10 @@ Four normalized rate-maximum variants failed before correction. Nine ordinary so
 Execution now removes only known discarded source-member identities from a common successor's phase dependencies when it resolves an explicit branch choice. Retained concurrent predecessors and all other dependencies remain required. The ordinary no-choice path still returns the original course without allocation, and authored courses/FHIR retain both alternatives and their full dependency data.
 
 Three ordinary parallel-choice regressions failed before the correction. Five public source cases cover both selections, unequal branch counts, required concurrent doses, ordinary sequential choice and all-required nonalternative predecessors in native and fresh R5/R6 views. All five focused cases, all 2,644 scheduling, schedule-family and primary-R6 tests, and strict TypeScript checking pass.
+
+
+## 2026-11-30 — Keep occurrence limits local within shared allowances
+
+A shared total count no longer makes the first administration's occurrence limit a group policy. The existing chronological allowance owner keeps generated civil-bucket counters and rolling occurrence history with each member, while quantity history and the finite group allowance remain shared. The existing ranged-dose planner consumes those same member policies for civil bounds, rolling partitions and candidate admission. Uncapped members retain their own available opportunities, and different member quantity bounds continue through the existing allocator.
+
+Eight fresh-FHIR scalar/ranged cases failed before correction; four opposing cases already passed. The retained suite covers both member orders, daily and twenty-four-hour occurrence windows, no-cap and no-shared controls, native/fresh R5/R6 input preservation, twenty-day courses and unequal dose endpoints. All 36 focused sibling controls, all 2,662 scheduling/schedule-family/primary-R6 tests and strict TypeScript checking pass. No new scheduling or quantity solver is introduced.

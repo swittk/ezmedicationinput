@@ -8569,3 +8569,80 @@ describe("selected alternatives retain common successor dependencies", () => {
     }
   });
 });
+
+
+describe("shared allowances retain member-local occurrence limits", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  const configurations = [
+    { name: "capped first civil", first: true, unit: "d" },
+    { name: "capped first elapsed", first: true, unit: "h" },
+    { name: "uncapped first civil", first: false, unit: "d" },
+    { name: "uncapped first elapsed", first: false, unit: "h" },
+    { name: "no local cap", first: false, unit: "d", noCap: true },
+    { name: "independent local cap", first: false, unit: "d", noShared: true },
+  ];
+  for (const ranged of [false, true]) it.each(configurations)(`$name (${ranged ? "range" : "scalar"})`, fixture => {
+    const make = (times: string[], capped: boolean): FhirDosage => ({
+      sequence: 1, asNeeded: true,
+      doseAndRate: [ranged ? { doseRange: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }
+        : { doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: times.length, period: 1, periodUnit: Unit.Day, timeOfDay: times,
+        extension: [
+          ...(fixture.noShared ? [] : [{ url: "urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count",
+            extension: [{ url: "groupId", valueString: "allowance" }, { url: "count", valueInteger: 4 }] }]),
+          ...(capped && !fixture.noCap ? [{ url: TIMING_OCCURRENCE_CAP_EXTENSION_URL,
+            extension: [{ url: "max", valueInteger: 1 }, { url: "period", valueQuantity: {
+              value: fixture.unit === "h" ? 24 : 1, unit: fixture.unit, code: fixture.unit, system: "http://unitsofmeasure.org" } }] }] : []),
+        ] } },
+    });
+    const capped = make(fixture.first ? ["07:00:00", "20:00:00"] : ["09:00:00", "20:00:00"], true);
+    const free = make(fixture.first ? ["09:00:00"] : ["07:00:00"], false);
+    const r5 = fixture.first ? [capped, free] : [free, capped];
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(r5)));
+    const r6 = projectCanonicalCourse(course).fhirNext;
+    const expected = (fixture.noCap ? ["01T07", "01T09", "01T20", "02T07"] : ["01T07", "01T09", "02T07", "02T09"])
+      .map(time => `2027-01-${time}:00:00+00:00`);
+    for (const input of [course, JSON.parse(JSON.stringify(r5)), JSON.parse(JSON.stringify(r6))]) {
+      const before = JSON.stringify(input);
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual(expected);
+      for (const days of [1, 2]) expect(calculateTotalUnits({ dosage: input, ...query,
+        durationValue: days, durationUnit: "d" })).toMatchObject({
+          totalUnits: (days === 1 ? fixture.noCap ? 3 : 2 : 4) * (ranged ? 2 : 1), quantityKind: "maximum" });
+      const members = importCanonicalCourse(input).stages.flatMap(step => step.administrations);
+      expect(members.filter(member => member.schedule?.recurrence?.occurrenceCap)).toHaveLength(fixture.noCap ? 0 : 1);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("shared member occurrence limits in range allocation", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    { unit: "d", first: true, days: 20, unequal: false, total: 80 },
+    { unit: "h", first: true, days: 20, unequal: false, total: 80 },
+    { unit: "d", first: false, days: 20, unequal: false, total: 80 },
+    { unit: "h", first: false, days: 20, unequal: false, total: 80 },
+    { unit: "d", first: true, days: 1, unequal: true, total: 6 },
+    { unit: "h", first: false, days: 1, unequal: true, total: 6 },
+  ])("$unit cap, first=$first, days=$days, unequal=$unequal", config => {
+    const make = (capped: boolean): FhirDosage => ({ sequence: 1, asNeeded: true,
+      doseAndRate: [{ doseRange: { low: { value: 1, unit: "tab" }, high: { value: config.unequal && !capped ? 4 : 2, unit: "tab" } } }],
+      timing: { repeat: { frequency: capped ? 2 : 1, period: 1, periodUnit: Unit.Day,
+        timeOfDay: capped ? [config.first ? "07:00:00" : "09:00:00", "20:00:00"] : [config.first ? "09:00:00" : "07:00:00"],
+        extension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count", extension: [
+          { url: "groupId", valueString: "long-allowance" }, { url: "countMax", valueInteger: 100 }] },
+          ...(capped ? [{ url: TIMING_OCCURRENCE_CAP_EXTENSION_URL, extension: [{ url: "max", valueInteger: 1 },
+            { url: "period", valueQuantity: { value: config.unit === "h" ? 24 : 1, unit: config.unit, code: config.unit,
+              system: "http://unitsofmeasure.org" } }] }] : [])] } } });
+    const r5 = config.first ? [make(true), make(false)] : [make(false), make(true)];
+    const course = importCanonicalCourse(r5), r6 = projectCanonicalCourse(course).fhirNext;
+    for (const dosage of [r5, course, r6]) {
+      const before = JSON.stringify(dosage);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: config.days, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: config.total, quantityKind: "maximum" });
+      expect(nextDueDoses(dosage, { ...query, limit: config.days * 2 })).toHaveLength(config.days * 2);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+});
