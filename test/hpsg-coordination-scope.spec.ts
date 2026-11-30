@@ -7101,3 +7101,61 @@ describe("selected provider circumstantial guard admission", () => {
     }
   });
 });
+
+
+describe("repeated markers before independent guarded administrations", () => {
+  const first = { kind: "measurement", name: "sbp", operation: "gt", value: 160 };
+  const heart = { kind: "measurement", name: "heart rate", operation: "lt", value: 90 };
+  const second = { kind: "measurement", name: "sbp", operation: "gt", value: 180 };
+  const both = { kind: "all", conditions: [first, heart] };
+  const fallback = { kind: "not", condition: second };
+  const singleGuard = "only if SBP > 160", combinedGuard = singleGuard + " and only if heart rate < 90";
+  const later = " and take 2 tablets at 20:00 only if SBP > 180, otherwise take 1 tablet at 20:00";
+  const fixtures = [
+    { name: "repeated Boolean marker", source: "Take 1 tablet at 08:00 " + combinedGuard,
+      amounts: [1], clocks: [["08:00:00"]], predicates: [both], truths: [true], guards: [combinedGuard] },
+    { name: "independent administration", source: "Take 1 tablet at 08:00 " + singleGuard + later,
+      amounts: [1, 2, 1], clocks: [["08:00:00"], ["20:00:00"], ["20:00:00"]],
+      predicates: [first, second, fallback], truths: [true, false, true], guards: [singleGuard, "only if SBP > 180"] },
+    { name: "repeated marker and independent administration", source: "Take 1 tablet at 08:00 " + combinedGuard + later,
+      amounts: [1, 2, 1], clocks: [["08:00:00"], ["20:00:00"], ["20:00:00"]],
+      predicates: [both, second, fallback], truths: [true, false, true], guards: [combinedGuard, "only if SBP > 180"] }
+  ];
+  it.each(fixtures.flatMap(fixture => ["native", "r5", "r6"].map(form => ({ ...fixture, form }))))(
+    "keeps $name in its own typed scope in $form", fixture => {
+      const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+      const input = fixture.form === "native" ? parsed.meta.canonical.course!
+        : JSON.parse(JSON.stringify(fixture.form === "r5" ? parsed.fhir : parsed.fhirNext));
+      const before = JSON.stringify(input), native = importCanonicalCourse(input);
+      const members = native.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(fixture.amounts.length);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject(fixture.amounts.map(value => ({ value, unit: "tab" })));
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual(fixture.clocks);
+      expect(members.map(member => member.predicate)).toMatchObject(fixture.predicates);
+      expect(members.map(member => evaluateMedicationCondition(member.predicate!, { sbp: 170, "heart rate": 80 }))).toEqual(fixture.truths);
+      expect(members[0].choice).toBeUndefined();
+      if (fixture.amounts.length > 1) {
+        expect(members[1].choice?.groupId).toBeDefined();
+        expect(members[1].choice?.groupId).toBe(members[2].choice?.groupId);
+        expect(members[1].choice?.branchId).not.toBe(members[2].choice?.branchId);
+      }
+      if (fixture.form === "native") {
+        const guards = parseMedicationGuards(fixture.source);
+        expect(guards.map(guard => guard.text.trim())).toEqual(fixture.guards);
+        expect(guards[0].alternative).toBeUndefined();
+        if (guards.length > 1) expect(guards[1].alternative).toBeDefined();
+        for (const guard of guards) {
+          expect(fixture.source.slice(guard.start, guard.end)).toBe(guard.text);
+          expect(guard.sign.tokens.map(token => [token.sourceStart, token.sourceEnd])).toEqual(tokenize(fixture.source)
+            .filter(token => token.sourceStart >= guard.start && token.sourceEnd <= guard.end).map(token => [token.sourceStart, token.sourceEnd]));
+          expect(validateFeatureStructure(guard.sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+        }
+      }
+      expect(native.instruction).toBe(fixture.source);
+      expect(parsed.input).toBe(fixture.source);
+      expect(parsed.fhirNext.renderedInstruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  );
+});

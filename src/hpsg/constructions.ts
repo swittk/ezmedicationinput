@@ -939,12 +939,17 @@ function parseMedicationGuardAt(
     while (cursor < end) {
       const clauseEnd = cursor + medicationGuardClauseBoundary(source.slice(cursor, end));
       const clause = source.slice(cursor, clauseEnd);
-      const next = medicationGuardLeadLexeme(clause, withholdingConsequent, lexicon);
       while (tokenIndex < tokens.length && tokens[tokenIndex].sourceStart < cursor) tokenIndex++;
-      if (next) {
-        const markerStart = cursor + next.start, markerEnd = cursor + next.end;
-        let independentStart: number | undefined;
-        const fronted = !clause.slice(0, next.start).trim();
+      let independentStart: number | undefined;
+      let markerOffset = 0;
+      // A repeated Boolean lead can precede a later independent administration
+      // within this same punctuation span.
+      while (markerOffset < clause.length) {
+        const next = medicationGuardLeadLexeme(clause.slice(markerOffset), withholdingConsequent, lexicon);
+        if (!next) break;
+        const markerStart = cursor + markerOffset + next.start, markerEnd = cursor + markerOffset + next.end;
+        const fronted = !clause.slice(0, markerOffset + next.start).trim();
+        markerOffset += next.end;
         for (let index = tokenIndex; index < tokens.length && tokens[index].sourceStart < clauseEnd; index++) {
           if (fronted ? tokens[index].sourceStart < markerEnd : tokens[index].sourceStart >= markerStart) continue;
           let actionIndex = index;
@@ -968,12 +973,13 @@ function parseMedicationGuardAt(
           if (match && tokens[index].sourceStart < end && (!match.definition.procedural ||
               contextualDoseLexicalEnd(tokens, index + match.length, options) !== undefined)) independentStart = cursor;
         }
-        if (independentStart !== undefined) {
-          end = independentStart;
-          alternative = undefined;
-          otherwise = undefined;
-          break;
-        }
+        if (independentStart !== undefined) break;
+      }
+      if (independentStart !== undefined) {
+        end = independentStart;
+        alternative = undefined;
+        otherwise = undefined;
+        break;
       }
       cursor = clauseEnd + 1;
     }
