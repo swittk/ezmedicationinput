@@ -17656,3 +17656,14 @@ Twenty-six unique focused target cases pass across the retained initial run and 
 - Calendar projection retains an aggregate restriction; unification keeps its named selector group intact when composing independent restrictions. Monday08/20 and Friday14 remain separate.
 - An explicit named pair retains its one unambiguous match with the missing-slot warning. Bare, outer and excessive pair selection stays constrained.
 - Installed4237 raw failures preserved in review4237-root;30 unique focused checks passed across completed runs. Initial incomplete I4 fixes and failing checks retained. Final combined qualification pending.
+
+
+### PR14 4237 review — preserve resolved temporal ownership
+
+Inherited activity timing now clears the resolved previous-time reference and its exact typed advice, while an unanchored reference remains available. Exclusive dated continuations retain the open-ended marker and use the existing calendar-day shift, so after September 28 starts on September 29 rather than moving the onset back.
+
+Maximum-supply preparation now produces a separate recurrence only when an independently authored frequency or lower interval supports it. An upper-only QOD interval retains maximum classification and the clinic-selected 09:00 clock; it contributes no tablet before that opportunity. Existing authored lower-interval plans remain executable.
+
+The shared administration window retains the displaced cycle opening as an additional eligibility floor for absolute events, including completion probes. A dated member cannot reopen the same January 8 01:00 event in the next weekly cycle; cadence origin and independent administrations remain intact.
+
+Each of the four findings was reproduced once on the exact qualified 4237 installed package. Twenty-five focused source cases, including existing oppositions and strengthened fixtures, and strict Node 24 source compilation pass. No completed qualification, performance run or independent replay was repeated.

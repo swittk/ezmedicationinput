@@ -983,6 +983,7 @@ describe("calendar date interpretation", () => {
     const cases: Array<{
       input: string;
       ownedSpan: string;
+      boundsStart?: string;
       options: Parameters<typeof parseClauseState>[1];
     }> = [
       {
@@ -994,6 +995,18 @@ describe("calendar date interpretation", () => {
         input: "take 1 tab daily from 2026-09-28 onwards",
         ownedSpan: "from 2026-09-28 onwards",
         options: { locale: "en-GB", datePolicy: { referenceDate: REFERENCE_DATE } }
+      },
+      {
+        input: "take 1 tab daily after 2026-09-28 onwards",
+        ownedSpan: "after 2026-09-28 onwards",
+        boundsStart: "2026-09-29",
+        options: { locale: "en-GB", datePolicy: { referenceDate: REFERENCE_DATE } }
+      },
+      {
+        input: "รับประทาน 1 เม็ด ทุกวัน หลังวันที่28/9/69ไป",
+        ownedSpan: "หลังวันที่28/9/69ไป",
+        boundsStart: "2026-09-29",
+        options: { locale: "th", datePolicy: { referenceDate: REFERENCE_DATE } }
       },
       {
         input: "รับประทาน 1 เม็ด ทุกวัน วันที่ 28/9/2569 เป็นต้นไป",
@@ -1021,7 +1034,8 @@ describe("calendar date interpretation", () => {
       const { sign, tokens } = parseRawHpsgSign(item.input, item.options);
       expect(sign.synsem.head.schedule).toMatchObject({
         attachmentClass: "administration",
-        boundsStart: "2026-09-28",
+        boundsStart: item.boundsStart ?? "2026-09-28",
+        openEndedStart: true,
         frequency: 1,
         period: 1,
         periodUnit: "d"
@@ -1043,7 +1057,8 @@ describe("calendar date interpretation", () => {
       const state = parseClauseState(item.input, item.options);
       const clause = state.primaryClause;
       expect(clause.schedule).toMatchObject({
-        boundsStart: "2026-09-28",
+        boundsStart: item.boundsStart ?? "2026-09-28",
+        openEndedStart: true,
         frequency: 1,
         period: 1,
         periodUnit: "d"
@@ -1060,7 +1075,7 @@ describe("calendar date interpretation", () => {
 
       const fhir = canonicalToFhir(clause);
       expect(fhir.timing?.event).toBeUndefined();
-      expect(fhir.timing?.repeat?.boundsPeriod).toEqual({ start: "2026-09-28" });
+      expect(fhir.timing?.repeat?.boundsPeriod).toEqual({ start: item.boundsStart ?? "2026-09-28" });
       expect(parseBatch(item.input, item.options).input).toBe(item.input);
     }
   });

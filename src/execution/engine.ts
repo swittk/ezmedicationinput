@@ -3012,6 +3012,10 @@ function resolveAdministrationWindow(
   const stageStart = index === 0 && !stage.start && !implicitPredecessor && recurrence?.calendarWindow
     ? actualStart ?? initialStart : initialStart;
   let eligibleFrom = actualStart && actualStart > stageStart ? actualStart : stageStart;
+  // An authored calendar origin cannot reopen an absolute event in a later
+  // cycle. This actual-time floor also governs the completion probes below.
+  const eventCycleStart = absoluteEventCycleBoundary(administration, anchor);
+  if (eventCycleStart && eventCycleStart > eligibleFrom) eligibleFrom = eventCycleStart;
   if (cadence.hasPhaseOrigin && cadence.origin > eligibleFrom) eligibleFrom = cadence.origin;
   if (successorFloor && successorFloor > eligibleFrom &&
       !arrayIncludes(recurrence?.anchors ?? [], TimingEvent.Immediate)) eligibleFrom = successorFloor;
@@ -7814,8 +7818,11 @@ function prepareMaximumSupplyTiming(dosage: CanonicalAdministration, preserveCad
   }
   // Keep the authored cadence/code for its concrete clock plan. Construct
   // the inferred cadence once; both scalar and ranged supply reuse it.
-  let maximumRecurrence = nextRepeat;
-  if (preserveCadence && (frequencyMaximum || periodMinimum)) {
+  // A code-only lower interval supplies its clinic clock, not an independent
+  // shorter-period plan. Preserve maximum classification without dropping it.
+  let maximumRecurrence = frequencyMaximum || periodMinimum && positiveNumber(authoredMinimumPeriod) !== undefined
+    ? nextRepeat : undefined;
+  if (preserveCadence && maximumRecurrence) {
     maximumRecurrence = { ...nextRepeat, frequency: repeat.frequency, frequencyMax: repeat.frequencyMax,
       period: repeat.period, periodMax: repeat.periodMax, periodUnit: repeat.periodUnit };
     if (frequencyMaximum) {
@@ -7997,7 +8004,7 @@ function maximumChronologicalSupplyCourse(
             options.patientWeightKg !== undefined) &&
           (hasPeriodLimits(generated) || hasLifetimeLimit(generated)))
         generated = prepareMeasuredDose(generated, options, strength);
-      if ((maximal.frequencyMaximum || maximal.periodMinimum) && !preserveClocks) {
+      if (maximal.maximumRecurrence && !preserveClocks) {
         const repeat = generated.schedule!.recurrence!;
         hasClockAlternative ||= !!(generated.schedule!.code ||
           maximal.frequencyMaximum && (repeat.clocks?.length || repeat.anchors?.length ||
@@ -8673,7 +8680,7 @@ function calculateTotalUnitsSingle(
     const historyOrigin = admissionStart ?? countFrom;
     const concrete = measureRangedSchedule(dosage, options, countFrom, endDay, baseTime, historyOrigin, timeZone, lifetimeMaximum);
     let selected = concrete;
-    if ((maximalTiming.frequencyMaximum || maximalTiming.periodMinimum) && dosage.schedule?.recurrence) {
+    if (maximalTiming.maximumRecurrence && dosage.schedule?.recurrence) {
       const maximum: CanonicalAdministration = { ...dosage, schedule: {
         ...dosage.schedule, code: undefined,
         recurrence: maximumSupplyOpportunities(maximalTiming.maximumRecurrence!, maximalTiming.frequencyMaximum),
@@ -8777,7 +8784,7 @@ function calculateTotalUnitsSingle(
     }
   }
   if (acceptedEventCount === undefined && countFrom < endDay && !rangePlan && !dosage.schedule?.explicitEvents?.length &&
-      (maximalTiming.frequencyMaximum || maximalTiming.periodMinimum) && dosage.schedule?.recurrence) {
+      maximalTiming.maximumRecurrence && dosage.schedule?.recurrence) {
     // Scheduling keeps every stated clock/code as the concrete partial plan.
     // Numeric supply can still report the prescribed upper bound without
     // mutating or deleting those anchors on the caller's FHIR object.

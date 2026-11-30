@@ -836,7 +836,8 @@ export function scopeSequentialPhaseSemantics(
         // A count with its own source daughter remains an independent bound.
         if (hasImplicitSingleCount(clause)) delete schedule.count;
         if (schedule.timingReference === "previous" &&
-            (schedule.when?.length || schedule.timeOfDay?.length || schedule.clockWindow || schedule.eventWindow)) {
+            (schedule.when?.length || schedule.timeOfDay?.length || schedule.clockWindow || schedule.eventWindow ||
+             schedule.activityTiming?.length)) {
           delete schedule.timingReference;
           // Only remove the exact typed reference advice after it is resolved.
           // Without a predecessor the source preference stays readable/editable.

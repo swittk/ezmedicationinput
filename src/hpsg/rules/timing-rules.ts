@@ -3425,7 +3425,7 @@ function resolveOpenEndedMarkers(
     if (!date) continue;
     if (marker.requiresStartRelation && date.relation !== 'start-inclusive' && date.relation !== 'start-exclusive') continue;
     const event = date.events.length === 1 && !date.unresolved ? date.events[0] : undefined;
-    if (!event || (date.relation !== 'event' && date.relation !== 'start-inclusive')) continue;
+    if (!event || (date.relation !== 'event' && date.relation !== 'start-inclusive' && date.relation !== 'start-exclusive')) continue;
     output.push({ start: date.start, markerStart, end, date });
   }
   return output;
@@ -3558,7 +3558,9 @@ export function openEndedScheduleRule() {
       .slice(start, context.limit)
       .filter(token => token.sourceStart >= match.start && token.sourceEnd <= match.end);
     const event = match.date.events[0];
-    if (!members.length || !members.some(token => token.sourceStart >= match.markerStart)) return [];
+    const boundsStart = match.date.relation === 'start-exclusive'
+      ? shiftCalendarIsoDate(event.isoDate, 1) : event.isoDate;
+    if (!boundsStart || !members.length || !members.some(token => token.sourceStart >= match.markerStart)) return [];
     return [lexicalSign({
       type: 'schedule-sign',
       rule: 'hpsg.lex.schedule.openEndedDate',
@@ -3566,7 +3568,7 @@ export function openEndedScheduleRule() {
       synsem: {
         head: {
           schedule: {
-            boundsStart: event.isoDate,
+            boundsStart,
             openEndedStart: true,
             sourceRanges: [{ start: match.start, end: match.end }]
           }

@@ -1338,7 +1338,8 @@ describe("round43 inherited activity timing", () => {
   it.each([
     ["2 tablets from day 8", 30],
     ["from day 8 take 2 tablets", 30],
-    ["2 tablets 45 minutes before exercise from day 8", 45]
+    ["2 tablets 45 minutes before exercise from day 8", 45],
+    ["2 tablets from day 8 at the same time", 30]
   ] as const)("preserves recognized activity timing in the continuation: %s", (continuation, offset) => {
     const source = "1 tablet daily 30 minutes before exercise, then " + continuation;
     const parsed = parseSig(source);
@@ -1353,6 +1354,9 @@ describe("round43 inherited activity timing", () => {
       treatmentStartOffsetDays: 7, frequency: 1, period: 1, periodUnit: "d", activityTiming: expected
     });
     expect(parsed.meta.canonical.clauses[0].schedule?.activityTiming?.[0].offset).toBe(30);
+    expect(parsed.meta.canonical.clauses[1].schedule?.timingReference).toBeUndefined();
+    expect(parsed.meta.canonical.clauses[1].additionalInstructions?.some(instruction =>
+      instruction.evidence?.some(item => item.scheduleFields?.includes("timingReference")))).not.toBe(true);
     for (const course of [parsed.meta.canonical.course!, importCanonicalCourse(parsed.fhirNext),
       importCanonicalCourse(JSON.parse(JSON.stringify(parsed.fhir)))]) {
       const successor = course.stages[1].administrations[0];
@@ -5384,15 +5388,19 @@ describe("displaced administration boundaries", () => {
     }
   });
 
-  it.each([0, 120])("keeps a delayed absolute event in its nominal weekly cycle (%s minutes)", delayMinutes => {
+  it.each([[0, false], [120, false], [120, true]] as const)(
+    "keeps a delayed absolute event in its nominal weekly cycle (%s minutes, calendar start %s)", (delayMinutes, dated) => {
     const course: CanonicalCourse = { kind: "course", cycleInterval: { value: 1, unit: "wk" }, cycleCount: 2,
       stages: [{ administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
-        delayMinutes, schedule: { explicitEvents: ["2027-01-07T23:00:00Z"] } }] }] };
+        delayMinutes, schedule: { explicitEvents: ["2027-01-07T23:00:00Z"],
+          ...(dated ? { recurrence: { calendarWindow: { start: "2027-01-01" } } } : {}) } }] }] };
     for (const dosage of [course, courseToR5(course), courseToR6(course)]) {
+      const before = JSON.stringify(dosage);
       expect(nextDueDoses(dosage, { ...options, limit: 3 })).toEqual([
         delayMinutes ? "2027-01-08T01:00:00+00:00" : "2027-01-07T23:00:00+00:00"
       ]);
       expect(calculateTotalUnits({ dosage, ...options, durationValue: 14, durationUnit: Unit.Day }).totalUnits).toBe(1);
+      expect(JSON.stringify(dosage)).toBe(before);
     }
   });
 });
