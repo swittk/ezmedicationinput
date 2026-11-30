@@ -609,6 +609,10 @@ export const TIMING_EVENT_CALENDAR_SOURCE_EXTENSION_URL = "urn:ezmedicationinput
 export const PRN_TRIGGER_PHASE_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-prn-trigger-phase";
 export const BODY_SITE_RESTRICTION_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-body-site-restriction";
 
+/** An explicitly authored vehicle volume, independent of active dose or rate. */
+export const INFUSION_CARRIER_VOLUME_EXTENSION_URL =
+  "urn:ezmedicationinput:StructureDefinition:medication-infusion-carrier-volume";
+
 export const INFUSION_CARRIER_MATERIAL_EXTENSION_URL =
   "urn:ezmedicationinput:StructureDefinition:medication-infusion-carrier-material";
 
@@ -680,7 +684,7 @@ export function infusionCarrierMaterialExtension(
 /** Typed FHIR extraction: retain only supplied extension children, never
  * guess a vehicle from original SIG text or volume/mass alone.
  */
-function infusionCarrierMaterialFromFhir(
+export function infusionCarrierMaterialFromFhir(
   dosage: FhirDosage
 ): HpsgClinicalQuantityFeature["carrierMaterial"] {
   const extension = dosage.extension?.find(part =>
@@ -2725,6 +2729,18 @@ function projectHpsgClinicalQuantityToFhir(
       }];
     }
     return;
+  }
+  if (quantity.carrierVolume) {
+    const volume = quantity.carrierVolume;
+    dosage.extension = [
+      ...(dosage.extension ?? []).filter(part => part.url !== INFUSION_CARRIER_VOLUME_EXTENSION_URL &&
+        (!quantity.carrierMaterial || part.url !== INFUSION_CARRIER_MATERIAL_EXTENSION_URL)),
+      { url: INFUSION_CARRIER_VOLUME_EXTENSION_URL, valueQuantity: quantityForR5({
+        ...volume, ...getStandardDoseUnitCoding(volume.unit),
+        ...(volume.system ? { system: volume.system } : {}), ...(volume.code ? { code: volume.code } : {})
+      }) },
+      ...(quantity.carrierMaterial ? [infusionCarrierMaterialExtension(quantity.carrierMaterial)] : [])
+    ];
   }
   if (quantity.representation === "dose") {
     const dose = dosage.doseAndRate?.[0]?.doseQuantity;

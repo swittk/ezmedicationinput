@@ -157,7 +157,7 @@ import {
 } from "./hpsg/projection";
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
 import { preferredTimingCoding } from "./timing-summary";
-import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, TIMING_ACTIVITY_WINDOW_EXTENSION_URL } from "./fhir";
+import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
 import { resolveSigLocalization, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
@@ -1139,6 +1139,7 @@ function appendSourceLessRateRanges(
 
 /** Compact clauses cannot carry independent phase origins, references or qualified ranges. */
 function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolean {
+  if (dosage.extension?.some(extension => extension.url === INFUSION_CARRIER_VOLUME_EXTENSION_URL)) return true;
   // The compact calendar view requires a civil day. Native rendering keeps
   // authored year/month precision visible without assigning a missing date.
   for (const event of dosage.timing?.event ?? [])

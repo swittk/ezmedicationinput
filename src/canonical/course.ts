@@ -201,6 +201,10 @@ export interface CanonicalAdministration {
   kind: "administration";
   schedule?: CanonicalTiming;
   amounts?: CanonicalAmount[];
+  /** Independently authored vehicle volume, separate from active dose and rate. */
+  carrierVolume?: CanonicalMeasure;
+  /** Descriptive, uncoded material belonging to the explicit carrier volume. */
+  carrierMaterial?: string;
   stageOrdinal?: number;
   /** Typed parser member identity, independent of external dose sequence. */
   sourceMember?: number;

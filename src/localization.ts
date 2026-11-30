@@ -179,6 +179,7 @@ export interface CourseLanguage {
   applicationSites(count: number): string;
   readonly rateLabel: string;
   readonly rateRangeLabel: string;
+  readonly carrierVolumeLabel: string;
   readonly unspecified: string;
   withAuthoredDirections(current: string, source: string): string;
   readonly treatmentStart: string;

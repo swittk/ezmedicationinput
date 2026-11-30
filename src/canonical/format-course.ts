@@ -1068,6 +1068,7 @@ export function formatCanonicalCourse(
     const amount = administration.amounts?.[0];
     if (
       (administration.amounts?.length ?? 0) <= 1 &&
+      !administration.carrierVolume &&
       !recurrence?.startOffset &&
       !recurrence?.endOffset &&
       !amount?.quantity?.comparator &&
@@ -1329,6 +1330,12 @@ export function formatCanonicalCourse(
             if (amount.rateExpression)
               expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "rate", words) : "") +
                 unevaluatedExpressionText(amount.rateExpression, "rate", words));
+          }
+          if (component.carrierVolume) {
+            const carrier = component.carrierVolume, unit = carrier.unit ?? carrier.code;
+            expressions.push(words.carrierVolumeLabel +
+              (carrier.value === undefined ? words.unspecified : (getQuantityComparator(carrier) ?? "") + carrier.value) +
+              (unit ? " " + unit : "") + (component.carrierMaterial ? " " + component.carrierMaterial : ""));
           }
           if (component.predicate && expressions.length && administrationHasAmountFacts(component)) {
             (deferredDirections ??= {}).current = joinGeneratedClauses(expressions);

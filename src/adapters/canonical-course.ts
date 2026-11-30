@@ -105,8 +105,8 @@ import {
   projectTimingClocks,
   deserializeCanonicalContext,
   cycleDayConstraintExtension,
-  infusionCarrierMaterialExtension,
-  INFUSION_CARRIER_MATERIAL_EXTENSION_URL,
+  infusionCarrierMaterialExtension, infusionCarrierMaterialFromFhir,
+  INFUSION_CARRIER_VOLUME_EXTENSION_URL, INFUSION_CARRIER_MATERIAL_EXTENSION_URL,
   clinicalCarrierQuantityFromFhir,
   getAdministrationOffsetMinutes,
   getAnchoredCourseDuration,
@@ -730,11 +730,14 @@ function baseAdministration(
   let weekdaysMarker: FhirR6Extension | undefined;
   let sourceFields: ReturnType<typeof sourceOwnership>;
   let hasCarrierMaterial = false, hasInstructionGraph = false;
+  let carrierVolume: CanonicalMeasure | undefined;
   for (const e of raw.extension ?? []) {
     if (e.url === DOSAGE_EXCLUDED_WEEKDAYS_R5_URL && !weekdaysMarker) weekdaysMarker = e;
     else if (e.url === DOSAGE_RENDERED_INSTRUCTION_R5_URL && sourceFields === undefined)
       sourceFields = sourceOwnership(e);
     else if (e.url === INFUSION_CARRIER_MATERIAL_EXTENSION_URL) hasCarrierMaterial = true;
+    else if (e.url === INFUSION_CARRIER_VOLUME_EXTENSION_URL)
+      carrierVolume = format === "r5" ? measureFromR5(e.valueQuantity) : measureFromWire(e.valueQuantity);
     else if (e.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) hasInstructionGraph = true;
   }
   const amounts: CanonicalAmount[] | undefined = raw.doseAndRate ? [] : undefined;
@@ -824,6 +827,10 @@ function baseAdministration(
     cycleDays: cycleMarker ? getCycleDayConstraint({ modifierExtension: [cycleMarker] }) : undefined,
     provenance: { format, data: record(raw) },
   };
+  if (carrierVolume) {
+    output.carrierVolume = carrierVolume;
+    if (hasCarrierMaterial) output.carrierMaterial = infusionCarrierMaterialFromFhir(raw as FhirDosage)?.text;
+  }
   // Keep sparse dependency identities off the ordinary import allocation
   // path; an object spread here emits ES6 descriptor-copy helpers per dose.
   if (sourceFields?.clocks !== undefined) output.provenance!.sourceHasStructuredClocks = sourceFields.clocks;
@@ -1972,10 +1979,23 @@ function administrationToWire(
       output as FhirDosage,
       a.choice ? { ...a.choice, selectionBehavior: "exactly-one" } : undefined
     );
-  if (clause?.clinicalQuantity?.carrierMaterial?.text) {
+  if (a.carrierVolume) {
+    const volume = a.carrierVolume;
+    const valueQuantity = clause ? { ...volume, ...getStandardDoseUnitCoding(volume.unit),
+      ...(volume.system ? { system: volume.system } : {}), ...(volume.code ? { code: volume.code } : {}) } : volume;
+    const extensions = output.extension as FhirR6Extension[] | undefined;
+    const marker = extensions?.find(item => item.url === INFUSION_CARRIER_VOLUME_EXTENSION_URL);
+    if (marker?.valueQuantity !== valueQuantity) output.extension = marker
+      ? extensions!.map(item => item === marker ? { ...marker, valueQuantity } : item)
+      : [...(extensions ?? []), { url: INFUSION_CARRIER_VOLUME_EXTENSION_URL, valueQuantity }];
+  }
+  const carrierMaterial = clause?.clinicalQuantity?.carrierMaterial ??
+    (a.carrierMaterial ? { text: a.carrierMaterial } : undefined);
+  if (carrierMaterial && !(output.extension as FhirR6Extension[] | undefined)?.some(item =>
+      item.url === INFUSION_CARRIER_MATERIAL_EXTENSION_URL)) {
     output.extension = [
       ...((output.extension as FhirDosage["extension"]) ?? []),
-      infusionCarrierMaterialExtension(clause.clinicalQuantity.carrierMaterial),
+      infusionCarrierMaterialExtension(carrierMaterial),
     ];
   }
   if (a.cycleDays || (source && getCycleDayConstraint(source as FhirDosage))) {

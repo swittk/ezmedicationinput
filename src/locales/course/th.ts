@@ -52,6 +52,7 @@ export const THAI_COURSE: CourseLanguage = {
   },
   rateLabel: "อัตราการให้ยา: ",
   rateRangeLabel: "ช่วงอัตราการให้ยา: ",
+  carrierVolumeLabel: "ปริมาตรสารละลาย: ",
   unspecified: "ไม่ระบุค่า",
   withAuthoredDirections: (current, source) => (current.startsWith("ปัจจุบัน: ") ? current : "ปัจจุบัน: " + current) + "; ข้อความเดิม: " + source,
   treatmentStart: "เริ่มการรักษา",

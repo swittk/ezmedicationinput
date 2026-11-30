@@ -289,6 +289,12 @@ export function administrationFromClause(
   if (clause.site?.spatialRelation) administration.siteSpatialRelation = clause.site.spatialRelation;
   if (text !== undefined && clause.instructionGraph?.actions.length && !administrationHasAmountFacts(administration))
     administration.provenance = { format: "syntax", data: {}, sourceTextAgreed: true };
+  const carrier = clause.clinicalQuantity?.carrierVolume;
+  if (carrier) {
+    administration.carrierVolume = { ...carrier };
+    if (clause.clinicalQuantity?.carrierMaterial)
+      administration.carrierMaterial = clause.clinicalQuantity.carrierMaterial.text;
+  }
   return administration;
 }
 /** Calendar tracks use explicit dates; not offsets from treatment start. */

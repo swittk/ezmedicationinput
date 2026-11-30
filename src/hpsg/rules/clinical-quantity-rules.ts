@@ -374,19 +374,24 @@ function activeDoseInCarrierOverTime(
   const mannerEnd = cursor;
   const overToken = context.tokens[cursor];
   if (!overToken || !INFUSION_DURATION_LEADS.has(normalizeTokenLower(overToken))) return undefined;
-  const duration = infusionDurationAt(context, cursor + 1);
+  const duration = infusionDurationAt(context, cursor + 1, true);
   if (!duration || duration.value <= 0) return undefined;
   const durationValue = duration.value, durationUnit = duration.unit, durationEnd = duration.end;
   const durationQualifier = duration.comparator ? { comparator: duration.comparator } : {};
 
+  const carrierAmount = { value: carrier.value, unit: carrier.unit,
+    ...(carrier.comparator ? { comparator: carrier.comparator } : {}) };
   const clinicalQuantity: HpsgClinicalQuantityFeature = {
-    representation: "dose-with-rate-ratio",
+    representation: duration.range ? "dose" : "dose-with-rate-ratio",
     status: "resolved",
-    numerator: carrier,
-    denominators: [{ value: durationValue, unit: durationUnit, dimension: "time", ...durationQualifier }],
+    numerator: duration.range
+      ? activeRange ? { range: activeRange, unit: activeDose.unit, dimension: activeDose.dimension } : activeDose
+      : carrier,
+    denominators: duration.range ? [] : [{ value: durationValue, unit: durationUnit, dimension: "time", ...durationQualifier }],
     ...(!activeRange ? { projectedDose: { value, unit: activeDose.unit } } : {}),
-    rateNumerator: { value: carrier.value, unit: carrier.unit,
-      ...(carrier.comparator ? { comparator: carrier.comparator } : {}) },
+    // A ranged runtime cannot supply a point rate denominator. Retain its
+    // independently authored vehicle volume alongside the active drug amount.
+    ...(duration.range ? { carrierVolume: carrierAmount } : { rateNumerator: carrierAmount }),
     ...(materialEnd > materialStart ? { carrierMaterial: {
       text: context.state.input.slice(
         context.tokens[materialStart].sourceStart,
@@ -397,7 +402,7 @@ function activeDoseInCarrierOverTime(
         end: context.tokens[materialEnd - 1].sourceEnd
       }
     } } : {}),
-    administrationDuration: { value: durationValue, unit: durationUnit, ...durationQualifier }
+    ...(!duration.range ? { administrationDuration: { value: durationValue, unit: durationUnit, ...durationQualifier } } : {})
   };
   return clinicalSign(
     context,
@@ -406,7 +411,7 @@ function activeDoseInCarrierOverTime(
       .filter(index => index < mannerStart || index >= mannerEnd || markedIV && index === routeIndex),
     clinicalQuantity,
     activeRange ? { range: activeRange, unit: activeDose.unit } : clinicalQuantity.projectedDose,
-    { sourceRanges: [{
+    { ...durationRangeSchedule(duration), sourceRanges: [{
       start: overToken.sourceStart, end: context.tokens[durationEnd - 1].sourceEnd
     }] },
     undefined,

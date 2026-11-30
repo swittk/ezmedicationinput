@@ -259,6 +259,7 @@ function cloneClinicalQuantity(value: HpsgClinicalQuantityFeature): HpsgClinical
       : { ...value.numerator },
     denominators: value.denominators.map((term) => ({ ...term })),
     projectedDose: value.projectedDose ? { ...value.projectedDose } : undefined,
+    ...(value.carrierVolume ? { carrierVolume: { ...value.carrierVolume } } : {}),
     ...(value.carrierMaterial ? { carrierMaterial: {
       text: value.carrierMaterial.text,
       range: value.carrierMaterial.range ? { ...value.carrierMaterial.range } : undefined

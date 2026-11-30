@@ -293,6 +293,8 @@ export interface HpsgClinicalQuantityFeature {
   projectedDose?: HpsgCodedQuantityTerm;
   /** Carrier amount used for an administration rate when it differs from the active drug dose. */
   rateNumerator?: HpsgCodedQuantityTerm;
+  /** Authored vehicle volume when no point runtime denominator is supplied. */
+  carrierVolume?: HpsgCodedQuantityTerm;
   /** Source-backed vehicle NP scoped to the carrier volume, not the active drug.
    * It is descriptive and uncoded unless terminology separately confirms it. */
   carrierMaterial?: { text: string; range?: TextRange };

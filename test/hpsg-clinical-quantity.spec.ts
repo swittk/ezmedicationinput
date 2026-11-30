@@ -7809,17 +7809,23 @@ describe("review65 quantity-wire opposing public constituents", () => {
       expect(amount?.rate).toBeUndefined();
     }
   });
-  it("does not create a point rate for an unrepresented carrier runtime range", () => {
+  it("retains a separate carrier without creating a point runtime rate", () => {
     const source = "Infuse 1 g in 500 mL over 1–2 hours";
     const parsed = parsePublicSig(source);
     expect(parsed.fhir[0].text).toBe(source);
     for (const input of views(parsed)) {
-      for (const member of importCanonicalCourse(input).stages.flatMap(stage => stage.administrations))
-        for (const amount of member.amounts ?? []) {
-          expect(amount.rate).toBeUndefined();
-          expect(amount.rateRatio).toBeUndefined();
-          expect(amount.rateRange).toBeUndefined();
-        }
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(members[0].carrierVolume).toMatchObject({ value: 500, unit: "mL" });
+      expect(members[0].schedule?.recurrence?.occurrenceDurationRange).toMatchObject({
+        low: { value: 1, unit: "h" }, high: { value: 2, unit: "h" }
+      });
+      for (const amount of members[0].amounts ?? []) {
+        expect(amount.rate).toBeUndefined();
+        expect(amount.rateRatio).toBeUndefined();
+        expect(amount.rateRange).toBeUndefined();
+      }
     }
   });
   it("keeps range completion uncertain at a subsequent phase boundary", () => {
@@ -8053,5 +8059,149 @@ describe("numeric additive fractions in guarded administrations", () => {
       expect(input).toStrictEqual(before);
     }
     expect(parsed).toStrictEqual(saved);
+  });
+});
+
+
+describe("independent carrier volumes with ranged runtimes", () => {
+  const carrierUrl = "urn:ezmedicationinput:StructureDefinition:medication-infusion-carrier-volume";
+  const materialUrl = "urn:ezmedicationinput:StructureDefinition:medication-infusion-carrier-material";
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([
+    ["Infuse 2 mg in 50 mL over 30–60 min", 2, undefined, undefined, undefined, undefined, false],
+    ["Infuse about 2 mg in 50 mL over 30–60 min", 2, undefined, "~", undefined, undefined, false],
+    ["Infuse 2 mg in approximately 50 mL over 30–60 min", 2, undefined, undefined, "~", undefined, false],
+    ["Infuse 1–2 mg in 50 mL saline over 30–60 min", 1, 2, undefined, undefined, "saline", false],
+    ["Infuse 2mg in 50mL normal saline IV over 30–60 min", 2, undefined, undefined, undefined, "normal saline", true],
+  ] as const)("preserves the active amount, carrier and both runtime bounds in %s",
+    (source, low, high, activeOperator, carrierOperator, material, intravenous) => {
+      const parsed = parsePublicSig(source), saved = structuredClone(parsed);
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      for (const input of [importCanonicalCourse(parsed), fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        const member = members[0], amount = member.amounts?.[0];
+        expect(member.amounts).toHaveLength(1);
+        if (high === undefined) {
+          expect(amount?.quantity).toMatchObject({ value: low, unit: "mg" });
+          expect(amount?.quantity?.comparator).toBe(activeOperator);
+        } else {
+          expect(amount?.range).toMatchObject({ low: { value: low, unit: "mg" }, high: { value: high, unit: "mg" } });
+          expect(amount?.quantity).toBeUndefined();
+        }
+        expect(member.carrierVolume).toMatchObject({ value: 50, unit: "mL" });
+        expect(member.carrierVolume?.comparator).toBe(carrierOperator);
+        expect(member.carrierMaterial).toBe(material);
+        expect(amount?.rate).toBeUndefined();
+        expect(amount?.rateRatio).toBeUndefined();
+        expect(amount?.rateRange).toBeUndefined();
+        expect(member.schedule?.recurrence?.occurrenceDurationRange).toMatchObject({
+          low: { value: 30, unit: "min" }, high: { value: 60, unit: "min" }
+        });
+        expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+        expect(member.route?.coding?.some(coding => coding.code === RouteCode["Nasal route"])).not.toBe(true);
+        if (intravenous) expect(member.route?.coding).toEqual(expect.arrayContaining([
+          expect.objectContaining({ code: RouteCode["Intravenous route"] })
+        ]));
+        const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(preview).toContain("mg");
+        expect(preview).toContain("Carrier volume: " + (carrierOperator ?? "") + "50 mL" + (material ? " " + material : ""));
+        expect(preview).toContain("30 minutes");
+        expect(preview).toContain("60 minutes");
+        expect(preview).not.toContain("nasal");
+        expect(preview).not.toContain("Rate:");
+        expect(course.instruction).toBe(source);
+        expect(input).toStrictEqual(before);
+      }
+      for (const row of [parsed.fhir[0], parsed.fhirNext.step[0].component[0]]) {
+        const volume = row.extension?.find(extension => extension.url === carrierUrl)?.valueQuantity;
+        expect(volume).toMatchObject({ value: 50, unit: "mL" });
+        expect(getQuantityComparator(volume)).toBe(carrierOperator);
+        expect(row.modifierExtension?.some(extension => extension.url === carrierUrl)).not.toBe(true);
+      }
+      expect(parsed).toStrictEqual(saved);
+    });
+
+  it.each(["Infuse 2 mg in 50 mL over 30 min", "Infuse 2 mg in 50 mL saline over 30 min"])
+  ("retains the existing point-runtime carrier ratio in %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [importCanonicalCourse(parsed), fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "mg" });
+      expect(member.amounts?.[0].rateRatio).toMatchObject({
+        numerator: { value: 50, unit: "mL" }, denominator: { value: 30, unit: "min" }
+      });
+      expect(member.carrierVolume).toBeUndefined();
+    }
+  });
+
+  it.each(["Infuse 50 mL over 30–60 min", "Infuse about 50 mL IV over 30–60 min"])
+  ("keeps the sole volume as the active dose in %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [importCanonicalCourse(parsed), fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 50, unit: "mL" });
+      expect(member.amounts?.[0].quantity?.comparator).toBe(source.includes("about") ? "~" : undefined);
+      expect(member.carrierVolume).toBeUndefined();
+      expect(member.amounts?.[0].rateRatio).toBeUndefined();
+    }
+  });
+
+  it.each(["r5", "r6"] as const)("retains an independently authored %s carrier and quantity annotations", version => {
+    const annotation = { url: "urn:example:carrier-note", valueString: "pharmacy volume" };
+    const valueAnnotation = { id: "carrier-value", extension: [{ url: "urn:example:value-note", valueString: "authored" }] };
+    const volume = {
+      value: 50, unit: "millilitres", system: "http://unitsofmeasure.org", code: "mL", id: "carrier-quantity",
+      _value: valueAnnotation,
+      ...(version === "r6" ? { comparator: "~" as const, extension: [annotation] } : { extension: [annotation, {
+        url: EMA_QUANTITY_COMPARATOR_EXTENSION_URL,
+        valueCoding: { system: "http://spor.ema.europa.eu/v1/lists/100000000008", code: "100000000055" }
+      }] })
+    };
+    const range = { low: { value: 30, unit: "minutes", system: "http://unitsofmeasure.org", code: "min", id: "low" },
+      high: { value: 1, unit: "hour", system: "http://unitsofmeasure.org", code: "h", id: "high" } };
+    const material = { url: materialUrl, id: "vehicle", extension: [{ url: "material", valueString: "saline",
+      _valueString: { id: "vehicle-label" } }] };
+    const row = { doseAndRate: [{ doseQuantity: { value: 2, unit: "mg" } }],
+      timing: { repeat: { count: 1, extension: [{ url: TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, valueRange: range }] } },
+      extension: [{ url: carrierUrl, id: "carrier-volume", valueQuantity: volume }, material] };
+    const input = version === "r5" ? [row as FhirDosage] : { step: [{ component: [row] }] };
+    const before = structuredClone(input), course = importCanonicalCourse(input);
+    const member = course.stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "mg" });
+    expect(member.carrierVolume).toMatchObject({ value: 50, unit: "millilitres", system: "http://unitsofmeasure.org",
+      code: "mL", comparator: "~", id: "carrier-quantity", _value: valueAnnotation, extension: [annotation] });
+    expect(member.carrierMaterial).toBe("saline");
+    expect(member.schedule?.recurrence?.occurrenceDurationRange).toEqual(range);
+    expect(member.amounts?.[0].rateRatio).toBeUndefined();
+    const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    expect(preview).toContain("Carrier volume: ~50 millilitres saline");
+    expect(preview).toContain("30 minutes");
+    expect(preview).toContain("1 hour");
+    let callbacks = 0;
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized", i18n: {
+      formatLong: context => {
+        callbacks++;
+        expect(context.defaultText).toBe(preview);
+        expect(context.formatDefault("long")).toBe(preview);
+        return "Reviewed infusion directions.";
+      }
+    } })).toBe("Reviewed infusion directions.");
+    expect(callbacks).toBe(1);
+    const projections = projectCanonicalCourse(course);
+    for (const projected of [projections.fhir[0], projections.fhirNext.step[0].component[0]]) {
+      const marker = projected.extension?.find(extension => extension.url === carrierUrl);
+      expect(marker).toMatchObject({ id: "carrier-volume", valueQuantity: { value: 50, unit: "millilitres",
+        system: "http://unitsofmeasure.org", code: "mL", id: "carrier-quantity", _value: valueAnnotation } });
+      expect(marker?.valueQuantity?.extension).toContainEqual(annotation);
+      expect(getQuantityComparator(marker?.valueQuantity)).toBe("~");
+      expect(projected.extension).toContainEqual(material);
+      expect(projected.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2, unit: "mg" });
+      expect(projected.doseAndRate?.[0].rateRatio).toBeUndefined();
+    }
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+      .toContain("ปริมาตรสารละลาย: ~50 millilitres saline");
+    expect(input).toStrictEqual(before);
   });
 });
