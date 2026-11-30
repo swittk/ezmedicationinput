@@ -9571,6 +9571,53 @@ describe("typed Site and Time keep independent realization ownership", () => {
     if (fixture.timed) expect(text).toContain("at bedtime");
     expect(JSON.stringify(graph)).toBe(before);
   });
+  it.each([
+    { verb: "apply", negative: true, relation: AdviceRelation.For, duration: true,
+      expected: "Do not apply to affected area for 2 hours" },
+    { verb: "reapply", negative: true, relation: AdviceRelation.For, duration: true,
+      expected: "Do not reapply to affected area for 2 hours" },
+    { verb: "apply", negative: true, relation: AdviceRelation.Before, activity: "showering",
+      expected: "Do not apply to affected area before showering" },
+    { verb: "reapply", negative: true, relation: AdviceRelation.After, activity: "bathing",
+      expected: "Do not reapply to affected area after bathing" },
+    { verb: "apply", negative: true, relation: AdviceRelation.Without, activity: "washing",
+      expected: "Do not apply to affected area without washing" },
+    { verb: "rub", negative: true, relation: AdviceRelation.For, duration: true,
+      expected: "Do not rub affected area for 2 hours" },
+    { verb: "massage", negative: true, relation: AdviceRelation.Before, activity: "showering",
+      expected: "Do not massage affected area before showering" },
+    { verb: "apply", negative: false, relation: AdviceRelation.For, duration: true, siteRelation: AdviceRelation.To,
+      expected: "Apply to affected area for 2 hours" },
+    { verb: "apply", negative: false, relation: AdviceRelation.Before, activity: "showering", siteRelation: AdviceRelation.To,
+      expected: "Apply to affected area before showering" },
+    { verb: "apply", negative: true, relation: AdviceRelation.For, duration: true, object: "cream",
+      expected: "Do not apply cream for 2 hours" }
+  ])("retains selected complements beside the action's site or object: $expected", fixture => {
+    const base = framePublic.parseInstructionActions(`${fixture.negative ? "Do not " : ""}${fixture.verb} cream`)[0];
+    expect(base).toBeDefined();
+    const args: AdviceFrame["args"] = fixture.object
+      ? [{ role: AdviceArgumentRole.Object, text: fixture.object, normalized: fixture.object }]
+      : [{ role: AdviceArgumentRole.Site, text: "affected area", normalized: "affected area", relation: fixture.siteRelation }];
+    if (fixture.duration) args.push({ role: AdviceArgumentRole.Duration, text: "2 hours",
+      quantity: { value: 2, unit: "h" }, relation: AdviceRelation.For });
+    if (fixture.activity) args.push({ role: AdviceArgumentRole.Activity, text: fixture.activity,
+      normalized: fixture.activity, relation: fixture.relation });
+    const action: AdviceFrame = { ...base, sourceText: "", relation: fixture.relation, args };
+    const graph: CanonicalInstructionGraph = { sourceText: "", actions: [action] };
+    const before = JSON.stringify(graph);
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension(graph)!] };
+    const r5 = JSON.parse(JSON.stringify([row]));
+    const r6 = JSON.parse(JSON.stringify(toDosageDetails([row])));
+    expect(framePublic.realizeInstructionGraph(graph, "en")).toContain(fixture.expected);
+    for (const input of [importCanonicalCourse(r5), r5, r6]) {
+      const inputBefore = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(fixture.expected + ".");
+      expect(JSON.stringify(input)).toBe(inputBefore);
+    }
+    expect(parseInstructionGraphExtension(toFhirR5Dosages(r6)[0].extension)?.actions[0]).toMatchObject({ args });
+    expect(JSON.stringify(graph)).toBe(before);
+  });
+
   it("consults a registered direct Time provider before stock recognition", () => {
     const original = framePublic.getInstructionActionLocaleAdapter("en")!;
     const base = framePublic.parseInstructionActions("Rinse the mouth")[0];

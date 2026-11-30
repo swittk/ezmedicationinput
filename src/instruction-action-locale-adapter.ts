@@ -908,14 +908,16 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   },
   render: renderEnglish,
   renderNegated(c, completeAction) {
-    const object = c.site ?? c.theme ?? c.substance ?? c.material;
+    let object = c.site ?? c.theme ?? c.substance ?? c.material;
     const relationTarget = c.activity ?? c.time;
     const prefix = (c.frame.modality && EN_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "Do not ";
     if (completeAction) return prefix + lowerInitial(completeAction);
     const objectRelation = object ? instructionFrameSiteRelation(c.frame) : undefined;
     if (c.site && !objectRelation &&
         (c.definition?.code === "apply" || c.definition?.code === "reapply")) {
-      return `${prefix}${c.label.toLowerCase()} to ${c.site}`;
+      // Default Site attachment supplies the object phrase; the selected
+      // Duration or Activity still composes in the branches below.
+      object = `to ${c.site}`;
     }
     if (objectRelation && relationHasGrammarFeature(objectRelation, "negatedObjectAttachment")) {
       const relation = localizeAdviceRelation(objectRelation, c.locale) ?? objectRelation;
