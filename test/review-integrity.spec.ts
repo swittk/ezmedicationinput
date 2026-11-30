@@ -6680,8 +6680,22 @@ describe("guard, target and range constituent ownership", () => {
       const before = structuredClone(dosage);
       expect(nextDueDoses(dosage, clock)).toEqual(expected.map(value => `2026-01-${value}:00:00+00:00`));
       expect(calculateTotalUnits({ ...clock, dosage, durationValue: 7, durationUnit: "d" })).toMatchObject({ totalUnits: 4, unit: "drop" });
-      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      const course = importCanonicalCourse(dosage);
+      const members = course.stages.flatMap(stage => stage.administrations);
       expect(members.every(member => member.amounts[0].quantity?.value === 1)).toBe(true);
+      const eyeClocks = tail.includes("the left eye")
+        ? [["1290031003", ["05T20", "06T08"]], ["1290032005", ["05T08", "05T20"]]] as const
+        : tail ? [["1290031003", ["05T20", "06T08"]], ["1290032005", ["05T20", "06T08"]]] as const
+        : [["1290031003", ["05T08", "05T20"]], ["1290032005", ["05T08", "05T20"]]] as const;
+      for (const [code, clocks] of eyeClocks) {
+        const selected = { ...course, stages: course.stages.map(stage => ({ ...stage,
+          administrations: stage.administrations.filter(member => member.target?.coding?.some(coding => coding.code === code))
+        })) };
+        expect(selected.stages.flatMap(stage => stage.administrations).length).toBeGreaterThan(0);
+        expect(nextDueDoses(selected, clock)).toEqual(clocks.map(value => "2026-01-" + value + ":00:00+00:00"));
+        expect(calculateTotalUnits({ ...clock, dosage: selected, durationValue: 7, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 2, unit: "drop" });
+      }
       if (tail.includes("the 08")) {
         const groups = members.map(member => member.schedule?.recurrence?.sharedCount?.groupId);
         expect(new Set(groups).size).toBe(2);
