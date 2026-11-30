@@ -17569,3 +17569,10 @@ Current FHIR conversion retains upper-only administration duration, resolves hea
 Compact meridiem recognition now belongs to the registered lexer providers. Date patterns are prepared with their lexicon and each scan owns its cursor. Short administration durations use the locale callback, and clock suggestions preserve a word-boundary lead and the single meaning of an authored leading-zero time. Existing clinical assertions now check unaffected-side Coding and cadence, imported tablet identity, conditional warning Coding and an exact primary dose.
 
 Focused source checks cover the corrected families and their meaningful opposing cases. Obsolete draft aliases, fractional result-count normalization, unlicensed vocabulary expansion and stale saved-row migration remain outside the supported contract.
+
+
+## 2026-11-30 — Preserve timing, anatomy and locale meaning across integrated views
+
+Generated timing identity now accounts for explicit dates and daily clock/event windows, while ordinary course bounds retain standard cadence identity. Free PM remains evening text without an afternoon code; externally authored codes remain unchanged. Coded custom anatomy can retain its known route when no route hint is supplied, without extending internal routes to uncoded, finer or external sites. English site realization reuses the selected anatomical spatial relation, retaining independent broader-site targets without repeating existing anatomy.
+
+Requested regional header translations retain their full locale tag while the formatter may use its base language. Existing Thai short infusion assertions now follow the locale-owned unit wording; authored quantities, comparators and English compact units are unchanged. Focused checks covered these owners and their existing opposing cases before the successor qualification.
