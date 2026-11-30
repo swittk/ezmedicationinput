@@ -31,6 +31,10 @@ reviews:
     - "!test/generation-roundtrip.spec.ts"
     - "!test/instruction-graph.spec.ts"
     - "!test/r6-primary.spec.ts"
+    # These aggregate HPSG suites exceed the per-file review limit. Their
+    # complete clinical assertions remain in mandatory local qualification.
+    - "!test/hpsg-clinical-quantity.spec.ts"
+    - "!test/hpsg-coordination-scope.spec.ts"
     # Unchanged state-adapter checks remain in the complete local suite;
     # current clinical import/export suites remain selected.
     - "!test/parser-state.spec.ts"

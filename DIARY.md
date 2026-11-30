@@ -17332,3 +17332,18 @@ Five focused preview failures reproduced before correction. Ten focused controls
 The existing calculation-only annotation stripper now retains each parenthesized product boundary while removing annotation-only factors. Leading, trailing and nested annotation factors no longer leave a dangling product separator. The same single traversal and existing annotation handling apply within each group; ordinary unannotated units still return immediately. The unit conversion table and prescribed quantities/codes are unchanged.
 
 Eight fresh-FHIR dose-range/period-cap cases failed before correction: a comparable daily ceiling was ignored solely because grouping left a different stripped code. All 16 new public native/R5/R6 cases and six retained infusion annotation controls now pass, with exact expected supply, unchanged due dates, preserved endpoints/codes, different-unit/case/foreign-system opposition and immutable inputs. Strict TypeScript passes; consolidated qualification remains outstanding.
+
+
+## 2026-11-30 — Integrate bounded condition, quantity and locale review fixes
+
+The instruction graph emitter now groups contiguous preposed guards only when they share the same typed action target. Existing registered advice and action providers join the guard text and attach the complete condition to its action. Seven new cases failed before correction; nine new and three existing opposing controls pass, including multiple guards, separate targets, postposed conditions and provider authority.
+
+The headed occurrence-count construction now reserves a complete unresolved count-range daughter through the existing quantity ownership set. It emits no new count or countMax sign. Eighteen public native/fresh R5/R6 failures now preserve the original one-tablet/drop amount instead of adopting the later occurrence range; all 39 matrix cases and 56 inclusive count-cardinal cases pass, retaining scalar/max counts and genuine primary ranges.
+
+The Thai suggestion provider now chooses custom PRN reason vocabulary from the partial reason after an English lead. Thai partials receive supplied Thai reasons, while English partials and explicit provider overrides retain their authority. Three failures reproduced; fourteen focused controls pass without changing shared suggestion logic.
+
+The negated Apply/Reapply branch now carries its default Site attachment into the existing complement branches instead of returning early. Selected Duration and Before/After/Without Activity remain visible. Five failures reproduced; ten new native/fresh R5/R6 cases and 35 inclusive existing complement controls pass. Each isolated change was reviewed at its existing owner before integration. The complete candidate suite, strict build, packaged consumers, provider checks and practical performance remain required together.
+
+## 2026-11-30 — Keep the full review within service limits
+
+The two aggregate HPSG test files reported as too large by the previous full review are excluded from the next reviewer selection. All their assertions remain in the complete local test suite. The selection retains every changed production file, both handwritten FHIR definitions, clinical and terminology suites, provider architecture checks and distribution checks: 97 selected paths, including 89 production files. No additional or complementary review is requested.
