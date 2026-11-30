@@ -2590,3 +2590,43 @@ describe("stock and registered month admission boundaries", () => {
     expect(features.monthToken.test(`วันที่ 5 ${month} 2569`)).toBe(true);
   });
 });
+
+
+describe("a8e review selected registered date relation", () => {
+  it.each([
+    ["à partir du", "start-inclusive", "2026-10-05"],
+    ["à partir du lendemain du", "start-exclusive", "2026-10-06"]
+  ] as const)("keeps the complete %s lead and its date meaning", (lead, relation, expectedStart) => {
+    const original = reviewedDatePack("th")!;
+    registerReviewedDatePack({ ...original, dateLexicon: {
+      ...original.dateLexicon, months: [{ month: 10, forms: ["octobre"] }],
+      relations: {
+        ...original.dateLexicon?.relations,
+        startInclusive: "à\\s+partir\\s+du\\s+",
+        startExclusive: "à\\s+partir\\s+du\\s+lendemain\\s+du\\s+"
+      }
+    } });
+    try {
+      const dateText = lead + " 5 octobre 2026", source = "Take 1 tablet daily " + dateText;
+      const options = { locale: "th", datePolicy: { referenceDate: "2026-10-01" } };
+      const spans = findMedicationDateListSpans(source, options);
+      expect(spans).toHaveLength(1);
+      expect(spans[0]).toMatchObject({ start: 20, end: source.length, sourceText: dateText, relation, explicitLead: true });
+      expect(spans[0].events).toMatchObject([{ isoDate: "2026-10-05" }]);
+      expect(reviewedDateAt(dateText, 0, options)).toMatchObject({ start: 0, end: dateText.length, sourceText: dateText, relation });
+      const parsed = parseBatch(source, options);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.schedule?.recurrence).toMatchObject({
+          frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, calendarWindow: { start: expectedStart }
+        });
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].timing?.repeat?.boundsPeriod?.start).toBe(expectedStart);
+        expect(input).toEqual(before);
+      }
+      const bare = "5 octobre 2026";
+      expect(reviewedDateAt(bare, 0, options)).toMatchObject({ start: 0, end: bare.length, relation: "event", explicitLead: false });
+      expect(findMedicationDateListSpans(bare, options)[0]).toMatchObject({ relation: "event", events: [{ isoDate: "2026-10-05" }] });
+    } finally { registerReviewedDatePack(original); }
+  });
+});

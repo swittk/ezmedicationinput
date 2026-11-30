@@ -17476,3 +17476,9 @@ The existing following-duration header now carries its selected numeric range to
 The public instruction-frame path now reuses an already selected Time daughter when its source span covers a later temporal relation. An OR clock choice remains one argument rather than acquiring an additional standalone evening clock. Ordinary SIG parsing already produced the correct alternatives; that behavior, conjunctive clock lists and an uncovered breakfast relation are retained.
 
 Seven focused cases changed from two failures and five passes to all passing. Six existing native/R5/R6 following-course range and implicit-single controls also pass. Source text, complete argument spans, quantities and caller inputs remain preserved.
+
+## 2026-11-30 — Retain the selected registered date relation
+
+Date-list matching now passes its captured complete lead into the existing relation classifier. Classification matches that whole lead instead of accepting a shorter inclusive prefix. A registered exclusive next-day lead therefore keeps October 6 as the start after an authored October 5, while the shorter inclusive lead still starts October 5.
+
+The focused registered-provider oracle first failed only the exclusive case. Both cases now pass across scanner/direct-date entry points and native/fresh R5/R6 bounds, with complete source spans, one-tablet daily dose and unchanged caller data. Seventeen selected cases pass including the existing registered-month and date-list controls. This uses the existing registration seam; it adds no shipped language pack or date grammar.

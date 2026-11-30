@@ -104,11 +104,11 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
     list: DATE_LIST_SOURCE,
     yearfulList: UNANCHORED_YEARFUL_DATE_LIST_SOURCE,
     leads: [
-      { pattern: new RegExp(`^${DATE_START_INCLUSIVE_LEAD_SOURCE}`, "iu"), relation: "start-inclusive" },
-      { pattern: new RegExp(`^${DATE_START_EXCLUSIVE_LEAD_SOURCE}`, "iu"), relation: "start-exclusive" },
-      { pattern: new RegExp(`^${DATE_END_INCLUSIVE_LEAD_SOURCE}`, "iu"), relation: "end-inclusive" },
-      { pattern: new RegExp(`^${DATE_END_EXCLUSIVE_LEAD_SOURCE}`, "iu"), relation: "end-exclusive" },
-      { pattern: new RegExp(`^${DATE_EVENT_LEAD_SOURCE}`, "iu"), relation: "event" }
+      { pattern: new RegExp(`^(?:${DATE_START_INCLUSIVE_LEAD_SOURCE})$`, "iu"), relation: "start-inclusive" },
+      { pattern: new RegExp(`^(?:${DATE_START_EXCLUSIVE_LEAD_SOURCE})$`, "iu"), relation: "start-exclusive" },
+      { pattern: new RegExp(`^(?:${DATE_END_INCLUSIVE_LEAD_SOURCE})$`, "iu"), relation: "end-inclusive" },
+      { pattern: new RegExp(`^(?:${DATE_END_EXCLUSIVE_LEAD_SOURCE})$`, "iu"), relation: "end-exclusive" },
+      { pattern: new RegExp(`^(?:${DATE_EVENT_LEAD_SOURCE})$`, "iu"), relation: "event" }
     ]
   };
 }
@@ -120,6 +120,7 @@ function dateLexicalFeatures(locale: string): MedicationDateLexicalFeatures {
   return getMedicationLexerLocalePack(locale)?.dateLexicalFeatures ?? DEFAULT_DATE_LEXICON;
 }
 
+/** Classify the complete lead selected by the date-list match, not a shorter prefix. */
 function matchedDateRelationLead(
   text: string, lexicon: MedicationDateLexicalFeatures
 ): { length: number; relation: MedicationDateRelation } {
@@ -546,9 +547,10 @@ function parseMatchedDateList(
   matchedText: string,
   options: ParseOptions | undefined,
   lexicon: MedicationDateLexicalFeatures,
-  locale: string
+  locale: string,
+  matchedLead: string
 ): MedicationDateListMatch | undefined {
-  const lead = matchedDateRelationLead(matchedText, lexicon);
+  const lead = matchedDateRelationLead(matchedLead, lexicon);
   const listText = matchedText.slice(lead.length);
   const structural = parseStructuralParts(listText, lexicon);
   if (!structural.parts.length || structural.effectiveEnd <= 0) return undefined;
@@ -602,12 +604,13 @@ export function findMedicationDateListSpans(
   const output: MedicationDateListMatch[] = [];
   const seen = new Set<string>();
   const patterns = [
-    new RegExp(`${lexicon.requiredLead}(${lexicon.list})`, "giu"),
+    new RegExp(`(${lexicon.requiredLead})(${lexicon.list})`, "giu"),
     new RegExp(`(${lexicon.yearfulList})`, "giu")
   ];
   for (const pattern of patterns) {
     for (let match = pattern.exec(input); match; match = pattern.exec(input)) {
-      const parsed = parseMatchedDateList(input, match.index, match[0], options, lexicon, locale);
+      const parsed = parseMatchedDateList(input, match.index, match[0], options, lexicon, locale,
+        pattern === patterns[0] ? match[1] : "");
       if (parsed) {
         const key = `${parsed.start}:${parsed.end}`;
         if (!seen.has(key)) {
@@ -643,11 +646,12 @@ export function parseMedicationDateListAt(
   const source = input.slice(start);
   const hasExplicitLead = new RegExp(`^${lexicon.requiredLead}`, "iu").test(source);
   const pattern = hasExplicitLead
-    ? new RegExp(`^${lexicon.requiredLead}(${lexicon.list})`, "iu")
+    ? new RegExp(`^(${lexicon.requiredLead})(${lexicon.list})`, "iu")
     : new RegExp(`^(${licensedDateContext ? lexicon.list : lexicon.yearfulList})`, "iu");
   const match = source.match(pattern);
   if (!match) return undefined;
-  return parseMatchedDateList(input, start, match[0], options, lexicon, locale);
+  return parseMatchedDateList(input, start, match[0], options, lexicon, locale,
+    hasExplicitLead ? match[1] : "");
 }
 
 /** True when a source range overlaps a recognized date-shaped list span. */
