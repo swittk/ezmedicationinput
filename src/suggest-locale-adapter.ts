@@ -94,8 +94,12 @@ function directTimeSuggestions(input: string, limit: number, locale = "en"): str
       : rawMinute;
   if (Number.parseInt(minute, 10) > 59) return [];
   const lead = leading ? `${leading} ` : "";
-  if (locale === "th" && match[2] === "เวลา")
-    return [`${lead}เวลา ${hour < 10 ? `0${hour}` : String(hour)}:${minute}`].slice(0, limit);
+  if (locale === "th" && (match[2] === "เวลา" || match[2] === "@")) {
+    const hours = match[2] === "@" && hour >= 1 && hour <= 12
+      ? [hour % 12, hour % 12 + 12]
+      : [hour];
+    return hours.slice(0, limit).map(value => `${lead}เวลา ${String(value).padStart(2, "0")}:${minute}`);
+  }
   if (hour >= 1 && hour <= 12) {
     return [`${lead}at ${hour}:${minute} am`, `${lead}at ${hour}:${minute} pm`].slice(0, limit);
   }

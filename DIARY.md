@@ -17533,3 +17533,10 @@ The focused red run had six failures and one passing unused-PRN control. All 23 
 The complete 828f54a qualification preserved five normal-suite failures, including two older tests that still required “Do not take with alcohol” to become general alcohol avoidance. Those expectations contradicted the accepted I1 action/relation distinction. The PRN-tail oracle now requires the exact uncoded coadministration prohibition after its pain reason. The R5/R6/native polarity table separately requires that negative instruction in both English and Thai, while affirmative Avoid and negative Drink retain their avoidance code.
 
 All nine selected tests pass after the assertion correction. This changes no production code and does not relax the requirement to retain the prohibition. The remaining Thai clock and new route-alias integration failures are handled separately before the next exact qualification; the failed 828f54a receipt remains unchanged.
+
+## 2026-11-30 — Localize ambiguous Thai clock completions
+
+- Render Thai `@` clock suggestions with `เวลา` while retaining both morning and evening readings for an unqualified 12-hour value. `@7` now offers `07:00` and `19:00`; a 24-hour value such as `@17` remains one suggestion.
+- Preserve the single 24-hour meaning of explicit `เวลา`, authored English `at`/`AT` wording, registered provider overrides, minute completion, locale inference and caller options.
+- Align the earlier clock oracles with both the accepted ambiguity and Thai localization. The correction remains in the existing suggestion provider; shared suggestion logic is unchanged.
+- Focused validation: 10 selected clock/provider tests pass. Before the provider correction, the aligned controls exposed 6 failures with 4 opposing controls passing.

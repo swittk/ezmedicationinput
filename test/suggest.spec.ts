@@ -475,11 +475,12 @@ describe("review language suggestion provider completion", () => {
   });
 
   it.each([
-    ["รับประทาน 1 เม็ด @17:", "รับประทาน 1 เม็ด เวลา 17:00"],
-    ["รับประทาน 1 เม็ด @7:", "รับประทาน 1 เม็ด เวลา 07:00"],
-    ["รับประทาน 1 เม็ด เวลา 17:", "รับประทาน 1 เม็ด เวลา 17:00"]
-  ])("keeps a Thai fixed-clock completion in Thai: %s", (source, expected) => {
-    expect(suggestSig(source, { locale: "th", limit: 2 })).toEqual([expected]);
+    ["รับประทาน 1 เม็ด @17:", ["รับประทาน 1 เม็ด เวลา 17:00"]],
+    ["รับประทาน 1 เม็ด @7:", ["รับประทาน 1 เม็ด เวลา 07:00", "รับประทาน 1 เม็ด เวลา 19:00"]],
+    ["รับประทาน 1 เม็ด เวลา 17:", ["รับประทาน 1 เม็ด เวลา 17:00"]],
+    ["รับประทาน 1 เม็ด เวลา7", ["รับประทาน 1 เม็ด เวลา 07:00"]]
+  ] as const)("keeps Thai clock completions localized: %s", (source, expected) => {
+    expect(suggestSig(source, { locale: "th", limit: 2 })).toEqual(expected);
     expect(suggestSig("1 tab po at 7:", { locale: "en", limit: 2 }))
       .toEqual(["1 tab po at 7:00 am", "1 tab po at 7:00 pm"]);
   });
@@ -628,7 +629,7 @@ describe("review89 language completion ownership", () => {
     expect(suggestSig("รับประทาน 1 เม็ด เวลา8", { locale, limit: 2 }))
       .toEqual(["รับประทาน 1 เม็ด เวลา 08:00"]);
     expect(suggestSig("รับประทาน 1 เม็ด @8", { locale, limit: 2 }))
-      .toEqual(["รับประทาน 1 เม็ด at 8:00 am", "รับประทาน 1 เม็ด at 8:00 pm"]);
+      .toEqual(["รับประทาน 1 เม็ด เวลา 08:00", "รับประทาน 1 เม็ด เวลา 20:00"]);
     expect(suggestSig("รับประทาน 1 เม็ด at 20", { locale, limit: 2 }))
       .toEqual(["รับประทาน 1 เม็ด at 20:00"]);
   });
@@ -742,12 +743,25 @@ describe("registered completion defaults for unfinished input", () => {
   it.each([undefined, "th"])("offers both halves of an unqualified Thai @ clock (locale=%s)", locale => {
     const options = { locale, limit: 2 }, before = structuredClone(options);
     expect(suggestSig("รับประทาน 1 เม็ด @8", options))
-      .toEqual(["รับประทาน 1 เม็ด at 8:00 am", "รับประทาน 1 เม็ด at 8:00 pm"]);
+      .toEqual(["รับประทาน 1 เม็ด เวลา 08:00", "รับประทาน 1 เม็ด เวลา 20:00"]);
     expect(suggestSig("รับประทาน 1 เม็ด @8:3", options))
-      .toEqual(["รับประทาน 1 เม็ด at 8:30 am", "รับประทาน 1 เม็ด at 8:30 pm"]);
+      .toEqual(["รับประทาน 1 เม็ด เวลา 08:30", "รับประทาน 1 เม็ด เวลา 20:30"]);
     expect(suggestSig("รับประทาน 1 เม็ด เวลา8", options)).toEqual(["รับประทาน 1 เม็ด เวลา 08:00"]);
-    expect(suggestSig("รับประทาน 1 เม็ด @20", options)).toEqual(["รับประทาน 1 เม็ด at 20:00"]);
+    expect(suggestSig("รับประทาน 1 เม็ด @20", options)).toEqual(["รับประทาน 1 เม็ด เวลา 20:00"]);
     expect(options).toEqual(before);
+  });
+
+  it("honors a supplied Thai clock provider", () => {
+    const original = getSuggestLocaleAdapter("th");
+    const options = { locale: "th", limit: 2 }, before = structuredClone(options);
+    const completion = "รับประทาน 1 เม็ด เวลา 09:30";
+    const clock = () => [completion];
+    try {
+      registerSuggestLocaleAdapter({ ...original, directTimeSuggestions: clock });
+      expect(getSuggestLocaleAdapter("th").directTimeSuggestions).toBe(clock);
+      expect(suggestSig("รับประทาน 1 เม็ด @7", options)).toEqual([completion]);
+      expect(options).toEqual(before);
+    } finally { registerSuggestLocaleAdapter(original); }
   });
 
   it("supplies the stock English display hook for a legacy replacement while honoring explicit overrides", () => {
