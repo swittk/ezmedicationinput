@@ -2,6 +2,7 @@ import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction } from "../body-site-grammar";
+import { resolveEventTimingExpression } from "../event-timing-expression";
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
@@ -1289,9 +1290,13 @@ function fixedClockEventAdjunctSynsem(
     if (field === "when" && qualifiedDayparts &&
         meal.when!.some(event => !qualifiedDayparts!.has(event))) {
       qualifyingIndices = new Set();
-      for (const token of sign.tokens)
-        if (qualifiedDayparts.has(EVENT_TIMING_TOKENS[token.canonical ?? token.lower]))
-          qualifyingIndices.add(token.index);
+      const parts = sign.tokens.map(token => token.canonical ?? token.lower);
+      for (let start = 0; start < parts.length; start++) {
+        const event = resolveEventTimingExpression(parts, start);
+        if (!event || !qualifiedDayparts.has(event.timing)) continue;
+        for (let index = start; index < start + event.length; index++)
+          qualifyingIndices.add(sign.tokens[index].index);
+      }
     }
     for (const item of sign.evidence) {
       // A refined NEXT daypart still owns its onset tokens, not the

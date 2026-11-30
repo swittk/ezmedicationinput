@@ -1971,7 +1971,7 @@ function eventOffsetQuantityAt(
   const firstLower = normalizeTokenLower(first);
   const canStartWithValue =
     (first.kind === LexKind.Number && first.value !== undefined) ||
-    EVENT_OFFSET_FRACTIONS.has(firstLower);
+    FREQUENCY_NUMBER_WORDS[firstLower] !== undefined || EVENT_OFFSET_FRACTIONS.has(firstLower);
   if (!canStartWithValue && !EVENT_OFFSET_BOUND_LEADS.has(firstLower)) return undefined;
 
   const minimumLead = eventOffsetLeadLength(context, start, EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES);
@@ -1983,7 +1983,8 @@ function eventOffsetQuantityAt(
   if (!valueToken || context.state.consumed.has(valueToken.index)) return undefined;
   const value = valueToken.kind === LexKind.Number && valueToken.value !== undefined
     ? valueToken.value
-    : EVENT_OFFSET_FRACTIONS.get(normalizeTokenLower(valueToken));
+    : FREQUENCY_NUMBER_WORDS[normalizeTokenLower(valueToken)] ??
+      EVENT_OFFSET_FRACTIONS.get(normalizeTokenLower(valueToken));
   if (value === undefined) return undefined;
 
   let unitIndex = cursor + 1;
@@ -3352,7 +3353,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
     mapFrequencyAdverb(lower) ||
     mapIntervalUnit(lower) ||
     getDayOfWeekMeaning(token) ||
-    isClockLikeLower(lower)
+    parseClockToken(token, context.tokens[index + 1])
   ) {
     return true;
   }
@@ -3360,10 +3361,8 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
     const next = context.tokens[index + 1];
     const nextLower = next ? normalizeTokenLower(next) : "";
     const following = context.tokens[index + 2];
-    const followingLower = following ? normalizeTokenLower(following) : "";
-    return (
-      isClockLikeLower(nextLower) ||
-      (/^[0-9]{1,2}$/.test(nextLower) && isAmPmLower(followingLower)) ||
+    return Boolean(
+      parseClockToken(next, following) ||
       EVENT_TIMING_TOKENS[nextLower] !== undefined
     );
   }

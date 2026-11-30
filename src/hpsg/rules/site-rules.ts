@@ -647,14 +647,11 @@ export function siteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (
       firstAfterAnchorLower &&
       (
-        isClockLikeLower(firstAfterAnchorLower) ||
+        parseClockToken(firstAfterAnchor, secondAfterAnchor) ||
         (
           SITE_ANCHORS.has(firstAfterAnchorLower) &&
-          Boolean(secondAfterAnchorLower && isClockLikeLower(secondAfterAnchorLower))
-        ) ||
-        (
-          /^[0-9]{1,2}$/.test(firstAfterAnchorLower) &&
-          Boolean(secondAfterAnchorLower && isAmPmLower(secondAfterAnchorLower))
+          Boolean(secondAfterAnchorLower &&
+            parseClockToken(secondAfterAnchor, context.tokens[start + 3]))
         )
       )
     ) {

@@ -800,17 +800,21 @@ export function doseRangeNumberAt(tokens: readonly LexToken[], start: number, li
       ? undefined : RANGE_HEAD_CONNECTORS.get(token.canonical ?? token.lower);
     const lowIndex = pairedConnector ? start + 1 : start;
     const lowToken = tokens[lowIndex];
-    if (lowIndex >= limit || lowToken?.kind !== LexKind.Number || lowToken.value === undefined) return undefined;
-    const lowerMillion = allowMillion ? millionDoseNumberAt(tokens, lowIndex, limit, lowToken.value) : undefined;
+    const lowValue = lowToken?.kind === LexKind.Number ? lowToken.value
+      : lowToken && DOSE_NUMBER_WORDS.get(lowToken.canonical ?? lowToken.lower);
+    if (lowIndex >= limit || lowValue === undefined) return undefined;
+    const lowerMillion = allowMillion ? millionDoseNumberAt(tokens, lowIndex, limit, lowValue) : undefined;
     const connectorIndex = (lowerMillion?.numericIndex ?? lowIndex) + 1;
     const connector = tokens[connectorIndex], highToken = tokens[connectorIndex + 1];
+    const highValue = highToken?.kind === LexKind.Number ? highToken.value
+      : highToken && DOSE_NUMBER_WORDS.get(highToken.canonical ?? highToken.lower);
     if (connectorIndex + 1 >= limit || !connector || (pairedConnector
         ? (connector.canonical ?? connector.lower) !== pairedConnector
         : !RANGE_CONNECTORS.has(connector.canonical ?? connector.lower)) ||
-        highToken?.kind !== LexKind.Number || highToken.value === undefined) return undefined;
-    low = lowerMillion?.value ?? lowToken.value;
+        highValue === undefined) return undefined;
+    low = lowerMillion?.value ?? lowValue;
     lowerHasMultiplier = lowerMillion !== undefined;
-    high = highToken.value;
+    high = highValue;
     numericIndex = connectorIndex + 1;
   }
   const multiplier = numericIndex + 1 < limit ? tokens[numericIndex + 1] : undefined;

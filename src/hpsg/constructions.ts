@@ -10,7 +10,7 @@ import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning 
 import type { Token } from "../parser-state";
 import type { MedicationCondition, ParseOptions } from "../types";
 import { actionMatchAt } from "../instruction-graph";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, coordinationConnectorKind, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
 import { maximumOccurrenceAt, isIndependentMaximum, type MaximumPredicateScope } from "./rules/timing-rules";
@@ -1083,7 +1083,7 @@ function parseMedicationGuardAt(
       if (timingLead && (CLOCK_LEAD_TOKENS.has(timingLead) || MEAL_RELATION_BY_TOKEN.has(timingLead))) timingIndex++;
       const timing = tokens[timingIndex];
       const timedConsequent = lead.marker === "only-if" && timing &&
-        (timing.kind === LexKind.TimeLike || hasEventTimingMeaning(timing) || hasTimingAbbreviationMeaning(timing));
+        (parseClockToken(timing, tokens[timingIndex + 1]) || hasEventTimingMeaning(timing) || hasTimingAbbreviationMeaning(timing));
       if ((delimitedConsequent || doseEnd === undefined && !timedConsequent) && !licensedObservation) continue;
       end = consequentStart;
       scopedGuard = guard;

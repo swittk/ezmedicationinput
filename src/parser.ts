@@ -358,7 +358,10 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
       argument.span && (argument.span.start < wordingRange.start || argument.span.end > wordingRange.end));
     const completeModalSource = previous?.frames?.[0].modality === warning.modality &&
       range?.start === warning.span.start && range.end === warning.span.end;
-    const realizeSelected = composedSource || warning.modality !== undefined && !completeModalSource;
+    const incomingCondition = graph.relations?.some(relation =>
+      relation.fromActionIndex === undefined && relation.toActionIndex === index);
+    const realizeSelected = composedSource || incomingCondition ||
+      warning.modality !== undefined && !completeModalSource;
     if (previous && !realizeSelected) {
       if (previous.frames![0] !== warning) instructions![rowIndex] = { ...previous, frames: [warning] };
       continue;

@@ -5606,11 +5606,11 @@ describe("review e082 conditional scope families", () => {
     for (const input of [p.meta.canonical.course, p.fhir, p.fhirNext]) {
       const q = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
       expect(nextDueDoses(input, { ...q, evaluateCondition: condition =>
-        evaluateMedicationCondition(condition, { dizzy: true }) }).map(at => at.slice(11,16)))
-        .toEqual(["14:00", "14:00", "14:00"]);
+        evaluateMedicationCondition(condition, { dizzy: true }) }))
+        .toEqual(["2027-01-01T14:00:00+00:00", "2027-01-02T14:00:00+00:00", "2027-01-03T14:00:00+00:00"]);
       expect(nextDueDoses(input, { ...q, evaluateCondition: condition =>
-        evaluateMedicationCondition(condition, { dizzy: false }) }).map(at => at.slice(11,16)))
-        .toEqual(["08:00", "14:00", "20:00"]);
+        evaluateMedicationCondition(condition, { dizzy: false }) }))
+        .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T14:00:00+00:00", "2027-01-01T20:00:00+00:00"]);
     }
   });
   it.each([["it is a dialysis day", true], ["glucose > 120", false]] as const)(
@@ -5627,4 +5627,90 @@ describe("review e082 conditional scope families", () => {
         if (dayConstant) for (const a of members) expect(a.calendarPredicate).toEqual(a.predicate);
       }
     });
+});
+
+describe("review47c shared lexical and guard owners", () => {
+  it.each(["08:00", "8 AM", "8am"])("keeps an explicitly guarded dose-less clock: %s", clock => {
+    const parsed = parseBatch("Only if your doctor approves take at " + clock);
+    expect(parsed.fhir).toHaveLength(1);
+    expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00"]);
+    expect(getDosageCondition(parsed.fhir[0])).toMatchObject({ kind: "text", text: "your doctor approves" });
+    expect(parsed.fhir[0].doseAndRate).toBeUndefined();
+    const ordinary = parseBatch("Take 1 tablet at " + clock);
+    expect(ordinary.fhir[0].site).toBeUndefined();
+    expect(ordinary.fhir[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00"]);
+    const approximate = parseBatch("Take 1 tablet tonight, then about 2 at " + clock);
+    expect(approximate.fhir).toHaveLength(2);
+    expect(approximate.fhir[1].doseAndRate?.[0].doseQuantity?.value).toBe(2);
+    expect(approximate.fhir[1].timing?.repeat?.timeOfDay).toEqual(["08:00:00"]);
+  });
+
+  it("does not turn an unqualified hour numeral into a clock", () => {
+    const parsed = parseBatch("Only if your doctor approves take at 8");
+    expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toBeUndefined();
+  });
+
+  it.each(["one and two", "1 and 2"])("retains both endpoints of an authored BETWEEN range: %s", range => {
+    const parsed = parseBatch("Take between " + range + " tablets daily");
+    expect(parsed.fhir).toHaveLength(1);
+    expect(parsed.fhir[0].doseAndRate?.[0].doseRange).toMatchObject({
+      low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" }
+    });
+    expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+  });
+
+  it.each([undefined, "tab"] as const)("keeps timed omitted-unit amounts with dosage-form context %s", dosageForm => {
+    const parsed = parseBatch("Take 1 tablet at 08:00, then 2 at 20:00",
+      dosageForm ? { context: { dosageForm } } : undefined);
+    expect(parsed.fhir.map(row => row.doseAndRate?.[0].doseQuantity)).toMatchObject([
+      { value: 1, unit: "tab" }, { value: 2, unit: "tab" }
+    ]);
+    expect(parsed.fhir.map(row => row.timing?.repeat?.timeOfDay)).toEqual([["08:00:00"], ["20:00:00"]]);
+  });
+
+  it.each([["two", 120], ["2", 120], ["0", 0]] as const)(
+    "keeps a registered event-offset quantity %s", (quantity, minutes) => {
+    const parsed = parseBatch("Take 1 tablet " + quantity + " hours before breakfast");
+    expect(parsed.fhir[0].timing?.repeat).toMatchObject({ when: ["ACM"], offset: minutes });
+    expect(parsed.fhir[0].timing?.repeat?.frequency).toBeUndefined();
+  });
+
+  it.each([
+    "Causes drowsiness if taken with alcohol.",
+    "If taken with alcohol, causes drowsiness.",
+    "If taken with alcohol, may cause drowsiness."
+  ])("retains an incoming condition in the exported warning: %s", warning => {
+    const parsed = parseBatch("Take 1 tablet daily. " + warning);
+    const instructions = parsed.fhir.flatMap(row => row.additionalInstruction ?? []);
+    expect(instructions.some(row => /if taken with alcohol/i.test(row.text ?? ""))).toBe(true);
+    expect(instructions.flatMap(row => row.coding?.map(coding => coding.code) ?? [])).not.toContain("418639000");
+    expect(instructions.some(row => /^(?:may )?causes? drowsiness$/i.test(row.text ?? ""))).toBe(false);
+  });
+
+  it("preserves the existing unconditional coded warning", () => {
+    const parsed = parseBatch("Take 1 tablet daily. Causes drowsiness.");
+    expect(parsed.fhir.flatMap(row => row.additionalInstruction?.flatMap(instruction =>
+      instruction.coding?.map(coding => coding.code) ?? []) ?? [])).toContain("418639000");
+  });
+
+  it.each([
+    "Take 1 tablet at 06:30 early morning and at bedtime",
+    "Take 1 tablet early morning at 06:30 and at bedtime"
+  ])("qualifies only the matching daypart in a mixed event phrase: %s", source => {
+    const parsed = parseBatch(source);
+    expect(parsed.fhir).toHaveLength(1);
+    expect(parsed.fhir[0].timing?.repeat?.when).toEqual(["HS"]);
+    expect(parsed.meta.canonical.clauses[0].schedule?.timeOfDay).toEqual(["06:30:00"]);
+  });
+
+  it("keeps a later fronted numeric guard off the morning dose", () => {
+    const parsed = parseBatch("Take 1 tablet every morning; if systolic BP > 140, take at bedtime");
+    expect(parsed.fhir).toHaveLength(2);
+    expect(parsed.fhir.map(row => row.timing?.repeat?.when)).toEqual([[EventTiming.Morning], ["HS"]]);
+    expect(getDosageCondition(parsed.fhir[0])).toBeUndefined();
+    expect(getDosageCondition(parsed.fhir[1])).toMatchObject({
+      kind: "measurement", name: "systolic bp", operation: "gt", value: 140
+    });
+    expect(parsed.fhir[1].doseAndRate).toBeUndefined();
+  });
 });

@@ -2,7 +2,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { inferMedicationLocale } from "../locale-detection";
 import { lexInput } from '../lexer/lex';
 import { containsCalendarExclusionCue, matchCalendarExclusion } from '../hpsg/rules/condition-rules';
-import { medicationConditionLexicalFeatures } from '../medication-condition';
+import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from '../medication-condition';
 import { parseMedicationGuards } from '../hpsg/constructions';
 import { findMedicationDateListSpans } from '../date-interpretation';
 import {
@@ -582,10 +582,14 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   );
   // The conditional grammar owns both alternative scope and a fronted
   // administration after a sentence boundary. Reuse the existing boundary scan.
-  const frontedGuardLead = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input)).boundaries.frontedLead;
-  const hasGuardBoundaryCandidate = sites.some(site => site.kind === 'coordination' ||
-    site.kind === 'punctuation' && (site.surface === ';' || site.surface === '.') &&
-    frontedGuardLead.test(input.slice(tokens[site.rightIndex]?.sourceStart ?? input.length)));
+  const guardLexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input));
+  const hasGuardBoundaryCandidate = sites.some(site => {
+    if (site.kind === 'coordination') return true;
+    if (site.kind !== 'punctuation' || site.surface !== ';' && site.surface !== '.') return false;
+    const tail = input.slice(tokens[site.rightIndex]?.sourceStart ?? input.length);
+    return guardLexicon.boundaries.frontedLead.test(tail) ||
+      medicationGuardLeadLexeme(tail, false, guardLexicon)?.start === 0;
+  });
   let guards: ReturnType<typeof parseMedicationGuards> | undefined;
   const guardsForInput = () => guards ??= parseMedicationGuards(input, tokens, options);
   const clinicalGuards = hasGuardBoundaryCandidate
@@ -898,7 +902,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     });
   }
   let frontedConditionalHeaders: Map<number, number> | undefined;
-  const frontedGuards = clinicalGuards ?? (frontedGuardLead.test(input) ? guardsForInput() : undefined);
+  const frontedGuards = clinicalGuards ?? (guardLexicon.boundaries.frontedLead.test(input) ? guardsForInput() : undefined);
   if (frontedGuards) for (const frontedGuard of frontedGuards) {
     if (frontedGuard.end >= input.length) continue;
     let clauseStart = 0;

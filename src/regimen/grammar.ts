@@ -158,7 +158,7 @@ const hasContinuationDoseUnit = (f: BoundaryFacts): boolean =>
   f.explicitRightUnit || f.site.kind === 'sequence' &&
     (!f.right.method || f.right.clause.schedule?.timingReference === 'previous' &&
       equalStructuredValues(f.left.clause.method, f.right.clause.method)) &&
-    f.right.hasDose && !f.right.clause.dose?.unit &&
+    f.right.hasDose &&
     (Boolean(f.left.clause.dose?.unit) || f.inheritedAdministration && f.left.hasDose && !f.left.method);
 
 const SAME_DAY_DOSE_CONSTRAINTS: readonly Constraint[] = [

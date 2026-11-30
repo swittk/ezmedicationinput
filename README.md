@@ -1,10 +1,10 @@
 # ezmedicationinput
 
-`ezmedicationinput` parses concise clinician shorthand medication instructions and produces [FHIR R5 Dosage](https://hl7.org/fhir/dosage.html) JSON. It is designed for use in lightweight medication-entry experiences and ships with batteries-included normalization for common Thai/English sig abbreviations.
+`ezmedicationinput` parses concise clinician shorthand medication instructions into editable dosage rows, with [FHIR R5 Dosage](https://hl7.org/fhir/dosage.html) and current R6 export. It is designed for use in lightweight medication-entry experiences and ships with batteries-included normalization for common Thai/English sig abbreviations.
 
 ## Features
 
-- Converts shorthand strings (e.g. `1x3 po pc`, `500 mg po q6h prn pain`) into FHIR-compliant dosage JSON.
+- Converts shorthand strings (e.g. `1x3 po pc`, `500 mg po q6h prn pain`) into extended editable dosage rows, with separate R5 and R6 projections.
 - Parses multi-clause sigs into multiple dosage items (e.g. `OD ... , OS ...`), with all dosage rows available in the complete `batch.fhir` array.
 - Emits timing abbreviations (`timing.code`) and repeat structures simultaneously where possible.
 - Maps meal/time blocks to the correct `Timing.repeat.when` **EventTiming** codes and can auto-expand AC/PC/C into specific meals.
@@ -33,17 +33,20 @@ npm install ezmedicationinput
 ## Usage
 
 ```ts
-import { parseSig } from "ezmedicationinput";
+import { parseSig, toFhirR5Dosages } from "ezmedicationinput";
 
 const batch = parseSig("1x3 po pc", { context: { dosageForm: "tab" } });
 
-// Individual clause and one FHIR Dosage
+// Individual clause and its editable dosage row
 console.log(batch.count);               // 1
-console.log(batch.items[0].fhir);       // Single FHIR dosage
+console.log(batch.items[0].fhir);        // Single EzDosage
 
 // Complete batch for multi-dose or phased instructions
-console.log(batch.fhir);                // EzDosage[]: flat R5-compatible rows
+console.log(batch.fhir);                // EzDosage[]: extended R5-shaped editable rows
 console.log(batch.fhirNext);            // Current FHIR R6 DosageInstruction
+
+// Strict R5 wire export, including the batch course metadata
+const r5Dosages = toFhirR5Dosages(batch.fhir, batch.course);
 ```
 
 Example output:
@@ -78,8 +81,8 @@ Example output:
 `parseSig` and `parseSigAsync` return one batch result containing:
 
 - `count`: number of parsed dosage clauses.
-- `items[n].fhir`: the dosage for an individual clause.
-- `fhir`: `EzDosage[]` containing all flat R5-compatible dosage rows.
+- `items[n].fhir`: the editable `EzDosage` for an individual clause.
+- `fhir`: `EzDosage[]` containing all extended R5-shaped editable rows; these are not strict FHIR R5 JSON.
 - `fhirNext`: native FHIR R6 `DosageInstruction`, with sequential steps and concurrent dosing components.
 - `meta.segments`: source ranges for each clause.
 - `shortText`, `longText`, `warnings`, and `meta`: batch-level display and diagnostics.
@@ -89,7 +92,10 @@ Use `items[0].fhir` when displaying or editing a single dosage, and
 `formatSig` and `fromFhirDosage` accept one dosage; `formatSigBatch`
 accepts an array of dosages.
 
-The R5 array under `fhir` remains the compatibility/editing surface.
+The extended rows under `fhir` remain the compatibility/editing surface.
+Use `toFhirR5Dosages(batch.fhir, batch.course)` for strict R5 wire export.
+This projects the extended clinical fields into supported R5 fields and extensions,
+while retaining the supplied course metadata.
 The `fhirNext` object follows the **pinned HL7 R6 CI build dated November 13, 2026**,
 whose profiles use the version label `6.0.0-snapshot1`. The
 [checked-in contract](fhir/r6/official-snapshot1-20261113-contract.json) records
@@ -176,7 +182,8 @@ can load another version's internal model.
 
 **Only the documented external interchange contracts are compatibility
 boundaries:** `.fhir` and the established R5 editing/persistence APIs
-remain R5; `.fhirNext` and `fromFhir` use the *current supported* R6
+remain R5-shaped; `toFhirR5Dosages` produces strict R5 wire output.
+`.fhirNext` and `fromFhir` use the *current supported* R6
 structure, not obsolete R6 drafts. The internal model is deliberately free
 to evolve for maximum clinical expressiveness, performance, and
 maintainability; no old internal representation must be retained.
