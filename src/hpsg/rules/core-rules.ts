@@ -922,7 +922,10 @@ function explicitScalarDoseLexicalEnd(
     }
     const additiveFraction = tokens[cursor];
     const additiveLower = additiveFraction ? normalizeTokenLower(additiveFraction) : "";
-    if (DOSE_FRACTION_WORDS.has(additiveLower)) {
+    const fractionalValue = additiveFraction?.kind === LexKind.Number ? additiveFraction.value : undefined;
+    // A numeric proper fraction already owns its denominator.
+    if (DOSE_FRACTION_WORDS.has(additiveLower) ||
+        fractionalValue !== undefined && fractionalValue > 0 && fractionalValue < 1) {
       cursor += 1;
     } else {
       const denominator = tokens[cursor + 1];

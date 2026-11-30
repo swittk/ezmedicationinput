@@ -8025,3 +8025,33 @@ describe("qualified infusion volumes with runtime ranges", () => {
     expect(parsed).toStrictEqual(saved);
   });
 });
+
+describe("numeric additive fractions in guarded administrations", () => {
+  it.each([
+    { portion: "1 and 1/2 tablets", amount: 1.5 },
+    { portion: "1 and 1/4 tablets", amount: 1.25 },
+    { portion: "1 and 3/4 tablets", amount: 1.75 },
+    { portion: "one and a half tablets", amount: 1.5 },
+    { portion: "1 and two quarters tablets", amount: 1.5 },
+    { portion: "1.5 tablets", amount: 1.5 },
+  ])("keeps the independent consequent dose in $portion", ({ portion, amount }) => {
+    const source = "Only if awake, take 1 tablet; only if able to swallow, swallow " +
+      portion + "; otherwise hold";
+    const parsed = parsePublicSig(source), saved = structuredClone(parsed);
+    for (const input of [importCanonicalCourse(parsed), JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, amount]);
+      expect(members.map(member => member.amounts?.[0].quantity?.unit)).toEqual(["tab", "tab"]);
+      expect(members[0].predicate).toMatchObject({ kind: "state", name: "awake", expected: true });
+      expect(members[1].predicate).toMatchObject({ kind: "state", name: "able to swallow", expected: true });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/otherwise hold/i);
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});
