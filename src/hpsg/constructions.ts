@@ -948,20 +948,28 @@ function parseMedicationGuardAt(
         const next = medicationGuardLeadLexeme(clause.slice(markerOffset), withholdingConsequent, lexicon);
         if (!next) break;
         const markerStart = cursor + markerOffset + next.start, markerEnd = cursor + markerOffset + next.end;
-        const fronted = !clause.slice(0, markerOffset + next.start).trim();
+        const fronted = markerOffset === 0 && !clause.slice(0, next.start).trim();
         markerOffset += next.end;
-        for (let index = tokenIndex; index < tokens.length && tokens[index].sourceStart < clauseEnd; index++) {
-          if (fronted ? tokens[index].sourceStart < markerEnd : tokens[index].sourceStart >= markerStart) continue;
-          let actionIndex = index;
+        // A fronted continuation in the current predicate cannot contain a
+        // preceding administration. Keep the cursor for its next marker.
+        if (fronted && cursor === lead.end) continue;
+        if (fronted)
+          while (tokenIndex < tokens.length && tokens[tokenIndex].sourceStart < markerEnd) tokenIndex++;
+        const candidateEnd = fronted ? clauseEnd : markerStart;
+        // Visit each earlier candidate once as successive Boolean markers
+        // advance. A later clause's fronted guard still admits its consequent.
+        for (; tokenIndex < tokens.length && tokens[tokenIndex].sourceStart < candidateEnd; tokenIndex++) {
+          let actionIndex = tokenIndex;
           if (cursor === lead.end) {
-            if (coordinationConnectorKind(normalizeTokenLower(tokens[index])) === "unknown") continue;
-            actionIndex = consequentIndexAt(index + 1);
-            if (actionIndex >= tokens.length || tokens[actionIndex].sourceStart >= markerStart) continue;
+            if (coordinationConnectorKind(normalizeTokenLower(tokens[tokenIndex])) === "unknown") continue;
+            actionIndex = consequentIndexAt(tokenIndex + 1);
+            // This candidate may become eligible at a subsequent marker.
+            if (actionIndex >= tokens.length || tokens[actionIndex].sourceStart >= markerStart) break;
           }
           const match = administrationAt(actionIndex);
           if (match && (!match.definition.procedural ||
               contextualDoseLexicalEnd(tokens, actionIndex + match.length, options) !== undefined)) {
-            independentStart = cursor === lead.end ? tokens[index].sourceStart : cursor;
+            independentStart = cursor === lead.end ? tokens[tokenIndex].sourceStart : cursor;
             break;
           }
         }
