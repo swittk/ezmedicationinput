@@ -905,7 +905,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     for (const boundary of sites) {
       if (boundary.end <= frontedGuard.start &&
           (boundary.kind === 'hard' || boundary.kind === 'punctuation' &&
-            (boundary.surface === ';' || boundary.surface === '.'))) clauseStart = boundary.end;
+            (boundary.surface === ';' || boundary.surface === '.') ||
+            boundary.kind === 'coordination' && frontedGuard.administrationStart !== undefined &&
+              !input.slice(boundary.end, frontedGuard.start).trim())) clauseStart = boundary.end;
     }
     // A fronted conditional belongs to the following administration even if
     // an unrelated standing dosage precedes this sentence/semicolon.

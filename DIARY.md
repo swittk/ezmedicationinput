@@ -17648,3 +17648,11 @@ The existing withholding target owner now retains each source-named clock or eve
 A morning-and-noon reference now reports the existing unresolved-target warning while preserving its matched morning condition and unaffected evening dose. A supplied morning or breakfast event satisfies the morning selector without demanding an invented clock or every alias. An explicitly named early-morning selector remains separate from a broad morning selector, and unknown range binding is unchanged.
 
 Twenty-six unique focused target cases pass across the retained initial run and corrected three-row event fixture; strict source compilation passes. The initial event fixture used a nonexistent enum member in its expected value, corrected to the literal ACM code; that raw failed assertion remains in the private evidence. Completed c519 qualification and the other independent observations were not replayed.
+
+
+## 2026-11-30 — review4237 guard and calendar owners
+
+- Preserve comma-coordinated fronted guards through typed construction and boundary planning, including nearest ELSE. BP150 satisfies the140 morning branch and160 evening fallback, not the2-tablet160 branch.
+- Calendar projection retains an aggregate restriction; unification keeps its named selector group intact when composing independent restrictions. Monday08/20 and Friday14 remain separate.
+- An explicit named pair retains its one unambiguous match with the missing-slot warning. Bare, outer and excessive pair selection stays constrained.
+- Installed4237 raw failures preserved in review4237-root;30 unique focused checks passed across completed runs. Initial incomplete I4 fixes and failing checks retained. Final combined qualification pending.

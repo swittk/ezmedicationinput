@@ -777,7 +777,9 @@ function mergeConditionTargets(
   if (!right || equalStructuredValues(left, right)) return left;
   const members: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>[] = [];
   const append = (target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>) => {
-    if (target.members) {
+    // An aggregate owns its shared restriction; its members name selectors.
+    // Only a restriction-free container can be flattened into independent targets.
+    if (target.members && !target.excludedDates?.length && !target.excludedWeekdays?.length) {
       for (const member of target.members) append(member);
     } else if (!members.some(member => equalStructuredValues(member, target))) {
       members.push(target);

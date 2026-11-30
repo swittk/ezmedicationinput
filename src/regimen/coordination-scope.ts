@@ -1598,9 +1598,19 @@ export function scopeMedicationConditionTargets(
       if (!selected.length && (member.dose || member.site)) continue;
       // A pair of clocks and a pair of conjunctive sites are alternative
       // antecedents of 'both', not a multiplied Cartesian administration count.
-      if (!selected.length || member.quantifier === 'both' && opportunities !== 2 && administrations !== 2) {
+      if (!selected.length) {
         unresolved = true;
         continue;
+      }
+      if (member.quantifier === 'both' && opportunities !== 2 && administrations !== 2) {
+        unresolved = true;
+        // A source-named pair may retain its one unambiguous match while the
+        // other named slot is missing. Outer groups and excessive selections
+        // still require the ordinary pair cardinality.
+        const namedPair = member.members?.length === 2 && member.members.every(selector =>
+          !selector.members?.length && Boolean(selector.when?.length ||
+            selector.timeOfDay?.length || selector.clockRanges?.length));
+        if (!namedPair || opportunities !== 1 || administrations !== 1) continue;
       }
       // A partially matched nominal union keeps every valid binding while
       // reporting any source-named slot without an eligible supplied anchor.

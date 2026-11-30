@@ -3802,6 +3802,12 @@ describe("withholding target identity", () => {
     expect(merge(composite, left)).toEqual(composite);
     const nested = { ...left, conditionTarget: { members: [left.conditionTarget!, { members: [right.conditionTarget!] }] } };
     expect(merge(nested, right)?.conditionTarget).toEqual(composite.conditionTarget);
+    const aggregate: HpsgClinicalAdjunctFeature = { ...left, conditionTarget: {
+      timeOfDay: ["08:00:00", "20:00:00"], excludedWeekdays: [FhirDayOfWeek.Monday],
+      members: [{ timeOfDay: ["08:00:00"] }, { timeOfDay: ["20:00:00"] }]
+    } };
+    expect(merge(aggregate, right)?.conditionTarget)
+      .toEqual({ members: [aggregate.conditionTarget, right.conditionTarget] });
     const predicate = { kind: "state" as const, name: "dizzy", expected: true };
     expect(merge(left, { ...right, condition: predicate,
       conditionTarget: { site: right.conditionTarget!.site } })).toBeUndefined();
@@ -7217,7 +7223,8 @@ describe("guard discovery after a noncomposing marker", () => {
 describe("review b109 condition selection and provider connectors", () => {
   it.each([
     "Take 1 tablet at 08:00 and 20:00; if dizzy, hold the morning dose and hold the noon dose",
-    "Take 1 tablet at 08:00 and 20:00 daily for 1 day; hold the morning and noon doses if dizzy"
+    "Take 1 tablet at 08:00 and 20:00 daily for 1 day; hold the morning and noon doses if dizzy",
+    "Take 1 tablet at 08:00 and 20:00 daily. If dizzy, omit both the morning and noon doses."
   ])("reports an unresolved compound target without discarding its matched member: %s", source => {
     const parsed = parsePublicSig(source);
     expect(parsed.warnings).toContain("Unresolved medication-condition target: confirm which administration the instruction refers to.");
@@ -7259,5 +7266,50 @@ describe("review b109 condition selection and provider connectors", () => {
         expect(disjunction.lastIndex).toBe(0);
       }
     }
+  });
+});
+
+
+describe("review 4237 aggregate guard ownership", () => {
+  it("binds the comma-coordinated fronted guard and otherwise to the second dose", () => {
+    const source = "Only if systolic BP > 140, take 1 tablet in the morning, and only if systolic BP > 160, take 2 tablets in the evening; otherwise take 1 tablet in the evening";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(3);
+      expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2, 1]);
+      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "systolic bp", operation: "gt", value: 140 });
+      expect(members[1].predicate).toMatchObject({ kind: "measurement", name: "systolic bp", operation: "gt", value: 160 });
+      expect(members[2].predicate).toEqual({ kind: "not", condition: members[1].predicate });
+      expect(members.map(member => evaluateMedicationCondition(member.predicate!, { "systolic bp": 150 }))).toEqual([true, false, true]);
+      expect(members[0].choice).toBeUndefined();
+      expect(members[2].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(source);
+  });
+
+  it.each([
+    { clocks: "08:00 and 20:00", instruction: "omit the morning and evening doses on Mondays", monday: [], total: 12 },
+    { clocks: "08:00, 14:00 and 20:00", instruction: "omit the 08:00 and 20:00 doses on Mondays; omit the 14:00 dose on Fridays", monday: ["2026-11-23T14:00:00+00:00"], total: 18 }
+  ])("retains aggregate and independent calendar restrictions: $instruction", ({ clocks, instruction, monday, total }) => {
+    const source = `Take 1 tablet at ${clocks} daily for 7 days; ${instruction}`;
+    const parsed = parsePublicSig(source);
+    const query = { from: "2026-11-23T00:00:00Z", orderedAt: "2026-11-23T00:00:00Z", timeZone: "UTC", limit: 30 };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      for (const member of members) {
+        const selected = member.schedule?.recurrence?.clocks ?? [];
+        expect(member.excludedWeekdays).toEqual(selected.includes("14:00:00") ? ["fri"] : ["mon"]);
+      }
+      const due = nextDueDoses(input, query);
+      expect(due.filter(instant => instant.startsWith("2026-11-23"))).toEqual(monday);
+      expect(due).not.toContain("2026-11-27T14:00:00+00:00");
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" })).toMatchObject({ totalUnits: total, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(source);
   });
 });

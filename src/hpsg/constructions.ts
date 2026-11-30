@@ -955,7 +955,11 @@ function parseMedicationGuardAt(
         const next = medicationGuardLeadLexeme(clause.slice(markerOffset), withholdingConsequent, lexicon);
         if (!next) break;
         const markerStart = cursor + markerOffset + next.start, markerEnd = cursor + markerOffset + next.end;
-        const fronted = markerOffset === 0 && !clause.slice(0, next.start).trim();
+        const connector = tokens[tokenIndex];
+        const fronted = markerOffset === 0 && (!clause.slice(0, next.start).trim() ||
+          connector && coordinationConnectorKind(normalizeTokenLower(connector)) !== "unknown" &&
+          connector.sourceEnd <= markerStart &&
+          (tokenIndex + 1 >= tokens.length || tokens[tokenIndex + 1].sourceStart >= markerStart));
         markerOffset += next.end;
         // A fronted continuation in the current predicate cannot contain a
         // preceding administration. Keep the cursor for its next marker.
@@ -1008,7 +1012,11 @@ function parseMedicationGuardAt(
   const prefix = source.slice(0, lead.start).trim();
   let scopedGuard: HpsgSign | undefined;
   let administrationStart: number | undefined;
-  if (scope?.end === undefined && (!prefix || /[.;!?]$/u.test(prefix))) {
+  const precedingIndex = tokens.indexOf(markerTokens[0]) - 1;
+  const coordinatedFronted = precedingIndex >= 0 &&
+    coordinationConnectorKind(normalizeTokenLower(tokens[precedingIndex])) !== "unknown" &&
+    (precedingIndex === 0 || /^[,;.!?]$/u.test(normalizeTokenLower(tokens[precedingIndex - 1])));
+  if (scope?.end === undefined && (!prefix || /[.;!?]$/u.test(prefix) || coordinatedFronted)) {
     const comma = tail.search(/[,;:]/u);
     end = Math.min(end, lead.end + (comma >= 0 ? comma : tail.length));
     // Registered administration heads and their directive prefixes delimit the
