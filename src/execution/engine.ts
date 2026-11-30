@@ -818,12 +818,13 @@ function finiteCompletionCount(repeat: CanonicalRecurrence | undefined): number 
   return count !== undefined && Number.isInteger(count) && count > 0 &&
     (declared?.countMax === undefined || declared.countMax === count) ? count : undefined;
 }
-function isSingleAdministrationAllowance(
+function isUnscheduledAdministrationAllowance(
   repeat: CanonicalRecurrence, explicitEvents: readonly string[] | undefined
 ): boolean {
+  const count = repeatOccurrenceCap(repeat);
   return (
     !explicitEvents?.length &&
-    repeatOccurrenceCap(repeat) === 1 &&
+    count !== undefined && Number.isFinite(count) && count > 0 &&
     repeat.frequency === undefined &&
     repeat.frequencyMax === undefined &&
     repeat.period === undefined &&
@@ -835,16 +836,21 @@ function isSingleAdministrationAllowance(
     (repeat.clocks?.length ?? 0) === 0
   );
 }
+function isSingleAdministrationAllowance(
+  repeat: CanonicalRecurrence, explicitEvents: readonly string[] | undefined
+): boolean {
+  return repeatOccurrenceCap(repeat) === 1 && isUnscheduledAdministrationAllowance(repeat, explicitEvents);
+}
 function isSingleAdministrationRepeat(
   repeat: CanonicalRecurrence, explicitEvents: readonly string[] | undefined
 ): boolean {
   return finiteCompletionCount(repeat) === 1 && isSingleAdministrationAllowance(repeat, explicitEvents);
 }
 /** A finite unused allowance can bound supply without defining a dose instant. */
-function isUntimedSingleAllowance(
+function isUntimedSupplyAllowance(
   dosage: CanonicalAdministration, repeat = dosage.schedule?.recurrence
 ): boolean {
-  return Boolean(repeat && isSingleAdministrationAllowance(repeat, dosage.schedule?.explicitEvents) &&
+  return Boolean(repeat && isUnscheduledAdministrationAllowance(repeat, dosage.schedule?.explicitEvents) &&
     (dosage.asNeeded || finiteCompletionCount(repeat) === undefined || parseActivityTimingExtensions(repeat)?.length));
 }
 function minDate(left: Date, right: Date | null): Date {
@@ -1528,9 +1534,9 @@ function unscheduledOccurrenceCapacity(
     : undefined;
 }
 /** Supply allowances share the capacity ledger even when their only bound is
- * one finite use. Neither representation introduces a schedulable instant. */
+ * a finite total-use allowance. Neither representation introduces a schedulable instant. */
 function hasUntimedSupplyCapacity(dosage: CanonicalAdministration): boolean {
-  return Boolean(unscheduledOccurrenceCapacity(dosage)) || isUntimedSingleAllowance(dosage);
+  return Boolean(unscheduledOccurrenceCapacity(dosage)) || isUntimedSupplyAllowance(dosage);
 }
 /** Hour/minute/second occurrence periods are elapsed windows. Calendar occurrence
  * periods retain their civil buckets; duration arithmetic stays shared. */
@@ -7249,7 +7255,7 @@ function countScheduleEvents(
   }
   const hardLimit = Number.isFinite(countLimit) ? countLimit : 365 * 31;
   if (isSingleAdministrationAllowance(repeat, dosage.schedule?.explicitEvents)) {
-    if (isUntimedSingleAllowance(dosage, repeat)) {
+    if (isUntimedSupplyAllowance(dosage, repeat)) {
       // An upper allowance, untimed PRN use or activity trigger has no executable timestamp.
       // Its remaining allowance is available after the order, never before it.
       return orderedAt && to <= orderedAt ? 0 : 1;
@@ -8405,7 +8411,7 @@ function calculateTotalUnitsSingle(
     throw new MedicationQuantityCalculationError("timing-required",
       "The dosage has no executable frequency or dosing time for supply calculation.");
   const capacityCap = unscheduledOccurrenceCapacity(dosage);
-  const capacityOnly = Boolean(capacityCap || supplyAccounting?.capacityWindows) || isUntimedSingleAllowance(dosage);
+  const capacityOnly = Boolean(capacityCap || supplyAccounting?.capacityWindows) || isUntimedSupplyAllowance(dosage);
   const boundsPeriod = validateRepeatBoundsPeriod(repeat, timeZone, admissionDisplacement);
   const nominalBoundsStart = boundsPeriod.nominalStart;
   const boundsStart = boundsPeriod.start;

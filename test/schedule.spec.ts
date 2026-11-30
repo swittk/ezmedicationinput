@@ -8486,3 +8486,39 @@ describe("finite untimed allowances across unrelated source cuts", () => {
       expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(8);
   });
 });
+
+
+describe("review5ca finite untimed counts", () => {
+  it.each<{ name: string; count?: number; countMax?: number; guarded?: boolean; scheduled?: boolean; unresolved?: boolean }>([
+    { name: "one PRN", count: 1 }, { name: "two PRN", count: 2 }, { name: "three PRN", count: 3 },
+    { name: "one to three PRN", count: 1, countMax: 3 }, { name: "conditional two PRN", count: 2, guarded: true },
+    { name: "unbounded PRN", unresolved: true }, { name: "untimed scheduled two", count: 2, scheduled: true, unresolved: true }
+  ])("keeps finite remaining capacity without an invented instant for $name", c => {
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{ asNeeded: !c.scheduled,
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { ...(c.count === undefined ? {} : { count: c.count }), ...(c.countMax === undefined ? {} : { countMax: c.countMax }) } },
+      ...(c.guarded ? { condition: [{ code: { text: "heart rate" }, operation: "gt" as const, valueQuantity: { value: 60 } }] } : {})
+    }] }] };
+    const native = importCanonicalCourse(structuredClone(r6)), r5 = projectCanonicalCourse(native).fhir;
+    for (const dosage of [structuredClone(r6), native, structuredClone(r5)]) {
+      const saved = structuredClone(dosage), query = { dosage, orderedAt: "2027-01-01T09:00:00Z", from: "2027-01-01T12:00:00Z",
+        durationValue: 1, durationUnit: Unit.Day, timeZone: "UTC" };
+      const recurrence = importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.count).toBe(c.count); expect(recurrence?.countMax).toBe(c.countMax);
+      if (c.unresolved) expect(() => calculateTotalUnits(query)).toThrow(expect.objectContaining({ code: "timing-required" }));
+      else for (const history of [
+        { options: {}, used: 0 }, { options: { priorCount: 1 }, used: 1 },
+        { options: { priorDoseTimes: ["2027-01-01T10:00:00Z"] }, used: 1 },
+        { options: { priorCount: c.countMax ?? c.count! }, used: c.countMax ?? c.count! }
+      ]) {
+        let calls = 0;
+        const options = { ...query, ...history.options, evaluateCondition: () => { calls++; return false; } };
+        expect(calculateTotalUnits(options)).toMatchObject({ totalUnits: Math.max(0, (c.countMax ?? c.count!) - history.used), quantityKind: "maximum" });
+        expect(nextDueDoses(dosage, { ...options, limit: 3 })).toEqual([]);
+        expect(calls).toBe(0);
+      }
+      expect(dosage).toEqual(saved);
+    }
+  });
+
+});
