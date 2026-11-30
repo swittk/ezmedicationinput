@@ -10088,6 +10088,16 @@ describe("review6c supported instruction owners", () => {
     expect(realizeInstructionAction(frame, "th")).toBe(relation ? "ล้างด้วยมือ" : "ล้างมือ");
   });
 
+  it("retains the first Site target beside a later Site accompaniment", () => {
+    const frame: AdviceFrame = { ...parseInstructionActions("Wash your face")[0], args: [
+      { role: AdviceArgumentRole.Site, text: "face", i18n: { en: "the face", th: "ใบหน้า" } },
+      { role: AdviceArgumentRole.Site, text: "hands", relation: AdviceRelation.With,
+        i18n: { en: "the hands", th: "มือ" } }
+    ] };
+    expect(realizeInstructionAction(frame, "en")).toBe("Wash the face with the hands");
+    expect(realizeInstructionAction(frame, "th")).toBe("ล้างใบหน้าด้วยมือ");
+  });
+
   it.each(["Oral rinse", "Rinse"])("retains selected custom action Coding before a stock display: %s", surface => {
     const options: ParseOptions = { instructionActionMap: { "oral rinse": {
       ...getMedicationInstructionAction("rinse")!, code: "rinse", display: "Rinse", aliases: [],

@@ -9217,10 +9217,12 @@ describe("review6c calendar and quantity boundaries", () => {
   it.each([
     { code: "[tsp_us]", maximum: 7, count: 1 },
     { code: "[tsp_us]", maximum: 9.9, count: 2 },
-    { code: "[tsp_m]", maximum: 9.9, count: 1 }
+    { code: "[tsp_m]", maximum: 9.9, count: 1 },
+    { code: "[tbs_us]", maximum: 29.8, count: 2 },
+    { code: "[tbs_m]", maximum: 29.8, count: 1 }
   ])("uses the authored $code measure for a $maximum mL rolling cap", fixture => {
     const ucum = "http://unitsofmeasure.org";
-    const quantity = { value: 1, unit: "teaspoon", code: fixture.code, system: ucum,
+    const quantity = { value: 1, unit: fixture.code.startsWith("[tbs_") ? "tablespoon" : "teaspoon", code: fixture.code, system: ucum,
       extension: [{ url: "urn:clinic:authored-unit", valueString: "Retain the supplied spoon measure" }] };
     const row: FhirDosage = { doseAndRate: [{ doseQuantity: quantity }],
       timing: { repeat: { period: 8, periodUnit: FhirPeriodUnit.Hour } },

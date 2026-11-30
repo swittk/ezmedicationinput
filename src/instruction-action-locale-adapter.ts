@@ -183,17 +183,15 @@ export function instructionSiteRelation(
 }
 
 function siteRelationObject(input: InstructionActionRealizationInput): string | undefined {
-  let site = input.site, theme = input.theme, container = input.container;
-  // A selected accompaniment keeps its role without also becoming the target.
-  for (const arg of input.frame.args) {
-    if (!relationHasSemanticClass(arg.relation, "accompaniment")) continue;
-    if (arg.role === AdviceArgumentRole.Site) site = undefined;
-    else if (arg.role === AdviceArgumentRole.Theme) theme = undefined;
-    else if (arg.role === AdviceArgumentRole.Container) container = undefined;
-  }
-  if (theme && site)
-    return joinLocalizedTokens(input.locale, [theme, instructionSiteRelation(input), site]);
-  const object = site ?? theme ?? container;
+  // The producer selects the first daughter of each role; a later companion
+  // must not erase an earlier target with the same role. Theme is preselected.
+  const selectedSite = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Site);
+  const selectedContainer = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Container);
+  const site = relationHasSemanticClass(selectedSite?.relation, "accompaniment") ? undefined : input.site;
+  const container = relationHasSemanticClass(selectedContainer?.relation, "accompaniment") ? undefined : input.container;
+  if (input.theme && site)
+    return joinLocalizedTokens(input.locale, [input.theme, instructionSiteRelation(input), site]);
+  const object = site ?? input.theme ?? container;
   return object ? joinLocalizedTokens(input.locale, [instructionSiteRelation(input), object]) : undefined;
 }
 

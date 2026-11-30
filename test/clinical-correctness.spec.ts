@@ -5544,9 +5544,15 @@ describe("a8e review selected calendar phase endpoints", () => {
 
   it.each(["as needed for pain", "if pain is present"])("retains optional-use admission for month days %s", guard => {
     const source = "Take 2 tablets on day 15 of each month from 2027-01-03 " + guard;
-    const member = parseBatch(source).meta.canonical.course!.stages[0].administrations[0];
+    const parsed = parseBatch(source);
+    const member = parsed.meta.canonical.course!.stages[0].administrations[0];
     expect(member.schedule?.recurrence?.monthDays).toEqual([15]);
-    expect(Boolean(member.asNeeded || member.predicate)).toBe(true);
+    // These supported pain-trigger synonyms express optional use. Do not let
+    // an unrelated condition or PRN flag without its indication pass the oracle.
+    expect(member.asNeeded).toBe(true);
+    for (const row of [parsed.fhir[0], parsed.fhirNext.step![0].component[0]])
+      expect(row.asNeededFor?.some(reason => reason.coding?.some(coding =>
+        coding.system === "http://snomed.info/sct" && coding.code === "22253000"))).toBe(true);
     expect(administrationHasDatedSelectedStart(member)).toBe(false);
   });
 });

@@ -26,7 +26,8 @@ export const VOLUME_UNITS: Record<string, number> = {
     // UCUM metric spoons, distinct from U.S. customary spoon codes.
     "[tsp_m]": 5,
     "[tbs_m]": 15,
-    "[tsp_us]": 4.92892159375
+    "[tsp_us]": 4.92892159375,
+    "[tbs_us]": 14.78676478125
 };
 
 const VOLUME_PER_WEIGHT_UNITS: Record<string, number> = {};
