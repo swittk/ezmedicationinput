@@ -17347,3 +17347,10 @@ The negated Apply/Reapply branch now carries its default Site attachment into th
 ## 2026-11-30 — Keep the full review within service limits
 
 The two aggregate HPSG test files reported as too large by the previous full review are excluded from the next reviewer selection. All their assertions remain in the complete local test suite. The selection retains every changed production file, both handwritten FHIR definitions, clinical and terminology suites, provider architecture checks and distribution checks: 97 selected paths, including 89 production files. No additional or complementary review is requested.
+
+
+## 2026-11-30 — Keep a complete conditional advice antecedent in the typed parse
+
+Condition discovery now treats a repeated-marker suffix contained by an already discovered complete antecedent for the same exact target as part of that existing scope obligation. The complete typed condition retains its relation, text, source extent and selected action; all lexical signs remain available. Distinct targets and disjoint conditions remain separate. This corrects rejected daily-dose analyses before any rendering or execution, without adding Boolean interpretation to opaque procedural advice.
+
+Eighteen native/fresh R5/fresh R6 failures reproduced across AND/OR, three markers, sentence/semicolon boundaries, Stop/Call advice and topical dosing. All 25 new controls and 13 existing conditional siblings now pass. The trace shows one complete antecedent, a closed daily-dose parse, two expected administrations and unchanged two-unit supply. Actual clinical all/any measurement predicates and single/disjoint advice controls retain their behavior. These focused results precede complete exact-candidate qualification.
