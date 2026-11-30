@@ -53,7 +53,7 @@ import {
   DEFAULT_BODY_SITE_SNOMED_SOURCE,
   findPrnReasonDefinitionByCoding,
   normalizeBodySiteKey, splitBodySiteLaterality,
-  WORD_FREQUENCIES
+  WORD_FREQUENCIES, ROUTE_TEXT
 } from "./maps";
 import { getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText } from "./prn";
 import { resolveSymptomDefinition } from "./symptom-terminology";
@@ -1401,6 +1401,9 @@ function formatEventOffsetThai(
   event?: EventTiming,
   mealGroup?: MealTimingGroup
 ): string {
+  // An exact zero keeps the event's own relation instead of inventing a direction.
+  if (schedule.offset === 0 && schedule.offsetMin === undefined && schedule.offsetMax === undefined)
+    return eventText;
   let value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
   const anchor = event ? EVENT_OFFSET_TARGET_TEXT_THAI[event] : undefined;
   if (event && anchor) {
@@ -1496,7 +1499,7 @@ function buildRoutePhraseThai(
     } else if (typeof grammar.routePhrase === "string") {
       phrase = grammar.routePhrase;
     } else {
-      const text = clause.route?.text?.trim();
+      const text = clause.route?.text?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]);
       const normalized = text?.toLowerCase();
       if (normalized?.startsWith("by ") || normalized?.startsWith("per ") || normalized?.startsWith("via ")) {
         phrase = text;
@@ -2025,8 +2028,9 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
     const short = ROUTE_SHORT[clause.route.code];
     if (short) {
       parts.push(short);
-    } else if (clause.route.text) {
-      parts.push(clause.route.text);
+    } else {
+      const text = clause.route.text || ROUTE_TEXT[clause.route.code];
+      if (text) parts.push(text);
     }
   } else if (clause.route?.text) {
     parts.push(clause.route.text);

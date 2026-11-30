@@ -558,6 +558,9 @@ function formatEventOffsetEnglish(
   event?: EventTiming,
   mealGroup?: MealTimingGroup
 ): string {
+  // An exact zero keeps the event's own relation instead of inventing a direction.
+  if (schedule.offset === 0 && schedule.offsetMin === undefined && schedule.offsetMax === undefined)
+    return eventText;
   let value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
   const anchor = event ? EVENT_OFFSET_TARGET_TEXT[event] : undefined;
   if (event && anchor) {

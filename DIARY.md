@@ -17678,3 +17678,14 @@ The existing million range reader shares an upper multiplier only when the resul
 Attributive site composition keeps its first available split independently for each registered locale, so an English-only custom intermediate phrase no longer hides recoverable Thai qualifiers. Exact full-phrase definitions keep precedence. UCUM annotation removal now collapses a redundant singleton group in its comparison view, allowing the existing 10 mL/h rate over two hours to calculate 20 mL from mL/(h.{infusion}); substantive grouped dimensions and the authored code remain unchanged.
 
 All five findings have bounded installed-4237 witnesses and substantive dispositions under review4237-lexical. Fifty-eight focused checks in the existing anatomy, quantity and terminology suites pass, with Node 24 strict source compilation. Completed qualification, performance and independent replays were not repeated. Raw failing probes, including one fixture API error, remain preserved and distinguished from product defects.
+
+
+### PR14 4237 review — retain locale timing, routes and governed complements
+
+Legacy lexer replacement now keeps registered date vocabulary and its already compiled features when the replacement omits them. Directional weekday Time arguments reuse the existing locale labels without changing their governor, direct-time callback contract or supplied wording. Exact zero offsets keep the event's existing phrase; signed nonzero execution and wire identities remain unchanged. Shared daily-summary inference now excludes month-day restrictions, so monthly clocks no longer acquire an invented daily cadence.
+
+Thai previews retain the exact registered route label when no specialized wording or abbreviation exists, including central IV while preserving ordinary IV. The existing action complement selector retains a meal qualification beside an independent water accompaniment; both combined and single-complement forms render once through native and fresh FHIR graph paths.
+
+The reported swallow/crush loss does not reproduce on the supported public parse, projected additional instructions or independent graph path: the negated crush action and text already survive. No normalization change was made for that private-helper claim. The route-probe reorder is a speculative performance suggestion, so the qualified practical-performance result remains unchanged.
+
+Validation: 38 focused existing checks pass across four files, with strict Node 24 source compilation. These checks cover signed and zero offsets, grouped meal bounds, provider replacement, weekday relations and supplied wording, coded routes, meal/water controls and monthly-clock summaries. Raw installed baselines and dispositions remain in review4237-locale. Completed source qualification, installed replay and performance were not repeated.

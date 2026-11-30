@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { filterLocalizedWhenEvents } from "../src/localized-timing";
 import { EventTiming, FhirPeriodUnit, type FhirR6DosageInstruction } from "../src/types";
 import { timingCodingFromSig, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYSTEM } from "../src/timing-summary";
-import { parseSig, toDosageDetails, toFhirR5Dosages, formatSig, nextDueDoses } from "../src";
+import { parseSig, toDosageDetails, toFhirR5Dosages, formatSig, nextDueDoses, importCanonicalCourse } from "../src";
 import { getTimingClockWindow, getTimingEventWindow } from "../src/fhir";
 import { findMedicationDateListSpans, parseMedicationDateListAt } from "../src/date-interpretation";
 
@@ -165,7 +165,9 @@ describe("signed exact event offset realization", () => {
     { event: EventTiming["Before Breakfast"], offset: 30, en: "30 minutes before breakfast", th: "ก่อนอาหารเช้า 30 นาที", clock: "07:30:00" },
     { event: EventTiming.Breakfast, offset: -30, en: "30 minutes before breakfast", th: "ก่อนอาหารเช้า 30 นาที", clock: "07:30:00" },
     { event: EventTiming.Breakfast, offset: 30, en: "30 minutes after breakfast", th: "หลังอาหารเช้า 30 นาที", clock: "08:30:00" },
-    { event: EventTiming.Noon, offset: 0, en: "immediately after noon", th: "หลังเที่ยงทันที", clock: "12:00:00" },
+    { event: EventTiming.Noon, offset: 0, en: "at noon", th: "ตอนเที่ยง", clock: "12:00:00" },
+    { event: EventTiming["Before Breakfast"], offset: 0, en: "before breakfast", th: "ก่อนอาหารเช้า", clock: "08:00:00" },
+    { event: EventTiming.Breakfast, offset: 0, en: "with breakfast", th: "พร้อมอาหารเช้า", clock: "08:00:00" },
     { event: EventTiming.Noon, offset: -0.5, en: "30 seconds before noon", th: "ก่อนเที่ยง 30 วินาที", clock: "11:59:30" },
   ])("keeps $event offset $offset faithful in execution and both locale previews", fixture => {
     const url = "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-exact";
@@ -235,5 +237,31 @@ describe("grouped meal offsets retain every meal anchor", () => {
       if (fixture.offset.extension) expect(repeat?.extension).toEqual(expect.arrayContaining(fixture.offset.extension));
     }
     expect(JSON.stringify(source)).toBe(before);
+  });
+});
+
+
+describe("clock summary with month-day restrictions", () => {
+  it.each([{ days: [] }, { days: [1, 15] }])("infers daily clocks only without month days $days", ({ days }) => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { timeOfDay: ["08:00:00"], extension: days.map(day => ({
+        url: "http://hl7.org/fhir/StructureDefinition/timing-dayOfMonth", valuePositiveInt: day
+      })) } }
+    }] }] };
+    for (const input of [source, toFhirR5Dosages(source), importCanonicalCourse(source)]) {
+      const before = JSON.stringify(input);
+      const en = formatSig(input, "long", { locale: "en", includeTimesPerDaySummary: true });
+      const th = formatSig(input, "long", { locale: "th", includeTimesPerDaySummary: true });
+      expect(en).toContain("8:00 am"); expect(th).toContain("08:00");
+      if (days.length) {
+        expect(en).toContain("on days 1 and 15 of each month");
+        expect(th).toContain("วันที่ 1 และ 15 ของทุกเดือน");
+        expect(en).not.toContain("daily"); expect(th).not.toContain("วันละครั้ง");
+      } else {
+        expect(en).toContain("once daily"); expect(th).toContain("วันละครั้ง");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 });

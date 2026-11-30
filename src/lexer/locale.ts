@@ -41,7 +41,10 @@ export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePac
     completeTokens: pack.completeTokens ?? previous?.completeTokens,
     requiresWordSegmentation: pack.requiresWordSegmentation ?? previous?.requiresWordSegmentation,
     defaultCalendars: pack.defaultCalendars ?? previous?.defaultCalendars,
-    ...(pack.dateLexicon ? { dateLexicalFeatures: compileMedicationDateLexicon(pack.dateLexicon) } : {})
+    dateLexicon: pack.dateLexicon ?? (pack.dateLexicalFeatures ? undefined : previous?.dateLexicon),
+    dateLexicalFeatures: pack.dateLexicon
+      ? compileMedicationDateLexicon(pack.dateLexicon)
+      : pack.dateLexicalFeatures ?? previous?.dateLexicalFeatures
   });
   localePackRevision += 1;
 }

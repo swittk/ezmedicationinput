@@ -211,6 +211,7 @@ export interface TimingSummaryInput {
   periodUnit?: FhirPeriodUnit;
   timingCode?: string;
   dayOfWeek?: FhirDayOfWeek[];
+  dayOfMonth?: number[];
   when?: EventTiming[];
   timeOfDay?: string[];
 }
@@ -348,7 +349,7 @@ export function inferDailyOccurrenceCount(
   if (input.period !== undefined || input.periodMax !== undefined || input.periodUnit !== undefined) {
     return undefined;
   }
-  if ((input.dayOfWeek?.length ?? 0) > 0) {
+  if ((input.dayOfWeek?.length ?? 0) > 0 || (input.dayOfMonth?.length ?? 0) > 0) {
     return undefined;
   }
 

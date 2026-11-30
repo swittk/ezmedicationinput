@@ -2622,6 +2622,10 @@ describe("a8e review selected registered date relation", () => {
       }
     } });
     try {
+      const registered = reviewedDatePack("th")!;
+      registerReviewedDatePack({ locale: "th", apply: original.apply });
+      expect(reviewedDatePack("th")?.dateLexicon).toBe(registered.dateLexicon);
+      expect(reviewedDatePack("th")?.dateLexicalFeatures).toBe(registered.dateLexicalFeatures);
       const dateText = lead + " 5 octobre 2026", source = "Take 1 tablet daily " + dateText;
       const options = { locale: "th", datePolicy: { referenceDate: "2026-10-01" } };
       const spans = findMedicationDateListSpans(source, options);

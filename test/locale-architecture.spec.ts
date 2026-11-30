@@ -850,3 +850,25 @@ describe("complete registered locale defaults and authored route scope", () => {
     }
   });
 });
+
+
+describe("coded route fallback without Thai specialization", () => {
+  it.each([
+    { code: "418114005", long: "intravenous central", short: "intravenous central" },
+    { code: "47625008", long: "เข้าหลอดเลือดดำ", short: "IV" }
+  ])("retains the exact route $code in both Thai styles", fixture => {
+    const route = { coding: [{ system: "http://snomed.info/sct", code: fixture.code }] };
+    const source: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }], route };
+    const native = importCanonicalCourse(source), projected = projectCanonicalCourse(native);
+    for (const input of [source, native, JSON.parse(JSON.stringify(projected.fhir)),
+      JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(fixture.long);
+      expect(formatSig(input, "short", { locale: "th" })).toContain(fixture.short);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].route).toEqual(route);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(projected.fhir[0].route).toEqual(route);
+    expect(projected.fhirNext.step[0].component[0].route).toEqual(route);
+  });
+});

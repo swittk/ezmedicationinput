@@ -481,7 +481,7 @@ for (const entry of lexicalClasses.calendarWeekdayLexemes) {
 }
 
 /** Realize an already selected weekday Time through the existing locale labels. */
-function localizedWeekdayArgument(value: string, locale: string | undefined): string | undefined {
+export function localizedWeekdayArgument(value: string, locale: string | undefined): string | undefined {
   const labels = WEEKDAY_ARGUMENTS.get(value.trim().toLowerCase());
   return localizedValue(labels, locale) ?? localizedValue(labels, "en");
 }

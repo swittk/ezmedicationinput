@@ -49,6 +49,7 @@ import {
   instructionActionDefinitionForRealization,
   quantityOnlyInstructionArgument,
   realizeTimeArgument,
+  localizedWeekdayArgument,
   InstructionActionRealizationInput
 } from "./instruction-action-locale-adapter";
 import { joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, renderLocaleTemplate } from "./locale-realization";
@@ -4544,7 +4545,7 @@ function translatedQuantity(
   return `${qualifier}${quantity.value ?? ""} ${unit}`.trim();
 }
 
-function translatedArgument(arg: AdviceArgument, locale: string): string {
+function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
   // A comparator alone does not identify a numeric administration amount.
   // Keep the original source argument for review instead of displaying
   // a fabricated valueless "at most mg" quantity.
@@ -4575,6 +4576,12 @@ function translatedArgument(arg: AdviceArgument, locale: string): string {
   }
   const direct = localizedValue(arg.i18n, locale);
   if (direct) return direct;
+  // Directional governors keep their relation while the locale owns the weekday label.
+  if (arg.role === AdviceArgumentRole.Time && arg.normalized && timeRelation &&
+      !relationHasGrammarFeature(timeRelation, "directTimeRealization")) {
+    const weekday = localizedWeekdayArgument(arg.normalized, locale);
+    if (weekday) return weekday;
+  }
   if (arg.role === AdviceArgumentRole.Activity && arg.normalized) {
     const action = resolveMedicationInstructionAction(arg.normalized);
     if (action) {
@@ -4654,9 +4661,13 @@ function defaultActionArguments(frame: AdviceFrame) {
           arg.relation && relationHasSemanticClass(arg.relation, "accompaniment") ||
           !explicitAccompaniment && arg.role === AdviceArgumentRole.Substance &&
             relationHasSemanticClass(frame.relation, "accompaniment") &&
-            (unmarkedSubstances < 2 || objectArg !== undefined))
-        relationTargetArg ??= arg;
-      else if (!objectArg || objectArg.role === AdviceArgumentRole.Site &&
+            (unmarkedSubstances < 2 || objectArg !== undefined)) {
+        if (!relationTargetArg) relationTargetArg = arg;
+        // A meal qualification can coexist with an independently governed vehicle.
+        else if (arg.role === AdviceArgumentRole.MealState && arg !== relationTargetArg &&
+            (!additionalAccompaniments || additionalAccompaniments.indexOf(arg) < 0))
+          (additionalAccompaniments ??= []).push(arg);
+      } else if (!objectArg || objectArg.role === AdviceArgumentRole.Site &&
           relationHasSemanticClass(objectArg.relation ?? frame.relation, "locative") &&
           (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object)) objectArg = arg;
       else if (objectArg.role === AdviceArgumentRole.Object && !objectArg.relation &&
@@ -4960,7 +4971,7 @@ function realizeAction(
   const result = first(AdviceArgumentRole.Result);
   const activity = first(AdviceArgumentRole.Activity);
   const timeArg = firstArguments[AdviceArgumentRole.Time];
-  const time = timeArg ? translatedArgument(timeArg, locale) : undefined;
+  const time = timeArg ? translatedArgument(timeArg, locale, timeArg.relation ?? inheritedTimeRelation) : undefined;
   const duration = first(AdviceArgumentRole.Duration);
   const material = first(AdviceArgumentRole.Material);
   const manner = first(AdviceArgumentRole.Manner);

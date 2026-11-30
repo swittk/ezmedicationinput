@@ -4688,6 +4688,29 @@ describe("round62 review: instruction argument ownership", () => {
     }
   });
 
+  it.each([
+    ["after a light meal with water", "with water after a light meal", "ร่วมกับน้ำหลังa light meal"],
+    ["after a light meal", "after a light meal", "หลังa light meal"],
+    ["with water", "with water", "ร่วมกับน้ำ"]
+  ])("keeps each independently governed meal and water complement once: %s", (tail, enTail, thTail) => {
+    const source = "Swallow 1 tablet " + tail;
+    const graph = { sourceText: source, actions: parseInstructionActions(source) };
+    const before = JSON.stringify(graph);
+    expect(realizeInstructionGraph(graph, "en")).toBe("Swallow 1 tablet " + enTail);
+    expect(realizeInstructionGraph(graph, "th")).toBe("กลืน 1 เม็ด" + thTail);
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension(graph)!] };
+    for (const input of [importCanonicalCourse(row), JSON.parse(JSON.stringify([row])),
+      JSON.parse(JSON.stringify(toDosageDetails([row])))]) {
+      const saved = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Swallow 1 tablet " + enTail + ".");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("กลืน 1 เม็ด" + thTail + ".");
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(graph)).toBe(before);
+  });
+
   it("retires a neutral edited clock while preserving a directional clock constraint", () => {
     const source = "Swallow 1 tablet slowly with water at 10:00";
     const parsed = parsePublicSig(source), original = fresh(parsed.fhir[0]);
@@ -8276,22 +8299,24 @@ describe("complete modal directive boundaries", () => {
 
 describe("review 5682 selected weekday recurrence", () => {
   it.each([
-    { day: "Monday", normalized: "mon", thai: "เมื่อวันจันทร์" },
-    { day: "Mondays", normalized: "mon", thai: "ทุกวันจันทร์" },
-    { day: "Friday", normalized: "fri", thai: "เมื่อวันศุกร์" },
-    { day: "Fridays", normalized: "fri", thai: "ทุกวันศุกร์" }
-  ])("retains the selected weekday form for an ordinary action: $day", ({ day, normalized, thai }) => {
-    const source = `Wash hair out on ${day}.`, parsed = parsePublicSig(source);
+    { day: "Monday", normalized: "mon", relation: AdviceRelation.On, thai: "เมื่อวันจันทร์" },
+    { day: "Mondays", normalized: "mon", relation: AdviceRelation.On, thai: "ทุกวันจันทร์" },
+    { day: "Friday", normalized: "fri", relation: AdviceRelation.On, thai: "เมื่อวันศุกร์" },
+    { day: "Fridays", normalized: "fri", relation: AdviceRelation.On, thai: "ทุกวันศุกร์" },
+    { day: "Monday", normalized: "mon", relation: AdviceRelation.Before, thai: "ก่อนวันจันทร์" },
+    { day: "Friday", normalized: "fri", relation: AdviceRelation.After, thai: "หลังวันศุกร์" }
+  ])("retains the selected weekday form for an ordinary action: $relation $day", ({ day, normalized, relation, thai }) => {
+    const source = `Wash hair out ${relation} ${day}.`, parsed = parsePublicSig(source);
     for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(view), course = importCanonicalCourse(view);
       const action = course.stages[0].administrations[0].syntax?.instructionGraph?.actions[0];
       expect(action?.predicate.lemma).toBe("wash-hair-out");
       expect(action?.args).toContainEqual(expect.objectContaining({
-        role: AdviceArgumentRole.Time, text: day, normalized, relation: AdviceRelation.On
+        role: AdviceArgumentRole.Time, text: day, normalized, relation
       }));
       expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe(`Wash out on ${day}.`);
+        .toBe(`Wash out ${relation} ${day}.`);
       expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
         .toBe(`สระออก${thai}.`);
       expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
@@ -8299,9 +8324,9 @@ describe("review 5682 selected weekday recurrence", () => {
     }
   });
 
-  it("keeps supplied weekday wording and unknown metadata above stock recurrence wording", () => {
+  it.each([AdviceRelation.On, AdviceRelation.Before, AdviceRelation.After])("keeps supplied weekday wording and unknown metadata above stock recurrence wording: %s", relation => {
     const action: AdviceFrame = { ...parseInstructionActions("Wash hair out on Mondays.")[0], sourceText: "",
-      args: [{ role: AdviceArgumentRole.Time, text: "Mondays", normalized: "mon", relation: AdviceRelation.On,
+      args: [{ role: AdviceArgumentRole.Time, text: "Mondays", normalized: "mon", relation,
         i18n: { en: "clinic review", th: "วันที่คลินิกกำหนด" } }] };
     const note = { url: "urn:clinic:weekday-note", valueString: "retain supplied wording" };
     const input: FhirDosage[] = [{ extension: [note,
