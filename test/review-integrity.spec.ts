@@ -7692,3 +7692,46 @@ describe("preview retains supplied trigger route and units", () => {
     }
   });
 });
+
+
+describe("parser whole-clause formatter source defaults", () => {
+  const capped = "Take 1 tablet daily max 2 tablets per dose";
+  const fixtures = [
+    { source: capped, defaultText: capped, cap: 2 },
+    { source: "Take 1 tablet daily, maximum 2 tablets per administration", defaultText: "Take 1 tablet daily, maximum 2 tablets per administration", cap: undefined },
+    { source: "Take 1 tablet daily", defaultText: "Take 1 tablet orally once daily.", cap: undefined }
+  ];
+  it.each(fixtures.flatMap(fixture => ["", "CLINIC", " "].map(output => ({ ...fixture, output }))))(
+    "calls the normalized override once for $source, returning $output", fixture => {
+      const callback = vi.fn((context: Parameters<NonNullable<NonNullable<FormatOptions["i18n"]>["formatLong"]>>[0]) => {
+        expect(context.clause.rawText).toBe(fixture.source);
+        expect(context.defaultText).toBe(fixture.defaultText);
+        expect(context.formatDefault("long")).toBe(fixture.defaultText);
+        return fixture.output;
+      });
+      const parsed = parseSig(fixture.source, { realizationMode: "normalized", i18n: { formatLong: callback } });
+      expect(callback).toHaveBeenCalledTimes(1); expect(parsed.longText).toBe(fixture.output);
+      const member = parsed.meta.canonical.course!.stages[0].administrations[0];
+      expect(member.amounts![0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(numericAdministrationLimits(member).administration?.value).toBe(fixture.cap);
+      if (fixture.cap !== undefined) expect(parsed.fhir[0].maxDosePerAdministration).toMatchObject({ value: fixture.cap, unit: "tab" });
+      expect(parsed.input).toBe(fixture.source);
+    });
+  it("provides complete defaults to both whole-clause overrides", () => {
+    const long = vi.fn((context: Parameters<NonNullable<NonNullable<FormatOptions["i18n"]>["formatLong"]>>[0]) => {
+      expect(context.defaultText).toBe(capped); expect(context.formatDefault("short")).toBe(capped); return "LONG";
+    });
+    const short = vi.fn((context: Parameters<NonNullable<NonNullable<FormatOptions["i18n"]>["formatShort"]>>[0]) => {
+      expect(context.defaultText).toBe(capped); expect(context.formatDefault("long")).toBe(capped); return "SHORT";
+    });
+    const parsed = parseSig(capped, { realizationMode: "normalized", i18n: { formatLong: long, formatShort: short } });
+    expect(parsed.longText).toBe("LONG"); expect(parsed.shortText).toBe("SHORT");
+    expect(long).toHaveBeenCalledTimes(1); expect(short).toHaveBeenCalledTimes(1);
+  });
+  it("retains explicit roundtrip source preference for a rich authored clause", () => {
+    const callback = vi.fn(() => "CLINIC");
+    const parsed = parseSig(capped, { realizationMode: "roundtrip", i18n: { formatLong: callback } });
+    expect(parsed.longText).toBe(capped); expect(callback).not.toHaveBeenCalled();
+    expect(parsed.fhir[0].maxDosePerAdministration).toMatchObject({ value: 2, unit: "tab" });
+  });
+});

@@ -155,7 +155,7 @@ import {
   cloneSiteRestrictions,
   projectAdministrationTargetClauses
 } from "./hpsg/projection";
-import { formatCanonicalClause, independentTimingText } from "./format";
+import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
 import { preferredTimingCoding } from "./timing-summary";
 import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, TIMING_ACTIVITY_WINDOW_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
@@ -1829,10 +1829,10 @@ function buildParseResult(
   );
   let shortText = useOriginalText
     ? clause.rawText
-    : formatCanonicalClause(clause, "short", localization, options);
+    : formatNativeCanonicalClause(clause, "short", localization, options);
   let longText = useOriginalText
     ? clause.rawText
-    : formatCanonicalClause(clause, "long", localization, options);
+    : formatNativeCanonicalClause(clause, "long", localization, options);
   // An adjunct inherited by a typed coordination construction has no local
   // source span in this daughter. Realize that already-resolved meaning before
   // the one FHIR projection instead of deleting and regenerating Dosage.text.
@@ -1846,12 +1846,24 @@ function buildParseResult(
     const excludedDates = clause.clinicalAdjuncts.excludedDates ?? [];
     if (excludedDates.length) {
       shortText = appendMedicationExcludedDatesText(shortText, excludedDates, options);
-      if (useOriginalText) longText = formatCanonicalClause(clause, "long", localization, options);
+      if (useOriginalText) longText = formatNativeCanonicalClause(clause, "long", localization, options);
     }
     const excludedWeekdays = clause.clinicalAdjuncts.excludedWeekdays ?? [];
     if (excludedWeekdays.length) {
       shortText = appendMedicationExcludedWeekdaysText(shortText, excludedWeekdays, options);
-      if (useOriginalText && !excludedDates.length) longText = formatCanonicalClause(clause, "long", localization, options);
+      if (useOriginalText && !excludedDates.length) longText = formatNativeCanonicalClause(clause, "long", localization, options);
+    }
+  }
+  // Complete source/default wording before handing the whole clause to an
+  // override. A callback owns its exact output, including an empty string.
+  if (!useOriginalText || options?.realizationMode !== "roundtrip") {
+    const customShort = hasClauseFormatOverride(localization, "short");
+    const customLong = hasClauseFormatOverride(localization, "long");
+    if (customShort || customLong) {
+      const shortDefault = shortText, longDefault = longText;
+      const nativeDefault = (style: "short" | "long") => style === "short" ? shortDefault : longDefault;
+      if (customShort) shortText = formatCanonicalClause(clause, "short", localization, options, nativeDefault);
+      if (customLong) longText = formatCanonicalClause(clause, "long", localization, options, nativeDefault);
     }
   }
   // Branch identity and administration-scoped maxima already have a complete
