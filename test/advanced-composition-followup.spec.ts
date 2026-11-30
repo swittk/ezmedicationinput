@@ -5081,7 +5081,8 @@ describe("round 28 origin-aware member and ranged windows", () => {
     }] };
     const text = formatCanonicalCourse(course, "long", { locale: "en" });
     expect(text).toContain("Days 5–6");
-    expect(text).toContain("From 4 days after treatment start onward");
+    expect(text).toContain("4 days after treatment start:");
+    expect(text).not.toContain("onward");
   });
 
   it("uses the same local-day origin for scalar and ranged sides of a window", () => {
