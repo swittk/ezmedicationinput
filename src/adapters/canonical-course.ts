@@ -2079,7 +2079,8 @@ function administrationToWire(
           replacement = { ...metadata, extension: [...current, ...retained] };
         }
       } else if (phaseOrigin) {
-        if (marker.valueQuantity === phaseOrigin) replacement = marker;
+        // Child-based identity annotations remain on the active modifier.
+        if (!marker.valueQuantity || marker.valueQuantity === phaseOrigin) replacement = marker;
         else {
           const { extension: children, ...metadata } = marker;
           replacement = { ...metadata, valueQuantity: phaseOrigin };

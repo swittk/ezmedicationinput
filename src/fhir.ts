@@ -880,8 +880,7 @@ function parseBodySiteRestrictionExtensions(
       : "raw";
     result.push({
       relation,
-      sourceText: restrictionExtensionChild(extension, "sourceText")?.valueString?.trim() ??
-        `where ${predicateText}`,
+      sourceText: restrictionExtensionChild(extension, "sourceText")?.valueString?.trim() ?? "",
       range: restrictionRangeFromExtension(extension, "source"),
       markerRange: restrictionRangeFromExtension(extension, "marker"),
       predicate: {

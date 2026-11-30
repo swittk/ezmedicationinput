@@ -7735,3 +7735,52 @@ describe("parser whole-clause formatter source defaults", () => {
     expect(parsed.fhir[0].maxDosePerAdministration).toMatchObject({ value: 2, unit: "tab" });
   });
 });
+
+
+describe("review2623 active phase and authored restriction sources", () => {
+  const phaseUrl = "urn:ezmedicationinput:StructureDefinition:medication-parallel-component-phase-origin";
+  const phaseCases = [{"id":"B1-annotated-child","input":[{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"mg","system":"http://unitsofmeasure.org","code":"mg"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","count":2}},"modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-parallel-component-phase-origin","extension":[{"url":"origin","valueQuantity":{"value":3,"unit":"d","system":"http://unitsofmeasure.org","code":"d"}},{"url":"sourceMember","valueInteger":0,"_valueInteger":{"id":"phase-member-primitive","extension":[{"url":"urn:clinic:member-note","valueString":"Retain this active source-member annotation"}]}}]}]}],"expected":{"origin":{"value":3,"unit":"d","system":"http://unitsofmeasure.org","code":"d"},"sourceMember":0,"activeMemberAnnotation":{"id":"phase-member-primitive","extension":[{"url":"urn:clinic:member-note","valueString":"Retain this active source-member annotation"}]}}},{"id":"B1-plain-child","input":[{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"mg","system":"http://unitsofmeasure.org","code":"mg"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","count":2}},"modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-parallel-component-phase-origin","extension":[{"url":"origin","valueQuantity":{"value":3,"unit":"d","system":"http://unitsofmeasure.org","code":"d"}},{"url":"sourceMember","valueInteger":0}]}]}],"expected":{"origin":{"value":3,"unit":"d","system":"http://unitsofmeasure.org","code":"d"},"sourceMember":0,"activeMemberAnnotation":null}},{"id":"B1-scalar-origin","input":[{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"mg","system":"http://unitsofmeasure.org","code":"mg"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","count":2}},"modifierExtension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-parallel-component-phase-origin","valueQuantity":{"value":3,"unit":"d","system":"http://unitsofmeasure.org","code":"d"}}]}],"expected":{"origin":{"value":3,"unit":"d","system":"http://unitsofmeasure.org","code":"d"},"sourceMember":null,"activeMemberAnnotation":null}}];
+
+  it.each(phaseCases)("$id keeps active phase origin and member annotations", fixture => {
+    const original = structuredClone(fixture.input), native = importCanonicalCourse(fixture.input as FhirDosage[]);
+    const saved = structuredClone(native), projected = projectCanonicalCourse(native), fresh = JSON.parse(JSON.stringify(projected.fhir));
+    const rebuilt = toDosageDetails(fresh);
+    for (const member of [projected.fhir[0], projected.fhirNext.step![0].component[0], rebuilt.step![0].component[0]]) {
+      const phase = member.modifierExtension!.find(extension => extension.url === phaseUrl)!;
+      const origin = phase.valueQuantity ?? phase.extension?.find(child => child.url === "origin")?.valueQuantity;
+      expect(origin).toEqual(fixture.expected.origin);
+      const identity = phase.extension?.find(child => child.url === "sourceMember");
+      if (fixture.expected.sourceMember !== null) expect(identity?.valueInteger).toBe(fixture.expected.sourceMember);
+      if (fixture.expected.activeMemberAnnotation !== null) expect(identity?._valueInteger).toEqual(fixture.expected.activeMemberAnnotation);
+      expect(member.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "mg" });
+      expect(member.timing?.repeat).toMatchObject({ count: 2, frequency: 1, period: 1, periodUnit: "d" });
+    }
+    expect(native).toEqual(saved); expect(fixture.input).toEqual(original); expect(fresh).toEqual(projected.fhir);
+  });
+  const restrictionCases = [{"id":"O2-thai-unsourced","input":[{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"mg","system":"http://unitsofmeasure.org","code":"mg"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"site":{"text":"affected skin","extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-body-site-restriction","extension":[{"url":"relation","valueCode":"where"},{"url":"predicateText","valueString":"คัน"},{"url":"predicateForm","valueCode":"state"}]}]}}],"expected":{"predicateText":"คัน","authoredSource":null,"locale":"th","forbiddenFabricatedSource":"where คัน"}},{"id":"O2-thai-authored","input":[{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"mg","system":"http://unitsofmeasure.org","code":"mg"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"site":{"text":"affected skin","extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-body-site-restriction","extension":[{"url":"relation","valueCode":"where"},{"url":"predicateText","valueString":"คัน"},{"url":"predicateForm","valueCode":"state"},{"url":"sourceText","valueString":"ตรงบริเวณที่คัน"}]}]}}],"expected":{"predicateText":"คัน","authoredSource":"ตรงบริเวณที่คัน","locale":"th","forbiddenFabricatedSource":null}},{"id":"O2-english-authored","input":[{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"mg","system":"http://unitsofmeasure.org","code":"mg"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"site":{"text":"affected skin","extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-body-site-restriction","extension":[{"url":"relation","valueCode":"where"},{"url":"predicateText","valueString":"itchy"},{"url":"predicateForm","valueCode":"state"},{"url":"sourceText","valueString":"where itchy"}]}]}}],"expected":{"predicateText":"itchy","authoredSource":"where itchy","locale":"en","forbiddenFabricatedSource":null}}];
+
+  it.each(restrictionCases)("$id retains authored source separately from generated wording", fixture => {
+    const original = structuredClone(fixture.input), input = fixture.input as FhirDosage[];
+    const native = importCanonicalCourse(input), saved = structuredClone(native);
+    const imported = fromFhirDosage(input[0], { locale: fixture.expected.locale, realizationMode: "normalized" });
+    const found: Record<string, unknown>[] = [];
+    const collect = (value: unknown): void => {
+      if (!value || typeof value !== "object") return;
+      const node = value as Record<string, unknown>, predicate = node.predicate as Record<string, unknown> | undefined;
+      if (node.relation === "where" && predicate?.text === fixture.expected.predicateText) found.push(node);
+      for (const child of Object.values(node)) collect(child);
+    };
+    collect({ native, imported });
+    expect(found.length).toBeGreaterThan(0);
+    for (const restriction of found) {
+      expect(restriction.sourceText).toBe(fixture.expected.authoredSource ?? "");
+      expect(restriction.predicate).toMatchObject({ text: fixture.expected.predicateText });
+    }
+    const projected = projectCanonicalCourse(native);
+    for (const site of [projected.fhir[0].site, projected.fhirNext.step![0].component[0].site?.concept])
+      expect(site?.extension).toEqual(input[0].site?.extension);
+    expect(imported.longText).toContain(fixture.expected.locale === "th" ? "คัน" : "itchy");
+    if (fixture.expected.locale === "th") expect(imported.longText).not.toContain("where");
+    expect(native).toEqual(saved); expect(fixture.input).toEqual(original);
+  });
+});
