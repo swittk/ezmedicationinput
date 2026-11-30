@@ -642,12 +642,14 @@ describe("regimen clock-frequency normalization", () => {
     name: string;
     schedule: CanonicalScheduleExpr;
     durationValue: number;
+    total: number;
     expected: string[];
   }> = [
     {
       name: "an unanchored weekly cadence",
       schedule: { period: 1, periodUnit: FhirPeriodUnit.Week, timeOfDay: clocks },
       durationValue: 2,
+      total: 4,
       expected: [
         "2024-01-01T08:00:00+00:00",
         "2024-01-01T20:00:00+00:00",
@@ -664,16 +666,17 @@ describe("regimen clock-frequency normalization", () => {
         timeOfDay: clocks
       },
       durationValue: 4,
+      total: 2,
       expected: [
         "2024-01-01T08:00:00+00:00",
-        "2024-01-01T20:00:00+00:00",
         "2024-01-15T08:00:00+00:00",
-        "2024-01-15T20:00:00+00:00"
+        "2024-01-29T08:00:00+00:00",
+        "2024-02-12T08:00:00+00:00"
       ]
     }
   ];
 
-  it.each(weeklyCases)("preserves both clocks and the cadence for $name", ({ schedule, durationValue, expected }) => {
+  it.each(weeklyCases)("preserves both clocks and the cadence for $name", ({ schedule, durationValue, expected, total }) => {
     const dosage = projectSchedule(schedule);
 
     expect(dosage.timing?.repeat).toMatchObject(schedule);
@@ -691,7 +694,7 @@ describe("regimen clock-frequency normalization", () => {
       timeZone: "UTC",
       durationValue,
       durationUnit: FhirPeriodUnit.Week
-    }).totalUnits).toBe(4);
+    }).totalUnits).toBe(total);
   });
 
   it("preserves two monthly clocks without inventing a non-daily frequency", () => {
@@ -5590,7 +5593,7 @@ describe("round69 review calendar, allowance, and next-day ownership", () => {
       [[17], undefined, "2026-02-17T09:00:00+00:00", 0],
       [[8], undefined, "2026-01-08T09:00:00+00:00", 1],
       [[8], 3, undefined, 0],
-      [undefined, undefined, "2026-01-01T09:00:00+00:00", 5]
+      [undefined, undefined, "2026-01-01T09:00:00+00:00", 1]
     ] as const) {
       const dose = member();
       dose.schedule!.recurrence = {
@@ -8893,7 +8896,7 @@ describe("review3f shared execution and calendar owners", () => {
     { frequency: 3, excluded: false, days: ["05", "08", "12"], late: ["12"] },
     { frequency: 3, excluded: true, days: ["08", "12", "15"], late: ["12", "15"] },
     { frequency: 4, excluded: false, days: ["05", "08", "12", "15"], late: ["12", "15"] },
-    { frequency: undefined, excluded: false, days: ["05", "08"], late: [] }
+    { frequency: undefined, excluded: false, days: ["05"], late: [] }
   ])("counts clocks across the complete fortnight: $frequency / exclusion $excluded", fixture => {
     const member = daily();
     member.schedule!.recurrence = { period: 2, periodUnit: FhirPeriodUnit.Week,

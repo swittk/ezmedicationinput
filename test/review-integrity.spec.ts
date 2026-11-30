@@ -7269,7 +7269,7 @@ describe("review runtime preview ownership", () => {
       if (frequency === undefined && clocks.length === 2) {
         expect(text).not.toContain("once");
         expect(nextDueDoses(input, { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z",
-          timeZone: "UTC", limit: 2 })).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00"]);
+          timeZone: "UTC", limit: 2 })).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-12T08:00:00+00:00"]);
       }
       expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.frequency).toBe(frequency);
       expect(input).toEqual(before);

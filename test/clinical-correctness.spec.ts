@@ -3124,7 +3124,7 @@ describe("clinical execution adversarial source keeps patient intent and dose id
       expect(r6Components.map(component => Boolean(component.condition?.length)))
         .toEqual([...guarded]);
       r6Components.forEach((component, index) => {
-        if (guarded[index]) expect(component.condition?.[0]?.text).toBe("not (glucose lt 80)");
+        if (guarded[index]) expect(component.condition?.[0]?.text).toBe("unless glucose < 80.");
       });
     }
   );

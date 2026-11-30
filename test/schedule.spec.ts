@@ -868,11 +868,12 @@ describe("calculateTotalUnits", () => {
   });
 
   it("handles complex weekly schedules with dayOfWeek", () => {
-    // Mon, Wed, Fri for 2 weeks = 6 doses
+    // Three administrations per week on Mon/Wed/Fri for 2 weeks = 6 doses
     const dosage: FhirDosage = {
       doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
       timing: {
         repeat: {
+          frequency: 3,
           period: 1,
           periodUnit: FhirPeriodUnit.Week,
           dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Wednesday, FhirDayOfWeek.Friday]

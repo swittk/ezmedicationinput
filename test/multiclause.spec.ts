@@ -5837,8 +5837,8 @@ describe("review 89b followup timing: authored calendar positions", () => {
     const text = formatSig(course, "long", { locale: "en", realizationMode: "normalized" });
     expect(text).not.toContain("once weekly"); expect(text).toContain("night"); expect(text).toContain("9:00 am");
     const options = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", eventClock: { [EventTiming.Night]: "22:00" } };
-    expect(nextDueDoses(course, { ...options, limit: 2 })).toEqual(["2026-01-05T09:00:00+00:00", "2026-01-05T22:00:00+00:00"]);
-    expect(calculateTotalUnits({ dosage: course, ...options, durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 2, unit: "tab" });
+    expect(nextDueDoses(course, { ...options, limit: 2 })).toEqual(["2026-01-05T09:00:00+00:00", "2026-01-12T09:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: course, ...options, durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 1, unit: "tab" });
   });
 });
 

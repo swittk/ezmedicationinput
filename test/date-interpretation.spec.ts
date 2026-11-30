@@ -2557,7 +2557,7 @@ describe("stock and registered month admission boundaries", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
   });
-  it.each(["Oct 5, 2026", "5 October 2026"].flatMap(date => ["native", "r5", "r6"].map(form => ({ date, form }))))(
+  it.each(["Oct 5, 2026", "5 October 2026"].map(date => ["native", "r5", "r6"].map(form => ({ date, form }))).reduce((rows, next) => rows.concat(next)))(
     "admits the complete stock date $date in $form", ({ date, form }) => {
       const source = `Take 1 tablet on ${date} at 08:00`, options = { datePolicy: { referenceDate: "2026-10-01" } };
       expect(compileMedicationDateLexicon({}).monthToken.test(source)).toBe(true);

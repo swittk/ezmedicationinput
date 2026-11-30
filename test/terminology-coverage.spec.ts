@@ -981,15 +981,15 @@ describe("anatomy ownership with omitted counts and retained refinements", () =>
     const parsed = parsePublicSig(source, options), parsedBefore = structuredClone(parsed);
     const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 8 };
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
-      const before = structuredClone(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      const before = structuredClone(input), members = importCanonicalCourse(input).stages.map(stage => stage.administrations).reduce((all, members) => all.concat(members), []);
       expect(members.map(member => member.target?.coding?.[0]?.code).sort()).toEqual([...fixture.codes].sort());
       expect(members.map(member => member.targetCount ?? null).sort()).toEqual([...fixture.counts].sort());
       expect(members.filter(member => member.predicate)).toHaveLength(fixture.predicates);
       for (const member of members) expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
       expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toHaveLength(fixture.due);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day,
         evaluateCondition: () => false })).toMatchObject({ totalUnits: fixture.withheld, unit: "drop" });
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day,
         evaluateCondition: () => true })).toMatchObject({ totalUnits: fixture.allowed, unit: "drop" });
       expect(input).toStrictEqual(before);
     }
@@ -1017,7 +1017,7 @@ describe("anatomy ownership with omitted counts and retained refinements", () =>
       expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
       const output = projectCanonicalCourse(course);
       expect(output.fhir[0].site).toEqual(row.site);
-      expect(output.fhirNext.step[0].component[0].site?.concept).toEqual(row.site);
+      expect(output.fhirNext.step![0].component[0].site?.concept).toEqual(row.site);
       expect(input).toStrictEqual(before);
     }
   });
@@ -1094,7 +1094,7 @@ describe("complex first spatial children", () => {
     const r6: FhirR6DosageInstruction = { step: [{ component: [{ ...core, site: { concept: site } }] }] };
     for (const input of [row, r6]) {
       const snapshot = structuredClone(input), native = importCanonicalCourse(input), output = projectCanonicalCourse(native);
-      for (const projected of [output.fhir[0].site, output.fhirNext.step[0].component[0].site?.concept]) {
+      for (const projected of [output.fhir[0].site, output.fhirNext.step![0].component[0].site?.concept]) {
         const marker = projected?.extension?.find(extension => extension.url === spatialUrl);
         for (const child of children) expect(marker?.extension).toContainEqual(child);
         const current = parseBodySiteSpatialRelationExtension(projected);
