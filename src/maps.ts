@@ -2013,7 +2013,9 @@ export function stripUcumAnnotations(code: string): string {
     }
     return units.join("/");
   };
-  return stripGroup();
+  const stripped = stripGroup();
+  // An incomplete root walk must not discard substantive opaque suffixes.
+  return index === code.length ? stripped : code;
 }
 
 /** Resolve standard codes and plain unit labels to the same calculation unit.

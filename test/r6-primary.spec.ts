@@ -9255,6 +9255,7 @@ describe("grouped UCUM annotation factors in quantity limits", () => {
     { dose: "{dose}.mg", cap: "mg" },
     { dose: "(mg)", cap: "(g)", unresolved: true },
     { dose: "(Mg.{dose})", cap: "(mg)", unresolved: true },
+    { dose: "(mg){dose})", cap: "(mg)", unresolved: true },
     { dose: "(mg.{dose})", cap: "(mg)", system: "urn:clinic:local-units", unresolved: true }
   ])("compares $dose with $cap while retaining both authored codes", fixture => {
     const system = fixture.system ?? ucum;
