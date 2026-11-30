@@ -621,9 +621,11 @@ function formatDoseLimits(limits: readonly CanonicalDoseLimit[], words: CourseLa
       : limit.text?.trim() || words.unspecified;
     const label = limit.scope === "period" ? words.maxPeriodLabel
       : limit.scope === "administration" ? words.maxAdministrationLabel
-      : limit.scope === "lifetime" ? words.maxLifetimeLabel : words.maxDosageLabel;
+      : limit.scope === "lifetime" ? words.maxLifetimeLabel
+      : limit.scope === "dosage" ? words.maxDosageLabel : undefined;
     if (rendered) rendered += "; ";
-    rendered += label + value + (limit.period ? " / " + readable(limit.period) : "");
+    rendered += (label === undefined ? words.upTo(value) : label + value) +
+      (limit.period ? " / " + readable(limit.period) : "");
     if (limit.text?.trim() && (limit.amount || limit.count !== undefined || limit.expression))
       rendered += " (" + limit.text.trim() + ")";
   }

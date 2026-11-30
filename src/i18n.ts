@@ -201,11 +201,12 @@ interface NativeClauseRendering {
   long: typeof formatLongEnglish;
   short: typeof formatShortEnglish;
   timing: typeof ENGLISH_CLAUSE_TIMING;
+  dose: NonNullable<SigLocalization["formatDose"]>;
 }
 const NATIVE_CLAUSE_RENDERING = Symbol("native-clause-rendering");
 type NativeLocalization = SigLocalization & { [NATIVE_CLAUSE_RENDERING]?: NativeClauseRendering };
 const ENGLISH_NATIVE_RENDERING: NativeClauseRendering = {
-  long: formatLongEnglish, short: formatShortEnglish, timing: ENGLISH_CLAUSE_TIMING
+  long: formatLongEnglish, short: formatShortEnglish, timing: ENGLISH_CLAUSE_TIMING, dose: formatDoseEnglish
 };
 const REGISTERED_LOCALIZATIONS = new Map<string, {
   localization: SigLocalization;
@@ -279,7 +280,7 @@ export function resolveNativeClauseRendering(localization?: SigLocalization): Na
 
 /** Optional rich-amount formatting uses the same provider-owned stock fallback. */
 export function resolveSigDoseFormatter(localization?: SigLocalization): NonNullable<SigLocalization["formatDose"]> {
-  return localization?.formatDose ?? formatDoseEnglish;
+  return localization?.formatDose ?? resolveNativeClauseRendering(localization).dose;
 }
 
 export function resolveSigLocalization(
@@ -387,7 +388,8 @@ function createThaiLocalization(): SigLocalization {
 
 registerSigLocalization(createThaiLocalization());
 const THAI_NATIVE_RENDERING: NativeClauseRendering = {
-  long: formatLongThai, short: formatShortThai, timing: THAI_CLAUSE_TIMING
+  long: formatLongThai, short: formatShortThai, timing: THAI_CLAUSE_TIMING,
+  dose: REGISTERED_LOCALIZATIONS.get("th")!.localization.formatDose!
 };
 REGISTERED_LOCALIZATIONS.get("th")!.native = THAI_NATIVE_RENDERING;
 (REGISTERED_LOCALIZATIONS.get("th")!.localization as NativeLocalization)[NATIVE_CLAUSE_RENDERING] = THAI_NATIVE_RENDERING;
@@ -1981,7 +1983,10 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (dose) {
     parts.push(dose);
   }
-  if (clause.route?.code) {
+  const retained = retainedRouteDisplayText(clause.route?.text, clause.route?.code);
+  if (retained) {
+    parts.push(retained.text);
+  } else if (clause.route?.code) {
     const short = ROUTE_SHORT[clause.route.code];
     if (short) {
       parts.push(short);

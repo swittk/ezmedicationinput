@@ -17295,3 +17295,12 @@ The target-count fallback now consumes the existing typed bilateral identity for
 Fresh site restrictions preserve their supplied lemma, form and focus instead of re-parsing a paraphrase and erasing declared meaning. Untyped raw predicates remain raw, and original extension content stays unchanged. The existing right-eye negative selection control now uses the actual registered right-eye code.
 
 Nine regressions failed before correction. All 18 focused cases and 1,569 anatomy, review-integrity, R6 and date tests pass, including the strict public consumer check and separate strict source checking. That broader public check exposed older-target typing errors in the recently added date fixtures; the fixtures now use the existing period enum and supported array reduction without changing their clinical assertions.
+
+
+## 2026-11-30 — Preserve preview scope and registered formatter authority
+
+Unknown limit scope now uses the existing provider-owned neutral upper-bound wording; only an explicit dosage scope receives the dosage label. Its supplied scope annotation remains unchanged. English and Thai compact route rendering reuse retained-route classification so IV push and IV drip keep their distinct techniques while plain IV remains compact.
+
+The R5 row adapter now honors an empty whole-clause custom formatter result instead of replacing it with authored text. Partial locale registration obtains an omitted rich-dose formatter from the same native language capability as clause rendering; an explicit dose formatter remains authoritative. No language-specific fallback enters the shared canonical formatter.
+
+Six regression cases failed before correction. Fifteen focused fresh native/R5/R6 and provider controls cover unknown quantity/count limits, explicit scopes, custom neutral wording, IV techniques/plain routes, empty/custom/whitespace overrides and partial Thai/English registrations. All 2,109 review-integrity, roundtrip, primary-R6 and Thai-followup tests and strict TypeScript pass. An initially incomplete custom course-language test object was corrected to the declared full provider shape without changing its output oracle.

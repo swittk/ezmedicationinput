@@ -7452,3 +7452,94 @@ describe("review89 registered condition connector iteration", () => {
     } finally { registerAdviceLocaleAdapter(original); }
   });
 });
+
+
+import * as previewPublic from "../src/index";
+describe("fresh preview values preserve scope technique and provider ownership", () => {
+  const timing = { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } };
+  it.each([
+    { scope: undefined, count: false, label: undefined },
+    { scope: undefined, count: true, label: undefined },
+    { scope: "dosage" as const, count: false, label: "max per dosage" },
+    { scope: "administration" as const, count: false, label: "max per administration" },
+    { scope: "period" as const, count: false, label: "max per period" },
+  ])("limit scope=$scope, count=$count", fixture => {
+    const annotation = { id: "supplied-scope", extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };
+    const limit = { ...(fixture.scope ? { scope: fixture.scope } : { _scope: annotation }),
+      ...(fixture.count ? { valueInteger: 4 } : { valueQuantity: { value: 4, unit: "tablet" } }),
+      ...(fixture.scope === "period" ? { period: { value: 1, unit: "d" } } : {}) };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{ timing,
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }], safety: { doseLimit: [limit] } }] }] };
+    const course = importCanonicalCourse(r6), r5 = projectCanonicalCourse(course).fhir;
+    for (const input of [r6, course, r5]) {
+      const before = JSON.stringify(input);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale });
+        if (fixture.label) expect(text).toContain(fixture.label);
+        else {
+          expect(text).not.toMatch(/max per (?:dosage|administration|period)/);
+          expect(text).toContain(locale === "th" ? "ไม่เกิน" : "up to");
+        }
+      }
+      if (!fixture.scope) {
+        const output = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext;
+        expect(output.step?.[0].component[0].safety?.doseLimit?.[0]._scope).toEqual(annotation);
+        expect(formatSig(input, "long", { i18n: { course: { ...resolveSigLocalization("en")!.course!, upTo: value => "DECLARED LIMIT " + value } } })).toContain("DECLARED LIMIT");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each([
+    { text: "IV push", code: RouteCode["Intravenous route"], expected: "IV push" },
+    { text: "IV drip", code: RouteCode["Intravenous route"], expected: "IV drip" },
+    { text: "IV", code: RouteCode["Intravenous route"], expected: "IV" },
+    { text: "oral", code: RouteCode["Oral route"], expected: "PO" },
+  ])("compact registered route $text", fixture => {
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{ timing,
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }],
+      route: { text: fixture.text, coding: [{ system: "http://snomed.info/sct", code: fixture.code }] } }] }] };
+    const course = importCanonicalCourse(r6), r5 = projectCanonicalCourse(course).fhir;
+    for (const input of [r6, course, r5]) {
+      const before = JSON.stringify(input);
+      for (const locale of ["en", "th"]) expect(formatSig(input, "short", { locale })).toContain(fixture.expected);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].route?.text).toBe(fixture.text);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each(["", "CUSTOM", " "])("custom whole-clause formatter retains %j", output => {
+    const row: FhirDosage = { text: "Take 1 tablet daily, maximum 2 tablets per administration", timing,
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], maxDosePerAdministration: { value: 2, unit: "tab" } };
+    const before = JSON.stringify(row);
+    let calls = 0;
+    const options: FormatOptions = { realizationMode: "normalized", i18n: { formatLong: () => { calls++; return output; } } };
+    expect(fromFhirDosage(row, options).longText).toBe(output);
+    expect(calls).toBe(1);
+    expect(formatSig(row, "long", options)).toBe(output);
+    expect(calls).toBe(2);
+    expect(JSON.stringify(row)).toBe(before);
+  });
+  it.each([{ locale: "th", explicit: false }, { locale: "th", explicit: true }, { locale: "en", explicit: false }])
+  ("partial $locale localization keeps its dose default, explicit=$explicit", config => {
+    const original = previewPublic.resolveSigLocalization(config.locale)!;
+    const rich: FhirR6DosageInstruction = { step: [{ component: [{ timing,
+      doseAndRate: [1, 2].map((value, index) => ({ type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type",
+        code: index ? "ordered" : "calculated" }] }, doseQuantity: { value, unit: "tab" } })) }] }] };
+    const course = importCanonicalCourse(rich), r5 = projectCanonicalCourse(course).fhir;
+    let calls = 0, doseCalls = 0, defaultText = "", explicitDefault = "";
+    registerSigLocalization({ locale: config.locale, formatLong: context => {
+      calls++; defaultText = context.defaultText; explicitDefault = context.formatDefault("long"); return defaultText;
+    }, ...(config.explicit ? { formatDose: (dose: Parameters<NonNullable<previewPublic.SigLocalization["formatDose"]>>[0]) => {
+      doseCalls++; return "OVERRIDE-" + (typeof dose === "string" ? dose : dose.value);
+    } } : {}) });
+    try {
+      for (const input of [rich, course, r5]) {
+        calls = 0; doseCalls = 0;
+        const before = JSON.stringify(input), text = formatSig(input, "long", { locale: config.locale, realizationMode: "normalized" });
+        const expected = config.explicit ? ["OVERRIDE-1", "OVERRIDE-2"] : config.locale === "th" ? ["1 เม็ด", "2 เม็ด"] : ["1 tablet", "2 tablets"];
+        for (const value of expected) { expect(text).toContain(value); expect(defaultText).toContain(value); expect(explicitDefault).toContain(value); }
+        expect(calls).toBe(1); expect(doseCalls).toBe(config.explicit ? 2 : 0);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    } finally { registerSigLocalization(original); }
+  });
+});

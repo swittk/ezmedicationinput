@@ -159,7 +159,7 @@ import { formatCanonicalClause, independentTimingText } from "./format";
 import { preferredTimingCoding } from "./timing-summary";
 import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, TIMING_ACTIVITY_WINDOW_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
-import { resolveSigLocalization, resolveCourseLanguage, type CourseLanguage } from "./i18n";
+import { resolveSigLocalization, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
 import {
   applyPrnReasonCoding,
@@ -1613,7 +1613,7 @@ function fromFhirDosageInternal(
     if (!longAuthored?.rendered)
       computedLong = words.withAuthoredDirections(computedLong.replace(/\.\s*$/u, ""), edit.authored);
   }
-  const longText = computedLong || dosage.text || "";
+  const longText = hasClauseFormatOverride(localization, "long") ? computedLong : computedLong || dosage.text || "";
   const warnings = [...(clause.warnings ?? [])];
   return {
     fhir: dosage,

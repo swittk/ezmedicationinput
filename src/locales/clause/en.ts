@@ -934,7 +934,10 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   }
   const routeCode = clause.route?.code;
   const routeText = clause.route?.text || (routeCode && ROUTE_TEXT[routeCode]);
-  if (routeCode) {
+  const retained = retainedRouteDisplayText(clause.route?.text, routeCode);
+  if (retained) {
+    parts.push(retained.text);
+  } else if (routeCode) {
     const short = ROUTE_SHORT[routeCode];
     if (short) {
       parts.push(short);
