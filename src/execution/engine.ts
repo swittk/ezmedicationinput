@@ -5145,6 +5145,12 @@ function selectedAlternativeCourse(course: CanonicalCourse, options: NextDueDose
   for (const step of course.stages) members.push(...step.administrations);
   // Validate against the WHOLE group, not one component/step at a time.
   selectedAlternativeMembers(members, options);
+  const discardedMembers = new Set<number>();
+  for (const member of members) {
+    const choice = getDosageAlternativeChoice(member);
+    if (choice && options.alternativeChoices?.[choice.groupId] !== choice.branchId &&
+        member.sourceMember !== undefined) discardedMembers.add(member.sourceMember);
+  }
   return {
     ...course,
     instruction: undefined,
@@ -5156,15 +5162,21 @@ function selectedAlternativeCourse(course: CanonicalCourse, options: NextDueDose
             const choice = getDosageAlternativeChoice(component);
             return !choice || options.alternativeChoices?.[choice.groupId] === choice.branchId;
           })
-          .map((component) =>
-            hasAlternativeChoice(component)
+          .map((component) => {
+            // Common successors wait only for retained branches. Remove only
+            // known discarded identities, preserving every other dependency.
+            const predecessors = component.phasePredecessors;
+            const selectedPredecessors = predecessors?.filter(id => !discardedMembers.has(id));
+            const resolvedChoice = hasAlternativeChoice(component);
+            const changedPredecessors = selectedPredecessors?.length !== predecessors?.length;
+            return resolvedChoice || changedPredecessors
               ? {
                   ...component,
-                  choice: undefined,
-                  choiceIssue: undefined,
+                  ...(resolvedChoice ? { choice: undefined, choiceIssue: undefined } : {}),
+                  ...(changedPredecessors ? { phasePredecessors: selectedPredecessors } : {}),
                 }
-              : component
-          ),
+              : component;
+          }),
       }))
       // Authored empty stages retain their timed pause. Only selection itself
       // can remove a formerly populated stage from the chosen branch.

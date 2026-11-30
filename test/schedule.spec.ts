@@ -8522,3 +8522,50 @@ describe("review5ca finite untimed counts", () => {
   });
 
 });
+
+
+describe("selected alternatives retain common successor dependencies", () => {
+  const choice = "Instill 1 drop right eye at 08:00 once or 2 drops right eye at 09:00 once";
+  const successor = ", then 3 drops right eye at 10:00 once";
+  const independent = "; instill 1 drop left eye at 07:00 daily for 2 days";
+  const cases = [
+    { name: "parallel choice", source: choice + successor + independent, parallel: true },
+    { name: "unequal selected counts", source: "Instill 1 drop right eye at 08:00 daily for 1 dose or 2 drops right eye at 09:00 daily for 2 doses" + successor + "; instill 1 drop left eye at 07:00 daily for 3 days", parallel: true, unequal: true },
+    { name: "required concurrent predecessor", source: choice + ", and instill 4 drops right eye at 11:00 once" + successor + independent, parallel: true, concurrent: true },
+    { name: "ordinary sequential choice", source: choice + successor },
+    { name: "all nonalternative predecessors remain required", source: "Instill 1 drop right eye at 08:00 once and 2 drops right eye at 11:00 once" + successor + independent, parallel: true, noChoice: true },
+  ];
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  const at = (day: number, clock: string) => `2027-01-0${day}T${clock}:00+00:00`;
+  it.each(cases)("$name in native and fresh R5/R6", (fixture) => {
+    const parsed = parsePublicSig(fixture.source);
+    const course = parsed.meta.canonical!.course!;
+    const choices = course.stages.flatMap(step => step.administrations.flatMap(member => member.choice ? [member.choice] : []));
+    const selections = fixture.noChoice ? [undefined] : choices;
+    expect(choices).toHaveLength(fixture.noChoice ? 0 : 2);
+    for (const [index, selection] of selections.entries()) {
+      let expected: string[], total: number;
+      if (fixture.noChoice) {
+        expected = [at(1, "07:00"), at(1, "08:00"), at(1, "11:00"), at(2, "07:00"), at(2, "10:00")];
+        total = 8;
+      } else {
+        const clock = index ? "09:00" : "08:00";
+        expected = [at(1, clock)];
+        if (fixture.unequal && index) expected.push(at(2, clock));
+        if (fixture.concurrent) expected.push(at(1, "11:00"));
+        expected.push(at(fixture.concurrent || fixture.unequal && index ? 2 : 1, "10:00"));
+        if (fixture.parallel) for (let day = 1; day <= (fixture.unequal ? 3 : 2); day++) expected.push(at(day, "07:00"));
+        expected.sort();
+        total = (fixture.unequal && index ? 4 : index + 1) + 3 + (fixture.parallel ? (fixture.unequal ? 3 : 2) : 0) + (fixture.concurrent ? 4 : 0);
+      }
+      const options = { ...query, ...(selection ? { alternativeChoices: { [selection.groupId]: selection.branchId } } : {}) };
+      for (const input of [course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input);
+        expect(nextDueDoses(input, { ...options, limit: 10 })).toEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: "d" }).totalUnits).toBe(total);
+        if (selection) expect(() => nextDueDoses(input, { ...query, limit: 2 })).toThrow(/Choose one branch/);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  });
+});
