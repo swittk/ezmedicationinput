@@ -7639,3 +7639,56 @@ describe("meal grouping retains each relation", () => {
       }
     });
 });
+
+
+describe("preview retains supplied trigger route and units", () => {
+  const views = (row: FhirDosage) => {
+    const course = importCanonicalCourse(row);
+    return [row, course, JSON.parse(JSON.stringify(projectCanonicalCourse(course).fhirNext))];
+  };
+  it.each([true, false])("keeps onset distinct from ordinary as-needed use: %s", onset => {
+    const source = onset ? "Take 1 tablet at onset of migraine" : "Take 1 tablet as needed for migraine";
+    const parsed = parseSig(source), shortPhrase = onset ? "at onset of migraine" : "PRN migraine";
+    expect(parsed.shortText).toContain(shortPhrase);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" })).toContain(shortPhrase);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain(onset ? "at onset of migraine" : "as needed for migraine");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(source);
+  });
+  it.each(["nebulized inhalation", "inhalation", "clinic-specific application"].flatMap(route => ["en", "th"].map(locale => ({ route, locale }))))(
+    "retains the complete route $route in $locale", fixture => {
+      const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }],
+        route: { text: fixture.route }, timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+      for (const input of views(row)) {
+        const before = JSON.stringify(input), text = formatSig(input, "long", { locale: fixture.locale });
+        expect(text).toContain(fixture.route === "inhalation" ? fixture.locale === "en" ? "via inhalation" : "สูด" : fixture.route);
+        const projection = projectCanonicalCourse(importCanonicalCourse(input));
+        expect(projection.fhir[0].route).toEqual(row.route);
+        expect(projection.fhirNext.step![0].component[0].route).toEqual(row.route);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+  it.each([
+    { unit: FhirPeriodUnit.Week, period: 1, label: "รอบสัปดาห์คลินิก" },
+    { unit: FhirPeriodUnit.Month, period: 1, label: "รอบเดือนคลินิก" },
+    { unit: FhirPeriodUnit.Year, period: 1, label: "รอบปีคลินิก" },
+    { unit: FhirPeriodUnit.Week, period: 2, label: "รอบสัปดาห์คลินิก" }
+  ])("uses the registered Thai unit for $period $unit", fixture => {
+    const stock = resolveSigLocalization("th")!.course!;
+    const options: FormatOptions = { locale: "th", i18n: { course: { ...stock,
+      timeUnit: (unit, value) => unit === fixture.unit ? fixture.label : stock.timeUnit(unit, value) } } };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 2, period: fixture.period, periodUnit: fixture.unit } } };
+    for (const input of views(row)) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", options)).toContain(fixture.label);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].timing!.repeat)
+        .toMatchObject({ frequency: 2, period: fixture.period, periodUnit: fixture.unit });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

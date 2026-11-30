@@ -920,6 +920,11 @@ function shouldSuppressRoutePhrase(
   }
 }
 
+function realizeTriggeredPrnReasonEnglish(reason: CanonicalPrnReasonExpr, localizedText: string | undefined): string | undefined {
+  const text = realizeGeneratedPrnReasonEnglish(reason, localizedText);
+  return text ? (reason.triggerPhase === "onset" ? "at onset of " : "as needed for ") + text : undefined;
+}
+
 export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, resolvedMethod?: SigLongContext["resolvedMethod"], locale = "en"): string {
   const schedule = scheduleOf(clause);
   const previewCode = schedule.timingCode && timingPreviewCadenceCode(schedule.timingCode, schedule);
@@ -1063,12 +1068,17 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   const clockWindow = describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING);
   if (clockWindow) parts.push(clockWindow);
   if (clause.prn?.enabled) {
+    const hasOnset = clause.prn.reasons?.length
+      ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
+      : clause.prn.reason?.triggerPhase === "onset";
     const needsGeneratedReason = clause.prn.reasons?.some(reason => !reason.text) ?? !clause.prn.reason?.text;
-    const reason = needsGeneratedReason
-      ? getLocalizedCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons, locale, undefined, realizeGeneratedPrnReasonEnglish)
-      : getPreferredCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons);
+    const reason = hasOnset
+      ? getLocalizedCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons, locale, undefined, realizeTriggeredPrnReasonEnglish)
+      : needsGeneratedReason
+        ? getLocalizedCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons, locale, undefined, realizeGeneratedPrnReasonEnglish)
+        : getPreferredCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons);
     if (reason) {
-      parts.push(`PRN ${reason}`);
+      parts.push(hasOnset ? reason : `PRN ${reason}`);
     } else {
       parts.push("PRN");
     }
@@ -1182,10 +1192,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
     : clause.prn?.reason?.triggerPhase === "onset";
   const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, locale, undefined,
-    hasOnset ? (item, localized) => {
-      const text = realizeGeneratedPrnReasonEnglish(item, localized);
-      return text ? `${item.triggerPhase === "onset" ? "at onset of" : "as needed for"} ${text}` : undefined;
-    } : realizeGeneratedPrnReasonEnglish);
+    hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish);
   const asNeededPart = clause.prn?.enabled
     ? hasOnset ? reason : reason ? `as needed for ${reason}` : "as needed"
     : undefined;

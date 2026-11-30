@@ -159,6 +159,7 @@ export function retainedRouteDisplayText(text: string | undefined, code?: RouteC
     ? undefined : { text: label, kind: "technique" };
   const recognized = routeCodeFromDisplayText(label, true);
   const identity = code ?? recognized;
-  if (!identity || normalized === ROUTE_TEXT[identity]?.toLowerCase()) return undefined;
+  if (!identity) return { text: label, kind: "authored" };
+  if (normalized === ROUTE_TEXT[identity]?.toLowerCase()) return undefined;
   return { text: label, kind: recognized === identity ? "qualified" : "authored" };
 }

@@ -1253,7 +1253,7 @@ function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, word
     case "calendar-count":
     case "calendar-range":
     case "calendar-maximum": {
-      const unit = periodUnit === FhirPeriodUnit.Week ? "สัปดาห์" : periodUnit === FhirPeriodUnit.Month ? "เดือน" : "ปี";
+      const unit = words.timeUnit(periodUnit!, 1) ?? THAI_COURSE.timeUnit(periodUnit!, 1) ?? periodUnit;
       if (display.mode === "calendar-maximum") return `${unit}ละไม่เกิน ${stripTrailingZero(frequencyMax!)} ครั้ง`;
       if (display.mode === "calendar-range") return `${unit}ละ ${stripTrailingZero(frequency!)} ถึง ${stripTrailingZero(frequencyMax!)} ครั้ง`;
       // Authored weekday positions use the established explicit numeral form.
