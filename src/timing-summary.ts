@@ -4,6 +4,13 @@ import { TIMING_ABBREVIATIONS } from "./maps";
 import { compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA } from "./hpsg/lexical-classes";
 import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
 
+/** Resolve authored event-relative offsets without changing their stored sign. */
+export function signedTimingEventOffset(code: string, offset: number): number {
+  return code === EventTiming["Before Meal"] || code === EventTiming["Before Breakfast"] ||
+    code === EventTiming["Before Lunch"] || code === EventTiming["Before Dinner"] ||
+    code === EventTiming["Before Sleep"] ? -offset : offset;
+}
+
 /** Exact standard timing identities shared by native compilation and wire
  * projection. Local codes remain text unless this vocabulary recognizes them. */
 /** Lexical shorthand selects clinic clock defaults; the typed repeat owns its cadence. */
