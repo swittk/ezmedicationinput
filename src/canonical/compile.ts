@@ -442,8 +442,9 @@ export function courseFromPartialParallel(
         }
         // A dated replacement still belongs to this track even when its
         // predecessor began earlier. Execution owns the successor's local
-        // calendar or clock boundary; the compiler retains only the selected relation.
-        if (index > 0 && priorEnd > priorStart && administrationHasDatedStart(a)) {
+        // calendar, clock or event boundary; the compiler retains only the selected
+        // relation. An event successor still waits for an authored finite predecessor.
+        if (index > 0 && priorEnd > priorStart && administrationHasDatedStart(a, undefined, true)) {
           dependsOnPrevious = true;
           datedReplacement = true;
         }

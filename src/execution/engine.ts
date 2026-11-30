@@ -3013,7 +3013,7 @@ function resolveAdministrationWindow(
   const initialStart = index === 0 && !stage.start && !implicitPredecessor
     ? absoluteEventCycleBoundary(administration, implicitWindow.eligibleFrom) ?? implicitWindow.eligibleFrom
     : implicitWindow.eligibleFrom;
-  const stageStart = index === 0 && !stage.start && recurrence?.calendarWindow
+  const stageStart = index === 0 && !stage.start && !implicitPredecessor && recurrence?.calendarWindow
     ? actualStart ?? initialStart : initialStart;
   let eligibleFrom = actualStart && actualStart > stageStart ? actualStart : stageStart;
   if (cadence.hasPhaseOrigin && cadence.origin > eligibleFrom) eligibleFrom = cadence.origin;
@@ -3146,18 +3146,29 @@ function completePhaseDependency(
   }
   return ready;
 }
+/** A declared completion keeps its owner when a later event has only an
+ * admission date. Only an otherwise open recurrence needs that event to close it. */
+function hasDeclaredAdministrationCompletion(a: CanonicalAdministration): boolean {
+  const timing = a.schedule, repeat = timing?.recurrence;
+  return Boolean(a.phaseEnd || a.anchoredLength?.quantity || a.anchoredLength?.range ||
+    timing?.explicitEvents?.length || repeat?.calendarWindow?.end ||
+    repeat?.courseLength || repeat?.courseLengthRange || repeat?.count !== undefined ||
+    repeat?.countMax !== undefined || repeat?.sharedCount?.count !== undefined ||
+    repeat?.sharedCount?.countMax !== undefined || finiteCompletionCount(repeat) !== undefined);
+}
+
 /** A dated replacement owns its calendar opening and selected clock/weekday.
  * Resolve these with the ordinary scheduling owner in the requested zone;
  * a clinical guard governs actual use after this structural opening. */
 function datedSuccessorBoundary(
   successor: CanonicalAdministration, precedingStart: Date | undefined,
-  zone: string, options?: NextDueDoseOptions
+  zone: string, options?: NextDueDoseOptions, selectedEvent = false
 ): Date | undefined {
   let recurrence = successor.schedule?.recurrence;
   const displacement = (getAdministrationOffsetMinutes(successor) ?? 0) * 60000;
   let bounds = recurrence?.calendarWindow?.start ? resolveRepeatBoundsPeriod(recurrence, zone, displacement) : undefined;
-  if (!administrationHasDatedStart(successor, bounds?.nominalStart) &&
-      !administrationHasDatedSelectedStart(successor, bounds?.nominalStart)) {
+  if (!administrationHasDatedStart(successor, bounds?.nominalStart, selectedEvent) &&
+      !administrationHasDatedSelectedStart(successor, bounds?.nominalStart, selectedEvent)) {
     // A selected same-track calendar cut may be carried by a date list.
     // Its day boundary is already owned by that dependency, not by a clock
     // inferred from the event or by the predecessor's administration delay.
@@ -3187,7 +3198,7 @@ function datedSuccessorBoundary(
   // A precise timestamp already owns its cutoff; only a calendar date
   // needs its selected recurrence to refine that opening.
   if (recurrence.calendarWindow!.start!.length !== 10 ||
-      !administrationHasDatedSelectedStart(successor)) return bounds.start;
+      !administrationHasDatedSelectedStart(successor, undefined, selectedEvent)) return bounds.start;
   const execution = { ...successor, phaseOrigin: undefined, phaseStart: undefined, phaseEnd: undefined,
     phaseOriginIssue: undefined, phasePredecessors: undefined, predicate: undefined };
   const first = nextDueDoses(execution, {
@@ -3211,15 +3222,26 @@ function datedMemberReplacementEnds(
   let ends: Map<number, Date> | undefined;
   for (const successor of stage.administrations) {
     if (!successor.phasePredecessors?.length) continue;
-    const end = datedSuccessorBoundary(successor, undefined, zone, options);
-    if (!end) continue;
+    const boundary = datedSuccessorBoundary(successor, undefined, zone, options);
+    if (!boundary && !administrationHasDatedStart(successor, undefined, true)) continue;
     if (!members) {
       members = new Map();
       for (const member of stage.administrations)
         if (member.sourceMember !== undefined) members.set(member.sourceMember, member);
     }
+    let eventBoundary: Date | undefined, eventResolved = false;
     for (const id of successor.phasePredecessors) {
-      if (!members.has(id)) continue;
+      const predecessor = members.get(id);
+      if (!predecessor) continue;
+      let end = boundary;
+      if (!end && !hasDeclaredAdministrationCompletion(predecessor)) {
+        if (!eventResolved) {
+          eventBoundary = datedSuccessorBoundary(successor, undefined, zone, options, true);
+          eventResolved = true;
+        }
+        end = eventBoundary;
+      }
+      if (!end) continue;
       const earlier = ends?.get(id);
       if (!earlier || end < earlier) (ends ??= new Map()).set(id, end);
     }
@@ -3405,8 +3427,14 @@ function treatmentStepWindow(
       // this otherwise open execution window without inventing an authored
       // predecessor duration/count or combining disparate parallel origins.
       const successor = nextStage.administrations[0];
-      end = resolveRepeatBoundsPeriod(successor.schedule?.recurrence, timeZone,
-        (getAdministrationOffsetMinutes(successor) ?? 0) * 60000).start ?? undefined;
+      const selectedEvent = successor.schedule?.recurrence?.anchors?.length &&
+        administrationHasDatedStart(successor, undefined, true) &&
+        !stage.end && stage.count === undefined && !stage.countUnresolved &&
+        !repetitionWindow && !completionPending &&
+        stage.administrations.every(member => !hasDeclaredAdministrationCompletion(member));
+      end = selectedEvent ? datedSuccessorBoundary(successor, start, timeZone, options, true)
+        : resolveRepeatBoundsPeriod(successor.schedule?.recurrence, timeZone,
+          (getAdministrationOffsetMinutes(successor) ?? 0) * 60000).start ?? undefined;
       // A retained empty predecessor cannot block an independently anchored
       // member. Resolve its typed origin through the same cadence owner.
       if (!end && !stage.administrations.length &&

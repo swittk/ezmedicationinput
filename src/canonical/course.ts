@@ -333,28 +333,36 @@ export function absoluteEventCycleDisplacement(administration: CanonicalAdminist
 /** Calendar facts own the opening separately from actual PRN use.
  * Execution may supply its already-resolved bound; calendar-only consumers
  * retain their existing date admission. Event-relative timing and unresolved
- * choices cannot prove an opening. Clinical use retains its own guard. */
-function administrationHasCalendarOpening(a: CanonicalAdministration, resolvedStart?: Date | null): boolean {
+ * choices cannot prove an opening. A selected same-track event may refine an
+ * already-owned open-predecessor cut; it cannot truncate an authored finite
+ * course. Clinical use retains its own guard. */
+function administrationHasCalendarOpening(
+  a: CanonicalAdministration, resolvedStart?: Date | null, selectedEvent = false
+): boolean {
   const repeat = a.schedule?.recurrence, dates = a.schedule?.explicitEvents;
   const dated = resolvedStart || repeat?.calendarWindow?.start ||
     repeat?.clocks?.length && dates?.length && dates.every(date => date.length === 10);
   return Boolean(dated &&
     (repeat?.clocks?.length || !a.schedule?.explicitEvents?.length) &&
-    !repeat?.anchors?.length && !a.calendarPredicate &&
+    (!repeat?.anchors?.length || selectedEvent) && !a.calendarPredicate &&
     !a.choice && !a.choiceIssue);
 }
-export function administrationHasDatedStart(a: CanonicalAdministration, resolvedStart?: Date | null): boolean {
-  return !a.asNeeded && !a.predicate && administrationHasCalendarOpening(a, resolvedStart);
+export function administrationHasDatedStart(
+  a: CanonicalAdministration, resolvedStart?: Date | null, selectedEvent = false
+): boolean {
+  return !a.asNeeded && !a.predicate && administrationHasCalendarOpening(a, resolvedStart, selectedEvent);
 }
 
 /** Clock, weekday and month-day selection defer a calendar cut to execution.
  * A clinical guard or PRN use does not move an authored clock to midnight;
  * clockless clinical conditions retain their existing admission. */
-export function administrationHasDatedSelectedStart(a: CanonicalAdministration, resolvedStart?: Date | null): boolean {
+export function administrationHasDatedSelectedStart(
+  a: CanonicalAdministration, resolvedStart?: Date | null, selectedEvent = false
+): boolean {
   const repeat = a.schedule?.recurrence;
   return Boolean((repeat?.clocks?.length ||
-    (repeat?.dayOfWeek?.length || repeat?.monthDays?.length) && !a.predicate && !a.asNeeded) &&
-    administrationHasCalendarOpening(a, resolvedStart));
+    (repeat?.dayOfWeek?.length || repeat?.monthDays?.length || selectedEvent && repeat?.anchors?.length) &&
+      !a.predicate && !a.asNeeded) && administrationHasCalendarOpening(a, resolvedStart, selectedEvent));
 }
 
 /** The earliest successor date owns any calendar-only cutoff. Selected clocks,

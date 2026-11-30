@@ -9239,3 +9239,71 @@ describe("review6c calendar and quantity boundaries", () => {
     }
   });
 });
+
+
+describe("review6c dated event cuts", () => {
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-02T00:00:00Z", timeZone: "UTC",
+    eventClock: { CM: "08:00" } };
+  const first = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["06:00:00"] } } } satisfies FhirDosage;
+  it.each([
+    { label: "breakfast", when: EventTiming.Breakfast, offset: undefined, clock: "08:00:00" },
+    { label: "before breakfast with an authored offset", when: EventTiming["Before Breakfast"], offset: 30, clock: "07:30:00" }
+  ])("closes an open predecessor at the selected $label event", fixture => {
+    const next = { doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+        when: [fixture.when], ...(fixture.offset !== undefined ? { offset: fixture.offset } : {}),
+        boundsPeriod: { start: "2026-12-02" } } } } satisfies FhirDosage;
+    const r5 = [{ ...first, sequence: 1 }, { ...next, sequence: 2 }];
+    const r6: FhirR6DosageInstruction = { step: [{ component: [first] }, { component: [next] }] };
+    for (const input of [r5, r6]) {
+      const before = structuredClone(input);
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([
+        "2026-12-02T06:00:00+00:00", `2026-12-02T${fixture.clock}+00:00`, `2026-12-03T${fixture.clock}+00:00`
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 5, unit: "tab" });
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("retains the selected eye-track cut without extending the predecessor or cutting the independent eye", () => {
+    const source = "Instill 1 drop in right eye daily at 06:00, then 2 drops in right eye at breakfast from 2 December 2026 onwards; instill 3 drops in left eye daily at 20:00";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      expect(nextDueDoses(input, { ...query, limit: 5 })).toEqual([
+        "2026-12-02T06:00:00+00:00", "2026-12-02T08:00:00+00:00", "2026-12-02T20:00:00+00:00",
+        "2026-12-03T08:00:00+00:00", "2026-12-03T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 11, unit: "drop" });
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("keeps an authored finite eye course ahead of its dated event successor", () => {
+    const source = "Instill 1 drop in right eye at 06:00 starting 1 December 2026 for 7 days, then 2 drops in right eye at breakfast starting 3 December 2026; instill 3 drops in left eye daily at 20:00";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), from = "2026-12-03T00:00:00Z";
+      expect(nextDueDoses(input, { ...query, from, limit: 2 })).toEqual([
+        "2026-12-03T06:00:00+00:00", "2026-12-03T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, from, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4, unit: "drop" });
+      expect(nextDueDoses(input, { ...query, from: "2026-12-08T00:00:00Z", limit: 2 })).toEqual([
+        "2026-12-08T08:00:00+00:00", "2026-12-08T20:00:00+00:00"
+      ]);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("keeps a clockless date-only successor cut at the civil boundary", () => {
+    const r5: FhirDosage[] = [{ ...first, sequence: 1 }, { sequence: 2,
+      doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, boundsPeriod: { start: "2026-12-02" } } } }];
+    expect(calculateTotalUnits({ dosage: r5, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 2, unit: "tab" });
+  });
+});
