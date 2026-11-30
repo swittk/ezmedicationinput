@@ -9618,6 +9618,52 @@ describe("typed Site and Time keep independent realization ownership", () => {
     expect(JSON.stringify(graph)).toBe(before);
   });
 
+  it.each([
+    { name: "duration with unmarked site", kind: "duration", siteRelation: undefined },
+    { name: "duration with explicit To", kind: "duration", siteRelation: AdviceRelation.To },
+    { name: "activity with unmarked site", kind: "activity", siteRelation: undefined },
+    { name: "activity with explicit To", kind: "activity", siteRelation: AdviceRelation.To },
+    { name: "time with unmarked site", kind: "time", siteRelation: undefined },
+    { name: "time with explicit To", kind: "time", siteRelation: AdviceRelation.To },
+    { name: "duration with theme and To", kind: "duration", siteRelation: AdviceRelation.To, theme: "cream" },
+    { name: "activity with theme and On", kind: "activity", siteRelation: AdviceRelation.On, theme: "cream", verb: "reapply" }
+  ])("retains explicit negated Site complements: $name", fixture => {
+    const verb = fixture.verb ?? "apply";
+    const seeds = framePublic.parseInstructionActions(`Do not ${verb} to the affected area`);
+    expect(seeds).toHaveLength(1);
+    expect(seeds[0]).toMatchObject({ polarity: AdvicePolarity.Negate, predicate: { lemma: verb } });
+    const seedBefore = JSON.stringify(seeds);
+    const args: AdviceFrame["args"] = [
+      ...(fixture.theme ? [{ role: AdviceArgumentRole.Theme, text: fixture.theme, normalized: fixture.theme }] : []),
+      { role: AdviceArgumentRole.Site, text: "the affected area", normalized: "affected area", relation: fixture.siteRelation },
+      fixture.kind === "duration" ? { role: AdviceArgumentRole.Duration, text: "30 seconds",
+        quantity: { value: 30, unit: "s" }, relation: AdviceRelation.For }
+        : fixture.kind === "activity" ? { role: AdviceArgumentRole.Activity, text: "washing",
+          normalized: "washing", relation: AdviceRelation.Before }
+          : { role: AdviceArgumentRole.Time, text: "bedtime", normalized: "bedtime", relation: AdviceRelation.On }
+    ];
+    const action: AdviceFrame = { ...seeds[0], sourceText: "", args,
+      relation: fixture.kind === "duration" ? AdviceRelation.For : fixture.kind === "activity" ? AdviceRelation.Before : undefined };
+    const graph: CanonicalInstructionGraph = { sourceText: "", actions: [action] };
+    const before = JSON.stringify(graph);
+    const preposition = fixture.siteRelation === AdviceRelation.On ? "on" : "to";
+    const complement = fixture.kind === "duration" ? "for 30 seconds"
+      : fixture.kind === "activity" ? "before washing" : "(?:on|at) bedtime";
+    const expected = new RegExp(`^Do not ${verb}${fixture.theme ? ` ${fixture.theme}` : ""} ${preposition} affected area ${complement}\\.?$`);
+    expect(framePublic.realizeInstructionGraph(graph, "en")).toMatch(expected);
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension(graph)!] };
+    const r5 = JSON.parse(JSON.stringify([row]));
+    const r6 = JSON.parse(JSON.stringify(toDosageDetails([row])));
+    for (const input of [importCanonicalCourse(r5), r5, r6]) {
+      const inputBefore = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(expected);
+      expect(JSON.stringify(input)).toBe(inputBefore);
+    }
+    expect(parseInstructionGraphExtension(toFhirR5Dosages(r6)[0].extension)?.actions[0]).toMatchObject({ args });
+    expect(JSON.stringify(graph)).toBe(before);
+    expect(JSON.stringify(seeds)).toBe(seedBefore);
+  });
+
   it("consults a registered direct Time provider before stock recognition", () => {
     const original = framePublic.getInstructionActionLocaleAdapter("en")!;
     const base = framePublic.parseInstructionActions("Rinse the mouth")[0];

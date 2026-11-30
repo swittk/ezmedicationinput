@@ -922,7 +922,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     if (objectRelation && relationHasGrammarFeature(objectRelation, "negatedObjectAttachment")) {
       const relation = localizeAdviceRelation(objectRelation, c.locale) ?? objectRelation;
       const attachment = negatedAttachmentArguments(c);
-      return `${prefix}${c.label.toLowerCase()}${attachment.theme ? ` ${attachment.theme}` : ""} ${relation} ${attachment.target}`;
+      // Keep the explicit theme/relation/target together as selected complements compose.
+      object = `${attachment.theme ? `${attachment.theme} ` : ""}${relation} ${attachment.target}`;
     }
     if (relationTarget && c.frame.relation === AdviceRelation.Without) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
