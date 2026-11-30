@@ -1,5 +1,5 @@
 import { preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor,
-  isStandardTimingCoding as isRegisteredTimingCoding } from "../timing-summary";
+  isStandardTimingCoding as isRegisteredTimingCoding, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
  * happens in adapters/canonical-course. Calendar, count, phase and supply
  * calculations operate on native clinical facts, never FHIR storage markers. */
@@ -874,16 +874,6 @@ const SPECIFIC_AFTER_MEALS: Record<string, string> = {
   [TimingEvent["After Lunch"]]: TimingEvent.Lunch,
   [TimingEvent["After Dinner"]]: TimingEvent.Dinner,
 };
-function signedEventOffset(code: string, offset: number): number {
-  if (
-    code === TimingEvent["Before Meal"] ||
-    code in SPECIFIC_BEFORE_MEALS ||
-    code === TimingEvent["Before Sleep"]
-  ) {
-    return -offset;
-  }
-  return offset;
-}
 /** An offset range supplies a point only when its authored endpoints agree.
  * Null retains unresolved event timing; undefined retains clinic defaults. */
 function resolvedEventOffsetMinutes(repeat: CanonicalRecurrence): number | null | undefined {
@@ -1091,7 +1081,8 @@ function exactTimingEventOccurrences(
     ? whenCodes.filter(code => code !== TimingEvent.Immediate).map(code => {
       const a = signedEventOffset(code, repeat.offsetMin!), b = signedEventOffset(code, repeat.offsetMax!);
       return { low: Math.min(a, b), high: Math.max(a, b),
-        clocks: expandTiming(code, config, { ...repeat, offset: 0, offsetMin: undefined, offsetMax: undefined }) };
+        clocks: expandWhenCodes([code], config,
+          { ...repeat, offset: 0, offsetMin: undefined, offsetMax: undefined }, !repeat.clocks?.length) };
     }) : undefined;
   const offsetRangeMayIntersect = (start: Date | null, end: Date | null, dated = false): boolean => {
     if (queryEnd && begin >= queryEnd) return false;
@@ -9346,7 +9337,13 @@ function calculateCourseTotalUnits(
   const repeatedStep = hasRepeatedStep(course);
   if (!lifetimeUsage && (repeatedStep || hasContinuingCap(course, "lifetime")))
     lifetimeUsage = lifetimeCycleUsage(course);
-  if (!capacityOnly && !course.cycleInterval && (hasSharedAdministrationCount(course) || repeatedStep &&
+  // A source continued across an unrelated stage cut retains one ranged
+  // quantity plan, just like a repeated step. Timestamp-only carry would
+  // replace a previously admitted smaller quantity with the upper endpoint.
+  const continuingTimedRange = !capacityOnly && !course.cycleInterval &&
+    course.stages.length > 1 && hasTimedRangedCaps(course) &&
+    hasContinuingCap(course, "rolling");
+  if (!capacityOnly && !course.cycleInterval && (hasSharedAdministrationCount(course) || continuingTimedRange || repeatedStep &&
       (hasRollingCycleLimit(course) || hasTimedRangedCaps(course)))) {
     return qualifyCourseSupply(course,
       maximumChronologicalCourseUnits(course, options, zone, queryStart, queryEnd, anchor, lifetimeUsage, unitResult));

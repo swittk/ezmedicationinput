@@ -9307,3 +9307,156 @@ describe("review6c dated event cuts", () => {
       .toMatchObject({ totalUnits: 2, unit: "tab" });
   });
 });
+
+
+describe("temporal ownership across source and course boundaries", () => {
+  const q = (value: number, unit = "d") => ({ value, unit, code: unit, system: "http://unitsofmeasure.org" });
+  const relativeDay = (value: number) => ({
+    contextCode: { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] },
+    offsetDuration: q(value)
+  });
+  const tablet = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { timeOfDay: ["08:00:00"] } } };
+
+  it.each([
+    ["DMY", "Take 1 tablet on 29/12, 30 and 31/12", ["29/12", "30", "31/12"]],
+    ["MDY", "Take 1 tablet on 12/29, 30 and 12/31", ["12/29", "30", "12/31"]],
+  ] as const)("inherits the resolved donor year for compressed %s days", (dateOrder, source, texts) => {
+    const parsed = parseSig(source, { datePolicy: {
+      referenceDate: "2026-07-01", calendars: ["gregory"], dateOrder
+    } });
+    const dates = parsed.meta.canonical.clauses[0].schedule!.calendarEvents!;
+    expect(dates.map(date => date.isoDate)).toEqual(["2026-12-29", "2025-12-30", "2025-12-31"]);
+    expect(dates.map(date => date.sourceText)).toEqual(texts);
+    expect(parsed.items[0].fhir.timing!.event).toEqual(["2026-12-29", "2025-12-30", "2025-12-31"]);
+    expect(parsed.input).toBe(source);
+  });
+
+  it.each([
+    ["for 30 minutes", 30, undefined, "min"],
+    ["for 0.5 hours", 0.5, undefined, "h"],
+    ["over 30 to 60 m", 30, 60, "min"],
+  ] as const)("keeps inherited infusion runtime %s", (suffix, value, maximum, unit) => {
+    const parsed = parseSig("Infuse 100 mL over 1 hour, then 50 mL " + suffix);
+    const schedule = parsed.meta.canonical.clauses[1].schedule!;
+    expect(schedule.administrationDuration).toBe(value);
+    expect(schedule.administrationDurationMax).toBe(maximum);
+    expect(schedule.administrationDurationUnit).toBe(unit);
+    expect(schedule.duration).toBeUndefined();
+    expect(schedule.count).toBe(1);
+    expect(parsed.items[1].fhir.doseAndRate![0].doseQuantity!.value).toBe(50);
+    if (maximum === undefined) expect(parsed.items[1].fhir.timing!.repeat!.duration).toBe(value);
+    else expect(formatSig(parsed.fhirNext, "long", { locale: "en" })).toContain("30 minutes to 60 minutes");
+    expect(parsed.items[1].fhir.timing!.repeat!.boundsDuration).toBeUndefined();
+  });
+
+  it("keeps treatment duration separate from inherited infusion runtime", () => {
+    const parsed = parseSig("Infuse 100 mL over 1 hour, then 50 mL for 2 days");
+    const schedule = parsed.meta.canonical.clauses[1].schedule!;
+    expect(schedule.duration).toBe(2);
+    expect(schedule.durationUnit).toBe("d");
+    expect(schedule.administrationDuration).toBeUndefined();
+  });
+
+  it("uses minute units in temporal ranges while medication ranges retain million scaling", () => {
+    const infusion = parseSig("Infuse 500 mL over 30 to 60 m");
+    expect(infusion.meta.canonical.clauses[0].schedule).toMatchObject({
+      administrationDuration: 30, administrationDurationMax: 60, administrationDurationUnit: "min"
+    });
+    const course = parseSig("Take 1 tablet for 30 to 60 m");
+    expect(course.meta.canonical.clauses[0].schedule).toMatchObject({ duration: 30, durationMax: 60, durationUnit: "min" });
+    const medication = parseSig("Take 1 to 2 million units");
+    expect(medication.items[0].fhir.doseAndRate![0].doseRange).toMatchObject({
+      low: { value: 1000000 }, high: { value: 2000000 }
+    });
+  });
+
+  it("retains an unresolved relative delay range without promoting it to course duration", () => {
+    const parsed = parseSig("Take 1 tablet in 2 to 3 hours");
+    expect(parsed.items[0].fhir.doseAndRate![0].doseQuantity!.value).toBe(1);
+    expect(parsed.meta.canonical.clauses[0].schedule?.duration).toBeUndefined();
+    expect(parsed.meta.canonical.clauses[0].schedule?.administrationOffsetMinutes).toBeUndefined();
+    expect(formatSig(parsed.fhirNext, "long", { locale: "en" }).toLowerCase()).toContain("in 2 to 3 hours");
+    expect(parseSig("Take 1 tablet in 2 hours").meta.canonical.clauses[0].schedule)
+      .toMatchObject({ administrationOffsetMinutes: 120, count: 1 });
+    expect(parseSig("Take 1 tablet for 2 to 3 hours").meta.canonical.clauses[0].schedule)
+      .toMatchObject({ duration: 2, durationMax: 3, durationUnit: "h" });
+  });
+
+  it("lets a stage end bound an otherwise open member heading", () => {
+    const component = { ...tablet, modifierExtension: [{ url: PARALLEL_COMPONENT_PHASE_ORIGIN_URL, valueQuantity: q(2) }] };
+    const bounded: FhirR6DosageInstruction = { step: [{ end: relativeDay(7), component: [component] }] };
+    const text = formatSig(bounded, "long", { locale: "en" });
+    expect(text).toContain("until 7 days after treatment start");
+    expect(text).toContain("2 days after treatment start");
+    expect(text).not.toContain("onward");
+    expect(formatSig({ step: [{ component: [component] }] }, "long", { locale: "en" })).toContain("onward");
+  });
+
+  it.each([
+    [-2, -1, ["1 day – 2 days before follow-up"]],
+    [1, 2, ["1 day – 2 days after follow-up"]],
+    [-2, 1, ["2 days before follow-up", "1 day after follow-up"]],
+  ] as const)("retains and displays event-relative range %s to %s", (low, high, expected) => {
+    const input: FhirR6DosageInstruction = { step: [{
+      start: { contextCode: { text: "follow-up" }, offsetRange: { low: q(low), high: q(high) } }, component: [tablet]
+    }] };
+    const before = JSON.stringify(input);
+    for (const text of [formatSig(input, "long", { locale: "en" }),
+      formatSig(toDosageDetails(toFhirR5Dosages(input)), "long", { locale: "en" })]) {
+      for (const phrase of expected) expect(text).toContain(phrase);
+    }
+    expect(JSON.stringify(input)).toBe(before);
+    expect(input.step![0].start!.offsetRange).toEqual({ low: q(low), high: q(high) });
+  });
+
+  it("uses the dated-event fallback clock to prove a range is outside the supply window", () => {
+    const input: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet, timing: {
+      event: ["2026-01-01"], repeat: { when: [EventTiming["Before Breakfast"]], extension: [
+        { url: TIMING_OFFSET_MIN_EXTENSION_URL, valueDecimal: 30 },
+        { url: TIMING_OFFSET_MAX_EXTENSION_URL, valueDecimal: 60 }
+      ] }
+    } }] }] };
+    const query = { dosage: input, from: "2026-01-01T09:00:00Z", orderedAt: "2026-01-01T00:00:00Z",
+      timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Hour };
+    expect(calculateTotalUnits(query).totalUnits).toBe(0);
+    expect(calculateTotalUnits({ ...query, config: { timeZone: "UTC", eventClock: { CM: "08:00" } } }).totalUnits).toBe(0);
+    expect(() => calculateTotalUnits({ ...query, from: "2026-01-01T07:00:00Z" }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  });
+
+  it("keeps one admitted ranged quantity plan across unrelated stage cuts", () => {
+    const component = { modifierExtension: [{ url: PARALLEL_COMPONENT_PHASE_ORIGIN_URL, extension: [
+      { url: "origin", valueQuantity: q(0) }, { url: "sourceMember", valueInteger: 0 }
+    ] }], timing: { repeat: { timeOfDay: ["08:00:00", "20:00:00"] } },
+    doseAndRate: [{ doseRange: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }],
+    safety: { doseLimit: [{ scope: "period" as const, valueQuantity: { value: 3, unit: "tab" }, period: q(24, "h") }] } };
+    const split: FhirR6DosageInstruction = { step: [{ end: relativeDay(1), component: [component] },
+      { start: relativeDay(1), component: [component] }] };
+    const unsplit: FhirR6DosageInstruction = { step: [{ component: [component] }] };
+    const query = { from: "2026-01-01T00:00:00Z", orderedAt: "2026-01-01T00:00:00Z",
+      timeZone: "UTC", durationValue: 36, durationUnit: FhirPeriodUnit.Hour };
+    expect(calculateTotalUnits({ ...query, dosage: split }).totalUnits).toBe(5);
+    expect(calculateTotalUnits({ ...query, dosage: unsplit }).totalUnits).toBe(5);
+    const scalar = { ...component, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+    expect(calculateTotalUnits({ ...query, dosage: { step: [
+      { end: relativeDay(1), component: [scalar] }, { start: relativeDay(1), component: [scalar] }
+    ] } }).totalUnits).toBe(3);
+    expect(calculateTotalUnits({ ...query, dosage: split, from: "2026-01-02T00:00:00Z", durationValue: 12,
+      priorDoseTimes: ["2026-01-01T20:00:00Z"] }).totalUnits).toBe(1);
+  });
+
+  it.each([[3, "2026-12-04"], [10, "2026-12-08"]] as const)(
+    "resolves next morning from %s doses completed within a dated ceiling", (count, finalDate) => {
+      const parsed = parseSig("Take 1 tablet daily at 08:00 from 1/12/2026 through 7/12/2026 for " + count +
+        " doses, then take 2 tablets the next morning", {
+        datePolicy: { referenceDate: "2026-11-30", calendars: ["gregory"], dateOrder: "DMY" }
+      });
+      expect(parsed.meta.canonical.clauses[0].schedule!.boundsEnd).toBe("2026-12-07");
+      const values = nextDueDoses(parsed.fhirNext, { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z",
+        timeZone: "UTC", limit: 12 });
+      expect(values[values.length - 1]).toBe(finalDate + "T08:00:00+00:00");
+      expect(values).toHaveLength(Math.min(count, 7) + 1);
+    }
+  );
+});

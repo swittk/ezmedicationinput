@@ -2756,7 +2756,13 @@ function precedingLeadingRelativeAdministrationInterval(
   if (!relationToken || context.state.consumed.has(relationToken.index)) return false;
   const lower = normalizeTokenLower(relationToken);
   if (lower !== AdviceRelation.After && lower !== AdviceRelation.In) return false;
-  return Boolean(relativeAdministrationIntervalSign(context, start - 1, lower));
+  if (relativeAdministrationIntervalSign(context, start - 1, lower)) return true;
+  // A ranged delay still belongs to its temporal relation. Keep its authored
+  // window as source text rather than promoting it to treatment duration;
+  // the scalar delay field does not license a chosen instant from a range.
+  const duration = clinicalDurationAt(context, start, true);
+  return duration?.maximum !== undefined && !duration.comparator &&
+    !precedingMethodOwnsAdministrationDuration(context, start - 1, lower);
 }
 
 /** The same bounded lexical treatment-period daughter is consumed by the
@@ -2954,7 +2960,7 @@ export function durationNominalAt(
   const valueToken = tokens[cursor];
   if (!valueToken || cursor >= limit) return undefined;
   const valueWord = normalizeTokenLower(valueToken);
-  const ranged = doseRangeNumberAt(tokens, cursor, limit);
+  const ranged = doseRangeNumberAt(tokens, cursor, limit, false);
   const range = ranged?.range;
   const value = range?.low ?? (valueToken.kind === LexKind.Number ? valueToken.value :
     headed && valueWord === "first" ? 1 : FREQUENCY_NUMBER_WORDS[valueWord]);
@@ -3154,7 +3160,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
       const valueIndex = start + (article ? 2 : 1);
       const valueToken = context.tokens[valueIndex];
       const value = frequencyCardinalValue(valueToken);
-      const range = doseRangeNumberAt(context.tokens, valueIndex, context.limit);
+      const range = doseRangeNumberAt(context.tokens, valueIndex, context.limit, false);
       const numericEnd = range?.numericIndex ?? valueIndex;
       const possibleModifier = context.tokens[numericEnd + 1];
       const hasModifier = headed && possibleModifier &&
@@ -3314,7 +3320,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
   if (monthlyOrdinalWeekdaySign(context, index)) return true;
   // A licensed IN + measured interval locates the omitted-unit dose.
   // The existing timing sign still excludes procedure-owned durations.
-  if (lower === AdviceRelation.In && relativeAdministrationIntervalSign(context, index, lower)) return true;
+  if (lower === AdviceRelation.In && precedingLeadingRelativeAdministrationInterval(context, index + 1)) return true;
   // Reuse the same typed duration constituent as the clause chart. Generic
   // administration advice must not consume its FOR + amount prefix and leave
   // only the unit behind, while procedure-owned durations stay procedural.

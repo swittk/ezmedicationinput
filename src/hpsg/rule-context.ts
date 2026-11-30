@@ -299,7 +299,7 @@ export function clinicalDurationAt(
   // Runtime ranges select the same complete numeric daughter as medication
   // amounts. Denominators and limit periods continue to request a scalar.
   const ranged = allowRange && doseRangeNumberAt(context.tokens, start,
-    context.limit ?? context.tokens.length);
+    context.limit ?? context.tokens.length, false);
   if (ranged) {
     const unitIndex = ranged.numericIndex + 1;
     for (let index = start + 1; index <= unitIndex; index++) {

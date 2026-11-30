@@ -558,8 +558,11 @@ export function applyAdministrationDurationSemantics(
   if (schedule.duration !== undefined && schedule.durationUnit && durationSpanCount === 1 &&
       durationSpan && durationSpan.start > methodEnd) {
     for (const token of state.tokens) {
-      if (token.sourceStart >= methodEnd && token.sourceEnd <= durationSpan.start)
-        durationIntroducer = token.canonical ?? token.lower;
+      if (token.sourceStart < methodEnd) continue;
+      const introducer = token.canonical ?? token.lower;
+      if (token.sourceEnd <= durationSpan.start || token.sourceStart === durationSpan.start &&
+          licensesAdministrationDuration(definition, introducer, schedule.durationUnit))
+        durationIntroducer = introducer;
     }
   }
   const ownedDuration = durationIntroducer !== undefined &&

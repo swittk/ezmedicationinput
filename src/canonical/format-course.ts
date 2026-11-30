@@ -226,12 +226,41 @@ function afterCourseStart(offset: string, words: CourseLanguage, cycleStart?: st
   return cycleStart === undefined ? words.afterTreatmentStart(offset)
     : words.relativeEvent(offset, cycleStart, false);
 }
+/** Display signed range endpoints relative to the same event without changing them. */
+function relativeBoundaryRangeText(
+  range: NonNullable<CanonicalBoundary["displacementRange"]>, words: CourseLanguage, event?: string
+): string | undefined {
+  const { low, high } = range;
+  if (low?.value !== undefined && high?.value !== undefined &&
+      !getQuantityComparator(low) && !getQuantityComparator(high)) {
+    if (low.value < 0 && high.value <= 0) {
+      const near = formatCourseTimeQuantity({ ...high, value: -high.value }, words);
+      const far = formatCourseTimeQuantity({ ...low, value: -low.value }, words);
+      return words.relativeEvent(near + " – " + far, event, true);
+    }
+    if (low.value < 0 && high.value > 0) {
+      const before = formatCourseTimeQuantity({ ...low, value: -low.value }, words);
+      const after = formatCourseTimeQuantity(high, words);
+      return words.relativeEvent(before, event, true) + " – " + words.relativeEvent(after, event, false);
+    }
+  }
+  const lower = low?.value === undefined ? undefined : formatCourseTimeQuantity(low, words);
+  const upper = high?.value === undefined ? undefined : formatCourseTimeQuantity(high, words);
+  const offset = lower && upper ? lower + " – " + upper
+    : lower ? (low?.comparator ? "" : ">=") + lower
+    : upper ? (high?.comparator ? "" : "<=") + upper : undefined;
+  return offset ? words.relativeEvent(offset, event, false) : undefined;
+}
+
 function treatmentBoundaryRangeText(
   boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string
 ): string | undefined {
   if (!boundary || (boundary.anchor !== "treatment-start" && boundary.anchor !== "treatment-day-start") ||
       !boundary.displacementRange) return undefined;
   const { low, high } = boundary.displacementRange;
+  if (low?.value !== undefined && low.value < 0 || high?.value !== undefined && high.value < 0)
+    return relativeBoundaryRangeText(boundary.displacementRange, words,
+      boundary.anchor === "treatment-day-start" ? words.treatmentDayStart : cycleStart ?? words.treatmentStart);
   const lower = low?.value === undefined ? undefined : formatCourseTimeQuantity(low, words);
   const upper = high?.value === undefined ? undefined : formatCourseTimeQuantity(high, words);
   if (!lower && !upper) return undefined;
@@ -271,14 +300,7 @@ function boundaryEventText(
     if (offset) return words.relativeEvent(offset, event, before);
   }
   const range = boundary.displacementRange;
-  if (range) {
-    const lower = range.low?.value === undefined ? undefined : formatCourseTimeQuantity(range.low, words);
-    const upper = range.high?.value === undefined ? undefined : formatCourseTimeQuantity(range.high, words);
-    const offset = lower && upper ? lower + " – " + upper
-      : lower ? (range.low?.comparator ? "" : ">=") + lower
-      : upper ? (range.high?.comparator ? "" : "<=") + upper : undefined;
-    if (offset) return words.relativeEvent(offset, event, false);
-  }
+  if (range) return relativeBoundaryRangeText(range, words, event) ?? event;
   return event;
 }
 
@@ -1386,7 +1408,7 @@ export function formatCanonicalCourse(
             if (knownOrigin) memberStartPoint = point ??
               (!boundary.displacement && !boundary.displacementRange ? originText : undefined);
             memberTiming = knownOrigin && memberStartPoint
-              ? component.phaseEnd ? memberStartPoint
+              ? component.phaseEnd || step.end ? memberStartPoint
                 : days !== undefined ? words.fromDay(days + 1) : words.calendarWindow(memberStartPoint)
               : words.reviewTiming(point ?? boundary.description ?? (knownOrigin ? originText : undefined));
           }
@@ -1404,7 +1426,7 @@ export function formatCanonicalCourse(
             }
             if (!stageCoversOrigin) {
               memberStartPoint = afterCourseStart(formatCourseTimeQuantity(origin, words), words, cycleStart);
-              memberTiming = component.phaseEnd ? memberStartPoint : words.calendarWindow(memberStartPoint);
+              memberTiming = component.phaseEnd || step.end ? memberStartPoint : words.calendarWindow(memberStartPoint);
             }
           }
           if (component.phaseEnd) {

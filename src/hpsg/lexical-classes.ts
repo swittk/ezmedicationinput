@@ -786,7 +786,7 @@ export function courseContinuationDurationAt(
 }
 
 /** One range daughter shared by ordinary doses and dimensional quantities. */
-export function doseRangeNumberAt(tokens: readonly LexToken[], start: number, limit: number) {
+export function doseRangeNumberAt(tokens: readonly LexToken[], start: number, limit: number, allowMillion = true) {
   const token = tokens[start];
   if (!token || start >= limit) return undefined;
   let low: number, high: number, numericIndex: number;
@@ -801,7 +801,7 @@ export function doseRangeNumberAt(tokens: readonly LexToken[], start: number, li
     const lowIndex = pairedConnector ? start + 1 : start;
     const lowToken = tokens[lowIndex];
     if (lowIndex >= limit || lowToken?.kind !== LexKind.Number || lowToken.value === undefined) return undefined;
-    const lowerMillion = millionDoseNumberAt(tokens, lowIndex, limit, lowToken.value);
+    const lowerMillion = allowMillion ? millionDoseNumberAt(tokens, lowIndex, limit, lowToken.value) : undefined;
     const connectorIndex = (lowerMillion?.numericIndex ?? lowIndex) + 1;
     const connector = tokens[connectorIndex], highToken = tokens[connectorIndex + 1];
     if (connectorIndex + 1 >= limit || !connector || (pairedConnector
@@ -814,7 +814,7 @@ export function doseRangeNumberAt(tokens: readonly LexToken[], start: number, li
     numericIndex = connectorIndex + 1;
   }
   const multiplier = numericIndex + 1 < limit ? tokens[numericIndex + 1] : undefined;
-  if (multiplier && MILLION_DOSE_MULTIPLIER_TOKENS.has(multiplier.canonical ?? multiplier.lower)) {
+  if (allowMillion && multiplier && MILLION_DOSE_MULTIPLIER_TOKENS.has(multiplier.canonical ?? multiplier.lower)) {
     // A repeated lower-endpoint multiplier already owns that endpoint's scale.
     if (!lowerHasMultiplier) low *= 1_000_000;
     high *= 1_000_000;

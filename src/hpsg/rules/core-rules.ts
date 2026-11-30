@@ -1544,6 +1544,7 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const lower = normalizeTokenLower(token);
     if (lower === "over" && overBelongsToTypedClinicalQuantity(context, start)) return [];
+    if (lower === AdviceRelation.In && isScheduleLead(context, start)) return [];
     const eventRelation = actionEventRelationAt(context, start);
     if (!CONNECTORS.has(lower) && !isPunctuation(lower) && !eventRelation) {
       return [];

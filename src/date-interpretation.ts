@@ -424,16 +424,20 @@ function parseStructuralParts(listText: string, lexicon: MedicationDateLexicalFe
 
 function resolveDatePart(
   part: NumericDatePart,
-  inherited: NumericDatePart | undefined,
+  inherited: CanonicalCalendarEventExpr | undefined,
   locale: string,
   options?: ParseOptions
 ): CanonicalCalendarEventExpr | undefined {
-  const source: NumericDatePart = {
-    ...part,
-    month: part.month ?? inherited?.month,
-    year: part.year ?? inherited?.year,
-    yearDigits: part.yearDigits ?? inherited?.yearDigits
-  };
+  // A compressed day belongs to its donor's resolved calendar month/year.
+  // Resolving its year independently can cross the nearest-year boundary.
+  if (part.month === undefined) {
+    if (!inherited || part.day === undefined) return undefined;
+    const year = Number(inherited.isoDate.slice(0, 4));
+    if (!validGregorianDate(year, inherited.month, part.day)) return undefined;
+    return { ...inherited, isoDate: isoDate(year, inherited.month, part.day),
+      day: part.day, sourceText: part.sourceText, inferredYear: true };
+  }
+  const source = part;
   if (source.day === undefined || source.month === undefined) return undefined;
 
   const dateContext: MedicationDateResolverContext = {
@@ -472,14 +476,7 @@ function resolveDatePart(
   }
 
   const order = effectiveDateOrder(options);
-  // A bare day inherits a resolved month, never an additional authored
-  // numeric field. Resolve the donor's own syntax before combining them.
-  const donor = part.month === undefined && inherited?.day !== undefined && inherited.month !== undefined
-    ? dateFields(inherited.day, inherited.month, inherited.namedMonth || inherited.isoYearFirst ? "DMY" : order)
-    : undefined;
-  const fields = part.month === undefined
-    ? donor && dateFields(source.day, donor.month, "DMY")
-    : dateFields(source.day, source.month, part.namedMonth ? "DMY" : order);
+  const fields = dateFields(source.day, source.month, part.namedMonth ? "DMY" : order);
   if (!fields) return undefined;
 
   const context = dateContext;
@@ -570,18 +567,20 @@ function parseMatchedDateList(
 
   const effectiveListText = listText.slice(0, structural.effectiveEnd);
   const events: CanonicalCalendarEventExpr[] = [];
+  const resolved = structural.parts.map(part => part.month === undefined
+    ? undefined : resolveDatePart(part, undefined, locale, options));
   for (let index = 0; index < structural.parts.length; index += 1) {
     const part = structural.parts[index];
-    let inherited: NumericDatePart | undefined;
+    let inherited: CanonicalCalendarEventExpr | undefined;
     if (part.month === undefined) {
       for (let cursor = index + 1; cursor < structural.parts.length; cursor += 1) {
         if (structural.parts[cursor].month !== undefined) {
-          inherited = structural.parts[cursor];
+          inherited = resolved[cursor];
           break;
         }
       }
     }
-    const event = resolveDatePart(part, inherited, locale, options);
+    const event = part.month === undefined ? resolveDatePart(part, inherited, locale, options) : resolved[index];
     if (!event) {
       return {
         start,

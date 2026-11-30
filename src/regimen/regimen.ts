@@ -497,10 +497,14 @@ export function scopeSequentialPhaseSemantics(
         // A displaced dated endpoint still belongs to execution, which knows
         // the actual occupied day rather than just the nominal calendar end.
         const displaced = schedules.some(value => Boolean(value?.administrationOffsetMinutes));
-        contextualPredecessor = (!start || displaced) && (singleClockPredecessor !== undefined || priorStart === null ||
-          schedules.some(value => value?.count !== undefined || value?.countMax !== undefined || value?.sharedCount ||
-            isPreviousPhaseAnchor(value?.phaseStartReference) ||
-            value?.duration !== undefined || value?.durationUnit !== undefined ||
+        // An authored calendar end is a ceiling, not the completion of an
+        // earlier count or duration. Native execution owns that completion.
+        const finiteCompletion = schedules.some(value => value?.count !== undefined ||
+          value?.countMax !== undefined || value?.sharedCount ||
+          value?.duration !== undefined || value?.durationUnit !== undefined);
+        contextualPredecessor = (!start || displaced || finiteCompletion) &&
+          (singleClockPredecessor !== undefined || priorStart === null || finiteCompletion ||
+          schedules.some(value => isPreviousPhaseAnchor(value?.phaseStartReference) ||
             // An unfiltered open phase keeps its shared civil origin. A day
             // selection leaves that date as a floor, not a known completion.
             (!firstSchedule?.boundsStart || hasCalendarSelection(value)) && hasIndependentRecurrence(value, false)));
