@@ -2723,7 +2723,7 @@ function relativeAdministrationIntervalSign(
   if (!duration || duration.comparator) return undefined;
   // The registered onset relation plus Immediate names the treatment origin;
   // it cannot be selected as the inherited method's run time.
-  const treatmentOrigin = treatmentStartOriginAt(context, duration.end);
+  const treatmentOrigin = treatmentStartOriginAt(context, duration.end, durationStart);
   if (!treatmentOrigin && hasLeadingRelation && precedingMethodOwnsAdministrationDuration(
     context, start, firstLower
   )) return undefined;

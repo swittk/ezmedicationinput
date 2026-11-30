@@ -9514,6 +9514,34 @@ describe("review47c supported temporal owners", () => {
     expect(nextDueDoses(parsed.fhirNext, query)).toEqual(["2026-12-01T02:00:00+00:00"]);
   });
 
+
+  it("keeps a carrier infusion runtime when it is starting now", () => {
+    const source = "Infuse 20 mg drug in 500 mL normal saline IV over 4 hours starting now";
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
+      representation: "dose-with-rate-ratio", status: "resolved",
+      projectedDose: { value: 20, unit: "mg" },
+      rateNumerator: { value: 500, unit: "mL" },
+      administrationDuration: { value: 4, unit: "h" },
+      carrierMaterial: { text: "normal saline" }
+    });
+    expect(parsed.meta.canonical.clauses[0].schedule).toMatchObject({
+      administrationDuration: 4, administrationDurationUnit: FhirPeriodUnit.Hour
+    });
+    expect(parsed.meta.canonical.clauses[0].schedule?.administrationOffsetMinutes).toBeUndefined();
+    for (const dosage of [saved(parsed.fhirNext), saved(toFhirR5Dosages(parsed.fhirNext))]) {
+      const before = saved(dosage);
+      const member = Array.isArray(dosage) ? dosage[0] : dosage.step![0].component[0];
+      expect(member.doseAndRate?.[0]).toMatchObject({
+        doseQuantity: { value: 20, unit: "mg" },
+        rateRatio: { numerator: { value: 500, unit: "mL" }, denominator: { value: 4, unit: "h" } }
+      });
+      expect(member.timing?.repeat).toMatchObject({ duration: 4, durationUnit: FhirPeriodUnit.Hour });
+      expect(nextDueDoses(dosage, query)).toEqual(["2026-12-01T00:00:00+00:00"]);
+      expect(dosage).toEqual(before);
+    }
+  });
+
   it("keeps an authored inherited infusion runtime distinct from a start delay", () => {
     const parsed = parseSig("Infuse 100 mL over 30 minutes now, then 200 mL over 2 hours");
     expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({

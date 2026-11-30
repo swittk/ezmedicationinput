@@ -32,6 +32,7 @@ import {
   ACTION_SEQUENCE_MARKERS,
   HARD_SEGMENT_BOUNDARY_TOKENS,
   INSTRUCTION_LEADING_SEPARATORS,
+  INFUSION_DURATION_LEADS,
   coordinationConnectorKind,
   additiveDoseNumberAt,
   DOSE_NUMBER_WORDS,
@@ -140,8 +141,10 @@ export function isPunctuation(lower: string): boolean {
   return !lower || /^[;:(),.]+$/.test(lower) || lower === "!" || lower === "?";
 }
 
-/** An onset relation followed by Immediate names the treatment origin. */
-export function treatmentStartOriginAt(context: HpsgClauseContext, start: number): boolean {
+/** An interval origin cannot displace an explicitly introduced runtime. */
+export function treatmentStartOriginAt(context: HpsgClauseContext, start: number, durationStart: number): boolean {
+  const introducer = context.tokens[durationStart - 1];
+  if (introducer && INFUSION_DURATION_LEADS.has(normalizeTokenLower(introducer))) return false;
   const members = tokensAvailable(context, start, 2);
   return !!members && NEXT_DAY_START_LEADS.has(normalizeTokenLower(members[0])) &&
     EVENT_TIMING_TOKENS[normalizeTokenLower(members[1])] === EventTiming.Immediate;
@@ -151,7 +154,7 @@ export function treatmentStartOriginAt(context: HpsgClauseContext, start: number
 export function infusionDurationAt(context: HpsgClauseContext, start: number, allowRange = false) {
   const duration = clinicalDurationAt(context, start, allowRange);
   if (!duration || duration.unit !== FhirPeriodUnit.Hour && duration.unit !== FhirPeriodUnit.Minute ||
-      treatmentStartOriginAt(context, duration.end)) return undefined;
+      treatmentStartOriginAt(context, duration.end, start)) return undefined;
   return { ...duration, unit: duration.unit };
 }
 
