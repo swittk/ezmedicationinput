@@ -10,7 +10,7 @@ import {projectNativeR5Course} from "./adapters/r5-course";
 import { cloneStructuredValue, equalStructuredValues } from "./stable-structure";
 import { findSymptomDefinitionByCoding } from "./symptom-terminology";
 import { getDoseQuantityUnit } from "./maps";
-import { DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, quantityFromR5, quantityForR6, quantityForR5 as generalQuantityForR5, simpleQuantityForR5, quantityAnnotationExtensions } from "./fhir-quantity-operator";
+import { DOSAGE_DETAILS_R5_URL, TIMING_OFFSETS_BRIDGE_SHAPE, DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, quantityFromR5, quantityForR6, quantityForR5 as generalQuantityForR5, simpleQuantityForR5, quantityAnnotationExtensions } from "./fhir-quantity-operator";
 import { FhirDayOfWeek, FhirDosage, FhirExtension, FhirR6Extension, FhirQuantity, FhirRatio, FhirR6Dosage, FhirR6DosageCondition, FhirR6DosageInstruction, FhirR6DosageStep, FhirR6DosageInstructionInput, FhirR6DosageSafety, FhirR6DoseLimit, FhirR6Quantity, FhirR6TimingRepeat, FhirTimingRepeat, MedicationCondition, EzDosage, EzCourseMetadata, EzCourseStep } from "./types";
 
 /** R5 and R6 tim-8 requires the lower-count Element beside countMax, not a numeric
@@ -47,8 +47,7 @@ export const DOSAGE_CONDITION_R6_LOGIC_URL =
   "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic";
 export const DOSAGE_EXCLUDED_DATES_R5_URL =
   "urn:ezmedicationinput:StructureDefinition:medication-excluded-calendar-dates";
-export const DOSAGE_DETAILS_R5_URL =
-  "urn:ezmedicationinput:StructureDefinition:medication-r6-course-details";
+export { DOSAGE_DETAILS_R5_URL } from "./fhir-quantity-operator";
 /** Keeps an expression-only R5 backbone element valid without inventing a dose. */
 export const R5_EXPRESSION_SLOT_SOURCE_URL =
   "urn:ezmedicationinput:StructureDefinition:r5-expression-slot-source";
@@ -2519,10 +2518,7 @@ const COMPACT_ROW: BridgeShape = {
   // R6 Timing offsets are SimpleQuantity, not Quantity: their EMA
   // extension is legal but must never be promoted to a native comparator.
   // The existing valueQuantity codec copies that typed value unchanged.
-  timingOffsets: { fields: {
-    startOffset: { value: "valueQuantity" },
-    endOffset: { value: "valueQuantity" }
-  } },
+  timingOffsets: { fields: TIMING_OFFSETS_BRIDGE_SHAPE },
   baseline: { fields: {
     condition: { value: "valueString" }, safety: { value: "valueString" },
     site: { value: "valueString" }, timing: { value: "valueString" },

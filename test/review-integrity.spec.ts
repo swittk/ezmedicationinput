@@ -7798,3 +7798,71 @@ describe("review2623 active phase and authored restriction sources", () => {
     expect(native).toEqual(saved); expect(fixture.input).toEqual(original);
   });
 });
+
+
+describe("review2623 nested Timing offsets", () => {
+  const clinic = "urn:clinic:delivery-calendar";
+  const fixtures = [{"id":"I3-nested-offsets","family":"I3","form":"fresh-R6","input":{"step":[{"component":[{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"mg","system":"http://unitsofmeasure.org","code":"mg"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"extension":[{"url":"urn:clinic:delivery-calendar","valueTiming":{"repeat":{"frequency":21,"period":28,"periodUnit":"d","startOffset":{"value":2,"unit":"d","system":"http://unitsofmeasure.org","code":"d"},"endOffset":{"value":5,"unit":"d","system":"http://unitsofmeasure.org","code":"d"}}}}]}]}]},"expected":{"location":"nested","offsets":true,"startOffset":{"value":2,"unit":"d","system":"http://unitsofmeasure.org","code":"d"},"endOffset":{"value":5,"unit":"d","system":"http://unitsofmeasure.org","code":"d"},"frequency":21,"period":28,"periodUnit":"d"}},{"id":"I3-top-level-offsets","family":"I3","form":"fresh-R6","input":{"step":[{"component":[{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"mg","system":"http://unitsofmeasure.org","code":"mg"}}],"timing":{"repeat":{"frequency":21,"period":28,"periodUnit":"d","startOffset":{"value":2,"unit":"d","system":"http://unitsofmeasure.org","code":"d"},"endOffset":{"value":5,"unit":"d","system":"http://unitsofmeasure.org","code":"d"}}}}]}]},"expected":{"location":"top","offsets":true,"startOffset":{"value":2,"unit":"d","system":"http://unitsofmeasure.org","code":"d"},"endOffset":{"value":5,"unit":"d","system":"http://unitsofmeasure.org","code":"d"},"frequency":21,"period":28,"periodUnit":"d"}},{"id":"I3-nested-offset-free","family":"I3","form":"fresh-R6","input":{"step":[{"component":[{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"mg","system":"http://unitsofmeasure.org","code":"mg"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"extension":[{"url":"urn:clinic:delivery-calendar","valueTiming":{"repeat":{"frequency":21,"period":28,"periodUnit":"d"}}}]}]}]},"expected":{"location":"nested","offsets":false,"startOffset":{"value":2,"unit":"d","system":"http://unitsofmeasure.org","code":"d"},"endOffset":{"value":5,"unit":"d","system":"http://unitsofmeasure.org","code":"d"},"frequency":21,"period":28,"periodUnit":"d"}}];
+  function timing(row: FhirDosage | FhirR6Dosage, location: string) {
+    return (location === "top" ? row.timing : row.extension?.find(item => item.url === clinic)?.valueTiming)!;
+  }
+  it.each(fixtures)("$id retains cadence and valid offsets through fresh R5", fixture => {
+    const input = fixture.input as FhirR6DosageInstruction, before = structuredClone(input);
+    const native = importCanonicalCourse(input), saved = structuredClone(native);
+    const r5 = projectCanonicalCourse(native).fhir, fresh = JSON.parse(JSON.stringify(r5));
+    const wire = timing(r5[0], fixture.expected.location);
+    expect(Object.hasOwn(wire.repeat!, "startOffset")).toBe(false);
+    expect(Object.hasOwn(wire.repeat!, "endOffset")).toBe(false);
+    expect(wire.repeat).toMatchObject({ frequency: 21, period: 28, periodUnit: "d" });
+    const rebuilt = toDosageDetails(fresh), repeat = timing(rebuilt.step![0].component[0], fixture.expected.location).repeat!;
+    for (const key of ["startOffset", "endOffset"] as const)
+      expect(repeat[key]).toEqual(fixture.expected.offsets ? fixture.expected[key] : undefined);
+    expect(repeat).toMatchObject({ frequency: 21, period: 28, periodUnit: "d" });
+    if (fixture.expected.location === "nested" && fixture.expected.offsets) {
+      const carrier = wire.modifierExtension?.find(item => item.url === DOSAGE_DETAILS_R5_URL)!;
+      expect(carrier?.extension?.map(item => item.url)).toEqual(["timingOffsets"]);
+      expect(carrier.extension![0].extension!.map(item => item.url)).toEqual(["startOffset", "endOffset"]);
+    }
+    expect(native).toEqual(saved); expect(input).toEqual(before); expect(fresh).toEqual(r5);
+  });
+  it("preserves SimpleQuantity operators and annotations on a fresh nested R5 carrier", () => {
+    const quantity = { id: "offset-quantity", value: 2, unit: "d", code: "d", system: "http://unitsofmeasure.org",
+      _value: { id: "offset-value", extension: [{ url: "urn:clinic:value-note", valueString: "authored" }] },
+      extension: [{ url: EMA_QUANTITY_COMPARATOR_EXTENSION_URL,
+        valueCoding: { system: EMA_QUANTITY_OPERATOR_SYSTEM, code: "100000000055" } },
+        { url: "urn:clinic:quantity-note", valueString: "retain" }] };
+    const carrier: FhirExtension = { id: "offset-carrier", url: DOSAGE_DETAILS_R5_URL, extension: [
+      { id: "offset-fields", url: "timingOffsets", extension: [
+        { id: "start-field", url: "startOffset", valueQuantity: quantity,
+          extension: [{ url: "urn:clinic:field-note", valueString: "retain field annotation" }] },
+        { url: "urn:clinic:unknown-offset", valueString: "unknown child" }] },
+      { url: "urn:clinic:unknown-carrier", valueString: "unknown sibling" }] };
+    const input: FhirDosage[] = [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "mg" } }],
+      extension: [{ url: clinic, valueTiming: { id: "nested-timing",
+        repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Week }, modifierExtension: [carrier] } }] }];
+    const before = structuredClone(input), r6 = toDosageDetails(input);
+    const nested = timing(r6.step![0].component[0], "nested");
+    expect(nested.repeat?.startOffset).toEqual(quantity);
+    expect(Object.hasOwn(nested.repeat!.startOffset!, "comparator")).toBe(false);
+    const r5 = toFhirR5Dosages(JSON.parse(JSON.stringify(r6)));
+    const returned = timing(r5[0], "nested");
+    expect(Object.hasOwn(returned.repeat!, "startOffset")).toBe(false);
+    expect(returned.modifierExtension?.find(item => item.url === DOSAGE_DETAILS_R5_URL)).toEqual(carrier);
+    expect(returned.id).toBe("nested-timing"); expect(input).toEqual(before);
+  });
+  it("retains a lone nested end offset without inventing cadence", () => {
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "mg" } }],
+      extension: [{ url: clinic, valueTiming: { repeat: { endOffset: { value: 5, unit: "d" } } } }]
+    }] }] };
+    const before = structuredClone(input), r5 = toFhirR5Dosages(input);
+    expect(timing(r5[0], "nested").repeat).toBeUndefined();
+    const repeat = timing(toDosageDetails(JSON.parse(JSON.stringify(r5))).step![0].component[0], "nested").repeat!;
+    expect(repeat).toEqual({ endOffset: { value: 5, unit: "d" } }); expect(input).toEqual(before);
+  });
+  it("declares Timing as an existing modifier-extension context", () => {
+    const profile = JSON.parse(readFileSync(new URL("../fhir/r5/medication-r6-course-details.json", import.meta.url), "utf8"));
+    expect(profile.context).toContainEqual({ type: "element", expression: "Timing" });
+    expect(profile.differential.element.find((item: { id: string }) => item.id === "Extension").isModifier).toBe(true);
+  });
+});

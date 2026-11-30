@@ -9,7 +9,7 @@
   "experimental": true,
   "date": "2026-10-25",
   "publisher": "ezmedicationinput contributors",
-  "description": "Preserves only phase metadata and dosage semantics absent from native R5 fields. Each live row owns its local delta; course-wide metadata is written once and referenced by context. No complete course or ordinary dosage snapshot is replicated. All content uses named typed extensions, never JSON strings.",
+  "description": "Preserves only phase metadata and dosage semantics absent from native R5 fields. Each live row owns its local delta; course-wide metadata is written once and referenced by context. No complete course or ordinary dosage snapshot is replicated. All content uses named typed extensions, never JSON strings. On a nested Timing, the same modifier carries only local R6 timingOffsets and their annotations.",
   "fhirVersion": "5.0.0",
   "kind": "complex-type",
   "abstract": false,
@@ -17,6 +17,10 @@
     {
       "type": "element",
       "expression": "Dosage"
+    },
+    {
+      "type": "element",
+      "expression": "Timing"
     }
   ],
   "type": "Extension",

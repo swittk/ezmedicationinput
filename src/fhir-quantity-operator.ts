@@ -16,6 +16,14 @@
  * initialize the course importer or clinical grammar. */
 export const DOSAGE_RECONCILIATION_SOURCE_URL =
   "urn:ezmedicationinput:StructureDefinition:medication-course-reconciliation-source";
+/** The same local R6-field carrier is valid on Dosage and nested Timing. */
+export const DOSAGE_DETAILS_R5_URL =
+  "urn:ezmedicationinput:StructureDefinition:medication-r6-course-details";
+export const TIMING_OFFSETS_BRIDGE_SHAPE = {
+  startOffset: { value: "valueQuantity" },
+  endOffset: { value: "valueQuantity" }
+} as const;
+const timingOffsetFields = Object.keys(TIMING_OFFSETS_BRIDGE_SHAPE) as Array<keyof typeof TIMING_OFFSETS_BRIDGE_SHAPE>;
 import type { FhirQuantity, FhirR6Quantity, FhirSimpleQuantity,
   FhirR6SimpleQuantity, FhirR6Period, FhirR6Range, FhirR6Timing, FhirR6TimingRepeat, FhirR6Coding, FhirR6CodeableConcept, FhirR6Reference, FhirR6Expression, FhirR6Extension, FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
 
@@ -177,7 +185,9 @@ export function quantityAnnotationExtensions(
         ...(extension !== reference.extension ? { extension } : {}),
       };
     }
-    const children = item.extension ? quantityAnnotationExtensions(item.extension, target) : undefined;
+    const children = item.extension ? item.url === DOSAGE_DETAILS_R5_URL
+      ? retainedTimingOffsetAnnotations(item.extension, target)
+      : quantityAnnotationExtensions(item.extension, target) : undefined;
     let current = quantity === item.valueQuantity && duration === item.valueDuration && ratio === item.valueRatio &&
       range === item.valueRange && timing === item.valueTiming && period === item.valuePeriod && coding === item.valueCoding && concept === item.valueCodeableConcept &&
       directReference === item.valueReference && identifier === item.valueIdentifier && expression === item.valueExpression &&
@@ -232,6 +242,53 @@ function quantityPrimitiveArrayForWire(
   }
   return result ?? source;
 }
+/** Retained Timing offsets have SimpleQuantity semantics even though the
+ * extension uses valueQuantity. Keep the ordinary annotation walk for every
+ * other child and preserve annotations on the two typed fields themselves. */
+function retainedTimingOffsetAnnotations(source: FhirR6Extension[], target: "r5" | "r6"): FhirR6Extension[] {
+  if (!source.some(item => item.url === "timingOffsets"))
+    return quantityAnnotationExtensions(source, target);
+  return source.map(item => {
+    if (item.url !== "timingOffsets" || !item.extension)
+      return quantityAnnotationExtensions([item], target)[0];
+    const { extension, ...metadata } = item;
+    const current = quantityAnnotationExtensions([metadata], target)[0];
+    const fields = extension.map(field => {
+      if (!timingOffsetFields.some(key => key === field.url))
+        return quantityAnnotationExtensions([field], target)[0];
+      // Decode the typed value before generic valueQuantity recursion, so an
+      // EMA SimpleQuantity operator never becomes a native comparator.
+      const { valueQuantity, ...annotations } = field;
+      const converted = quantityAnnotationExtensions([annotations], target)[0];
+      const quantity = target === "r5" ? simpleQuantityForR5(valueQuantity) : simpleQuantityForR6(valueQuantity);
+      return converted === annotations && quantity === valueQuantity ? field :
+        { ...converted, ...(quantity !== undefined ? { valueQuantity: quantity } : {}) };
+    });
+    return current === metadata && fields.every((field, index) => field === extension[index]) ? item :
+      { ...current, extension: fields };
+  });
+}
+function withRetainedTimingOffsets(
+  modifiers: FhirR6Extension[] | undefined, repeat: FhirR6TimingRepeat
+): FhirR6Extension[] {
+  const result = modifiers?.slice() ?? [];
+  const markerIndex = result.findIndex(item => item.url === DOSAGE_DETAILS_R5_URL);
+  const marker = result[markerIndex], children = marker?.extension?.slice() ?? [];
+  const offsetsIndex = children.findIndex(item => item.url === "timingOffsets");
+  const offsets = children[offsetsIndex], fields = offsets?.extension?.slice() ?? [];
+  for (const key of timingOffsetFields) {
+    const valueQuantity = simpleQuantityForR5(repeat[key]);
+    if (valueQuantity === undefined) continue;
+    const index = fields.findIndex(item => item.url === key);
+    const field = { ...(index < 0 ? {} : fields[index]), url: key, valueQuantity };
+    if (index < 0) fields.push(field); else fields[index] = field;
+  }
+  const retained = { ...offsets, url: "timingOffsets", extension: fields };
+  if (offsetsIndex < 0) children.push(retained); else children[offsetsIndex] = retained;
+  const replacement = { ...marker, url: DOSAGE_DETAILS_R5_URL, extension: children };
+  if (markerIndex < 0) result.push(replacement); else result[markerIndex] = replacement;
+  return result;
+}
 /** Follow declared Timing annotation carriers, without interpreting its schedule
  * or walking opaque application payloads. Unchanged branches retain identity. */
 export function quantityTimingForWire(timing: FhirR6Timing | undefined, target: "r5" | "r6"): FhirR6Timing | undefined {
@@ -254,25 +311,32 @@ export function quantityTimingForWire(timing: FhirR6Timing | undefined, target: 
     if (timing[key]) set(key, quantityAnnotationExtensions(timing[key]!, target));
   set("code", quantityConceptForWire(timing.code, target));
   set("_event", quantityPrimitiveArrayForWire(timing._event, target));
-  if (repeat) {
-    let current = repeat;
+  const marker = result.modifierExtension?.find(item => item.url === DOSAGE_DETAILS_R5_URL);
+  const retainedOffsets = marker?.extension?.find(item => item.url === "timingOffsets");
+  if (repeat || target === "r6" && retainedOffsets?.extension?.some(item =>
+      timingOffsetFields.some(key => key === item.url) && item.valueQuantity !== undefined)) {
+    const source = repeat ?? {};
+    let current = source;
     const setRepeat = <K extends keyof FhirR6TimingRepeat>(key: K, value: FhirR6TimingRepeat[K]) => {
-      if (value === repeat[key]) return;
-      if (current === repeat) current = { ...repeat };
-      current[key] = value;
+      if (value === source[key]) return;
+      if (current === source) current = { ...source };
+      if (value === undefined) delete current[key]; else current[key] = value;
     };
-    if (repeat.extension) setRepeat("extension", quantityAnnotationExtensions(repeat.extension, target));
-    setRepeat("boundsDuration", target === "r5" ? quantityForR5(repeat.boundsDuration) : quantityFromWire(repeat.boundsDuration));
-    setRepeat("boundsRange", quantityRangeForWire(repeat.boundsRange, target));
-    setRepeat("boundsPeriod", quantityPeriodForWire(repeat.boundsPeriod, target));
-    for (const key of ["startOffset", "endOffset"] as const)
-      setRepeat(key, target === "r5" ? simpleQuantityForR5(repeat[key]) : simpleQuantityForR6(repeat[key]));
+    if (source.extension) setRepeat("extension", quantityAnnotationExtensions(source.extension!, target));
+    setRepeat("boundsDuration", target === "r5" ? quantityForR5(source.boundsDuration) : quantityFromWire(source.boundsDuration));
+    setRepeat("boundsRange", quantityRangeForWire(source.boundsRange, target));
+    setRepeat("boundsPeriod", quantityPeriodForWire(source.boundsPeriod, target));
+    if (target === "r5" && timingOffsetFields.some(key => source[key] !== undefined))
+      set("modifierExtension", withRetainedTimingOffsets(result.modifierExtension, source));
+    for (const key of timingOffsetFields)
+      setRepeat(key, target === "r5" ? undefined : simpleQuantityForR6(source[key] ??
+        retainedOffsets?.extension?.find(item => item.url === key)?.valueQuantity));
     for (const key of ["_count", "_countMax", "_frequency", "_frequencyMax", "_duration", "_durationMax",
       "_durationUnit", "_period", "_periodMax", "_periodUnit", "_offset"] as const)
-      if (repeat[key]) setRepeat(key, quantityPrimitiveForWire(repeat[key], target));
+      if (source[key]) setRepeat(key, quantityPrimitiveForWire(source[key], target));
     for (const key of ["_dayOfWeek", "_timeOfDay", "_when"] as const)
-      if (repeat[key]) setRepeat(key, quantityPrimitiveArrayForWire(repeat[key], target));
-    set("repeat", current);
+      if (source[key]) setRepeat(key, quantityPrimitiveArrayForWire(source[key], target));
+    set("repeat", target === "r5" && Object.keys(current).length === 0 ? undefined : current);
   }
   return result;
 }
