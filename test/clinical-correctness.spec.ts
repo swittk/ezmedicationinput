@@ -1574,16 +1574,16 @@ describe("HPSG count cardinal semantics", () => {
   describe.each(["native", "fresh R5", "fresh R6"] as const)(
     "headed occurrence-count range quantity ownership in %s", representation => {
       it.each([
-        ["oral compact", "Take 1 tablet for 2-3 doses as needed for pain", "tab", "tablet", "2-3 doses"],
-        ["oral separated", "Take 1 tablet for 2 to 3 doses as needed for pain", "tab", "tablet", "2 to 3 doses"],
-        ["ocular compact", "Instill 1 drop OD for 2-3 doses as needed for pain", "drop", "drop", "2-3 doses"],
-        ["ocular low one", "Instill 1 drop OD for 1-3 doses as needed for pain", "drop", "drop", "1-3 doses"],
-        ["total compact", "Take 1 tablet total 2-3 doses as needed for pain", "tab", "tablet", "2-3 doses"],
-        ["total separated", "Take 1 tablet total 2 to 3 doses as needed for pain", "tab", "tablet", "2 to 3 doses"],
-        ["daily", "Take 1 tablet daily for 2-3 doses", "tab", "tablet", "2-3 doses"],
-        ["q6h", "1 tab q6h for 3-5 doses", "tab", "tablet", "3-5 doses"]
+        ["oral compact", "Take 1 tablet for 2-3 doses as needed for pain", "tab", "Take 1 tablet orally as needed for pain", "2-3 doses"],
+        ["oral separated", "Take 1 tablet for 2 to 3 doses as needed for pain", "tab", "Take 1 tablet orally as needed for pain", "2 to 3 doses"],
+        ["ocular compact", "Instill 1 drop OD for 2-3 doses as needed for pain", "drop", "Instill 1 drop as needed for pain in the right eye", "2-3 doses"],
+        ["ocular low one", "Instill 1 drop OD for 1-3 doses as needed for pain", "drop", "Instill 1 drop as needed for pain in the right eye", "1-3 doses"],
+        ["total compact", "Take 1 tablet total 2-3 doses as needed for pain", "tab", "Take 1 tablet orally as needed for pain", "2-3 doses"],
+        ["total separated", "Take 1 tablet total 2 to 3 doses as needed for pain", "tab", "Take 1 tablet orally as needed for pain", "2 to 3 doses"],
+        ["daily", "Take 1 tablet daily for 2-3 doses", "tab", "Take 1 tablet orally once daily", "2-3 doses"],
+        ["q6h", "1 tab q6h for 3-5 doses", "tab", "Use 1 tablet every 6 hours", "3-5 doses"]
       ] as const)("preserves the primary amount and unresolved %s count range", (
-        _label, source, unit, noun, countPhrase
+        _label, source, unit, activeInstruction, countPhrase
       ) => {
         const parsed = parseBatch(source);
         const input = representation === "native" ? parsed.meta.canonical.course! :
@@ -1600,9 +1600,9 @@ describe("HPSG count cardinal semantics", () => {
         expect(members[0].schedule?.recurrence?.countMax).toBeUndefined();
         expect(parsed.meta.leftoverText).toContain(countPhrase);
         expect(JSON.stringify(input)).toContain(countPhrase);
-        expect(formatSig(input, "long", { locale: "en" })).toMatch(
-          new RegExp(`^(?:Take|Instill|Use) 1 ${noun}\\b`, "i")
-        );
+        // The whole active instruction must contain only the authored dose;
+        // unresolved occurrence-count wording may follow as retained directions.
+        expect(formatSig(input, "long", { locale: "en" }).split(". ", 1)[0]).toBe(activeInstruction);
         expect(JSON.stringify(input)).toBe(before);
       });
 
@@ -5062,19 +5062,19 @@ describe("independent fronted guard scopes without alternatives", () => {
   const p2 = "Take 2 tablets at bedtime only if systolic BP > 100";
   const f2 = "Only if systolic BP > 100, take 2 tablets at bedtime";
   it.each([
-    { name: "two postposed", source: p1 + "; " + p2, amounts: [1, 2], expected: [0, 0, 2, 3, 3, 0] },
-    { name: "later fronted", source: p1 + "; " + f2, amounts: [1, 2], expected: [0, 0, 2, 3, 3, 0] },
-    { name: "earlier fronted", source: f1 + "; " + p2, amounts: [1, 2], expected: [0, 0, 2, 3, 3, 0] },
-    { name: "two fronted", source: f1 + "; " + f2, amounts: [1, 2], expected: [0, 0, 2, 3, 3, 0] },
+    { name: "two postposed", source: p1 + "; " + p2, amounts: [1, 2], expected: [0, 0, 2, 2, 3, 3, 3, 0] },
+    { name: "later fronted", source: p1 + "; " + f2, amounts: [1, 2], expected: [0, 0, 2, 2, 3, 3, 3, 0] },
+    { name: "earlier fronted", source: f1 + "; " + p2, amounts: [1, 2], expected: [0, 0, 2, 2, 3, 3, 3, 0] },
+    { name: "two fronted", source: f1 + "; " + f2, amounts: [1, 2], expected: [0, 0, 2, 2, 3, 3, 3, 0] },
     { name: "later compound fronted", source: p1 + "; Only if systolic BP > 100 and systolic BP < 140, take 2 tablets at bedtime",
-      amounts: [1, 2], expected: [0, 0, 2, 3, 1, 0] },
+      amounts: [1, 2], expected: [0, 0, 2, 2, 3, 1, 1, 0] },
     { name: "three fronted", source: f1 + "; " + f2 + "; Only if systolic BP > 140, take 0.5 tablet at noon",
-      amounts: [1, 2, 0.5], expected: [0, 0, 2, 3, 3.5, 0] },
-    { name: "single fronted", source: f2, amounts: [2], expected: [0, 0, 2, 2, 2, 0] },
+      amounts: [1, 2, 0.5], expected: [0, 0, 2, 2, 3, 3, 3.5, 0] },
+    { name: "single fronted", source: f2, amounts: [2], expected: [0, 0, 2, 2, 2, 2, 2, 0] },
     { name: "after withholding", source: p1 + "; otherwise hold; " + f2,
-      amounts: [1, 2], expected: [0, 0, 2, 3, 3, 0] },
+      amounts: [1, 2], expected: [0, 0, 2, 2, 3, 3, 3, 0] },
     { name: "unconditional prefix", source: "Take 1 tablet in the morning; " + f2,
-      amounts: [1, 2], unguarded: 0, expected: [1, 1, 3, 3, 3, 1] }
+      amounts: [1, 2], unguarded: 0, expected: [1, 1, 3, 3, 3, 3, 3, 1] }
   ])("keeps every independent predicate for $name", ({ source, amounts, expected, unguarded }) => {
     const parsed = parseBatch(source);
     for (const dosage of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
@@ -5085,7 +5085,7 @@ describe("independent fronted guard scopes without alternatives", () => {
         expect(member.choice).toBeUndefined();
         expect(Boolean(member.predicate)).toBe(index !== unguarded);
       }
-      for (const [index, bp] of [90, 100, 110, 130, 150, undefined].entries()) {
+      for (const [index, bp] of [90, 100, 110, 120, 130, 140, 150, undefined].entries()) {
         expect(calculateTotalUnits({ dosage, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
           durationValue: 1, durationUnit: "d", timeZone: "UTC",
           evaluateCondition: condition => evaluateMedicationCondition(condition, bp === undefined ? {} : { "systolic bp": bp })
