@@ -17581,3 +17581,7 @@ Requested regional header translations retain their full locale tag while the fo
 ## 2026-11-30 — guarded dose scope and instruction ownership
 
 The e082 review exposed distinct clock-daypart targets, sequence guard boundaries, ELSE day-domain retention, and instruction ownership gaps. Keep named clock ranges separate, carry the selected calendar domain with its complement, preserve component annotations, and derive preview partition from the existing action group traversal. Registered routes respect typed material/nominal complements; temporal clauses before a measured vehicle keep their Time role. Thai negated attachments continue through existing duration realization. Focused new/opposing cases pass (24); failed draft and fixture outputs remain private evidence. Integrated qualification follows the lane merges.
+
+### PR14 e082 review — integrated anatomical-object followthrough
+
+The first combined source run retained13,673 passing cases but exposed4 existing Thai procedural assertions losing the selected vagina object when the route boundary learned registered route vocabulary. The existing site argument parser now retains its own recognized anatomical nominal, using the existing site resolver and original token source. This preserves the douche prohibition, contextual procedure coding and both-language/FHIR wording without a language-specific exception or an additional parser. The original failed run remains recorded; existing Thai assertions and registered-route opposition verify the correction.

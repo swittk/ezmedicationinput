@@ -2716,9 +2716,10 @@ function actionTailIsRegimenModifier(
       (options?.routeMap?.[token] || hasRouteMeaning({ lower: token }))) {
     const previousRelation = actionArgumentRelation(key(parts[index - 1]));
     const nominal = resolveMedicationInstructionConcept(token, options) ?? (next
-      ? resolveMedicationInstructionConcept(token + " " + key(next), options) : undefined);
+      ? resolveMedicationInstructionConcept(token + " " + key(next), options) : undefined) ??
+      (definition?.argumentParser === "site" ? codingFromSite(parts[index].original, options) : undefined);
     // A route word inside an independently licensed material/nominal daughter
-    // does not end that daughter (for example a patch or an oral syringe).
+    // does not end that daughter (a patch, an oral syringe, or a selected site).
     if (!nominal && !relationHasSemanticClass(previousRelation, "locative") &&
         !relationHasSemanticClass(previousRelation, "accompaniment") &&
         !relationHasGrammarFeature(previousRelation, "accompanimentComplement")) return true;
