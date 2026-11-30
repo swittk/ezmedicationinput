@@ -79,7 +79,8 @@ export interface InstructionActionLocaleAdapter {
   sequenceSeparator(): string;
   continuationText(text: string, understood: boolean): string;
   withAuthoredDirections?(current: string, source: string): string;
-  directTime?(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale?: string): string;
+  /** Return undefined to retain an explicit relation for an unrecognized Time. */
+  directTime?(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale?: string): string | undefined;
   /** Wording for a typed meal qualification beside an authored clock. */
   mealInstruction?(events: readonly EventTiming[], defaultText: string): string | undefined;
   /** Language-owned completeness decision for an opaque nominal complement.
@@ -291,23 +292,14 @@ type SelectedTimeInput = Pick<InstructionActionRealizationInput,
 export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   if (!c.time) return undefined;
   const relation = c.timeRelation;
-  let direct = !relation;
-  if (relation && relationHasGrammarFeature(relation, "directTimeRealization")) {
-    const selected = c.selectedTime;
-    const value = selected?.normalized ?? c.time;
-    // An opaque temporal nominal retains its explicit governor. Only the
-    // existing clock/event/weekday/concept owners license direct-time wording.
-    direct = Boolean(selected?.conceptId) || CLOCK_ARGUMENT.test(value) ||
-      Boolean(localizedTimeArgument(value, c.locale)) || Boolean(localizedWeekdayArgument(value, c.locale));
-    // Current value-only locale inputs may have only the realized value. A selected
-    // concept (including configured concepts) already owns its typed identity.
-    if (!direct && !selected)
-      direct = resolveMedicationInstructionConcept(value)?.role === AdviceArgumentRole.Time;
-  }
+  const direct = !relation || relationHasGrammarFeature(relation, "directTimeRealization");
   const adapter = direct ? getInstructionActionLocaleAdapter(c.locale) : undefined;
-  const text = direct
-    ? adapter?.directTime?.(c.time, c.selectedTime, relation, c.locale) ?? c.time
-    : joinLocalizedTokens(c.locale, [localizeAdviceRelation(relation!, c.locale, "temporal") ?? relation, c.time]);
+  // Structural compatibility admits the registered provider. A decline keeps
+  // the explicit governor; shared realization does not recognize stock words.
+  const rendered = adapter?.directTime?.(c.time, c.selectedTime, relation, c.locale);
+  const text = rendered ?? (relation
+    ? joinLocalizedTokens(c.locale, [localizeAdviceRelation(relation, c.locale, "temporal") ?? relation, c.time])
+    : c.time);
   if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
   return text;
 }
@@ -490,7 +482,15 @@ function localizedWeekdayArgument(value: string, locale: string | undefined): st
   return localizedValue(labels, locale) ?? localizedValue(labels, "en");
 }
 
-function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string {
+/** Existing stock concept and clock meanings supplement each stock adapter's wording. */
+function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | undefined, locale: string): boolean {
+  const value = selected?.normalized ?? time;
+  return Boolean(selected?.conceptId) || CLOCK_ARGUMENT.test(value) ||
+    Boolean(localizedTimeArgument(value, locale)) || Boolean(localizedWeekdayArgument(value, locale)) ||
+    !selected && resolveMedicationInstructionConcept(value)?.role === AdviceArgumentRole.Time;
+}
+
+function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
   const authoredWeekday = selected && relation === AdviceRelation.On && localizedValue(selected.i18n, locale) === undefined
     ? localizedWeekdayArgument(selected.text, "en") : undefined;
   if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
@@ -505,7 +505,7 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
     : lower === "bed" || lower === "bedtime" || lower === "sleep" ? "at bedtime"
       : /^(?:the )?(?:morning|afternoon|evening)$/.test(lower)
         ? `in ${lower.startsWith("the ") ? lower : `the ${lower}`}`
-        : `at ${time}`;
+        : !relation || stockTimeArgumentHasMeaning(time, selected, locale) ? `at ${time}` : undefined;
 }
 
 function renderEnglish(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
@@ -659,7 +659,7 @@ function renderThaiRelationDuration(c: InstructionActionRealizationInput): strin
     `${thaiAsciiSeparated(c.manner)}${target ? `${relation ?? ""}${thaiAsciiSeparated(target)}` : ""}${time ?? ""}`;
 }
 
-function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string {
+function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
   const authoredWeekday = selected && relation === AdviceRelation.On && localizedValue(selected.i18n, locale) === undefined
     ? localizedWeekdayArgument(selected.text, "th") : undefined;
   if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
@@ -670,7 +670,8 @@ function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: Advi
   ]);
   if (CLOCK_ARGUMENT.test(time)) return ` เวลา ${time}`;
   return time === "กลางคืน" ? "ตอนกลางคืน"
-    : time === "นอน" || time === "bedtime" ? "ก่อนนอน" : time;
+    : time === "นอน" || time === "bedtime" ? "ก่อนนอน"
+    : !relation || stockTimeArgumentHasMeaning(time, selected, locale) ? time : undefined;
 }
 
 function renderThai(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
@@ -912,7 +913,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const prefix = (c.frame.modality && EN_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "Do not ";
     if (completeAction) return prefix + lowerInitial(completeAction);
     const objectRelation = object ? instructionFrameSiteRelation(c.frame) : undefined;
-    if (c.site && !objectRelation && !c.frame.relation &&
+    if (c.site && !objectRelation &&
         (c.definition?.code === "apply" || c.definition?.code === "reapply")) {
       return `${prefix}${c.label.toLowerCase()} to ${c.site}`;
     }

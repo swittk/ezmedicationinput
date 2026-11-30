@@ -9547,3 +9547,66 @@ describe("typed temporal precedence selects complete administration techniques",
     expectTechnique(current, false);
   });
 });
+
+
+import * as framePublic from "../src/index";
+describe("typed Site and Time keep independent realization ownership", () => {
+  it.each([
+    { verb: "apply", timed: true, preposition: true },
+    { verb: "reapply", timed: true, preposition: true },
+    { verb: "apply", timed: false, preposition: true },
+    { verb: "rub", timed: true, preposition: false },
+    { verb: "massage", timed: true, preposition: false },
+    { verb: "lather", timed: true, preposition: false },
+  ])("negative $verb, timed=$timed", fixture => {
+    const source = `Do not ${fixture.verb} ${fixture.preposition ? "to " : ""}the affected area`;
+    const frame = framePublic.parseInstructionActions(source)[0];
+    expect(frame).toBeDefined();
+    const graph = { sourceText: "", actions: [{ ...frame, sourceText: "",
+      relation: fixture.timed ? framePublic.AdviceRelation.On : undefined,
+      args: [{ role: framePublic.AdviceArgumentRole.Site, text: "the affected area", normalized: "affected area" },
+        ...(fixture.timed ? [{ role: framePublic.AdviceArgumentRole.Time, text: "bedtime", normalized: "bedtime" }] : [])] }] };
+    const before = JSON.stringify(graph), text = framePublic.realizeInstructionGraph(graph, "en")!;
+    expect(text).toMatch(new RegExp(`Do not ${fixture.verb}${fixture.preposition ? " to" : ""} (?:the )?affected area`));
+    if (fixture.timed) expect(text).toContain("at bedtime");
+    expect(JSON.stringify(graph)).toBe(before);
+  });
+  it("consults a registered direct Time provider before stock recognition", () => {
+    const original = framePublic.getInstructionActionLocaleAdapter("en")!;
+    const base = framePublic.parseInstructionActions("Rinse the mouth")[0];
+    let calls = 0;
+    framePublic.registerInstructionActionLocaleAdapter({ ...original, locale: "qtx", directTime: (_time, selected) => {
+      calls++;
+      return selected?.text === "Montags" || selected?.normalized === "mon" ? "PROVIDER-MONDAYS" : undefined;
+    } });
+    try {
+      for (const fixture of [
+        { text: "Montags", relation: framePublic.AdviceRelation.On, expected: "PROVIDER-MONDAYS", calls: 1 },
+        { text: "Monday", normalized: "mon", relation: framePublic.AdviceRelation.On, expected: "PROVIDER-MONDAYS", calls: 1 },
+        { text: "review interval", relation: framePublic.AdviceRelation.On, expected: "on review interval", calls: 1 },
+        { text: "Montags", relation: framePublic.AdviceRelation.Before, expected: "before Montags", calls: 0 },
+      ]) {
+        const graph = { sourceText: "", actions: [{ ...base, sourceText: "", args: [
+          { role: framePublic.AdviceArgumentRole.Site, text: "mouth", normalized: "mouth" },
+          { role: framePublic.AdviceArgumentRole.Time, text: fixture.text, normalized: fixture.normalized, relation: fixture.relation },
+        ] }] };
+        const before = JSON.stringify(graph); calls = 0;
+        expect(framePublic.realizeInstructionGraph(graph, "qtx")).toContain(fixture.expected);
+        expect(calls).toBe(fixture.calls); expect(JSON.stringify(graph)).toBe(before);
+      }
+    } finally { framePublic.registerInstructionActionLocaleAdapter({ ...original, locale: "qtx" }); }
+  });
+  it.each([
+    { text: "Monday", normalized: "mon", expected: "on Monday" },
+    { text: "bedtime", normalized: "bedtime", expected: "at bedtime" },
+    { text: "09:00", normalized: "09:00", expected: "at 09:00" },
+    { text: "review interval", expected: "on review interval" },
+  ])("stock Time keeps its declared relation for $text", fixture => {
+    const frame = framePublic.parseInstructionActions("Rinse the mouth")[0];
+    const graph = { sourceText: "", actions: [{ ...frame, sourceText: "", args: [
+      { role: framePublic.AdviceArgumentRole.Site, text: "mouth", normalized: "mouth" },
+      { role: framePublic.AdviceArgumentRole.Time, text: fixture.text, normalized: fixture.normalized, relation: framePublic.AdviceRelation.On },
+    ] }] };
+    expect(framePublic.realizeInstructionGraph(graph, "en")).toContain(fixture.expected);
+  });
+});

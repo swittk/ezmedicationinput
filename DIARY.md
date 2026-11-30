@@ -17304,3 +17304,10 @@ Unknown limit scope now uses the existing provider-owned neutral upper-bound wor
 The R5 row adapter now honors an empty whole-clause custom formatter result instead of replacing it with authored text. Partial locale registration obtains an omitted rich-dose formatter from the same native language capability as clause rendering; an explicit dose formatter remains authoritative. No language-specific fallback enters the shared canonical formatter.
 
 Six regression cases failed before correction. Fifteen focused fresh native/R5/R6 and provider controls cover unknown quantity/count limits, explicit scopes, custom neutral wording, IV techniques/plain routes, empty/custom/whitespace overrides and partial Thai/English registrations. All 2,109 review-integrity, roundtrip, primary-R6 and Thai-followup tests and strict TypeScript pass. An initially incomplete custom course-language test object was corrected to the declared full provider shape without changing its output oracle.
+
+
+## 2026-11-30 — Keep typed Time and Site realization with their owners
+
+The shared Time realizer now admits a registered direct-Time hook from the typed relation's structural capability. A provider may decline with undefined, preserving the explicit relation. Existing stock concept/clock and lexical recognition remains inside the stock adapters, including their weekday and bedtime wording; non-direct Before relations retain their governor. Apply/Reapply independently retain their default Site preposition when a separate Time owns the frame relation. Direct-object actions remain direct.
+
+Seven focused cases failed before correction. Eleven controls cover Apply/Reapply and direct-object opposition, external provider recognition and decline, non-direct relations and stock clock/weekday/bedtime/opaque-Time behavior. All 1,803 instruction-graph, OPD realization and review-integrity tests and strict TypeScript pass. An initial incidental article assertion was corrected before the final red baseline; the meaningful attachment and Time assertions remain unchanged.
