@@ -98,7 +98,7 @@ function directTimeSuggestions(input: string, limit: number, locale = "en"): str
     const hours = match[2] === "@" && hour >= 1 && hour <= 12
       ? [hour % 12, hour % 12 + 12]
       : [hour];
-    return hours.slice(0, limit).map(value => `${lead}เวลา ${String(value).padStart(2, "0")}:${minute}`);
+    return hours.slice(0, limit).map(value => `${lead}เวลา ${value < 10 ? `0${value}` : String(value)}:${minute}`);
   }
   if (hour >= 1 && hour <= 12) {
     return [`${lead}at ${hour}:${minute} am`, `${lead}at ${hour}:${minute} pm`].slice(0, limit);

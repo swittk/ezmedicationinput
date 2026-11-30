@@ -17547,3 +17547,8 @@ All nine selected tests pass after the assertion correction. This changes no pro
 The standalone indication rule now consults the existing route lexical owner before admitting a reason. The registered phrase “for ophthalmic use” therefore remains one route constituent: its prefix no longer becomes an invented PRN reason while its final noun becomes a separate administration method. A one-drop instruction retains the ophthalmic route, every-12-hour cadence and ordinary scheduled status; a separately authored dry-eye indication still remains PRN.
 
 The unchanged default-synonym inventory assertion and two reasonable one-drop cases reproduced the defect. All eleven selected cases now pass, including three added native/fresh R5/R6 cases, the existing route inventory/display/compatible-unit controls and five independent route-label preview controls. Complete authored source, unknown label qualifiers, explicit route-code precedence and genuine pain indications remain preserved. The correction reuses the existing route matcher at the standalone-indication owner.
+
+
+## 2026-11-30T08:50:33.890996+00:00 — Thai clock completion target compatibility
+
+Exact1185d9d passed13,552 tests and failed only the existing public strict TypeScript contract: String.padStart is unavailable under the established ES2015 library. Reuse the neighboring numeric-padding expression. Clock choices, provider dispatch, source meaning and compiler settings remain intact; no polyfill. Preserve the failed receipt. Existing literal Thai/English completion and strict-contract tests will run in the next exact qualification; no additional fixture or lower gate.
