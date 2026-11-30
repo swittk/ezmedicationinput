@@ -1115,8 +1115,12 @@ function conditionDiscovery(context: HpsgClauseContext) {
     for (const sign of rule.match(context, index)) {
       result.signs.push(sign);
       const condition = sign.synsem.cont.condition;
+      // Source-order discovery sees the complete antecedent before its
+      // repeated-marker suffixes. That constituent owns one scope obligation
+      // for its exact target; a contained suffix cannot close independently.
       if (condition && !result.features.some((candidate) =>
-        candidate.sourceStart === condition.sourceStart && candidate.sourceEnd === condition.sourceEnd
+        candidate.targetStart === condition.targetStart && candidate.targetEnd === condition.targetEnd &&
+        candidate.sourceStart <= condition.sourceStart && condition.sourceEnd <= candidate.sourceEnd
       )) result.features.push(condition);
     }
   }

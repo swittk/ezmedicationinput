@@ -14,7 +14,7 @@ import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { courseToR5 } from '../src/adapters/canonical-course';
 import { shiftCanonicalSigClauses } from '../src/ir';
 import { ParserState } from '../src/parser-state';
-import { calendarExclusionLexicalRule, matchCalendarExclusion } from '../src/hpsg/rules/condition-rules';
+import { calendarExclusionLexicalRule, getConditionFeatures, matchCalendarExclusion } from '../src/hpsg/rules/condition-rules';
 import { compactMaximumPeriodAt, maximumDosePeriodAt, type HpsgClauseContext } from '../src/hpsg/rule-context';
 import {
   parseClauseSign,
@@ -6667,4 +6667,106 @@ describe("review65 runtime: nearest guarded alternative and detected providers",
         .toMatchObject({ kind: "measurement", operation: "gt", value: 100 });
     } finally { registerMedicationLocaleDetector({ locale, test: () => false }); }
   });
+});
+
+
+describe("compound advice antecedent ownership", () => {
+  const query = { orderedAt: "2026-01-05T09:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+  const due = ["2026-01-05T09:00:00+00:00", "2026-01-06T09:00:00+00:00"];
+  const cases = [
+    { label: "AND", prefix: "Take 1 tablet daily.", guard: "If rash occurs and if swelling develops", target: "stop use", unit: "tab" },
+    { label: "OR", prefix: "Take 1 tablet daily.", guard: "If rash occurs or if swelling develops", target: "stop use", unit: "tab" },
+    { label: "semicolon", prefix: "Take 1 tablet daily;", guard: "if rash occurs and if swelling develops", target: "stop use", unit: "tab" },
+    { label: "three markers", prefix: "Take 1 tablet daily.", guard: "If rash occurs and if swelling develops and if itching persists", target: "stop use", unit: "tab" },
+    { label: "communication", prefix: "Take 1 tablet daily.", guard: "If nausea persists and if vomiting occurs", target: "call doctor", unit: "tab" },
+    { label: "topical", prefix: "Apply 1 g daily.", guard: "If irritation occurs and if redness develops", target: "stop use", unit: "g" }
+  ];
+  it.each(cases.flatMap(fixture => ["native", "r5", "r6"].map(form => ({ ...fixture, form }))))(
+    "retains the standing daily course and whole $label antecedent in $form", fixture => {
+      const source = `${fixture.prefix} ${fixture.guard}, ${fixture.target}`;
+      const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+      const input = fixture.form === "native" ? parsed.meta.canonical.course!
+        : JSON.parse(JSON.stringify(fixture.form === "r5" ? parsed.fhir : parsed.fhirNext));
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: fixture.unit });
+      expect(members[0].predicate).toBeUndefined();
+      let evaluations = 0;
+      const options = { ...query, evaluateCondition: () => { evaluations++; return false; } };
+      expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual(due);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: fixture.unit, quantityKind: "scheduled" });
+      expect(evaluations).toBe(0);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(text).toContain(`${fixture.guard.toLowerCase()}, ${fixture.target}`);
+      expect(text.split(fixture.guard.toLowerCase())).toHaveLength(2);
+      const graph = members[0].syntax?.instructionGraph;
+      expect(graph?.relations).toHaveLength(1);
+      expect(graph?.relations?.[0]).toMatchObject({ kind: AdviceRelation.If, text: `${fixture.guard},` });
+      expect(graph?.actions[graph.relations![0].toActionIndex].sourceText).toBe(fixture.target);
+      const sign = parseClauseSign(source), scopes = sign?.synsem.cont.scopedAdministrations;
+      expect(sign?.synsem.nonlocal?.scopeRequirements ?? []).toEqual([]);
+      expect(scopes).toHaveLength(1);
+      expect(scopes?.[0].condition).toMatchObject({ relation: AdviceRelation.If,
+        text: `${fixture.guard},`, fullText: `${fixture.guard}, ${fixture.target}` });
+      const condition = scopes![0].condition;
+      expect(source.slice(condition.sourceStart, condition.sourceEnd)).toBe(`${fixture.guard},`);
+      expect(source.slice(condition.targetStart, condition.targetEnd)).toBe(fixture.target);
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(parsed)).toBe(saved);
+    });
+
+  it.each([
+    { source: "Take 1 tablet daily. If rash occurs, stop use", advice: ["if rash occurs, stop use"] },
+    { source: "Take 1 tablet daily. If rash occurs and swelling develops, stop use", advice: ["if rash occurs and swelling develops, stop use"] },
+    { source: "Take 1 tablet daily. If rash occurs, stop use. If nausea occurs, call doctor", advice: ["if rash occurs, stop use", "if nausea occurs, call doctor"] },
+    { source: "Take 1 tablet daily. Drink water", advice: ["drink water"] }
+  ])("preserves independent or singly marked advice: $source", ({ source, advice }) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].predicate).toBeUndefined();
+      expect(nextDueDoses(input, { ...query, limit: 2, evaluateCondition: () => false })).toEqual(due);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      for (const phrase of advice) expect(text.split(phrase)).toHaveLength(2);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("retains disjoint antecedents for the same target as separate scope requirements", () => {
+    const source = "Take 1 tablet daily. If rash occurs, stop use unless otherwise instructed";
+    const tokens = tokenize(source), state = new ParserState(source, tokens);
+    const context = { state, tokens, options: { locale: "en" }, dateSpans: [], limit: tokens.length,
+      clinicalCache: {}, deps: {} } as HpsgClauseContext;
+    const conditions = getConditionFeatures(context);
+    expect(conditions.map(condition => [condition.relation, condition.text])).toEqual([
+      [AdviceRelation.If, "If rash occurs,"], [AdviceRelation.Unless, "unless otherwise instructed"]
+    ]);
+    expect(conditions.map(condition => source.slice(condition.targetStart, condition.targetEnd))).toEqual(["stop use", "stop use"]);
+  });
+
+  it.each([["and", "all"], ["or", "any"]] as const)(
+    "keeps an actual clinical %s predicate on the primary administration", (connector, kind) => {
+      const source = `Only if SBP > 160 ${connector} heart rate < 90, take 1 tablet daily for 2 days`;
+      const parsed = parsePublicSig(source), predicate = { kind, conditions: [
+        { kind: "measurement", name: "sbp", operation: "gt", value: 160 },
+        { kind: "measurement", name: "heart rate", operation: "lt", value: 90 }
+      ] };
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].predicate).toMatchObject(predicate);
+        expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { sbp: 170, "heart rate": 100 });
+        expect(nextDueDoses(input, { ...query, limit: 2, evaluateCondition })).toEqual(kind === "all" ? [] : due);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
 });
