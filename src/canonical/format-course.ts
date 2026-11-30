@@ -1437,11 +1437,11 @@ export function formatCanonicalCourse(
     if (!rendered.trim() && !step.start && !step.end && step.count === undefined && !step.countUnresolved) continue;
     let timing = "";
     let timingRequiresReview = false;
+    const previous = !step.start && !choiceDependentStart && !datedStart && index > 0
+      ? oneOrCourse.stages[index - 1] : undefined;
+    const inheritedStart = previous && !previous.countUnresolved && (previous.count === undefined || previous.count === 1)
+      ? treatmentStepOffsetQuantity(previous.end) : undefined;
     if (step.start || displayEnd || index > 0) {
-      const previous = !step.start && !choiceDependentStart && !datedStart && index > 0
-        ? oneOrCourse.stages[index - 1] : undefined;
-      const inheritedStart = previous && !previous.countUnresolved && (previous.count === undefined || previous.count === 1)
-        ? treatmentStepOffsetQuantity(previous.end) : undefined;
       const reversedWindow = startAnchor === endAnchor &&
         startDays !== undefined && endDays !== undefined && endDays <= startDays;
       if (
@@ -1526,9 +1526,9 @@ export function formatCanonicalCourse(
     if (!displayEnd && index + 1 < oneOrCourse.stages.length &&
         (index > 0 || !isPreviousPhaseAnchor(step.start?.anchor))) {
       const quantity = step.start ? treatmentStepOffsetQuantity(step.start)
-        : startDays === undefined ? undefined : { value: startDays, unit: "d" };
+        : startDays === undefined ? inheritedStart : { value: startDays, unit: "d" };
       const point = treatmentBoundaryRangeText(step.start, words, cycleStart) ??
-        courseBoundaryPoint(quantity, startAnchor, words, cycleStart) ??
+        courseBoundaryPoint(quantity, startAnchor ?? previous?.end?.anchor, words, cycleStart) ??
         boundaryEventText(step.start, words, cycleStart);
       if (point) timing = timingRequiresReview ? words.reviewTiming(point) : point;
     }

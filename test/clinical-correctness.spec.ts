@@ -1,3 +1,4 @@
+import { administrationHasDatedSelectedStart } from "../src/canonical/course";
 import { DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL } from "../src/dosage-course";
 import { describe, expect, it } from "vitest";
 import type { FhirR6DosageInstruction, FhirDosage, CanonicalCourse } from "../src";
@@ -5461,5 +5462,91 @@ describe("a8e review quantity periods and calendar coding", () => {
       if (ordinal === 1) expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("first Monday");
       expect(input).toEqual(before);
     }
+  });
+});
+
+
+describe("a8e review selected calendar phase endpoints", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-03T00:00:00Z", timeZone: "UTC" };
+  it.each([false, true])("retains an inherited month start without promising continuation (final=%s)", final => {
+    const boundary = (value: number) => ({
+      contextCode: { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] },
+      offsetDuration: { value, unit: "mo", code: "mo", system: "http://unitsofmeasure.org" }
+    });
+    const component = (value: number) => [{
+      doseAndRate: [{ doseQuantity: { value, unit: "mg" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+    }];
+    const raw: FhirR6DosageInstruction = { step: [
+      { end: boundary(1), component: component(3) },
+      { component: component(2) },
+      ...(!final ? [{ start: boundary(2), component: component(1) }] : [])
+    ] };
+    for (const input of [fresh(raw), fresh(toFhirR5Dosages(raw)), importCanonicalCourse(raw)]) {
+      const before = structuredClone(input), preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      if (final) expect(preview).toContain("From 1 month after treatment start onward: Use 2 mg");
+      else {
+        expect(preview).toContain("1 month after treatment start: Use 2 mg");
+        expect(preview).not.toContain("From 1 month after treatment start onward");
+        expect(preview).toContain("From 2 months after treatment start onward: Use 1 mg");
+      }
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z",
+        from: "2027-02-28T00:00:00Z", durationValue: 2, durationUnit: FhirPeriodUnit.Day, timeZone: "UTC" }).totalUnits)
+        .toBe(final ? 4 : 3);
+      expect(importCanonicalCourse(input).stages.map(stage => stage.administrations[0].amounts?.[0].quantity?.value))
+        .toEqual(final ? [3, 2] : [3, 2, 1]);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each([
+    { selector: "on day 15 of each month", expectedDays: ["2027-01-03T09:00:00+00:00", "2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00"], total: 16 },
+    { selector: "on Mondays", expectedDays: ["2027-01-03T09:00:00+00:00", "2027-01-04T00:00:00+00:00", "2027-01-11T00:00:00+00:00"], total: 7 },
+    { selector: "daily at 20:00", expectedDays: ["2027-01-03T09:00:00+00:00", "2027-01-03T20:00:00+00:00", "2027-01-04T20:00:00+00:00"], total: 29 },
+    { selector: "daily", expectedDays: ["2027-01-03T09:00:00+00:00", "2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00"], total: 28 }
+  ])("ends the prior daily phase at the selected successor $selector", ({ selector, expectedDays, total }) => {
+    const source = "1 drop OD daily from 2027-01-01 then 2 drops OD " + selector + " from 2027-01-03";
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual(expectedDays);
+      expect(calculateTotalUnits({ dosage: input, ...query, from: "2027-01-01T00:00:00Z",
+        durationValue: 15, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(total);
+      expect(course.stages.map(stage => stage.administrations[0].amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      if (selector === "on day 15 of each month")
+        expect(course.stages[1].administrations[0].schedule?.recurrence?.monthDays).toEqual([15]);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("preserves a precise timestamp cutoff before a selected month day", () => {
+    const component = (value: number, start: string, monthDays?: number[]) => ({
+      kind: "administration" as const, amounts: [{ quantity: { value, unit: "tab" } }],
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+        clocks: ["09:00:00"], calendarWindow: { start }, ...(monthDays ? { monthDays } : {}) } }
+    });
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [component(1, "2027-01-01")] },
+      { administrations: [component(2, "2027-01-03T12:00:00Z", [15])] }
+    ] };
+    const projection = projectCanonicalCourse(course);
+    for (const input of [course, fresh(projection.fhir), fresh(projection.fhirNext)]) {
+      const before = structuredClone(input);
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+        "2027-01-03T09:00:00+00:00", "2027-01-15T09:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, from: "2027-01-01T00:00:00Z",
+        durationValue: 15, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(5);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each(["as needed for pain", "if pain is present"])("retains optional-use admission for month days %s", guard => {
+    const source = "Take 2 tablets on day 15 of each month from 2027-01-03 " + guard;
+    const member = parseBatch(source).meta.canonical.course!.stages[0].administrations[0];
+    expect(member.schedule?.recurrence?.monthDays).toEqual([15]);
+    expect(Boolean(member.asNeeded || member.predicate)).toBe(true);
+    expect(administrationHasDatedSelectedStart(member)).toBe(false);
   });
 });

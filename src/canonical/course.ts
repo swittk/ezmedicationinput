@@ -347,17 +347,18 @@ export function administrationHasDatedStart(a: CanonicalAdministration, resolved
   return !a.asNeeded && !a.predicate && administrationHasCalendarOpening(a, resolvedStart);
 }
 
-/** Clock and weekday selection defer a calendar cut to the execution owner.
+/** Clock, weekday and month-day selection defer a calendar cut to execution.
  * A clinical guard or PRN use does not move an authored clock to midnight;
  * clockless clinical conditions retain their existing admission. */
 export function administrationHasDatedSelectedStart(a: CanonicalAdministration, resolvedStart?: Date | null): boolean {
   const repeat = a.schedule?.recurrence;
-  return Boolean((repeat?.clocks?.length || repeat?.dayOfWeek?.length && !a.predicate && !a.asNeeded) &&
+  return Boolean((repeat?.clocks?.length ||
+    (repeat?.dayOfWeek?.length || repeat?.monthDays?.length) && !a.predicate && !a.asNeeded) &&
     administrationHasCalendarOpening(a, resolvedStart));
 }
 
 /** The earliest successor date owns any calendar-only cutoff. Selected clocks,
- * weekdays or elapsed displacement leave the exact cut to execution; an unselected date-only member
+ * calendar days or elapsed displacement leave the exact cut to execution; an unselected date-only member
  * on the same day opens first, at midnight. */
 export function earliestCalendarOpening(administrations: readonly CanonicalAdministration[]):
   { start: string; deferred: boolean } | undefined {

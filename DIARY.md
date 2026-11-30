@@ -17482,3 +17482,11 @@ Seven focused cases changed from two failures and five passes to all passing. Si
 Date-list matching now passes its captured complete lead into the existing relation classifier. Classification matches that whole lead instead of accepting a shorter inclusive prefix. A registered exclusive next-day lead therefore keeps October 6 as the start after an authored October 5, while the shorter inclusive lead still starts October 5.
 
 The focused registered-provider oracle first failed only the exclusive case. Both cases now pass across scanner/direct-date entry points and native/fresh R5/R6 bounds, with complete source spans, one-tablet daily dose and unchanged caller data. Seventeen selected cases pass including the existing registered-month and date-list controls. This uses the existing registration seam; it adds no shipped language pack or date grammar.
+
+## 2026-11-30 — Preserve selected calendar phase endpoints
+
+A nonfinal stage now reuses its already inherited calendar start quantity and anchor when rendering its start as a point. An implicit one-month start no longer promises that the middle phase continues onward despite a later phase. The same final open phase retains its onward wording, and authored month quantities stay calendar quantities.
+
+Month-day selectors now join weekdays in the existing unguarded, non-PRN dated-selection predicate. The parallel-course projection carries that selector to the shared owner, leaving the exact replacement instant to the existing execution lookup. A daily right-eye phase followed by a monthly day-15 successor therefore remains active through January 14 instead of ending at the January 3 calendar floor.
+
+Nine focused cases changed from two supported failures and seven passing oppositions to all passing across native and fresh R5/R6 forms. The monthly replacement gives the independently expected 16 drops over January 1–15. Exact timestamps, date-only replacements, weekday/clock selection, optional-use admission and final open phases retain their prior semantics. No execution-engine source change or new calendar solver was needed.

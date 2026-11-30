@@ -115,7 +115,8 @@ function calendarPhaseMembers(
     calendarPredicate: clause.clinicalAdjuncts?.calendarDayCondition,
     schedule: {
       recurrence: { calendarWindow: { start: clause.schedule?.boundsStart },
-        clocks: clause.schedule?.timeOfDay, anchors: clause.schedule?.when, dayOfWeek: clause.schedule?.dayOfWeek },
+        clocks: clause.schedule?.timeOfDay, anchors: clause.schedule?.when,
+        dayOfWeek: clause.schedule?.dayOfWeek, monthDays: clause.schedule?.dayOfMonth },
       explicitEvents: clause.schedule?.calendarEvents?.map(event => event.fhirDateTime ?? event.isoDate),
     },
   })));
