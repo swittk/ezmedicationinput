@@ -8355,3 +8355,38 @@ describe("review e082 lexical constituent ownership", () => {
     } finally { registerMedicationLexerLocalePack(original); }
   });
 });
+
+
+describe("reviewb109 licensed numeric boundaries", () => {
+  it.each(["0.25 - 0.5mg/min", "0.25- 0.5mg/min", "0.25 -0.5mg/min", "0.25 - 0.5 mg/min"])
+  ("keeps both rate endpoints after at in %s", range => {
+    const parsed = parsePublicSig("Infuse at " + range);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toHaveLength(1);
+      expect(member.amounts![0].rateRange).toMatchObject({
+        low: { value: 0.25, unit: "mg/min" }, high: { value: 0.5, unit: "mg/min" }
+      });
+      expect(member.amounts![0].rate).toBeUndefined();
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+    }
+  });
+
+  it.each(["กินครั้งละ.5เม็ด", "กินครั้งละ.๕เม็ด"])
+  ("keeps the leading decimal after the compact dose cue in %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts![0].quantity).toMatchObject({ value: 0.5, unit: "tab" });
+    }
+    const token = lexInput(source).find(token => token.value === 0.5)!;
+    expect(source.slice(token.sourceStart, token.sourceEnd)).toBe(source.includes("๕") ? ".๕" : ".5");
+  });
+
+  it("keeps a Thai sentence point after a complete dose", () => {
+    const source = "กิน 1 เม็ด.5 เม็ด ก่อนนอน";
+    expect(lexInput(source).filter(token => token.value !== undefined).map(token => token.value)).toEqual([1, 5]);
+    expect(lexInput(source).some(token => token.original === ".")).toBe(true);
+  });
+});

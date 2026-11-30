@@ -17607,3 +17607,12 @@ Grouped event offsets carry the existing typed meal group into locale realizatio
 The existing drowsiness-driving and drowsiness-driving-alcohol matchers accept both recognized possibility modalities, may and can. Their affirmative cause, complete driving/machinery restriction, condition and alcohol-scope requirements remain intact. The shared frame matcher accepts a bounded modality list without duplicating the rules or expanding warning vocabulary.
 
 Existing warning assertions check complete SNOMED system/code pairs in both FHIR projections. Existing signed-offset assertions separately verify valid native fields and the exact extension for negative, fractional and neutral-meal offsets. Focused checks cover both locale previews, persisted forms, scope opposition and caller-object immutability.
+
+
+### PR14 b109 review — retained anatomy labels and numeric boundaries
+
+Fresh spatial relations retain a more specific target label beside an independently authored concept. Upper-arm previews retain encoded laterality through the registered label relationship; exact authored text and Coding survive interchange, and entire-arm versus arm-structure selection identities remain distinct.
+
+An explicit compound unit keeps a spaced numeric rate range together after “at”, before the existing clock-shaped operand check. The Thai quantity owner recombines a leading decimal after its declared compact per-dose cue, preserving ASCII and Thai digits and exact source spans. Ordinary sentence points and existing clock/dose boundaries remain distinct. These changes use the current spatial, anatomy, numeric and Thai lexical owners.
+
+Bounded installed-b109 observations reproduced the four losses. The focused source tests cover the corrections, original wire labels, existing arm-identity opposition, and ordinary numeric punctuation. B6 remains a declined optimization suggestion: the existing practical performance decision is PASS under owner6120, with raw flags and the single eye confirmation preserved; no additional locale cache or repeated benchmark was introduced.

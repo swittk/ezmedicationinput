@@ -204,10 +204,12 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding, "system" 
       ? bodySiteTextWithLaterality(definition.text ?? text, codedLaterality) ?? text : text;
   }
   if (refinesBodySite(codedCode, textCode.code)) return codedText ?? text;
-  if (textRefinement && !textRefinement.lateralized && !textLaterality && codedLaterality) {
+  if (!textRefinement?.lateralized && !textLaterality && codedLaterality) {
     const parentCode = codedIdentity?.siteCode ?? (registeredLaterality
       ? DEFAULT_BODY_SITE_SNOMED[registeredLaterality.baseText]?.coding?.code : undefined);
-    if (parentCode && refinesBodySite(textCode.code, parentCode)) {
+    // Registered display labels can share an unqualified name while their
+    // entire-part and structure codes remain distinct selection identities.
+    if (parentCode && (parentCode === textCode.code || refinesBodySite(textCode.code, parentCode))) {
       const refined = bodySiteTextWithLaterality(definition.text ?? text, codedLaterality);
       if (refined) return refined;
     }

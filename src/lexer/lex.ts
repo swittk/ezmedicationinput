@@ -337,8 +337,12 @@ function numericRangeTokens(
 /** Existing clock heads and adjacent list atoms keep their operand before
  * irreversible numeric folding. Only the ambiguous local boundary is inspected. */
 function clockOperandBeforeNumericFold(
-  surface: SurfaceToken, preceding: readonly LexToken[], input: string
+  surface: SurfaceToken, preceding: readonly LexToken[], input: string, rangeEnd?: SurfaceToken, followingUnit?: SurfaceToken
 ): LexToken | undefined {
+  // An explicit compound unit belongs to the adjacent range endpoint. Keep
+  // that existing quantity span before considering a clock-shaped number.
+  const rangeUnit = rangeEnd && (splitNumericRangeEndpoint(rangeEnd.original)[1] ?? followingUnit?.original);
+  if (rangeUnit && /^[^0-9.\s/]/u.test(rangeUnit) && rangeUnit.includes("/")) return undefined;
   const token = buildToken(surface.original, [surface], input);
   if (!parseClockToken(token)) return undefined;
   const previous = preceding[preceding.length - 1];
@@ -384,7 +388,7 @@ function tryNumericRangeToken(
         lower: hyphen.lower.slice(rightOffset), start: hyphen.start + rightOffset };
       const dash = leftDash ? start.original.slice(-1) : hyphen.original[0];
       const clockSurface = leftDash ? { ...start, original: left, lower: left.toLowerCase(), end: start.end - 1 } : start;
-      const clock = clockOperandBeforeNumericFold(clockSurface, preceding, input);
+      const clock = clockOperandBeforeNumericFold(clockSurface, preceding, input, right, surfaces[index + 2]);
       if (clock && right.original) {
         const boundary = leftDash ? start : hyphen;
         const dashStart = leftDash ? start.end - 1 : hyphen.start;
@@ -399,7 +403,7 @@ function tryNumericRangeToken(
   }
   if (!isSurfaceText(start) || !hyphen || !/^[-–—]$/u.test(hyphen.original) ||
       !isSurfaceText(end) || !isNumericText(start.lower)) return undefined;
-  const clock = clockOperandBeforeNumericFold(start, preceding, input);
+  const clock = clockOperandBeforeNumericFold(start, preceding, input, end, surfaces[index + 3]);
   if (clock) return { tokens: [clock, buildToken(hyphen.original, [hyphen], input)], nextIndex: index + 2 };
   const tokens = numericRangeTokens(start.original, hyphen.original, end, [start, hyphen, end], input);
   return tokens ? { tokens, nextIndex: index + 3 } : undefined;

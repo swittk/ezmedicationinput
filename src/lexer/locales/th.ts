@@ -459,7 +459,22 @@ function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: str
   result.push(token);
   const end = result.length;
   let start: number, fraction = false;
-  if (result[end - 2]?.original === ".") start = end - 3;
+  if (result[end - 2]?.original === ".") {
+    const point = result[end - 2];
+    // ICU separates the point from a compact leading decimal. The existing
+    // per-dose phrase licenses it; a period after an ordinary word does not.
+    const leading = THAI_PHRASES.some(phrase => phrase.canonical === "per-dose" &&
+      input.endsWith(phrase.parts.join(""), point.sourceStart));
+    const value = leading && point.sourceEnd === token.sourceStart
+      ? medicationNumberValue(input.slice(point.sourceStart, token.sourceEnd)) : undefined;
+    if (value !== undefined) {
+      const numeric = fragmentToken(point, input, point.sourceStart, token.sourceEnd, value);
+      numeric.surfaceIndices = [...new Set([...point.surfaceIndices, ...token.surfaceIndices])];
+      result.splice(end - 2, 2, numeric);
+      return;
+    }
+    start = end - 3;
+  }
   else if ((result[end - 3]?.original === "/" ||
       result[end - 2]?.original.startsWith("/") || result[end - 3]?.original.endsWith("/")) &&
       isClinicalNumericUnit(DEFAULT_UNIT_SYNONYMS[token.lower] ?? token.canonical ?? canonicalLocaleLexeme(token.lower) ?? token.lower)) {

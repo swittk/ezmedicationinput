@@ -187,7 +187,7 @@ export function bodySiteSpatialRelationForWire(
   }
   if (relation.targetConcept) {
     children.push(spatialValueExtension(relation.targetSource, TARGET_URL, "valueCodeableConcept", relation.targetConcept));
-    if (!relation.targetTextSource && relation.targetConcept.text === undefined && relation.targetText !== undefined)
+    if (!relation.targetTextSource && relation.targetText !== undefined && relation.targetConcept.text !== relation.targetText)
       children.push({ url: TARGET_TEXT_URL, valueString: relation.targetText });
   } else if (relation.targetSource) {
     // Preserve the uninterpreted first target before any retained duplicate;

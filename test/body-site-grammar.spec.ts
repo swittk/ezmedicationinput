@@ -5,6 +5,7 @@ import {
   formBodySiteRestriction, realizeBodySiteRestriction
 } from "../src/body-site-grammar";
 import { formatCanonicalClause } from "../src/format";
+import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
 import { getBodySiteRelationDefinition } from "../src/relation-terminology";
 import { getBodySiteText, buildBodySiteTopographicalModifierCoding } from "../src/body-site-lookup";
 import {
@@ -437,6 +438,9 @@ describe("standards-accurate middle versus median body-site qualifier", () => {
 
 describe("review semantic site identity and route labels", () => {
   it.each([
+    ["upper arm", "368208006", "left upper arm"],
+    ["upper arm", "368209003", "right upper arm"],
+    ["left upper arm", "368208006", "left upper arm"],
     ["ear canal", "368588007", "left ear canal"],
     ["heel", "723606006", "left heel"],
     ["foot", "723606006", "left heel"],
@@ -453,6 +457,7 @@ describe("review semantic site identity and route labels", () => {
     const before = JSON.stringify(row), r6 = toDosageDetails([row]);
     for (const candidate of [row, ...toFhirR5Dosages(r6)]) {
       expect(canonicalFromFhir(candidate).site?.text).toBe(expected);
+      expect(candidate.site?.text).toBe(text);
       expect(candidate.site?.coding?.[0]?.code).toBe(code);
     }
     for (const candidate of [row, r6, toFhirR5Dosages(r6)]) {
@@ -625,5 +630,23 @@ describe("review e082 registered site restriction fallback", () => {
       expect(site.restrictions?.[0].sourceText).toBe("where itchy");
       expect(site.restrictions?.[0].predicate.lemma).toBe("itching");
     } finally { registerInstructionActionLocaleAdapter(original); }
+  });
+});
+
+
+describe("fresh spatial target labels", () => {
+  it.each(["left ear canal", "ear canal"])("retains the supplied %s label beside its authored concept", targetText => {
+    const relation = { relationText: "near", targetText, targetConcept: { text: "ear canal", id: "retained-target" } };
+    const before = structuredClone(relation);
+    const extension = buildBodySiteSpatialRelationExtension(relation)!;
+    expect(extension.extension?.filter(child => child.url === "targetText"))
+      .toHaveLength(targetText === relation.targetConcept.text ? 0 : 1);
+    const row = { site: { extension: [extension] } };
+    for (const site of [row.site, toFhirR5Dosages(toDosageDetails([row]))[0].site!]) {
+      const reopened = parseBodySiteSpatialRelationExtension(site)!;
+      expect(reopened.targetText).toBe(targetText);
+      expect(reopened.targetConcept).toEqual(relation.targetConcept);
+    }
+    expect(relation).toEqual(before);
   });
 });
