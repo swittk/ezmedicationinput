@@ -189,7 +189,7 @@ export function readRetainedField(node: FhirR6Extension): unknown {
 const R6_VIRTUAL_SERVICE_DETAIL_R5_URL =
   "urn:ezmedicationinput:StructureDefinition:r6-virtual-service-detail";
 
-/** Quantity/Duration, Ratio/Range, Period, Reference/CodeableReference, Identifier,
+/** Quantity/Duration, Ratio/Range/RatioRange, Period, Reference/CodeableReference, Identifier,
  * Expression, Coding/Concept and their declared primitive annotations share the operator bridge.
  * Other Extension value choices remain opaque. */
 const codingPrimitiveFields = ["_system", "_version", "_code", "_display", "_userSelected"] as const;
@@ -239,6 +239,7 @@ export function quantityAnnotationExtensions(
       };
     }
     const range = quantityRangeForWire(item.valueRange, target);
+    const ratioRange = quantityRatioRangeForWire(item.valueRatioRange, target);
     const timing = quantityTimingForWire(item.valueTiming, target);
     const period = quantityPeriodForWire(item.valuePeriod, target);
     const coding = quantityCodingForWire(item.valueCoding, target);
@@ -262,13 +263,14 @@ export function quantityAnnotationExtensions(
       ? retainedTimingOffsetAnnotations(item.extension, target)
       : quantityAnnotationExtensions(item.extension, target) : undefined;
     let current = quantity === item.valueQuantity && duration === item.valueDuration && ratio === item.valueRatio &&
-      range === item.valueRange && timing === item.valueTiming && period === item.valuePeriod && coding === item.valueCoding && concept === item.valueCodeableConcept &&
+      range === item.valueRange && ratioRange === item.valueRatioRange && timing === item.valueTiming && period === item.valuePeriod && coding === item.valueCoding && concept === item.valueCodeableConcept &&
       directReference === item.valueReference && identifier === item.valueIdentifier && expression === item.valueExpression &&
       reference === item.valueCodeableReference && children === item.extension ? item : {
       ...item, ...(quantity !== item.valueQuantity ? { valueQuantity: quantity } : {}),
       ...(duration !== item.valueDuration ? { valueDuration: duration } : {}),
       ...(ratio !== item.valueRatio ? { valueRatio: ratio } : {}),
       ...(range !== item.valueRange ? { valueRange: range } : {}),
+      ...(ratioRange !== item.valueRatioRange ? { valueRatioRange: ratioRange } : {}),
       ...(timing !== item.valueTiming ? { valueTiming: timing } : {}),
       ...(period !== item.valuePeriod ? { valuePeriod: period } : {}),
       ...(coding !== item.valueCoding ? { valueCoding: coding } : {}),
@@ -292,6 +294,29 @@ export function quantityAnnotationExtensions(
     result?.push(current);
   }
   return result ?? source;
+}
+/** RatioRange endpoints are SimpleQuantity; their annotations use the same
+ * version codec as Range, while unrecognized supplied fields remain literal. */
+function quantityRatioRangeForWire(
+  range: FhirR6Extension["valueRatioRange"], target: "r5" | "r6"
+): FhirR6Extension["valueRatioRange"] {
+  if (!range) return range;
+  const record = range as Record<string, unknown>;
+  let result = record;
+  for (const field of ["lowNumerator", "highNumerator", "denominator"] as const) {
+    const source = record[field] as FhirR6SimpleQuantity | undefined;
+    const quantity = target === "r5" ? simpleQuantityForR5(source) : simpleQuantityForR6(source);
+    if (quantity === source) continue;
+    if (result === record) result = { ...record };
+    result[field] = quantity;
+  }
+  const source = record.extension as FhirR6Extension[] | undefined;
+  const extension = source ? quantityAnnotationExtensions(source, target) : undefined;
+  if (extension !== source) {
+    if (result === record) result = { ...record };
+    result.extension = extension;
+  }
+  return result;
 }
 function quantityRangeForWire(range: FhirR6Range | undefined, target: "r5" | "r6"): FhirR6Range | undefined {
   if (!range) return range;

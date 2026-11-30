@@ -9790,3 +9790,39 @@ it("review6c retains an R6 VirtualServiceDetail in the existing typed R5 carrier
   expect(importedMaximum.extension).toContainEqual(service);
   expect(JSON.stringify(input)).toBe(before);
 });
+
+
+describe("RatioRange quantity annotations", () => {
+  it.each([false, true])("converts declared concentration annotations; approximate=%s", approximate => {
+    const annotation: FhirR6Extension = { url: "urn:clinic:estimate", valueQuantity: {
+      value: 2, unit: "mg", ...(approximate ? { comparator: "~" as const } : {})
+    } };
+    const quantity = (value: number, unit: string) => ({ value, unit,
+      _value: { id: "authored-value", extension: [annotation] } });
+    const ratioRange = { id: "concentration", extension: [annotation],
+      lowNumerator: quantity(1, "mg"), highNumerator: quantity(3, "mg"), denominator: quantity(1, "mL") };
+    const extension: FhirR6Extension = { url: "urn:clinic:concentration", valueRatioRange: ratioRange };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      extension: [extension], doseAndRate: [{ rateQuantity: { value: 5, unit: "mL/h" } }]
+    }] }] };
+    const before = structuredClone(input), native = importCanonicalCourse(input), projection = projectCanonicalCourse(native);
+    for (const row of [toFhirR5Dosages(input)[0], projection.fhir[0]]) {
+      const emitted = row.extension!.find(item => item.url === extension.url)!;
+      const actual = emitted.valueRatioRange as typeof ratioRange;
+      expect(actual.id).toBe(ratioRange.id);
+      for (const carrier of [actual.extension[0], actual.lowNumerator._value.extension[0],
+        actual.highNumerator._value.extension[0], actual.denominator._value.extension[0]]) {
+        expect(carrier.valueQuantity).toMatchObject({ value: 2, unit: "mg" });
+        expect(carrier.valueQuantity?.comparator).toBeUndefined();
+        expect(getEmaQuantityComparator(carrier.valueQuantity)).toBe(approximate ? "~" : undefined);
+      }
+      expect(quantityAnnotationExtensions([emitted], "r6")).toEqual([extension]);
+    }
+    expect(projection.fhirNext.step[0].component[0].extension).toEqual([extension]);
+    if (!approximate) {
+      const annotations = [extension];
+      expect(quantityAnnotationExtensions(annotations, "r5")).toBe(annotations);
+    }
+    expect(input).toEqual(before);
+  });
+});

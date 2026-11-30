@@ -7212,3 +7212,34 @@ describe("guard discovery after a noncomposing marker", () => {
     }
   );
 });
+
+
+describe("review b109 condition selection and provider connectors", () => {
+  it("reports an unresolved compound target without discarding its matched member", () => {
+    const source = "Take 1 tablet at 08:00 and 20:00; if dizzy, hold the morning dose and hold the noon dose";
+    const parsed = parsePublicSig(source);
+    expect(parsed.warnings).toContain("Unresolved medication-condition target: confirm which administration the instruction refers to.");
+    const members = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+    expect(members.find(member => member.schedule?.recurrence?.clocks?.includes("08:00:00"))?.predicate)
+      .toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy", expected: true } });
+    expect(members.find(member => member.schedule?.recurrence?.clocks?.includes("20:00:00"))?.predicate).toBeUndefined();
+    expect(parsed.input).toBe(source);
+  });
+
+  it("keeps registered disjunction classifiers stable within and across parses", () => {
+    const base = getAdviceLocaleAdapter("en"), features = base.medicationConditions!, locale = "qj";
+    for (const disjunction of [/\bor\b/i, /\bor\b/gi, /\bor\b/iy]) {
+      registerAdviceLocaleAdapter({ ...base, locale, medicationConditions: { ...features, disjunction } });
+      for (let index = 0; index < 2; index++) {
+        const parsed = parsePublicSig("Take 1 tablet only if glucose > 100 or pulse < 60 or temperature > 38", { locale });
+        const predicate = parsed.meta.canonical.course!.stages[0].administrations[0].predicate;
+        expect(predicate).toMatchObject({ kind: "any", conditions: [
+          { kind: "measurement", name: "glucose", operation: "gt", value: 100 },
+          { kind: "measurement", name: "pulse", operation: "lt", value: 60 },
+          { kind: "measurement", name: "temperature", operation: "gt", value: 38 }
+        ] });
+        expect(disjunction.lastIndex).toBe(0);
+      }
+    }
+  });
+});

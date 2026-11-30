@@ -1611,6 +1611,10 @@ export function scopeMedicationConditionTargets(
       delete clinical.conditionTarget;
       continue;
     }
+    if (unresolved) {
+      const note = 'Unresolved medication-condition target: confirm which administration the instruction refers to.';
+      if (donor.warnings.indexOf(note) < 0) donor.warnings.push(note);
+    }
     if (!bindings.length) {
       // The nominal reference has no unique binding in the available regimen.
       // Keep the original instruction and target reference available for
@@ -1621,8 +1625,6 @@ export function scopeMedicationConditionTargets(
         delete clinical.calendarDayCondition;
       }
       donor.primaryClause.patientInstruction = donor.primaryClause.patientInstruction ?? donor.input;
-      const note = 'Unresolved medication-condition target: confirm which administration the instruction refers to.';
-      if (donor.warnings.indexOf(note) < 0) donor.warnings.push(note);
       continue;
     }
     if (predicate) {

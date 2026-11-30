@@ -183,14 +183,24 @@ function actionAtDirectiveBoundary(parts: Lexeme[], index: number): boolean {
     ACTION_SEQUENCE_MARKERS.has(key(previous)) || ACTION_COORDINATION_CONNECTORS.has(key(previous));
 }
 
-function actionAtIsGovernedByDirective(parts: Lexeme[], index: number): boolean {
-  return ACTION_DIRECTIVE_PREFIXES.some((prefix) => {
+function directivePrefixIsLicensed(
+  parts: Lexeme[], start: number, prefix: (typeof ACTION_DIRECTIVE_PREFIXES)[number]
+): boolean {
+  return prefix.force !== AdviceForce.Warning || prefix.polarity === AdvicePolarity.Negate ||
+    actionAtDirectiveBoundary(parts, ACTION_DIRECTIVE_SUBJECTS.has(key(parts[start - 1])) ? start - 1 : start);
+}
+
+/** An embedded modal predicate has a prefix but no independent directive
+ * boundary. Keep that distinction from an ordinary bare imperative. */
+function actionDirectiveLicenseAt(parts: Lexeme[], index: number): boolean | undefined {
+  let licensed: boolean | undefined;
+  for (const prefix of ACTION_DIRECTIVE_PREFIXES) {
     const start = index - prefix.parts.length;
-    if (start < 0) return false;
-    if (!prefix.parts.every((part, offset) => key(parts[start + offset]) === part)) return false;
-    return prefix.force !== AdviceForce.Warning || prefix.polarity === AdvicePolarity.Negate ||
-      actionAtDirectiveBoundary(parts, ACTION_DIRECTIVE_SUBJECTS.has(key(parts[start - 1])) ? start - 1 : start);
-  });
+    if (start < 0 || !directivePrefixMatches(parts, start, prefix)) continue;
+    if (directivePrefixIsLicensed(parts, start, prefix)) return true;
+    licensed = false;
+  }
+  return licensed;
 }
 
 function actionPhraseCandidates(parts: Lexeme[], index: number, length: number): string[] {
@@ -267,7 +277,7 @@ export function actionMatchAt(
   if (
     current && next &&
     AS_NEEDED_LEAD_PHRASES.has(`${key(current)} ${key(next)}`) &&
-    !actionAtIsGovernedByDirective(parts, index)
+    !actionDirectiveLicenseAt(parts, index)
   ) {
     return undefined;
   }
@@ -281,8 +291,10 @@ export function actionMatchAt(
           resolveMedicationInstructionAction(candidate, options)
         : resolveMedicationInstructionAction(candidate, options);
       if (definition) {
+        const directive = actionDirectiveLicenseAt(parts, index);
+        if (directive === false) continue;
         if ((definition.directiveOnlyAliases?.indexOf(normalizeActionSurface(candidate)) ?? -1) >= 0 &&
-            !actionAtDirectiveBoundary(parts, index) && !actionAtIsGovernedByDirective(parts, index)) continue;
+            !actionAtDirectiveBoundary(parts, index) && !directive) continue;
         // A recognized nominal owns its modifier, even when the modifier is
         // also a verb: "contact lenses" is an object, "open wounds" a site,
         // and "double vision" is diplopia, not an instruction to double a dose.
@@ -2409,7 +2421,8 @@ function prefixedActionAt(
 ): PrefixedActionMatch | undefined {
   const prefixStart = ACTION_DIRECTIVE_SUBJECTS.has(key(parts[index])) ? index + 1 : index;
   for (const prefix of ACTION_DIRECTIVE_PREFIXES) {
-    if (!directivePrefixMatches(parts, prefixStart, prefix)) continue;
+    if (!directivePrefixMatches(parts, prefixStart, prefix) ||
+        !directivePrefixIsLicensed(parts, prefixStart, prefix)) continue;
     const complementStart = prefixStart + prefix.parts.length;
     const actionIndex = prefix.complement === "contact-clause"
       ? complementStart + 1 : complementStart;

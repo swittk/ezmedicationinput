@@ -5429,6 +5429,9 @@ describe("a8e review quantity periods and calendar coding", () => {
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const coding = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].timing?.code?.coding;
+      expect(coding).toContainEqual({ system: "urn:ezmedicationinput:CodeSystem:timing-shorthand", code: "Q6H" });
+      expect(coding).not.toContainEqual({ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "Q6H" });
       if (period !== undefined) {
         expect(member.schedule?.recurrence?.occurrenceCap).toEqual({ max: 3, period, periodUnit });
         expect(member.schedule?.recurrence?.countMax).toBeUndefined();
@@ -5447,7 +5450,8 @@ describe("a8e review quantity periods and calendar coding", () => {
     ["Take 1 tablet on the first Monday of every month", "MO", true, 1],
     ["Take 1 tablet every month", "MO", false, undefined],
     ["Take 1 tablet every week on Monday", "WK", true, undefined],
-    ["Take 1 tablet every week", "WK", false, undefined]
+    ["Take 1 tablet every week", "WK", false, undefined],
+    ["Take 1 tablet every 6 hours", "Q6H", false, undefined]
   ] as const)("keeps the exact timing-code meaning for %s", (source, code, restricted, ordinal) => {
     const parsed = parseBatch(source, { datePolicy: { referenceDate: "2027-01-01" } });
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
@@ -5561,8 +5565,12 @@ describe("a8e review selected calendar phase endpoints", () => {
 describe("review e082 conditional scope families", () => {
   it("keeps sequence-separated guards independent", () => {
     const p = parseBatch("Take 1 tablet only if glucose > 120 then take 2 tablets only if glucose > 200");
+    expect(p.fhir.map(dosage => dosage.sequence)).toEqual([1, 2]);
+    expect(p.fhirNext.step?.map(step => step.component.length)).toEqual([1, 1]);
     for (const input of [p.meta.canonical.course, p.fhir, p.fhirNext]) {
-      const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages.map(stage => stage.administrations.length)).toEqual([1, 1]);
+      const members = stages.flatMap(stage => stage.administrations);
       expect(members.map(a => a.amounts?.[0].quantity?.value)).toEqual([1, 2]);
       expect(members.map(a => a.predicate)).toMatchObject([
         { kind: "measurement", name: "glucose", operation: "gt", value: 120 },
@@ -5575,9 +5583,11 @@ describe("review e082 conditional scope families", () => {
     const p = parseBatch("Take 1 tablet at 08:00, 14:00 and 20:00; hold the " + target + " doses if dizzy");
     for (const input of [p.meta.canonical.course, p.fhir, p.fhirNext]) {
       const q = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
-      expect(nextDueDoses(input, { ...q, evaluateCondition: () => false }).map(at => at.slice(11,16)))
+      expect(nextDueDoses(input, { ...q, evaluateCondition: condition =>
+        evaluateMedicationCondition(condition, { dizzy: true }) }).map(at => at.slice(11,16)))
         .toEqual(["14:00", "14:00", "14:00"]);
-      expect(nextDueDoses(input, { ...q, evaluateCondition: () => true }).map(at => at.slice(11,16)))
+      expect(nextDueDoses(input, { ...q, evaluateCondition: condition =>
+        evaluateMedicationCondition(condition, { dizzy: false }) }).map(at => at.slice(11,16)))
         .toEqual(["08:00", "14:00", "20:00"]);
     }
   });

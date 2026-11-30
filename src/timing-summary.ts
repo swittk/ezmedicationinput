@@ -130,7 +130,7 @@ export function timingCodingFromSig(
   }
   // Counts, explicit dates and daily windows restrict the recurrence itself.
   // Ordinary course bounds alone do not change its standard cadence identity.
-  if (schedule?.count !== undefined || schedule?.countMax !== undefined ||
+  if (schedule?.count !== undefined || schedule?.countMax !== undefined || schedule?.occurrenceCap !== undefined ||
       schedule?.sharedCount?.count !== undefined || schedule?.sharedCount?.countMax !== undefined ||
       schedule?.calendarEvents?.length || schedule?.clockWindow || schedule?.eventWindow)
     return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };

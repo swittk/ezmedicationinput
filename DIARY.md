@@ -17589,3 +17589,12 @@ The first combined source run retained13,673 passing cases but exposed4 existing
 ### PR14 e082 review — mixed dose-selector union
 
 Independent correctness observation10353 identified one remaining I7 union error: an explicit08:00 selector prevented an already-typed evening selector from being considered. The existing selectedConditionAnchors union now includes uniquely resolved named ranges alongside explicit clock targets, retaining its existing deduplication and unique-antecedent policy. The existing morning/evening fixture also covers both mixed-selector noun orders through native/R5/R6 denial and admission; no new parsing mechanism or continuous-interval expansion.
+
+
+## 2026-11-30 — Preserve guarded targets and current wire annotation semantics
+
+The b109 review corrections keep an embedded modal predicate inside its existing Until prohibition. Prefixed and bare action recognition share the existing directive-boundary license, preserving standalone warnings and independent directives. A partially bound compound withholding target retains its matched administration and emits the established unresolved-target note for the unmatched member; the supported fixture uses a shared prefix condition over two withholding frames.
+
+The condition lexical owner now gives a stateful provider disjunction classifier a local cursor, preserving sticky anchoring and ordinary stateless-provider allocation behavior. RatioRange SimpleQuantity endpoints and their declared annotations use the existing Quantity operator codec, preserving the original extension and restoring current R6 approximation through R5. Occurrence-capped recurrence now uses the established local timing-shorthand identity while unrestricted Q6H retains its standard code.
+
+Existing tests now evaluate the authored dizziness condition, verify ordered stage/R5-sequence/R6-step grouping, and distinguish capped from unrestricted timing codes. Forty-nine unique focused checks pass across the retained initial and corrected-oracle runs; strict source compilation passes. Failed draft-oracle and local typing results remain in the private evidence. No completed candidate qualification or broad independent replay was repeated.

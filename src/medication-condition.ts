@@ -156,6 +156,10 @@ export function conditionSourceLexemes(source: string, start: number, end: numbe
   const text = source.slice(start, end);
   const flags = lexicon.connectors.flags;
   const connectors = new RegExp(lexicon.connectors.source, flags.includes("g") ? flags : flags + "g");
+  // Provider classifiers describe each connector independently. A local copy
+  // keeps global/sticky cursor state out of the registered lexical facts.
+  const disjunction = lexicon.disjunction.global || lexicon.disjunction.sticky
+    ? new RegExp(lexicon.disjunction.source, lexicon.disjunction.flags) : lexicon.disjunction;
   let cursor = 0;
   const appendAtom = (from: number, to: number) => {
     while (from < to && /\s/u.test(text[from])) from++;
@@ -164,8 +168,9 @@ export function conditionSourceLexemes(source: string, start: number, end: numbe
   };
   for (let match = connectors.exec(text); match; match = connectors.exec(text)) {
     appendAtom(cursor, match.index);
+    if (disjunction !== lexicon.disjunction) disjunction.lastIndex = 0;
     result.push({ start: start + match.index, end: start + match.index + match[0].length,
-      operator: lexicon.disjunction.test(match[0].trim()) ? "any" : "all" });
+      operator: disjunction.test(match[0].trim()) ? "any" : "all" });
     cursor = match.index + match[0].length;
   }
   appendAtom(cursor, text.length);
