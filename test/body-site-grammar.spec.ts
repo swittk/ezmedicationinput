@@ -610,6 +610,18 @@ describe("fresh typed site restriction meaning is authoritative", () => {
 });
 
 describe("focused review lexical site identity", () => {
+
+  it("retains an internal-route-only lower-eyelid definition under a focus restriction", () => {
+    const source = "Instill 1 drop inside the left lower eyelid only daily";
+    const parsed = parseSig(source);
+    expect(parsed.fhir.route?.coding?.[0]?.code).toBe(RouteCode["Ophthalmic route"]);
+    expect(parsed.meta.canonical.clauses[0].site?.spatialRelation?.targetText).toBe("left lower eyelid only");
+    expect(parsed.meta.canonical.clauses[0].site?.spatialRelation?.targetCoding).toBeUndefined();
+    expect(formatSig(parsed.fhir, "long", { locale: "en", realizationMode: "normalized" }))
+      .toContain("left lower eyelid only");
+  });
+
+
   it("retains the left-ear target through a locative focus restriction", () => {
     const target = resolveBodySitePhrase("left ear")!;
     const parsed = parseSig("Instill 1 drop inside the left ear only daily");

@@ -36,8 +36,15 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
   // Recognition capabilities survive an adapter that only replaces wording.
   const previous = ADAPTERS.get(locale);
+  let medicationConditions = adapter.medicationConditions ?? previous?.medicationConditions;
+  const calendar = medicationConditions?.calendar;
+  // This cue identifies one exclusion; list-scanning expressions keep their
+  // own global semantics. Normalize once so shared probes cannot consume it.
+  if (calendar?.cue.global) medicationConditions = { ...medicationConditions!,
+    calendar: { ...calendar, cue: new RegExp(calendar.cue.source, calendar.cue.flags.replace("g", "")) }
+  };
   ADAPTERS.set(locale, { ...adapter, locale,
-    medicationConditions: adapter.medicationConditions ?? previous?.medicationConditions,
+    medicationConditions,
     referentIdentity: adapter.referentIdentity ?? previous?.referentIdentity,
     siteCoordination: adapter.siteCoordination ?? previous?.siteCoordination
   });

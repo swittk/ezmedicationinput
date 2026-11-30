@@ -44,6 +44,8 @@ const BODY_SITE_REFINEMENTS: Readonly<Record<string, { broader: string; laterali
   "181178004": { broader: "117590005" }, // External auditory canal -> ear-related structure.
   "368148009": { broader: "127949000", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left elbow -> elbow.
   "368149001": { broader: "127949000", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right elbow -> elbow.
+  "91775009": { broader: "16982005", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left shoulder -> shoulder.
+  "91774008": { broader: "16982005", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right shoulder -> shoulder.
   "36701003": { broader: "72696002", lateralized: true, lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Both knees -> knee.
   "82169009": { broader: "72696002", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left knee -> knee.
   "6757004": { broader: "72696002", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right knee -> knee.
@@ -215,7 +217,12 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding, "system" 
     }
   }
   if (textRefinement && codedRefinement && textRefinement.broader === codedRefinement.broader) {
-    if (!codedRefinement.lateralized) return text;
+    if (!codedRefinement.lateralized) {
+      const laterality = textRefinement.lateralityCode;
+      return laterality && codedText
+        ? codedLaterality ? codedText : bodySiteTextWithLaterality(codedText, laterality) ?? text
+        : text;
+    }
     // A paired refinement can agree with the registered paired broader site.
     const count = definition.administrationTargetCount;
     const codedCount = getBodySiteAdministrationTargetCount({ coding: { ...coding, code: coding.code } });

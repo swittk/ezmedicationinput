@@ -708,10 +708,11 @@ function renderSpatialSiteEnglish(
 
 /** Authored reason text is already complete; only missing wording is composed. */
 function realizeGeneratedPrnReasonEnglish(reason: CanonicalPrnReasonExpr, localizedText: string | undefined): string | undefined {
-  if (reason.text || !reason.spatialRelation && localizedText) return localizedText;
+  if (reason.text) return localizedText;
   const coding = reason.coding;
   const system = coding?.system ?? SNOMED_SYSTEM;
   const findingSite = system === SNOMED_SYSTEM ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
+  if (!reason.spatialRelation && !findingSite && localizedText) return localizedText;
   const definition = coding?.code ? findPrnReasonDefinitionByCoding(system, findingSite?.focusCode ?? coding.code) : undefined;
   const display = definition?.text ?? definition?.coding?.display;
   const text = localizedText ?? (display ? display.charAt(0).toLowerCase() + display.slice(1) : undefined);

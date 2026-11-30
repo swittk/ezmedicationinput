@@ -1575,6 +1575,75 @@ function qualitativeAmountPrefix(
   return undefined;
 }
 
+/** Both registered substances and source-backed vehicles own the same
+ * bounded temporal and locative daughters after their material complement. */
+function finishMixArguments(
+  c: ActionArgumentParseContext, args: AdviceArgument[],
+  materialTailIndex: number, materialTailEnd: number,
+  materialTailRelation: AdviceRelation | undefined,
+  temporalTail: boolean | AdviceArgument[] | undefined
+): ParsedActionArguments {
+  const { parts, segmentEnd, input, offset, options } = c;
+  const locativeTail = !temporalTail && relationHasSemanticClass(materialTailRelation, "locative");
+  let tailRelationIndex = temporalTail ? materialTailIndex : undefined;
+  let targetIndex = locativeTail || temporalTail ? materialTailIndex : -1;
+  let targetEnd = materialTailEnd;
+  let targetRelation = materialTailRelation;
+  while (targetIndex >= 0 && targetIndex + 1 < targetEnd) {
+    let alternativeTime = false;
+    // An overt relation after OR belongs to the same declared Time choice.
+    while (targetEnd < segmentEnd &&
+        coordinationConnectorKind(key(parts[targetEnd - 1])) === "disjunction" &&
+        relationHasGrammarFeature(actionArgumentRelation(key(parts[targetEnd])), "timeComplement")) {
+      alternativeTime = true;
+      const next = relationIndex(parts, targetEnd + 1, segmentEnd, options);
+      targetEnd = next >= 0 ? next : segmentEnd;
+    }
+    // A final temporal daughter retains the ordinary activity/event handoff.
+    // Earlier clocks stay bounded so a later location cannot alter their time.
+    if (targetEnd >= segmentEnd && (relationHasSemanticClass(targetRelation, "temporal") ||
+        targetIndex === materialTailIndex && temporalTail)) {
+      tailRelationIndex = targetIndex;
+      break;
+    }
+    const times = !alternativeTime && targetIndex === materialTailIndex && Array.isArray(temporalTail) ? temporalTail
+      : relationHasGrammarFeature(targetRelation, "timeComplement")
+        ? timeArgumentsFromParts(parts, targetIndex + 1, targetEnd,
+            input, offset, targetRelation, targetEnd, options) : undefined;
+    if (times) {
+      for (const time of times) pushArgument(args, {
+        ...time, relation: time.relation ?? targetRelation,
+        span: time.span ?? rangeFor(parts, targetIndex + 1, targetEnd, offset)
+      });
+    } else if (relationHasSemanticClass(targetRelation, "locative")) {
+      const nominal = argumentFromParts(parts, targetIndex + 1, targetEnd, input, undefined, options);
+      const companion = nominal && quantifiedEntityArgument(parts, targetIndex + 1, targetEnd,
+        input, offset, nominal.role, options, nominal);
+      if (companion) companion.relation = targetRelation;
+      pushArgument(args, companion);
+    } else {
+      const companion = nominalAccompanimentArgument(parts, targetIndex + 1, targetEnd,
+        input, offset, targetRelation, options);
+      if (!companion) {
+        tailRelationIndex = targetIndex;
+        break;
+      }
+      pushArgument(args, companion);
+    }
+    tailRelationIndex = -1;
+    if (targetEnd >= segmentEnd) break;
+    targetIndex = targetEnd;
+    targetRelation = actionArgumentRelation(key(parts[targetIndex]));
+    if (!targetRelation || relationHasGrammarFeature(targetRelation, "conditionalTail")) {
+      tailRelationIndex = targetIndex;
+      break;
+    }
+    const next = relationIndex(parts, targetIndex + 1, segmentEnd, options);
+    targetEnd = next >= 0 ? next : segmentEnd;
+  }
+  return { args, tailRelationIndex };
+}
+
 const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { definition, parts, argumentStart, segmentEnd, input, offset, options, relIndex } = c;
   const tailRelation = c.relationTargetEnd < segmentEnd
@@ -1615,7 +1684,9 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         parts, relIndex + 1, materialEnd, input, offset, role, options);
       if (companion) companion.relation = c.relation;
       pushArgument(args, companion);
-      return { args };
+      return selectedTemporalTail
+        ? finishMixArguments(c, args, c.relationTargetEnd, tailEnd, tailRelation, selectedTemporalTail)
+        : { args };
     }
     return { args: parsedArgs(argumentFromParts(
       parts, argumentStart, materialEnd, input, undefined, options)) };
@@ -1727,63 +1798,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
 
   pushArgument(args, secondary);
   if (precedingLocations) for (const location of precedingLocations) pushArgument(args, location);
-  let tailRelationIndex = temporalTail ? materialTailIndex : undefined;
-  let targetIndex = locativeTail || temporalTail ? materialTailIndex : -1;
-  let targetEnd = materialTailEnd;
-  let targetRelation = materialTailRelation;
-  while (targetIndex >= 0 && targetIndex + 1 < targetEnd) {
-    let alternativeTime = false;
-    // An overt relation after OR belongs to the same declared Time choice.
-    while (targetEnd < segmentEnd &&
-        coordinationConnectorKind(key(parts[targetEnd - 1])) === "disjunction" &&
-        relationHasGrammarFeature(actionArgumentRelation(key(parts[targetEnd])), "timeComplement")) {
-      alternativeTime = true;
-      const next = relationIndex(parts, targetEnd + 1, segmentEnd, options);
-      targetEnd = next >= 0 ? next : segmentEnd;
-    }
-    // A final temporal daughter retains the ordinary activity/event handoff.
-    // Earlier clocks stay bounded so a later location cannot alter their time.
-    if (targetEnd >= segmentEnd && (relationHasSemanticClass(targetRelation, "temporal") ||
-        targetIndex === materialTailIndex && temporalTail)) {
-      tailRelationIndex = targetIndex;
-      break;
-    }
-    const times = !alternativeTime && targetIndex === materialTailIndex && Array.isArray(temporalTail) ? temporalTail
-      : relationHasGrammarFeature(targetRelation, "timeComplement")
-        ? timeArgumentsFromParts(parts, targetIndex + 1, targetEnd,
-            input, offset, targetRelation, targetEnd, options) : undefined;
-    if (times) {
-      for (const time of times) pushArgument(args, {
-        ...time, relation: time.relation ?? targetRelation,
-        span: time.span ?? rangeFor(parts, targetIndex + 1, targetEnd, offset)
-      });
-    } else if (relationHasSemanticClass(targetRelation, "locative")) {
-      const nominal = argumentFromParts(parts, targetIndex + 1, targetEnd, input, undefined, options);
-      const companion = nominal && quantifiedEntityArgument(parts, targetIndex + 1, targetEnd,
-        input, offset, nominal.role, options, nominal);
-      if (companion) companion.relation = targetRelation;
-      pushArgument(args, companion);
-    } else {
-      const companion = nominalAccompanimentArgument(parts, targetIndex + 1, targetEnd,
-        input, offset, targetRelation, options);
-      if (!companion) {
-        tailRelationIndex = targetIndex;
-        break;
-      }
-      pushArgument(args, companion);
-    }
-    tailRelationIndex = -1;
-    if (targetEnd >= segmentEnd) break;
-    targetIndex = targetEnd;
-    targetRelation = actionArgumentRelation(key(parts[targetIndex]));
-    if (!targetRelation || relationHasGrammarFeature(targetRelation, "conditionalTail")) {
-      tailRelationIndex = targetIndex;
-      break;
-    }
-    const next = relationIndex(parts, targetIndex + 1, segmentEnd, options);
-    targetEnd = next >= 0 ? next : segmentEnd;
-  }
-  return { args, tailRelationIndex };
+  return finishMixArguments(c, args, materialTailIndex, materialTailEnd, materialTailRelation, temporalTail);
 };
 function medicationCourseTargetFromParts(
   parts: Lexeme[], start: number, end: number, input: string, offset: number, options?: ParseOptions

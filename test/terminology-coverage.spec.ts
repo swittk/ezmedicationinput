@@ -893,6 +893,29 @@ describe("review65 anatomical selection and spatial carriers", () => {
     expect(JSON.stringify(options)).toBe(beforeOptions);
   });
 
+
+  it.each(["left", "right"] as const)("selects the exact %s shoulder from a coded bilateral target", side => {
+    const source = "Apply to both shoulders daily; skip the " + side + "-shoulder dose on Fridays";
+    const options: ParseOptions = { siteCodeMap: { "both shoulders": {
+      text: "both shoulders", coding: { system: SNOMED, code: "16982005:272741003=51440002" }
+    } } };
+    const parsed = parsePublicSig(source, options);
+    const codes = { left: "91775009", right: "91774008" };
+    for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(2);
+      for (const member of ["left", "right"] as const) {
+        const row = rows.find(row => row.site?.coding?.[0].code === codes[member])!;
+        expect(row?.site?.text).toBe(member + " shoulder");
+        expect(formatSig(row, "long", { locale: "en" })).toContain(member + " shoulder");
+        expect(formatSig(row, "long", { locale: "th" })).toContain(member === "left" ? "ไหล่ซ้าย" : "ไหล่ขวา");
+        if (member === side) expect(row.timing?.repeat?.dayOfWeek).toEqual(["mon", "tue", "wed", "thu", "sat", "sun"]);
+        else expect(row.timing?.repeat?.dayOfWeek).toBeUndefined();
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it.each(pairedSites)("keeps an unselected bilateral $one administration intact", ({ many, both }) => {
     const parsed = parsePublicSig("Apply to both " + many + " daily");
     expect(parsed.fhir).toHaveLength(1);
@@ -920,6 +943,8 @@ describe("review65 anatomical selection and spatial carriers", () => {
   });
 
   it.each([
+    { text: "both ears", code: "181178004", en: "both ear canals", th: "ช่องหูทั้งสองข้าง" },
+    { text: "both eyes", code: "81745001", en: "both eyes", th: "ตาทั้งสองข้าง" },
     { text: "left ear", code: "181178004", en: "left ear canal", th: "ช่องหูซ้าย" },
     { text: "right ear", code: "181178004", en: "right ear canal", th: "ช่องหูขวา" },
     { text: "ear canal", code: "89644007", en: "left ear canal", th: "ช่องหูซ้าย" },

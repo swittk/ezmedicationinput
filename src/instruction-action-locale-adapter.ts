@@ -595,7 +595,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     case "object-duration": {
       const object = c.theme && c.site ? siteRelationObject(c) : c.theme ?? c.site;
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ? ` ${object}` : ""}${c.duration ? ` for ${c.duration}` : ""}${time ? ` ${time}` : ""}`;
+      return `${c.label}${object ? ` ${object}` : ""}${renderEnglishAccompaniment(c)}${c.duration ? ` for ${c.duration}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "object-time": {
       const object = c.theme ?? c.site;
@@ -757,7 +757,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "object-duration": {
       const object = c.theme && c.site ? siteRelationObject(c) : c.theme ?? c.site;
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ?? ""}${c.duration ? ` ${c.duration}` : ""}${time ?? ""}`;
+      return `${c.label}${object ?? ""}${renderThaiAccompaniment(c)}${c.duration ? ` ${c.duration}` : ""}${time ?? ""}`;
     }
     case "object-time": {
       const object = c.theme ?? c.site;

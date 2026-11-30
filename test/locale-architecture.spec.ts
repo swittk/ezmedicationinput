@@ -1,3 +1,4 @@
+import { planBoundaries } from "../src/regimen/planner";
 import { realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { getPrimitiveTranslation } from "../src/fhir-translations";
@@ -870,5 +871,62 @@ describe("coded route fallback without Thai specialization", () => {
     }
     expect(projected.fhir[0].route).toEqual(route);
     expect(projected.fhirNext.step[0].component[0].route).toEqual(route);
+  });
+});
+
+
+describe("typed spatial administration and coded reasons", () => {
+  it.each([undefined, "Pain", "Pain at ear"])("retains the coded finding site alongside Coding.display %s", display => {
+    const reason = { coding: [{ system: "http://snomed.info/sct",
+      code: buildSnomedFindingSitePostcoordinationCode("22253000", "117590005"), ...(display ? { display } : {}) }] };
+    const row: FhirDosage = { asNeeded: true, asNeededFor: [reason] };
+    for (const input of [row, JSON.parse(JSON.stringify(toDosageDetails([row])))]) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Use the medication as needed for pain at ear.");
+      expect(formatSig(input, "short", { locale: "en" })).toBe("PRN pain at ear");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor).toEqual([reason]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("includes a spatial-only R6 site alongside authored administration directions", () => {
+    const relation = buildBodySiteSpatialRelationExtension({ relationText: "behind", targetText: "left ear",
+      targetCoding: { system: "http://snomed.info/sct", code: "89644007" } })!;
+    const site = { extension: [relation, { url: "urn:clinic:site-note", valueString: "retain wrapper annotation" }] };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{ text: "Apply a thin layer", site }] }] };
+    const before = JSON.stringify(input);
+    const native = importCanonicalCourse(input), output = projectCanonicalCourse(native);
+    for (const source of [input, native, JSON.parse(JSON.stringify(output.fhirNext))]) {
+      expect(formatSig(source, "long", { locale: "en", realizationMode: "normalized" })).toContain("behind the left ear");
+      expect(formatSig(source, "long", { locale: "en", realizationMode: "normalized" })).toContain("Apply a thin layer");
+      expect(formatSig(source, "long", { locale: "th", realizationMode: "normalized" })).toContain("ด้านหลังหูซ้าย");
+      expect(projectCanonicalCourse(importCanonicalCourse(source)).fhirNext.step![0].component[0].site).toEqual(site);
+    }
+    expect(formatSig({ step: [{ component: [{ text: "Apply a thin layer" }] }] }, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Apply a thin layer");
+    expect(JSON.stringify(input)).toBe(before);
+  });
+});
+
+
+describe("registered calendar cue semantics", () => {
+  it.each(["iu", "giu"])("keeps a single-search calendar claim with cue flags %s", flags => {
+    const original = getAdviceLocaleAdapter("en");
+    const source = "Take 1 tablet daily except Mondays and Fridays";
+    const expected = planBoundaries(source).claims.filter(claim => claim.kind === "calendar-exclusion");
+    expect(expected).toHaveLength(1);
+    const cue = new RegExp("\\bexcept\\b", flags);
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: { ...original.medicationConditions!,
+        calendar: { ...original.medicationConditions!.calendar, cue } } });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(planBoundaries(source).claims.filter(claim => claim.kind === "calendar-exclusion")).toEqual(expected);
+        const parsed = parseSig(source);
+        expect(parsed.fhir).toHaveLength(1);
+        expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.excludedWeekdays).toEqual(["mon", "fri"]);
+      }
+      expect(cue.lastIndex).toBe(0);
+    } finally { registerAdviceLocaleAdapter(original); }
   });
 });

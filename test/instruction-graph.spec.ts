@@ -10204,3 +10204,77 @@ describe("review e082 instruction argument ownership", () => {
     expect(realizeInstructionGraph(graph, "en", { position: "post", preferSourceText: false })?.toLowerCase()).toBe("take 1 tablet");
   });
 });
+
+
+describe("registered advice and instruction constituent retention", () => {
+  it.each(["after light meal", "after light meals"])("retains the complete registered meal nominal: %s", source => {
+    const instructions = parseAdditionalInstructions(source, { start: 0, end: source.length });
+    const frames = instructions.flatMap(instruction => instruction.frames);
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toMatchObject({ relation: AdviceRelation.After, args: [
+      { role: AdviceArgumentRole.MealState, text: source.slice(6), conceptId: "light_meal" }
+    ] });
+    expect(instructions[0].text).toContain("light");
+  });
+
+  it.each(["applesauce", "water"])("retains a bounded clock and container beside the mixing vehicle %s", vehicle => {
+    const source = "Mix the powder with " + vehicle + " at 08:00 in a cup";
+    const parsed = parsePublicSig(source);
+    const actions = parseInstructionActions(source);
+    expect(actions).toHaveLength(1);
+    expect(actions[0].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: vehicle, relation: AdviceRelation.With }),
+      expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "08:00:00", relation: AdviceRelation.On,
+        span: { start: source.indexOf("08:00"), end: source.indexOf("08:00") + 5 } }),
+      expect.objectContaining({ text: "a cup", relation: AdviceRelation.In })
+    ]));
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain(vehicle);
+      expect(text).toContain("in a cup");
+      expect(text).toMatch(/\bat 08:00(?::00)?\b/u);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("preserves configured fixed and contextual action component annotations", () => {
+    const components: NonNullable<import("../src/types").MedicationInstructionActionDefinition["semanticComponents"]> = [
+      { role: "technique", coding: { system: "urn:clinic:technique", code: "rinse-technique" },
+        sourceId: "fixed-technique", sourceExtensions: [{ url: "urn:clinic:component-note", valueString: "fixed note" }] },
+      { role: "target-site", coding: { system: "urn:clinic:site", code: "wound" },
+        sourceId: "wound-target", sourceExtensions: [{ url: "urn:clinic:component-note", valueString: "context note" }] }
+    ];
+    const definition = { ...getMedicationInstructionAction("rinse")!, semanticComponents: [components[0]],
+      contextualSemanticComponents: [{ whenArgument: { normalized: "wound" }, component: components[1] }] };
+    const options: ParseOptions = { instructionActionMap: { "clinic rinse": definition } };
+    const before = JSON.stringify(options);
+    const actions = parseInstructionActions("Clinic rinse the wound", 0, options);
+    expect(actions[0].predicate.semanticComponents).toEqual(components);
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({ sourceText: "", actions })!] };
+    const r6 = toDosageDetails([row]);
+    for (const item of [row, ...r6.step.flatMap(step => step.component), ...toFhirR5Dosages(r6)])
+      expect(parseInstructionGraphExtension(item.extension)!.actions[0].predicate.semanticComponents).toEqual(components);
+    expect(JSON.stringify(options)).toBe(before);
+  });
+
+  it("realizes a supplied press instrument beside its object and duration", () => {
+    const frame: AdviceFrame = { ...parseInstructionActions("Press the punctum for 1 minute")[0], sourceText: "",
+      relation: AdviceRelation.With, args: [
+        { role: AdviceArgumentRole.Object, text: "punctum", normalized: "punctum", i18n: { en: "the punctum", th: "รูเปิดท่อน้ำตา" } },
+        { role: AdviceArgumentRole.Site, text: "finger", normalized: "finger", relation: AdviceRelation.With,
+          i18n: { en: "a finger", th: "นิ้วมือ" } },
+        { role: AdviceArgumentRole.Duration, text: "1 minute", quantity: { value: 1, unit: "min" } }
+      ] };
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame] })!] };
+    const before = JSON.stringify(row);
+    for (const input of [JSON.parse(JSON.stringify(row)), JSON.parse(JSON.stringify(toDosageDetails([row])))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Press the punctum with a finger for 1 minute.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("กดรูเปิดท่อน้ำตาด้วยนิ้วมือ 1 นาที.");
+    }
+    expect(JSON.stringify(row)).toBe(before);
+  });
+});

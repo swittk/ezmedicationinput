@@ -225,7 +225,7 @@ export function canonicalClauseHasAdministrationSemantics(clause: CanonicalSigCl
   return Boolean(
     clause.method?.coding?.code || clause.method?.text ||
     clause.route?.code || clause.route?.text ||
-    clause.site?.coding?.code || clause.site?.text ||
+    clause.site?.coding?.code || clause.site?.text || clause.site?.spatialRelation ||
     clause.dose?.value !== undefined || clause.dose?.range || clause.dose?.unit ||
     clause.prn?.enabled || hasSchedule
   );

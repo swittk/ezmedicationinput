@@ -150,7 +150,7 @@ function cloneCoding(coding: FhirCoding | undefined): FhirCoding | undefined {
 export function cloneMedicationInstructionActionSemanticComponents(
   components: MedicationInstructionActionDefinition["semanticComponents"]
 ): MedicationInstructionActionDefinition["semanticComponents"] {
-  return components?.map(part => ({ role: part.role, coding: cloneCoding(part.coding)! }));
+  return components?.map(part => ({ ...part, coding: cloneCoding(part.coding)! }));
 }
 
 export function cloneMedicationInstructionActionRealizerConfig(
@@ -192,7 +192,7 @@ function cloneContextualSemanticComponents(
 ): MedicationInstructionActionDefinition["contextualSemanticComponents"] {
   return rules?.map(rule => ({
     whenArgument: { ...rule.whenArgument },
-    component: { role: rule.component.role, coding: cloneCoding(rule.component.coding)! }
+    component: { ...rule.component, coding: cloneCoding(rule.component.coding)! }
   }));
 }
 
@@ -241,7 +241,7 @@ export function medicationInstructionActionSemanticComponentsForArgs(
       part.coding.system === rule.component.coding.system &&
       part.coding.code === rule.component.coding.code)) continue;
     combined.push({
-      role: rule.component.role, coding: cloneCoding(rule.component.coding)!
+      ...rule.component, coding: cloneCoding(rule.component.coding)!
     });
   }
   return combined.length ? combined : undefined;

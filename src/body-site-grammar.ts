@@ -272,7 +272,7 @@ function modifiedBodySiteDefinition(
     if (!allowAttributiveInheritance && !prefix.every(word => BODY_SITE_POSTPOSITIVE_MODIFIERS.has(word))) continue;
     const head = words.slice(start, end).join(" ");
     const definition = lookupDefinitionForCanonical(head, customSiteMap);
-    if (definition?.coding?.code || definition?.routeHint) return {
+    if (definition?.coding?.code || definition?.routeHint || definition?.internalRouteHint) return {
       canonical: head, definition,
       modifiers: [...prefix, ...words.slice(end)]
     };
