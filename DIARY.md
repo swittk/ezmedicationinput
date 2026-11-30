@@ -17499,3 +17499,14 @@ The existing Thai Apply selector now recognizes the registered transdermal-patch
 The existing route vocabulary now includes the exact conventional label “for ophthalmic use.” Fresh R5/native/R6 previews select the Thai eye-drop verb and route phrase, while the original FHIR text and primitive annotations remain intact. The existing qualified-head handling preserves unknown qualifiers; unrelated containing phrases remain authored text, and explicit route codes retain precedence. Shared route matching is unchanged.
 
 All 12 selected tests pass. Patch validation remains at the typed-frame and normalized-graph owner; additional advice-only clause-lowering observations are retained separately as diagnostics. Full candidate qualification remains separate.
+
+
+## 2026-11-30 — Respect capacity windows, weight dimensions and fixed stage independence
+
+Untimed PRN supply now intersects the existing capacity intervals with the authored clock window. An overnight window remains owned by its opening weekday; exclusive and inclusive closing instants retain their distinct meaning. Finite count-only allowances take the same window path. This does not invent due timestamps or change the authored recurrence, and the existing rolling-cap owner still spends prior use.
+
+Weight resolution trims only its calculation label before recognizing the per-kilogram dimension. A padded uncoded mg/kg label at 70 kg yields the intended 70 mg; a coded UCUM mg dimension remains 1 mg despite a per-kilogram display. Both wire projections preserve the exact original quantities and labels.
+
+The existing maximum-supply planner can now compare independent member clock plans across stages whose authored treatment-relative starts and ends do not depend on prior completion. The two-stage repeating fixture supplies the feasible 1+2=3 tablets while keeping its authored 06:30/noon due clocks. Course/stage shared policies, shared counts and phase dependencies retain the existing joint-plan decision. No alternative solver was introduced.
+
+Sixteen focused new cases first produced seven failures and nine opposing passes. All sixteen now pass through fresh R5, native and R6 views where applicable; nine existing independent/shared-cap controls also pass, for 25 selected executions. Skipped tests receive no pass credit. These source checks precede exact integrated qualification and practical performance assessment.

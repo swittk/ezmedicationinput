@@ -2079,8 +2079,12 @@ function maximumUnscheduledCapCount(
   const excluded = new Set<string>(getDosageExcludedWeekdays(dosage));
   const dates = new Set(getDosageExcludedDates(dosage));
   const dayCondition = getDosageCalendarDayCondition(dosage);
+  const clockWindow = getTimingClockWindow(repeat);
+  const windowStart = clockWindow && normalizeClock(clockWindow.start);
+  const windowEnd = clockWindow && normalizeClock(clockWindow.end);
+  const overnight = windowStart !== undefined && windowEnd !== undefined && windowEnd < windowStart;
   // An unrestricted finite allowance needs no calendar traversal or placement.
-  if (!cap && !quantityCaps.length && !allocations && !activeWindows &&
+  if (!cap && !quantityCaps.length && !allocations && !activeWindows && !clockWindow &&
       !allowed.size && !excluded.size && !dates.size && !dayCondition && !repeat?.monthDays?.length)
     return remaining;
   const ranges: Array<{
@@ -2104,6 +2108,8 @@ function maximumUnscheduledCapCount(
     const stopAt = new Date(Math.min(+end, window.end));
     const ordinal = repeat ? resolveCalendarDaySelection(repeat, begin, timeZone) : undefined;
     let day = startOfLocalDay(begin, timeZone);
+    // An overnight window belongs to its opening date, including its weekday.
+    if (overnight) day = addLocalDays(day, -1, timeZone);
     while (day < stopAt) {
       const next = addLocalDays(day, 1, timeZone);
       if (
@@ -2115,20 +2121,27 @@ function maximumUnscheduledCapCount(
           options.evaluateCondition(dayCondition, formatZonedIso(new Date(Math.max(+begin, +day)), timeZone)) ===
             true)
       ) {
-        const start = Math.max(+begin, +day),
-          stop = Math.min(+stopAt, +next);
-        if (!cap || quantityCaps.length || allocations || rollingOccurrence) {
-          const previous = intervals[intervals.length - 1];
-          if (activeWindows && previous && previous.quota === quota?.id && previous.end >= start)
-            previous.end = Math.max(previous.end, stop);
-          else intervals.push({ start, end: stop, ...(quota ? { quota: quota.id } : {}) });
-        }
-        if (cap && !rollingOccurrence) {
-          const first = occurrenceCapBucketIndex(new Date(start), cap, timeZone);
-          const last = occurrenceCapBucketIndex(new Date(stop - 1), cap, timeZone);
-          const previous = ranges[ranges.length - 1];
-          if (previous && first <= previous.last + 1) previous.last = Math.max(previous.last, last);
-          else ranges.push({ first, last });
+        const opening = windowStart === undefined ? day : makeZonedDateFromDay(day, timeZone, windowStart);
+        const closing = windowEnd === undefined ? next
+          : makeZonedDateFromDay(overnight ? next : day, timeZone, windowEnd);
+        if (opening && closing) {
+          const start = Math.max(+begin, +opening);
+          const stop = Math.min(+stopAt, +closing + (clockWindow?.endInclusive ? 1 : 0));
+          if (start < stop) {
+            if (!cap || quantityCaps.length || allocations || rollingOccurrence) {
+              const previous = intervals[intervals.length - 1];
+              if (activeWindows && previous && previous.quota === quota?.id && previous.end >= start)
+                previous.end = Math.max(previous.end, stop);
+              else intervals.push({ start, end: stop, ...(quota ? { quota: quota.id } : {}) });
+            }
+            if (cap && !rollingOccurrence) {
+              const first = occurrenceCapBucketIndex(new Date(start), cap, timeZone);
+              const last = occurrenceCapBucketIndex(new Date(stop - 1), cap, timeZone);
+              const previous = ranges[ranges.length - 1];
+              if (previous && first <= previous.last + 1) previous.last = Math.max(previous.last, last);
+              else ranges.push({ first, last });
+            }
+          }
         }
       }
       day = next;
@@ -8075,7 +8088,7 @@ function prepareMeasuredDose(
 }
 function weightResolvedQuantity(quantity: CanonicalMeasure, weight: number): CanonicalMeasure {
   const unit = getCodedCalculationUnit(quantity) ?? getDoseQuantityUnit(quantity, false);
-  const perKg = unit.match(/^(.+?)\/kg$/i);
+  const perKg = unit.trim().match(/^(.+?)\/kg$/i);
   return perKg && quantity.value !== undefined ? {
     ...quantity, value: roundCalculatedUnits(quantity.value * weight),
     unit: perKg[1], code: quantity.code ? perKg[1] : undefined,
@@ -9053,25 +9066,29 @@ function largerSupplyPlan(
       "Alternative supply plans have incompatible quantity units; provide a product strength before comparing them.");
   return comparable > first.total.totalUnits ? second : first;
 }
-/** A single parallel stage with independently owned limits can choose each
- * member's feasible clock plan separately. Shared caps and phase dependencies
- * couple those choices and must retain a joint course plan. */
+/** Independently bounded stages and members can choose their feasible clock
+ * plans separately. Shared caps and phase dependencies retain a joint plan. */
 function hasIndependentClockAlternatives(course: CanonicalCourse, zone: string, anchor: Date): boolean {
-  if (course.stages.length !== 1 || course.safety) return false;
-  const stage = course.stages[0];
-  if (stage.safety || stage.administrations.length < 2) return false;
-  // An explicit stage end fixes every repetition window independently of
-  // its members' clock choices. Count-completed repeated steps remain joint.
-  if (!stage.end && stage.count !== undefined && stage.count !== 1) return false;
+  if (course.safety) return false;
+  const parallelOnly = course.stages.length === 1;
   const repeatedCycles = course.cycleInterval && course.cycleCount !== 1;
-  for (const member of stage.administrations) {
-    if (member.phasePredecessors?.length || member.schedule?.recurrence?.sharedCount) return false;
-    // Fixed cycle starts and member-local duration caps remain independent
-    // even when those windows overlap. An unbounded member may instead use
-    // the shared completion horizon, so retain its joint plan.
-    if (!stage.end && repeatedCycles && !resolveRepeatDurationCapEnd(member, anchor, zone)) return false;
+  let members = 0;
+  for (const stage of course.stages) {
+    if (stage.safety) return false;
+    // Separate stages must have authored windows independent of prior completion.
+    if (!parallelOnly && (!stage.start || !stage.end ||
+        stage.start.anchor !== "treatment-start" && stage.start.anchor !== "treatment-day-start" ||
+        stage.end.anchor !== "treatment-start" && stage.end.anchor !== "treatment-day-start")) return false;
+    if (!stage.end && stage.count !== undefined && stage.count !== 1) return false;
+    members += stage.administrations.length;
+    for (const member of stage.administrations) {
+      if (member.phasePredecessors?.length || member.schedule?.recurrence?.sharedCount) return false;
+      // Unbounded members may use a shared completion horizon. Fixed local
+      // duration caps keep the existing parallel-cycle independence.
+      if (!stage.end && repeatedCycles && !resolveRepeatDurationCapEnd(member, anchor, zone)) return false;
+    }
   }
-  return true;
+  return members > 1;
 }
 /** Compare feasible supply plans; inferred upper-frequency clocks cannot
  * erase larger authored-clock quantities in a short query window. */

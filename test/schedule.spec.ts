@@ -8679,3 +8679,94 @@ describe("infusion duration explanations follow the accepted quantity", () => {
     }
   });
 });
+
+
+describe("a8e review execution window and unit ownership", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const forms = (dosage: FhirDosage) => [[fresh(dosage)], importCanonicalCourse([fresh(dosage)]),
+    { step: [{ component: [fresh(dosage)] }] } as FhirR6DosageInstruction];
+  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC" };
+  const clockWindow = (start: string, end: string, endInclusive = false) => ({
+    url: "urn:ezmedicationinput:StructureDefinition:medication-timing-clock-window",
+    extension: [{ url: "start", valueTime: start }, { url: "end", valueTime: end }, { url: "endInclusive", valueBoolean: endInclusive }],
+  });
+  const cap = { url: "urn:ezmedicationinput:StructureDefinition:medication-timing-occurrence-cap", extension: [
+    { url: "max", valueInteger: 2 }, { url: "period", valueQuantity: { value: 1, unit: "d", system: "http://unitsofmeasure.org", code: "d" } },
+  ] };
+  const windows: Array<{ name: string; start: string; end: string; from: string; total: number;
+    days?: FhirDayOfWeek[]; prior?: string[]; countOnly?: boolean; endInclusive?: boolean }> = [
+    { name: "after the window", start: "08:00:00", end: "20:00:00", from: "2027-01-04T21:00:00Z", total: 0 },
+    { name: "before the window", start: "08:00:00", end: "20:00:00", from: "2027-01-04T05:00:00Z", total: 0 },
+    { name: "inside the window", start: "08:00:00", end: "20:00:00", from: "2027-01-04T09:00:00Z", total: 2 },
+    { name: "remaining rolling allowance", start: "08:00:00", end: "20:00:00", from: "2027-01-04T09:00:00Z", prior: ["2027-01-04T08:30:00Z"], total: 1 },
+    { name: "Monday overnight window on Tuesday", start: "20:00:00", end: "08:00:00", from: "2027-01-05T02:00:00Z", days: [FhirDayOfWeek.Monday], total: 2 },
+    { name: "outside selected overnight weekday", start: "20:00:00", end: "08:00:00", from: "2027-01-05T21:00:00Z", days: [FhirDayOfWeek.Monday], total: 0 },
+    { name: "exclusive closing instant", start: "08:00:00", end: "20:00:00", from: "2027-01-04T20:00:00Z", total: 0 },
+    { name: "inclusive closing instant", start: "08:00:00", end: "20:00:00", from: "2027-01-04T20:00:00Z", endInclusive: true, total: 2 },
+    { name: "finite count outside window", start: "08:00:00", end: "20:00:00", from: "2027-01-04T21:00:00Z", countOnly: true, total: 0 },
+  ];
+  it.each(windows)("clips untimed PRN capacity: $name", fixture => {
+    const dosage: FhirDosage = { asNeeded: true, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { repeat: {
+      boundsPeriod: { start: "2027-01-04", end: "2027-01-07" }, dayOfWeek: fixture.days,
+      ...(fixture.countOnly ? { count: 1 } : {}),
+      extension: [clockWindow(fixture.start, fixture.end, fixture.endInclusive), ...(fixture.countOnly ? [] : [cap])],
+    } } };
+    for (const input of forms(dosage)) {
+      const before = JSON.stringify(input), options = { ...query, from: fixture.from, priorDoseTimes: fixture.prior };
+      expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual([]);
+      expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 2, durationUnit: Unit.Hour }))
+        .toMatchObject({ totalUnits: fixture.total, unit: "tab" });
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.clockWindow)
+        .toEqual({ start: fixture.start, end: fixture.end, endInclusive: fixture.endInclusive ?? false });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each([
+    { name: "plain weight unit", quantity: { value: 1, unit: "mg/kg" }, total: 70 },
+    { name: "padded weight label", quantity: { value: 1, unit: " mg/kg " }, total: 70 },
+    { name: "coded mass over display", quantity: { value: 1, unit: "mg/kg ", system: "http://unitsofmeasure.org", code: "mg" }, total: 1 },
+  ])("resolves calculation units without rewriting $name", fixture => {
+    const dosage: FhirDosage = { doseAndRate: [{ doseQuantity: fixture.quantity }], timing: { event: ["2027-01-04T08:00:00Z"] } };
+    for (const input of forms(dosage)) {
+      const before = JSON.stringify(input);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: Unit.Day, patientWeightKg: 70 }))
+        .toMatchObject({ totalUnits: fixture.total, unit: "mg" });
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(projected.fhir[0].doseAndRate![0].doseQuantity).toEqual(fixture.quantity);
+      expect(projected.fhirNext.step[0].component[0].doseAndRate![0].doseQuantity).toEqual(fixture.quantity);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("a8e review independent fixed-stage clock plans", () => {
+  const measure = (value: number, code: "d" | "h") => ({ value, unit: code, system: "http://unitsofmeasure.org", code });
+  const fixed = (hour: number): FhirR6RelativeTime => ({
+    contextCode: { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] },
+    offsetDuration: measure(hour, "h"),
+  });
+  const stage = (start: number, end: number, clock: string) => ({ start: fixed(start), end: fixed(end), component: [{
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, frequencyMax: 2, period: 1, periodUnit: Unit.Day, timeOfDay: [clock] } },
+    safety: { doseLimit: [{ scope: "period" as const, valueQuantity: { value: 4, unit: "tab" }, period: measure(24, "h") }] },
+  }] });
+  it.each([
+    { name: "independent repeating stages", cycle: true, selected: [0, 1], total: 3 },
+    { name: "first isolated stage", cycle: true, selected: [0], total: 1 },
+    { name: "second isolated stage", cycle: true, selected: [1], total: 2 },
+    { name: "same fixed stages without repetition", cycle: false, selected: [0, 1], total: 3 },
+  ])("uses the feasible maximum for $name", fixture => {
+    const all = [stage(6, 7, "06:30:00"), stage(7, 21, "12:00:00")];
+    const source: FhirR6DosageInstruction = { ...(fixture.cycle ? { repeatCycle: measure(1, "d") } : {}), step: fixture.selected.map(index => all[index]) };
+    const native = importCanonicalCourse(source), projection = projectCanonicalCourse(native);
+    for (const input of [source, native, JSON.parse(JSON.stringify(projection.fhir)) as FhirDosage[]]) {
+      const before = JSON.stringify(input), query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC" };
+      expect(nextDueDoses(input, { ...query, limit: fixture.selected.length }).map(at => new Date(at).toISOString()))
+        .toEqual(fixture.selected.map(index => "2027-01-04T" + (index === 0 ? "06:30:00" : "12:00:00") + ".000Z"));
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: fixture.total, unit: "tab", quantityKind: "maximum" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
