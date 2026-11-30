@@ -17526,3 +17526,10 @@ Whole-week and normalized month/year windows now offer their opening clock to th
 Both ordinary execution and finite-count history use the same calendar path. The existing private origin, eligibility, deferred quantity allowance and recorded-use context is forwarded without new public options or quota state. Exact opening and closing endpoints remain required before an allowance is spent; daily, subday and fractional elapsed windows keep their current loop.
 
 The focused red run had six failures and one passing unused-PRN control. All 23 selected cases now pass: ten added cases and thirteen existing daily, subday, calendar, fractional, DST and history controls. Native and fresh R5/R6 preserve dose, cadence, window and caller inputs. The late two-dose query retains its second weekly dose, ranged supply shares the same allowance, and recorded PRN use consumes that allowance without inferring unused past opportunities. Three endpoint preservation controls also passed before the source change.
+
+
+## 2026-11-30 — Align retained alcohol tests with the authored action
+
+The complete 828f54a qualification preserved five normal-suite failures, including two older tests that still required “Do not take with alcohol” to become general alcohol avoidance. Those expectations contradicted the accepted I1 action/relation distinction. The PRN-tail oracle now requires the exact uncoded coadministration prohibition after its pain reason. The R5/R6/native polarity table separately requires that negative instruction in both English and Thai, while affirmative Avoid and negative Drink retain their avoidance code.
+
+All nine selected tests pass after the assertion correction. This changes no production code and does not relax the requirement to retain the prohibition. The remaining Thai clock and new route-alias integration failures are handled separately before the next exact qualification; the failed 828f54a receipt remains unchanged.

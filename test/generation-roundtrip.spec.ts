@@ -5566,7 +5566,7 @@ describe("alcohol advice action and polarity in current projections", () => {
     { source: "Avoid alcohol", avoidance: true },
     { source: "No alcohol", avoidance: true },
     { source: "Do not drink alcohol", avoidance: true },
-    { source: "Do not take with alcohol", avoidance: true },
+    { source: "Do not take with alcohol", avoidance: false },
     { source: "Drink alcohol", avoidance: false },
     { source: "Take with alcohol", avoidance: false }
   ])("preserves authored alcohol polarity in standard rows and previews: $source", ({ source, avoidance }) => {
@@ -5595,9 +5595,13 @@ describe("alcohol advice action and polarity in current projections", () => {
         expect(th).toMatch(/งด|หลีกเลี่ยง|ห้าม/u);
       } else {
         expect(en).not.toMatch(/avoid alcohol|do not drink alcohol/iu);
-        expect(th).not.toMatch(/งด|หลีกเลี่ยง|ห้าม/u);
+        expect(th).not.toMatch(/งด|หลีกเลี่ยง/u);
+        if (source !== "Do not take with alcohol") expect(th).not.toMatch(/ห้าม/u);
       }
-      if (source === "Drink alcohol") {
+      if (source === "Do not take with alcohol") {
+        expect(en).toMatch(/do not take with alcohol/iu);
+        expect(th).toMatch(/ห้าม.*ร่วมกับ.*แอลกอฮอล์/u);
+      } else if (source === "Drink alcohol") {
         expect(en).toBe("Drink alcohol.");
         expect(th).toBe("ดื่มแอลกอฮอล์.");
       } else if (source === "Take with alcohol") {

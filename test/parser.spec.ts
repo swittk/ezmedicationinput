@@ -3906,16 +3906,17 @@ describe("parseSig core scenarios", () => {
     }
   });
 
-  it("codes negated alcohol-advice tails after PRN reasons", () => {
+  it("retains a coadministration prohibition after a PRN reason", () => {
     const result = parseSig("take 1 tab po prn pain, do not take with alcohol", {
       context: TAB_CONTEXT
     });
 
     expect(result.fhir.asNeededFor?.[0]?.coding?.[0]?.code).toBe("22253000");
-    expect(result.fhir.additionalInstruction?.[0]?.coding?.[0]?.code).toBe("419822006");
-    expect(result.meta.normalized.additionalInstructions?.[0]?.coding?.code).toBe("419822006");
+    expect(result.fhir.additionalInstruction?.[0]?.coding).toBeUndefined();
+    expect(result.meta.normalized.additionalInstructions?.[0]?.coding).toBeUndefined();
+    expect(result.fhir.additionalInstruction?.[0]?.text).toBe("Do not take with alcohol");
     expect(result.meta.leftoverText).toBeUndefined();
-    expect(result.longText).toBe("Take 1 tablet orally as needed for pain. Avoid alcoholic drinks.");
+    expect(result.longText).toBe("Take 1 tablet orally as needed for pain. Do not take with alcohol.");
   });
 
   it("normalizes uncoded affirmative relation tails through generic advice frames", () => {
