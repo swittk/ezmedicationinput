@@ -7742,11 +7742,17 @@ describe("parser whole-clause formatter source defaults", () => {
     expect(parsed.longText).toBe("LONG"); expect(parsed.shortText).toBe("SHORT");
     expect(long).toHaveBeenCalledTimes(1); expect(short).toHaveBeenCalledTimes(1);
   });
-  it("retains explicit roundtrip source preference for a rich authored clause", () => {
-    const callback = vi.fn(() => "CLINIC");
+  it("offers the selected roundtrip source to the whole-clause override", () => {
+    const callback = vi.fn((context: Parameters<NonNullable<NonNullable<FormatOptions["i18n"]>["formatLong"]>>[0]) => {
+      expect(context.clause.rawText).toBe(capped);
+      expect(context.defaultText).toBe(capped);
+      expect(context.formatDefault("long")).toBe(capped);
+      return "CLINIC";
+    });
     const parsed = parseSig(capped, { realizationMode: "roundtrip", i18n: { formatLong: callback } });
-    expect(parsed.longText).toBe(capped); expect(callback).not.toHaveBeenCalled();
+    expect(parsed.longText).toBe("CLINIC"); expect(callback).toHaveBeenCalledTimes(1);
     expect(parsed.fhir[0].maxDosePerAdministration).toMatchObject({ value: 2, unit: "tab" });
+    expect(parsed.input).toBe(capped);
   });
 });
 
@@ -7855,9 +7861,15 @@ describe("review2623 nested Timing offsets", () => {
         repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Week }, modifierExtension: [carrier] } }] }];
     const before = structuredClone(input), r6 = toDosageDetails(input);
     const nested = timing(r6.step![0].component[0], "nested");
-    expect(nested.repeat?.startOffset).toEqual(quantity);
+    // Frequency one has no R6 core offset slot; its complete authored
+    // SimpleQuantity remains active in the supplied Timing carrier.
+    expect(nested.repeat?.startOffset).toBeUndefined();
     expect(nested.modifierExtension).toContainEqual(carrier);
-    expect(Object.hasOwn(nested.repeat!.startOffset!, "comparator")).toBe(false);
+    const retained = nested.modifierExtension!.find(item => item.url === DOSAGE_DETAILS_R5_URL)!
+      .extension!.find(item => item.url === "timingOffsets")!.extension!
+      .find(item => item.url === "startOffset")!.valueQuantity!;
+    expect(retained).toEqual(quantity);
+    expect(Object.hasOwn(retained, "comparator")).toBe(false);
     const r5 = toFhirR5Dosages(JSON.parse(JSON.stringify(r6)));
     const returned = timing(r5[0], "nested");
     expect(Object.hasOwn(returned.repeat!, "startOffset")).toBe(false);
@@ -7890,8 +7902,12 @@ describe("review2623 nested Timing offsets", () => {
     }] }] };
     const before = structuredClone(input), r5 = toFhirR5Dosages(input);
     expect(timing(r5[0], "nested").repeat).toBeUndefined();
-    const repeat = timing(toDosageDetails(JSON.parse(JSON.stringify(r5))).step![0].component[0], "nested").repeat!;
-    expect(repeat).toEqual({ endOffset: { value: 5, unit: "d" } }); expect(input).toEqual(before);
+    const restored = timing(toDosageDetails(JSON.parse(JSON.stringify(r5))).step![0].component[0], "nested");
+    expect(restored.repeat).toBeUndefined();
+    expect(restored.modifierExtension).toEqual([{ url: DOSAGE_DETAILS_R5_URL, extension: [{
+      url: "timingOffsets", extension: [{ url: "endOffset", valueQuantity: { value: 5, unit: "d" } }]
+    }] }]);
+    expect(input).toEqual(before);
   });
   it("declares Timing as an existing modifier-extension context", () => {
     const profile = JSON.parse(readFileSync(new URL("../fhir/r5/medication-r6-course-details.json", import.meta.url), "utf8"));
@@ -7990,5 +8006,137 @@ describe("review6c clinical boundary realization", () => {
     }
     expect(clauses[2].clinicalAdjuncts?.excludedWeekdays).toEqual([FhirDayOfWeek.Monday]);
     expect(clauses[2].schedule?.dayOfWeek).not.toContain(FhirDayOfWeek.Monday);
+  });
+});
+
+
+describe("current interchange and source-selected callback contracts", () => {
+  const note = { url: "urn:clinic:annotation", valueString: "retain authored detail" };
+  const offset = { value: 1, unit: "d", code: "d", _value: { extension: [note] } };
+  const marker: FhirExtension = { id: "offset-owner", url: DOSAGE_DETAILS_R5_URL, extension: [{
+    url: "timingOffsets", extension: [{ url: "startOffset", valueQuantity: offset }]
+  }] };
+
+  it.each([undefined,
+    { frequency: 1, period: 7, periodUnit: FhirPeriodUnit.Day },
+    { frequency: 2 },
+    { frequency: 2, period: 7, periodUnit: FhirPeriodUnit.Day }
+  ])("preserves a nested R5 offset in its valid representation for cadence %j", repeat => {
+    const source: FhirDosage[] = [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      extension: [{ url: "urn:clinic:calendar", valueTiming: {
+        code: { coding: [{ code: "BID" }] }, ...(repeat ? { repeat } : {}),
+        modifierExtension: [marker]
+      } }]
+    }];
+    const before = structuredClone(source);
+    const restored = toDosageDetails(source).step![0].component[0].extension!
+      .find(item => item.url === "urn:clinic:calendar")!.valueTiming!;
+    if (repeat?.frequency === 2 && "period" in repeat) {
+      expect(restored.repeat).toEqual({ ...repeat, startOffset: offset });
+      expect(restored.modifierExtension).toBeUndefined();
+    } else {
+      expect(restored.repeat).toEqual(repeat);
+      expect(restored.modifierExtension).toContainEqual(marker);
+    }
+    expect(source).toEqual(before);
+  });
+
+  it("retains an R6 nested dosage without emitting an incompatible R5 valueDosage", () => {
+    const fallback: FhirR6Dosage = {
+      text: "Use 1 drop in the left eye", site: { concept: { text: "left eye" } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      extension: [note]
+    };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      extension: [{ id: "fallback", url: "urn:clinic:fallback-dose", valueDosage: fallback }]
+    }] }] };
+    const before = structuredClone(source);
+    const r5 = toFhirR5Dosages(source);
+    const active = r5[0].extension!.find(item => item.url === "urn:clinic:fallback-dose")!;
+    expect(active.id).toBe("fallback");
+    expect(active.valueDosage).toBeUndefined();
+    expect(active.extension?.length).toBeGreaterThan(0);
+    const returned = toDosageDetails(r5).step![0].component[0].extension!
+      .find(item => item.url === "urn:clinic:fallback-dose")!;
+    expect(returned).toEqual(source.step![0].component[0].extension![0]);
+    expect(source).toEqual(before);
+  });
+
+  it("displays a fresh R5 nested active-window offset through the existing native preview", () => {
+    const source: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: {
+        repeat: { frequency: 5, period: 7, periodUnit: FhirPeriodUnit.Day },
+        modifierExtension: [{ url: DOSAGE_DETAILS_R5_URL, extension: [{
+          url: "timingOffsets", extension: [{ url: "endOffset", valueQuantity: { value: 2, unit: "d" } }]
+        }] }]
+      }
+    };
+    const before = structuredClone(source);
+    const r6 = toDosageDetails([source]), native = importCanonicalCourse([source]);
+    for (const text of [formatSig(source, "long"), fromFhirDosage(source).longText,
+      fromFhir(r6).longText, formatCanonicalCourse(native, "long")])
+      expect(text).toContain("No doses during the final 2 days of each period");
+    const ordinary = { ...source, timing: { repeat: source.timing!.repeat } };
+    expect(formatSig(ordinary, "long")).toBe("Use 1 tablet 5 times every 7 days.");
+    expect(source).toEqual(before);
+  });
+
+  it("calls the custom whole-clause formatter once with the selected roundtrip source", () => {
+    const source = "Infuse 100 mL over 1 hour";
+    for (const returned of ["Directions: " + source, ""]) {
+      let calls = 0;
+      const parsed = parseSig(source, { realizationMode: "roundtrip", i18n: {
+        formatLong: context => {
+          calls++;
+          expect(context.defaultText).toBe(source);
+          expect(context.formatDefault("long")).toBe(source);
+          expect(context.clause.rawText).toBe(source);
+          return returned;
+        }
+      } });
+      expect(calls).toBe(1);
+      expect(parsed.items[0].longText).toBe(returned);
+      expect(parsed.longText).toBe(returned);
+    }
+    const plain = parseSig(source, { realizationMode: "roundtrip" });
+    expect(plain.items[0].longText).toBe(source);
+    expect(plain.longText).toBe(source);
+  });
+});
+
+
+
+describe("opaque nested dosage representation", () => {
+  it("retains a fresh R5-only dosage shape across an R6 extension boundary", () => {
+    const dosage = { sequence: 2, text: "Use 1 drop in the left eye",
+      site: { text: "left eye" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }] };
+    const source: FhirDosage[] = [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      extension: [{ id: "fallback", url: "urn:clinic:fallback-dose", valueDosage: dosage }]
+    }];
+    const before = structuredClone(source);
+    const r6 = toDosageDetails(source);
+    const extension = r6.step![0].component[0].extension!.find(item => item.url === "urn:clinic:fallback-dose")!;
+    expect(extension.valueDosage).toBeUndefined();
+    expect(extension.extension?.length).toBeGreaterThan(0);
+    expect(toFhirR5Dosages(r6)[0].extension!.find(item => item.url === "urn:clinic:fallback-dose"))
+      .toEqual(source[0].extension![0]);
+    expect(source).toEqual(before);
+  });
+
+  it("keeps a compatible nested dosage active and unchanged", () => {
+    const dosage: FhirR6Dosage = {
+      text: "Take 1 tablet twice daily",
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } }
+    };
+    const extension = { url: "urn:clinic:fallback-dose", valueDosage: dosage };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], extension: [extension]
+    }] }] };
+    const r5 = toFhirR5Dosages(source);
+    expect(r5[0].extension).toContainEqual(extension);
+    expect(toDosageDetails(r5).step![0].component[0].extension).toContainEqual(extension);
   });
 });

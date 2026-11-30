@@ -1141,6 +1141,8 @@ function appendSourceLessRateRanges(
 /** Compact clauses cannot carry independent phase origins, references or qualified ranges. */
 function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolean {
   if (dosage.extension?.some(extension => extension.url === INFUSION_CARRIER_VOLUME_EXTENSION_URL)) return true;
+  if (dosage.timing?.modifierExtension?.some(extension => extension.url === DOSAGE_DETAILS_R5_URL &&
+      extension.extension?.some(child => child.url === "timingOffsets"))) return true;
   // The compact calendar view requires a civil day. Native rendering keeps
   // authored year/month precision visible without assigning a missing date.
   for (const event of dosage.timing?.event ?? [])
@@ -1861,15 +1863,13 @@ function buildParseResult(
   }
   // Complete source/default wording before handing the whole clause to an
   // override. A callback owns its exact output, including an empty string.
-  if (!useOriginalText || options?.realizationMode !== "roundtrip") {
-    const customShort = hasClauseFormatOverride(localization, "short");
-    const customLong = hasClauseFormatOverride(localization, "long");
-    if (customShort || customLong) {
-      const shortDefault = shortText, longDefault = longText;
-      const nativeDefault = (style: "short" | "long") => style === "short" ? shortDefault : longDefault;
-      if (customShort) shortText = formatCanonicalClause(clause, "short", localization, options, nativeDefault);
-      if (customLong) longText = formatCanonicalClause(clause, "long", localization, options, nativeDefault);
-    }
+  const customShort = hasClauseFormatOverride(localization, "short");
+  const customLong = hasClauseFormatOverride(localization, "long");
+  if (customShort || customLong) {
+    const shortDefault = shortText, longDefault = longText;
+    const nativeDefault = (style: "short" | "long") => style === "short" ? shortDefault : longDefault;
+    if (customShort) shortText = formatCanonicalClause(clause, "short", localization, options, nativeDefault);
+    if (customLong) longText = formatCanonicalClause(clause, "long", localization, options, nativeDefault);
   }
   // Branch identity and administration-scoped maxima already have a complete
   // native R5 lowering owner, including retained multiple-limit metadata.

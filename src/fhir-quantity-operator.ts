@@ -25,8 +25,8 @@ export const TIMING_OFFSETS_BRIDGE_SHAPE = {
 } as const;
 const timingOffsetFields = Object.keys(TIMING_OFFSETS_BRIDGE_SHAPE) as Array<keyof typeof TIMING_OFFSETS_BRIDGE_SHAPE>;
 import { equalStructuredValues } from "./stable-structure";
-import type { FhirExtension, FhirQuantity, FhirR6Quantity, FhirSimpleQuantity,
-  FhirR6SimpleQuantity, FhirR6Period, FhirR6Range, FhirR6Timing, FhirR6TimingRepeat, FhirR6Coding, FhirR6CodeableConcept, FhirR6Reference, FhirR6Expression, FhirR6Extension, FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
+import type { FhirDosage, FhirExtension, FhirQuantity, FhirR6Quantity, FhirSimpleQuantity,
+  FhirR6SimpleQuantity, FhirR6Dosage, FhirR6Period, FhirR6Range, FhirR6Timing, FhirR6TimingRepeat, FhirR6Coding, FhirR6CodeableConcept, FhirR6Reference, FhirR6Expression, FhirR6Extension, FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
 
 export const EMA_QUANTITY_COMPARATOR_EXTENSION_URL =
   "http://ema.europa.eu/fhir/extension/comparator";
@@ -189,6 +189,40 @@ export function readRetainedField(node: FhirR6Extension): unknown {
  * current-R6 payload in the existing typed retention representation. */
 const R6_VIRTUAL_SERVICE_DETAIL_R5_URL =
   "urn:ezmedicationinput:StructureDefinition:r6-virtual-service-detail";
+const R6_DOSAGE_VALUE_R5_URL =
+  "urn:ezmedicationinput:StructureDefinition:r6-dosage-value";
+const R5_DOSAGE_VALUE_R6_URL =
+  "urn:ezmedicationinput:StructureDefinition:r5-dosage-value";
+
+/** A nested dosage is opaque annotation content, never a second clinical
+ * course. Retain it when its R6-specific fields cannot stay active in R5. */
+function dosageNeedsR5Retention(dosage: FhirR6Dosage): boolean {
+  if (dosage.condition !== undefined || dosage.safety !== undefined ||
+      dosage.site?.concept !== undefined || dosage.site?.reference !== undefined) return true;
+  if (quantityTimingForWire(dosage.timing, "r5") !== dosage.timing) return true;
+  for (const amount of dosage.doseAndRate ?? []) {
+    if (amount.doseExpression !== undefined || amount.rateExpression !== undefined ||
+        simpleQuantityForR5(amount.doseQuantity) !== amount.doseQuantity ||
+        quantityRangeForWire(amount.doseRange, "r5") !== amount.doseRange ||
+        simpleQuantityForR5(amount.rateQuantity) !== amount.rateQuantity ||
+        quantityRangeForWire(amount.rateRange, "r5") !== amount.rateRange) return true;
+    if (amount.rateRatio && (
+        quantityForR5(amount.rateRatio.numerator) !== amount.rateRatio.numerator ||
+        simpleQuantityForR5(amount.rateRatio.denominator) !== amount.rateRatio.denominator)) return true;
+    if (amount.extension && quantityAnnotationExtensions(amount.extension, "r5") !== amount.extension) return true;
+  }
+  for (const annotations of [dosage.extension, dosage.modifierExtension])
+    if (annotations && quantityAnnotationExtensions(annotations, "r5") !== annotations) return true;
+  return false;
+}
+
+/** The inverse boundary retains R5-only dosage fields by the same mechanism. */
+function dosageNeedsR6Retention(dosage: FhirR6Dosage): boolean {
+  const r5 = dosage as FhirDosage;
+  return r5.sequence !== undefined || r5._sequence !== undefined ||
+    r5.maxDosePerPeriod !== undefined || r5.maxDosePerAdministration !== undefined ||
+    r5.maxDosePerLifetime !== undefined || r5.site?.coding !== undefined || r5.site?.text !== undefined;
+}
 
 /** Quantity/Duration, Ratio/Range/RatioRange, Period, Reference/CodeableReference, Identifier,
  * Expression, Coding/Concept and their declared primitive annotations share the operator bridge.
@@ -224,6 +258,20 @@ export function quantityAnnotationExtensions(
         item.extension[0].url === R6_VIRTUAL_SERVICE_DETAIL_R5_URL) {
       const { extension, ...annotation } = item;
       item = { ...annotation, valueVirtualServiceDetail: readRetainedField(extension[0]) };
+    } else if (target === "r5" && item.valueDosage && dosageNeedsR5Retention(item.valueDosage)) {
+      const { valueDosage, ...annotation } = item;
+      item = { ...annotation, extension: [retainField(R6_DOSAGE_VALUE_R5_URL, valueDosage)] };
+    } else if (target === "r6" && item.extension?.length === 1 &&
+        item.extension[0].url === R6_DOSAGE_VALUE_R5_URL) {
+      const { extension, ...annotation } = item;
+      item = { ...annotation, valueDosage: readRetainedField(extension[0]) as FhirR6Dosage };
+    } else if (target === "r6" && item.valueDosage && dosageNeedsR6Retention(item.valueDosage)) {
+      const { valueDosage, ...annotation } = item;
+      item = { ...annotation, extension: [retainField(R5_DOSAGE_VALUE_R6_URL, valueDosage)] };
+    } else if (target === "r5" && item.extension?.length === 1 &&
+        item.extension[0].url === R5_DOSAGE_VALUE_R6_URL) {
+      const { extension, ...annotation } = item;
+      item = { ...annotation, valueDosage: readRetainedField(extension[0]) as FhirR6Dosage };
     }
     const quantity = target === "r5" ? quantityForR5(item.valueQuantity) : quantityFromWire(item.valueQuantity);
     const duration = target === "r5" ? quantityForR5(item.valueDuration) : quantityFromWire(item.valueDuration);
@@ -412,9 +460,11 @@ export function quantityTimingForWire(timing: FhirR6Timing | undefined, target: 
   set("_event", quantityPrimitiveArrayForWire(timing._event, target));
   const marker = result.modifierExtension?.find(item => item.url === DOSAGE_DETAILS_R5_URL);
   const retainedOffsets = marker?.extension?.find(item => item.url === "timingOffsets");
-  if (repeat || target === "r6" && retainedOffsets?.extension?.some(item =>
-      timingOffsetFields.some(key => key === item.url) && item.valueQuantity !== undefined)) {
-    const source = repeat ?? {};
+  if (repeat) {
+    const source = repeat;
+    // The pinned R6 Timing contract permits core offsets only with a
+    // repeated cadence. Keep other supplied offsets in their active carrier.
+    const promoteOffsets = target === "r6" && (source.frequency ?? 0) > 1 && source.period !== undefined;
     let current = source;
     const setRepeat = <K extends keyof FhirR6TimingRepeat>(key: K, value: FhirR6TimingRepeat[K]) => {
       if (value === source[key]) return;
@@ -429,14 +479,14 @@ export function quantityTimingForWire(timing: FhirR6Timing | undefined, target: 
       set("modifierExtension", withRetainedTimingOffsets(result.modifierExtension, source));
     for (const key of timingOffsetFields)
       setRepeat(key, target === "r5" ? undefined : simpleQuantityForR6(source[key] ??
-        retainedOffsets?.extension?.find(item => item.url === key)?.valueQuantity));
+        (promoteOffsets ? retainedOffsets?.extension?.find(item => item.url === key)?.valueQuantity : undefined)));
     for (const key of ["_count", "_countMax", "_frequency", "_frequencyMax", "_duration", "_durationMax",
       "_durationUnit", "_period", "_periodMax", "_periodUnit", "_offset"] as const)
       if (source[key]) setRepeat(key, quantityPrimitiveForWire(source[key], target));
     for (const key of ["_dayOfWeek", "_timeOfDay", "_when"] as const)
       if (source[key]) setRepeat(key, quantityPrimitiveArrayForWire(source[key], target));
     set("repeat", target === "r5" && Object.keys(current).length === 0 ? undefined : current);
-    if (target === "r6" && marker?.extension?.length === 1 && retainedOffsets?.extension?.length &&
+    if (promoteOffsets && marker?.extension?.length === 1 && retainedOffsets?.extension?.length &&
         retainedOffsets.extension.every(field => timingOffsetFields.some(key => field.url === key &&
           field.valueQuantity !== undefined &&
           equalStructuredValues(current[key], simpleQuantityForR6(field.valueQuantity))))) {
