@@ -1,7 +1,7 @@
 import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish } from "./locales/clause/en";
 import { bodySiteTextConflictsWithCoding, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { joinLocalizedList } from "./utils/text";
-import { signedTimingEventOffset } from "./timing-summary";
+import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
 import type { CourseLanguage } from "./localization";
 import { ENGLISH_COURSE, ENGLISH_CLAUSE_TIMING, routeCodeFromDisplayText, retainedRouteDisplayText } from "./locales/course/en";
 import { THAI_COURSE, THAI_CLAUSE_TIMING, THAI_DAY_NAMES } from "./locales/course/th";
@@ -1401,9 +1401,9 @@ function formatEventOffsetThai(
   event?: EventTiming,
   mealGroup?: MealTimingGroup
 ): string {
-  // An exact zero keeps the event's own relation instead of inventing a direction.
-  if (schedule.offset === 0 && schedule.offsetMin === undefined && schedule.offsetMax === undefined)
-    return eventText;
+  // Neutral zero stays at the event; directional zero retains authored immediacy.
+  if (schedule.offset === 0 && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
+      !timingEventHasDirectionalRelation(event ?? "")) return eventText;
   let value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
   const anchor = event ? EVENT_OFFSET_TARGET_TEXT_THAI[event] : undefined;
   if (event && anchor) {

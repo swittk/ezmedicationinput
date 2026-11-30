@@ -166,7 +166,7 @@ describe("signed exact event offset realization", () => {
     { event: EventTiming.Breakfast, offset: -30, en: "30 minutes before breakfast", th: "ก่อนอาหารเช้า 30 นาที", clock: "07:30:00" },
     { event: EventTiming.Breakfast, offset: 30, en: "30 minutes after breakfast", th: "หลังอาหารเช้า 30 นาที", clock: "08:30:00" },
     { event: EventTiming.Noon, offset: 0, en: "at noon", th: "ตอนเที่ยง", clock: "12:00:00" },
-    { event: EventTiming["Before Breakfast"], offset: 0, en: "before breakfast", th: "ก่อนอาหารเช้า", clock: "08:00:00" },
+    { event: EventTiming["Before Breakfast"], offset: 0, en: "immediately before breakfast", th: "ก่อนอาหารเช้าทันที", clock: "08:00:00" },
     { event: EventTiming.Breakfast, offset: 0, en: "with breakfast", th: "พร้อมอาหารเช้า", clock: "08:00:00" },
     { event: EventTiming.Noon, offset: -0.5, en: "30 seconds before noon", th: "ก่อนเที่ยง 30 วินาที", clock: "11:59:30" },
   ])("keeps $event offset $offset faithful in execution and both locale previews", fixture => {

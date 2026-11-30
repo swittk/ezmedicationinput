@@ -2508,6 +2508,8 @@ describe("reviewed registered month prefilter", () => {
       expect(reviewedDateAt(input, 0, options)?.events[0]).toMatchObject({ isoDate: "2026-10-05" });
       expect(findMedicationDateListSpans("รับประทาน 1 เม็ด วันละครั้ง", options)).toEqual([]);
     } finally { registerReviewedDatePack(original); }
+    expect(reviewedDatePack("th")?.dateLexicon).toEqual(original.dateLexicon);
+    expect(reviewedDatePack("th")?.dateLexicalFeatures).toEqual(original.dateLexicalFeatures);
   });
 });
 

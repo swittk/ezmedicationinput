@@ -24,7 +24,7 @@ import { resolveBodySitePhrase, realizeBodySiteRestriction } from "../../body-si
 import { resolveBodySiteSpatialTargetText } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, RouteCode } from "../../types";
-import { signedTimingEventOffset, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
+import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
 import { scheduleOf, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -558,9 +558,9 @@ function formatEventOffsetEnglish(
   event?: EventTiming,
   mealGroup?: MealTimingGroup
 ): string {
-  // An exact zero keeps the event's own relation instead of inventing a direction.
-  if (schedule.offset === 0 && schedule.offsetMin === undefined && schedule.offsetMax === undefined)
-    return eventText;
+  // Neutral zero stays at the event; directional zero retains authored immediacy.
+  if (schedule.offset === 0 && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
+      !timingEventHasDirectionalRelation(event ?? "")) return eventText;
   let value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
   const anchor = event ? EVENT_OFFSET_TARGET_TEXT[event] : undefined;
   if (event && anchor) {

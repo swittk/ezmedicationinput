@@ -17711,3 +17711,12 @@ Public R5 course-step metadata now uses the same restored authored sequence labe
 The PRN parser-state summary suggestion was declined: that decoder has no production callers or public package export, while the exact installed public preview already retains pain behind the left ear and preserves its typed spatial annotation. No locale helper export was added.
 
 The three public losses were reproduced once on the qualified 4237 installed package. Thirty-seven final focused source cases are covered by the initial run and the two updated primitive-slot fixtures; strict Node 24 source compilation passes. The initial run's stale assertion expected loss of the valid annotated offset, corrected in the existing fixture. A duplicate new fixture was removed. Raw failures and the baseline driver's corrected public-result property remain recorded; completed qualification and performance evidence were not repeated.
+
+
+### PR14 0c6 integration — restore date-provider snapshots and directional immediacy
+
+The combined run exposed two overbroad locale changes. Date replacement now distinguishes omitted fields from an explicitly empty saved provider snapshot: legacy replacements still inherit registered date capabilities, while restoring the stock pack clears temporary month vocabulary and compiled features. The existing Thai month and separator tests now include direct restoration assertions.
+
+Exact zero offsets retain neutral event wording only when the typed event has no before/after relation. A shared timing-summary check preserves immediate before/after wording, including meal groups and before-sleep events; English and Thai keep the same event policy. The original seven directional-immediacy assertions remain unchanged. The new before-breakfast zero control now requires the same immediacy, while noon and with-breakfast zero controls retain neutral wording and all signed execution/wire checks stay active.
+
+Validation: all 79 focused checks across the six affected existing suites pass, including the nine integration failures and their provider/zero/signed oppositions; strict Node 24 source compilation passes. The original 0c6 full-run failure remains preserved. No full suite, installed replay or benchmark was rerun.

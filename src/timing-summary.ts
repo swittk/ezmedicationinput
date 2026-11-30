@@ -11,6 +11,14 @@ export function signedTimingEventOffset(code: string, offset: number): number {
     code === EventTiming["Before Sleep"] ? -offset : offset;
 }
 
+/** Standard event meanings that already supply a before/after relation. */
+export function timingEventHasDirectionalRelation(code: string): boolean {
+  return signedTimingEventOffset(code, 1) < 0 ||
+    code === EventTiming["After Meal"] || code === EventTiming["After Breakfast"] ||
+    code === EventTiming["After Lunch"] || code === EventTiming["After Dinner"] ||
+    code === EventTiming.Wake || code === EventTiming["After Sleep"];
+}
+
 /** Exact standard timing identities shared by native compilation and wire
  * projection. Local codes remain text unless this vocabulary recognizes them. */
 /** Lexical shorthand selects clinic clock defaults; the typed repeat owns its cadence. */

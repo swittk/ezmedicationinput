@@ -25,7 +25,8 @@ export interface MedicationLexerLocalePack {
   /** Word boundaries require this pack before advice can select lexical heads. */
   requiresWordSegmentation?: boolean;
   defaultCalendars?: string[];
-  /** Declarative lexical slots for the existing structural date grammar. */
+  /** Declarative lexical slots for the existing structural date grammar.
+   * Omitting both date fields retains prior capabilities; explicit undefined clears them. */
   dateLexicon?: MedicationDateLexicon;
   /** Prepared once by registration, never compiled on a parse path. */
   dateLexicalFeatures?: MedicationDateLexicalFeatures;
@@ -37,14 +38,16 @@ let localePackRevision = 0;
 export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePack): void {
   const locale = baseLanguageTag(pack.locale) ?? pack.locale.toLowerCase();
   const previous = LOCALE_PACKS.get(locale);
+  // A saved pack can restore absent date fields explicitly; only omission inherits.
+  const retainDates = !("dateLexicon" in pack) && !("dateLexicalFeatures" in pack);
   LOCALE_PACKS.set(locale, { ...pack, locale,
     completeTokens: pack.completeTokens ?? previous?.completeTokens,
     requiresWordSegmentation: pack.requiresWordSegmentation ?? previous?.requiresWordSegmentation,
     defaultCalendars: pack.defaultCalendars ?? previous?.defaultCalendars,
-    dateLexicon: pack.dateLexicon ?? (pack.dateLexicalFeatures ? undefined : previous?.dateLexicon),
+    dateLexicon: pack.dateLexicon ?? (retainDates ? previous?.dateLexicon : undefined),
     dateLexicalFeatures: pack.dateLexicon
       ? compileMedicationDateLexicon(pack.dateLexicon)
-      : pack.dateLexicalFeatures ?? previous?.dateLexicalFeatures
+      : pack.dateLexicalFeatures ?? (retainDates ? previous?.dateLexicalFeatures : undefined)
   });
   localePackRevision += 1;
 }
