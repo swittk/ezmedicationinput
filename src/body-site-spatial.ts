@@ -136,12 +136,14 @@ export function cloneBodySiteSpatialRelation(
   if (relation.retainedExtension)
     cloned.retainedExtension = cloneStructuredValue(relation.retainedExtension);
   if (relation.relationSource) {
-    cloned.relationSource = { ...relation.relationSource, valueCoding: cloned.relationCoding };
+    cloned.relationSource = { ...relation.relationSource };
+    if (relation.relationSource.valueCoding) cloned.relationSource.valueCoding = cloned.relationCoding;
     if (relation.relationSource.extension)
       cloned.relationSource.extension = cloneStructuredValue(relation.relationSource.extension);
   }
   if (relation.targetSource) {
-    cloned.targetSource = { ...relation.targetSource, valueCodeableConcept: cloned.targetConcept };
+    cloned.targetSource = { ...relation.targetSource };
+    if (relation.targetSource.valueCodeableConcept) cloned.targetSource.valueCodeableConcept = cloned.targetConcept;
     if (relation.targetSource.extension)
       cloned.targetSource.extension = cloneStructuredValue(relation.targetSource.extension);
   }
@@ -178,7 +180,7 @@ export function bodySiteSpatialRelationForWire(
   const relationCoding = sharedCodingFields(relation.relationCoding);
   if (relationCoding) {
     children.push(spatialValueExtension(relation.relationSource, RELATION_URL, "valueCoding", relationCoding));
-  }
+  } else if (relation.relationSource) children.push(relation.relationSource);
   if (relation.relationTextSource) children.push(relation.relationTextSource);
   else if (relation.relationText) {
     children.push({ url: RELATION_TEXT_URL, valueString: relation.relationText });
@@ -186,6 +188,12 @@ export function bodySiteSpatialRelationForWire(
   if (relation.targetConcept) {
     children.push(spatialValueExtension(relation.targetSource, TARGET_URL, "valueCodeableConcept", relation.targetConcept));
     if (!relation.targetTextSource && relation.targetConcept.text === undefined && relation.targetText !== undefined)
+      children.push({ url: TARGET_TEXT_URL, valueString: relation.targetText });
+  } else if (relation.targetSource) {
+    // Preserve the uninterpreted first target before any retained duplicate;
+    // separate targetText must not synthesize a preceding concept target.
+    children.push(relation.targetSource);
+    if (!relation.targetTextSource && relation.targetText !== undefined)
       children.push({ url: TARGET_TEXT_URL, valueString: relation.targetText });
   } else {
     const targetCoding = bodySiteCodingToFhir(relation.targetCoding);
@@ -281,7 +289,7 @@ export function parseBodySiteSpatialRelationExtension(
     if (key !== "url" && key !== "valueCoding") { relationSource = relationNode; break; }
   }
   let targetSource: FhirR6Extension | undefined;
-  if (targetConcept && targetNode) for (const key in targetNode) {
+  if (targetNode) for (const key in targetNode) {
     if (key !== "url" && key !== "valueCodeableConcept") {
       targetSource = targetNode;
       break;
@@ -292,7 +300,8 @@ export function parseBodySiteSpatialRelationExtension(
     targetCoding && targetCoding.system === undefined && targetCoding._system === undefined ||
     Object.keys(targetConcept).some(key => key !== "coding" && key !== "text")) ? targetConcept : undefined;
   if (!relationText && !relationCoding && !targetText && !targetCoding?.code && !sourceText && !retainedTarget &&
-      !textSources.relationTextSource && !textSources.targetTextSource && !textSources.sourceTextSource && !retainedExtension) {
+      !relationSource && !targetSource && !textSources.relationTextSource &&
+      !textSources.targetTextSource && !textSources.sourceTextSource && !retainedExtension) {
     return undefined;
   }
   return {

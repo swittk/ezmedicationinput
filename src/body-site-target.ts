@@ -100,9 +100,11 @@ function bodySiteSelectionIdentity(site: CanonicalSiteExpr): { siteCode: string;
 export function bodySiteSelectionIncludes(target: CanonicalSiteExpr, member: CanonicalSiteExpr): boolean {
   const targetIdentity = bodySiteSelectionIdentity(target), memberIdentity = bodySiteSelectionIdentity(member);
   if (!targetIdentity || !memberIdentity || targetIdentity.siteCode !== memberIdentity.siteCode) return false;
-  if (targetIdentity.lateralityCode === memberIdentity.lateralityCode)
-    return normalizeAdministrationTargetCount(target.administrationTargetCount) ===
-      normalizeAdministrationTargetCount(member.administrationTargetCount);
+  if (targetIdentity.lateralityCode === memberIdentity.lateralityCode) {
+    const omittedCount = targetIdentity.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE ? 2 : undefined;
+    return normalizeAdministrationTargetCount(target.administrationTargetCount ?? omittedCount) ===
+      normalizeAdministrationTargetCount(member.administrationTargetCount ?? omittedCount);
+  }
   return targetIdentity.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE &&
     (target.administrationTargetCount === undefined || target.administrationTargetCount === 2) &&
     (memberIdentity.lateralityCode === SNOMED_CT_LEFT_QUALIFIER_CODE ||
@@ -232,7 +234,9 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding, "system" 
       if (baseCode.code === codedCode || refinesBodySite(baseCode.code, codedCode)) return text;
     }
   }
-  return undefined;
+  // An incomplete refinement registry cannot establish a contradiction.
+  // Proven laterality conflicts have already returned above.
+  return text;
 }
 
 export function bodySiteTextConflictsWithCoding(text: string, coding: Pick<FhirCoding, "system" | "code"> | undefined): boolean {

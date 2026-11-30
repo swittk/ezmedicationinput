@@ -1,5 +1,6 @@
-import { calculateTotalUnits, nextDueDoses, importCanonicalCourse, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages, parseSig as parsePublicSig, buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension } from "../src/index";
+import { calculateTotalUnits, nextDueDoses, importCanonicalCourse, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages, parseSig as parsePublicSig, buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension, lookupBodySite, getBodySiteCode } from "../src/index";
 import { describe, expect, it } from "vitest";
+import { cloneBodySiteSpatialRelation } from "../src/body-site-spatial";
 import { formatSig, resolveMedicationInstructionAction, listMedicationInstructionActions, getMedicationInstructionAction, getMedicationInstructionConcept, parseInstructionActions, buildMedicationInstructionConceptCodeSystem, buildMedicationInstructionActionCodeSystem } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
 import { findAdditionalInstructionDefinitionByCoding } from "../src/advice";
@@ -956,5 +957,152 @@ describe("review65 anatomical selection and spatial carriers", () => {
     const decoded = parseBodySiteSpatialRelationExtension({ extension: [supplied] })!;
     expect(decoded.targetText).toBe("left forearm");
     expect(buildBodySiteSpatialRelationExtension(decoded)).toEqual(supplied);
+  });
+});
+
+
+describe("anatomy ownership with omitted counts and retained refinements", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([
+    { site: "bilateral eyes", target: "both eyes", count: undefined, codes: ["40638003"], counts: [2], predicates: 1, due: 0, withheld: 0, allowed: 4 },
+    { site: "bilateral eyes", target: "both eyes", count: 2, codes: ["40638003"], counts: [2], predicates: 1, due: 0, withheld: 0, allowed: 4 },
+    // An explicitly different configured count remains authoritative.
+    { site: "bilateral eyes", target: "both eyes", count: 3, codes: ["40638003"], counts: [3], predicates: 0, due: 2, withheld: 6, allowed: 6 },
+    { site: "bilateral eyes", target: "the left eye", count: undefined, codes: ["1290031003", "1290032005"], counts: [null, null], predicates: 1, due: 2, withheld: 2, allowed: 4 },
+    { site: "the left eye", target: "the left eye", count: undefined, codes: ["1290031003"], counts: [null], predicates: 1, due: 0, withheld: 0, allowed: 2 },
+    { site: "the left eye", target: "the right eye", count: undefined, codes: ["1290031003"], counts: [null], predicates: 0, due: 2, withheld: 2, allowed: 2 },
+  ])("binds the supplied $site count $count hold on $target", fixture => {
+    const options: ParseOptions = fixture.site === "bilateral eyes" ? { siteCodeMap: { "bilateral eyes": {
+      text: "bilateral eyes", coding: { system: SNOMED, code: "40638003" },
+      ...(fixture.count !== undefined ? { administrationTargetCount: fixture.count } : {})
+    } } } : {};
+    const optionsBefore = structuredClone(options);
+    const source = "Instill 1 drop in " + fixture.site + " daily at 08:00 for 2 days. If itchy, do not instill 1 drop in " + fixture.target + ".";
+    const parsed = parsePublicSig(source, options), parsedBefore = structuredClone(parsed);
+    const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 8 };
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.target?.coding?.[0]?.code).sort()).toEqual([...fixture.codes].sort());
+      expect(members.map(member => member.targetCount ?? null).sort()).toEqual([...fixture.counts].sort());
+      expect(members.filter(member => member.predicate)).toHaveLength(fixture.predicates);
+      for (const member of members) expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toHaveLength(fixture.due);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
+        evaluateCondition: () => false })).toMatchObject({ totalUnits: fixture.withheld, unit: "drop" });
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
+        evaluateCondition: () => true })).toMatchObject({ totalUnits: fixture.allowed, unit: "drop" });
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed.input).toBe(source);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(parsed).toStrictEqual(parsedBefore);
+    expect(options).toStrictEqual(optionsBefore);
+  });
+
+  it.each([
+    ["palm", "85562004", "palm"],
+    ["sole of foot", "56459004", "sole"],
+    ["heel", "56459004", "heel"],
+    ["hand", "85562004", "hand"],
+    ["left eye", "1290032005", "right eye"],
+    ["both eyes", "81745001", "both eyes"],
+    ["radial side of palm", "85562004", "radial side of palm"],
+  ])("preserves the supported authored refinement %s beside code %s", (text, code, expected) => {
+    const row: FhirDosage = { method: { text: "Apply" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      site: { text, coding: [{ system: SNOMED, code }] } };
+    for (const input of [fresh(row), fresh(toDosageDetails([fresh(row)])), importCanonicalCourse(fresh(row))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain(expected);
+      expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+      const output = projectCanonicalCourse(course);
+      expect(output.fhir[0].site).toEqual(row.site);
+      expect(output.fhirNext.step[0].component[0].site?.concept).toEqual(row.site);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each([
+    ["back of hand", "731077003", false], ["back of hand only", "731077003", true],
+    ["back of foot", "731036002", false], ["back of foot only", "731036002", true],
+  ] as const)("retains registered whole-constituent focus in %s", (site, code, only) => {
+    expect(getBodySiteCode(site)?.code).toBe(code);
+    expect(/\bonly\b/u.test(lookupBodySite(site)?.text ?? "")).toBe(only);
+    const source = "Apply 1 g to " + site + " twice daily", parsed = parsePublicSig(source);
+    const saved = structuredClone(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.target?.coding?.some(coding => coding.code === code)).toBe(true);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(/\bonly\b/u.test(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))).toBe(only);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed.input).toBe(source);
+    expect(parsed).toStrictEqual(saved);
+  });
+});
+
+describe("complex first spatial children", () => {
+  const spatialUrl = "urn:ezmedicationinput:body-site-spatial-relation";
+  const note = { url: "urn:clinic:landmark-note", valueString: "Retain the clinician's marked landmark" };
+  const target = { url: "target", valueCodeableConcept: { text: "forearm", coding: [
+    { system: SNOMED, code: "14975008", display: "Structure of forearm" }
+  ] } };
+  const relation = { url: "relation", valueCoding: { system: SNOMED, code: "261122009", display: "Lower" } };
+  const rt = { url: "relationText", valueString: "below" };
+  const complexTarget = { url: "target", extension: [note] };
+  const complexRelation = { url: "relation", extension: [note] };
+  const targetText = { url: "targetText", valueString: "marked forearm landmark" };
+  it.each([
+    { name: "nested target", children: [rt, complexTarget], targetCode: undefined, relationCode: undefined },
+    { name: "nested relation", children: [rt, complexRelation, target], targetCode: "14975008", relationCode: undefined },
+    { name: "ordinary values", children: [rt, relation, target], targetCode: "14975008", relationCode: "261122009" },
+    { name: "unknown sibling", children: [rt, target, note], targetCode: "14975008", relationCode: undefined },
+    { name: "first complex target before duplicate", children: [rt, complexTarget, target], targetCode: undefined, relationCode: undefined },
+    { name: "first complex relation before duplicate", children: [rt, complexRelation, relation, target], targetCode: "14975008", relationCode: undefined },
+    { name: "separate target text", children: [rt, complexTarget, targetText, target], targetCode: undefined, relationCode: undefined },
+    { name: "target source without interpreted meaning", children: [complexTarget], targetCode: undefined, relationCode: undefined },
+    { name: "relation source without interpreted meaning", children: [complexRelation], targetCode: undefined, relationCode: undefined },
+  ])("preserves $name through decoding, clone and native/FHIR projection", ({ children, targetCode, relationCode }) => {
+    const supplied = { url: spatialUrl, extension: structuredClone(children) }, before = structuredClone(supplied);
+    const decoded = parseBodySiteSpatialRelationExtension({ extension: [supplied] });
+    expect(decoded).toBeDefined();
+    expect(decoded?.targetCoding?.code).toBe(targetCode);
+    expect(decoded?.relationCoding?.code).toBe(relationCode);
+    const cloned = cloneBodySiteSpatialRelation(decoded)!;
+    for (const field of ["relationSource", "targetSource"] as const) if (decoded?.[field]) {
+      expect(cloned[field]).not.toBe(decoded[field]);
+      expect(cloned[field]).toStrictEqual(decoded[field]);
+      if (decoded[field]!.extension) expect(cloned[field]!.extension).not.toBe(decoded[field]!.extension);
+    }
+    for (const current of [decoded, cloned]) {
+      const rebuilt = buildBodySiteSpatialRelationExtension(current)!;
+      expect(rebuilt).toBeDefined();
+      for (const child of children) expect(rebuilt.extension).toContainEqual(child);
+      for (const url of ["target", "relation", "targetText"]) {
+        expect(rebuilt.extension?.filter(child => child.url === url)).toEqual(children.filter(child => child.url === url));
+      }
+      const reopened = parseBodySiteSpatialRelationExtension({ extension: [rebuilt] });
+      expect(reopened?.targetCoding?.code).toBe(targetCode);
+      expect(reopened?.relationCoding?.code).toBe(relationCode);
+      expect(reopened?.targetText).toBe(decoded?.targetText);
+    }
+    const core = { method: { text: "Apply" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }] };
+    const site = { extension: [supplied] };
+    const row: FhirDosage = { ...core, site };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{ ...core, site: { concept: site } }] }] };
+    for (const input of [row, r6]) {
+      const snapshot = structuredClone(input), native = importCanonicalCourse(input), output = projectCanonicalCourse(native);
+      for (const projected of [output.fhir[0].site, output.fhirNext.step[0].component[0].site?.concept]) {
+        const marker = projected?.extension?.find(extension => extension.url === spatialUrl);
+        for (const child of children) expect(marker?.extension).toContainEqual(child);
+        const current = parseBodySiteSpatialRelationExtension(projected);
+        expect(current?.targetCoding?.code).toBe(targetCode);
+        expect(current?.relationCoding?.code).toBe(relationCode);
+      }
+      expect(input).toStrictEqual(snapshot);
+    }
+    expect(supplied).toStrictEqual(before);
   });
 });

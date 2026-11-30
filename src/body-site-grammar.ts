@@ -985,9 +985,9 @@ export function resolveBodySiteLexeme(
     DEFAULT_BODY_SITE_SNOMED[lookupCanonical] ??
     lookupBodySiteDefinition(customSiteMap, canonical) ??
     DEFAULT_BODY_SITE_SNOMED[canonical];
-  const preliminaryFeatures = parseBodySiteFeatures(displayText, undefined, customSiteMap);
-  const terminal = directDefinition || preliminaryFeatures.kind !== "nominal"
-    ? undefined
+  // A registered whole constituent may itself be partitive. The modifier
+  // reader owns terminal focus licensing after exact definition precedence.
+  const terminal = directDefinition ? undefined
     : modifiedBodySiteDefinition(canonical, customSiteMap, Boolean(context?.allowTerminalModifierInheritance));
   const baseDefinition = directDefinition ?? terminal?.definition;
   const finalDisplayText = directDefinition?.text ?? displayText;
