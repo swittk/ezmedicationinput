@@ -1571,6 +1571,76 @@ describe("HPSG count cardinal semantics", () => {
     ]);
   });
 
+  describe.each(["native", "fresh R5", "fresh R6"] as const)(
+    "headed occurrence-count range quantity ownership in %s", representation => {
+      it.each([
+        ["oral compact", "Take 1 tablet for 2-3 doses as needed for pain", "tab", "tablet", "2-3 doses"],
+        ["oral separated", "Take 1 tablet for 2 to 3 doses as needed for pain", "tab", "tablet", "2 to 3 doses"],
+        ["ocular compact", "Instill 1 drop OD for 2-3 doses as needed for pain", "drop", "drop", "2-3 doses"],
+        ["ocular low one", "Instill 1 drop OD for 1-3 doses as needed for pain", "drop", "drop", "1-3 doses"],
+        ["total compact", "Take 1 tablet total 2-3 doses as needed for pain", "tab", "tablet", "2-3 doses"],
+        ["total separated", "Take 1 tablet total 2 to 3 doses as needed for pain", "tab", "tablet", "2 to 3 doses"],
+        ["daily", "Take 1 tablet daily for 2-3 doses", "tab", "tablet", "2-3 doses"],
+        ["q6h", "1 tab q6h for 3-5 doses", "tab", "tablet", "3-5 doses"]
+      ] as const)("preserves the primary amount and unresolved %s count range", (
+        _label, source, unit, noun, countPhrase
+      ) => {
+        const parsed = parseBatch(source);
+        const input = representation === "native" ? parsed.meta.canonical.course! :
+          JSON.parse(JSON.stringify(representation === "fresh R5" ? parsed.fhir : parsed.fhirNext));
+        const before = JSON.stringify(input);
+        const course: CanonicalCourse = representation === "native" ? input : importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts).toEqual([
+          expect.objectContaining({ quantity: expect.objectContaining({ value: 1, unit }) })
+        ]);
+        expect(members[0].amounts[0].range).toBeUndefined();
+        expect(members[0].schedule?.recurrence?.count).toBeUndefined();
+        expect(members[0].schedule?.recurrence?.countMax).toBeUndefined();
+        expect(parsed.meta.leftoverText).toContain(countPhrase);
+        expect(JSON.stringify(input)).toContain(countPhrase);
+        expect(formatSig(input, "long", { locale: "en" })).toMatch(
+          new RegExp(`^(?:Take|Instill|Use) 1 ${noun}\\b`, "i")
+        );
+        expect(JSON.stringify(input)).toBe(before);
+      });
+
+      it.each([
+        ["scalar count", "Take 1 tablet for 3 doses as needed for pain", "tab", "tablet", null, 3, undefined],
+        ["maximum count", "Take 1 tablet for up to 3 doses as needed for pain", "tab", "tablet", null, undefined, 3],
+        ["tablet range", "Take 1-2 tablets as needed for pain", "tab", "tablet", 2, undefined, undefined],
+        ["drop range", "Instill 1-2 drops OD as needed for pain", "drop", "drop", 2, undefined, undefined],
+        ["dose range", "Take 1-2 doses as needed for pain", "dose", "dose", 2, undefined, undefined]
+      ] as const)("preserves the opposing %s semantics", (
+        _label, source, unit, noun, high, count, countMax
+      ) => {
+        const parsed = parseBatch(source);
+        const input = representation === "native" ? parsed.meta.canonical.course! :
+          JSON.parse(JSON.stringify(representation === "fresh R5" ? parsed.fhir : parsed.fhirNext));
+        const before = JSON.stringify(input);
+        const course: CanonicalCourse = representation === "native" ? input : importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts).toHaveLength(1);
+        const amount = members[0].amounts[0];
+        if (high === null) {
+          expect(amount.quantity).toMatchObject({ value: 1, unit });
+          expect(amount.range).toBeUndefined();
+        } else {
+          expect(amount.quantity).toBeUndefined();
+          expect(amount.range).toMatchObject({ low: { value: 1, unit }, high: { value: high, unit } });
+        }
+        expect(members[0].schedule?.recurrence?.count).toBe(count);
+        expect(members[0].schedule?.recurrence?.countMax).toBe(countMax);
+        expect(formatSig(input, "long", { locale: "en" })).toMatch(
+          new RegExp(`^(?:Take|Instill|Use) ${high === null ? "1" : `1 to ${high}`} ${noun}${high === null ? "" : "s?"}\\b`, "i")
+        );
+        expect(JSON.stringify(input)).toBe(before);
+      });
+    }
+  );
+
   it("keeps an explicit maximum range recoverable beside the q6h suggestion", () => {
     const parsed = parseSig("1 tab q6h max 3-5 doses");
     expect(parsed.fhir.timing?.repeat).toMatchObject({ period: 6, periodUnit: "h" });

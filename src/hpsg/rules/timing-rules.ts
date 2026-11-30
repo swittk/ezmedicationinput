@@ -56,6 +56,7 @@ import {
   CALENDAR_MONTH_DAY_FRAMES,
   DOSE_TARGET_EVENT_MEMBERS,
   DOSE_FRACTION_ARTICLES,
+  doseRangeNumberAt,
   DURATION_LEAD_TOKENS,
   INSTRUCTION_DURATION_UNITS,
   COURSE_DURATION_UNITS,
@@ -3152,14 +3153,28 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
       const valueIndex = start + (article ? 2 : 1);
       const valueToken = context.tokens[valueIndex];
       const value = frequencyCardinalValue(valueToken);
-      const possibleModifier = context.tokens[valueIndex + 1];
+      const range = doseRangeNumberAt(context.tokens, valueIndex, context.limit);
+      const numericEnd = range?.numericIndex ?? valueIndex;
+      const possibleModifier = context.tokens[numericEnd + 1];
       const hasModifier = headed && possibleModifier &&
         OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(possibleModifier));
-      const noun = context.tokens[valueIndex + (hasModifier ? 2 : 1)];
+      const noun = context.tokens[numericEnd + (hasModifier ? 2 : 1)];
       if (noun && mapIntervalUnit(normalizeTokenLower(noun))) return signs;
       const occurrence = noun && !context.state.consumed.has(noun.index) &&
         (OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(noun)) ||
          (noun.annotations?.wordClasses?.indexOf(TokenWordClass.CountKeyword) ?? -1) >= 0);
+      if (range) {
+        // This head licenses an occurrence quantity, not a medication amount.
+        // Ranged counts remain unresolved source; reserve the whole daughter
+        // so neither its range nor a separated high endpoint becomes a dose.
+        const matched = occurrence && tokensAvailable(context, start,
+          numericEnd + (hasModifier ? 3 : 2) - start);
+        if (matched) {
+          const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+          for (const member of matched) owned.add(member.index);
+        }
+        return signs;
+      }
       if (valueToken && !context.state.consumed.has(valueToken.index) &&
           value !== undefined && value > 0 && Number.isInteger(value) &&
           (!headed || occurrence)) {
