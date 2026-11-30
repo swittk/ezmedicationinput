@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fromFhirDosage } from "../src/index";
+import { fromFhirDosage, formatSig, importCanonicalCourse } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
 import {
   DEFAULT_ROUTE_SYNONYMS,
@@ -248,6 +248,44 @@ describe("dosage form normalization coverage", () => {
     for (const rawForm of Object.keys(KNOWN_DOSAGE_FORMS_TO_DOSE)) {
       const routeCode = KNOWN_TMT_DOSAGE_FORM_TO_SNOMED_ROUTE[rawForm];
       expect(routeCode, `missing SNOMED route for ${rawForm}`).toBeDefined();
+    }
+  });
+});
+
+
+describe("registered route aliases retain lexical ownership", () => {
+  it.each([
+    { name: "conventional ophthalmic label", source: "1 drop for ophthalmic use q12h",
+      phrase: "for ophthalmic use", route: RouteCode["Ophthalmic route"], unit: "drop", prn: false },
+    { name: "separate dry-eye indication", source: "1 drop for ophthalmic use q12h as needed for dry eyes",
+      phrase: "for ophthalmic use", route: RouteCode["Ophthalmic route"], unit: "drop", prn: true, reason: "dry eyes" },
+    { name: "independent pain indication", source: "1 tab po q12h for pain",
+      phrase: "po", route: RouteCode["Oral route"], unit: "tab", prn: true, reason: "pain" },
+  ])("preserves $name through native and fresh wire forms", fixture => {
+    const result = parseSig(fixture.source);
+    const native = result.meta.canonical?.course;
+    expect(native).toBeDefined();
+    expect(native?.instruction).toBe(fixture.source);
+    const clause = result.meta.canonical?.clauses[0];
+    expect(clause?.rawText).toBe(fixture.source);
+    if (fixture.prn) expect(result.fhir.asNeededFor?.map(reason => reason.text).join(" ").toLowerCase())
+      .toBe(fixture.reason);
+    expect.soft(clause?.evidence.some(item => item.rule === "hpsg.lex.route" &&
+      item.spans.some(span => span.text === fixture.phrase))).toBe(true);
+    const forms = [native!, JSON.parse(JSON.stringify([result.fhir])), JSON.parse(JSON.stringify(result.fhirNext))];
+    for (const input of forms) {
+      const before = JSON.stringify(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect.soft(member.route?.coding?.[0].code).toBe(fixture.route);
+      expect.soft(Boolean(member.asNeeded)).toBe(fixture.prn);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: fixture.unit });
+      expect(member.schedule?.recurrence).toMatchObject({ period: 12, periodUnit: "h" });
+      if (fixture.route === RouteCode["Ophthalmic route"]) {
+        const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect.soft(preview).toMatch(/^หยอด/u);
+        expect.soft(preview).toContain("ที่ดวงตา");
+      }
+      expect(JSON.stringify(input)).toBe(before);
     }
   });
 });

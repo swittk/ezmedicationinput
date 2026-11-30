@@ -17540,3 +17540,10 @@ All nine selected tests pass after the assertion correction. This changes no pro
 - Preserve the single 24-hour meaning of explicit `เวลา`, authored English `at`/`AT` wording, registered provider overrides, minute completion, locale inference and caller options.
 - Align the earlier clock oracles with both the accepted ambiguity and Thai localization. The correction remains in the existing suggestion provider; shared suggestion logic is unchanged.
 - Focused validation: 10 selected clock/provider tests pass. Before the provider correction, the aligned controls exposed 6 failures with 4 opposing controls passing.
+
+
+## 2026-11-30 — Preserve complete route aliases during indication parsing
+
+The standalone indication rule now consults the existing route lexical owner before admitting a reason. The registered phrase “for ophthalmic use” therefore remains one route constituent: its prefix no longer becomes an invented PRN reason while its final noun becomes a separate administration method. A one-drop instruction retains the ophthalmic route, every-12-hour cadence and ordinary scheduled status; a separately authored dry-eye indication still remains PRN.
+
+The unchanged default-synonym inventory assertion and two reasonable one-drop cases reproduced the defect. All eleven selected cases now pass, including three added native/fresh R5/R6 cases, the existing route inventory/display/compatible-unit controls and five independent route-label preview controls. Complete authored source, unknown label qualifiers, explicit route-code precedence and genuine pain indications remain preserved. The correction reuses the existing route matcher at the standalone-indication owner.

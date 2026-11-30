@@ -65,6 +65,7 @@ import {
 import { HpsgLexicalRule, HpsgSign, lexicalSign } from "../signature";
 import { isScheduleLead, followingCourseDurationHeaderAt } from "./timing-rules";
 import { productRouteHint } from "./product-route";
+import { routeLexicalRule } from "./core-rules";
 
 function startsDoseComplement(context: HpsgClauseContext, start: number): boolean {
   const amount = context.tokens[start];
@@ -746,6 +747,8 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       tokens.push(nextLead);
       cursor = start + 2;
     } else if (PRN_STANDALONE_REASON_LEADS.has(leadLower)) {
+      // A complete declared route owns its lead; its prefix is not an indication.
+      if (routeLexicalRule().match(context, start).length) return [];
       if (
         previousTokensEndNegatedDirectivePrefix(context, start) ||
         conditionalLeadBelongsToSafetyActionBefore(context, start) ||
