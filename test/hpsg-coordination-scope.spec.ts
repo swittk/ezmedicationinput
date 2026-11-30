@@ -7159,3 +7159,56 @@ describe("repeated markers before independent guarded administrations", () => {
     }
   );
 });
+
+
+describe("guard discovery after a noncomposing marker", () => {
+  const conditional = "Only if SBP > 100, take 2 tablets; otherwise take 1 tablet.";
+  const condition = { kind: "measurement", name: "sbp", operation: "gt", value: 100, text: "SBP > 100" };
+  const fallback = { kind: "not", condition };
+  const cases = [
+    { name: "PRN before independent guard", source: "Take 1 tablet if pain. " + conditional,
+      amounts: [1, 2, 1], predicates: [undefined, condition, fallback], guarded: true, prn: true },
+    { name: "independent guard alone", source: conditional,
+      amounts: [2, 1], predicates: [condition, fallback], guarded: true, prn: false },
+    { name: "PRN alone", source: "Take 1 tablet if pain.",
+      amounts: [1], predicates: [undefined], guarded: false, prn: true }
+  ];
+  it.each(cases.flatMap(fixture => ["native", "r5", "r6"].map(form => ({ ...fixture, form }))))(
+    "preserves $name through $form", fixture => {
+      const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+      const input = fixture.form === "native" ? parsed.meta.canonical.course!
+        : JSON.parse(JSON.stringify(fixture.form === "r5" ? parsed.fhir : parsed.fhirNext));
+      const before = JSON.stringify(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject(fixture.amounts.map(value => ({ value, unit: "tab" })));
+      expect(members.map(member => member.predicate)).toEqual(fixture.predicates);
+      if (fixture.prn) {
+        expect(members[0].asNeeded).toBe(true);
+        expect(members[0].choice).toBeUndefined();
+        expect(formatSig(input, "long", { locale: "en" })).toContain("as needed for pain");
+      }
+      if (fixture.guarded) {
+        const index = fixture.prn ? 1 : 0;
+        expect(members[index].choice?.groupId).toBeDefined();
+        expect(members[index + 1].choice?.groupId).toBe(members[index].choice?.groupId);
+        expect(members[index + 1].choice?.branchId).not.toBe(members[index].choice?.branchId);
+        for (const [observed, expected] of [[{ sbp: 110 }, [true, false]], [{ sbp: 90 }, [false, true]], [{}, [undefined, undefined]]] as const)
+          expect(members.slice(index).map(member => evaluateMedicationCondition(member.predicate!, observed))).toEqual(expected);
+      }
+      if (fixture.form === "native") {
+        const guards = parseMedicationGuards(fixture.source);
+        expect(guards.map(guard => guard.text)).toEqual(fixture.guarded ? ["Only if SBP > 100"] : []);
+        for (const guard of guards) {
+          expect(fixture.source.slice(guard.start, guard.end)).toBe("Only if SBP > 100");
+          expect(guard.alternative).toBeDefined();
+          expect(guard.sign.tokens.map(token => [token.sourceStart, token.sourceEnd])).toEqual(tokenize(fixture.source)
+            .filter(token => token.sourceStart >= guard.start && token.sourceEnd <= guard.end).map(token => [token.sourceStart, token.sourceEnd]));
+          expect(validateFeatureStructure(guard.sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+        }
+      }
+      expect(parsed.input).toBe(fixture.source);
+      expect(parsed.fhirNext.renderedInstruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  );
+});

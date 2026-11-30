@@ -872,7 +872,8 @@ export function parseMedicationGuard(
   source: string, existingTokens?: Token[], withholdingConsequent?: true, options?: ParseOptions,
   scope?: { relation: AdviceRelation; start: number; markerEnd: number; end?: number }
 ): ParsedMedicationGuard | undefined {
-  return parseMedicationGuardAt(source, existingTokens, withholdingConsequent, options, scope, 0);
+  const candidate = parseMedicationGuardAt(source, existingTokens, withholdingConsequent, options, scope, 0);
+  return candidate && "condition" in candidate ? candidate : undefined;
 }
 
 /** Continue through each selected guard and branch in the same typed grammar
@@ -885,6 +886,12 @@ export function parseMedicationGuards(
   while (start < source.length) {
     const guard = parseMedicationGuardAt(source, tokens, undefined, options, undefined, start);
     if (!guard) break;
+    if (!("condition" in guard)) {
+      // A lexical lead need not compose (for example PRN "if pain"). Its
+      // marker still advances discovery to a later independent guard.
+      start = guard.markerEnd;
+      continue;
+    }
     guards.push(guard);
     const closing = guard.otherwise ?? guard.alternative;
     start = closing?.end ?? guard.end;
@@ -895,7 +902,7 @@ export function parseMedicationGuards(
 function parseMedicationGuardAt(
   source: string, existingTokens: Token[] | undefined, withholdingConsequent: true | undefined,
   options: ParseOptions | undefined, scope: Parameters<typeof parseMedicationGuard>[4], searchFrom: number
-): ParsedMedicationGuard | undefined {
+): ParsedMedicationGuard | Pick<ParsedMedicationGuard, "markerEnd"> | undefined {
   const lexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(source));
   let lead = scope ? { start: scope.start, end: scope.markerEnd,
     marker: scope.relation === AdviceRelation.Unless ? "unless" as const : "if" as const }
@@ -994,7 +1001,7 @@ function parseMedicationGuardAt(
   }
   tail = source.slice(lead.end, end);
   const markerTokens = tokens.filter(token => token.sourceStart < lead.end && lead.start < token.sourceEnd);
-  if (!markerTokens.length) return undefined;
+  if (!markerTokens.length) return { markerEnd: lead.end };
   const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,
     synsem: { head: {}, valence: {}, cont: { guard: { marker: lead.marker } } }, score: 1 });
   const prefix = source.slice(0, lead.start).trim();
@@ -1117,5 +1124,5 @@ function parseMedicationGuardAt(
   return sign && condition ? { condition, start: lead.start, markerEnd: lead.end, end, text: source.slice(lead.start, end),
     ...(administrationStart !== undefined ? { administrationStart } : {}),
     otherwiseHold: Boolean(otherwise), ...(otherwise ? { otherwise } : {}),
-    ...(alternative ? { alternative } : {}), sign } : undefined;
+    ...(alternative ? { alternative } : {}), sign } : { markerEnd: lead.end };
 }
