@@ -5570,8 +5570,9 @@ describe("review e082 conditional scope families", () => {
       ]);
     }
   });
-  it("holds morning and evening while retaining the afternoon dose", () => {
-    const p = parseBatch("Take 1 tablet at 08:00, 14:00 and 20:00; hold the morning and evening doses if dizzy");
+  it.each(["morning and evening", "08:00 and evening", "evening and 08:00"])(
+    "holds selected morning and evening doses while retaining the afternoon: %s", target => {
+    const p = parseBatch("Take 1 tablet at 08:00, 14:00 and 20:00; hold the " + target + " doses if dizzy");
     for (const input of [p.meta.canonical.course, p.fhir, p.fhirNext]) {
       const q = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
       expect(nextDueDoses(input, { ...q, evaluateCondition: () => false }).map(at => at.slice(11,16)))

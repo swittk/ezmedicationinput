@@ -17585,3 +17585,7 @@ The e082 review exposed distinct clock-daypart targets, sequence guard boundarie
 ### PR14 e082 review — integrated anatomical-object followthrough
 
 The first combined source run retained13,673 passing cases but exposed4 existing Thai procedural assertions losing the selected vagina object when the route boundary learned registered route vocabulary. The existing site argument parser now retains its own recognized anatomical nominal, using the existing site resolver and original token source. This preserves the douche prohibition, contextual procedure coding and both-language/FHIR wording without a language-specific exception or an additional parser. The original failed run remains recorded; existing Thai assertions and registered-route opposition verify the correction.
+
+### PR14 e082 review — mixed dose-selector union
+
+Independent correctness observation10353 identified one remaining I7 union error: an explicit08:00 selector prevented an already-typed evening selector from being considered. The existing selectedConditionAnchors union now includes uniquely resolved named ranges alongside explicit clock targets, retaining its existing deduplication and unique-antecedent policy. The existing morning/evening fixture also covers both mixed-selector noun orders through native/R5/R6 denial and admission; no new parsing mechanism or continuous-interval expansion.

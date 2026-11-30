@@ -1396,7 +1396,7 @@ function selectedConditionAnchors(
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
 ): { times: string[]; events: NonNullable<CanonicalScheduleExpr["when"]> } {
   const times = (schedule?.timeOfDay ?? []).filter(clock => (target.timeOfDay?.indexOf(clock) ?? -1) >= 0);
-  if (target.clockRanges && !target.timeOfDay?.length) for (const range of target.clockRanges) {
+  if (target.clockRanges) for (const range of target.clockRanges) {
     const within = (schedule?.timeOfDay ?? []).filter(clock => {
       const hour = Number(clock.slice(0, 2));
       return hour >= range.startHour && hour < range.endHour;
