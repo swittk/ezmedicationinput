@@ -7,6 +7,7 @@ export {
   compoundDoseUnitAt, directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount
 } from "./quantity-lexicon";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
+import { EVENT_TIMING_TOKENS } from "../maps";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
 import { shouldJoinAdjacentSourceTokens } from "../locale-detection";
@@ -139,10 +140,18 @@ export function isPunctuation(lower: string): boolean {
   return !lower || /^[;:(),.]+$/.test(lower) || lower === "!" || lower === "?";
 }
 
+/** An onset relation followed by Immediate names the treatment origin. */
+export function treatmentStartOriginAt(context: HpsgClauseContext, start: number): boolean {
+  const members = tokensAvailable(context, start, 2);
+  return !!members && NEXT_DAY_START_LEADS.has(normalizeTokenLower(members[0])) &&
+    EVENT_TIMING_TOKENS[normalizeTokenLower(members[1])] === EventTiming.Immediate;
+}
+
 /** Infusion quantities and runtime lookahead share the same elapsed nominal. */
 export function infusionDurationAt(context: HpsgClauseContext, start: number, allowRange = false) {
   const duration = clinicalDurationAt(context, start, allowRange);
-  if (!duration || duration.unit !== FhirPeriodUnit.Hour && duration.unit !== FhirPeriodUnit.Minute) return undefined;
+  if (!duration || duration.unit !== FhirPeriodUnit.Hour && duration.unit !== FhirPeriodUnit.Minute ||
+      treatmentStartOriginAt(context, duration.end)) return undefined;
   return { ...duration, unit: duration.unit };
 }
 

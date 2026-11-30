@@ -277,7 +277,7 @@ function boundaryEventText(
   boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string
 ): string | undefined {
   if (!boundary || boundary.anchor === "treatment-start" &&
-      !(boundary.displacement?.value !== undefined && boundary.displacement.value < 0)) return undefined;
+      boundary.displacement?.value !== undefined && boundary.displacement.value >= 0) return undefined;
   let context = boundary.contextCode?.text?.trim();
   if (!context) for (const coding of boundary.contextCode?.coding ?? []) {
     const display = coding.display?.trim();

@@ -9483,3 +9483,121 @@ describe("temporal ownership across source and course boundaries", () => {
     }
   );
 });
+
+describe("review47c supported temporal owners", () => {
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 4 };
+  const saved = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
+  it.each(["in 2 hours from now", "2 hours from now"])(
+    "keeps the treatment-start origin of an inherited infusion %s", suffix => {
+      const parsed = parseSig("Infuse 100 mL over 30 minutes now, then 200 mL " + suffix);
+      expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({
+        administrationOffsetMinutes: 120, treatmentStartOffsetDays: 0
+      });
+      expect(parsed.meta.canonical.clauses[1].schedule?.administrationDuration).toBeUndefined();
+      for (const dosage of [saved(parsed.fhirNext), saved(toFhirR5Dosages(parsed.fhirNext))]) {
+        const before = saved(dosage);
+        expect(nextDueDoses(dosage, query)).toEqual([
+          "2026-12-01T00:00:00+00:00", "2026-12-01T02:00:00+00:00"
+        ]);
+        expect(dosage).toEqual(before);
+      }
+    }
+  );
+
+  it("keeps an explicit local infusion start delay out of runtime selection", () => {
+    const parsed = parseSig("Infuse 200 mL in 2 hours from now");
+    expect(parsed.meta.canonical.clauses[0].schedule).toMatchObject({
+      administrationOffsetMinutes: 120, treatmentStartOffsetDays: 0
+    });
+    expect(parsed.meta.canonical.clauses[0].schedule?.administrationDuration).toBeUndefined();
+    expect(nextDueDoses(parsed.fhirNext, query)).toEqual(["2026-12-01T02:00:00+00:00"]);
+  });
+
+  it("keeps an authored inherited infusion runtime distinct from a start delay", () => {
+    const parsed = parseSig("Infuse 100 mL over 30 minutes now, then 200 mL over 2 hours");
+    expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({
+      administrationDuration: 2, administrationDurationUnit: FhirPeriodUnit.Hour
+    });
+    expect(parsed.meta.canonical.clauses[1].schedule?.administrationOffsetMinutes).toBeUndefined();
+    expect(nextDueDoses(parsed.fhirNext, query)).toEqual([
+      "2026-12-01T00:00:00+00:00", "2026-12-01T00:30:00+00:00"
+    ]);
+  });
+
+  it.each([FhirPeriodUnit.Day, FhirPeriodUnit.Week])(
+    "uses the clinic clock for an equivalent one-day %s cadence without changing authored units", unit => {
+      const row: FhirDosage = {
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { period: unit === FhirPeriodUnit.Day ? 1 : 1 / 7, periodUnit: unit,
+          dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday] } }
+      };
+      const options = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T08:30:00Z", timeZone: "UTC", limit: 2 };
+      const r6: FhirR6DosageInstruction = { step: [{ component: [saved(row)] }] };
+      for (const dosage of [row, r6]) {
+        const before = saved(dosage);
+        expect(nextDueDoses(dosage, options)).toEqual([
+          "2027-01-04T09:00:00+00:00", "2027-01-07T09:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Hour }))
+          .toMatchObject({ totalUnits: 1, unit: "tab" });
+        expect(dosage).toEqual(before);
+      }
+    }
+  );
+
+  it("keeps a half-week recurrence on its elapsed grid", () => {
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { period: 0.5, periodUnit: FhirPeriodUnit.Week,
+        dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday] } } };
+    expect(nextDueDoses(row, { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 3 }))
+      .toEqual(["2027-01-04T00:00:00+00:00", "2027-01-07T12:00:00+00:00", "2027-01-11T00:00:00+00:00"]);
+  });
+
+  it.each([" through 2026-12-07", " within 7 days"])(
+    "resolves counted phase completion before a later ceiling%s and its pause", ceiling => {
+      const first = "Take 1 tablet daily at 08:00 for 2 doses";
+      const tail = ", then hold for 2 days, then take 2 tablets daily at 08:00";
+      const parsed = parseSig(first + ceiling + tail);
+      const control = parseSig(first + tail);
+      expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({
+        phaseStartReference: "previous-phase-end", treatmentStartOffsetDays: 2
+      });
+      expect(parsed.meta.canonical.clauses[1].schedule?.boundsStart).toBeUndefined();
+      const expected = ["2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00",
+        "2026-12-05T08:00:00+00:00", "2026-12-06T08:00:00+00:00"];
+      expect(nextDueDoses(control.fhirNext, query)).toEqual(expected);
+      for (const dosage of [saved(parsed.fhirNext), saved(toFhirR5Dosages(parsed.fhirNext))]) {
+        const before = saved(dosage);
+        expect(nextDueDoses(dosage, query)).toEqual(expected);
+        expect(calculateTotalUnits({ dosage, ...query, durationValue: 8, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+          .toBe(10);
+        expect(dosage).toEqual(before);
+      }
+    }
+  );
+
+  it("keeps a dated ceiling that completes a counted phase before its count is reached", () => {
+    const parsed = parseSig("Take 1 tablet daily at 08:00 for 2 doses through 2026-12-01, then hold for 2 days, then take 2 tablets daily at 08:00");
+    expect(nextDueDoses(parsed.fhirNext, { ...query, limit: 3 })).toEqual([
+      "2026-12-01T08:00:00+00:00", "2026-12-04T08:00:00+00:00", "2026-12-05T08:00:00+00:00"
+    ]);
+  });
+
+  it("retains a known treatment-start context in an unresolved R6 timing preview", () => {
+    const start = { contextCode: { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] } };
+    const source: FhirR6DosageInstruction = { step: [{ start, component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    }] }] };
+    const before = saved(source);
+    const text = formatSig(source, "long", { locale: "en" }).toLowerCase();
+    expect(text).toContain("treatment start");
+    expect(text).toContain("requires review");
+    expect(() => nextDueDoses(source, query)).toThrow("requires a treatment-start offset");
+    const exact: FhirR6DosageInstruction = { step: [{ ...source.step![0],
+      start: { ...start, offsetDuration: { value: 0, code: "d", unit: "d" } }
+    }] };
+    expect(formatSig(exact, "long", { locale: "en" })).not.toContain("requires review");
+    expect(source).toEqual(before);
+  });
+});

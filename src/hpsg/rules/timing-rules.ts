@@ -117,6 +117,7 @@ import {
   lexicalRule,
   normalizeTokenLower,
   precedingMethodOwnsAdministrationDuration,
+  treatmentStartOriginAt,
   clinicalDurationAt,
   infusionDurationAt,
   parseClockToken,
@@ -2716,26 +2717,30 @@ function relativeAdministrationIntervalSign(
     ? resolveActionRelationSurface(firstLower, ["temporal"])
     : undefined;
   const hasLeadingRelation = relation === AdviceRelation.After || relation === AdviceRelation.In;
-  if (hasLeadingRelation && precedingMethodOwnsAdministrationDuration(
-    context, start, firstLower
-  )) return undefined;
   const durationStart = start + (hasLeadingRelation ? 1 : 0);
   const duration = clinicalDurationAt(context, durationStart);
   // A qualified interval does not assert an exact administration instant.
   if (!duration || duration.comparator) return undefined;
+  // The registered onset relation plus Immediate names the treatment origin;
+  // it cannot be selected as the inherited method's run time.
+  const treatmentOrigin = treatmentStartOriginAt(context, duration.end);
+  if (!treatmentOrigin && hasLeadingRelation && precedingMethodOwnsAdministrationDuration(
+    context, start, firstLower
+  )) return undefined;
   const trailing = hasLeadingRelation ? undefined : context.tokens[duration.end];
   const trailingRelation = trailing
     ? RELATIVE_INTERVAL_TRAILING_RELATIONS.get(normalizeTokenLower(trailing))
     : undefined;
-  if (!hasLeadingRelation && (!trailing || context.state.consumed.has(trailing.index) ||
+  if (!treatmentOrigin && !hasLeadingRelation && (!trailing || context.state.consumed.has(trailing.index) ||
       trailingRelation !== AdviceRelation.After)) return undefined;
   const minutes = fixedIntervalMinutes(duration.value, duration.unit);
   if (minutes === undefined || timingRangeIsProcedureLocalDuration(
     context, context.tokens[durationStart].sourceStart, context.tokens[duration.end - 1].sourceEnd
   )) return undefined;
-  const tokens = tokensAvailable(context, start, duration.end - start + (hasLeadingRelation ? 0 : 1));
+  const tokens = tokensAvailable(context, start, duration.end - start + (treatmentOrigin ? 2 : hasLeadingRelation ? 0 : 1));
   if (!tokens) return undefined;
-  const schedule: HpsgScheduleFeature = { administrationOffsetMinutes: minutes };
+  const schedule: HpsgScheduleFeature = { administrationOffsetMinutes: minutes,
+    ...(treatmentOrigin ? { treatmentStartOffsetDays: 0 } : {}) };
   return lexicalSign({
     type: "schedule-sign",
     rule: "hpsg.lex.schedule.administrationOffset.relativeInterval",
@@ -3021,6 +3026,8 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         })];
       }
     }
+    const relativeInterval = relativeAdministrationIntervalSign(context, start, lower);
+    if (relativeInterval?.synsem.head.schedule?.treatmentStartOffsetDays !== undefined) return [relativeInterval];
     // Select the local method's runtime before it competes with the separate
     // course-duration daughter. Inherited heads resolve at regimen composition.
     if (resolveActionRelationSurface(lower, ["temporal"]) &&
@@ -3044,7 +3051,6 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         })];
       }
     }
-    const relativeInterval = relativeAdministrationIntervalSign(context, start, lower);
     if (relativeInterval) return [relativeInterval];
     // The shared duration NP supplies one lexical meaning. Clinical scope is
     // decided here for an administration and by the cycle construction for a

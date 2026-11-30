@@ -1422,11 +1422,13 @@ function executionRecurrence(timing: CanonicalTiming | undefined, config: NextDu
   // authored positions and registered cadence codes retain their existing owner.
   // Display text and opaque local labels cannot turn a daily clock into an interval;
   // configured local clocks still resolve through the shared frequency owner.
-  if (repeat?.frequency === undefined && repeat?.frequencyMax === undefined &&
-      !repeat?.clocks?.length && !repeat?.anchors?.length &&
+  if (repeat && repeat.frequency === undefined && repeat.frequencyMax === undefined &&
+      !repeat.clocks?.length && !repeat.anchors?.length &&
       (!timing?.code || !isRegisteredTimingCoding(executionTimingCoding(timing))) && !timing?.explicitEvents?.length &&
-      repeat?.period === 1 && repeat.periodUnit === DurationUnit.Day && !isWakingHoursInterval(repeat))
-    repeat = { ...repeat, frequency: 1 };
+      normalizedCalendarInterval(repeat.period, repeat.periodUnit)?.days === 1 && !isWakingHoursInterval(repeat))
+    // Normalize only the execution copy so equivalent civil-day units use
+    // the same clinic clock. The authored recurrence keeps its original unit.
+    repeat = { ...repeat, frequency: 1, period: 1, periodUnit: DurationUnit.Day };
   if (!repeat || !timing?.code || repeat.clocks?.length || repeat.anchors?.length ||
       timing.explicitEvents?.length) return repeat;
   const coding = executionTimingCoding(timing);

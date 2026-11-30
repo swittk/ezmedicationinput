@@ -157,9 +157,16 @@ function materializeAnchoredScheduleWindow(schedule: CanonicalSigClause['schedul
   if (durationEnd) schedule.boundsEnd = durationEnd;
   return durationEnd;
 }
+/** Exact administration counts complete at their actual accepted occurrence. */
+function hasExactScheduleCount(schedule: CanonicalSigClause["schedule"]): boolean {
+  const count = schedule?.sharedCount ?? schedule;
+  return count?.count !== undefined && Number.isInteger(count.count) && count.count > 0 &&
+    (count.countMax === undefined || count.countMax === count.count);
+}
+
 /** An exact fixed-day phase can establish a later relative origin. */
 function exactPhaseDurationDays(schedule: CanonicalSigClause["schedule"]): number | undefined {
-  if (!hasExactScheduleDuration(schedule)) return undefined;
+  if (!hasExactScheduleDuration(schedule) || hasExactScheduleCount(schedule)) return undefined;
   const days = schedule.durationUnit === "d" ? schedule.duration :
     schedule.durationUnit === "wk" ? schedule.duration * 7 : undefined;
   // Only undisplaced whole local days compose with a civil-day pause.
@@ -172,7 +179,7 @@ function exactPhaseDurationDays(schedule: CanonicalSigClause["schedule"]): numbe
 function phaseEndExclusive(schedule: CanonicalSigClause['schedule']): string | undefined {
   // A displaced completion is an instant, not this date-only summary. The
   // existing native phase resolver retains that dependency for the successor.
-  if (!schedule || schedule.administrationOffsetMinutes) return undefined;
+  if (!schedule || schedule.administrationOffsetMinutes || hasExactScheduleCount(schedule)) return undefined;
   let endpoint = schedule.boundsEnd ? advanceDate(schedule.boundsEnd) : undefined;
   const inclusiveDurationEnd = anchoredScheduleDurationEnd(schedule);
   const durationEnd = inclusiveDurationEnd ? advanceDate(inclusiveDurationEnd) : undefined;
@@ -664,12 +671,8 @@ export function scopeSequentialPhaseSemantics(
         relativePhaseStarts.set(edge.to, null);
         // A counted or elapsed/calendar-unit phase keeps its actual completion
         // in execution. The terminal pause displaces that same shared boundary.
-        if (phasePauseDays && schedules.length && schedules.every(schedule => {
-          const count = schedule?.sharedCount ?? schedule;
-          return hasExactScheduleDuration(schedule) || count?.count !== undefined &&
-            Number.isInteger(count.count) && count.count > 0 &&
-            (count.countMax === undefined || count.countMax === count.count);
-        })) {
+        if (phasePauseDays && schedules.length && schedules.every(schedule =>
+          hasExactScheduleDuration(schedule) || hasExactScheduleCount(schedule) || phaseEndExclusive(schedule))) {
           for (const member of next) {
             const clause = states[member]?.primaryClause;
             const schedule = clause?.schedule;

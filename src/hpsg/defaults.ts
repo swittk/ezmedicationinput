@@ -532,6 +532,7 @@ export function applyAdministrationDurationSemantics(
   let durationSpanCount = 0;
   let intervalSpan: { start: number; end: number } | undefined;
   let intervalSpanCount = 0;
+  let intervalOwnsTreatmentOrigin = false;
   for (const item of state.primaryClause.evidence) {
     if (item.lexicalCategory === "method") {
       for (const span of item.spans) {
@@ -546,6 +547,7 @@ export function applyAdministrationDurationSemantics(
         durationSpanCount += 1;
       }
     } else if ((item.scheduleFields?.indexOf("administrationOffsetMinutes") ?? -1) >= 0) {
+      if ((item.scheduleFields?.indexOf("treatmentStartOffsetDays") ?? -1) >= 0) intervalOwnsTreatmentOrigin = true;
       for (const span of item.spans) {
         intervalSpan = span;
         intervalSpanCount += 1;
@@ -571,8 +573,8 @@ export function applyAdministrationDurationSemantics(
   // Its introducer owns an interval only when no separate run time was authored.
   // An interval before the dose remains its phase-opening delay.
   let inheritedInterval = false;
-  if (inheritedMethod && !ownedDuration && schedule.administrationOffsetMinutes !== undefined &&
-      intervalSpanCount === 1 && intervalSpan && doseEnd >= 0 &&
+  if (inheritedMethod && !ownedDuration && !intervalOwnsTreatmentOrigin &&
+      schedule.administrationOffsetMinutes !== undefined && intervalSpanCount === 1 && intervalSpan && doseEnd >= 0 &&
       intervalSpan.start >= Math.max(methodEnd, doseEnd)) {
     for (let index = 0; index < state.tokens.length; index++) {
       const token = state.tokens[index];
