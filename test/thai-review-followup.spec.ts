@@ -776,9 +776,12 @@ describe("review89 followup fresh clinical wording", () => {
       expect(en).toContain(reverse ? "as needed for headache or at onset of migraine" : "at onset of migraine or as needed for headache");
       expect(th).toContain(reverse ? "ใช้เมื่อปวดศีรษะหรือเมื่อเริ่มมีอาการไมเกรน" : "เมื่อเริ่มมีอาการไมเกรนหรือใช้เมื่อปวดศีรษะ");
       const saved = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].component[0].asNeededFor!;
-      expect(saved).toHaveLength(2);
-      expect(saved.find(reason => reason.text === "migraine")?.extension).toContainEqual({ url: triggerUrl, valueCode: "onset" });
-      expect(saved.find(reason => reason.text === "headache")?.extension ?? []).not.toContainEqual({ url: triggerUrl, valueCode: "onset" });
+      expect(saved.map(reason => ({ text: reason.text, coding: reason.coding })))
+        .toEqual(reasons.map(({ text, coding }) => ({ text, coding })));
+      const savedMigraine = saved.find(reason => reason.text === "migraine")!;
+      const savedHeadache = saved.find(reason => reason.text === "headache")!;
+      expect(savedMigraine.extension).toContainEqual({ url: triggerUrl, valueCode: "onset" });
+      expect(savedHeadache.extension ?? []).not.toContainEqual({ url: triggerUrl, valueCode: "onset" });
     }
   });
 

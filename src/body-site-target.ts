@@ -1,5 +1,5 @@
 import { instructionActionLocaleAdapterRevision } from "./instruction-action-locale-adapter";
-import { resolveBodySitePhrase } from "./body-site-grammar";
+import { composeBodySiteNominalModifiers, resolveBodySitePhrase } from "./body-site-grammar";
 import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE, SNOMED_CT_LEFT_QUALIFIER_CODE, SNOMED_CT_RIGHT_QUALIFIER_CODE } from "./snomed";
@@ -86,7 +86,9 @@ const BODY_SITE_REFINEMENTS: Readonly<Record<string, { broader: string; laterali
 };
 
 /** Resolve existing anatomical identities, never a rendered direction or source phrase. */
-function bodySiteSelectionIdentity(site: CanonicalSiteExpr): { siteCode: string; lateralityCode: string } | undefined {
+function bodySiteSelectionIdentity(site: {
+  coding?: FhirCoding; administrationTargetCount?: number
+}): { siteCode: string; lateralityCode: string } | undefined {
   const coding = site.coding;
   if (!coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return undefined;
   const postcoordinated = parseSnomedBodySiteLateralityPostcoordinationCode(coding.code);
@@ -262,6 +264,32 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding | FhirR6Co
   // An incomplete refinement registry cannot establish a contradiction.
   // Proven laterality conflicts have already returned above.
   return text;
+}
+
+/** A broader selected anatomy may omit a side already owned by its source head.
+ * Explicit selected laterality and unrelated anatomy retain their own authority. */
+export function bodySiteTextWithInheritedLaterality(
+  selected: BodySiteDefinition, sourceHead: string | undefined
+): string | undefined {
+  const text = selected.text;
+  const inherited = sourceHead && splitBodySiteLaterality(sourceHead);
+  if (!text || !inherited || normalizeBodySiteKey(text) === sourceHead) return text;
+  const resolved = resolveBodySitePhrase(text, undefined, { allowTerminalModifierInheritance: true });
+  const selectedHead = resolved?.resolutionCanonical ?? normalizeBodySiteKey(text);
+  if (splitBodySiteLaterality(selectedHead)) return text;
+  const coding = selected.coding ?? resolved?.coding;
+  if (!coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM ||
+      bodySiteSelectionIdentity({ coding })) return text;
+  const codedText = getBodySiteText(coding);
+  if (codedText && splitBodySiteLaterality(codedText)) return text;
+  const sourceBase = DEFAULT_BODY_SITE_SNOMED[inherited.baseText]?.coding;
+  if (!sourceBase?.code || !(sourceBase.code === coding.code ||
+      refinesBodySite(sourceBase.code, coding.code) || refinesBodySite(coding.code, sourceBase.code))) return text;
+  const lateralized = bodySiteTextWithLaterality(
+    resolved?.nominalModifiers?.length ? selectedHead : text, inherited.lateralityCode
+  );
+  return lateralized && resolved?.nominalModifiers?.length
+    ? composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers) : lateralized ?? text;
 }
 
 export function bodySiteTextConflictsWithCoding(text: string, coding: Pick<FhirCoding | FhirR6Coding, "system" | "_system" | "code"> | undefined): boolean {

@@ -679,6 +679,14 @@ function featureDisplayText(features: BodySiteFeatureStructure): string {
   return getInstructionActionLocaleAdapter("en").bodySiteDisplay!(features);
 }
 
+/** Position already resolved nominal modifiers through their registered class. */
+export function composeBodySiteNominalModifiers(text: string, modifiers: readonly string[]): string {
+  const before: string[] = [], after: string[] = [];
+  for (const modifier of modifiers)
+    (BODY_SITE_POSTPOSITIVE_MODIFIERS.has(modifier) ? after : before).push(modifier);
+  return [...before, text, ...after].join(" ");
+}
+
 /** Exact anatomy retains precedence over focus-only modifier inheritance. */
 export function resolveBodySiteAnatomyDefinition(
   canonical: string, customSiteMap?: Record<string, BodySiteDefinition>
@@ -992,7 +1000,7 @@ export function resolveBodySiteLexeme(
   const displaySourceText = contextualCanonical ?? trimmed;
   const displayText = normalizeSiteDisplayText(displaySourceText, customSiteMap);
   const canonical = normalizeBodySiteKey(displayText);
-  const siteI18n = lookupDefinitionForCanonical(lookupCanonical, customSiteMap)
+  let siteI18n = lookupDefinitionForCanonical(lookupCanonical, customSiteMap)
     ? undefined : composeClinicalAttributiveSite(canonical, customSiteMap);
   const directDefinition =
     lookupBodySiteDefinition(customSiteMap, lookupCanonical) ??
@@ -1017,6 +1025,14 @@ export function resolveBodySiteLexeme(
     }
   }
   const definition = baseDefinition ?? inheritedDefinition;
+  if (terminal?.modifiers.length && definition?.i18n) {
+    for (const adapter of registeredInstructionActionLocaleAdapters()) {
+      if (!adapter.bodySiteNominalModifiers || siteI18n?.[adapter.locale] !== undefined) continue;
+      const head = localizedValue(definition.i18n, adapter.locale);
+      if (head) (siteI18n ??= {})[adapter.locale] =
+        adapter.bodySiteNominalModifiers(head, terminal.modifiers);
+    }
+  }
   const coding = buildBodySiteCoding(definition);
   const features = parseBodySiteFeatures(finalDisplayText, coding, customSiteMap);
   const spatialRelation =

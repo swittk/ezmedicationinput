@@ -25,7 +25,7 @@ import {
   frequencyDisplay, registeredMethodManner
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
-import { selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX } from "./instruction-action-locale-adapter";
+import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import {
@@ -61,10 +61,7 @@ import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
-  BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
-  BODY_SITE_BARE_NOMINAL_PREFIX_I18N,
-  BODY_SITE_BARE_NOMINAL_PREFIXES,
 } from "./hpsg/lexical-classes";
 import {
   instructionGraphPrimaryAdministrationModality,
@@ -1694,38 +1691,6 @@ function appendBodySiteQualifierThai(
   return `${base}${relation}${target}`;
 }
 
-function applyBodySiteBareNominalPrefixesThai(
-  site: string,
-  translatedBase: string,
-  resolutionCanonical: string | undefined
-): string {
-  const normalized = normalizeBodySiteKey(site);
-  const base = normalizeBodySiteKey(resolutionCanonical ?? "");
-  if (!normalized || !base || normalized === base || !normalized.endsWith(` ${base}`)) {
-    return translatedBase;
-  }
-  const prefix = normalized.slice(0, normalized.length - base.length).trim();
-  if (!prefix) return translatedBase;
-  const words = prefix.split(/\s+/u).filter(Boolean);
-  if (!words.length || !words.every((word) => BODY_SITE_BARE_NOMINAL_PREFIXES.has(word))) {
-    return translatedBase;
-  }
-  const translated = words.map((word) => BODY_SITE_BARE_NOMINAL_PREFIX_I18N[word]?.th);
-  if (translated.some((value) => !value)) return translatedBase;
-  return `${(translated as string[]).join("")}${translatedBase}`;
-}
-
-function applyBodySiteAttributiveModifiersThai(
-  translatedBase: string,
-  modifierWords: readonly string[] | undefined
-): string {
-  if (!modifierWords?.length) return translatedBase;
-  const translatedModifiers = modifierWords.filter(word => BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word))
-    .map(word => BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[word]?.th);
-  if (translatedModifiers.some(value => !value)) return translatedBase;
-  return `${translatedBase}${joinWithAndThai(translatedModifiers as string[])}`;
-}
-
 function translateSiteThai(
   site: string | undefined,
   code?: string,
@@ -1750,36 +1715,34 @@ function translateSiteThai(
   if (spatial) {
     return qualified(spatial);
   }
-  const exactTranslation = THAI_SITE_DEFINITION_TRANSLATIONS[normalized] ?? THAI_SITE_TRANSLATIONS[normalized];
-  const lateralized = exactTranslation ? undefined : splitBodySiteLaterality(normalized);
+  const nominal = resolvedPhrase?.nominalModifiers?.length ? resolvedPhrase.resolutionCanonical : normalized;
+  const exactTranslation = THAI_SITE_DEFINITION_TRANSLATIONS[nominal] ?? THAI_SITE_TRANSLATIONS[nominal];
+  const lateralized = exactTranslation ? undefined : splitBodySiteLaterality(nominal);
   const baseTranslation = lateralized
     ? THAI_SITE_DEFINITION_TRANSLATIONS[lateralized.baseText] ?? THAI_SITE_TRANSLATIONS[lateralized.baseText] : undefined;
   const definitionTranslation = exactTranslation ?? (baseTranslation
     ? baseTranslation + (lateralized!.localeSuffixes.th?.[0] ?? "") : undefined);
-  if (definitionTranslation && (!code || !bodySiteTextConflictsWithCoding(site, { code }))) {
-    return qualified(applyBodySiteAttributiveModifiersThai(
+  if (definitionTranslation && (!code || !bodySiteTextConflictsWithCoding(nominal, { code }))) {
+    return qualified(applyBodySiteNominalModifiersThai(
       definitionTranslation, resolvedPhrase?.nominalModifiers
     ));
   }
   if (code) {
     const translatedByCode = THAI_SITE_CODE_TRANSLATIONS[code];
     if (translatedByCode) {
-      return qualified(applyBodySiteAttributiveModifiersThai(
+      return qualified(applyBodySiteNominalModifiersThai(
         translatedByCode, resolvedPhrase?.nominalModifiers
       ));
     }
   }
   const resolvedDefinitionTranslation = resolvedPhrase?.definition?.i18n?.th;
   if (resolvedDefinitionTranslation) {
-    const inherited = applyBodySiteBareNominalPrefixesThai(
-      site,
-      applyBodySiteAttributiveModifiersThai(resolvedDefinitionTranslation, resolvedPhrase?.nominalModifiers),
-      resolvedPhrase?.resolutionCanonical
-    );
-    return qualified(inherited);
+    return qualified(applyBodySiteNominalModifiersThai(
+      resolvedDefinitionTranslation, resolvedPhrase?.nominalModifiers
+    ));
   }
   if (definitionTranslation) {
-    return qualified(applyBodySiteAttributiveModifiersThai(
+    return qualified(applyBodySiteNominalModifiersThai(
       definitionTranslation, resolvedPhrase?.nominalModifiers
     ));
   }

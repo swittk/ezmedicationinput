@@ -855,3 +855,69 @@ describe("reviewd548 precise site identity and modifiers", () => {
     }
   });
 });
+
+
+describe("review5564 selected anatomy and localized focus", () => {
+  const snomed = "http://snomed.info/sct";
+
+  it.each([
+    ["Clean the left eye only", "ตาซ้ายเท่านั้น", "1290031003"],
+    ["Clean the right eye only", "ตาขวาเท่านั้น", "1290032005"],
+    ["Clean the left eye", "ตาซ้าย", "1290031003"]
+  ])("retains the exact Thai site restriction on the action: %s", (source, target, code) => {
+    const actions = bodySitePublic.parseInstructionActions(source);
+    const graph = { sourceText: source, sourceLocale: "en", actions };
+    const site = actions[0].args.find(argument => argument.role === bodySitePublic.AdviceArgumentRole.Site)!;
+    expect(site.i18n?.th).toBe(target);
+    expect(site.coding).toMatchObject({ system: snomed, code });
+    expect(bodySitePublic.realizeInstructionGraph(graph, "th")).toBe("ทำความสะอาด" + target);
+    const parsed = bodySitePublic.parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain("ทำความสะอาด" + target + ".");
+      if (!source.endsWith("only")) expect(text).not.toContain("เท่านั้น");
+    }
+  });
+
+  it("dispatches modified site wording through the registered locale capability", () => {
+    const stock = getInstructionActionLocaleAdapter("th");
+    registerInstructionActionLocaleAdapter({ ...stock,
+      bodySiteNominalModifiers: (head, modifiers) => head + " [" + modifiers.join(", ") + "]"
+    });
+    try {
+      const source = "Clean the left eye only";
+      const actions = bodySitePublic.parseInstructionActions(source);
+      expect(bodySitePublic.realizeInstructionGraph({ sourceText: source, sourceLocale: "en", actions }, "th"))
+        .toBe("ทำความสะอาดตาซ้าย [only]");
+    } finally { registerInstructionActionLocaleAdapter(stock); }
+  });
+
+  it.each([
+    ["entire left hand", "hand", "85562004", "entire left hand", "มือซ้าย"],
+    ["entire right foot", "foot", "56459004", "entire right foot", "เท้าขวา"],
+    ["left hand only", "hand", "85562004", "left hand only", "มือซ้ายเท่านั้น"],
+    ["right foot only", "foot", "56459004", "right foot only", "เท้าขวาเท่านั้น"],
+    ["left hand", "hand", "85562004", "left hand", "มือซ้าย"],
+    ["left hand only", "entire hand", "85562004", "entire left hand only", "มือซ้าย"],
+    ["entire left hand", "right hand", "78791008", "entire right hand", "มือขวา"],
+    ["left hand only", "foot", "56459004", "foot only", "เท้าเท่านั้น"]
+  ])("preserves authored side without replacing selected anatomy: %s -> %s",
+    (sourceSite, selected, code, expected, thaiSite) => {
+      const source = "Apply 1 g to " + sourceSite + " twice daily";
+      const parsed = bodySitePublic.parseSig(source, { siteCodeSelections: {
+        text: sourceSite, resolution: { text: selected, coding: { system: snomed, code } }
+      } });
+      expect(parsed.input).toBe(source);
+      for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+        const row = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(input)).fhir[0];
+        expect(row.site?.text).toBe(expected);
+        expect(row.site?.coding).toEqual([{ system: snomed, code }]);
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+        expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe("Apply 1 g twice daily to the " + expected + ".");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain(thaiSite);
+      }
+    });
+});

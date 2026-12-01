@@ -11,8 +11,8 @@ import {
 } from "./types";
 import { objectEntries } from "./utils/object";
 import { lexInput } from "./lexer/lex";
-import { resolveBodySitePhrase } from "./body-site-grammar";
-import { BODY_SITE_POSTPOSITIVE_MODIFIERS } from "./hpsg/lexical-classes";
+import { composeBodySiteNominalModifiers, resolveBodySitePhrase } from "./body-site-grammar";
+import { bodySiteTextWithInheritedLaterality } from "./body-site-target";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
@@ -268,22 +268,20 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
         i18n: mergeI18nRecords(definition.i18n, coding.i18n)
       }
     : undefined;
+  const selectedText = bodySiteTextWithInheritedLaterality(definition, internal.siteLookupRequest?.canonical);
   const modifiers = internal.siteLookupRequest?.nominalModifiers;
-  const selectedWords = modifiers?.length && definition.text
-    ? new Set(lexInput(definition.text).map(token => token.canonical ?? token.lower)) : undefined;
+  const selectedWords = modifiers?.length && selectedText
+    ? new Set(lexInput(selectedText).map(token => token.canonical ?? token.lower)) : undefined;
   if (modifiers?.length && internal.siteLookupRequest?.text &&
       !modifiers.every(modifier => selectedWords?.has(modifier))) {
-    const before: string[] = [], after: string[] = [];
-    for (const modifier of modifiers) {
-      if (selectedWords?.has(modifier)) continue;
-      (BODY_SITE_POSTPOSITIVE_MODIFIERS.has(modifier) ? after : before).push(modifier);
-    }
-    const focusedText = definition.text && [...before, definition.text, ...after].join(" ");
+    const focusedText = selectedText && composeBodySiteNominalModifiers(
+      selectedText, modifiers.filter(modifier => !selectedWords?.has(modifier))
+    );
     internal.siteText = focusedText
       ? resolveBodySitePhrase(focusedText)?.displayText ?? focusedText
       : internal.siteLookupRequest.text;
-  } else if (definition.text) {
-    internal.siteText = definition.text;
+  } else if (selectedText) {
+    internal.siteText = selectedText;
   } else if (internal.siteLookupRequest?.text) {
     internal.siteText = internal.siteLookupRequest.text;
   }

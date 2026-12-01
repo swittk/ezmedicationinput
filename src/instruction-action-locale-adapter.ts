@@ -1,6 +1,8 @@
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
-import { INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
+import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
+  BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES,
+  INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import {
   getAdviceRelationDefinition,
@@ -93,6 +95,8 @@ export interface InstructionActionLocaleAdapter {
   removeAmountLinker?(text: string): string;
   hasContrastiveNominal?(text: string): boolean;
   composeAttributiveSite?(head: string, qualifiers: readonly string[], source: string): string;
+  /** Realize registered nominal modifiers outside a translated anatomical head. */
+  bodySiteNominalModifiers?(head: string, modifiers: readonly string[]): string;
   bodySiteRestriction?(input: BodySiteRestrictionRealizationInput): string | undefined;
   bodySiteObject?(features: BodySiteFeatureStructure): string;
   bodySiteDisplay?(features: BodySiteFeatureStructure): string;
@@ -989,8 +993,30 @@ export function selectThaiApplyLabel(
   return patch ? getMedicationInstructionAction("apply_patch")?.i18n?.th : undefined;
 }
 
+/** Reuse the registered nominal classes for both site and action realization. */
+export function applyBodySiteNominalModifiersThai(
+  translatedBase: string,
+  modifierWords: readonly string[] | undefined
+): string {
+  if (!modifierWords?.length) return translatedBase;
+  const prefixes: string[] = [], attributes: string[] = [];
+  for (const word of modifierWords) {
+    if (BODY_SITE_BARE_NOMINAL_PREFIXES.has(word)) {
+      const translated = BODY_SITE_BARE_NOMINAL_PREFIX_I18N[word]?.th;
+      if (!translated) return translatedBase;
+      prefixes.push(translated);
+    } else if (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word)) {
+      const translated = BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[word]?.th;
+      if (!translated) return translatedBase;
+      attributes.push(translated);
+    }
+  }
+  return prefixes.join("") + translatedBase + THAI_COURSE.joinList(attributes);
+}
+
 const TH_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "th",
+  bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
   composeAttributiveSite: (head, qualifiers) => `${head}ที่${qualifiers.join("และ")}`,
   bodySiteRestriction({ restriction, relation, predicateTranslation, conditionTranslation, symptomTranslation }) {
     const predicate = restriction.predicate;
