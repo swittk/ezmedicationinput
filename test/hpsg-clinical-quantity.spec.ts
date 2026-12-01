@@ -7557,8 +7557,11 @@ describe("review89 shared weight denominator classification", () => {
     for (const amount of ["1", "1-2"]) {
       const parsed = parsePublicSig(amount + " mg/kg/" + period);
       expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
-        representation: "rate-quantity", status: "resolved", requiresPatientWeight: true, dailyTotal: true
+        representation: period === "24h" ? "dose" : "rate-quantity",
+        status: period === "24h" ? "incomplete" : "resolved", requiresPatientWeight: true, dailyTotal: true
       });
+      expect(parsed.meta.canonical.clauses[0].clinicalQuantity?.reviewReason)
+        .toBe(period === "24h" ? "incomplete-weight-based-dose" : undefined);
       expect(parsed.meta.leftoverText).toBeUndefined();
     }
   });
@@ -8461,4 +8464,94 @@ describe("review5564 stock route rate licensing", () => {
     expect(parsed.meta.canonical.course!.stages[0].administrations[0].route?.coding)
       .toContainEqual(expect.objectContaining({ code: RouteCode["Oral route"] }));
   });
+});
+
+
+describe("weighted daily-total denominator classification", () => {
+  const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z",
+    timeZone: "UTC", patientWeightKg: 60, durationValue: 1, durationUnit: FhirPeriodUnit.Day };
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext];
+  it.each([
+    ["40 mg/kg/day", 1, "d"], ["40 mg/kg/24h", 24, "h"],
+    ["40mg/kg/24 hours", 24, "h"], ["40 mg/kg per 24 hours", 24, "h"],
+    ["Give 40 mg / kg / 24 hours PO", 24, "h"]
+  ] as const)("retains an incomplete daily total and its authored denominator: %s", (source, period, unit) => {
+    const parsed = parsePublicSig(source), clinical = parsed.meta.canonical.clauses[0].clinicalQuantity;
+    expect(clinical).toMatchObject({ representation: "dose", status: "incomplete", dailyTotal: true,
+      requiresPatientWeight: true, reviewReason: "incomplete-weight-based-dose",
+      numerator: { value: 40, unit: "mg" }, denominators: [
+        { value: 1, unit: "kg", dimension: "patient-mass" }, { value: period, unit, dimension: "time" }
+      ] });
+    expect(clinical?.projectedDose).toBeUndefined();
+    expect(parsed.meta.canonical.clauses[0].dose).toBeUndefined();
+    expect(parseClauseSign(source)?.warnings ?? []).not.toContain(
+      "Weight-based rate: patientWeightKg is required to calculate the absolute medication amount.");
+    const written = canonicalToFhir(parseClauseState(source).primaryClause).doseAndRate?.[0];
+    expect(written?.doseQuantity).toBeUndefined();
+    expect(written?.rateQuantity?.value).toBeCloseTo(40 / period);
+    expect(written?.rateQuantity?.code).toBe("mg/kg/" + unit);
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toBeUndefined();
+      expect(member.amounts?.[0].rate?.value).toBeCloseTo(40 / period);
+      expect(member.amounts?.[0].rate?.unit).toBe("mg/kg/" + unit);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(source);
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query }))
+        .toThrowError(expect.objectContaining({ code: "infusion-duration-required" }));
+    }
+  });
+  it.each([["day", 1, "d", "mg/kg/d"], ["24h", 24, "h", "mg/kg/24h"]] as const)(
+    "keeps numerator ranges incomplete without rewriting their endpoints: %s", (periodText, period, unit, rateUnit) => {
+      const parsed = parsePublicSig("40-60 mg/kg/" + periodText);
+      expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
+        representation: "dose", status: "incomplete", reviewReason: "incomplete-weight-based-dose", dailyTotal: true,
+        numerator: { range: { low: 40, high: 60 }, unit: "mg" },
+        denominators: [{ value: 1, unit: "kg" }, { value: period, unit }]
+      });
+      for (const input of views(parsed)) {
+        expect(importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0]).toMatchObject({ rateRange: {
+          low: { value: 40, unit: rateUnit }, high: { value: 60, unit: rateUnit }
+        } });
+        expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...query }))
+          .toThrowError(expect.objectContaining({ code: "infusion-duration-required" }));
+      }
+    }
+  );
+  it.each(["Infuse 40 mg/kg/24h for 24 hours", "Infuse 40 mg/kg/day for 24 hours",
+    "Infuse IV at 40 mg/kg/24 hours over 24 hours"])("retains explicit rate ownership: %s", source => {
+    const parsed = parsePublicSig(source), clinical = parsed.meta.canonical.clauses[0].clinicalQuantity;
+    expect(clinical).toMatchObject({ representation: "rate-quantity", status: "resolved",
+      requiresPatientWeight: true, administrationDuration: { value: 24, unit: "h" } });
+    expect(clinical?.dailyTotal).toBeUndefined();
+    expect(clinical?.reviewReason).toBeUndefined();
+    for (const input of views(parsed)) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0].quantity).toBeUndefined();
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual(["2026-12-01T00:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBeCloseTo(2400);
+    }
+  });
+  it.each(["40 mg/kg/24h divided into 3 doses", "Give 40 mg/kg per 24 hours PO in 3 divided doses"])(
+    "projects the explicit division over the original 24-hour period: %s", source => {
+      const parsed = parsePublicSig(source);
+      expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
+        representation: "dose", status: "resolved", dividedDoseCount: 3,
+        numerator: { value: 40, unit: "mg" }, denominators: [{ value: 1, unit: "kg" }, { value: 24, unit: "h" }]
+      });
+      expect(parsed.meta.canonical.clauses[0].dose?.value).toBeCloseTo(40 / 3);
+      for (const input of views(parsed)) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity?.value).toBeCloseTo(40 / 3);
+        expect(member.amounts?.[0].quantity?.unit).toBe("mg/kg");
+        expect(member.amounts?.[0].rate).toBeUndefined();
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 3, period: 24, periodUnit: "h" });
+        expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([
+          "2026-12-01T00:00:00+00:00", "2026-12-01T08:00:00+00:00", "2026-12-01T16:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBeCloseTo(2400);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("mg/kg");
+      }
+    }
+  );
 });

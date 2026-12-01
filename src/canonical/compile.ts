@@ -89,18 +89,8 @@ function amounts(clause: CanonicalSigClause): CanonicalAmount[] | undefined {
   const q = clause.clinicalQuantity;
   if (!q) return result ? [result] : undefined;
   if (q.status !== "resolved") {
-    if (q.dailyTotal && q.denominators.some((d) => d.dimension === "time")) {
-      if ("range" in q.numerator) return [rateFromClinicalQuantity(q)];
-      return [
-        {
-          rate: quantity(
-            q.numerator.value,
-            [q.numerator.unit, ...q.denominators.map((d) => d.unit)].join("/"),
-            q.numerator.comparator
-          ),
-        },
-      ];
-    }
+    if (q.dailyTotal && q.denominators.some((d) => d.dimension === "time"))
+      return [rateFromClinicalQuantity(q)];
     return result ? [result] : undefined;
   }
   if (q.representation === "dose") return result ? [result] : undefined;

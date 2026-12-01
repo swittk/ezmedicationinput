@@ -2737,9 +2737,9 @@ function projectHpsgClinicalQuantityToFhir(
         }, range.low?.unit ?? range.high?.unit) }];
         return;
       }
-      const unit = [quantity.numerator.unit, ...quantity.denominators.map(term => term.unit)].join("/");
+      const rate = rateFromClinicalQuantity(quantity).rate!;
       dosage.doseAndRate = [{
-        rateQuantity: buildFhirDoseQuantity(quantity.numerator.value, unit, quantity.numerator.comparator)
+        rateQuantity: buildFhirDoseQuantity(rate.value, rate.unit, rate.comparator)
       }];
     }
     return;

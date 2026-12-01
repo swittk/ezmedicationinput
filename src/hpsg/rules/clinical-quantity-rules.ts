@@ -553,10 +553,12 @@ function weightQuantity(
   }
 
   // As for fixed-time quantities, an unheaded period amount licenses an
-  // explicit division. Only an unheaded one-day total is otherwise incomplete.
+  // explicit division. Unheaded one-day and 24-hour totals remain incomplete;
+  // their original denominator still owns the projected division cadence.
   const periodTotal = Boolean(denominator &&
     !clinicalRateHeadAt(context, phraseStart, expression.end, false, denominator.value).rateSpecific);
-  const total = periodTotal && periodUnit === FhirPeriodUnit.Day && periodValue === 1;
+  const total = periodTotal && (periodUnit === FhirPeriodUnit.Day && periodValue === 1 ||
+    periodUnit === FhirPeriodUnit.Hour && periodValue === 24);
 
   if (range) {
     if (!denominator || perDose) {
@@ -619,7 +621,7 @@ function weightQuantity(
     representation: "dose",
     status: "incomplete",
     numerator,
-    denominators: [bodyMass, { value: 1, unit: FhirPeriodUnit.Day, dimension: "time" }],
+    denominators: [bodyMass, denominator!],
     dailyTotal: true,
     requiresPatientWeight: true,
     reviewReason: "incomplete-weight-based-dose"
