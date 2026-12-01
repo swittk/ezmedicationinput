@@ -2147,3 +2147,91 @@ describe("registered articles in spatial and partitive anatomy", () => {
       expect(parsed.fhir[0].asNeededFor![0].coding![0].code).toBe("22253000");
     });
 });
+
+
+describe("complete registered anatomical features after articles", () => {
+  it("retains incomplete article constituents as opaque without recursive admission", () => {
+    for (const text of ["the", "the the"]) {
+      const site = resolveBodySitePhrase(text)!;
+      expect(site.displayText).toBe(text);
+      expect(site.features).toMatchObject({ kind: "nominal", text, canonical: text });
+      expect(site.coding).toBeUndefined();
+      expect(site.spatialRelation).toBeUndefined();
+    }
+  });
+
+
+  it.each([
+    ["under", "left eyelid", "80243003", "ปวดใต้เปลือกตาด้านซ้าย"],
+    ["under", "right eyelid", "80243003", "ปวดใต้เปลือกตาด้านขวา"],
+    ["inside", "left cheek", "60819002", "ปวดในแก้มด้านซ้าย"],
+    ["behind", "left neck", "45048000", "ปวดด้านหลังคอด้านซ้าย"],
+    ["inside", "left lip", "48477009", "ปวดในริมฝีปากด้านซ้าย"]
+  ])("preserves the complete %s %s target when its article is present", (relation, target, code, thai) => {
+    const bare = resolveBodySitePhrase(relation + " " + target)!;
+    const location = relation + " the " + target, withArticle = resolveBodySitePhrase(location)!;
+    expect(bare.spatialRelation).toMatchObject({ targetText: target, targetCoding: { code } });
+    expect(withArticle.features).toEqual(bare.features);
+    expect(withArticle.spatialRelation).toMatchObject({
+      relationText: relation, targetText: target, targetCoding: { code }, sourceText: location
+    });
+    const text = "pain " + location;
+    const parsed = parseSig("1 tab po q6h prn " + text, { locale: "en" });
+    const reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
+    expect(reason).toMatchObject({ text, coding: [{ code: "22253000:363698007=" + code }] });
+    expect(parseBodySiteSpatialRelationExtension(reason)).toMatchObject({ targetText: target, targetCoding: { code }, sourceText: location });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      for (const style of ["short", "long"] as const) {
+        expect(normalized(input, "en", style)).toContain(text);
+        const th = normalized(input, "th", style);
+        expect(th).toContain(thai); expect(th.split(thai)).toHaveLength(2);
+        expect(th).not.toContain(text);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["lower eyelid", "left lower eyelid"])(
+    "retains deliberately uncoded finer structure for %s without borrowing its whole code", target => {
+      const bare = resolveBodySitePhrase("inside " + target)!;
+      const withArticle = resolveBodySitePhrase("inside the " + target)!;
+      expect(bare.features).toMatchObject({ kind: "locative", target: { kind: "partitive" } });
+      expect(withArticle.features).toEqual(bare.features);
+      expect(bare.spatialRelation?.targetCoding).toBeUndefined();
+      expect(withArticle.spatialRelation).toMatchObject({ targetText: target, sourceText: "inside the " + target });
+      expect(withArticle.spatialRelation?.targetCoding).toBeUndefined();
+    });
+
+  it("preserves independent fresh-wire lateralized target wording", () => {
+    const text = "pain under the left eyelid";
+    const source = wire({ ...oral, asNeededFor: [{ text,
+      coding: [{ system: SNOMED, code: "22253000:363698007=80243003" }],
+      extension: [buildBodySiteSpatialRelationExtension({
+        relationText: "under", targetText: "left eyelid",
+        targetCoding: { system: SNOMED, code: "80243003" }
+      })!]
+    }] });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      const th = normalized(input, "th");
+      expect(th).toContain("ปวดใต้เปลือกตาด้านซ้าย");
+      expect(th.split("ด้านซ้าย")).toHaveLength(2);
+      expect(normalized(input, "en")).toContain(text);
+      expect(parseBodySiteSpatialRelationExtension(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0]))
+        .toMatchObject({ targetText: "left eyelid", targetCoding: { code: "80243003" } });
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it("keeps exact configured target and unknown-qualified target authority", () => {
+    const configured = resolveBodySitePhrase("under the left eyelid", {
+      "the left eyelid": { text: "selected target", coding: { system: "urn:clinic:anatomy", code: "selected" } }
+    })!;
+    expect(configured.spatialRelation).toMatchObject({ targetCoding: { system: "urn:clinic:anatomy", code: "selected" } });
+    const opaque = resolveBodySitePhrase("under the unfamiliar left eyelid")!;
+    expect(opaque.features).toMatchObject({ kind: "locative", target: { kind: "nominal", text: "the unfamiliar left eyelid" } });
+    expect(opaque.spatialRelation).toMatchObject({ targetText: "the unfamiliar left eyelid", sourceText: "under the unfamiliar left eyelid" });
+    expect(opaque.spatialRelation?.targetCoding).toBeUndefined();
+  });
+});

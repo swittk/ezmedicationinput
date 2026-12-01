@@ -563,6 +563,8 @@ function buildNominalFeatures(
     const nominal = withoutBodySiteNominalArticles(text);
     if (nominal !== text) {
       const resolved = resolveBodySiteLexeme(nominal, customSiteMap);
+      // A partitive whole is a nominal slot; complete locative targets are
+      // admitted before feature selection in parseBodySiteFeatures.
       if (resolved?.features.kind === "nominal" && (resolved.coding || resolved.definition))
         return resolved.features;
     }
@@ -619,6 +621,17 @@ function parseBodySiteFeatures(
   }
 
   const firstWord = words[0];
+  // Resolve the complete constituent before selecting nominal/partitive shape.
+  // A grammatical article cannot flatten a recognized finer or lateralized site.
+  if (!coding && EVENT_ARTICLE_TOKENS.has(firstWord) &&
+      !lookupDefinitionForCanonical(normalized, customSiteMap)) {
+    const nominal = withoutBodySiteNominalArticles(text);
+    if (nominal !== text) {
+      const resolved = resolveBodySiteLexeme(nominal, customSiteMap);
+      if (resolved?.coding || resolved?.definition || resolved?.spatialRelation?.targetCoding?.code)
+        return resolved.features;
+    }
+  }
   const firstRelation = matchBodySiteLocativeRelation(words);
   if (firstRelation && words.length > firstRelation.length) {
     const targetText = words.slice(firstRelation.length).join(" ");
