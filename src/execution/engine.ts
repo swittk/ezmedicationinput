@@ -2883,7 +2883,7 @@ function durationStepper(
   quantity: CanonicalMeasure | undefined,
   timeZone: string,
   anchor: Date,
-  purpose: "recurrence" | "continuation" | "upper-bound" = "recurrence",
+  purpose: "recurrence" | "upper-bound" = "recurrence",
   sourceClock?: TreatmentWallClock
 ): ((value: Date) => Date | null) | null {
   const value = quantity?.value;
@@ -2912,13 +2912,8 @@ function durationStepper(
   // intervals. q24h interval scheduling still uses createIntervalStepper.
   const calendar = normalizedCalendarInterval(value, periodUnit);
   if (calendar?.days !== undefined) return calendarDayStepper(anchor, calendar.days, timeZone, sourceClock);
-  if (calendar?.months !== undefined) {
-    const source = getTimeParts(anchor, timeZone);
-    // Recurrences retain the authored day; a repeated stage instead adds its
-    // next duration to each resolved exclusive end, including month clamping.
-    const anchorDay = purpose === "continuation" ? undefined : source.day;
-    return (instant) => addCalendarMonths(instant, calendar.months!, timeZone, sourceClock ?? source, anchorDay);
-  }
+  if (sourceClock && calendar?.months !== undefined)
+    return (instant) => addCalendarMonths(instant, calendar.months!, timeZone, sourceClock);
   return createIntervalStepper({ period: value, periodUnit }, timeZone);
 }
 /**
@@ -3661,7 +3656,7 @@ function* treatmentStepWindows(
           if (advance === undefined) {
             const span = stepRepeatSpan(stage, window, index === 0 && window.start.getTime() === localAnchor.getTime());
             civilRepetition = !!normalizedCalendarInterval(span?.value, parseBoundsDurationUnit(span));
-            advance = durationStepper(span, timeZone, window.end, "continuation", window.capClock);
+            advance = durationStepper(span, timeZone, window.end, "recurrence", window.capClock);
           }
           const nextEnd = advance?.(window.end);
           if (!nextEnd || nextEnd <= window.end)
@@ -6915,7 +6910,7 @@ function generateIntervalSeries(
   const results: string[] = [];
   const seen = new Set<string>();
   let current = seekIntervalNearQuery(baseTime, from, repeat, timeZone);
-  // The day/month stepper captures its source clock/day on the FIRST call.
+  // The day/month stepper captures its source clock on the FIRST call.
   // Seed it from the true anchor, not a DST-shifted jump target.
   if (current !== baseTime) increment(baseTime);
   let guard = 0;
@@ -7228,12 +7223,15 @@ function createIntervalStepper(
   }
   if (periodUnit === "mo" || periodUnit === "a") {
     const months = periodUnit === "mo" ? period : period * 12;
-    let source: TimeParts | undefined;
+    let clock: Pick<TimeParts, "hour" | "minute" | "second"> | undefined;
     return (value: Date) => {
-      // A clamped month day or DST-shifted clock does not replace the
-      // original recurrence anchor.
-      if (!source) source = getTimeParts(value, timeZone);
-      return addCalendarMonths(value, months, timeZone, source, source.day);
+      // Calendar intervals retain their clock across DST, but each step
+      // advances the prior day, including any shorter-month clamping.
+      if (!clock) {
+        const { hour, minute, second } = getTimeParts(value, timeZone);
+        clock = { hour, minute, second };
+      }
+      return addCalendarMonths(value, months, timeZone, clock);
     };
   }
   return null;

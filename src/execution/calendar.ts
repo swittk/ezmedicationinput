@@ -455,15 +455,13 @@ export function coerceDate(value: Date | string, label: string): Date {
  * @param date Starting instant.
  * @param months Number of calendar months to add.
  * @param timeZone IANA timezone used for wall-clock preservation.
- * @param anchorDay Original recurrence day, retained across shorter months.
  * @returns Shifted date preserving local clock and clamped day-of-month.
  */
 export function addCalendarMonths(
   date: Date,
   months: number,
   timeZone: string,
-  originalClock?: Pick<TimeParts, "hour" | "minute" | "second">,
-  anchorDay?: number
+  originalClock?: Pick<TimeParts, "hour" | "minute" | "second">
 ): Date {
   const { year, month, day, hour, minute, second } = getTimeParts(date, timeZone);
   const clock = originalClock ?? { hour, minute, second };
@@ -471,7 +469,7 @@ export function addCalendarMonths(
   const targetYear = year + Math.floor(targetMonthIndex / 12);
   const targetMonth = ((targetMonthIndex % 12) + 12) % 12;
   const maxDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
-  const resolvedDay = Math.min(anchorDay ?? day, maxDay);
+  const resolvedDay = Math.min(day, maxDay);
   const result = calendarBoundaryDate(
     timeZone,
     targetYear,
