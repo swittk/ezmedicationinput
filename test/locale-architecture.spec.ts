@@ -53,6 +53,31 @@ import {
 
 describe("locale-extensible language architecture", () => {
 
+  it("uses date-provider defaults when optional fields are explicitly undefined", () => {
+    const original = getMedicationLexerLocalePack("en")!;
+    try {
+      registerMedicationLexerLocalePack({ ...original, dateLexicon: {
+        months: undefined, listSeparator: undefined, eventLead: undefined,
+        endInclusiveExtra: undefined, monthBoundary: undefined,
+        relations: { startInclusive: undefined, startExclusive: undefined, endInclusive: undefined, endExclusive: undefined }
+      } });
+      const parsed = parseSig("Take 1 tablet daily from 1 January 2027");
+      expect(parsed.fhir[0].timing?.repeat).toMatchObject({
+        boundsPeriod: { start: "2027-01-01" }, frequency: 1, period: 1, periodUnit: "d"
+      });
+      expect(parseSig("Take 1 tablet on 1 January 2027 and 3 January 2027").fhir[0].timing?.event)
+        .toEqual(["2027-01-01", "2027-01-03"]);
+      registerMedicationLexerLocalePack({ ...original, dateLexicon: {
+        months: [{ month: 1, forms: ["janvier"] }],
+        listSeparator: undefined, eventLead: undefined,
+        relations: { startInclusive: undefined }
+      } });
+      const custom = parseSig("Take 1 tablet daily from 1 janvier 2027");
+      expect(custom.fhir[0].timing?.repeat?.boundsPeriod?.start).toBe("2027-01-01");
+      expect(custom.input).toBe("Take 1 tablet daily from 1 janvier 2027");
+    } finally { registerMedicationLexerLocalePack(original); }
+  });
+
   it("uses the registered default course provider for generated wire durations while retaining authored labels", () => {
     const original = resolveSigLocalization("en")!;
     const scalar = parseSig("Take 1 tablet daily for 2 days");

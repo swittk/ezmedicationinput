@@ -7459,6 +7459,11 @@ describe("conditional driving qualifier evidence", () => {
       ...matchComposedAdviceCodings(frames).map(definition => definition.coding?.code)];
     expect(codings).not.toContain("418954008");
     expect(codings).not.toContain("418914006");
+    const parsed = parsePublicSig("Take 1 tablet daily. " + source);
+    const exported = parsed.fhir.flatMap(row => row.additionalInstruction ?? []);
+    expect(exported.flatMap(instruction => instruction.coding?.map(coding => coding.code) ?? []))
+      .toContain("418639000");
+    expect(exported.some(instruction => /do not drive/iu.test(instruction.text ?? ""))).toBe(true);
     expect(JSON.stringify(instructions)).toBe(before);
   });
 
@@ -10284,6 +10289,73 @@ describe("registered advice and instruction constituent retention", () => {
         expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(fixture.th);
       }
       expect(JSON.stringify(row)).toBe(before);
+    }
+  });
+});
+
+
+describe("review490 supported locale and condition owners", () => {
+  it("keeps the declared May modality in fresh code-only drowsiness frames", () => {
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      additionalInstruction: [{ coding: [{ system: "http://snomed.info/sct", code: "418639000" }] }]
+    };
+    for (const input of [structuredClone(row), structuredClone(toDosageDetails([row]))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const frames = course.stages[0].administrations[0].syntax?.additionalInstructions?.flatMap(value => value.frames) ?? [];
+      expect(frames).toHaveLength(1);
+      expect(frames[0]).toMatchObject({ predicate: { lemma: "cause" }, modality: AdviceModality.May });
+      expect(formatCanonicalCourse(course, "long", { locale: "en", realizationMode: "normalized" })).toContain("May cause drowsiness");
+      expect(formatCanonicalCourse(course, "long", { locale: "th", realizationMode: "normalized" })).toContain("อาจทำให้ง่วงซึม");
+      expect(projectCanonicalCourse(course).fhir[0].additionalInstruction?.[0].coding).toEqual(row.additionalInstruction![0].coding);
+      expect(input).toStrictEqual(before);
+    }
+    expect(buildAdditionalInstructionFramesFromCoding("http://snomed.info/sct", "418071006")?.[0].modality).toBeUndefined();
+  });
+
+  it("recognizes a registered application head in a style instruction", () => {
+    const original = getMedicationLexerLocalePack("en")!;
+    try {
+      registerMedicationLexerLocalePack({ ...original, apply: (tokens, input) =>
+        original.apply(tokens, input).map(token => token.lower === "clinicapply"
+          ? { ...token, canonical: "apply" } : token) });
+      for (const source of ["Apply sparingly", "Sparingly", "clinicapply sparingly"]) {
+        const instructions = parseAdditionalInstructions(source, { start: 0, end: source.length }, { defaultPredicate: "apply" });
+        expect(instructions.flatMap(instruction => instruction.frames)).toContainEqual(expect.objectContaining({
+          predicate: expect.objectContaining({ lemma: "apply" }),
+          args: [expect.objectContaining({ role: AdviceArgumentRole.Amount, text: "sparingly" })]
+        }));
+        expect(parsePublicSig(source).longText).toContain("Apply sparingly");
+      }
+      expect(parsePublicSig("Rub sparingly").meta.canonical.clauses[0].instructionGraph?.actions[0].predicate.lemma).toBe("rub");
+    } finally { registerMedicationLexerLocalePack(original); }
+  });
+
+  it.each([
+    ["If dizzy, stop use and consult a doctor", ["stop", "consult"]],
+    ["If dizzy, call your doctor", ["call"]]
+  ] as const)("keeps the condition on every selected action: %s", (source, predicates) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(predicates);
+      const conditions = graph.relations?.filter(relation => relation.kind === "if") ?? [];
+      expect(conditions.map(relation => relation.toActionIndex)).toEqual(predicates.map((_, index) => index));
+      expect(conditions.every(relation => relation.text === "If dizzy," && relation.span?.start === 0 && relation.span.end === 9)).toBe(true);
+      const normalized = formatCanonicalCourse(course, "long", { locale: "en", realizationMode: "normalized" });
+      expect((normalized.match(/if dizzy/giu) ?? []).length).toBe(predicates.length);
+      expect(input).toStrictEqual(before);
+    }
+    const independent = parsePublicSig(source + ". Take 1 tablet daily.");
+    expect(independent.fhir.some(row => row.doseAndRate?.[0].doseQuantity?.value === 1)).toBe(true);
+    const independentDose = independent.meta.canonical.course!.stages.flatMap(stage => stage.administrations)
+      .find(administration => administration.amounts?.[0].quantity?.value === 1)!;
+    expect(independentDose.predicate).toBeUndefined();
+    const graphs = independent.meta.canonical.clauses.flatMap(clause => clause.instructionGraph ? [clause.instructionGraph] : []);
+    for (const graph of graphs) {
+      for (const relation of graph.relations?.filter(relation => relation.kind === "if") ?? [])
+        expect(graph.actions[relation.toActionIndex].predicate.lemma).not.toBe("take");
     }
   });
 });

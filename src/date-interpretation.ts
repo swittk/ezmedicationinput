@@ -62,8 +62,19 @@ export interface MedicationDateLexicalFeatures {
 
 /** Compile the existing date grammar's lexical slots once per registered pack. */
 export function compileMedicationDateLexicon(configured: MedicationDateLexicon): MedicationDateLexicalFeatures {
-  const dateLexicon = { ...lexicalSource.calendarDateLexicon, ...configured };
-  const relations = { ...TEMPORAL_DATE_RELATION_SOURCES, ...configured.relations };
+  const defaults = lexicalSource.calendarDateLexicon;
+  const dateLexicon = {
+    months: configured.months ?? defaults.months,
+    listSeparator: configured.listSeparator ?? defaults.listSeparator,
+    eventLead: configured.eventLead ?? defaults.eventLead,
+    endInclusiveExtra: configured.endInclusiveExtra ?? defaults.endInclusiveExtra
+  };
+  const relations = {
+    startInclusive: configured.relations?.startInclusive ?? TEMPORAL_DATE_RELATION_SOURCES.startInclusive,
+    startExclusive: configured.relations?.startExclusive ?? TEMPORAL_DATE_RELATION_SOURCES.startExclusive,
+    endInclusive: configured.relations?.endInclusive ?? TEMPORAL_DATE_RELATION_SOURCES.endInclusive,
+    endExclusive: configured.relations?.endExclusive ?? TEMPORAL_DATE_RELATION_SOURCES.endExclusive
+  };
   const NAMED_MONTHS = new Map<string, number>();
   for (const entry of dateLexicon.months) for (const form of entry.forms) NAMED_MONTHS.set(form.toLowerCase(), entry.month);
   const NAMED_MONTH_NAME_SOURCE = "(?:" + [...NAMED_MONTHS.keys()].map(form =>

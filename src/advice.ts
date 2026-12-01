@@ -2038,16 +2038,16 @@ function tryParseStyleInstruction(
   span: TextRange,
   context: AdviceParseContext,
   sequenceIndex: number,
-  sequenceCount: number
+  sequenceCount: number,
+  words: string[],
+  head: LexToken | undefined
 ): AdviceFrame[] | undefined {
   const normalized = normalizeAdditionalInstructionKey(sourceText);
   if (!normalized) {
     return undefined;
   }
-  let styleText = normalized;
-  if (normalized.startsWith("apply ")) {
-    styleText = normalized.slice("apply ".length);
-  }
+  const applicationHead = words.length > 1 && resolveMedicationInstructionAction(head?.canonical ?? words[0])?.code === "apply";
+  const styleText = applicationHead ? words.slice(1).join(" ") : normalized;
   const lexeme = findNormalizedLexeme(styleText);
   if (
     !lexeme ||
@@ -2279,7 +2279,7 @@ function parseSequenceFrames(
     const parsed =
       tryParseRelationInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words, tokens, span.start, tokenStart, tokenCursor) ??
       tryParseImplicitConceptInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words) ??
-      tryParseStyleInstruction(segment.text, segment.range, context, index, sequenceSegments.length) ??
+      tryParseStyleInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words, tokens[tokenStart]) ??
       tryParseNegativeRelationInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words) ??
       tryParseNoObjectInstruction(segment.text, segment.range, index, sequenceSegments.length, words) ??
       tryParseEllipticalEffectInstruction(

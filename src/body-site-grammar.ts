@@ -496,7 +496,8 @@ function buildNominalFeatures(
 ): BodySiteNominalFeatures {
   const normalized = normalizeBodySiteKey(text);
   const firstWord = normalized.split(/\s+/)[0];
-  const definition = lookupDefinitionForCanonical(canonical, customSiteMap);
+  const definition = lookupDefinitionForCanonical(canonical, customSiteMap) ??
+    modifiedBodySiteDefinition(canonical, customSiteMap, false)?.definition;
   return {
     kind: "nominal",
     text,

@@ -36,7 +36,8 @@ import {
   BodySiteCode,
   BodySiteDefinition,
   BodySiteSpatialRelation,
-  FhirCoding
+  FhirCoding,
+  FhirR6Coding
 } from "./types";
 import { objectEntries } from "./utils/object";
 
@@ -179,15 +180,19 @@ const LATERALITY_TEXT_BY_CODE: Record<string, "left" | "right" | "both"> = {
 };
 
 
+/** A primitive annotation without a system scalar does not declare SNOMED identity. */
+export function bodySiteCodingSystem(coding: Pick<FhirCoding | FhirR6Coding, "system" | "_system"> | undefined): string | undefined {
+  return coding?.system ?? (coding?._system === undefined ? SNOMED_SYSTEM : undefined);
+}
+
 function toBodySiteCode(coding: FhirCoding | BodySiteCode | undefined): BodySiteCode | undefined {
   if (!coding?.code) {
     return undefined;
   }
   return {
-    system: coding.system ?? SNOMED_SYSTEM,
-    code: coding.code,
-    display: coding.display,
-    i18n: "i18n" in coding ? coding.i18n : undefined
+    ...coding,
+    system: bodySiteCodingSystem(coding),
+    code: coding.code
   };
 }
 
@@ -366,7 +371,7 @@ function bodySiteCodeFromInput(
   const shouldParsePostcoordination =
     options?.postcoordination !== false &&
     options?.parsePostcoordination !== false;
-  if (!shouldParsePostcoordination || (coding?.system ?? SNOMED_SYSTEM) !== SNOMED_SYSTEM) return coding;
+  if (!shouldParsePostcoordination || bodySiteCodingSystem(coding) !== SNOMED_SYSTEM) return coding;
   const findingSite = parseSnomedFindingSitePostcoordinationCode(coding?.code);
   const siteCoding = findingSite ? {
     system: coding?.system ?? SNOMED_SYSTEM, code: findingSite.siteCode
@@ -389,7 +394,7 @@ function parsedPostcoordinationForInput(
   const shouldParse =
     options?.postcoordination !== false &&
     options?.parsePostcoordination !== false;
-  if (!shouldParse || (originalCoding?.system ?? SNOMED_SYSTEM) !== SNOMED_SYSTEM) {
+  if (!shouldParse || bodySiteCodingSystem(originalCoding) !== SNOMED_SYSTEM) {
     return {};
   }
   const findingSite = parseSnomedFindingSitePostcoordinationCode(originalCoding?.code);
@@ -427,9 +432,9 @@ function codeMatches(
   if (!right?.code) {
     return false;
   }
-  const leftSystem = left.system ?? SNOMED_SYSTEM;
-  const rightSystem = right.system ?? SNOMED_SYSTEM;
-  return left.code === right.code && leftSystem === rightSystem;
+  const leftSystem = bodySiteCodingSystem(left);
+  const rightSystem = bodySiteCodingSystem(right);
+  return leftSystem !== undefined && left.code === right.code && leftSystem === rightSystem;
 }
 
 function buildBodySiteTextLookupRequest(

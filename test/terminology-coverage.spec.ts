@@ -916,6 +916,36 @@ describe("review65 anatomical selection and spatial carriers", () => {
     }
   });
 
+
+  it.each(["left", "right"] as const)("selects the exact %s foot from a coded bilateral target", side => {
+    const source = "Apply to both feet daily; skip the " + side + "-foot dose on Fridays";
+    const options: ParseOptions = { siteCodeMap: { "both feet": {
+      text: "both feet", coding: { system: SNOMED, code: "56459004:272741003=51440002" }
+    } } };
+    const parsed = parsePublicSig(source, options);
+    const codes = { left: "22335008", right: "7769000" };
+    for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(2);
+      for (const member of ["left", "right"] as const) {
+        const row = rows.find(row => row.site?.coding?.[0].code === codes[member])!;
+        expect(row?.site?.text).toBe(member + " foot");
+        expect(formatSig(row, "long", { locale: "en" })).toContain(member + " foot");
+        if (member === side) expect(row.timing?.repeat?.dayOfWeek).toEqual(["mon", "tue", "wed", "thu", "sat", "sun"]);
+        else expect(row.timing?.repeat?.dayOfWeek).toBeUndefined();
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    for (const [selected, system] of [["left heel", SNOMED], ["left foot", "urn:clinic:unidentified-sites"]]) {
+      const opposite = parsePublicSig("Apply to both feet daily; skip the " + selected + " dose on Fridays", {
+        siteCodeMap: { "both feet": { ...options.siteCodeMap!["both feet"],
+          coding: { system, code: "56459004:272741003=51440002" } } }
+      });
+      expect(opposite.fhir).toHaveLength(1);
+      expect(opposite.fhir[0].timing?.repeat?.dayOfWeek).toBeUndefined();
+    }
+  });
+
   it.each(pairedSites)("keeps an unselected bilateral $one administration intact", ({ many, both }) => {
     const parsed = parsePublicSig("Apply to both " + many + " daily");
     expect(parsed.fhir).toHaveLength(1);
@@ -1070,11 +1100,14 @@ describe("anatomy ownership with omitted counts and retained refinements", () =>
   ] as const)("retains registered whole-constituent focus in %s", (site, code, only) => {
     expect(getBodySiteCode(site)?.code).toBe(code);
     expect(/\bonly\b/u.test(lookupBodySite(site)?.text ?? "")).toBe(only);
+    const targetCode = site.includes("hand") ? "85562004" : "56459004";
+    expect(lookupBodySite(site)?.spatialRelation?.targetCoding).toMatchObject({ system: SNOMED, code: targetCode });
     const source = "Apply 1 g to " + site + " twice daily", parsed = parsePublicSig(source);
     const saved = structuredClone(parsed);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.target?.coding?.some(coding => coding.code === code)).toBe(true);
+      expect(member.siteSpatialRelation?.targetCoding?.code).toBe(targetCode);
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
       expect(/\bonly\b/u.test(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))).toBe(only);
@@ -1172,5 +1205,33 @@ describe("annotated singleton UCUM groups retain the supported hourly rate", () 
     ["mg/(kg.{patient}.h)", "mg/(kg.h)"]
   ])("preserves substantive dimensional grouping in %s", (code, expected) => {
     expect(stripUcumAnnotations(code)).toBe(expected);
+  });
+});
+
+
+describe("annotated missing body-site terminology system", () => {
+  it("keeps unknown anatomy separate from the unannotated SNOMED default and authored labels", () => {
+    const unknown = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };
+    // Visit both cache orders; annotations and source text remain on the supplied site.
+    for (const [annotated, text] of [[true, undefined], [false, undefined], [true, undefined], [true, "left hand"]] as const) {
+      const row: FhirDosage = { method: { text: "Instill" },
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+        site: { ...(text ? { text } : {}), coding: [{ code: "40638003", ...(annotated ? { _system: unknown } : {}) }] } };
+      const original = structuredClone(row);
+      for (const input of [structuredClone(row), structuredClone(toDosageDetails([row])), importCanonicalCourse(row)]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        if (annotated) expect(en).not.toContain("both eyes");
+        else expect(en).toContain("both eyes");
+        if (text) expect(en).toContain(text);
+        expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
+          timeZone: "UTC", durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(annotated ? 2 : 4);
+        expect(projected.fhir[0].site).toEqual(row.site);
+        expect(projected.fhirNext.step![0].component[0].site?.concept).toEqual(row.site);
+        expect(input).toStrictEqual(before);
+      }
+      expect(row).toStrictEqual(original);
+    }
   });
 });

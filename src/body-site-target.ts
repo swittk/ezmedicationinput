@@ -1,6 +1,6 @@
 import { instructionActionLocaleAdapterRevision } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase } from "./body-site-grammar";
-import { bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
+import { bodySiteCodingSystem, bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE, SNOMED_CT_LEFT_QUALIFIER_CODE, SNOMED_CT_RIGHT_QUALIFIER_CODE } from "./snomed";
 import { buildSnomedBodySiteLateralityPostcoordinationCode, parseSnomedBodySiteLateralityPostcoordinationCode } from "./snomed-postcoordination";
@@ -12,6 +12,7 @@ import {
   CanonicalSiteExpr,
   FhirR6CodeableConcept,
   FhirCoding,
+  FhirR6Coding,
   FhirExtension
 } from "./types";
 
@@ -76,6 +77,8 @@ const BODY_SITE_REFINEMENTS: Readonly<Record<string, { broader: string; laterali
   "244506005": { broader: "1797002", lateralityCode: SNOMED_CT_BILATERAL_QUALIFIER_CODE }, // Anterior nares -> naris.
   "1797002": { broader: "181195007" }, // Naris -> entire nose.
   "68426009": { broader: "181195007" }, // Nasal septum -> entire nose.
+  "22335008": { broader: "56459004", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left foot -> foot.
+  "7769000": { broader: "56459004", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right foot -> foot.
   "731075006": { broader: "56459004" }, // Entire sole of foot -> foot.
   "362804005": { broader: "56459004" }, // Heel -> foot.
   "723606006": { broader: "22335008", lateralized: true, unqualified: "362804005", lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left heel -> left foot.
@@ -85,7 +88,7 @@ const BODY_SITE_REFINEMENTS: Readonly<Record<string, { broader: string; laterali
 /** Resolve existing anatomical identities, never a rendered direction or source phrase. */
 function bodySiteSelectionIdentity(site: CanonicalSiteExpr): { siteCode: string; lateralityCode: string } | undefined {
   const coding = site.coding;
-  if (!coding?.code || (coding.system ?? SNOMED_SYSTEM) !== SNOMED_SYSTEM) return undefined;
+  if (!coding?.code || bodySiteCodingSystem(coding) !== SNOMED_SYSTEM) return undefined;
   const postcoordinated = parseSnomedBodySiteLateralityPostcoordinationCode(coding.code);
   if (postcoordinated) return postcoordinated;
   if (site.administrationTargetCount === 2 &&
@@ -162,11 +165,11 @@ function combinedBodySiteRefinement(textCode: string, codedCode: string | undefi
 
 /** Compare exact stock site labels only. A lateralized label can refine its
  * registered unqualified anatomy; a different code alone is not a conflict. */
-function compatibleBodySiteText(text: string, coding: Pick<FhirCoding, "system" | "code"> | undefined): string | undefined {
+function compatibleBodySiteText(text: string, coding: Pick<FhirCoding | FhirR6Coding, "system" | "_system" | "code"> | undefined): string | undefined {
   const key = normalizeBodySiteKey(text);
   const definition = DEFAULT_BODY_SITE_SNOMED[key];
   const textCode = definition?.coding;
-  if (definition && !textCode?.code && (coding?.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM) {
+  if (definition && !textCode?.code && bodySiteCodingSystem(coding) === SNOMED_SYSTEM) {
     const lateralized = parseSnomedBodySiteLateralityPostcoordinationCode(coding?.code);
     if (lateralized) {
       const refined = resolveBodySitePhrase(definition.text ?? text);
@@ -180,7 +183,7 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding, "system" 
     }
   }
   if (!textCode?.code || !coding?.code || textCode.code === coding.code ||
-      (textCode.system ?? SNOMED_SYSTEM) !== (coding.system ?? SNOMED_SYSTEM)) return text;
+      bodySiteCodingSystem(textCode) !== bodySiteCodingSystem(coding)) return text;
   const codedIdentity = parseSnomedBodySiteLateralityPostcoordinationCode(coding.code);
   const codedCode = codedIdentity?.siteCode ?? coding.code;
   const canonical = definition.text ?? key;
@@ -238,7 +241,7 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding, "system" 
   const unqualified = textLaterality?.baseText;
   if (unqualified && unqualified !== canonical) {
     const baseCode = DEFAULT_BODY_SITE_SNOMED[unqualified]?.coding;
-    if (baseCode?.code && (baseCode.system ?? SNOMED_SYSTEM) === (coding.system ?? SNOMED_SYSTEM)) {
+    if (baseCode?.code && bodySiteCodingSystem(baseCode) === bodySiteCodingSystem(coding)) {
       if (!codedRefinement?.lateralized && refinesBodySite(codedCode, baseCode.code) && codedText) {
         return codedLaterality ? codedText : bodySiteTextWithLaterality(codedText, textLaterality.lateralityCode);
       }
@@ -250,7 +253,7 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding, "system" 
   return text;
 }
 
-export function bodySiteTextConflictsWithCoding(text: string, coding: Pick<FhirCoding, "system" | "code"> | undefined): boolean {
+export function bodySiteTextConflictsWithCoding(text: string, coding: Pick<FhirCoding | FhirR6Coding, "system" | "_system" | "code"> | undefined): boolean {
   return compatibleBodySiteText(text, coding) === undefined;
 }
 
@@ -282,7 +285,7 @@ export function resolveBodySiteTargetText(
       defaultCodedSiteTextRevision = revision;
     }
     const cacheKey = options?.siteCodeMap ? undefined :
-      (coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code;
+      (bodySiteCodingSystem(coding) ?? "") + "\0" + coding.code;
     let resolved: string | undefined;
     if (cacheKey !== undefined && defaultCodedSiteTexts.has(cacheKey)) {
       resolved = defaultCodedSiteTexts.get(cacheKey);
@@ -430,7 +433,7 @@ function inferredBodySiteTargetCount(
   const coding = Array.isArray(codings)
     ? selectPreferredSiteCoding(site as FhirR6CodeableConcept)
     : codings;
-  if ((coding?.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM &&
+  if (bodySiteCodingSystem(coding) === SNOMED_SYSTEM &&
       bodySiteSelectionIdentity({ coding: coding as BodySiteCode })?.lateralityCode ===
         SNOMED_CT_BILATERAL_QUALIFIER_CODE) return 2;
   return undefined;

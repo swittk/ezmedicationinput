@@ -3824,7 +3824,7 @@ function reconcileOpaqueWithActionCoverage(
   return result;
 }
 
-/** Project the action selected by the closed HPSG condition constituent. */
+/** Project every action selected by the closed HPSG condition constituent. */
 function conditionRelationsFromHpsgScopes(
   clause: CanonicalSigClause,
   input: string,
@@ -3832,15 +3832,17 @@ function conditionRelationsFromHpsgScopes(
 ): CanonicalInstructionRelation[] {
   const result: CanonicalInstructionRelation[] = [];
   for (const scope of clause.instructionScopes ?? []) {
-    const target = actions.findIndex(action =>
-      action.span.start >= scope.target.start && action.span.end <= scope.target.end);
-    if (target < 0) continue;
-    result.push({
-      kind: scope.kind,
-      toActionIndex: target,
-      text: input.slice(scope.span.start, scope.span.end).trim(),
-      span: { ...scope.span }
-    });
+    const text = input.slice(scope.span.start, scope.span.end).trim();
+    for (let target = 0; target < actions.length; target++) {
+      const action = actions[target];
+      if (action.span.start < scope.target.start || action.span.end > scope.target.end) continue;
+      result.push({
+        kind: scope.kind,
+        toActionIndex: target,
+        text,
+        span: { ...scope.span }
+      });
+    }
   }
   return result;
 }

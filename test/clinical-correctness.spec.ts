@@ -5682,7 +5682,8 @@ describe("review47c shared lexical and guard owners", () => {
   ])("retains an incoming condition in the exported warning: %s", warning => {
     const parsed = parseBatch("Take 1 tablet daily. " + warning);
     const instructions = parsed.fhir.flatMap(row => row.additionalInstruction ?? []);
-    expect(instructions.some(row => /if taken with alcohol/i.test(row.text ?? ""))).toBe(true);
+    expect(instructions.some(row => /if taken with alcohol/i.test(row.text ?? "") &&
+      /drowsiness/i.test(row.text ?? ""))).toBe(true);
     expect(instructions.flatMap(row => row.coding?.map(coding => coding.code) ?? [])).not.toContain("418639000");
     expect(instructions.some(row => /^(?:may )?causes? drowsiness$/i.test(row.text ?? ""))).toBe(false);
   });
