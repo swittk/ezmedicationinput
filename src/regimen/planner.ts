@@ -1,7 +1,7 @@
 import { equalStructuredValues } from "../stable-structure";
 import { inferMedicationLocale } from "../locale-detection";
 import { lexInput } from '../lexer/lex';
-import { containsCalendarExclusionCue, matchCalendarExclusion } from '../hpsg/rules/condition-rules';
+import { calendarExclusionSourceCue, matchCalendarExclusion } from '../hpsg/rules/condition-rules';
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from '../medication-condition';
 import { parseMedicationGuards } from '../hpsg/constructions';
 import { findMedicationDateListSpans } from '../date-interpretation';
@@ -891,8 +891,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   // or fronted conditional scope BEFORE HPSG boundary arbitration. Unlike the
   // former candidate-adapter rewrite, this never merges already-decided
   // segments or discards their relation provenance.
-  if (containsCalendarExclusionCue(input, options?.locale)) {
-    const exclusion = matchCalendarExclusion(input, options);
+  const calendarCue = calendarExclusionSourceCue(input, options?.locale);
+  if (calendarCue) {
+    const exclusion = matchCalendarExclusion(input, options, undefined, undefined, calendarCue.start, calendarCue);
     if (exclusion) claims.push({
       id: `clinical-calendar-exclusion:${exclusion.start}:${exclusion.end}`,
       kind: 'calendar-exclusion',
@@ -1274,7 +1275,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       if (site.kind === 'comma' && !procedural) {
         const right = tokens[site.rightIndex];
         const following = tokens[site.rightIndex + 1];
-        if (clockEnd(tokens, site.rightIndex) !== undefined) {
+        if (clockEnd(tokens, site.rightIndex, options) !== undefined) {
           proposals.push(keep('structure.clock-continuation', 500, 'right.type', 'clock'));
         } else if (right?.kind === LexKind.Number || right?.kind === LexKind.NumberRange) {
           // A typed route alone modifies the following quantity; it is not an

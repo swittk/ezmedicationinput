@@ -77,6 +77,20 @@ export function containsCalendarExclusionCue(source: string, locale?: string): b
   return calendarExclusionPattern(medicationConditionLexicalFeatures(locale ?? inferMedicationLocale(source)).calendar).test(source);
 }
 
+/** Whole-source admission searches the provider cue independently of local
+ * sticky anchoring. Registration derives this stateless search expression. */
+export function calendarExclusionSourceCue(
+  source: string, locale?: string
+): { start: number; end: number } | undefined {
+  const lexicon = medicationConditionLexicalFeatures(locale ?? inferMedicationLocale(source)).calendar;
+  const cue = (lexicon.sourceCue ?? calendarExclusionPattern(lexicon)).exec(source);
+  return cue?.[0].length ? { start: cue.index, end: cue.index + cue[0].length } : undefined;
+}
+
+export function containsCalendarExclusionSourceCue(source: string, locale?: string): boolean {
+  return calendarExclusionSourceCue(source, locale) !== undefined;
+}
+
 /** A universal weekday quantifier denotes the existing complete weekday
  * domain. It is NOT a post-parse schedule veto; the typed exclusion carries
  * all seven members and is editable alongside the original positive cadence.
@@ -130,19 +144,24 @@ export function matchCalendarExclusion(
   options?: ParseOptions,
   knownDateSpans?: MedicationDateListMatch[],
   scopeEnd?: number,
-  from = 0
+  from = 0,
+  selectedCue?: { start: number; end: number }
 ): CalendarExclusion | undefined {
   // Match from the lexical sign's own source offset. Another earlier
   // exclusion is a separate constituent, never this sign's payload.
   const lexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(source)).calendar;
-  const cue = calendarExclusionPattern(lexicon).exec(source.slice(from));
-  if (!cue) return undefined;
-  const cueStart = cue.index + from;
+  let cue = selectedCue;
+  if (!cue) {
+    const match = calendarExclusionPattern(lexicon).exec(source.slice(from));
+    if (!match) return undefined;
+    cue = { start: match.index + from, end: match.index + from + match[0].length };
+  }
+  const cueStart = cue.start;
   const clauseEnd = source.indexOf(";", cueStart) >= 0
     ? source.indexOf(";", cueStart)
     : source.length;
   const end = Math.min(clauseEnd, scopeEnd ?? clauseEnd);
-  const rawStart = cueStart + cue[0].length;
+  const rawStart = cue.end;
   const rawSuffix = source.slice(rawStart, end);
   const leadingWhitespace = rawSuffix.search(/\S/u);
   if (leadingWhitespace < 0) return undefined;
@@ -786,32 +805,37 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
 export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.clinical.calendar-exclusion", (context, start) => {
     const lead = context.tokens[start];
-    if (!lead || context.state.consumed.has(lead.index) ||
-        !CALENDAR_EXCLUSION_TOKENS.has(normalizeTokenLower(lead)) && !calendarExclusionPattern(medicationConditionLexicalFeatures(context.options?.locale).calendar).test(lead.sourceText ?? lead.original)) {
-      return [];
-    }
+    if (!lead || context.state.consumed.has(lead.index)) return [];
+    const lexicon = medicationConditionLexicalFeatures(context.options?.locale).calendar;
+    // An anchored provider cue can span words without searching for a later
+    // exclusion at each token. Reuse the selected span in the payload reader.
+    const cueMatch = lexicon.startCue?.exec(context.state.input.slice(lead.sourceStart));
+    const cue = cueMatch?.index === 0 && cueMatch[0].length
+      ? { start: lead.sourceStart, end: lead.sourceStart + cueMatch[0].length } : undefined;
+    if (!cue && !CALENDAR_EXCLUSION_TOKENS.has(normalizeTokenLower(lead))) return [];
     const clauseBoundary = context.tokens.find((token, index) => {
       if (token.index >= context.limit || token.sourceStart <= lead.sourceStart ||
           (token.kind !== LexKind.Punctuation && token.kind !== LexKind.Separator) ||
           !hasStrongBoundary(token.original)) return false;
       const previous = context.tokens[index - 1];
-      // A weekday period continues its list only when the next registered
-      // weekday is adjacent or reached through declared list connectors.
+      // A weekday period continues its list when the next registered weekday
+      // or known date is adjacent or reached through declared list connectors.
       if (token.original !== "." || previous?.sourceEnd !== token.sourceStart ||
           !hasDayOfWeekMeaning(previous)) return true;
       let next = index + 1;
       while (next < context.tokens.length && context.tokens[next].index < context.limit &&
           (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[next])) ||
             coordinationConnectorKind(normalizeTokenLower(context.tokens[next])) !== "unknown")) next++;
-      const weekday = context.tokens[next];
-      return !weekday || weekday.index >= context.limit ||
-        !hasDayOfWeekMeaning(weekday);
+      const member = context.tokens[next];
+      return !member || member.index >= context.limit ||
+        !hasDayOfWeekMeaning(member) &&
+        !context.dateSpans.some(span => span.start === member.sourceStart);
     });
     const clauseEnd = clauseBoundary?.sourceStart ?? context.state.input.length;
     const durationBoundary = trailingCourseDurationBoundary(
       context, lead.sourceStart, clauseEnd
     );
-    const cadenceBoundary = followingCadenceBoundary(context, lead.sourceEnd, clauseEnd);
+    const cadenceBoundary = followingCadenceBoundary(context, cue?.end ?? lead.sourceEnd, clauseEnd);
     const boundary = Math.min(durationBoundary ?? clauseEnd, cadenceBoundary ?? clauseEnd);
     const scopeEnd = context.state.input.slice(0, boundary).replace(/\s+$/u, "").length;
     const exclusion = matchCalendarExclusion(
@@ -819,7 +843,8 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
       context.options,
       context.dateSpans,
       scopeEnd,
-      lead.sourceStart
+      lead.sourceStart,
+      cue
     );
     if (!exclusion) {
       const targeted = targetedWithholdingCalendarAt(context, start);

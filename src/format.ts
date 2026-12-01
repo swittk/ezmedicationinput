@@ -91,7 +91,14 @@ interface FrequencyDisplay {
 export function timingPreviewCadenceCode(code: string, schedule: CanonicalScheduleExpr): string | undefined {
   const descriptor = timingPreviewDescriptor(code);
   if (descriptor?.when?.length && (schedule.offset !== undefined ||
-      schedule.offsetMin !== undefined || schedule.offsetMax !== undefined)) return undefined;
+      schedule.offsetMin !== undefined || schedule.offsetMax !== undefined)) {
+    // The shifted event owns its wording; its registered daily cadence is
+    // still independent meaning, even when repeat omits redundant fields.
+    const frequency = descriptor.frequency ??
+      (descriptor.code ? TIMING_CODE_DAILY_FREQUENCIES[descriptor.code] : undefined);
+    return frequency === 1 && (descriptor.period ?? 1) === 1 &&
+      (descriptor.periodUnit ?? FhirPeriodUnit.Day) === FhirPeriodUnit.Day ? "QD" : undefined;
+  }
   if (schedule.when?.length === 1 && schedule.when[0] === code &&
       descriptor?.when?.length === 1 && descriptor.when[0] === code) return undefined;
   return !schedule.when?.length && !schedule.timeOfDay?.length

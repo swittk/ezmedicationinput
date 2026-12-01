@@ -1,3 +1,4 @@
+import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { describe,expect,it } from "vitest";
 import { evaluateMedicationCondition,formatSig,fromFhirDosage,importCanonicalCourse,nextDueDoses,projectCanonicalCourse,RouteCode } from "../src";
 import { boundaryToWire,courseFromR6,courseToR6,R5_SOURCE_ONLY_MAXIMUM_URL } from "../src/adapters/canonical-course";
@@ -6602,5 +6603,108 @@ describe("explicit phase-relative infusion delays", () => {
         .toEqual(["2027-01-01T00:00:00+00:00", "2027-01-08T00:30:00+00:00"]);
       expect(dosage).toEqual(saved);
     }
+  });
+});
+
+describe("calendar exclusion and decimal-dose ownership", () => {
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
+    timeZone: "UTC", frequencyDefaults: { byFrequency: { 1: ["09:00"] } }, limit: 4 };
+
+  it.each([["but not", "iu"], ["except", "iyu"]])(
+    "admits the registered %s cue with %s flags as one calendar constituent", (surface, flags) => {
+    const original = getAdviceLocaleAdapter("en");
+    const source = `Take 1 tablet daily ${surface} on Sundays`;
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: { ...original.medicationConditions!,
+        calendar: { ...original.medicationConditions!.calendar, cue: new RegExp("\\b" + surface + "\\b", flags) } } });
+      const parsed = parsePublicSig(source, { locale: "en" });
+      expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.excludedWeekdays).toEqual(["sun"]);
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+        expect(nextDueDoses(input, { ...query, from: "2026-12-05T00:00:00Z", limit: 3 })).toEqual([
+          "2026-12-05T09:00:00+00:00", "2026-12-07T09:00:00+00:00", "2026-12-08T09:00:00+00:00"]);
+      }
+      expect(parsed.fhir[0].text).toBe(source);
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+
+  it.each(["Mon.", "Monday"])("keeps a following date in the %s exclusion list", weekday => {
+    const parsed = parsePublicSig(`Take 1 tablet daily except ${weekday} and 2026-12-25`);
+    expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts).toMatchObject({
+      excludedWeekdays: ["mon"], excludedDates: ["2026-12-25"] });
+    expect(parsed.meta.canonical.clauses[0].schedule?.calendarEvents).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      expect(nextDueDoses(input, { ...query, from: "2026-12-24T00:00:00Z" })).toEqual([
+        "2026-12-24T09:00:00+00:00", "2026-12-26T09:00:00+00:00",
+        "2026-12-27T09:00:00+00:00", "2026-12-29T09:00:00+00:00"]);
+    }
+  });
+
+  it("distinguishes a custom-unit decimal dose from a comma clock continuation", () => {
+    const options = { unitMap: { "vial-equivalent": "vial" } };
+    const parsed = parsePublicSig("Take 1 dose at 08:30, 0.50 vial-equivalent", options);
+    expect(parsed.meta.canonical.clauses.map(clause => clause.dose)).toEqual([
+      { value: 1, unit: "dose" }, { value: 0.5, unit: "vial" }]);
+    expect(parsed.meta.canonical.clauses[0].schedule?.timeOfDay).toEqual(["08:30:00"]);
+    expect(parsed.meta.canonical.clauses[1].schedule?.timeOfDay).toBeUndefined();
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    expect(parsed.fhir.map(row => row.doseAndRate?.[0].doseQuantity?.value)).toEqual([1, 0.5]);
+    const clocks = parsePublicSig("Take 1 dose at 08:30, 00:50", options);
+    expect(clocks.meta.canonical.clauses).toHaveLength(1);
+    expect(clocks.meta.canonical.clauses[0].schedule?.timeOfDay).toEqual(["08:30:00", "00:50:00"]);
+  });
+});
+
+describe("compatible supply quantities and shifted bedtime previews", () => {
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    "Instill 2 drops in the left eye 5 times daily",
+    "Instill 1 drop in the left eye 5 times daily and 1 drop in the right eye 5 times daily"
+  ])("converts the measured drop approximation to compatible container units: %s", source => {
+    const parsed = parsePublicSig(source);
+    const inputs = [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+      ...(parsed.fhir.length === 1 ? [parsed.fhir[0]] : [])];
+    for (const dosage of inputs) {
+      const options = { ...query, dosage, durationValue: 10, durationUnit: FhirPeriodUnit.Day,
+        context: { unitApproximationMap: { drop: {
+          value: 0.05, unit: "mL", confidence: "product_specific" as const, basis: "product label" } } } };
+      for (const [containerValue, containerUnit, quantity] of [[5, "mL", 5], [0.005, "L", 0.005]] as const) {
+        expect(calculateTotalUnits({ ...options, context: { ...options.context, containerValue, containerUnit } }))
+          .toMatchObject({ totalUnits: 100, unit: "drop", totalContainers: 1,
+            totalApproximateQuantity: { value: 5, unit: "mL", confidence: "product_specific" },
+            totalContainerQuantity: { value: quantity, unit: containerUnit } });
+      }
+      const incompatible = calculateTotalUnits({ ...options,
+        context: { ...options.context, containerValue: 5, containerUnit: "g" } });
+      expect(incompatible).toMatchObject({ totalUnits: 100, unit: "drop",
+        totalApproximateQuantity: { value: 5, unit: "mL" } });
+      expect(incompatible.totalContainers).toBeUndefined();
+      expect(incompatible.totalContainerQuantity).toBeUndefined();
+    }
+  });
+
+  it.each(["en", "th"])("retains nightly cadence beside a shifted QHS anchor in %s", locale => {
+    const timing = { code: { coding: [{
+      system: "urn:ezmedicationinput:CodeSystem:timing-shorthand", code: "QHS" }] } };
+    const component = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }] };
+    const unshifted: FhirR6DosageInstruction = { step: [{ component: [{ ...component, timing }] }] };
+    const shifted: FhirR6DosageInstruction = { step: [{ component: [{
+      ...component, timing: { ...timing, repeat: { offset: 30 } } }] }] };
+    expect(formatSig(unshifted, "short", { locale })).toContain("QHS");
+    const shiftedR5: FhirDosage = { ...component, timing: { ...timing, repeat: { offset: 30 } } };
+    for (const input of [shifted, shiftedR5, importCanonicalCourse(shifted)]) {
+      const short = formatSig(input, "short", { locale }), long = formatSig(input, "long", { locale });
+      expect(short).not.toContain("QHS");
+      expect(short).toContain(locale === "en" ? "QD" : "วันละครั้ง");
+      expect(short).toContain(locale === "en" ? "30 minutes before bedtime" : "ก่อนนอน 30 นาที");
+      expect(long).toContain(locale === "en" ? "daily" : "วันละครั้ง");
+      expect(long).toContain(locale === "en" ? "30 minutes before bedtime" : "ก่อนนอน 30 นาที");
+    }
+    const replaced: FhirR6DosageInstruction = { step: [{ component: [{
+      ...component, timing: { ...timing, repeat: { frequency: 1, period: 2, periodUnit: FhirPeriodUnit.Day, offset: 30 } }
+    }] }] };
+    const replacedShort = formatSig(replaced, "short", { locale });
+    expect(replacedShort).not.toContain("QHS");
+    expect(replacedShort).not.toContain(locale === "en" ? "QD" : "วันละครั้ง");
   });
 });

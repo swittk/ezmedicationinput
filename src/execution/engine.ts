@@ -8437,13 +8437,9 @@ function sumCourseUnits(
   } else if (containerComparable && context?.containerValue && context.containerValue > 0) {
     const containerUnit = context.containerUnit;
     const packageUnit = context.packageUnit;
-    const estimateValue = approximate?.value;
-    const estimateUnit = approximate?.unit;
-    const useEstimate =
-      estimateValue !== undefined &&
-      estimateUnit &&
-      containerUnit &&
-      estimateUnit.toLowerCase() === containerUnit.toLowerCase();
+    const estimateValue = approximate?.value !== undefined && approximate.unit && containerUnit
+      ? convertValue(approximate.value, approximate.unit.trim(), containerUnit.trim(), strength) : null;
+    const useEstimate = estimateValue !== null;
     const matchesPackage =
       commonUnit && packageUnit && normalizeQuantityCapUnit(commonUnit) === normalizeQuantityCapUnit(packageUnit);
     if (useEstimate || matchesPackage) {
@@ -9024,15 +9020,13 @@ function calculateTotalUnitsSingle(
     let effectiveUnits = totalUnits;
     let effectiveContainerValue = containerValue;
     let containerComparable = true;
-    if (
-      containerUnit &&
-      result.totalApproximateQuantity?.unit &&
-      result.totalApproximateQuantity.value !== undefined &&
-      result.totalApproximateQuantity.unit.trim().toLowerCase() === containerUnit.trim().toLowerCase()
-    ) {
-      effectiveUnits = result.totalApproximateQuantity.value;
+    const approximate = result.totalApproximateQuantity;
+    const containerEstimate = containerUnit && approximate?.unit && approximate.value !== undefined
+      ? convertValue(approximate.value, approximate.unit.trim(), containerUnit.trim(), strength) : null;
+    if (containerUnit && containerEstimate !== null) {
+      effectiveUnits = containerEstimate;
       result.totalContainerQuantity = {
-        value: result.totalApproximateQuantity.value,
+        value: containerEstimate,
         unit: containerUnit,
       };
     } else if (
