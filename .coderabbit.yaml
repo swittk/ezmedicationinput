@@ -70,6 +70,10 @@ reviews:
     # Route synonym inventory overlaps the selected locale and clinical suites;
     # its complete assertions remain in normal and strict local qualification.
     - "!test/routes.spec.ts"
+    # Keep the shared terminology owner within the single full review limit.
+    # These overlapping site and timing suites remain in complete local tests.
+    - "!test/body-site-prepositions.spec.ts"
+    - "!test/localized-timing.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |
