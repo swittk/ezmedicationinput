@@ -112,6 +112,22 @@ export function matchesDailyCodeCadence(
   return !!seconds && daily * repeat.period! * seconds === repeat.frequency! * 86400;
 }
 
+/** Whether a known daily cadence fits an authored frequency/period range.
+ * Execution retains validation and clock selection; preview uses this same
+ * intersection without resolving or replacing either authored endpoint. */
+export function dailyCodeFitsRecurrenceRange(
+  daily: number,
+  repeat: { frequency?: number; frequencyMax?: number; period?: number; periodMax?: number; periodUnit?: string }
+): boolean {
+  if (repeat.frequencyMax === undefined && repeat.periodMax === undefined) return false;
+  const seconds = repeat.periodUnit ? FIXED_TIMING_PERIOD_SECONDS[repeat.periodUnit] : undefined;
+  if (!seconds || repeat.period === undefined) return false;
+  const minimum = Math.max(repeat.frequency ?? 0, Math.ceil(daily * repeat.period * seconds / 86400));
+  const maximum = Math.min(repeat.frequencyMax ?? repeat.frequency!,
+    Math.floor(daily * (repeat.periodMax ?? repeat.period) * seconds / 86400));
+  return minimum <= maximum;
+}
+
 /** Standard coding has its own clinical meaning; free SIG shorthand stays lexical. */
 export function timingCodeMeaning(coding: { system?: string; code?: string } | undefined): string | undefined {
   if (coding?.system === FHIR_GTS_TIMING_SYSTEM) {

@@ -89,6 +89,7 @@ import {
   TIMING_CODE_HOURLY_PERIODS,
   FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS,
   matchesDailyCodeCadence,
+  dailyCodeFitsRecurrenceRange,
   FHIR_GTS_TIMING_SYSTEM as GTS_TIMING_SYSTEM,
   FHIR_GTS_TIMING_CODES as GTS_TIMING_CODES,
   SIG_TIMING_SHORTHAND_SYSTEM,
@@ -1493,12 +1494,7 @@ function licensedDailyRangeRecurrence(
         : repeat.frequency !== 0 && !positiveInteger(repeat.frequency)) ||
       !positiveNumber(repeat.period) || !repeat.periodUnit)
     return undefined;
-  const seconds = INFUSION_TIME_SECONDS[repeat.periodUnit];
-  if (daily === undefined || !seconds) return undefined;
-  const minimum = Math.max(repeat.frequency ?? 0, Math.ceil(daily * repeat.period! * seconds / 86400));
-  const maximum = Math.min(repeat.frequencyMax ?? repeat.frequency!,
-    Math.floor(daily * (repeat.periodMax ?? repeat.period!) * seconds / 86400));
-  if (minimum > maximum) return undefined;
+  if (daily === undefined || !dailyCodeFitsRecurrenceRange(daily, repeat)) return undefined;
   const coding = executionTimingCoding(timing);
   const hours = isStandardTimingCoding(coding) && coding?.code
     ? TIMING_CODE_HOURLY_PERIODS[coding.code.toUpperCase()] : undefined;

@@ -275,10 +275,17 @@ function modifiedBodySiteDefinition(
     if (!definition?.spatialRelation) {
       // Focus modifies the complete anatomical head, including a coded alias;
       // keep the head's relation and target independent of its displayed focus.
-      const composed = resolveBodySiteLexeme(head, customSiteMap);
-      if (composed?.features.kind === "partitive" && composed.spatialRelation) definition = {
-        ...composed.definition,
-        spatialRelation: { ...composed.spatialRelation, sourceText: canonical }
+      // Decompose the shortened constituent without restoring a custom
+      // display alias that may itself contain this same focus modifier.
+      const headCoding = buildBodySiteCoding(definition);
+      // A coded alias already owns nominal identity and cannot re-enter the
+      // uncoded fallback; its registered display may expose a partitive head.
+      const structuralHead = headCoding ? definition?.text ?? head : head;
+      const features = parseBodySiteFeatures(structuralHead, headCoding, customSiteMap);
+      const spatial = features.kind === "partitive"
+        ? buildSpatialRelation(features, head, customSiteMap) : undefined;
+      if (spatial) definition = {
+        ...definition, spatialRelation: { ...spatial, sourceText: canonical }
       };
     }
     if (definition?.coding?.code || definition?.routeHint || definition?.internalRouteHint ||

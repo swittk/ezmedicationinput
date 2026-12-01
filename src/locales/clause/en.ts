@@ -12,7 +12,7 @@ import { canonicalClauseHasAdministrationSemantics } from "../../ir";
 import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type LocalizedTimingGrammar } from "../../localized-timing";
 
 import { appendClinicalConditionText, type SigLongContext, type SigDoseScope } from "../../i18n";
-import { getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText } from "../../prn";
+import { getLocalizedCanonicalPrnReasonText } from "../../prn";
 
 import { findAdditionalInstructionDefinitionByCoding } from "../../advice";
 import { getPrimitiveTranslation } from "../../fhir-translations";
@@ -682,11 +682,11 @@ function renderSpatialSiteEnglish(
   words: CourseLanguage
 ): string | undefined {
   if (!relation?.relationText) {
-    return undefined;
+    return relation?.sourceText;
   }
   const rawTarget = resolveBodySiteSpatialTargetText(relation);
   if (!rawTarget) {
-    return undefined;
+    return relation.sourceText;
   }
   const resolvedTarget = resolveBodySitePhrase(rawTarget);
   let target = resolvedTarget?.englishObjectText ??
@@ -694,7 +694,7 @@ function renderSpatialSiteEnglish(
   if (targetCount !== undefined && targetCount > 1 && targetCount !== resolvedTarget?.definition?.administrationTargetCount)
     target += " (" + words.applicationSites(targetCount) + ")";
   const realization = getBodySiteRelationRealization(relation.relationText, "en");
-  if (!realization) return undefined;
+  if (!realization) return relation.sourceText;
   if (realization.strategy === "prefix") {
     return `${realization.surface} ${target}`;
   }
@@ -709,7 +709,6 @@ function renderSpatialSiteEnglish(
 
 /** Complete authored wording stays intact; a known generic focus can take its typed site. */
 function realizeGeneratedPrnReasonEnglish(reason: CanonicalPrnReasonExpr, localizedText: string | undefined): string | undefined {
-  if (reason.text && !reason.spatialRelation) return localizedText;
   const coding = reason.coding;
   const system = coding?.system ?? SNOMED_SYSTEM;
   const findingSite = system === SNOMED_SYSTEM ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
@@ -974,7 +973,9 @@ function shouldSuppressRoutePhrase(
 
 function realizeTriggeredPrnReasonEnglish(reason: CanonicalPrnReasonExpr, localizedText: string | undefined): string | undefined {
   const text = realizeGeneratedPrnReasonEnglish(reason, localizedText);
-  return text ? (reason.triggerPhase === "onset" ? "at onset of " : "as needed for ") + text : undefined;
+  if (reason.triggerPhase === "onset")
+    return text ? "at onset of " + text : "as needed (onset reason needs review)";
+  return text ? "as needed for " + text : undefined;
 }
 
 export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, resolvedMethod?: SigLongContext["resolvedMethod"], locale = "en"): string {
@@ -1013,6 +1014,8 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   } else if (hasDailyRecurrenceAcrossClocks(schedule)) {
     parts.push("daily");
   } else if (schedule.timingCode && previewCode && (!codeText || isCompactIntervalTimingCode(schedule.timingCode)) &&
+      (schedule.frequencyMax === undefined || schedule.frequencyMax === schedule.frequency) &&
+      (schedule.periodMax === undefined || schedule.periodMax === schedule.period) &&
       timingCodeMatchesRecurrence(schedule)) {
     parts.push(previewCode);
     // A composed descriptor still owns its independently selected event anchor.
@@ -1123,13 +1126,8 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
     const hasOnset = clause.prn.reasons?.length
       ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
       : clause.prn.reason?.triggerPhase === "onset";
-    const needsGeneratedReason = clause.prn.reasons?.some(reason => !reason.text || reason.spatialRelation) ??
-      (!clause.prn.reason?.text || Boolean(clause.prn.reason?.spatialRelation));
-    const reason = hasOnset
-      ? getLocalizedCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons, locale, undefined, realizeTriggeredPrnReasonEnglish)
-      : needsGeneratedReason
-        ? getLocalizedCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons, locale, undefined, realizeGeneratedPrnReasonEnglish)
-        : getPreferredCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons);
+    const reason = getLocalizedCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons, locale, undefined,
+      hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish);
     if (reason) {
       parts.push(hasOnset ? reason : `PRN ${reason}`);
     } else {

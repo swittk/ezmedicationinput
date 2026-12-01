@@ -16,7 +16,7 @@ import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition }
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
-import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, matchesDailyCodeCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
+import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
 const EMPTY_STOMACH_QUALIFIER_CODE = "717154004";
 
@@ -131,7 +131,8 @@ export function frequencyDisplay(
 
   if (period === undefined && periodMax !== undefined && periodUnit) {
     mode = "period-maximum";
-  } else if (timingCode?.toUpperCase() === "QOD" && timingCodeMatchesRecurrence(schedule!)) {
+  } else if (timingCode?.toUpperCase() === "QOD" && !rangedPeriod &&
+      (frequencyMax === undefined || frequencyMax === frequency) && timingCodeMatchesRecurrence(schedule!)) {
     return { mode: "alternate-days", countPrefix: "none" };
   } else if (frequency !== undefined && frequencyMax !== undefined &&
       periodUnit === FhirPeriodUnit.Day && (period === undefined || period === 1) && !rangedPeriod) {
@@ -378,11 +379,24 @@ function authoredCountTimingText(
   return WORD_FREQUENCIES[code.toLowerCase()] === undefined ? undefined : code;
 }
 
-/** Preserve free labels; recognized cadence prose yields to a typed recurrence. */
+type TimingPreviewRecurrence = Pick<CanonicalScheduleExpr,
+  "frequency" | "frequencyMax" | "period" | "periodMax" | "periodUnit"> & {
+  when?: readonly (string | null)[];
+  timeOfDay?: readonly (string | null)[];
+};
+
+/** Preserve free labels and independently selected cadence beside a range. */
 export function independentTimingText(
   code: string | undefined,
-  recurrence?: Pick<CanonicalScheduleExpr, "frequency" | "frequencyMax" | "period" | "periodMax" | "periodUnit">
+  recurrence?: TimingPreviewRecurrence
 ): string | undefined {
+  if (code && recurrence && !recurrence.when?.length && !recurrence.timeOfDay?.length &&
+      (recurrence.frequencyMax !== undefined && recurrence.frequencyMax !== recurrence.frequency ||
+       recurrence.periodMax !== undefined && recurrence.periodMax !== recurrence.period)) {
+    const hours = TIMING_CODE_HOURLY_PERIODS[code.toUpperCase()];
+    const daily = TIMING_CODE_DAILY_FREQUENCIES[code.toUpperCase()] ?? (hours ? 24 / hours : undefined);
+    if (daily !== undefined && dailyCodeFitsRecurrenceRange(daily, recurrence)) return code;
+  }
   if (!code || TIMING_CODE_DAILY_FREQUENCIES[code] !== undefined ||
       authoredCountTimingText(code, recurrence)) return undefined;
   const lower = code.toLowerCase();
@@ -400,7 +414,7 @@ export function independentTimingText(
 }
 
 export function timingCodeMatchesRecurrence(
-  schedule: Pick<CanonicalScheduleExpr, "timingCode" | "frequency" | "frequencyMax" | "period" | "periodMax" | "periodUnit" | "when" | "timeOfDay">,
+  schedule: TimingPreviewRecurrence & Pick<CanonicalScheduleExpr, "timingCode">,
   code = schedule.timingCode
 ): boolean {
   if (!code) return true;
@@ -419,6 +433,9 @@ export function timingCodeMatchesRecurrence(
       schedule.periodMax === undefined && schedule.periodUnit === undefined;
   }
   const hours = TIMING_CODE_HOURLY_PERIODS[code.toUpperCase()];
+  const rangeCadence = daily ?? (hours ? 24 / hours : undefined);
+  if (rangeCadence !== undefined && !schedule.when?.length && !schedule.timeOfDay?.length &&
+      dailyCodeFitsRecurrenceRange(rangeCadence, schedule)) return true;
   const codedCadence = hours ? 24 / hours
     : code === "QOD" && (schedule.periodUnit === FhirPeriodUnit.Day || schedule.periodUnit === FhirPeriodUnit.Week)
       ? daily : undefined;

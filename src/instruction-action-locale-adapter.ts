@@ -4,7 +4,7 @@ import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES,
   INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
-import { BODY_SITE_LATERALITIES } from "./maps";
+import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
 import {
   getAdviceRelationDefinition,
   getBodySiteRelationRealization,
@@ -139,9 +139,15 @@ function lowerInitial(value: string): string {
 
 function suppressSite(input: InstructionActionRealizationInput): boolean {
   const arg = input.frame.args.find((candidate) => candidate.role === AdviceArgumentRole.Site);
-  return Boolean(arg?.conceptId &&
+  if (!arg?.conceptId ||
     (medicationInstructionActionLocaleRealizerConfig(input.realizerConfig, input.locale)
-      ?.suppressSiteConcepts?.indexOf(arg.conceptId) ?? -1) !== -1);
+      ?.suppressSiteConcepts?.indexOf(arg.conceptId) ?? -1) === -1) return false;
+  // A generic anatomy identity does not erase a more specific supplied label.
+  const bare = DEFAULT_BODY_SITE_SNOMED[arg.conceptId];
+  const authored = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(arg.text)];
+  const bareLabel = localizedValue(bare?.i18n, input.locale) ?? bare?.text;
+  return Boolean(bare && authored?.text === bare.text && bareLabel && input.site &&
+    normalizeBodySiteKey(input.site) === normalizeBodySiteKey(bareLabel));
 }
 
 function suppressActivity(input: InstructionActionRealizationInput): boolean {

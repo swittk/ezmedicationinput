@@ -1348,9 +1348,13 @@ function describeEventWindowThai(schedule: CanonicalScheduleExpr | undefined, wo
 }
 
 function formatEventOffsetQuantityThai(minutes: number, maximum?: number): string {
-  if (maximum !== undefined && maximum !== minutes)
-    return `${stripTrailingZero(minutes)}–${stripTrailingZero(maximum)} นาที`;
   const seconds = Number((minutes * 60).toFixed(9));
+  if (maximum !== undefined && maximum !== minutes) {
+    const maximumSeconds = Number((maximum * 60).toFixed(9));
+    return minutes < 1 && maximum < 1 && Number.isInteger(seconds) && Number.isInteger(maximumSeconds)
+      ? `${stripTrailingZero(seconds)}–${stripTrailingZero(maximumSeconds)} วินาที`
+      : `${stripTrailingZero(minutes)}–${stripTrailingZero(maximum)} นาที`;
+  }
   if (minutes < 1 && Number.isInteger(seconds)) {
     return `${stripTrailingZero(seconds)} วินาที`;
   }

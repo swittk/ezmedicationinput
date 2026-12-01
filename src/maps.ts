@@ -531,7 +531,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["upper arm"],
+      names: ["upper arm", "ต้นแขน"],
       preferredForCode: true,
       definition: {
         coding: { code: "40983000", display: "Upper arm structure" },
@@ -541,7 +541,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["entire upper arm"],
+      names: ["entire upper arm", "ต้นแขนทั้งหมด"],
       definition: {
         coding: { code: "302538001", display: "Entire upper arm" },
         text: "entire upper arm",
@@ -550,7 +550,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["left upper arm"],
+      names: ["left upper arm", "ต้นแขนซ้าย"],
       preferredForCode: true,
       definition: {
         coding: { code: "368208006", display: "Left upper arm structure" },
@@ -560,7 +560,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["right upper arm"],
+      names: ["right upper arm", "ต้นแขนขวา"],
       preferredForCode: true,
       definition: {
         coding: { code: "368209003", display: "Right upper arm" },

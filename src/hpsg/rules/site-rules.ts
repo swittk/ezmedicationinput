@@ -585,7 +585,9 @@ export function siteLexicalRule(governorStart = 0): HpsgLexicalRule<HpsgClauseCo
             valence: {
               site: {
                 text: resolvedCandidate?.displayText ?? abbreviationText,
-                i18n: resolvedCandidate?.definition?.i18n,
+                i18n: resolvedCandidate?.siteI18n
+                  ? { ...resolvedCandidate.definition?.i18n, ...resolvedCandidate.siteI18n }
+                  : resolvedCandidate?.definition?.i18n,
                 source: "abbreviation",
                 coding: resolvedCandidate?.coding,
                 administrationTargetCount: resolvedCandidate?.definition?.administrationTargetCount,
