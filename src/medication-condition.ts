@@ -28,6 +28,9 @@ export interface MedicationConditionLexicalFeatures {
   calendar: {
     cycle: { cue: RegExp; frame: string; startLead: RegExp; repeatCount: RegExp };
     cue: RegExp;
+    /** Registration-derived views for whole-source search and token-origin admission. */
+    sourceCue?: RegExp;
+    startCue?: RegExp;
     weekdays: ReadonlyArray<{ day: FhirDayOfWeek; patterns: RegExp[] }>;
     groups: ReadonlyArray<{ pattern: RegExp; days: FhirDayOfWeek[] }>;
     connectors: RegExp;

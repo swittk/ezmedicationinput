@@ -30,6 +30,14 @@ export interface AdviceLocaleAdapter {
   finalize(text: string): string;
 }
 
+/** One lexical match owns no shared cursor. Sticky providers keep their
+ * selected-origin anchoring without making later calls depend on lastIndex. */
+function singleConditionMatch(pattern: RegExp): RegExp {
+  if (!pattern.global && !pattern.sticky) return pattern;
+  return new RegExp(pattern.sticky ? "^(?:" + pattern.source + ")" : pattern.source,
+    pattern.flags.replace(/[gy]/g, ""));
+}
+
 const ADAPTERS = new Map<string, AdviceLocaleAdapter>();
 
 export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void {
@@ -37,13 +45,49 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
   // Recognition capabilities survive an adapter that only replaces wording.
   const previous = ADAPTERS.get(locale);
   let medicationConditions = adapter.medicationConditions ?? previous?.medicationConditions;
-  const calendar = medicationConditions?.calendar;
-  // This cue identifies one exclusion; list-scanning expressions keep their
-  // own global semantics. Normalize global search once and own sticky state;
-  // the shared cue matcher preserves its anchoring.
-  if (calendar?.cue.global || calendar?.cue.sticky) medicationConditions = { ...medicationConditions!,
-    calendar: { ...calendar, cue: new RegExp(calendar.cue.source, calendar.cue.flags.replace("g", "")) }
-  };
+  if (medicationConditions) {
+    const features = medicationConditions;
+    const calendar = features.calendar;
+    medicationConditions = {
+      ...features,
+      operators: features.operators.map(entry => ({ ...entry, pattern: singleConditionMatch(entry.pattern) })),
+      stateLeads: features.stateLeads.map(singleConditionMatch),
+      boundaries: {
+        frontedLead: singleConditionMatch(features.boundaries.frontedLead),
+        alternative: singleConditionMatch(features.boundaries.alternative),
+        noDoseConsequent: singleConditionMatch(features.boundaries.noDoseConsequent)
+      },
+      measurementCopula: singleConditionMatch(features.measurementCopula),
+      stateNoise: singleConditionMatch(features.stateNoise),
+      approvalPredicate: singleConditionMatch(features.approvalPredicate),
+      negationPrefix: singleConditionMatch(features.negationPrefix),
+      unlessLead: singleConditionMatch(features.unlessLead),
+      disjunction: singleConditionMatch(features.disjunction),
+      tokenCue: singleConditionMatch(features.tokenCue),
+      sourceCue: singleConditionMatch(features.sourceCue),
+      guardLead: singleConditionMatch(features.guardLead),
+      numericGuard: singleConditionMatch(features.numericGuard),
+      contextDayGuard: singleConditionMatch(features.contextDayGuard),
+      contextDayNominal: singleConditionMatch(features.contextDayNominal),
+      measurement: singleConditionMatch(features.measurement),
+      headlessMeasurement: singleConditionMatch(features.headlessMeasurement),
+      measurementChange: singleConditionMatch(features.measurementChange),
+      observationWindow: singleConditionMatch(features.observationWindow),
+      circumstantialGuard: singleConditionMatch(features.circumstantialGuard),
+      circumstantialCue: features.circumstantialCue && singleConditionMatch(features.circumstantialCue),
+      bareLead: singleConditionMatch(features.bareLead),
+      // Calendar payload matching preserves its selected-origin sticky contract.
+      // Admission uses separate views of that same provider expression; connector
+      // and comparison enumerators retain their existing global scan semantics.
+      calendar: {
+        ...calendar,
+        cue: calendar.cue.global || calendar.cue.sticky
+          ? new RegExp(calendar.cue.source, calendar.cue.flags.replace("g", "")) : calendar.cue,
+        sourceCue: new RegExp(calendar.cue.source, calendar.cue.flags.replace(/[gy]/g, "")),
+        startCue: new RegExp("^(?:" + calendar.cue.source + ")", calendar.cue.flags.replace(/[gy]/g, ""))
+      }
+    };
+  }
   ADAPTERS.set(locale, { ...adapter, locale,
     medicationConditions,
     referentIdentity: adapter.referentIdentity ?? previous?.referentIdentity,

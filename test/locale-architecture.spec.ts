@@ -1,3 +1,4 @@
+import { medicationGuardLeadLexeme } from "../src/medication-condition";
 import { containsCalendarExclusionCue, matchCalendarExclusion } from "../src/hpsg/rules/condition-rules";
 import { planBoundaries } from "../src/regimen/planner";
 import { realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
@@ -975,6 +976,49 @@ describe("registered calendar cue semantics", () => {
         expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.excludedWeekdays).toEqual(["mon", "fri"]);
       }
       expect(cue.lastIndex).toBe(0);
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+});
+
+describe("registered guard matcher ownership", () => {
+  it.each(["giu", "giyu"])("keeps single guard lead matching stateless with %s", flags => {
+    const original = getAdviceLocaleAdapter("en");
+    const guardLead = new RegExp("\\bunless\\b", flags);
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: {
+        ...original.medicationConditions!, guardLead
+      } });
+      const features = getAdviceLocaleAdapter("en").medicationConditions!;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        expect(medicationGuardLeadLexeme("Unless dizzy", false, features))
+          .toEqual({ start: 0, end: 6, marker: "unless" });
+        if (flags.includes("y")) {
+          expect(medicationGuardLeadLexeme("later Unless dizzy", false, features)).toBeUndefined();
+        }
+      }
+      expect(guardLead.lastIndex).toBe(0);
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+
+  it("keeps global source admission repeatable through public parsing and interchange", () => {
+    const original = getAdviceLocaleAdapter("en");
+    const source = "Take 1 tablet if glucose > 180";
+    const expected = parseSig(source);
+    const sourceCue = /\bif\b/giu;
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: {
+        ...original.medicationConditions!, sourceCue
+      } });
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const parsed = parseSig(source);
+        expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.condition)
+          .toMatchObject({ kind: "measurement", name: "glucose", operation: "gt", value: 180 });
+        expect(parsed.fhirNext).toEqual(expected.fhirNext);
+        expect(toFhirR5Dosages(parsed.fhirNext))
+          .toEqual(toFhirR5Dosages(expected.fhirNext));
+      }
+      expect(sourceCue.lastIndex).toBe(0);
+      expect(parseSig("Take 1 tablet daily").meta.canonical.clauses[0].clinicalAdjuncts).toBeUndefined();
     } finally { registerAdviceLocaleAdapter(original); }
   });
 });
