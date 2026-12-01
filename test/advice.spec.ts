@@ -1,7 +1,7 @@
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { describe, expect, it } from "vitest";
 import { parseSig } from "./helpers/r5-parser";
-import { formatSig, fromFhirDosage, parseSig as parsePublicSig, nextDueDoses, calculateTotalUnits, FhirPeriodUnit } from "../src/index";
+import { formatSig, fromFhirDosage, parseSig as parsePublicSig, nextDueDoses, calculateTotalUnits, FhirPeriodUnit, toFhirR5Dosages } from "../src/index";
 import {
   buildAdditionalInstructionFramesFromCoding,
   composedCodedAdviceActions,
@@ -2270,5 +2270,70 @@ describe("registered activity form boundaries", () => {
     expect(frames[1].polarity).not.toBe(AdvicePolarity.Negate);
     expect(frames[1].args.find(arg => arg.role === AdviceArgumentRole.Amount)).toBeUndefined();
     expect(frames[1].sourceText).toBe("apply to the cheek");
+  });
+});
+
+
+describe("coordinated registered activity commands", () => {
+  it.each([
+    ["Avoid eyes and wash hands after use", "wash", "en"],
+    ["Avoid eyes and use 1 g to the cheek", "use", "en"],
+    ["หลีกเลี่ยงตา และล้างมือ", "wash", "th"],
+    ["หลีกเลี่ยงตา และใช้ 1 กรัม", "use", "th"]
+  ])("keeps the independent registered command: %s", (source, action, locale) => {
+    const frames = parseInstructionActions(source, 0, { locale });
+    expect(frames.map(frame => frame.predicate.lemma)).toEqual(["avoid", action]);
+    expect(frames[1].polarity).not.toBe(AdvicePolarity.Negate);
+  });
+  it.each([
+    "Apply 1 g to the cheek. Avoid eyes and wash hands after use.",
+    "Avoid eyes and use 1 g to the cheek."
+  ])("retains the administration and procedural roles through interchange: %s", source => {
+    const parsed = parsePublicSig(source, { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "g" });
+      const actions = members[0].syntax?.instructionGraph?.actions ?? [];
+      expect(actions.some(action => action.predicate.lemma === "avoid")).toBe(true);
+      if (source.includes("wash")) {
+        expect(actions.some(action => action.predicate.lemma === "wash" && action.polarity !== AdvicePolarity.Negate)).toBe(true);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/wash hands after use/i);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+describe("nominal activity temporal ownership", () => {
+  it.each([
+    ["Avoid washing after use", "Avoid washing after use", AdviceRelation.After, "washing", "use"],
+    ["Avoid washing before use", "Avoid washing before use", AdviceRelation.Before, "washing", "use"],
+    ["Avoid washing for 30 minutes", "Avoid washing for 30 minutes", AdviceRelation.For, "washing", null],
+    ["Refrain from driving after dialysis", "Avoid driving after dialysis", AdviceRelation.After, "driving-activity", "dialysis-procedure"],
+    ["Refrain from use after dialysis", "Avoid use after dialysis", AdviceRelation.After, "use", "dialysis-procedure"]
+  ] as const)("retains the selected nominal and its distinct adjunct: %s", (source, expected, relation, nominal, adjunct) => {
+    const frames = parseInstructionActions(source);
+    expect(frames).toHaveLength(1);
+    expect(frames[0].predicate.lemma).toBe("avoid");
+    const selected = frames[0].args.find(arg => arg.conceptId === nominal);
+    expect(selected).toMatchObject({ role: AdviceArgumentRole.Activity, conceptId: nominal });
+    expect(selected?.relation).toBeUndefined();
+    if (adjunct) expect(frames[0].args.find(arg => arg.conceptId === adjunct))
+      .toMatchObject({ role: AdviceArgumentRole.Activity, conceptId: adjunct, relation });
+    else expect(frames[0].args.find(arg => arg.role === AdviceArgumentRole.Duration))
+      .toMatchObject({ relation, quantity: { value: 30, unit: "min" } });
+    expect(realizeInstructionAction(frames[0], "en")).toBe(expected);
+    const parsed = parsePublicSig(source, { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(expected);
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 });

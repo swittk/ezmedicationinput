@@ -1429,6 +1429,10 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     relationHasGrammarFeature(c.relation, "timeComplement")
       ? argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, AdviceArgumentRole.Time, options)
       : undefined;
+  // The typed local daughter owns its governor even when its registered role
+  // is Activity or Result; the preceding nominal does not inherit that relation.
+  if (localTime) localTime.relation = c.relation;
+  if (duration && relationHasGrammarFeature(c.relation, "includeDuration")) duration.relation = c.relation;
   let object = objectEnd > argumentStart
     ? argumentFromParts(parts, argumentStart, objectEnd, input,
       c.definition.argumentParser === "bare-duration" ? undefined : AdviceArgumentRole.Object, options)
@@ -4688,7 +4692,9 @@ type ActionRealizer = (context: ActionRealizationContext) => string;
 function defaultActionArguments(frame: AdviceFrame) {
   let explicitAccompaniment: AdviceArgument | undefined, unmarkedSubstances = 0;
   let additionalAccompaniments: AdviceArgument[] | undefined;
+  let frameRelationOwner: AdviceArgument | undefined;
   for (const arg of frame.args) {
+    if (arg.relation && arg.relation === frame.relation) frameRelationOwner ??= arg;
     if (arg.role === AdviceArgumentRole.Substance && !arg.relation) unmarkedSubstances++;
     if ((arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object ||
         arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Substance ||
@@ -4732,7 +4738,7 @@ function defaultActionArguments(frame: AdviceFrame) {
       else relationTargetArg ??= arg;
     }
   }
-  return { objectArg, additionalObjects, relationTargetArg, amountArg, additionalAccompaniments };
+  return { objectArg, additionalObjects, relationTargetArg, amountArg, additionalAccompaniments, frameRelationOwner };
 }
 
 function defaultActionAccompaniment(c: ActionRealizationContext, arg: AdviceArgument | undefined): string | undefined {
@@ -4772,7 +4778,8 @@ const DEFAULT_ACTION_REALIZER = (
     return `${base}${base ? profile.quantitySeparator : ""}${phrase}`;
   };
 
-  const selectedActivityRelation = c.selectedActivity?.relation ?? c.frame.relation;
+  const selectedActivityRelation = c.selectedActivity?.relation ??
+    (selected.frameRelationOwner && selected.frameRelationOwner !== c.selectedActivity ? undefined : c.frame.relation);
   const activityRelation = c.activity &&
     (relationHasGrammarFeature(selectedActivityRelation, "activityFallback") ||
       relationHasSemanticClass(selectedActivityRelation, "accompaniment"))
@@ -4805,12 +4812,13 @@ const DEFAULT_ACTION_REALIZER = (
     text = appendLocale(text, joinLocalizedTokens(c.locale, [locativeRelation, c.site]));
   }
 
+  if (!selectedActivityRelation) text = appendLocale(text, activityPhrase);
   text = appendDuration(text, c.duration);
   text = appendLocale(text, realizeTimeArgument(c));
   text = appendLocale(text, defaultActionAccompaniment(c, relationTargetArg));
   if (selected.additionalAccompaniments) for (const arg of selected.additionalAccompaniments)
     text = appendLocale(text, defaultActionAccompaniment(c, arg));
-  text = appendLocale(text, activityPhrase);
+  if (selectedActivityRelation) text = appendLocale(text, activityPhrase);
   text = appendLocale(text, resultPhrase);
   return text;
 };
@@ -4972,6 +4980,7 @@ function realizeAction(
       retainedMeasuredSource = retainedMeasuredSource ? retainedMeasuredSource + "; " + arg.text : arg.text;
     const firstTime = firstArguments[AdviceArgumentRole.Time];
     const additionalTime = arg.role === AdviceArgumentRole.Time && firstTime !== undefined;
+    const additionalActivity = arg.role === AdviceArgumentRole.Activity && firstArguments[AdviceArgumentRole.Activity] !== undefined;
     if (arg.role === AdviceArgumentRole.Time) {
       let duplicate = firstTime !== undefined && sameTimeConstraint(firstTime, arg, inheritedTimeRelation);
       if (!duplicate) for (const prior of temporalAdjuncts ?? [])
@@ -4980,7 +4989,7 @@ function realizeAction(
     }
     const temporalRelation = arg.relation ?? (additionalTime ? inheritedTimeRelation : undefined);
     const additionalPointTime = additionalTime && !temporalRelation;
-    if (additionalPointTime || (independentTemporal || additionalTime || (arg.role === AdviceArgumentRole.Result || arg.role === AdviceArgumentRole.Time ||
+    if (additionalPointTime || (independentTemporal || additionalTime || additionalActivity || (arg.role === AdviceArgumentRole.Result || arg.role === AdviceArgumentRole.Time ||
         arg.role === AdviceArgumentRole.Activity) && arg.relation !== frame.relation) &&
         temporalRelation &&
         (arg.role === AdviceArgumentRole.Activity || arg.role === AdviceArgumentRole.Time ||

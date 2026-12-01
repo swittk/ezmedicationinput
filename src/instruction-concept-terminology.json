@@ -557,6 +557,7 @@
         "washing",
         "wash"
       ],
+      "verbalAliases": ["wash", "ล้าง"],
       "localeAliases": {
         "th": [
           "การล้าง",
@@ -661,7 +662,8 @@
       "aliases": [
         "use",
         "ใช้"
-      ]
+      ],
+      "verbalAliases": ["use", "ใช้"]
     },
     {
       "code": "morning",
