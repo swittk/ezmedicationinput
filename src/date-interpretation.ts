@@ -149,7 +149,8 @@ function dateLexicalFeatures(locale: string): MedicationDateLexicalFeatures {
 
 /** Read the already selected lead without rematching a context-free prefix. */
 function matchedDateRelationLead(
-  match: RegExpMatchArray, lexicon: MedicationDateLexicalFeatures
+  match: RegExpMatchArray & { groups?: Record<string, string | undefined> },
+  lexicon: MedicationDateLexicalFeatures
 ): { length: number; relation: MedicationDateRelation } {
   for (const candidate of lexicon.leads) {
     const lead = match.groups?.[candidate.group];
