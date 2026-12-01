@@ -1399,7 +1399,9 @@
       },
       "aliases": [
         "instill",
-        "หยอด"
+        "instilling",
+        "หยอด",
+        "หยอดยา"
       ],
       "procedural": false,
       "externalCodings": [
@@ -1434,7 +1436,9 @@
       },
       "aliases": [
         "spray",
-        "พ่น"
+        "spraying",
+        "พ่น",
+        "พ่นยา"
       ],
       "procedural": false,
       "externalCodings": [
@@ -1502,7 +1506,9 @@
       },
       "aliases": [
         "inject",
-        "ฉีด"
+        "injecting",
+        "ฉีด",
+        "ฉีดยา"
       ],
       "procedural": false,
       "externalCodings": [

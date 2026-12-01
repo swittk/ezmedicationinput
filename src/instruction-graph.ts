@@ -313,9 +313,9 @@ export function actionMatchAt(
           let explicitAdministration = Boolean(!definition.procedural && definition.acceptsAmount &&
             argument && (argument.kind === "NUMBER" || argument.kind === "NUMBER_RANGE") &&
             unit && normalizeUnit(key(unit), options));
-          // A doseless medication head can own an explicit anatomical target.
-          // Reuse the selected locative-site owner within this action's bounds;
-          // a bare activity still remains the governing frame's argument.
+          // A medication head can own a locative or direct anatomical object.
+          // Reuse the resolved-site owner within this action's bounds; a bare
+          // activity still remains the governing frame's argument.
           if (!explicitAdministration && !definition.procedural) {
             for (let end = index + length + 1; end <= parts.length; end += 1) {
               const tail = key(parts[end - 1]);
@@ -323,7 +323,7 @@ export function actionMatchAt(
               if (/^[,;.!?]$/u.test(tail) || ACTION_SEQUENCE_MARKERS.has(tail) ||
                   resolveMedicationInstructionAction(tail, options) ||
                   relation && !relationHasSemanticClass(relation, "locative")) break;
-              if (actionHasResolvedLocativeSiteBefore(parts, index, end, options)) {
+              if (actionHasResolvedSiteBefore(parts, index, end, options, index + length)) {
                 explicitAdministration = true;
                 break;
               }
@@ -2785,17 +2785,20 @@ function actionHasLocalRelationBefore(parts: Lexeme[], actionStart: number, inde
   return false;
 }
 
-function actionHasResolvedLocativeSiteBefore(
+function actionHasResolvedSiteBefore(
   parts: Lexeme[],
   actionStart: number,
   index: number,
-  options?: ParseOptions
+  options?: ParseOptions,
+  directObjectStart?: number
 ): boolean {
-  for (let cursor = index - 1; cursor > actionStart; cursor -= 1) {
-    const relation = resolveActionRelationSurface(key(parts[cursor]));
-    if (!relation || !relationHasSemanticClass(relation, "locative")) continue;
+  const firstStart = directObjectStart ?? actionStart + 2;
+  for (let start = index - 1; start >= firstStart; start -= 1) {
+    const relation = resolveActionRelationSurface(key(parts[start - 1]));
+    if (start !== directObjectStart &&
+        (!relation || !relationHasSemanticClass(relation, "locative"))) continue;
     const siteText = parts
-      .slice(cursor + 1, index)
+      .slice(start, index)
       .map((part) => part.original)
       .join(" ")
       .trim();
@@ -2920,7 +2923,7 @@ function actionTailIsRegimenModifier(
       return true;
     }
   }
-  return actionHasResolvedLocativeSiteBefore(parts, actionStart, index, options);
+  return actionHasResolvedSiteBefore(parts, actionStart, index, options);
 }
 
 /**

@@ -10910,3 +10910,76 @@ describe("composition independent preparation before reordered primary", () => {
     }
   });
 });
+
+
+describe("composition sibling administration action ownership", () => {
+  it.each([
+    { source: "Rinse mouth after spraying 2 puffs twice daily", action: "spray", method: "738996007", procedure: "rinse_mouth", dose: { value: 2, unit: "puff" }, before: false },
+    { source: "บ้วนปากหลังพ่นยา 2 พัฟ วันละ 2 ครั้ง", action: "spray", method: "738996007", procedure: "rinse_mouth", dose: { value: 2, unit: "puff" }, before: false },
+    { source: "Wash hands after instilling 1 drop to right eye twice daily", action: "instill", method: "738994005", procedure: "wash", dose: { value: 1, unit: "drop" }, before: false, site: /right eye|ตาขวา/u },
+    { source: "ล้างมือหลังหยอดยา 1 หยดที่ตาขวา วันละ 2 ครั้ง", action: "instill", method: "738994005", procedure: "wash", dose: { value: 1, unit: "drop" }, before: false, site: /right eye|ตาขวา/u },
+    { source: "Wash hands before injecting 1 mL twice daily", action: "inject", method: "740685003", procedure: "wash", dose: { value: 1, unit: "mL" }, before: true },
+    { source: "ล้างมือก่อนฉีดยา 1 mL วันละ 2 ครั้ง", action: "inject", method: "740685003", procedure: "wash", dose: { value: 1, unit: "mL" }, before: true },
+    { source: "ล้างมือหลังหยอดตาขวา 1 หยด วันละ 2 ครั้ง", action: "instill", method: "738994005", procedure: "wash", dose: { value: 1, unit: "drop" }, before: false, site: /right eye|ตาขวา/u },
+    { source: "ล้างมือหลังพ่นจมูก 1 พัฟ วันละ 2 ครั้ง", action: "spray", method: "738996007", procedure: "wash", dose: { value: 1, unit: "puff" }, before: false, site: /nose|จมูก/u }
+  ])("keeps sibling action, amount, target and order: $source", ({ source, action, method, procedure, dose, before, site }) => {
+    const parsed = parsePublicSig(source);
+    const clause = parsed.meta.canonical.clauses.find(candidate => candidate.method?.coding?.code === method);
+    expect(clause).toBeDefined();
+    expect(clause!.dose).toEqual(dose);
+    expect(clause!.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    if (site) expect(clause!.site?.text).toMatch(site);
+    const graph = clause!.instructionGraph!;
+    const adjunct = graph.actions.find(candidate => candidate.predicate.lemma === procedure)!;
+    expect(adjunct).toBeDefined();
+    expect(adjunct.args.filter(arg => arg.role === AdviceArgumentRole.Amount)).toEqual([]);
+    if (procedure === "wash") expect(adjunct.args.find(arg => arg.role === AdviceArgumentRole.Site)?.text).toMatch(/hands|มือ/u);
+    expect(graph.primaryAdministrationSpan).toBeDefined();
+    const primary = graph.primaryOwnership?.administrationActionIndex;
+    if (primary !== undefined) expect(graph.actions[primary].predicate.lemma).toBe(action);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      const primaryAt = en.toLowerCase().indexOf(action);
+      const procedureAt = en.toLowerCase().indexOf(procedure === "wash" ? "wash" : "rinse");
+      expect(primaryAt).toBeGreaterThanOrEqual(0);
+      expect(procedureAt).toBeGreaterThanOrEqual(0);
+      expect(before ? procedureAt < primaryAt : primaryAt < procedureAt).toBe(true);
+      expect(en).toMatch(new RegExp("\\b" + dose.value + "\\s*" + dose.unit + "(?:s)?\\b", "i"));
+      if (procedure === "wash") {
+        expect(en).toMatch(/wash (?:the )?hands?/i);
+        expect(en).not.toMatch(/wash (?:the )?(?:right eye|nose)/i);
+        expect(th).toContain("ล้างมือ");
+        expect(th).not.toMatch(/ล้าง(?:ตาขวา|จมูก)/u);
+      } else {
+        expect(en).toMatch(/rinse mouth/i);
+        expect(th).toContain("บ้วนปาก");
+      }
+    }
+  });
+
+  it.each([
+    "Wash hands after instilling",
+    "Rinse mouth after spraying",
+    "Wash hands before injecting",
+    "Wash hands after instilling with 10 mL water",
+    "Wash hands after instilling for 10 minutes"
+  ])("retains a bare or locally modified activity without a new administration: %s", source => {
+    const actions = parseInstructionActions(source);
+    expect(actions).toHaveLength(1);
+    expect(actions[0].predicate.lemma).toMatch(/wash|rinse_mouth/u);
+    expect(actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Amount)).toEqual([]);
+  });
+
+  it.each([
+    ["ห้ามพ่นยา 2 พัฟ", "spray", 2],
+    ["ห้ามหยอดยา 1 หยด", "instill", 1],
+    ["ห้ามฉีดยา 1 mL", "inject", 1]
+  ] as const)("retains negation on the registered medication action: %s", (source, action, value) => {
+    const actions = parseInstructionActions(source);
+    expect(actions).toHaveLength(1);
+    expect(actions[0].predicate.lemma).toBe(action);
+    expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+    expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(value);
+  });
+});
