@@ -999,6 +999,18 @@ describe("registered calendar cue semantics", () => {
 
 describe("registered guard matcher ownership", () => {
 
+  it("retains registered conditions across wording-only replacement", () => {
+    const original = getAdviceLocaleAdapter("en");
+    const { medicationConditions, ...wordingOnly } = original;
+    try {
+      registerAdviceLocaleAdapter(wordingOnly);
+      expect(getAdviceLocaleAdapter("en").medicationConditions).toBe(medicationConditions);
+      const parsed = parseSig("Take 1 tablet only if SBP is no greater than 100 mmHg");
+      expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.condition)
+        .toMatchObject({ kind: "measurement", name: "sbp", operation: "le", value: 100 });
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+
   it.each(["imyu", "gimyu"])("keeps multiline provider anchors at the selected origin (%s)", flags => {
     const original = getAdviceLocaleAdapter("en");
     const guardLead = new RegExp("unless$", flags);

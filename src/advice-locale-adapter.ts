@@ -55,8 +55,8 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
   // Recognition capabilities survive an adapter that only replaces wording.
   const previous = ADAPTERS.get(locale);
   let medicationConditions = adapter.medicationConditions ?? previous?.medicationConditions;
-  if (medicationConditions) {
-    const features = medicationConditions;
+  if (adapter.medicationConditions) {
+    const features = adapter.medicationConditions;
     const calendar = features.calendar;
     medicationConditions = {
       ...features,
