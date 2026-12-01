@@ -4127,10 +4127,9 @@ function scheduleTreatmentRelativeCourse(
         // Eligibility is already owned by effectiveFrom/countEligibilityStart.
         // Keep the resolved nominal grid when a separate calendar floor exists.
         const executionRepeat = recurrenceAtResolvedOrigin(counted, member.recurrenceOrigin);
-        // The resolved end fences actual administrations for ordinary scheduling
-        // as well as collection. Bound enumeration before applying conditions;
-        // the recurrence below remains nominal, before its displacement.
-        const nominalEnd = effectiveEnd && originalRepeat
+        // Collection and rolling usage retain their nominal execution copy.
+        // Ordinary scheduling hands the resolved actual end to the scalar owner.
+        const nominalEnd = effectiveEnd && originalRepeat && (collect || rollingUsage)
           ? new Date(effectiveEnd.getTime() - (getAdministrationOffsetMinutes(original) ?? 0) * 60000 - 1).toISOString()
           : undefined;
         const execution: CanonicalAdministration = { ...original };
@@ -4143,7 +4142,7 @@ function scheduleTreatmentRelativeCourse(
         // evaluates their original condition before spending shared limits.
         if (collect && (deferred || shared)) execution.predicate = undefined;
         if (collect) execution.limits = original.limits?.filter(item => item.scope !== "period");
-        if (originalRepeat && (collect || effectiveEnd)) {
+        if (originalRepeat && (collect || rollingUsage && effectiveEnd)) {
           const recurrence = { ...executionRepeat };
           if (collect) recurrence.occurrenceCap = undefined;
           if (effectiveEnd) {
@@ -4171,6 +4170,8 @@ function scheduleTreatmentRelativeCourse(
         localOptions.clockOrigin = member.clockOrigin;
         localOptions.priorCount = member.priorCount;
         localOptions.eligibleFrom = member.allowanceStart;
+        if (!collect && !rollingUsage && effectiveEnd && originalRepeat)
+          localOptions.eligibleUntil = earlierDate(effectiveEnd, localOptions.eligibleUntil ?? null) ?? undefined;
         if (eventStatus) localOptions.explicitEventStatus = eventStatus;
         if (collect) {
           localOptions.priorDoseTimes = undefined;
@@ -5549,6 +5550,8 @@ type PhaseCountOptions = NextDueDoseOptions & {
   clockOrigin?: Date;
   /** Actual structural opening, independent of the nominal cadence anchor. */
   eligibleFrom?: Date;
+  /** Already-resolved exclusive actual end of the enclosing phase. */
+  eligibleUntil?: Date;
   /** Existing calendar and clinical eligibility, checked before a recurring allowance is spent. */
   calendarEligibility?: (date: Date) => boolean;
   /** Pure date exclusions can rule out uncertain events without evaluating
@@ -6290,6 +6293,8 @@ function nextDueDosesSingle(
       from: shifted(options.from, -delta),
       eligibleFrom: (options as PhaseCountOptions).eligibleFrom &&
         new Date((options as PhaseCountOptions).eligibleFrom!.getTime() - delta),
+      eligibleUntil: (options as PhaseCountOptions).eligibleUntil &&
+        new Date((options as PhaseCountOptions).eligibleUntil!.getTime() - delta),
       priorDoseTimes: options.priorDoseTimes?.map((value) => shifted(value, -delta)),
       countedActualTimes,
       evaluateCondition: options.evaluateCondition
@@ -6326,10 +6331,12 @@ function nextDueDosesSingle(
   const needsDerivedPriorCount = priorCountInput === undefined && !dosage.asNeeded && recordedPriorCount === undefined;
   const baseCandidate = effectiveOrderedAt ?? boundsStart ?? from;
   const baseTime = boundsStart && boundsStart > baseCandidate ? boundsStart : baseCandidate;
-  const courseEnd =
+  const courseEnd = earlierDate(
     timing && repeat
       ? earlierDate(resolveRepeatDurationCapEnd(dosage, baseTime, timeZone), boundsPeriod.end)
-      : null;
+      : null,
+    (options as PhaseCountOptions).eligibleUntil ?? null
+  );
   if (timing) {
     const exactEvents = exactTimingEventOccurrences(
       timing,

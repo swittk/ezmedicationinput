@@ -1,6 +1,6 @@
 import { getQuantityComparator } from "../src/fhir-quantity-operator";
 import type { MedicationCondition } from "../src/types";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseSig as parsePublicSig, nextDueDoses, calculateTotalUnits, evaluateMedicationCondition, toDosageDetails, toFhirR5Dosages, formatSig, formatParseBatch } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
 import { TIMING_EVENT_WINDOW_EXTENSION_URL } from "../src/fhir";
@@ -9261,5 +9261,32 @@ describe("global stage fences bound finite completion discovery", () => {
       expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: Unit.Day }))
         .toMatchObject({ totalUnits: supply, unit: "drop" });
     }
+  });
+});
+
+
+describe("resolved scalar bounds avoid repeated calendar encoding", () => {
+  it.each(["r5", "r6"] as const)("keeps the staged two-eye schedule while passing its bound directly: %s", version => {
+    const parsed = parsePublicSig("1 drop OD q2h x7d then qid; 1 drop OS qid x1mo then bid");
+    const dosage = version === "r5" ? parsed.fhir : parsed.fhirNext;
+    const query = { from: "2026-11-18T00:00:00+07:00", orderedAt: "2026-11-18T00:00:00+07:00",
+      timeZone: "Asia/Bangkok", limit: 10 };
+    const iso = (day: number, hour: number) => `2026-11-${day}T${String(hour).padStart(2, "0")}:00:00+07:00`;
+    const serialize = Date.prototype.toISOString;
+    let encodedExclusiveBounds = 0;
+    const spy = vi.spyOn(Date.prototype, "toISOString").mockImplementation(function(this: Date) {
+      if (this.getUTCMilliseconds() === 999) encodedExclusiveBounds++;
+      return serialize.call(this);
+    });
+    try {
+      expect(nextDueDoses(dosage, query)).toEqual([0, 2, 4, 6, 8, 8, 10, 12, 12, 14].map(hour => iso(18, hour)));
+    } finally { spy.mockRestore(); }
+    // This source has civil phase ends, not authored fractional instants.
+    // Scheduling need not turn each resolved exclusive end into inclusive text.
+    expect(encodedExclusiveBounds).toBe(0);
+    expect(calculateTotalUnits({ dosage, ...query, durationValue: 3, durationUnit: Unit.Day }))
+      .toMatchObject({ totalUnits: 48, unit: "drop" });
+    expect(nextDueDoses(dosage, { ...query, from: iso(25, 0), limit: 4 }))
+      .toEqual([iso(25, 8), iso(25, 8), iso(25, 12), iso(25, 12)]);
   });
 });
