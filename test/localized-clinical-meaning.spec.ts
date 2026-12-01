@@ -7,6 +7,8 @@ import {
   type FhirR6DosageInstruction
 } from "../src/index";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
+import { parseClauseState } from "../src/parser";
+import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { buildBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
 import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
 import { getPrimitiveTranslation } from "../src/fhir-translations";
@@ -1145,6 +1147,82 @@ describe("composed PRN wording without coded anatomy", () => {
     expect(getPrimitiveTranslation(reason.coding![0]._display, "th")).toBe(translated);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       expect(normalized(input, "th")).toContain(translated);
+      expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+
+describe("registered symptom predicates before located-reason composition", () => {
+  it.each([
+    ["รับประทาน 1 เม็ด เมื่อมีอาการปวด", "มีอาการปวด", "ปวด", "22253000", "Pain", "ปวด", "มีอาการปวด"],
+    ["รับประทาน 1 เม็ด เมื่อมีอาการเวียนหัว", "มีอาการเวียนหัว", "เวียนหัว", "404640003", "Dizziness", "เวียนศีรษะ", "มีอาการเวียนหัว"],
+    ["1 tab po when the patient has pain", "the patient has pain", "pain", "22253000", "Pain", "ปวด", "ปวด"]
+  ])("retains complete stock predicate metadata for %s without inventing a site", (source, text, canonical, code, display, thai, renderedThai) => {
+    const state = parseClauseState(source, { locale: "en" });
+    expect(state.prnReasonLookupRequest).toMatchObject({ text, sourceText: text, canonical });
+    expect(state.prnReasonLookupRequest?.locativeSiteCanonical).toBeUndefined();
+    expect(state.prnReasonLookupRequest?.locativeSiteCoding).toBeUndefined();
+    const parsed = parseSig(source, { locale: "en" }), saved = JSON.stringify(parsed);
+    const reason = parsed.fhir[0].asNeededFor![0];
+    expect(reason.text).toBe(text);
+    expect(reason.coding![0]).toMatchObject({ system: SNOMED, code, display });
+    expect(getPrimitiveTranslation(reason._text, "th")).toBe(thai);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(normalized(input, "th")).toContain(renderedThai);
+      expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps an exact complete provider definition ahead of stock predicate normalization", () => {
+    const text = "มีอาการปวด", en = "Selected complete symptom statement";
+    const parsed = parseSig("รับประทาน 1 เม็ด เมื่อ" + text, { locale: "en", prnReasonMap: {
+      [text]: { text, coding: { system: "urn:clinic", code: "selected-state", display: "Selected symptom statement" }, i18n: { en, th: text } }
+    } });
+    const reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
+    expect(reason.text).toBe(text);
+    expect(reason.coding![0]).toMatchObject({ system: "urn:clinic", code: "selected-state", display: "Selected symptom statement" });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(normalized(input, "en")).toContain(en);
+      expect(normalized(input, "th")).toContain(text);
+      expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("consumes the selected provider's existing state-lead capability", () => {
+    const base = getAdviceLocaleAdapter("en"), locale = "qv-stock-prn-state";
+    registerAdviceLocaleAdapter({ ...base, locale, medicationConditions: {
+      ...base.medicationConditions!, stateLeads: [/^observed\s+/iu]
+    } });
+    const source = "1 tab po when observed pain";
+    const state = parseClauseState(source, { locale });
+    expect(state.prnReasonLookupRequest).toMatchObject({
+      text: "observed pain", sourceText: "observed pain", canonical: "pain"
+    });
+    expect(state.prnReasonLookupRequest?.locativeSiteCanonical).toBeUndefined();
+    const parsed = parseSig(source, { locale });
+    expect(parsed.fhir[0].asNeededFor![0]).toMatchObject({
+      text: "observed pain", coding: [{ code: "22253000", display: "Pain" }]
+    });
+  });
+
+  it.each([
+    ["มีอาการปวดที่หูซ้าย", "left ear", "89644007"],
+    ["มีอาการปวดที่เข่าซ้าย", "เข่าซ้าย", undefined]
+  ])("retains the independently located reason %s after the same state lead", (text, site, siteCode) => {
+    const source = "รับประทาน 1 เม็ด เมื่อ" + text;
+    const state = parseClauseState(source, { locale: "en" });
+    expect(state.prnReasonLookupRequest).toMatchObject({ text, sourceText: text, locativeSiteCanonical: site });
+    expect(state.prnReasonLookupRequest?.locativeSiteCoding?.code).toBe(siteCode);
+    const parsed = parseSig(source, { locale: "en" }), saved = JSON.stringify(parsed);
+    const reason = parsed.fhir[0].asNeededFor![0];
+    expect(reason.text).toBe(text);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(normalized(input, "en")).toContain(text);
+      expect(normalized(input, "th")).toContain(text);
       expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
     }
     expect(JSON.stringify(parsed)).toBe(saved);

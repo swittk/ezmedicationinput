@@ -5,6 +5,7 @@ import {
   normalizeBodySiteKey
 } from "../../maps";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
+import { medicationConditionLexicalFeatures } from "../../medication-condition";
 import {
   normalizeSymptomKey,
   resolveSymptomDefinition
@@ -337,6 +338,21 @@ function parseLocatedPrnAtom(
     (predicativeText !== cleanDirectText && isKnownPrnReasonText(context, predicativeText))
   ) {
     return createPrnReasonRequest(context, predicativeText, tokens);
+  }
+
+  if (options?.predicative) {
+    let stateText = cleanDirectText;
+    for (const prefix of medicationConditionLexicalFeatures(context.options?.locale).stateLeads) {
+      stateText = stateText.replace(prefix, "").trim();
+    }
+    const statePredicate = normalizePredicativeReasonText(stateText);
+    if (stateText !== cleanDirectText && isKnownPrnReasonText(context, statePredicate)) {
+      // A registered state lead belongs to the complete symptom predicate,
+      // not an opaque anatomical site. Keep the authored wording and range.
+      const atom = createPrnReasonRequest(context, cleanDirectText, tokens);
+      atom.request.canonical = normalizeSymptomKey(statePredicate);
+      return atom;
+    }
   }
 
   const connectorIndex = tokens.findIndex((token) =>
