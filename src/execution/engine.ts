@@ -5538,6 +5538,14 @@ type PhaseCountOptions = NextDueDoseOptions & {
   /** Only rounded course supply collects one remaining ceiling per contributing member. */
   roundingLimits?: Map<string, { remaining: number | undefined; unit: CanonicalMeasure | undefined }>;
 };
+/** Private admission for an already resolved scalar clock walk. The visitor
+ * activates it only when no source-period frequency allowance is required. */
+interface GuardedClockAdmission {
+  accepts: (at: string) => boolean;
+  limit: number;
+  handled: boolean;
+}
+
 /** A supplied evaluator owns this candidate's clinical condition. Missing
  * evaluators retain the public opportunity-only scheduling contract. */
 function conditionAllowsAdministration(
@@ -5843,7 +5851,14 @@ export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDos
         (conditionEligibleTimes ??= new Set()).add(date.getTime());
         return true;
       } : eligibleDate;
-      const candidates = nextDueDoses(unconstrained, {
+      const accepts = (at: string): boolean =>
+        !recorded?.has(Date.parse(at)) &&
+        (!eligibleDate || eligibleDate(new Date(at))) &&
+        (conditionEligibleTimes?.has(Date.parse(at)) || conditionAllowsAdministration(guard, options, at));
+      const clockAdmission: GuardedClockAdmission | undefined =
+        !quantityCaps.length && !occurrenceCap && !(getAdministrationOffsetMinutes(one) ?? 0)
+          ? { accepts, limit: maximumEligible ?? limit, handled: false } : undefined;
+      const candidateOptions: PhaseCountOptions = {
         ...options, from: eligibleFrom, priorCount: exactCount === undefined ? options.priorCount : undefined, limit: candidateLimit,
         ...(filteredEventStatus ? { explicitEventStatus: filteredEventStatus } : {}),
         ...(explicitEventDateEligibility ? { explicitEventDateEligibility } : {}),
@@ -5851,13 +5866,15 @@ export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDos
           calendarEligibility: quantityAllowanceEligibility(one, options, timeZone, capContext,
             requireExactPeriod, allowanceEligibility)
         } : allowanceEligibility ? { calendarEligibility: allowanceEligibility } : {}),
-      } as PhaseCountOptions);
-      const accepted: string[] = [];
-      for (const at of candidates) {
-        if (recorded?.has(Date.parse(at))) continue;
-        if (eligibleDate && !eligibleDate(new Date(at))) continue;
-        if (!conditionEligibleTimes?.has(Date.parse(at)) &&
-            !conditionAllowsAdministration(guard, options, at)) continue;
+      };
+      // This scalar has already resolved alternatives, cadence and count.
+      // Other enumeration families return their ordinary candidate batch.
+      const candidates = clockAdmission
+        ? nextDueDosesSingle(unconstrained, candidateOptions, clockAdmission)
+        : nextDueDoses(unconstrained, candidateOptions);
+      const accepted: string[] = clockAdmission?.handled ? candidates : [];
+      if (!clockAdmission?.handled) for (const at of candidates) {
+        if (!accepts(at)) continue;
         accepted.push(at);
         if (!quantityCaps.length && !occurrenceCap &&
             accepted.length >= (maximumEligible ?? limit)) break;
@@ -5882,7 +5899,7 @@ export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDos
         relevant.push(instant);
         if (relevant.length >= limit) break;
       }
-      if (relevant.length >= limit ||
+      if (clockAdmission?.handled || relevant.length >= limit ||
           (maximumEligible !== undefined && capped.length >= maximumEligible) ||
           candidates.length < candidateLimit || candidateLimit === 10000) {
         if (filteredEventStatus?.possible) {
@@ -6105,7 +6122,9 @@ function requireResolvedCycleDays(dosage: CanonicalAdministration): void {
     );
   }
 }
-function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDoseOptions): string[] {
+function nextDueDosesSingle(
+  dosage: CanonicalAdministration, options: NextDueDoseOptions, clockAdmission?: GuardedClockAdmission
+): string[] {
   requireResolvedCycleDays(dosage);
   if (!options || typeof options !== "object") {
     throw new Error("Options argument is required for nextDueDoses");
@@ -6227,7 +6246,7 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
         ? date => eventStatus.eligibleDate!(new Date(date.getTime() + delta)) : undefined,
       eligibleDateOffsetMs: eventStatus.eligibleDate ? (eventStatus.eligibleDateOffsetMs ?? 0) + delta : undefined,
     } : undefined;
-    const result = nextDueDoses(base, {
+    const nominalOptions: PhaseCountOptions = {
       ...options,
       explicitEventStatus: nominalStatus,
       explicitEventDateEligibility: nominalDateEligibility,
@@ -6242,7 +6261,10 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
       evaluateCondition: options.evaluateCondition
         ? (condition, at) => options.evaluateCondition!(condition, shifted(at, delta))
         : undefined,
-    } as PhaseCountOptions).map((value) => shifted(value, delta));
+    };
+    const result = (clockAdmission && delta === 0
+      ? nextDueDosesSingle(base, nominalOptions, clockAdmission)
+      : nextDueDoses(base, nominalOptions)).map((value) => shifted(value, delta));
     if (calendarAllowances && nominalCalendarAllowances) {
       calendarAllowances.actualPeriods = nominalCalendarAllowances.actualPeriods;
       // The same period identity follows the nominal-to-actual clock boundary.
@@ -6425,17 +6447,14 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
           )
           .slice(0, effectiveLimit);
       }
+      // IMMEDIATE owns an order-time opportunity outside this clock visitor.
+      const admission = includesImmediate ? undefined : clockAdmission;
       visitClockOccurrences(repeat, expanded, cadenceAnchor, from, effectiveOrderedAt, courseEnd,
-        timeZone, effectiveLimit, dayFilter, enforceDayFilter, calendarDays, zoned => {
-          const iso = formatZonedIso(zoned, timeZone);
-          if (!seen.has(iso)) {
-            seen.add(iso);
-            results.push(iso);
-          }
-          return results.length >= effectiveLimit;
-        }, structuralOpening, clockOrigin, calendarEligibility,
+        timeZone, effectiveLimit, dayFilter, enforceDayFilter, calendarDays, zoned =>
+          collectClockCandidate(zoned, timeZone, seen, results, effectiveLimit, admission),
+        structuralOpening, clockOrigin, calendarEligibility,
         (options as PhaseCountOptions).deferredCalendarAllowances,
-        (options as PhaseCountOptions).countedActualTimes, !dosage.asNeeded);
+        (options as PhaseCountOptions).countedActualTimes, !dosage.asNeeded, undefined, admission);
       return results.slice(0, effectiveLimit);
     }
   }
@@ -6473,6 +6492,7 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
       deferredCalendarAllowances: (options as PhaseCountOptions).deferredCalendarAllowances,
       countedActualTimes: (options as PhaseCountOptions).countedActualTimes,
       inferPast: !dosage.asNeeded,
+      clockAdmission,
       limit: effectiveLimit,
       defaultClock: inferredLocalClock(baseTime, timeZone),
       calendarDays,
@@ -7216,6 +7236,7 @@ type DayFilteredPeriodSeriesOptions = {
   deferredCalendarAllowances?: CalendarFrequencyAllowances;
   countedActualTimes?: ReadonlySet<number>;
   inferPast?: boolean;
+  clockAdmission?: GuardedClockAdmission;
   limit: number;
   defaultClock?: string;
   calendarDays?: CalendarDaySelection;
@@ -7238,19 +7259,33 @@ type DayFilteredPeriodSeriesOptions = {
 function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions): string[] {
   const { recurrence: repeat, timeZone, dayFilter, anchorDay, from, to,
     orderedAt, eligibleFrom, calendarEligibility, deferredCalendarAllowances, countedActualTimes,
-    inferPast, defaultFrequency, limit, defaultClock, calendarDays } = options;
+    inferPast, defaultFrequency, limit, defaultClock, calendarDays, clockAdmission } = options;
   if (limit <= 0) return [];
   const results: string[] = [];
   const seen = new Set<string>();
   visitClockOccurrences(repeat, [{ time: defaultClock ?? "08:00:00", dayShift: 0 }],
     anchorDay, from, orderedAt ?? null, to, timeZone, limit, dayFilter,
-    dayFilter.size > 0, calendarDays, at => {
-      const iso = formatZonedIso(at, timeZone);
-      if (!seen.has(iso)) { seen.add(iso); results.push(iso); }
-      return results.length >= limit;
-    }, eligibleFrom, undefined, calendarEligibility, deferredCalendarAllowances, countedActualTimes, inferPast, defaultFrequency);
+    dayFilter.size > 0, calendarDays, at =>
+      collectClockCandidate(at, timeZone, seen, results, limit, clockAdmission),
+    eligibleFrom, undefined, calendarEligibility, deferredCalendarAllowances, countedActualTimes, inferPast, defaultFrequency, clockAdmission);
   return results;
 }
+/** Deduplication precedes raw-candidate accounting and clinical admission.
+ * Exhausting the existing search budget is not a treatment completion. */
+function collectClockCandidate(
+  date: Date, zone: string, seen: Set<string>, results: string[], limit: number,
+  admission?: GuardedClockAdmission
+): boolean {
+  const iso = formatZonedIso(date, zone);
+  if (!seen.has(iso)) {
+    seen.add(iso);
+    if (!admission?.handled || admission.accepts(iso)) results.push(iso);
+  }
+  return admission?.handled
+    ? seen.size >= 10000 || results.length >= admission.limit
+    : results.length >= limit;
+}
+
 /** Resolved clock entries are sorted by dayShift. The last entry determines
  * how many earlier anchor dates may still yield an event inside this query. */
 function firstClockAnchorDay(
@@ -7285,7 +7320,8 @@ function visitClockOccurrences(
   eligibleFrom?: Date, clockOrigin?: Date, calendarEligibility?: (date: Date) => boolean,
   deferredCalendarAllowances?: CalendarFrequencyAllowances,
   countedActualTimes?: ReadonlySet<number>, inferPast = true,
-  defaultFrequency = repeat.period !== undefined
+  defaultFrequency = repeat.period !== undefined,
+  clockAdmission?: GuardedClockAdmission
 ): void {
   const fromTime = from.getTime();
   const orderedTime = orderedAt?.getTime();
@@ -7319,6 +7355,12 @@ function visitClockOccurrences(
     (frequencyPeriodMonths === undefined ? wholeWeeks ?? 1 : Math.ceil(frequencyPeriodMonths * 31 / 7));
   const periodFrequency = frequency !== undefined &&
     (frequency < maximumOpportunities || countedActualTimes?.size) ? frequency : undefined;
+  if (clockAdmission && periodFrequency === undefined) {
+    clockAdmission.handled = true;
+    // The final ordinary guarded batch has this same raw-candidate and scan
+    // bound. A single walk stops earlier only after enough doses are admitted.
+    effectiveLimit = 10000;
+  }
   const anchorNumber = periodFrequency === undefined && !fullPeriodFrequency
     ? 0 : getLocalDayNumber(cadenceAnchor, timeZone);
   const anchorMonth = periodFrequency !== undefined && frequencyPeriodMonths !== undefined

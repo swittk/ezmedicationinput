@@ -8904,3 +8904,115 @@ describe("review46a finite conditional completion discovery", () => {
     }
   });
 });
+
+describe("guarded clock visitor admission", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
+  const guard: MedicationCondition = { kind: "not", condition: { kind: "state", name: "itchy", expected: true } };
+  type Repeat = NonNullable<NonNullable<CanonicalAdministration["schedule"]>["recurrence"]>;
+  const member = (repeat: Partial<Repeat> = {}, extras: Partial<CanonicalAdministration> = {}): CanonicalAdministration => ({
+    kind: "administration", predicate: guard, amounts: [{ quantity: { value: 1, unit: "tab" } }], ...extras,
+    schedule: { recurrence: { count: 3, frequency: 1, period: 1, periodUnit: Unit.Day, clocks: ["08:00:00"], ...repeat } }
+  });
+  const forms = (administration: CanonicalAdministration) => {
+    const native: CanonicalCourse = { kind: "course", stages: [{ administrations: [administration] }] };
+    return [native, courseToR5(native), courseToR6(native)];
+  };
+  const stamp = (day: number, hour = "08") => "2027-01-" + String(day).padStart(2, "0") + "T" + hour + ":00:00+00:00";
+
+  it("uses the existing raw-candidate budget once, before exclusions and after clock deduplication", () => {
+    const administration = member({ frequency: 2, clocks: ["08:00:00", "08:00:00", "20:00:00"] },
+      { excludedDates: ["2027-01-02"] });
+    const considered: string[] = [];
+    expect(nextDueDoses(administration, { ...query, evaluateCondition: (condition, at) => {
+      expect(condition).toEqual(guard);
+      considered.push(at);
+      return false;
+    } })).toEqual([]);
+    // Two opportunities per date: 10,000 raw candidates cover 5,000 dates.
+    // The two excluded opportunities spend search budget but never ask the evaluator.
+    expect(considered).toHaveLength(9998);
+    expect(new Set(considered).size).toBe(9998);
+    expect(considered[0]).toBe(stamp(1));
+    const last = new Date(Date.UTC(2027, 0, 1) + 4999 * 86400000);
+    last.setUTCHours(20);
+    expect(considered[considered.length - 1]).toBe(last.toISOString().replace(".000Z", "+00:00"));
+  });
+
+  it.each([
+    { name: "daily explicit clocks", repeat: {}, hour: "08" },
+    { name: "full weekly explicit clocks on the frequency-series fallback", repeat: { frequency: 7, periodUnit: Unit.Week }, hour: "08", fallback: true },
+    { name: "full weekly default clock", repeat: { frequency: 7, periodUnit: Unit.Week, clocks: undefined,
+      dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday, FhirDayOfWeek.Wednesday,
+        FhirDayOfWeek.Thursday, FhirDayOfWeek.Friday, FhirDayOfWeek.Saturday, FhirDayOfWeek.Sunday] }, hour: "00" }
+  ])("admits a late change for $name", ({ repeat, hour, fallback }) => {
+    for (const dosage of forms(member(repeat))) {
+      const considered: string[] = [];
+      expect(nextDueDoses(dosage, { ...query, evaluateCondition: (condition, at) => {
+        considered.push(at);
+        return Date.parse(at) >= Date.parse("2027-01-20T00:00:00Z");
+      } })).toEqual([20, 21, 22].map(day => stamp(day, hour)));
+      const distinct = Array.from({ length: 22 }, (_, index) => stamp(index + 1, hour));
+      // The frequency distributor retains its existing bounded batch path.
+      expect(fallback ? Array.from(new Set(considered)) : considered).toEqual(distinct);
+    }
+  });
+
+  it.each(["inferred history", "prior count", "actual history"])("keeps the source count on a later query with %s", history => {
+    const administration = member();
+    const considered: string[] = [];
+    const options = { ...query, from: "2027-01-21T00:00:00Z",
+      ...(history === "prior count" ? { priorCount: 1 } :
+        history === "actual history" ? { priorDoseTimes: ["2027-01-20T08:00:00Z"] } : {}),
+      evaluateCondition: (_condition: MedicationCondition, at: string) => {
+        considered.push(at); return Date.parse(at) >= Date.parse("2027-01-20T00:00:00Z");
+      } };
+    expect(nextDueDoses(administration, options)).toEqual([stamp(21), stamp(22)]);
+    expect(considered).toEqual(history === "inferred history"
+      ? Array.from({ length: 22 }, (_, index) => stamp(index + 1)) : [stamp(21), stamp(22)]);
+  });
+
+  it("retains the authored weekday ordinal and source prefix", () => {
+    const administration = member({ periodUnit: Unit.Month, dayOfWeek: [FhirDayOfWeek.Monday], weekdayOrdinal: 2 });
+    const considered: string[] = [];
+    expect(nextDueDoses(administration, { ...query, from: "2027-03-01T00:00:00Z",
+      evaluateCondition: (_condition, at) => { considered.push(at); return Date.parse(at) >= Date.parse("2027-02-01T00:00:00Z"); }
+    })).toEqual(["2027-03-08T08:00:00+00:00", "2027-04-12T08:00:00+00:00"]);
+    expect(considered.slice(0, 4)).toEqual(["2027-01-11T08:00:00+00:00", "2027-02-08T08:00:00+00:00",
+      "2027-03-08T08:00:00+00:00", "2027-04-12T08:00:00+00:00"]);
+  });
+
+  it.each([0, 60])("keeps actual timestamp callbacks for a %s-minute displacement", delayMinutes => {
+    const administration = member({}, { delayMinutes }), considered: string[] = [];
+    const hour = delayMinutes ? "09" : "08";
+    expect(nextDueDoses(administration, { ...query, evaluateCondition: (_condition, at) => {
+      considered.push(at); return Date.parse(at) >= Date.parse("2027-01-20T00:00:00Z");
+    } })).toEqual([20, 21, 22].map(day => stamp(day, hour)));
+    expect(considered.every(at => at.endsWith("T" + hour + ":00:00+00:00"))).toBe(true);
+    if (delayMinutes === 0) expect(considered).toHaveLength(22);
+  });
+
+  it("retains source-period admission for a calendar-frequency quota", () => {
+    const administration = member({ frequency: 2, periodUnit: Unit.Week,
+      dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday, FhirDayOfWeek.Wednesday] });
+    expect(nextDueDoses(administration, { ...query, from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+      evaluateCondition: (_condition, at) => Date.parse(at) >= Date.parse("2027-01-05T00:00:00Z")
+    })).toEqual([stamp(5), stamp(6), stamp(11)]);
+  });
+
+  it("retains rolling quantity-cap admission on its existing path", () => {
+    const administration = member({ frequency: 2, clocks: ["08:00:00", "20:00:00"] }, {
+      limits: [{ scope: "period", amount: { value: 1, unit: "tab" }, period: { value: 24, unit: "h" } }]
+    });
+    expect(nextDueDoses(administration, { ...query,
+      evaluateCondition: (_condition, at) => Date.parse(at) >= Date.parse("2027-01-01T12:00:00Z")
+    })).toEqual([1, 2, 3].map(day => stamp(day, "20")));
+  });
+
+  it("retains the immediate opportunity's original order-time context", () => {
+    const administration = member({ anchors: [EventTiming.Immediate] }), considered: string[] = [];
+    expect(nextDueDoses(administration, { ...query, orderedAt: "2027-01-01T06:00:00Z", from: "2027-01-01T06:00:00Z",
+      evaluateCondition: (_condition, at) => { considered.push(at); return Date.parse(at) >= Date.parse("2027-01-02T00:00:00Z"); }
+    })).toEqual([stamp(2), stamp(3), stamp(4)]);
+    expect(considered[0]).toBe("2027-01-01T06:00:00+00:00");
+  });
+});
