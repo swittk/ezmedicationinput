@@ -1,6 +1,6 @@
 import { instructionActionLocaleAdapterRevision } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase } from "./body-site-grammar";
-import { bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
+import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE, SNOMED_CT_LEFT_QUALIFIER_CODE, SNOMED_CT_RIGHT_QUALIFIER_CODE } from "./snomed";
 import { buildSnomedBodySiteLateralityPostcoordinationCode, parseSnomedBodySiteLateralityPostcoordinationCode } from "./snomed-postcoordination";
@@ -131,11 +131,14 @@ export function bilateralBodySiteTargets(site: CanonicalSiteExpr): CanonicalSite
   if (identity?.lateralityCode !== SNOMED_CT_BILATERAL_QUALIFIER_CODE ||
       site.administrationTargetCount !== undefined && site.administrationTargetCount !== 2) return undefined;
   const targets: CanonicalSiteExpr[] = [];
+  const authoredBase = bilateralBodySiteSourceBaseText(site.text,
+    { system: site.coding?.system ?? SNOMED_SYSTEM, code: identity.siteCode });
   for (const laterality of [SNOMED_CT_LEFT_QUALIFIER_CODE, SNOMED_CT_RIGHT_QUALIFIER_CODE]) {
     const code = UNILATERAL_SITE_CODES.get(identity.siteCode + "\0" + laterality) ??
       buildSnomedBodySiteLateralityPostcoordinationCode(identity.siteCode, laterality);
     const coding = { system: site.coding?.system ?? SNOMED_SYSTEM, code };
-    const text = getBodySiteText(coding);
+    const text = (authoredBase ? bodySiteTextWithLaterality(authoredBase, laterality) : undefined) ??
+      getBodySiteText(coding);
     if (!text) return undefined;
     const definition = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)];
     targets.push({ ...site, text, coding: { ...definition?.coding, ...coding },

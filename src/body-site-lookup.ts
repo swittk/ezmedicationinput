@@ -402,10 +402,22 @@ function parsedPostcoordinationForInput(
   };
 }
 
+const PREFERRED_BODY_SITE_CODE_TEXT = new Map<string, string>();
+for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
+  const coding = source.definition.coding;
+  if (source.preferredForCode && coding?.code) {
+    PREFERRED_BODY_SITE_CODE_TEXT.set((coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code,
+      definitionText(source.names[0], source.definition));
+  }
+}
+
 function findBodySiteTextByCode(
   coding: BodySiteCode,
   siteCodeMap?: Record<string, BodySiteDefinition>
 ): string | undefined {
+  const system = codingSystemWithSnomedDefault(coding);
+  const preferred = system && PREFERRED_BODY_SITE_CODE_TEXT.get(system + "\0" + coding.code);
+  if (preferred) return preferred;
   for (const candidate of collectBodySiteCandidates(siteCodeMap)) {
     if (codeMatches(coding, candidate.definition?.coding)) {
       return definitionText(candidate.phrase, candidate.definition);
@@ -716,6 +728,23 @@ export function bodySiteTextWithLaterality(text: string, lateralityCode: string)
   }
   return text && laterality
     ? getInstructionActionLocaleAdapter("en").bodySiteLaterality?.(text, laterality) : undefined;
+}
+
+/** Recover the registered base wording of an authored paired site. Code-only
+ * lookup keeps its exact preferred label; splitting an authored alias retains
+ * that alias through the existing language provider's laterality realization. */
+export function bilateralBodySiteSourceBaseText(
+  sourceText: string | undefined, parent: BodySiteCode
+): string | undefined {
+  if (!sourceText) return undefined;
+  const normalized = normalizeBodySiteKey(sourceText);
+  for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
+    if (!codeMatches(parent, source.definition.coding)) continue;
+    const base = definitionText(source.names[0], source.definition);
+    const paired = bodySiteTextWithLaterality(base, SNOMED_CT_BILATERAL_QUALIFIER_CODE);
+    if (paired && normalizeBodySiteKey(paired) === normalized) return base;
+  }
+  return undefined;
 }
 
 export function getBodySiteText(

@@ -101,6 +101,8 @@ export function normalizeBodySiteKey(value: string): string {
 
 type BodySiteSnomedSourceEntry = {
   names: string[];
+  /** Exact reverse-code wording, independent of accepted forward alias order. */
+  preferredForCode?: boolean;
   definition: BodySiteDefinition;
 };
 
@@ -501,33 +503,6 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "1162715001", display: "All teeth" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["upper arm"],
-      definition: {
-        coding: { code: "40983000", display: "Upper arm structure" },
-        text: "upper arm",
-        i18n: { th: "ต้นแขน" },
-        routeHint: RouteCode["Topical route"]
-      }
-    },
-    {
-      names: ["left upper arm"],
-      definition: {
-        coding: { code: "368208006", display: "Left upper arm structure" },
-        text: "left upper arm",
-        i18n: { th: "ต้นแขนซ้าย" },
-        routeHint: RouteCode["Topical route"]
-      }
-    },
-    {
-      names: ["right upper arm"],
-      definition: {
-        coding: { code: "368209003", display: "Right upper arm" },
-        text: "right upper arm",
-        i18n: { th: "ต้นแขนขวา" },
-        routeHint: RouteCode["Topical route"]
-      }
-    },
-    {
       names: ["arm", "แขน"],
       definition: {
         coding: { code: "40983000", display: "Upper arm structure" },
@@ -555,11 +530,41 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
+      names: ["upper arm"],
+      preferredForCode: true,
+      definition: {
+        coding: { code: "40983000", display: "Upper arm structure" },
+        text: "upper arm",
+        i18n: { th: "ต้นแขน" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
       names: ["entire upper arm"],
       definition: {
         coding: { code: "302538001", display: "Entire upper arm" },
         text: "entire upper arm",
         i18n: { th: "ต้นแขนทั้งหมด" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["left upper arm"],
+      preferredForCode: true,
+      definition: {
+        coding: { code: "368208006", display: "Left upper arm structure" },
+        text: "left upper arm",
+        i18n: { th: "ต้นแขนซ้าย" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["right upper arm"],
+      preferredForCode: true,
+      definition: {
+        coding: { code: "368209003", display: "Right upper arm" },
+        text: "right upper arm",
+        i18n: { th: "ต้นแขนขวา" },
         routeHint: RouteCode["Topical route"]
       }
     },

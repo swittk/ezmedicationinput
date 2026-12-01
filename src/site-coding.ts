@@ -12,6 +12,7 @@ import {
 import { objectEntries } from "./utils/object";
 import { lexInput } from "./lexer/lex";
 import { resolveBodySitePhrase } from "./body-site-grammar";
+import { BODY_SITE_POSTPOSITIVE_MODIFIERS } from "./hpsg/lexical-classes";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
@@ -272,8 +273,12 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
     ? new Set(lexInput(definition.text).map(token => token.canonical ?? token.lower)) : undefined;
   if (modifiers?.length && internal.siteLookupRequest?.text &&
       !modifiers.every(modifier => selectedWords?.has(modifier))) {
-    const focusedText = definition.text && [definition.text,
-      ...modifiers.filter(modifier => !selectedWords?.has(modifier))].join(" ");
+    const before: string[] = [], after: string[] = [];
+    for (const modifier of modifiers) {
+      if (selectedWords?.has(modifier)) continue;
+      (BODY_SITE_POSTPOSITIVE_MODIFIERS.has(modifier) ? after : before).push(modifier);
+    }
+    const focusedText = definition.text && [...before, definition.text, ...after].join(" ");
     internal.siteText = focusedText
       ? resolveBodySitePhrase(focusedText)?.displayText ?? focusedText
       : internal.siteLookupRequest.text;

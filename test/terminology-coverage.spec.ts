@@ -1293,7 +1293,7 @@ describe("reviewb89 composed and selected site identity", () => {
     } } };
     const beforeOptions = structuredClone(options);
     const parsed = parsePublicSig("Apply 1 g to back of hand only daily", options);
-    const expected = selected.endsWith("only") ? selected : "back of hand only";
+    const expected = selected.endsWith("only") ? selected : selected + " only";
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const before = structuredClone(input), row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
       expect(row.site?.text).toBe(expected);
