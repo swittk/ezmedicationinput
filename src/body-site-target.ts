@@ -306,14 +306,15 @@ function codingCoversWordingTarget(
   return !targetIdentity && refinesBodySite(candidate.code, targetCode);
 }
 
-/** A complete label or an independently rendered selected site can retain its
- * coded target without repeating it. Broader wording retains independent laterality. */
+/** A complete label or independently realized registered anatomy can retain
+ * its coded target once. wordingCoding describes recognized rendered words,
+ * never the separately supplied site coding. Broader wording retains laterality. */
 export function bodySiteWordingIncludesTarget(
-  text: string, coding: FhirCoding, selectedCoding?: FhirCoding
+  text: string, coding: FhirCoding, wordingCoding?: FhirCoding
 ): boolean {
   if (!coding.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return false;
   const targetIdentity = bodySiteSelectionIdentity({ coding });
-  if (selectedCoding && codingCoversWordingTarget(selectedCoding, coding.code, targetIdentity)) return true;
+  if (wordingCoding && codingCoversWordingTarget(wordingCoding, coding.code, targetIdentity)) return true;
   const wording = " " + normalizeBodySiteKey(text) + " ";
   const codedText = getBodySiteText(coding);
   if (codedText && wording.includes(" " + normalizeBodySiteKey(codedText) + " ")) return true;

@@ -409,7 +409,11 @@ describe("reviewf0fd complete clinical wording", () => {
     ["foot", "56459004", "22335008", "to the foot", "severe pain at left foot", undefined],
     ["right foot", "7769000", "22335008", "to the right foot", "severe pain at left foot", undefined],
     ["left foot", "22335008", "723606006", "to the left foot", "severe pain at left heel", undefined],
-    ["left arm", "368208006", "82169009", "to the left arm", "severe pain at left knee", undefined]
+    ["left arm", "368208006", "82169009", "to the left arm", "severe pain at left knee", undefined],
+    ["clinician-marked area beside the ear", "181178004", "181178004", "clinician-marked area beside the ear", "severe pain at ear canal", undefined],
+    ["clinician-marked area", "731077003", "731077003", "clinician-marked area", "severe pain at back of hand", undefined],
+    ["back of hand", "731077003", "731077003", "to the back of the hand", "severe pain", undefined],
+    ["ear canal", "181178004", "181178004", "ear canal", "severe pain", undefined]
   ] as const)("composes the rendered %s site with coded PRN anatomy %s (%s)", (siteText, siteCode, findingCode, sitePhrase, expectedReason, relationText) => {
     const site = { concept: {
       text: siteText, coding: [{ system: SNOMED, code: siteCode }],
