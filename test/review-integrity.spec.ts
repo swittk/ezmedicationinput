@@ -5998,10 +5998,10 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
         const th = formatSig(input, "long", { locale: "th" });
         if (count !== undefined) {
           expect(en).toContain(`Perform this phase ${count} ${count === 1 ? "time" : "times"}`);
-          expect(th).toContain(`ทำซ้ำระยะนี้รวม ${count} ครั้ง`);
+          expect(th).toContain(`ให้ยาตามขั้นตอนนี้ทั้งหมด ${count} ครั้ง`);
         } else {
           expect(en).not.toContain("Perform this phase");
-          expect(th).not.toContain("ทำซ้ำระยะนี้");
+          expect(th).not.toContain("ให้ยาตามขั้นตอนนี้ทั้งหมด");
         }
         const op = getQuantityComparator(cycle);
         if (op) expect(en).toContain(op + "28 days");

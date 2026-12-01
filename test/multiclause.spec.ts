@@ -3275,7 +3275,7 @@ describe("review family: course preview preserves partial clinical bounds", () =
         end: { anchor: "treatment-start", displacement: { value: 1, unit: "d" } },
         administrations: [tablet()] }] };
     const text = formatCanonicalCourse(course, "long", { locale });
-    expect(text).toContain(locale === "en" ? "Perform this phase 2 times" : "ทำซ้ำระยะนี้รวม 2 ครั้ง");
+    expect(text).toContain(locale === "en" ? "Perform this phase 2 times" : "ให้ยาตามขั้นตอนนี้ทั้งหมด 2 ครั้ง");
     expect(text).toContain(locale === "en" ? "Repeat this schedule every 3 days for 4 cycles" : "ทุก 3 วัน รวม 4 รอบ (นับรวมรอบแรก)");
   });
 
@@ -4669,7 +4669,7 @@ describe("round33 complete native amount and cadence previews", () => {
   });
   it.each([
     [{ type: dose("calculated", 2).type, doseRange: { low: { value: 2, unit: "mg" }, high: { value: 4, unit: "mg" } } },
-      "Calculated dose: 2–4 mg"],
+      "Calculated dose: 2 to 4 mg"],
     [{ type: dose("ordered", 0).type, doseQuantity: { value: 0, unit: "mg" } }, "Ordered dose: 0 mg"],
     [{ type: { text: "locally adjusted", coding: [{ system: "urn:example:role", code: "ordered" }] },
       doseQuantity: { value: 3, unit: "mg" } }, "Dose (locally adjusted): 3 mg"],
@@ -4706,16 +4706,51 @@ describe("round34 typed recurrence and locale previews", () => {
     [{ frequencyMax: 2 }, "<=2x/1d", "up to 2 times daily"],
     [{ frequency: 2 }, "BID", "twice daily"],
     [{ frequency: 1, frequencyMax: 2 }, "1-2x/d", "one to two times daily"]
-  ])("does not promote a frequency bound to fixed shorthand (%j)", (frequency, short, long) => {
+  ])("retains authored compatible cadence beside frequency bounds (%j)", (frequency, short, long) => {
     const raw: FhirR6DosageInstruction = { step: [{ component: [{
       ...tablet, timing: { code: code("BID"), repeat: { ...frequency, period: 1, periodUnit: FhirPeriodUnit.Day } }
     }] }] };
     const before = JSON.stringify(raw);
+    const options = { from: new Date("2026-01-01T00:00:00Z"),
+      orderedAt: new Date("2026-01-01T00:00:00Z"), timeZone: "UTC" };
     for (const input of [raw, JSON.parse(JSON.stringify(toFhirR5Dosages(raw)))]) {
-      expect(formatSig(input, "short", normalized)).toContain(short);
-      expect(formatSig(input, "long", normalized)).toContain(long);
+      const shortText = formatSig(input, "short", normalized);
+      const longText = formatSig(input, "long", normalized);
+      expect(shortText).toContain(short);
+      expect(longText).toContain(long);
+      expect(shortText.split("BID")).toHaveLength(2);
       if (!("frequency" in frequency) || frequency.frequency !== 2)
-        expect(formatSig(input, "short", normalized)).not.toContain("BID");
+        expect(longText.split("BID")).toHaveLength(2);
+      else {
+        expect(longText.split("twice daily")).toHaveLength(2);
+        expect(longText).not.toContain("BID");
+      }
+      expect(nextDueDoses(input, { ...options, limit: 3 })
+        .filter(time => Date.parse(time) < Date.parse("2026-01-02T00:00:00Z"))).toHaveLength(2);
+      expect(calculateTotalUnits({ dosage: input, ...options,
+        durationValue: 1, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+    expect(JSON.stringify(raw)).toBe(before);
+  });
+
+  it.each([
+    [{ frequencyMax: 2 }, "<=2x/1d", "up to 2 times daily"],
+    [{ frequency: 1, frequencyMax: 2 }, "1-2x/d", "one to two times daily"]
+  ])("does not invent a cadence code from frequency bounds alone (%j)", (frequency, short, long) => {
+    const raw: FhirR6DosageInstruction = { step: [{ component: [{
+      ...tablet, timing: { repeat: { ...frequency, period: 1, periodUnit: FhirPeriodUnit.Day } }
+    }] }] };
+    const before = JSON.stringify(raw);
+    for (const input of [raw, JSON.parse(JSON.stringify(toFhirR5Dosages(raw)))]) {
+      const shortText = formatSig(input, "short", normalized);
+      const longText = formatSig(input, "long", normalized);
+      expect(shortText).toContain(short);
+      expect(longText).toContain(long);
+      expect(shortText).not.toContain("BID");
+      expect(longText).not.toContain("BID");
+      expect(calculateTotalUnits({ dosage: input, from: new Date("2026-01-01T00:00:00Z"),
+        orderedAt: new Date("2026-01-01T00:00:00Z"), timeZone: "UTC",
+        durationValue: 1, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 2, unit: "tab" });
     }
     expect(JSON.stringify(raw)).toBe(before);
   });

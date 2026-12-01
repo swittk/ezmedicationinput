@@ -4309,7 +4309,7 @@ describe("review 26 scoped safety and cycle controls", () => {
     for (const input of [source, toDosageDetails(toFhirR5Dosages(source))]) {
       expect(formatSig(input, "long", { locale: "en" })).toContain("Repeat this schedule every 3 days for 4 cycles");
       expect(formatSig(input, "long", { locale: "en" })).toContain("Perform this phase 2 times");
-      expect(formatSig(input, "long", { locale: "th" })).toContain("ทำซ้ำระยะนี้รวม 2 ครั้ง");
+      expect(formatSig(input, "long", { locale: "th" })).toContain("ให้ยาตามขั้นตอนนี้ทั้งหมด 2 ครั้ง");
       expect(formatSig(input, "long", { locale: "th" })).toContain("รวม 4 รอบ (นับรวมรอบแรก)");
       expect(input.step![0].count).toBe(2);
     }
