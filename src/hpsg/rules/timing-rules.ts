@@ -1819,7 +1819,8 @@ interface CoordinatedRelatedEvents {
 function coordinatedRelatedEventsAt(
   context: HpsgClauseContext,
   start: number,
-  relation: "before" | "after" | "with"
+  relation: "before" | "after" | "with",
+  measuredOffset = false
 ): CoordinatedRelatedEvents | undefined {
   const firstExpression = eventExpressionPartsAt(context, start);
   const firstResolved = relatedEventTimingExpression(firstExpression.parts, relation);
@@ -1866,6 +1867,9 @@ function coordinatedRelatedEventsAt(
     // after lunch and dinner), never from the first phrase unconditionally.
     const overtRelation = mealRelationFromToken(tailExpression.parts[0] ?? "");
     const tailRelation = overtRelation ?? inheritedRelation;
+    // WITH owns the event itself; it cannot inherit a measured BEFORE/AFTER
+    // displacement from the preceding conjunct. The ordinary list keeps it.
+    if (measuredOffset && tailRelation === "with") break;
     const relationLength = overtRelation ? 1 : 0;
     const eventParts = tailExpression.parts.slice(relationLength);
     const direct = relatedEventTimingExpression(eventParts, tailRelation);
@@ -2142,7 +2146,7 @@ export function quantityFirstEventOffsetRule(): HpsgLexicalRule<HpsgClauseContex
     const resolvedEvent = relatedEventTimingExpression(relatedExpression.parts, relation);
     const timing = resolvedEvent?.timing;
     if (!resolvedEvent || !timing) return [];
-    const coordinated = coordinatedRelatedEventsAt(context, relationIndex + 1, relation);
+    const coordinated = coordinatedRelatedEventsAt(context, relationIndex + 1, relation, true);
     const timings = coordinated?.timings ?? [timing];
     const eventTokens = coordinated?.members ??
       relatedExpression.members.slice(0, resolvedEvent.length);
@@ -2190,7 +2194,7 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!resolvedEvent) return [];
     const timing = resolvedEvent.timing;
     if (!timing) return [];
-    const coordinated = coordinatedRelatedEventsAt(context, start + 1, relation);
+    const coordinated = coordinatedRelatedEventsAt(context, start + 1, relation, true);
     const timings = coordinated?.timings ?? [timing];
     const eventTokens = coordinated?.members ??
       relatedExpression.members.slice(0, resolvedEvent.length);
@@ -2969,14 +2973,17 @@ export function durationNominalAt(
   const valueToken = tokens[cursor];
   if (!valueToken || cursor >= limit) return undefined;
   const valueWord = normalizeTokenLower(valueToken);
-  const ranged = doseRangeNumberAt(tokens, cursor, limit, false);
-  const range = ranged?.range;
+  // The fronted header already selected both timing-cardinal daughters.
+  // Keep that complete range when it enters the ordinary duration chart.
+  const ranged = following?.range ? undefined : doseRangeNumberAt(tokens, cursor, limit, false,
+    token => FREQUENCY_NUMBER_WORDS[normalizeTokenLower(token)]);
+  const range = following?.range ?? ranged?.range;
   const value = range?.low ?? (valueToken.kind === LexKind.Number ? valueToken.value :
     headed && valueWord === "first" ? 1 : FREQUENCY_NUMBER_WORDS[valueWord]);
   // Unheaded cardinal words are ambiguous dose modifiers. They need the same
   // duration/continuation license as in the ordinary course grammar.
   if (!headed && !marked && !hasModifier && valueToken.kind !== LexKind.Number) return undefined;
-  cursor = (ranged?.numericIndex ?? cursor) + 1;
+  cursor = following?.range ? following.tokenEnd - 1 : (ranged?.numericIndex ?? cursor) + 1;
   const trailingModifier = tokens[cursor];
   const hasTrailingModifier = headed && trailingModifier &&
     OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(trailingModifier));

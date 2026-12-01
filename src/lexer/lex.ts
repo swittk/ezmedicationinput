@@ -387,11 +387,19 @@ function tryNumericRangeToken(
   const hyphen = surfaces[index + 1];
   const end = surfaces[index + 2];
 
-  if (isSurfaceText(start) && start.original.indexOf('/') >= 0) {
+  if (isSurfaceText(start)) {
     const compact = /^([0-9]+(?:\.[0-9]+)?|\.[0-9]+)([-–—])(.+)$/u.exec(start.original);
     if (compact) {
       const right = { ...start, original: compact[3], lower: compact[3].toLowerCase(),
         start: start.start + compact[1].length + compact[2].length };
+      const left = { ...start, original: compact[1], lower: compact[1].toLowerCase(),
+        end: start.start + compact[1].length };
+      const clock = clockOperandBeforeNumericFold(left, preceding, input, locale, right, surfaces[index + 1]);
+      if (clock) {
+        const tokens = [clock, buildToken(compact[2], [start], input, left.end, right.start, true)];
+        pushSplitParts(tokens, right, splitNumericRangeEndpoint(right.original), input);
+        return { tokens, nextIndex: index + 1 };
+      }
       const tokens = numericRangeTokens(compact[1], compact[2], right, [start], input);
       if (tokens) return { tokens, nextIndex: index + 1 };
     }
@@ -473,8 +481,24 @@ function tryNumericSlashToken(
     const parts = left.original.split("/");
     const tokens: LexToken[] = [];
     let start = left.start;
-    for (let operand = 0; operand < parts.length; operand++) {
+    // A surface boundary may fall on either side of the slash. The preceding
+    // clock and the next complete clock still license the same local list.
+    if (!parts[0]) {
+      const separator = buildToken("/", [left], input, start, start + 1, true);
+      if (!hasClockListContext([...preceding, separator], input, locale)) return undefined;
+      tokens.push(separator);
+      start++;
+    }
+    if (!parts[parts.length - 1]) {
+      const following = surfaces[index + 1];
+      if (!isSurfaceText(following)) return undefined;
+      const first = following.original.split("/")[0];
+      const token = buildToken(first, [following], input, following.start, following.start + first.length, true);
+      if (!parseClockToken(token) && !parseClockToken(boundedLocaleToken(token, input, locale))) return undefined;
+    }
+    for (let operand = parts[0] ? 0 : 1; operand < parts.length; operand++) {
       const part = parts[operand];
+      if (!part && operand === parts.length - 1) break;
       const token = buildToken(part, [left], input, start, start + part.length, true);
       // Provider output is local to this operand. Read its clock facts only;
       // emitted tokens retain their exact positions in the original source.

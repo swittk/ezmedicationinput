@@ -6516,3 +6516,28 @@ describe("independently bounded delayed target administrations", () => {
     expect(parsed).toStrictEqual(saved);
   });
 });
+
+
+describe("reviewd548 calendar count origin", () => {
+  it("does not restart an independent calendar-bounded count at another target's stage cuts", () => {
+    const source = "Instill 1 drop OD daily at 08:00 for 2 days, then 2 drops OD daily at 08:00 for 4 days; " +
+      "instill 1 drop OS daily at 09:00 from December 1, 2026 for 3 doses";
+    const parsed = parseSig(source), native = importCanonicalCourse(parsed), projected = projectCanonicalCourse(native);
+    const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 20 };
+    const expected = ["2026-12-01T08:00:00+00:00", "2026-12-01T09:00:00+00:00",
+      "2026-12-02T08:00:00+00:00", "2026-12-02T09:00:00+00:00", "2026-12-03T08:00:00+00:00",
+      "2026-12-03T09:00:00+00:00", "2026-12-04T08:00:00+00:00", "2026-12-05T08:00:00+00:00", "2026-12-06T08:00:00+00:00"];
+    for (const input of [native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const before = structuredClone(input);
+      expect(nextDueDoses(input, query)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 8, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 13, unit: "drop" });
+      const late = { ...query, from: "2026-12-04T00:00:00Z" };
+      expect(nextDueDoses(input, late)).toEqual(expected.slice(-3));
+      expect(calculateTotalUnits({ dosage: input, ...late, durationValue: 8, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 6, unit: "drop" });
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+});

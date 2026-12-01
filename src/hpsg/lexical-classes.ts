@@ -793,7 +793,10 @@ export function courseContinuationDurationAt(
 }
 
 /** One range daughter shared by ordinary doses and dimensional quantities. */
-export function doseRangeNumberAt(tokens: readonly LexToken[], start: number, limit: number, allowMillion = true) {
+export function doseRangeNumberAt(
+  tokens: readonly LexToken[], start: number, limit: number, allowMillion = true,
+  wordValue?: (token: LexToken) => number | undefined
+) {
   const token = tokens[start];
   if (!token || start >= limit) return undefined;
   let low: number, high: number, numericIndex: number;
@@ -808,13 +811,13 @@ export function doseRangeNumberAt(tokens: readonly LexToken[], start: number, li
     const lowIndex = pairedConnector ? start + 1 : start;
     const lowToken = tokens[lowIndex];
     const lowValue = lowToken?.kind === LexKind.Number ? lowToken.value
-      : lowToken && DOSE_NUMBER_WORDS.get(lowToken.canonical ?? lowToken.lower);
+      : lowToken && (wordValue ? wordValue(lowToken) : DOSE_NUMBER_WORDS.get(lowToken.canonical ?? lowToken.lower));
     if (lowIndex >= limit || lowValue === undefined) return undefined;
     const lowerMillion = allowMillion ? millionDoseNumberAt(tokens, lowIndex, limit, lowValue) : undefined;
     const connectorIndex = (lowerMillion?.numericIndex ?? lowIndex) + 1;
     const connector = tokens[connectorIndex], highToken = tokens[connectorIndex + 1];
     const highValue = highToken?.kind === LexKind.Number ? highToken.value
-      : highToken && DOSE_NUMBER_WORDS.get(highToken.canonical ?? highToken.lower);
+      : highToken && (wordValue ? wordValue(highToken) : DOSE_NUMBER_WORDS.get(highToken.canonical ?? highToken.lower));
     if (connectorIndex + 1 >= limit || !connector || (pairedConnector
         ? (connector.canonical ?? connector.lower) !== pairedConnector
         : !RANGE_CONNECTORS.has(connector.canonical ?? connector.lower)) ||

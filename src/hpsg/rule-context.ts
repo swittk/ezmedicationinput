@@ -29,6 +29,7 @@ import {
   attachedNumberUnitAt,
   doseComparatorNumberAt,
   doseRangeNumberAt,
+  RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS,
   ACTION_SEQUENCE_MARKERS,
   HARD_SEGMENT_BOUNDARY_TOKENS,
   INSTRUCTION_LEADING_SEPARATORS,
@@ -153,7 +154,8 @@ export function treatmentStartOriginAt(context: HpsgClauseContext, start: number
 /** Infusion quantities and runtime lookahead share the same elapsed nominal. */
 export function infusionDurationAt(context: HpsgClauseContext, start: number, allowRange = false) {
   const duration = clinicalDurationAt(context, start, allowRange);
-  if (!duration || duration.unit !== FhirPeriodUnit.Hour && duration.unit !== FhirPeriodUnit.Minute ||
+  if (!duration || duration.unit !== FhirPeriodUnit.Hour && duration.unit !== FhirPeriodUnit.Minute &&
+      duration.unit !== FhirPeriodUnit.Second ||
       treatmentStartOriginAt(context, duration.end, start)) return undefined;
   return { ...duration, unit: duration.unit };
 }
@@ -300,6 +302,12 @@ export function clinicalDurationNumber(token: Token | undefined): number | undef
   return value !== undefined && value > 0 ? value : undefined;
 }
 
+/** Seconds are an existing action duration, without broadening cadence units. */
+function clinicalDurationUnit(surface: string): FhirPeriodUnit | undefined {
+  return mapIntervalUnit(surface) ??
+    (INSTRUCTION_DURATION_UNITS.get(surface) === FhirPeriodUnit.Second ? FhirPeriodUnit.Second : undefined);
+}
+
 /** One elapsed-duration daughter shared by infusion amounts and dose-limit periods. */
 export function clinicalDurationAt(
   context: QuantityLexicalContext, start: number, allowRange = false
@@ -311,14 +319,14 @@ export function clinicalDurationAt(
   // Runtime ranges select the same complete numeric daughter as medication
   // amounts. Denominators and limit periods continue to request a scalar.
   const ranged = allowRange && doseRangeNumberAt(context.tokens, start,
-    context.limit ?? context.tokens.length, false);
+    context.limit ?? context.tokens.length, false, clinicalDurationNumber);
   if (ranged) {
     const unitIndex = ranged.numericIndex + 1;
     for (let index = start + 1; index <= unitIndex; index++) {
       if (!quantityTokenAvailable(context, index)) return undefined;
     }
     const unitSurface = normalizeTokenLower(context.tokens[unitIndex]);
-    const unit = mapIntervalUnit(unitSurface);
+    const unit = clinicalDurationUnit(unitSurface);
     if (!unit) return undefined;
     return { value: ranged.range.low, maximum: ranged.range.high, unit, unitSurface,
       range: { low: { value: ranged.range.low, unit }, high: { value: ranged.range.high, unit } },
@@ -351,10 +359,20 @@ export function clinicalDurationAt(
   }
   const unitToken = context.tokens[unitIndex];
   const unitSurface = rawUnit ?? (unitToken && quantityTokenAvailable(context, unitIndex) ? normalizeTokenLower(unitToken) : undefined);
-  const unit = unitSurface && mapIntervalUnit(unitSurface);
+  const unit = unitSurface && clinicalDurationUnit(unitSurface);
   if (value === undefined || !unit || !unitSurface) return undefined;
-  return { value, unit, unitSurface, comparator: qualified?.comparator,
-    end: unitIndex + (rawUnit ? 0 : 1) };
+  const end = unitIndex + (rawUnit ? 0 : 1);
+  // A repeated unit closes the lower duration daughter before TO/AND.
+  // Only matching elapsed units share this range; unrelated following
+  // quantities and administration heads retain their own constituents.
+  if (allowRange && !qualified && quantityTokenAvailable(context, end) &&
+      RANGE_CONNECTORS.has(normalizeTokenLower(context.tokens[end]))) {
+    const upper = clinicalDurationAt(context, end + 1);
+    if (upper && !upper.comparator && upper.unit === unit && upper.value >= value)
+      return { value, maximum: upper.value, unit, unitSurface,
+        range: { low: { value, unit }, high: { value: upper.value, unit } }, end: upper.end };
+  }
+  return { value, unit, unitSurface, comparator: qualified?.comparator, end };
 }
 
 function maximumTokensAvailable(context: QuantityLexicalContext, start: number, span: number): Token[] | undefined {

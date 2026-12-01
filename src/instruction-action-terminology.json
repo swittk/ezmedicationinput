@@ -1580,7 +1580,7 @@
         "for"
       ],
       "administrationDurationUnitsByIntroducer": {
-        "for": ["h", "min"]
+        "for": ["h", "min", "s"]
       },
       "realizerConfig": {
         "locales": {

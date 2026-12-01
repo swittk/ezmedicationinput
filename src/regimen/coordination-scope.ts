@@ -1463,6 +1463,28 @@ function clearPartitionedConditionTarget(
   delete clinical.conditionTarget;
 }
 
+function hasAdministrationAllowance(schedule: CanonicalScheduleExpr): boolean {
+  return Boolean(schedule.sharedCount || schedule.count !== undefined || schedule.countMax !== undefined ||
+    schedule.occurrenceCap || schedule.maxDosePerPeriod?.length || schedule.maxDosePerAdministration?.length);
+}
+
+/** Timing daughters retain one original administration's finite allowance and
+ * ceilings. Anatomical administrations still own separate allowance identities. */
+function sharePartitionedAdministrationAllowance(
+  owner: CanonicalScheduleExpr, daughter: CanonicalScheduleExpr,
+  sourceId: string, targetIndex?: number
+): void {
+  if (!hasAdministrationAllowance(owner)) return;
+  let shared = owner.sharedCount ?? {
+    groupId: targetIndex === undefined ? sourceId : `${sourceId}:target:${targetIndex}`,
+    count: owner.count, countMax: owner.countMax
+  };
+  if (!shared.sameAdministration) shared = { ...shared, sameAdministration: true };
+  owner.sharedCount = daughter.sharedCount = shared;
+  delete owner.count; delete owner.countMax;
+  delete daughter.count; delete daughter.countMax;
+}
+
 function partitionConditionTargetStates(
   states: ParserState[], segments: HpsgSigSegment[], plan: BoundaryPlan,
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
@@ -1524,26 +1546,9 @@ function partitionConditionTargetStates(
     // independently owns replay of that complete source as its current directions.
     state.primaryClause.sourceProjectionVerified = false;
     selectedState.primaryClause.sourceProjectionVerified = false;
-    if (schedule.sharedCount || schedule.count !== undefined || schedule.countMax !== undefined ||
-        schedule.occurrenceCap || schedule.maxDosePerPeriod?.length || schedule.maxDosePerAdministration?.length) {
-      // This split changes which anchors an adjunct selects, not the authored
-      // total or period ceilings. Subsequent splits retain this group identity.
-      let shared = schedule.sharedCount;
-      if (!shared) {
-        const targetIndex = selectedAdministrationTargetIndex(state.primaryClause);
-        const sourceId = `partition-count:${segments[index].start}:${segments[index].end}`;
-        // Each anatomical administration owned its count before clock splitting.
-        // Its clock daughters share that count, not another target's allowance.
-        shared = {
-          groupId: targetIndex === undefined ? sourceId : `${sourceId}:target:${targetIndex}`,
-          count: schedule.count, countMax: schedule.countMax
-        };
-      }
-      if (!shared.sameAdministration) shared = { ...shared, sameAdministration: true };
-      schedule.sharedCount = selectedSchedule.sharedCount = shared;
-      delete schedule.count; delete schedule.countMax;
-      delete selectedSchedule.count; delete selectedSchedule.countMax;
-    }
+    sharePartitionedAdministrationAllowance(schedule, selectedSchedule,
+      `partition-count:${segments[index].start}:${segments[index].end}`,
+      selectedAdministrationTargetIndex(state.primaryClause));
     selectedSchedule.timeOfDay = selected.times.length ? selected.times : undefined;
     selectedSchedule.when = selected.events.length ? selected.events : undefined;
     const remainingTimes = (schedule.timeOfDay ?? []).filter(clock => selected.times.indexOf(clock) < 0);
@@ -2008,6 +2013,28 @@ export function applyCoordinatedCadenceScopes(
     const headEllipsis = selected.semantic.construction.operation === 'inherit-administration-head' ||
       headAndCourseEllipsis;
     if (eventEllipsis || headEllipsis) {
+      if (eventEllipsis && relation.kind === 'coordination') {
+        const owner = pass.direction === 'trailing' ? right : left;
+        const daughter = pass.direction === 'trailing' ? left : right;
+        const ownerSchedule = owner.state.primaryClause.schedule;
+        const daughterSchedule = daughter.state.primaryClause.schedule;
+        // A licensed omitted event head partitions one administration. Two
+        // independently authored allowances remain local, even when equal.
+        if (ownerSchedule && daughterSchedule && hasAdministrationAllowance(ownerSchedule) &&
+            !hasAdministrationAllowance(daughterSchedule)) {
+          for (const field of ['occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration'] as const) {
+            const value = ownerSchedule[field];
+            if (value) Object.assign(daughterSchedule, { [field]: cloneScheduleField(ownerSchedule, field) });
+          }
+          sharePartitionedAdministrationAllowance(ownerSchedule, daughterSchedule,
+            `partition-count:${left.start}:${right.end}`,
+            selectedAdministrationTargetIndex(left.state.primaryClause));
+          owner.state.primaryClause.sourceProjectionVerified = false;
+          daughter.state.primaryClause.sourceProjectionVerified = false;
+          applications.push({ rule: selected.semantic.construction.id,
+            from: states.indexOf(owner), to: states.indexOf(daughter), fields: ['sharedCount'] });
+        }
+      }
       // Heads flow left-to-right; a shared right-edge course flows right-to-left.
       // Keep these independent so an N-way dose list inherits its final bound
       // through every licensed daughter, not only the last adjacent pair.

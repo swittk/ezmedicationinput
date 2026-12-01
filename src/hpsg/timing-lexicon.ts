@@ -243,7 +243,8 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   }
   if (!value || !(value.kind === LexKind.Number || value.kind === LexKind.NumberRange ||
       FREQUENCY_NUMBER_WORDS[normalizeTokenLower(value)] !== undefined)) return undefined;
-  const range = doseRangeNumberAt(tokens, valueIndex, tokens.length);
+  const range = doseRangeNumberAt(tokens, valueIndex, tokens.length, false,
+    token => FREQUENCY_NUMBER_WORDS[normalizeTokenLower(token)]);
   let unitIndex = (range?.numericIndex ?? valueIndex) + 1;
   const trailingModifier = tokens[unitIndex] && OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(tokens[unitIndex]));
   if (!hasModifier && !trailingModifier) return undefined;

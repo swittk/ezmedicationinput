@@ -1458,7 +1458,6 @@ function executionRecurrence(timing: CanonicalTiming | undefined, config: NextDu
     const clocks = resolveFrequencyCadence(timing, repeat, config, coding).clocks;
     if (clocks.length) return { ...repeat, clocks };
   }
-  if (repeat.frequency === 1 && (repeat.period !== 2 || repeat.periodUnit !== DurationUnit.Day)) return repeat;
   const clockFrequency = standardTimingCodeFrequency(coding) ??
     (coding?.system === SIG_TIMING_SHORTHAND_SYSTEM && coding.code
       ? TIMING_CODE_DAILY_FREQUENCIES[coding.code.toUpperCase()] : undefined);
@@ -2348,16 +2347,24 @@ function measuredAdministrationQuantity(
   return amount?.quantity ?? (amount && !amount.expression && !amount.rateExpression &&
     (amount.rate || amount.rateRatio) ? measuredRateQuantity(amount, recurrence) : undefined);
 }
-/** Multiply each authored infusion endpoint in its own time unit. This range
- * exists only in execution; authored duration values and labels stay intact. */
+/** Multiply corresponding nonnegative rate and elapsed-time endpoints through
+ * the scalar dimensional owner. Missing endpoints stay open; authored values
+ * and labels remain unchanged outside this execution-only quantity range. */
 function measuredRateDurationRange(
   amount: CanonicalAmount, recurrence: CanonicalRecurrence
 ): CanonicalRange | undefined {
-  const range = recurrence.occurrenceDurationRange!;
-  const low = range.low && measuredRateQuantity(amount, recurrence, range.low);
-  const high = range.high && measuredRateQuantity(amount, recurrence, range.high);
+  const duration = readOccurrenceDurationRange(recurrence);
+  const exact = duration ? undefined : { value: recurrence.occurrenceDuration,
+    unit: recurrence.occurrenceDurationUnit, comparator: recurrence.occurrenceDurationComparator };
+  const lowDuration = duration ? duration.low : exact;
+  const highDuration = duration ? duration.high : exact;
+  const rates = amount.rateRange;
+  const lowRate = rates ? rates.low && { rate: rates.low } : amount;
+  const highRate = rates ? rates.high && { rate: rates.high } : amount;
+  const low = lowRate && lowDuration && measuredRateQuantity(lowRate, recurrence, lowDuration);
+  const high = highRate && highDuration && measuredRateQuantity(highRate, recurrence, highDuration);
   // An uninterpretable authored bound is not an absent/open bound.
-  if ((range.low && !low) || (range.high && !high)) return undefined;
+  if ((lowRate && lowDuration && !low) || (highRate && highDuration && !high)) return undefined;
   return { ...(low ? { low } : {}), ...(high ? { high } : {}) };
 }
 /** A rolling quantity allowance retains its open endpoint through ranged
@@ -2456,8 +2463,8 @@ interface ExecutableDoseRange {
 /** Only a rate-based amount derives quantity variability from duration. */
 function hasAuthoredQuantityRange(dosage: CanonicalAdministration): boolean {
   const amount = dosage.amounts?.length === 1 ? dosage.amounts[0] : undefined;
-  return Boolean(amount?.range || amount && !amount.quantity && (amount.rate || amount.rateRatio) &&
-    dosage.schedule?.recurrence?.occurrenceDurationRange);
+  return Boolean(amount?.range || amount && !amount.quantity && (amount.rateRange ||
+    (amount.rate || amount.rateRatio) && dosage.schedule?.recurrence?.occurrenceDurationRange));
 }
 
 /** Scheduling admits feasible range doses; supply also maximizes their
@@ -3037,8 +3044,9 @@ function resolveAdministrationWindow(
   // A scalar parallel phaseOrigin survives unrelated global step cuts.
   // A relative phaseStart still honors later stage eligibility and takes
   // precedence over that marker, just as it does for cadence resolution.
-  // A component calendar start remains a floor for its count history.
-  const countFloor = cadence.hasPhaseOrigin && !administration.phaseStart && stage.start
+  // An authored component calendar start also owns its count history;
+  // an unrelated global stage cut cannot restart that finite allowance.
+  const countFloor = (cadence.hasPhaseOrigin || absoluteStart) && !administration.phaseStart && stage.start
     ? actualStart && actualStart > durationOrigin ? actualStart : durationOrigin
     : eligibleFrom;
   const allowanceStart = countFloor > durationOrigin ? countFloor : undefined;
@@ -3409,6 +3417,13 @@ function treatmentStepWindow(
   let completionPoint: Date | undefined;
   let emptyAtKnownOrigin = false;
   if (!end && allFinite && latest) {
+    // Independently bounded members can already be complete when another
+    // track opens this global slice. Their retained origins prove an empty
+    // intersection, not a backwards authored stage. Explicit ends still
+    // pass the ordinary order check below.
+    if (latest.end <= start && administrations.every(member => member.endExclusive &&
+        member.endExclusive <= member.eligibleFrom && member.recurrenceOrigin < member.eligibleFrom))
+      return { start, end: start, capClock, administrations: [] };
     end = latest.end;
     completionPoint = latest.point;
   }
@@ -7833,7 +7848,7 @@ function prepareMaximumSupplyTiming(dosage: CanonicalAdministration, preserveCad
     periodMinimum = true;
   }
   const first = dosage.amounts?.length === 1 ? dosage.amounts[0] : undefined;
-  const isRateDose = !!first && !first.quantity && !first.range && !!(first.rate || first.rateRatio);
+  const isRateDose = !!first && !first.quantity && !first.range && !!(first.rate || first.rateRatio || first.rateRange);
   const durationRange = isRateDose ? readOccurrenceDurationRange(repeat) : undefined;
   if (durationRange) {
     // Endpoint units remain authored. prepareMeasuredDose multiplies each
@@ -7978,7 +7993,7 @@ function hasTimedRangedCaps(course: CanonicalCourse): boolean {
   for (const stage of course.stages) for (const member of stage.administrations) {
     if (!(hasPeriodLimits(member) || hasLifetimeLimit(member)) || hasUntimedSupplyCapacity(member)) continue;
     const amount = member.amounts?.[0];
-    if (amount?.range || (amount?.rate || amount?.rateRatio) &&
+    if (amount?.range || amount?.rateRange && !amount.quantity || (amount?.rate || amount?.rateRatio) &&
         prepareMaximumSupplyTiming(member).infusionDurationMaximum) return true;
   }
   return false;
@@ -8033,7 +8048,7 @@ function maximumChronologicalSupplyCourse(
       // amounts and their per-kg units remain on the source member.
       const amounts = generated.amounts;
       if (amounts?.length === 1 &&
-          ((!amounts[0].quantity && (amounts[0].range ||
+          ((!amounts[0].quantity && (amounts[0].range || amounts[0].rateRange ||
             ((amounts[0].rate || amounts[0].rateRatio) && generated.schedule?.recurrence?.occurrenceDurationRange))) ||
             options.patientWeightKg !== undefined) &&
           (hasPeriodLimits(generated) || hasLifetimeLimit(generated)))
@@ -8118,7 +8133,7 @@ function prepareMeasuredDose(
     // does not state the administered quantity. Source qualifiers stay intact.
     return dosage;
   let range = first.range;
-  if (!quantity && !range && (first.rate || first.rateRatio)) {
+  if (!quantity && !range && (first.rate || first.rateRatio || first.rateRange)) {
     const repeat = dosage.schedule?.recurrence;
     const durationRange = repeat?.occurrenceDurationRange;
     if (durationRange) {
@@ -8134,8 +8149,9 @@ function prepareMeasuredDose(
           "infusion-duration-required",
           "Infusion rate is specified, but duration per infusion is not. Supply the infusion duration before computing volume/amount."
         );
-      quantity = measuredRateQuantity(first, repeat);
-      if (!quantity)
+      if (first.rateRange) range = measuredRateDurationRange(first, repeat);
+      else quantity = measuredRateQuantity(first, repeat);
+      if (!quantity && !range)
         throw new MedicationQuantityCalculationError(
           "rate-units-unresolved",
           "The infusion rate's units cannot be converted to the provided duration. Supply a compatible rate/duration pair or a computed dose quantity."
@@ -8634,6 +8650,7 @@ function calculateTotalUnitsSingle(
     maximalTiming.periodMinimum ||
     maximalTiming.infusionDurationMaximum ||
     !!sourceDosage.amounts?.[0]?.range ||
+    !!sourceDosage.amounts?.[0]?.rateRange && !sourceDosage.amounts[0].quantity ||
     doseForLimits?.comparator === "<" || doseForLimits?.comparator === "<=" ||
     lifetimeMaximum !== undefined ||
     unevaluatedMaximumDose ||
@@ -8913,6 +8930,8 @@ function calculateTotalUnitsSingle(
         `each recorded prior ranged administration was assumed to use the upper dose bound (${roundCalculatedUnits(doseQuantity * targetMultiplier)} ${doseUnitForLimits ?? "units"})`
       );
   }
+  if (sourceDosage.amounts?.[0]?.rateRange && dosage.amounts?.[0]?.range)
+    maximumExplanations.push("the prescribed infusion-rate range was evaluated for maximum supply");
   if (doseForLimits?.comparator === "<" || doseForLimits?.comparator === "<=")
     maximumExplanations.push("the prescribed upper dose bound was used");
   if (capacityOnly)

@@ -309,7 +309,8 @@ describe("review65 quantity-wire numeric boundary ownership", () => {
     expect(tokens.some(token => token.value === 12.3 / 20.3)).toBe(false);
     expect(tokens.find(token => token.original === "12.30")?.sourceText).toBe("12.30");
   });
-  it.each(["Take 1 tab at 08.30 - 2tabs at 20.30", "Take 1 tab at 08:30 - 2tabs at 20:30"])
+  it.each(["Take 1 tab at 08.30 - 2tabs at 20.30", "Take 1 tab at 08:30 - 2tabs at 20:30",
+    "Take 1 tab at 08.30-2tabs at 20.30"])
   ("keeps a clock separate from the next dose in %s", source => {
     const tokens = lexInput(source);
     expect(tokens.some(token => token.kind === LexKind.NumberRange)).toBe(false);
@@ -382,7 +383,9 @@ describe("compact slash clock lists", () => {
     { source: "Take 1 tablet at 08:00/12:00/20:00", atoms: ["08:00", "12:00", "20:00"], clocks: ["08:00:00", "12:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 8am/8pm", atoms: ["8am", "8pm"], clocks: ["08:00:00", "20:00:00"] },
     { source: "รับประทาน 1 เม็ด เวลา 08.00/20.00", atoms: ["08.00", "20.00"], clocks: ["08:00:00", "20:00:00"] },
-    { source: "Take 1 tablet at 08:00 / 20:00", atoms: ["08:00", "20:00"], clocks: ["08:00:00", "20:00:00"] }
+    { source: "Take 1 tablet at 08:00 / 20:00", atoms: ["08:00", "20:00"], clocks: ["08:00:00", "20:00:00"] },
+    { source: "Take 1 tablet at 08:00/ 20:00", atoms: ["08:00", "20:00"], clocks: ["08:00:00", "20:00:00"] },
+    { source: "Take 1 tablet at 08:00 /20:00/22:00", atoms: ["08:00", "20:00", "22:00"], clocks: ["08:00:00", "20:00:00", "22:00:00"] }
   ])("preserves each clock and source span in $source", ({ source, atoms, clocks }) => {
     const tokens = lexInput(source);
     for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
@@ -411,5 +414,28 @@ describe("compact slash clock lists", () => {
       expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
       expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
     }
+  });
+});
+
+
+describe("reviewd548 compact quantity ranges", () => {
+  it.each(["1-2tabs", "1- 2tabs"])("retains the ordinary dose range in %s", amount => {
+    const source = "Take " + amount + " daily", tokens = lexInput(source), parsed = reviewedClockSig(source);
+    expect(tokens.find(token => token.kind === LexKind.NumberRange)).toMatchObject({ low: 1, high: 2 });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].range).toMatchObject({ low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    }
+  });
+
+  it("retains compact cadence ownership beside a scalar tablet amount", () => {
+    const parsed = reviewedClockSig("Take 1 tablet 1-2x/day");
+    const member = reviewedClockCourse(parsed.fhirNext).stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(member.amounts?.[0].range).toBeUndefined();
+    expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, frequencyMax: 2, period: 1, periodUnit: "d" });
   });
 });

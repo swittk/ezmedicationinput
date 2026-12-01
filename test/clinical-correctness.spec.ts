@@ -1,4 +1,5 @@
 import { administrationHasDatedSelectedStart } from "../src/canonical/course";
+import { getTimingClocks } from "../src/fhir";
 import { DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL } from "../src/dosage-course";
 import { describe, expect, it } from "vitest";
 import type { FhirR6DosageInstruction, FhirDosage, CanonicalCourse } from "../src";
@@ -5701,6 +5702,7 @@ describe("review47c shared lexical and guard owners", () => {
     const parsed = parseBatch(source);
     expect(parsed.fhir).toHaveLength(1);
     expect(parsed.fhir[0].timing?.repeat?.when).toEqual(["HS"]);
+    expect(getTimingClocks(parsed.fhir[0].timing?.repeat)).toEqual(["06:30:00"]);
     expect(parsed.meta.canonical.clauses[0].schedule?.timeOfDay).toEqual(["06:30:00"]);
   });
 
