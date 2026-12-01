@@ -629,8 +629,8 @@ export function buildBodySiteTopographicalModifierCoding(
   if (!canBuildTopographicalModifierPostcoordination(relation)) {
     return undefined;
   }
-  const targetSystem = relation.targetCoding.system ?? SNOMED_SYSTEM;
-  const relationSystem = relation.relationCoding.system ?? SNOMED_SYSTEM;
+  const targetSystem = bodySiteCodingSystem(relation.targetCoding);
+  const relationSystem = bodySiteCodingSystem(relation.relationCoding);
   if (targetSystem !== SNOMED_SYSTEM || relationSystem !== SNOMED_SYSTEM) {
     return undefined;
   }

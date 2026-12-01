@@ -7,7 +7,7 @@ import {
 import { formatCanonicalClause } from "../src/format";
 import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
 import { getBodySiteRelationDefinition } from "../src/relation-terminology";
-import { getBodySiteText, buildBodySiteTopographicalModifierCoding } from "../src/body-site-lookup";
+import { getBodySiteText } from "../src/body-site-lookup";
 import {
   BODY_SITE_RESTRICTION_EXTENSION_URL,
   canonicalFromFhir, canonicalToFhir
@@ -22,7 +22,7 @@ import {
   type HpsgFeatureValue
 } from "../src/hpsg/type-system";
 import { parseSig } from "./helpers/r5-parser";
-import { formatSig, fromFhirDosage, toDosageDetails, toFhirR5Dosages, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/index";
+import { buildBodySiteTopographicalModifierCoding, formatSig, fromFhirDosage, toDosageDetails, toFhirR5Dosages, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/index";
 
 function featureGraphHasType(
   value: HpsgFeatureValue,
@@ -358,6 +358,28 @@ describe("Thai site-anchor lexical ambiguity", () => {
 });
 
 describe("standards-accurate middle versus median body-site qualifier", () => {
+
+  it("keeps annotated unknown systems out of public topographical SNOMED construction", () => {
+    const system = "http://snomed.info/sct";
+    const unknown = { extension: [{
+      url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+    }] };
+    const spatial = { relationText: "center", targetText: "head",
+      relationCoding: { system, code: "26216008" }, targetCoding: { system, code: "69536005" } };
+    expect(buildBodySiteTopographicalModifierCoding(spatial)?.code).toBe("69536005:106233006=26216008");
+    expect(buildBodySiteTopographicalModifierCoding({ ...spatial,
+      relationCoding: { code: "26216008" }, targetCoding: { code: "69536005" }
+    })?.code).toBe("69536005:106233006=26216008");
+    const supplied = [
+      { ...spatial, relationCoding: { code: "26216008", _system: unknown } },
+      { ...spatial, targetCoding: { code: "69536005", _system: unknown } }
+    ];
+    const before = structuredClone(supplied);
+    expect(supplied.map(relation => buildBodySiteTopographicalModifierCoding(relation)))
+      .toEqual([undefined, undefined]);
+    expect(supplied).toStrictEqual(before);
+  });
+
   it("does not mistake imported SNOMED Median for positional middle", () => {
     const medianCode = "69536005:106233006=260528009";
     const nested = "22253000:363698007=(" + medianCode + ")";
