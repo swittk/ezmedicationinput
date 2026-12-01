@@ -844,11 +844,14 @@ describe("procedural instruction graph", () => {
     ]));
     expect(graph?.relations).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: "then", fromActionIndex: 0, toActionIndex: 1 }),
-      expect.objectContaining({ kind: "if", toActionIndex: 0, text: "หากฝันชัดเจน" })
+      expect.objectContaining({ kind: "if", toActionIndex: 0, text: "หากฝันชัดเจน" }),
+      expect.objectContaining({ kind: "if", toActionIndex: 1, text: "หากฝันชัดเจน" })
     ]));
+    expect(graph?.relations?.filter(relation => relation.kind === "if").map(relation => relation.toActionIndex))
+      .toEqual([0, 1]);
     expect(graph?.coverage).toMatchObject({ opaqueCharacters: 0, complete: true, ratio: 1 });
     expect(parsed.longText).toBe(
-      "หากฝันชัดเจนให้เอาแผ่นแปะออกก่อนนอน จากนั้นแปะแผ่นใหม่ตอนเช้า."
+      "หากฝันชัดเจนให้เอาแผ่นแปะออกก่อนนอน จากนั้นหากฝันชัดเจนให้แปะแผ่นใหม่ตอนเช้า."
     );
   });
 

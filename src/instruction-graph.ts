@@ -6948,16 +6948,18 @@ function realizeInstructionGraphInternal(
         node.postposedCondition = true;
       } else if (discourseConnector) output += " " + localeAdapter.continuationText(node.text, true);
       else {
-        const explicitRelation = previous.understood && node.understood
+        // A preposed condition is emitted with its target action; an explicit
+        // sequence edge still joins the preceding action to that target.
+        const explicitRelation = previous.understood && ownerIndex !== undefined
           ? graph.relations?.find(relation => relation.fromActionIndex === previous!.actionIndex &&
-              relation.toActionIndex === node.actionIndex) : undefined;
+              relation.toActionIndex === ownerIndex) : undefined;
         if (previous.understood && node.understood && node.warning && !explicitRelation) {
           const text = presentSentence
             ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "") : node.text;
           output += `. ${text}`;
         }
         else {
-          const sequence = previous.understood && node.understood && relationHasSemanticClass(explicitRelation?.kind, "sequence");
+          const sequence = relationHasSemanticClass(explicitRelation?.kind, "sequence");
           const sentence = !sequence && (previous.rowIndex !== undefined || node.rowIndex !== undefined);
           output += sequence ? localeAdapter.sequenceSeparator() : sentence ? ". " : "; ";
           const text = sentence && presentSentence
