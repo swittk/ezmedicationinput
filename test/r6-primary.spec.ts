@@ -1,5 +1,5 @@
 import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
-import type { CanonicalCourse } from "../src/canonical/course";
+import type { CanonicalCourse, CanonicalAdministration } from "../src/canonical/course";
 import { parseAdditionalInstructions } from "../src/advice";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, parseBodySiteSpatialRelationExtension, buildBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
 import { encodeR6SourceMetadata, decodeR6SourceMetadata } from "../src/dosage-course";
@@ -10048,5 +10048,36 @@ describe.each(["r5", "r6"] as const)("period-limit duration projection (%s)", ve
     ]);
     expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: 4, unit: "tab" });
+  });
+});
+
+describe("scoped track cycle wire membership", () => {
+  it("retains local cycle members and authored intervals without promoting a root cycle", () => {
+    const interval = { value: 14, unit: "selected local cycle", code: "d",
+      system: "http://unitsofmeasure.org", id: "local-cycle-duration",
+      extension: [{ url: "urn:clinic:cycle-note", valueString: "Preserve authored duration metadata" }] };
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [11, 12, 23].map((sourceMember): CanonicalAdministration => ({
+      kind: "administration", sourceMember,
+      amounts: [{ quantity: { value: sourceMember, unit: "mg" } }],
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }
+    })) }], trackCycles: [
+      { members: [11, 12], interval, count: 3 },
+      { members: [23], interval: { value: 10, unit: "d" }, count: 2 }
+    ] };
+    const before = structuredClone(course), projected = projectCanonicalCourse(course);
+    for (const input of [JSON.parse(JSON.stringify(projected.fhir)),
+      JSON.parse(JSON.stringify(projected.fhirNext)), toFhirR5Dosages(projected.fhirNext)]) {
+      const current = importCanonicalCourse(input);
+      expect(current.trackCycles).toStrictEqual(course.trackCycles);
+      expect(current.cycleInterval).toBeUndefined();
+      expect(current.cycleCount).toBeUndefined();
+      expect(current.stages.flatMap(stage => stage.administrations).map(member => ({
+        member: member.sourceMember, value: member.amounts?.[0].quantity?.value
+      }))).toEqual([{ member: 11, value: 11 }, { member: 12, value: 12 }, { member: 23, value: 23 }]);
+      const next = projectCanonicalCourse(current);
+      expect(importCanonicalCourse(next.fhir).trackCycles).toStrictEqual(course.trackCycles);
+      expect(importCanonicalCourse(next.fhirNext).trackCycles).toStrictEqual(course.trackCycles);
+    }
+    expect(course).toStrictEqual(before);
   });
 });

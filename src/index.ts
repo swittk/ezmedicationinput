@@ -826,7 +826,8 @@ function prepareCanonicalParallel(
   graph: ReturnType<typeof buildRegimenGraph>,
   choices?: readonly CanonicalAdministration["choice"][]
 ) {
-  if (!graph.sequences.length || !plan.relations.some(edge => edge.kind === 'independent')) {
+  if (graph.phases.length < 2 || !plan.relations.some(edge => edge.kind === 'independent') ||
+      !graph.sequences.length && !graph.phases.some(phase => phase.repeatCycle)) {
     return { kind: 'not-parallel' as const };
   }
   const clauses: CanonicalSigClause[] = [];

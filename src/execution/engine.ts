@@ -45,6 +45,7 @@ import {
   administrationExcludedWeekdays as getDosageExcludedWeekdays,
   administrationChoice as getDosageAlternativeChoice,
   courseContextIssue as getCourseContextIssue,
+  independentTrackCourses,
   recurrenceOffset as getExactTimingOffsetMinutes,
   recurrenceActivities as parseActivityTimingExtensions,
   administrationDelay as getAdministrationOffsetMinutes,
@@ -5633,7 +5634,7 @@ function administrationRequiresCourseContext(one: CanonicalAdministration): bool
  * including its authored window and order bound. Scheduling and supply use
  * this same shape proof; no phase planner is needed for a wire wrapper. */
 function scalarCourseAdministration(course: CanonicalCourse): CanonicalAdministration | undefined {
-  if (course.cycleInterval || course.stages.length !== 1) return undefined;
+  if (course.cycleInterval || course.trackCycles?.length || course.stages.length !== 1) return undefined;
   const stage = course.stages[0];
   if (stage.administrations.length !== 1 || (stage.count !== undefined && stage.count !== 1) ||
       stage.start || stage.end) return undefined;
@@ -5648,6 +5649,17 @@ export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDos
       selectedAlternativeCourse(dosage as CanonicalCourse, options)
     );
     requireExecutableCourseContext(course, "scheduling", options);
+    const tracks = independentTrackCourses(course);
+    if (tracks) {
+      const limit = Math.floor(options.limit ?? 10);
+      if (!Number.isFinite(limit) || limit <= 0) return [];
+      const doses: string[] = [];
+      for (const track of tracks) doses.push(...nextDueDoses(track, options));
+      // Different tracks can administer at the same instant; keep multiplicity.
+      doses.sort((left, right) => Date.parse(left) - Date.parse(right));
+      if (doses.length > limit) doses.length = limit;
+      return doses;
+    }
     const zone = options.timeZone ?? options.config?.timeZone;
     if (course.cycleInterval && zone) return scheduleRepeatedCourse(course, options, zone);
     const single = scalarCourseAdministration(course);
@@ -9581,6 +9593,21 @@ function calculateCourseTotalUnits(
 ): TotalUnitsResult {
   if (!(options as PhaseCountOptions).quantityEstimation)
     options = { ...options, quantityEstimation: true } as CanonicalSupplyOptions & PhaseCountOptions;
+  // Choice validation belongs to the complete group before local repetition.
+  if (course.trackCycles?.length) course = selectedAlternativeCourse(course, options);
+  const tracks = independentTrackCourses(course);
+  if (tracks) {
+    requireExecutableCourseContext(course, "calculating", options);
+    const entries: SupplyEntry[] = [];
+    for (const track of tracks) {
+      const measuredUnit: SupplyUnitResult = {};
+      const total = calculateCourseTotalUnits(track, { ...options, roundToMultiple: undefined },
+        cycleDefaultEnd, cycleIndex, sourceClock, rollingUsage, lifetimeUsage, rangeUsage,
+        capacityOnly, capacityWindows, measuredUnit);
+      entries.push({ total, unit: measuredUnit.unit });
+    }
+    return qualifyCourseSupply(course, sumCourseUnits(entries, options, undefined, unitResult));
+  }
   if (!capacityWindows && (capacityOnly || hasContinuingUntimedAllowance(course))) {
     const collected = new Map<string, UnscheduledWindowPlan>();
     const ordinaryUnit: SupplyUnitResult = {};

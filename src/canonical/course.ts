@@ -275,9 +275,18 @@ export function stageRepeatsSharedAllowance(stage: Pick<CanonicalStage, "count">
   return (stage.count ?? 1) > 1;
 }
 
+/** Repetition owned by one independent track, using its existing member identities. */
+export interface CanonicalTrackCycle {
+  members: number[];
+  interval: CanonicalMeasure;
+  /** Total complete track cycles, including the first; absent means unbounded. */
+  count?: number;
+}
+
 export interface CanonicalCourse {
   kind: "course";
   stages: CanonicalStage[];
+  trackCycles?: CanonicalTrackCycle[];
   instruction?: string;
   cycleInterval?: CanonicalMeasure;
   /** Total complete-course cycles, including the first; independent of each stage's local count. */
@@ -313,6 +322,35 @@ export const administrationCalendarCondition = (a: CanonicalAdministration) => a
 export const administrationExcludedDates = (a: CanonicalAdministration) => a.excludedDates ?? [];
 export const administrationExcludedWeekdays = (a: CanonicalAdministration) => a.excludedWeekdays ?? [];
 export const administrationChoice = (a: CanonicalAdministration) => a.choice;
+/** Reuse ordinary course owners for independently repeating tracks. No grouping
+ * is needed for ordinary courses; administrations retain their source identities
+ * and same-track phase dependencies. */
+export function independentTrackCourses(course: CanonicalCourse): CanonicalCourse[] | undefined {
+  if (!course.trackCycles?.length) return undefined;
+  const owner = new Map<number, CanonicalTrackCycle>();
+  for (const cycle of course.trackCycles) for (const member of cycle.members) owner.set(member, cycle);
+  const groups = new Map<CanonicalTrackCycle | undefined, CanonicalCourse>();
+  for (const stage of course.stages) {
+    const members = new Map<CanonicalTrackCycle | undefined, CanonicalAdministration[]>();
+    for (const administration of stage.administrations) {
+      const cycle = administration.sourceMember === undefined ? undefined : owner.get(administration.sourceMember);
+      const selected = members.get(cycle);
+      if (selected) selected.push(administration);
+      else members.set(cycle, [administration]);
+    }
+    for (const [cycle, administrations] of members) {
+      let view = groups.get(cycle);
+      if (!view) {
+        view = { kind: "course", stages: [],
+          ...(cycle ? { cycleInterval: cycle.interval, cycleCount: cycle.count } : {}) };
+        groups.set(cycle, view);
+      }
+      view.stages.push({ ...stage, administrations });
+    }
+  }
+  return [...groups.values()];
+}
+
 export const courseContextIssue = (c: CanonicalCourse) => c.contextIssue;
 export const recurrenceOffset = (r: CanonicalRecurrence | undefined) => r?.offset;
 export const recurrenceActivities = (r: CanonicalRecurrence | undefined) => r?.activityTiming;

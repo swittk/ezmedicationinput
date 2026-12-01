@@ -30,6 +30,8 @@ export interface CanonicalParallelPhase {
 
 export interface CanonicalParallelTrack {
   phases: CanonicalParallelPhase[];
+  repeatCycle?: NonNullable<CanonicalSigClause["schedule"]>["repeatCycle"];
+  repeatCount?: number;
 }
 
 export interface CanonicalParallelStage {
@@ -250,7 +252,8 @@ function partialParallelRegimen(
       at = end;
       atReference = end ? startReference : undefined;
     }
-    tracks.push({ phases });
+    const cycle = source.length === 1 ? source[0].repeatCycle : undefined;
+    tracks.push({ phases, ...(cycle ? { repeatCycle: cycle, repeatCount: source[0].repeatCount } : {}) });
   }
   return { kind: "unresolved", reason, tracks };
 }
@@ -269,7 +272,8 @@ export function buildCanonicalParallelRegimen(
   choices?: readonly (CanonicalChoice | undefined)[]
 ): CanonicalParallelRegimen {
   const independentEdges = plan.relations.filter(edge => edge.kind === 'independent');
-  if (!independentEdges.length || !graph.sequences.length) return { kind: 'not-parallel' };
+  if (!independentEdges.length || !graph.sequences.length &&
+      !graph.phases.some(phase => phase.repeatCycle)) return { kind: 'not-parallel' };
 
   const independentStarts = new Set(independentEdges.map(edge => {
     const target = plan.segments[edge.to];
@@ -294,6 +298,10 @@ export function buildCanonicalParallelRegimen(
   }
   if (current.length) trackPhases.push(current);
   if (trackPhases.length < 2) return { kind: 'not-parallel' };
+  // Local repetition owns its active/rest clock. Global cuts from another
+  // track must not clip later cycles or replace the original member origins.
+  if (trackPhases.some(track => track.length === 1 && track[0].repeatCycle))
+    return partialParallelRegimen(trackPhases, clauses, choices, 'parallel-regimen-independent-cycles');
 
   const tracks: CanonicalParallelTrack[] = [];
   const relativeTracks: CanonicalParallelPhase[][] = [];

@@ -380,7 +380,11 @@ export function courseFromPartialParallel(
   instruction: string
 ): CanonicalCourse {
   const administrations: CanonicalAdministration[] = [];
+  let trackCycles: CanonicalCourse["trackCycles"];
   for (const track of regimen.tracks ?? []) {
+    const cycle = track.repeatCycle ? { members: [] as number[], interval: track.repeatCycle,
+      ...(track.repeatCount !== undefined ? { count: track.repeatCount } : {}) } : undefined;
+    if (cycle) (trackCycles ??= []).push(cycle);
     let priorStart = administrations.length, priorEnd = priorStart;
     for (let index = 0; index < track.phases.length; index++) {
       const phase = track.phases[index];
@@ -393,6 +397,7 @@ export function courseFromPartialParallel(
         let dependsOnPrevious = false;
         const a = administrationFromClause(item.clause, clauseTexts[item.member], 1);
         a.sourceMember = item.member;
+        cycle?.members.push(item.member);
         // An inferred successor cut cannot replace the clause's authored end.
         if (!a.phaseEnd && phase.phaseEnd) a.phaseEnd = phase.phaseEnd;
         // Keep the authored clause in syntax; only this owned execution window
@@ -492,7 +497,7 @@ export function courseFromPartialParallel(
       priorEnd = administrations.length;
     }
   }
-  return { kind: "course", instruction, stages: [{ administrations }] };
+  return { kind: "course", instruction, stages: [{ administrations }], ...(trackCycles ? { trackCycles } : {}) };
 }
 
 /** An unchanged source date keeps its calendar/provenance. Edited native

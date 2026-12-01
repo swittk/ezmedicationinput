@@ -54,7 +54,7 @@ import type { EzCourseStep, FhirR6Extension, FhirR6DosageInstruction, FhirR6Dose
 import type { CanonicalStage } from "../canonical/course";
 import { administrationFromR5, stageFromFields, amountFromWire, administrationFromR6, boundaryFromR6, safetyFromWire, doseLimitFromWire, measureFromWire, removeLiftedPartialMaximumMirrors } from "./canonical-course";
 import { hashStructuredValue } from "../stable-structure";
-import { COURSE_CYCLE_COUNT_EXTENSION_URL, getCourseCycleCount, setCourseCycleCount } from "../dosage-course";
+import { COURSE_CYCLE_COUNT_EXTENSION_URL, getCourseCycleCount, setCourseCycleCount, getCourseTrackCycles } from "../dosage-course";
 import { FHIR_TRANSLATION_EXTENSION_URL } from "../fhir-translations";
 import { R6_DRAFT_STEPS_SOURCE_URL, retainedDraftStepIndices } from "./canonical-course";
 import { quantityFromR5, quantityForR5, getQuantityComparator } from "../fhir-quantity-operator";
@@ -294,6 +294,11 @@ export function projectNativeR5Course(
 ): { dosages: EzDosage[]; course: EzCourseMetadata; strictDosages?: FhirDosage[];
   sourceBaselines?: readonly (DosageSourceTextBaseline | undefined)[] } {
   const header = courseMetadataToWire(course);
+  let cycleMembers: Set<number> | undefined;
+  if (course.trackCycles?.length) {
+    cycleMembers = new Set();
+    for (const cycle of course.trackCycles) for (const member of cycle.members) cycleMembers.add(member);
+  }
   const headerCovered = course.instruction !== undefined && course.provenance?.sourceTextAgreed === true;
   if (headerCovered && header.extension?.length && course.stages.some(stage => stage.administrations.length)) {
     // The existing instruction baseline owns header coverage in R5. Do not
@@ -412,7 +417,8 @@ export function projectNativeR5Course(
       }
       const strict: EzDosage =
         suppliedRows?.[rowIndex] ??
-        administrationToR5(a, stageIndex + 1, options, freshlyCompiled ? a.syntax : undefined);
+        administrationToR5(a, stageIndex + 1, options, freshlyCompiled ? a.syntax : undefined,
+          a.sourceMember !== undefined && cycleMembers?.has(a.sourceMember));
       const retainedSequence = strict.extension?.find(
         (e) => e.url === DOSAGE_RETAINED_R5_SEQUENCE_URL
       );
@@ -613,6 +619,7 @@ function courseFromFields(
     kind:"course",stages,instruction:fields.renderedInstruction,
     cycleInterval:measureFromWire(fields.repeatCycle),
     cycleCount:cycleCount??undefined,
+    trackCycles:getCourseTrackCycles(fields),
     safety:safetyFromWire(fields.safety,true),provenance:{format:"r5",data:fields}
   };
   // Set an optional typed scalar directly instead of creating spread

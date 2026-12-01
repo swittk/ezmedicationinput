@@ -1,3 +1,4 @@
+import type { CanonicalTrackCycle } from "./canonical/course";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { appendClinicalConditionText, resolveCourseLanguage } from "./i18n";
 import { inferMedicationLocale } from "./locale-detection";
@@ -138,6 +139,69 @@ export function setCourseCycleCount(owner: { modifierExtension?: FhirR6Extension
     else delete owner.modifierExtension;
   }
   return displaced;
+}
+
+/** An independent track repeats only its named source members. Ignoring this
+ * modifier would change which administrations recur; it is not a root repeatCycle. */
+export const COURSE_TRACK_CYCLE_EXTENSION_URL =
+  "urn:ezmedicationinput:StructureDefinition:medication-track-cycle";
+
+export function getCourseTrackCycles(
+  owner: { modifierExtension?: readonly FhirR6Extension[] }
+): CanonicalTrackCycle[] | undefined {
+  let cycles: CanonicalTrackCycle[] | undefined;
+  for (const marker of owner.modifierExtension ?? []) {
+    if (marker.url !== COURSE_TRACK_CYCLE_EXTENSION_URL) continue;
+    let interval: CanonicalTrackCycle["interval"] | undefined, count: number | undefined;
+    const members: number[] = [];
+    for (const child of marker.extension ?? []) {
+      if (child.url === "interval") interval = quantityFromR5(child.valueQuantity);
+      else if (child.url === "count") count = child.valueInteger;
+      else if (child.url === "sourceMember" && child.valueInteger !== undefined) members.push(child.valueInteger);
+    }
+    if (interval && members.length) (cycles ??= []).push({ members, interval,
+      ...(count !== undefined ? { count } : {}) });
+  }
+  return cycles;
+}
+
+function trackCycleExtension(cycle: CanonicalTrackCycle, source?: FhirR6Extension): FhirR6Extension {
+  const previous = source?.extension ?? [];
+  const interval = previous.find(child => child.url === "interval");
+  const count = previous.find(child => child.url === "count");
+  const members = previous.filter(child => child.url === "sourceMember");
+  const children = previous.filter(child => child.url !== "interval" && child.url !== "count" &&
+    child.url !== "sourceMember");
+  children.push({ ...interval, url: "interval", valueQuantity: quantityForR6(cycle.interval) });
+  for (let index = 0; index < cycle.members.length; index++)
+    children.push({ ...members[index], url: "sourceMember", valueInteger: cycle.members[index] });
+  if (cycle.count !== undefined) children.push({ ...count, url: "count", valueInteger: cycle.count });
+  return { ...source, url: COURSE_TRACK_CYCLE_EXTENSION_URL, extension: children };
+}
+
+/** Both external course writers use the same scoped modifier contract. */
+export function setCourseTrackCycles(owner: { modifierExtension?: FhirExtension[] },
+  cycles: readonly CanonicalTrackCycle[] | undefined): void;
+export function setCourseTrackCycles(owner: { modifierExtension?: FhirR6Extension[] },
+  cycles: readonly CanonicalTrackCycle[] | undefined): void;
+export function setCourseTrackCycles(owner: { modifierExtension?: FhirR6Extension[] },
+  cycles: readonly CanonicalTrackCycle[] | undefined): void {
+  const original = owner.modifierExtension;
+  let next = 0, changed: FhirR6Extension[] | undefined;
+  for (let index = 0; index < (original?.length ?? 0); index++) {
+    const marker = original![index];
+    if (marker.url !== COURSE_TRACK_CYCLE_EXTENSION_URL) { changed?.push(marker); continue; }
+    changed ??= original!.slice(0, index);
+    if (cycles && next < cycles.length) changed.push(trackCycleExtension(cycles[next++], marker));
+  }
+  while (cycles && next < cycles.length) {
+    changed ??= original?.slice() ?? [];
+    changed.push(trackCycleExtension(cycles[next++]));
+  }
+  if (changed) {
+    if (changed.length) owner.modifierExtension = changed;
+    else delete owner.modifierExtension;
+  }
 }
 
 type ModifierWrapperOwner = { extension?: FhirR6Extension[]; modifierExtension?: FhirR6Extension[] };

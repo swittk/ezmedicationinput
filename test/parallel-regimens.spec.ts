@@ -6582,3 +6582,121 @@ describe("review46a shared count phase completion", () => {
     }
   });
 });
+
+
+describe("reviewd1 independent track cycles", () => {
+  const right = "1 drop right eye at 10:00 daily for 7 days then stop for 7 days repeat for 3 cycles";
+  const query = { orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-15T00:00:00Z", timeZone: "UTC", limit: 6 };
+  const views = (source: string) => {
+    const parsed = parseSig(source);
+    return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext)), toFhirR5Dosages(parsed.fhirNext)];
+  };
+  const total = (input: CanonicalCourse | FhirDosage[] | FhirR6DosageInstruction) => calculateTotalUnits({
+    dosage: input, ...query, from: query.orderedAt, durationValue: 35, durationUnit: FhirPeriodUnit.Day,
+  }).totalUnits;
+  it.each([false, true])("retains a finite local cycle beside a steady independent track, reversed=%s", reversed => {
+    const left = "1 drop left eye at 08:00 and 20:00 daily for 21 days";
+    const source = (reversed ? [left, right] : [right, left]).join("; ");
+    for (const input of views(source)) {
+      expect(nextDueDoses(input, query)).toEqual([
+        "2026-01-15T08:00:00+00:00", "2026-01-15T10:00:00+00:00", "2026-01-15T20:00:00+00:00",
+        "2026-01-16T08:00:00+00:00", "2026-01-16T10:00:00+00:00", "2026-01-16T20:00:00+00:00",
+      ]);
+      expect(total(input)).toBe(63);
+      expect(nextDueDoses(input, { ...query, from: "2026-02-05T00:00:00Z" })).toEqual([]);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/14 days/u);
+      expect(text).toMatch(/3 cycles/u);
+      expect(importCanonicalCourse(input).cycleInterval).toBeUndefined();
+    }
+  });
+  it("keeps differing local intervals and finite cycle counts separate", () => {
+    const left = "1 drop left eye at 08:00 daily for 5 days then stop for 5 days repeat for 2 cycles";
+    for (const input of views(right + "; " + left)) {
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2026-01-15T08:00:00+00:00", "2026-01-15T10:00:00+00:00",
+        "2026-01-16T10:00:00+00:00", "2026-01-17T10:00:00+00:00",
+      ]);
+      expect(total(input)).toBe(31);
+      expect(nextDueDoses(input, { ...query, from: "2026-02-05T00:00:00Z" })).toEqual([]);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/14 days/u); expect(text).toMatch(/10 days/u);
+      expect(text).toMatch(/3 cycles/u); expect(text).toMatch(/2 cycles/u);
+      expect(importCanonicalCourse(input).cycleInterval).toBeUndefined();
+    }
+  });
+  it.each([false, true])("retains the other track's successor across local cycles, reversed=%s", reversed => {
+    const left = "1 drop left eye at 08:00 and 20:00 daily for 7 days then 1 drop at 08:00 daily for 14 days";
+    const source = (reversed ? [left, right] : [right, left]).join("; ");
+    for (const input of views(source)) {
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2026-01-15T08:00:00+00:00", "2026-01-15T10:00:00+00:00",
+        "2026-01-16T08:00:00+00:00", "2026-01-16T10:00:00+00:00",
+      ]);
+      expect(total(input)).toBe(49);
+      expect(nextDueDoses(input, { ...query, from: "2026-01-29T00:00:00Z", limit: 2 }))
+        .toEqual(["2026-01-29T10:00:00+00:00", "2026-01-30T10:00:00+00:00"]);
+    }
+  });
+  it("does not invent a finite count for an independently unbounded cycle", () => {
+    const source = right.replace(" for 3 cycles", "") +
+      "; 1 drop left eye at 08:00 daily for 5 days then stop for 5 days repeat for 2 cycles";
+    for (const input of views(source)) {
+      expect(total(input)).toBe(31);
+      expect(nextDueDoses(input, { ...query, from: "2026-02-12T00:00:00Z", limit: 2 }))
+        .toEqual(["2026-02-12T10:00:00+00:00", "2026-02-13T10:00:00+00:00"]);
+    }
+  });
+  it("retains one shared finite allowance and its successor beside a local cycle", () => {
+    const source = "Take 1 tablet at 10:00 daily for 7 days then stop for 7 days repeat for 3 cycles; " +
+      "Take 1 tablet 30 minutes before breakfast and with dinner for 3 doses, " +
+      "then take 0.5 tablet at 20:00 daily for 2 days";
+    const config = { timeZone: "UTC", timingEventTimes: { ACM: "08:00", CV: "18:30" } };
+    for (const input of views(source)) {
+      expect(nextDueDoses(input, { ...query, from: query.orderedAt, limit: 8, config })).toEqual([
+        "2026-01-01T07:30:00+00:00", "2026-01-01T10:00:00+00:00", "2026-01-01T18:30:00+00:00",
+        "2026-01-02T07:30:00+00:00", "2026-01-02T10:00:00+00:00", "2026-01-02T20:00:00+00:00",
+        "2026-01-03T10:00:00+00:00", "2026-01-03T20:00:00+00:00",
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, from: query.orderedAt,
+        durationValue: 35, durationUnit: FhirPeriodUnit.Day, config }).totalUnits).toBe(25);
+      expect(nextDueDoses(input, { ...query, limit: 2, config })).toEqual([
+        "2026-01-15T10:00:00+00:00", "2026-01-16T10:00:00+00:00",
+      ]);
+    }
+  });
+  it("keeps an agreed coordinated cycle on the shared header without local repetition", () => {
+    const source = "instill 1 drop in left eye and 2 drops in right eye at 10:00 daily " +
+      "for 7 days then stop for 7 days repeat for 3 cycles";
+    for (const input of views(source)) {
+      const course = importCanonicalCourse(input);
+      expect(course).toMatchObject({ cycleInterval: { value: 14, unit: "d" }, cycleCount: 3 });
+      expect(course.trackCycles).toBeUndefined();
+      expect(total(input)).toBe(63);
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2026-01-15T10:00:00+00:00", "2026-01-15T10:00:00+00:00",
+        "2026-01-16T10:00:00+00:00", "2026-01-16T10:00:00+00:00",
+      ]);
+    }
+  });
+  it("leaves ordinary independent courses without cycle membership", () => {
+    const source = "1 drop right eye at 10:00 daily for 2 days; 2 drops left eye at 08:00 daily for 2 days";
+    for (const input of views(source)) {
+      const course = importCanonicalCourse(input);
+      expect(course.trackCycles).toBeUndefined();
+      expect(course.cycleInterval).toBeUndefined();
+      expect(total(input)).toBe(6);
+      expect(nextDueDoses(input, { ...query, from: query.orderedAt, limit: 6 })).toEqual([
+        "2026-01-01T08:00:00+00:00", "2026-01-01T10:00:00+00:00",
+        "2026-01-02T08:00:00+00:00", "2026-01-02T10:00:00+00:00",
+      ]);
+    }
+  });
+  it("keeps the already supported single-track cycle on the course header", () => {
+    for (const input of views(right)) {
+      expect(importCanonicalCourse(input)).toMatchObject({ cycleInterval: { value: 14, unit: "d" }, cycleCount: 3 });
+      expect(total(input)).toBe(21);
+    }
+  });
+});

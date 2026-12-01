@@ -15,7 +15,7 @@ import type {
   CanonicalSafety,
   RegimenPosition,
 } from "./course";
-import { measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, administrationHasAmountFacts, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
+import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, administrationHasAmountFacts, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
@@ -1068,6 +1068,15 @@ export function formatCanonicalCourse(
   // Treatment-start offsets restart with the repeating course. Use that
   // same origin for active windows and their medication-free intervals.
   const words = environment.words;
+  const tracks = independentTrackCourses(oneOrCourse);
+  if (tracks) {
+    const rendered = tracks.map(track => formatCanonicalCourse(track, style, options, compiled)).join(options?.separator ?? words.stageSeparator);
+    const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, words, "course", oneOrCourse.safety?.ifExceeded, customFormatter);
+    const headerDirections = (!sourceReplayAllowed || authored?.displayText !== undefined) &&
+      headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction) ? headerInstruction : undefined;
+    if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
+    return headerDirections ? words.withAuthoredDirections(current, headerDirections) : current;
+  }
   const cycleStart = oneOrCourse.cycleInterval ? words.cycleStart : undefined;
   if (oneOrCourse.stages.length === 0) {
     const repetition = formatCourseRepetition(oneOrCourse, words);

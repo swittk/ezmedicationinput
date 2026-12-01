@@ -5,7 +5,8 @@ import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationE
   bodySiteSpatialRelationForWire, parseBodySiteSpatialRelationExtension } from "../body-site-spatial";
 import { projectR6ModifierWrapper, reconcileLiftedR5Safety, R5_EXPRESSION_SLOT_SOURCE_URL, getDosageSourceTextAgreement, sourceOwnership, isSourceAgreementMarker } from "../dosage-course";
 import { courseFromR5 } from "./r5-course";
-import { COURSE_CYCLE_COUNT_EXTENSION_URL, getCourseCycleCount, setCourseCycleCount } from "../dosage-course";
+import { COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, getCourseCycleCount, setCourseCycleCount,
+  getCourseTrackCycles, setCourseTrackCycles } from "../dosage-course";
 import { projectNativeR5Course } from "./r5-course";
 
 /**
@@ -1000,6 +1001,7 @@ export function courseFromR6(raw: FhirR6DosageInstructionInput, sourceContext = 
     instruction: raw.renderedInstruction,
     cycleInterval: measureFromWire(raw.repeatCycle),
     cycleCount: cycleCount ?? undefined,
+    trackCycles: getCourseTrackCycles(raw),
     safety: safetyFromWire(retainedSafety ? retainedSafety.course : raw.safety, true),
     contextIssue: raw.step ? getCourseContextIssue(raw as FhirR6DosageInstruction) : undefined,
     provenance: { format: "r6", data: record(retainedSafety
@@ -1025,7 +1027,8 @@ export function isR6DosageInstruction(input: object): input is FhirR6DosageInstr
       "asNeeded" in input || "_asNeeded" in input || "asNeededBoolean" in input || "_asNeededBoolean" in input || "asNeededFor" in input || "additionalInstruction" in input ||
       "patientInstruction" in input || "_patientInstruction" in input || "maxDosePerPeriod" in input ||
       "maxDosePerAdministration" in input || "maxDosePerLifetime" in input || "excludedDates" in input) return false;
-  if ("safety" in input || getCourseCycleCount(input as FhirR6DosageInstruction) !== undefined) return true;
+  if ("safety" in input || getCourseCycleCount(input as FhirR6DosageInstruction) !== undefined ||
+      (input as FhirR6DosageInstruction).modifierExtension?.some(item => item.url === COURSE_TRACK_CYCLE_EXTENSION_URL)) return true;
   for (const marker of (input as FhirR6DosageInstruction).extension ?? []) {
     if (marker.url === R6_DRAFT_STEPS_SOURCE_URL || marker.url === R6_SINGLE_STEP_SAFETY_SOURCE_URL) return true;
     if (marker.url === DOSAGE_RECONCILIATION_SOURCE_URL && marker.extension?.some(child =>
@@ -1598,7 +1601,8 @@ function administrationToWire(
   target: "r5" | "r6",
   options?: FhirProjectionOptions,
   currentSyntax?: CanonicalSigClause,
-  phaseSequence = 1
+  phaseSequence = 1,
+  trackCycleMember = false
 ): FhirDosage | FhirR6Dosage {
   // The fresh parser construction passes its current, already-scoped clause
   // explicitly for coding/source annotations. Edited/imported public courses
@@ -2089,7 +2093,7 @@ function administrationToWire(
     if (!found && a.cycleDays) modifiers.push(cycleDayConstraintExtension(a.cycleDays));
     output.modifierExtension = modifiers.length ? modifiers : undefined;
   }
-  const phaseParticipant = a.sourceMember !== undefined && (a.phasePredecessors !== undefined ||
+  const phaseParticipant = a.sourceMember !== undefined && (trackCycleMember || a.phasePredecessors !== undefined ||
     a.schedule?.recurrence?.count !== undefined || a.schedule?.recurrence?.countMax !== undefined ||
     a.schedule?.recurrence?.occurrenceCap !== undefined ||
     a.limits?.some(limit => limit.scope === "period" || limit.scope === "lifetime"));
@@ -2400,18 +2404,20 @@ export function administrationToR6(
   a: CanonicalAdministration,
   options?: FhirProjectionOptions,
   currentSyntax?: CanonicalSigClause,
-  phaseSequence = 1
+  phaseSequence = 1,
+  trackCycleMember = false
 ): FhirR6Dosage {
-  return administrationToWire(a, "r6", options, currentSyntax, phaseSequence) as FhirR6Dosage;
+  return administrationToWire(a, "r6", options, currentSyntax, phaseSequence, trackCycleMember) as FhirR6Dosage;
 }
 /** Direct native-to-R5 component writer. No R6 component is constructed. */
 export function administrationToR5(
   a: CanonicalAdministration,
   sequence: number | undefined,
   options?: FhirProjectionOptions,
-  currentSyntax?: CanonicalSigClause
+  currentSyntax?: CanonicalSigClause,
+  trackCycleMember = false
 ): FhirDosage {
-  const row = administrationToWire(a, "r5", options, currentSyntax, sequence) as FhirDosage;
+  const row = administrationToWire(a, "r5", options, currentSyntax, sequence, trackCycleMember) as FhirDosage;
   if (sequence !== undefined) row.sequence = sequence;
   return row;
 }
@@ -2479,6 +2485,7 @@ export function courseMetadataToWire(
     ? { ...interval, system: "http://unitsofmeasure.org", code: intervalCode } : interval;
   assign(out, "repeatCycle", quantityForR6(repeatCycle));
   const displaced = setCourseCycleCount(out, course.cycleCount);
+  setCourseTrackCycles(out, course.trackCycles);
   if (course.cycleCountUnresolved && course.cycleCount === undefined && getCourseCycleCount(out) === undefined)
     out.modifierExtension = [...(out.modifierExtension ?? []), {
       url: COURSE_CYCLE_COUNT_EXTENSION_URL,
@@ -2532,6 +2539,11 @@ function projectCourseToR6(
   freshlyCompiled: boolean
 ): FhirR6DosageInstruction {
   const steps: FhirR6DosageStep[] = [];
+  let cycleMembers: Set<number> | undefined;
+  if (course.trackCycles?.length) {
+    cycleMembers = new Set();
+    for (const cycle of course.trackCycles) for (const member of cycle.members) cycleMembers.add(member);
+  }
   let drafts: Array<{ index: number; step: Omit<FhirR6DosageStep, "component"> }> | undefined;
   let precedingDraftEnd: CanonicalBoundary | undefined;
   let synthesizedStarts: number[] | undefined;
@@ -2544,7 +2556,8 @@ function projectCourseToR6(
     }
     const component: FhirR6Dosage[] = [];
     for (const a of stage.administrations)
-      component.push(administrationToR6(a, options, freshlyCompiled ? a.syntax : undefined, index + 1));
+      component.push(administrationToR6(a, options, freshlyCompiled ? a.syntax : undefined, index + 1,
+        a.sourceMember !== undefined && cycleMembers?.has(a.sourceMember)));
     const metadata = stageMetadataToWire(stage);
     // An empty edited stage is retained as source, not an invalid active
     // component. Its authored end still anchors an implicit successor.
@@ -2607,7 +2620,7 @@ export function unchangedR6SourceDisplay(
 ): string | undefined {
   return raw.renderedInstruction && !raw.step?.length && !raw.repeatCycle &&
     !raw.safety?.doseLimit?.length && !raw.safety?.ifExceeded &&
-    getCourseCycleCount(raw) === undefined &&
+    getCourseCycleCount(raw) === undefined && !getCourseTrackCycles(raw)?.length &&
     !raw.extension?.some(item => item.url === R6_DRAFT_STEPS_SOURCE_URL) &&
     options?.realizationMode !== "normalized"
     ? raw.renderedInstruction : undefined;
