@@ -824,11 +824,15 @@ function sharedInstructionDisplayView(clause: CanonicalSigClause, source: string
     if (selected.representedActionIndices.length !== row.frames.length) return undefined;
   }
   const instructions = clause.additionalInstructions?.map(({ evidence: _evidence, ...row }) => row);
-  // Full-course coordinates need no detached rebasing; this display view is read-only.
-  if (origin === 0) return {
-    graph: graph.sourceText === source ? graph : { ...graph, sourceText: source },
-    instructions
-  };
+  // Replay proof does not change a warning's wording or source occurrence.
+  // Remove it only from this detached comparison view, never the live graph.
+  if (origin === 0) {
+    if (graph.sourceText === source && graph.sourceProjectionVerified !== false)
+      return { graph, instructions };
+    const { sourceProjectionVerified: _sourceProof, ...displayGraph } = graph;
+    displayGraph.sourceText = source;
+    return { graph: displayGraph, instructions };
+  }
   const selected: CanonicalSigClause = cloneStructuredValue({
     kind: "administration", rawText: graph.sourceText,
     raw: { start: 0, end: graph.sourceText.length, text: graph.sourceText },
@@ -838,6 +842,7 @@ function sharedInstructionDisplayView(clause: CanonicalSigClause, source: string
   });
   shiftCanonicalSigClauses([selected], origin);
   selected.instructionGraph!.sourceText = source;
+  delete selected.instructionGraph!.sourceProjectionVerified;
   return { graph: selected.instructionGraph, instructions: selected.additionalInstructions };
 }
 
