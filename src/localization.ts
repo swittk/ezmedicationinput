@@ -212,6 +212,8 @@ export interface CourseLanguage {
   endsWithinPeriod(offset: string, context: string): string;
   afterTreatmentStart(offset: string): string;
   relativeEvent(offset: string, event: string | undefined, before: boolean): string;
+  /** Compare event-relative time points without narrowing an open-ended range. */
+  relativeTimeLimit?(point: string, comparator: "<" | "<=" | ">" | ">="): string;
   calendarWindow(start?: string, end?: string): string;
   calendarEvents(events: readonly string[]): string;
   reviewTiming(source?: string, boundary?: "end"): string;

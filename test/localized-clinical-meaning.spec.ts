@@ -811,3 +811,51 @@ describe("review73ba equivalent coded bedtime cadence", () => {
     }
   });
 });
+
+
+describe("composition F3 signed relative boundary display", () => {
+  const approx = parseSig("~ 30 mg po qd").fhirNext.step![0].component[0].doseAndRate![0].doseQuantity!.extension;
+  const q = (value: number, approximate = false) => ({ value, unit: "min", code: "min",
+    ...(approximate ? { extension: approx } : {}) });
+  const cases = [
+    { fields: { offsetRange: { high: q(-30) } }, expected: "no later than 30 minutes before Surgical procedure" },
+    { fields: { offsetRange: { low: q(-60) } }, expected: "no earlier than 60 minutes before Surgical procedure" },
+    { fields: { offsetRange: { low: q(-60), high: q(-30) } }, expected: "30 minutes – 60 minutes before Surgical procedure" },
+    { fields: { offsetRange: { low: q(-60, true), high: q(-30) } }, expected: "30 minutes – ~60 minutes before Surgical procedure" },
+    { fields: { offsetDuration: q(-30, true) }, expected: "~30 minutes before Surgical procedure" },
+    { fields: { offsetRange: { low: q(-30, true), high: q(15) } }, expected: "~30 minutes before Surgical procedure – 15 minutes after Surgical procedure" },
+    { fields: { offsetRange: { low: q(30) } }, expected: ">=30 minutes after Surgical procedure" }
+  ];
+  for (const side of ["start", "end"] as const) it.each(cases)(`preserves ${side} timing direction: $expected`, ({ fields, expected }) => {
+    const boundary = { contextCode: { coding: [{ system: SNOMED, code: "387713003", display: "Surgical procedure" }] }, ...fields };
+    const source: FhirR6DosageInstruction = { step: [{ [side]: boundary, component: [oral] }] };
+    const before = structuredClone(source);
+    for (const input of views(source)) {
+      expect(normalized(input)).toContain(expected);
+      const th = normalized(input, "th");
+      if (expected.includes("before")) expect(th).toContain("ก่อนSurgical procedure");
+      expect(th).not.toMatch(/-\d/);
+      const returned = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0][side]!;
+      if (fields.offsetDuration) {
+        // Duration is a full Quantity: the existing R6 writer restores the
+        // approximate comparator from its strict-R5 EMA transport extension.
+        expect(returned.contextCode).toEqual(boundary.contextCode);
+        expect(returned.offsetDuration).toMatchObject({ value: -30, unit: "min", code: "min" });
+        expect(returned.offsetDuration?.comparator).toBe("~");
+      } else expect(returned).toEqual(boundary);
+    }
+    expect(source).toEqual(before);
+  });
+  it.each([true, false])("preserves course provider ownership with optional point wording=%s", supplied => {
+    const source: FhirR6DosageInstruction = { step: [{ start: { contextCode: { text: "procedure" },
+      offsetRange: { low: q(-60) } }, component: [oral] }] };
+    const course = { ...resolveSigLocalization("en")!.course!,
+      timeUnit: () => "clinic-minutes",
+      relativeTimeLimit: supplied ? (point: string, comparator: string) => `BOUND[${comparator}|${point}]` : undefined
+    };
+    const text = formatSig(source, "long", { i18n: { inherit: "en", course } });
+    expect(text).toContain(supplied ? "BOUND[>=|60 clinic-minutes before procedure]" : ">= (60 clinic-minutes before procedure)");
+    expect(source.step![0].start!.offsetRange!.low!.value).toBe(-60);
+  });
+
+});

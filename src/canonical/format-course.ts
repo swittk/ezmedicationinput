@@ -168,10 +168,28 @@ export function unevaluatedExpressionText(
 }
 /** Preserve temporal units exactly. Locale rules own wording; calendar
  * months/years are never approximated as day counts by realization. */
-function formatCourseTimeQuantity(quantity: CanonicalMeasure, words: CourseLanguage): string {
+function formatCourseTimeQuantity(
+  quantity: CanonicalMeasure, words: CourseLanguage,
+  comparator: string | null = getQuantityComparator(quantity) ?? null
+): string {
   const unit = getQuantityDurationUnit(quantity);
   const label = (unit ? words.timeUnit(unit, quantity.value) : undefined) ?? quantity.unit ?? quantity.code ?? "";
-  return `${getQuantityComparator(quantity) ?? ""}${quantity.value ?? ""} ${label}`.trim();
+  return `${comparator ?? ""}${quantity.value ?? ""} ${label}`.trim();
+}
+/** Compare a signed temporal position, not the nonnegative distance before an event. */
+function relativeTimeLimit(point: string, comparator: "<" | "<=" | ">" | ">=", words: CourseLanguage): string {
+  return words.relativeTimeLimit?.(point, comparator) ?? `${comparator} (${point})`;
+}
+function qualifiedRelativeTimePoint(quantity: CanonicalMeasure, words: CourseLanguage, event?: string,
+  bound?: "<=" | ">="): string {
+  const comparator = getQuantityComparator(quantity);
+  const before = quantity.value !== undefined && quantity.value < 0;
+  const inequality = comparator === "<" || comparator === "<=" || comparator === ">" || comparator === ">=";
+  const offset = formatCourseTimeQuantity(before ? { ...quantity, value: -quantity.value! } : quantity,
+    words, inequality ? null : comparator ?? null);
+  const point = words.relativeEvent(offset, event, before);
+  const comparison = inequality ? comparator : bound;
+  return comparison ? relativeTimeLimit(point, comparison, words) : point;
 }
 /** Clinical validity is determined here. The language realizes either a
  * known repetition or an uninterpreted source-qualified interval. */
@@ -232,8 +250,9 @@ function relativeBoundaryRangeText(
   range: NonNullable<CanonicalBoundary["displacementRange"]>, words: CourseLanguage, event?: string
 ): string | undefined {
   const { low, high } = range;
+  const lowerComparator = getQuantityComparator(low), upperComparator = getQuantityComparator(high);
   if (low?.value !== undefined && high?.value !== undefined &&
-      !getQuantityComparator(low) && !getQuantityComparator(high)) {
+      (!lowerComparator || lowerComparator === "~") && (!upperComparator || upperComparator === "~")) {
     if (low.value < 0 && high.value <= 0) {
       const near = formatCourseTimeQuantity({ ...high, value: -high.value }, words);
       const far = formatCourseTimeQuantity({ ...low, value: -low.value }, words);
@@ -244,6 +263,11 @@ function relativeBoundaryRangeText(
       const after = formatCourseTimeQuantity(high, words);
       return words.relativeEvent(before, event, true) + " – " + words.relativeEvent(after, event, false);
     }
+  }
+  if (low?.value !== undefined && low.value < 0 || high?.value !== undefined && high.value < 0) {
+    const lower = low?.value === undefined ? undefined : qualifiedRelativeTimePoint(low, words, event, ">=");
+    const upper = high?.value === undefined ? undefined : qualifiedRelativeTimePoint(high, words, event, "<=");
+    return lower && upper ? lower + " – " + upper : lower ?? upper;
   }
   const lower = low?.value === undefined ? undefined : formatCourseTimeQuantity(low, words);
   const upper = high?.value === undefined ? undefined : formatCourseTimeQuantity(high, words);
@@ -299,8 +323,9 @@ function boundaryEventText(
     boundary.contextReference?.identifier?.value ?? boundary.contextDefinition ?? boundary.contextPath;
   const quantity = boundary.displacement;
   if (quantity) {
-    const before = quantity.value !== undefined && quantity.value < 0 && !getQuantityComparator(quantity);
-    const offset = formatCourseTimeQuantity(before ? { ...quantity, value: -quantity.value! } : quantity, words);
+    const before = quantity.value !== undefined && quantity.value < 0;
+    if (before) return qualifiedRelativeTimePoint(quantity, words, event);
+    const offset = formatCourseTimeQuantity(quantity, words);
     if (offset) return words.relativeEvent(offset, event, before);
   }
   const range = boundary.displacementRange;

@@ -86,6 +86,9 @@ export const THAI_COURSE: CourseLanguage = {
   previousPhaseEnd: "สิ้นสุดขั้นตอนก่อนหน้า",
   afterTreatmentStart: (offset) => `${offset}หลังเริ่มการรักษา`,
   relativeEvent: (offset, event, before) => `${offset}${before ? "ก่อน" : "หลัง"}${event ?? "เหตุการณ์"}`,
+  relativeTimeLimit: (point, comparator) => ({
+    "<": "ก่อนจุดเวลา ", "<=": "ไม่ช้ากว่าจุดเวลา ", ">": "หลังจุดเวลา ", ">=": "ไม่เร็วกว่าจุดเวลา "
+  }[comparator]) + point,
   calendarWindow: (start, end) =>
     start && end
       ? `ตั้งแต่${start}จนถึง${end}`
