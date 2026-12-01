@@ -521,13 +521,16 @@ function withholdingDoseTarget(
         selector = undefined;
         continue;
       }
-      if (!target.site && span.allowsSite) {
+      if (!selector?.site && span.allowsSite) {
         let end = index + 1;
         while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
         // The registered anatomy inside this medication-dose noun phrase
         // qualifies its target just as the event/clock modifiers below do.
         const site = withholdingSiteAt(context, frame, context.tokens, index, end)?.site;
-        if (site) target.site = site;
+        if (site) {
+          if (!selector) selectors.push(selector = {});
+          selector.site = site;
+        }
       }
       const following = context.tokens[index + 1];
       const next = following && following.sourceEnd <= span.end ? following : undefined;
@@ -567,9 +570,21 @@ function withholdingDoseTarget(
       for (const member of members) if (selector.when.indexOf(member) < 0) selector.when.push(member);
     }
   }
-  // Preserve each source-named slot with its own event aliases and clock
-  // fallback. The flat aggregate still owns binding and quantified cardinality.
-  if (selectors.length > 1) target.members = selectors;
+  // A single named site can qualify coordinated times. Independently named
+  // sites stay with their own slots; the aggregate retains cardinality only.
+  let siteCount = 0, singleSite: typeof target.site;
+  for (const selector of selectors) if (selector.site) {
+    siteCount++;
+    singleSite = selector.site;
+  }
+  if (!target.site && siteCount === 1) target.site = singleSite;
+  if (selectors.length > 1) {
+    for (const selector of selectors) {
+      selector.site ??= target.site;
+      selector.dose ??= target.dose;
+    }
+    target.members = selectors;
+  }
   return target;
 }
 

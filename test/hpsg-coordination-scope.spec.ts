@@ -7419,3 +7419,35 @@ describe("site-qualified medication withholding nouns", () => {
     }
   });
 });
+
+describe("independently qualified withholding dose slots", () => {
+  it.each([
+    ["left-eye morning dose and the right-eye evening dose", "1290031003", "1290032005"],
+    ["right-eye morning dose and the left-eye evening dose", "1290032005", "1290031003"]
+  ])("keeps each site attached to its own time in the %s", (target, morningEye, eveningEye) => {
+    const source = "Instill 1 drop in both eyes at 08:00 and 20:00 daily for 2 days; if itchy, omit the " + target + ".";
+    const parsed = parsePublicSig(source);
+    const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z",
+      timeZone: "UTC", durationValue: 2, durationUnit: "d" as const, limit: 8 };
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      const slots = members.flatMap(member => (member.schedule?.recurrence?.clocks ?? []).map(clock => ({
+        eye: member.target?.coding?.[0].code, clock, guarded: Boolean(member.predicate)
+      })));
+      expect(slots).toHaveLength(4);
+      expect(slots).toEqual(expect.arrayContaining([
+        { eye: morningEye, clock: "08:00:00", guarded: true },
+        { eye: morningEye, clock: "20:00:00", guarded: false },
+        { eye: eveningEye, clock: "08:00:00", guarded: false },
+        { eye: eveningEye, clock: "20:00:00", guarded: true }
+      ]));
+      expect(calculateTotalUnits({ dosage: input, ...query,
+        evaluateCondition: condition => evaluateMedicationCondition(condition, { itchy: true }) }))
+        .toMatchObject({ totalUnits: 4, unit: "drop" });
+      expect(calculateTotalUnits({ dosage: input, ...query,
+        evaluateCondition: condition => evaluateMedicationCondition(condition, { itchy: false }) }))
+        .toMatchObject({ totalUnits: 8, unit: "drop" });
+    }
+    expect(parsed.input).toBe(source);
+  });
+});

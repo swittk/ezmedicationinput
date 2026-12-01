@@ -1211,6 +1211,7 @@ function conditionTargetAcceptsPath(
   path: BoundaryRelation[] | undefined
 ): boolean {
   return Boolean(path && (target.site || target.dose || target.quantifier ||
+    target.members?.some(member => member.site || member.dose || member.quantifier) ||
     path.every(relation => relation.kind !== 'independent')));
 }
 
@@ -1250,7 +1251,8 @@ function matchesConditionTarget(
         target.dose.value, dose, target.dose);
   return matchingDose && (!target.site || sameSite(clause.site, target.site) ||
     !!clause.site && equalStructuredValues(clause.site.spatialRelation, target.site.spatialRelation) &&
-      bodySiteSelectionIncludes(target.site, clause.site));
+      bodySiteSelectionIncludes(target.site, clause.site)) &&
+    (!target.members?.length || target.members.some(member => matchesConditionTarget(clause, member)));
 }
 
 /**
@@ -1399,17 +1401,19 @@ export function scopeTrailingSharedNegativeInstructions(
  * daughters; a universal/both quantifier scopes only over the connected regimen.
  */
 /** Match a typed nominal selector to already supplied administration anchors.
- * @param schedule Source-owned explicit times and events.
+ * @param clause Source-owned site, dose, explicit times and events.
  * @param target Typed nominal reference; no missing clock is fabricated.
  */
 function selectedConditionAnchors(
-  schedule: CanonicalScheduleExpr | undefined,
+  clause: CanonicalSigClause,
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
 ): { times: string[]; events: NonNullable<CanonicalScheduleExpr["when"]> } {
+  if (!matchesConditionTarget(clause, target)) return { times: [], events: [] };
+  const schedule = clause.schedule;
   if (target.members?.length) {
     const times: string[] = [], events: NonNullable<CanonicalScheduleExpr["when"]> = [];
     for (const member of target.members) {
-      const selected = selectedConditionAnchors(schedule, member);
+      const selected = selectedConditionAnchors(clause, member);
       for (const time of selected.times) if (times.indexOf(time) < 0) times.push(time);
       for (const event of selected.events) if (events.indexOf(event) < 0) events.push(event);
     }
@@ -1488,8 +1492,14 @@ function sharePartitionedAdministrationAllowance(
 function partitionConditionTargetStates(
   states: ParserState[], segments: HpsgSigSegment[], plan: BoundaryPlan,
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
-  donorIndex: number
+  donorIndex: number,
+  owner = target
 ): number {
+  if (target.members?.some(member => member.site)) {
+    for (const member of target.members)
+      donorIndex = partitionConditionTargetStates(states, segments, plan, member, donorIndex, owner);
+    return donorIndex;
+  }
   const targetsAnchors = Boolean(target.when?.length || target.timeOfDay?.length || target.clockRanges?.length);
   if (!target.site && !targetsAnchors) return donorIndex;
   const terminal = planSegmentIndex(plan, segments[donorIndex]);
@@ -1524,7 +1534,7 @@ function partitionConditionTargetStates(
             projectAdministrationTargetClauses(daughter.clauses, site)[0]);
           daughter.primaryClause.sourceProjectionVerified = false;
           if (index === donorIndex && daughters.length < sites.length - 1) {
-            clearPartitionedConditionTarget(daughter, target);
+            clearPartitionedConditionTarget(daughter, owner);
           }
           daughters.push(daughter);
         }
@@ -1536,7 +1546,7 @@ function partitionConditionTargetStates(
     if (!targetsAnchors) continue;
     const state = states[index], schedule = state.primaryClause.schedule;
     if (!schedule || !matchesConditionTarget(state.primaryClause, target)) continue;
-    const selected = selectedConditionAnchors(schedule, target);
+    const selected = selectedConditionAnchors(state.primaryClause, target);
     const total = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0);
     const count = selected.times.length + selected.events.length;
     if (!count || count === total) continue;
@@ -1562,7 +1572,7 @@ function partitionConditionTargetStates(
       delete schedule.timingCode;
       delete selectedSchedule.timingCode;
     }
-    if (index === donorIndex) clearPartitionedConditionTarget(state, target);
+    if (index === donorIndex) clearPartitionedConditionTarget(state, owner);
     states.splice(index + 1, 0, selectedState);
     segments.splice(index + 1, 0, segments[index]);
     if (index <= donorIndex) donorIndex++;
@@ -1613,7 +1623,7 @@ export function scopeMedicationConditionTargets(
         if (!clause.dose && !clause.method && !clause.schedule) continue;
         if (!matchesConditionTarget(clause, member)) continue;
         if (member.when?.length || member.timeOfDay?.length || member.clockRanges?.length) {
-          const anchors = selectedConditionAnchors(clause.schedule, member);
+          const anchors = selectedConditionAnchors(clause, member);
           const count = anchors.times.length + anchors.events.length;
           if (!count) continue;
           opportunities += count;
@@ -1643,7 +1653,7 @@ export function scopeMedicationConditionTargets(
       // A partially matched nominal union keeps every valid binding while
       // reporting any source-named slot without an eligible supplied anchor.
       if (member.members?.some(selector => !selected.some(index => {
-        const anchors = selectedConditionAnchors(states[index].primaryClause.schedule, selector);
+        const anchors = selectedConditionAnchors(states[index].primaryClause, selector);
         return anchors.times.length > 0 || anchors.events.length > 0;
       }))) unresolved = true;
       bindings.push({ target: member, selected });

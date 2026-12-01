@@ -1040,12 +1040,9 @@ function requireExactAdministrationOffset(
 ): CanonicalAdministration {
   // A live native scalar, including zero, owns execution over retained source.
   if (typeof a.delayMinutes === "number" || !a.provenance || a.provenance.format === "syntax") return a;
-  // Only an explicit different branch can exclude this member. The engine
-  // retains group validation and selection; no missing choice implies a default.
-  if (a.choice && alternativeChoices) {
-    const selected = alternativeChoices[a.choice.groupId];
-    if (selected !== undefined && selected !== a.choice.branchId) return a;
-  }
+  // The engine owns missing/unknown group choices. Only an explicitly
+  // selected member can require its qualified offset to be executable.
+  if (a.choice && alternativeChoices?.[a.choice.groupId] !== a.choice.branchId) return a;
   const source = a.provenance.data as Partial<FhirR6Dosage>;
   const retained = a.provenance.retained;
   const modifiers = retained && "modifierExtension" in retained ? retained.modifierExtension : source.modifierExtension;
@@ -1440,7 +1437,7 @@ export function r5MaximumDoseBasis(amounts: FhirDosage["doseAndRate"]): FhirQuan
   for (const amount of amounts ?? []) {
     if (amount.doseQuantity) return amount.doseQuantity;
     const range = amount.doseRange;
-    if (range?.low?.unit || range?.low?.code) return range.low;
+    if (range?.low?.unit || range?.low?.code && !range?.high?.unit) return range.low;
     if (range?.high) return range.high;
     if (range?.low) return range.low;
   }

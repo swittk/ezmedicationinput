@@ -762,7 +762,8 @@ export function clinicalCarrierQuantityFromFhir(
       ...nonRegenerableUnitCoding(carrier),
       ...(carrierComparator ? { comparator: carrierComparator } : {})
     },
-    denominators: [{ value: duration.value, unit: periodUnit, dimension: "time",
+    denominators: [{ value: duration.value, unit: duration.unit ?? duration.code ?? periodUnit, dimension: "time",
+      ...nonRegenerableUnitCoding(duration),
       ...(durationComparator ? { comparator: durationComparator } : {}) }],
     ...(active ? { projectedDose: {
       value: active.value!, unit: doseLabel ?? doseUnit!, ...nonRegenerableUnitCoding(active),
@@ -2797,7 +2798,8 @@ function projectHpsgClinicalQuantityToFhir(
   }
   // An explicit ratio period survives even when independent coded quantities
   // do not establish a carrier administration duration.
-  const period = quantity.administrationDuration ?? clinicalQuantityTimeDenominator(quantity);
+  const authoredPeriod = clinicalQuantityTimeDenominator(quantity);
+  const period = authoredPeriod ?? quantity.administrationDuration;
   const dose = quantity.projectedDose;
   const rate = quantity.rateNumerator ?? dose;
   if (!period || !rate || (!dose && !originalAmount?.doseRange)) return;
@@ -2811,7 +2813,11 @@ function projectHpsgClinicalQuantityToFhir(
     ...(doseQuantity ? { doseQuantity } : { doseRange: originalAmount!.doseRange }),
     rateRatio: {
       numerator: rate.comparator ? quantityForR5({ ...rateNumerator, comparator: rate.comparator })! : rateNumerator,
-      denominator: buildFhirDoseQuantity(period.value, period.unit, period.comparator)
+      denominator: simpleQuantityForR5({
+        ...buildFhirDoseQuantity(period.value, period.unit, period.comparator),
+        ...(authoredPeriod?.system ? { system: authoredPeriod.system } : {}),
+        ...(authoredPeriod?.code ? { code: authoredPeriod.code } : {})
+      })
     }
   }];
   if (quantity.carrierMaterial?.text) {

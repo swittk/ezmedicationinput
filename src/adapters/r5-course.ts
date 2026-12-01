@@ -2672,7 +2672,7 @@ export function courseFromR5(
   }
   const metadata = new Map<number, NonNullable<EzCourseMetadata["step"]>[number]>();
   for (const step of course?.step ?? []) {
-    if (!Number.isInteger(step.sequence) || step.sequence < 1 || metadata.has(step.sequence)) {
+    if (!Number.isInteger(step.sequence) || metadata.has(step.sequence)) {
       reconciliationSources.push(retainedCourseStepSource(step));
       addWarning(
         warnings,

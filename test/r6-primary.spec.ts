@@ -9753,9 +9753,10 @@ describe("qualified offsets on unselected alternatives", () => {
     expect(() => nextDueDoses(input, qualified)).toThrow(/qualified administration offset/i);
     expect(() => calculateTotalUnits({ dosage: input, ...qualified, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
       .toThrow(/qualified administration offset/i);
-    expect(() => nextDueDoses(input, query)).toThrow(/qualified administration offset/i);
+    expect(() => nextDueDoses(input, query))
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
     expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
-      .toThrow(/qualified administration offset/i);
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
     const invalid = { ...query, alternativeChoices: { treatment: "unknown" } };
     for (const execute of [() => nextDueDoses(input, invalid), () => calculateTotalUnits({ dosage: input, ...invalid,
       durationValue: 1, durationUnit: FhirPeriodUnit.Day })]) {
@@ -9895,5 +9896,90 @@ describe("RatioRange quantity annotations", () => {
       expect(quantityAnnotationExtensions(annotations, "r5")).toBe(annotations);
     }
     expect(input).toEqual(before);
+  });
+});
+
+describe("fresh quantity identity and integer phase metadata", () => {
+  const ucum = "http://unitsofmeasure.org";
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+    timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day };
+
+  it.each(["tablet", "capsule"])("applies a labeled UCUM unity %s administration ceiling without rewriting it", unit => {
+    const cap = { value: 2, unit, system: ucum, code: "1" };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseRange: { low: { value: 1, unit }, high: { value: 3, unit } } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } },
+      safety: { doseLimit: [{ scope: "administration", valueQuantity: cap }] }
+    }] }] };
+    const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    for (const dosage of [input, native, projected.fhir, projected.fhirNext]) {
+      expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(2);
+    }
+    expect(projected.fhir[0].maxDosePerAdministration).toEqual(cap);
+    expect(projected.fhirNext.step[0].component[0].safety?.doseLimit?.[0].valueQuantity).toEqual(cap);
+  });
+
+  it("keeps unlabeled UCUM unity distinct from a tablet presentation", () => {
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseRange: { low: { value: 1, unit: "tablet" }, high: { value: 3, unit: "tablet" } } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      safety: { doseLimit: [{ scope: "administration", valueQuantity: { value: 2, system: ucum, code: "1" } }] }
+    }] }] };
+    expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(3);
+    expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].maxDosePerAdministration)
+      .toEqual({ value: 2, system: ucum, code: "1" });
+  });
+
+  it.each(["administration", "lifetime"] as const)("selects the dose-compatible %s cap from the labeled range endpoint", scope => {
+    const mass = { value: 500, unit: "mg", system: ucum, code: "mg" };
+    const volume = { value: 10, unit: "mL", system: ucum, code: "mL" };
+    const range = { low: { value: 250, system: "urn:clinic:mass", code: "dose-unit" },
+      high: { value: 1000, unit: "mg" } };
+    for (const limits of [[mass, volume], [volume, mass]]) {
+      const input: FhirR6DosageInstruction = { step: [{ component: [{
+        doseAndRate: [{ doseRange: range }], safety: { doseLimit: limits.map(valueQuantity => ({ scope, valueQuantity })) }
+      }] }] };
+      for (const rows of [toFhirR5Dosages(input), fromDosageDetails(input).dosages, projectCanonicalCourse(importCanonicalCourse(input)).fhir]) {
+        expect(scope === "administration" ? rows[0].maxDosePerAdministration : rows[0].maxDosePerLifetime).toEqual(mass);
+        expect(rows[0].doseAndRate?.[0].doseRange).toEqual(range);
+      }
+    }
+  });
+
+  it.each([
+    ["hours (infusion)", "h", 2],
+    ["minutes (infusion)", "min", 120]
+  ] as const)("keeps the authored %s denominator separate from normalized elapsed time", (unit, code, value) => {
+    const denominator = { value, unit, system: ucum, code };
+    const amount = { value: 120, unit: "mL", system: ucum, code: "mL" };
+    const input: FhirDosage = { doseAndRate: [{ doseQuantity: amount, rateRatio: { numerator: amount, denominator } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } } };
+    const clause = canonicalFromFhir(input);
+    expect(clause.clinicalQuantity?.administrationDuration).toEqual({ value, unit: code });
+    for (const output of [canonicalToFhir(clause), parserStateToFhir(parserStateFromFhir(input))]) {
+      expect(output.doseAndRate?.[0].rateRatio?.denominator).toEqual(denominator);
+      expect(output.doseAndRate?.[0].rateRatio?.numerator).toEqual(amount);
+      expect(calculateTotalUnits({ dosage: output, ...query })).toMatchObject({ totalUnits: 120, unit: "mL" });
+      expect(nextDueDoses(output, { ...query, limit: 1 })).toEqual(["2027-01-01T08:00:00+00:00"]);
+    }
+    const projected = projectCanonicalCourse(importCanonicalCourse(input));
+    expect(projected.fhir[0].doseAndRate?.[0].rateRatio?.denominator).toEqual(denominator);
+    expect(projected.fhirNext.step[0].component[0].doseAndRate?.[0].rateRatio?.denominator).toEqual(denominator);
+  });
+
+  it.each([0, -2])("applies step metadata to the existing integer sequence label %s", first => {
+    const rows: FhirDosage[] = [first + 1, first].map(sequence => ({ sequence,
+      doseAndRate: [{ doseQuantity: { value: sequence === first ? 1 : 2, unit: "tab" } }],
+      timing: { repeat: { count: 1, frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["09:00:00"] } } }));
+    const course = toDosageDetails(rows, undefined, { step: [{ sequence: first, count: 2 }] });
+    expect(course.step.map(step => step.count)).toEqual([2, undefined]);
+    expect(course.step.map(step => step.component[0].doseAndRate?.[0].doseQuantity?.value)).toEqual([1, 2]);
+    const projected = projectCanonicalCourse(importCanonicalCourse(course));
+    for (const input of [course, projected.fhir, projected.fhirNext]) {
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00", "2027-01-03T09:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3 })).toMatchObject({ totalUnits: 4, unit: "tab" });
+    }
   });
 });

@@ -122,7 +122,8 @@ function amounts(clause: CanonicalSigClause): CanonicalAmount[] | undefined {
         ...rateFromClinicalQuantity(q),
       },
     ];
-  const duration = q.administrationDuration ?? clinicalQuantityTimeDenominator(q);
+  const authoredPeriod = clinicalQuantityTimeDenominator(q);
+  const duration = authoredPeriod ?? q.administrationDuration;
   const numerator = q.rateNumerator ?? projected;
   if (!duration || !numerator || (!projected && !result?.range)) return result ? [result] : undefined;
   return [
@@ -138,7 +139,11 @@ function amounts(clause: CanonicalSigClause): CanonicalAmount[] | undefined {
           ...(numerator.system ? { system: numerator.system } : {}),
           ...(numerator.code ? { code: numerator.code } : {}),
         },
-        denominator: quantity(duration.value, duration.unit, duration.comparator),
+        denominator: {
+          ...quantity(duration.value, duration.unit, duration.comparator),
+          ...(authoredPeriod?.system ? { system: authoredPeriod.system } : {}),
+          ...(authoredPeriod?.code ? { code: authoredPeriod.code } : {}),
+        },
       },
     },
   ];
