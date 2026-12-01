@@ -1944,7 +1944,7 @@ describe("connectorless PRN existing partial and resolved sites", () => {
   it.each([
     ["1 tab po prn pain behind left ear", "89644007", "22253000:363698007=89644007"],
     ["1 tab po เมื่อปวดเข่าซ้าย", undefined, "22253000"],
-    ["1 tab po เมื่อปวดหลังหูซ้าย", "89644007", "161891005:363698007=89644007"]
+    ["1 tab po เมื่อคันหูซ้าย", "89644007", "418363000:363698007=89644007"]
   ])("retains the existing connectorless interpretation in %s", (source, siteCode, reasonCode) => {
     const request = parseClauseState(source).prnReasonLookupRequest!;
     expect(request.locativeSiteCoding?.code).toBe(siteCode);
@@ -1965,5 +1965,101 @@ describe("connectorless PRN existing partial and resolved sites", () => {
     expect(parseSig(source).fhir[0].asNeededFor![0]).toMatchObject({
       text, coding: [{ code: "22253000" }]
     });
+  });
+});
+
+
+describe("registered articles in located PRN anatomy", () => {
+  it.each([
+    ["pain at the left knee", "left knee", "82169009", "ปวดที่เข่าซ้าย"],
+    ["pain in the left ear", "left ear", "89644007", "ปวดที่หูซ้าย"],
+    ["pain in the right knee", "right knee", "6757004", "ปวดที่เข่าขวา"],
+    ["pain at the left knee only", "left knee only", "82169009", "ปวดที่เข่าซ้ายเท่านั้น"],
+    ["the left knee pain", "left knee", "82169009", "ปวดที่เข่าซ้าย"]
+  ])("retains complete source and known anatomy in %s", (text, site, siteCode, thai) => {
+    const source = "1 tab po q6h prn " + text;
+    const request = parseClauseState(source).prnReasonLookupRequest!;
+    expect(request).toMatchObject({ text, sourceText: text, headCanonical: "pain",
+      locativeSiteCanonical: site, locativeSiteCoding: { code: siteCode } });
+    expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
+    const parsed = parseSig(source), reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
+    expect(reason).toMatchObject({ text, coding: [{ system: SNOMED, code: "22253000:363698007=" + siteCode }] });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      for (const style of ["short", "long"] as const) {
+        const th = normalized(input, "th", style);
+        expect(th).toContain(thai); expect(th.split(thai)).toHaveLength(2);
+        expect(th).not.toContain(text);
+        expect(normalized(input, "en", style)).toContain(text);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("retains the registered article in an inherited known-site reason", () => {
+    const source = "1 tab po q6h prn pain at left knee or the right knee";
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    const reasons = parsed.fhir[0].asNeededFor!;
+    expect(reasons).toMatchObject([
+      { text: "pain at left knee", coding: [{ code: "22253000:363698007=82169009" }] },
+      { text: "pain at the right knee", coding: [{ code: "22253000:363698007=6757004" }] }
+    ]);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const th = normalized(input, "th");
+      expect(th).toContain("ปวดที่เข่าซ้าย"); expect(th).toContain("ปวดที่เข่าขวา");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor).toEqual(reasons);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    ["pain at the left knee", "22253000:363698007=82169009", "ปวดที่เข่าซ้าย"],
+    ["pain at the left knee only", "22253000:363698007=82169009", "ปวดที่เข่าซ้ายเท่านั้น"],
+    ["itch on the right arm", "418363000:363698007=368209003", "คันที่แขนขวา"]
+  ])("translates the complete typed wire wording %s", (text, code, thai) => {
+    const source = wire({ ...oral, asNeededFor: [{ text, coding: [{ system: SNOMED, code }] }] });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const style of ["short", "long"] as const) {
+        expect(normalized(input, "th", style)).toContain(thai);
+        expect(normalized(input, "th", style).split(thai)).toHaveLength(2);
+        expect(normalized(input, "en", style)).toContain(text);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0]).toMatchObject({ text, coding: [{ code }] });
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each(["pain at the clinician-marked area", "pain at the unfamiliar left knee"])(
+    "preserves an opaque or qualified unresolved site in %s", text => {
+      const parsed = parseSig("1 tab po prn " + text), saved = JSON.stringify(parsed);
+      expect(parsed.fhir[0].asNeededFor![0]).toMatchObject({ text, coding: [{ code: "22253000" }] });
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)])
+        for (const locale of ["en", "th"]) expect(normalized(input, locale)).toContain(text);
+      expect(JSON.stringify(parsed)).toBe(saved);
+    });
+
+  it("preserves the exact complete reason provider before article interpretation", () => {
+    const text = "pain at the left knee", thai = "อาการที่คลินิกเลือก";
+    const parsed = parseSig("1 tab po prn " + text, { locale: "en", prnReasonMap: {
+      [text]: { text, coding: { system: "urn:clinic:reason", code: "selected" }, i18n: { th: thai } }
+    } });
+    expect(parsed.fhir[0].asNeededFor![0]).toMatchObject({ text, coding: [{ system: "urn:clinic:reason", code: "selected" }] });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(normalized(input, "th")).toContain(thai);
+      expect(normalized(input, "th")).not.toContain("เข่าซ้าย");
+    }
+  });
+
+  it("preserves an exact selected site definition including its article", () => {
+    const text = "pain at the clinic target";
+    const options = { siteCodeMap: {
+      "the clinic target": { text: "selected clinic target", coding: { system: SNOMED, code: "82169009", display: "Selected clinic target" } },
+      "clinic target": { text: "other clinic target", coding: { system: SNOMED, code: "6757004", display: "Other clinic target" } }
+    } };
+    const request = parseClauseState("1 tab po prn " + text, options).prnReasonLookupRequest!;
+    expect(request).toMatchObject({ text, sourceText: text, locativeSiteCanonical: "selected clinic target", locativeSiteCoding: { code: "82169009" } });
+    const parsed = parseSig("1 tab po prn " + text, options);
+    expect(parsed.fhir[0].asNeededFor![0]).toMatchObject({ text, coding: [{ code: "22253000:363698007=82169009" }] });
   });
 });
