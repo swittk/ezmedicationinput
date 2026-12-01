@@ -1227,3 +1227,38 @@ describe("selected lexer provider fallback", () => {
     expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
   });
 });
+
+
+describe("selected provider action entry", () => {
+  const locale = "qg-Clinic";
+  const registerActionProvider = () => {
+    const english = getMedicationLexerLocalePack("en")!;
+    registerMedicationLexerLocalePack({ ...english, locale: "qg",
+      apply: (tokens, input) => english.apply(tokens.map(token =>
+        token.lower === "qshake" ? { ...token, canonical: "shake" } : token), input)
+    });
+  };
+
+  it("retains selected action meaning, its container and original source offsets", () => {
+    registerActionProvider();
+    const source = "qshake bottle", baseOffset = 17;
+    expect(inferMedicationLocale(source)).toBe("en");
+    const frames = parseInstructionActions(source, baseOffset, { locale });
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toMatchObject({ predicate: { lemma: "shake" }, force: AdviceForce.Sequence,
+      sourceText: source, span: { start: baseOffset, end: baseOffset + source.length } });
+    expect(frames[0].polarity).toBeUndefined();
+    expect(frames[0].args[0]).toMatchObject({ role: AdviceArgumentRole.Container, text: "bottle",
+      coding: { system: "http://snomed.info/sct", code: "68276009" } });
+  });
+
+  it("keeps provider selection local while retaining ordinary negation and detected Thai", () => {
+    registerActionProvider();
+    expect(parseInstructionActions("qshake bottle", 0, { locale: "en" })).toEqual([]);
+    expect(parseInstructionActions("Do not shake bottle", 0, { locale }))
+      .toMatchObject([{ predicate: { lemma: "shake" }, polarity: "negate" }]);
+    const thai = "ห้ามเคี้ยวแคปซูล";
+    expect(parseInstructionActions(thai, 0, { locale }))
+      .toMatchObject([{ predicate: { lemma: "chew" }, polarity: "negate", sourceText: thai }]);
+  });
+});
