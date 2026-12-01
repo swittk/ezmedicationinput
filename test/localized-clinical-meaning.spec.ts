@@ -1640,3 +1640,49 @@ describe("complete authored site wording before code fallback", () => {
       }
     });
 });
+
+
+describe("registered use conditional reason leads", () => {
+  it.each([
+    ["use if", "the patient has pain behind left ear", true],
+    ["use when", "the patient has pain at left ear", false],
+  ] as const)("retains a complete located predicate after %s", (lead, text, spatial) => {
+    const source = "1 tab po " + lead + " " + text;
+    const parsed = parseSig(source, { locale: "en" }), reason = parsed.fhir[0].asNeededFor![0];
+    expect(reason).toMatchObject({ text, coding: [{ system: SNOMED, code: "22253000:363698007=89644007" }] });
+    if (spatial) expect(parseBodySiteSpatialRelationExtension(reason)).toMatchObject({
+      relationText: "behind", targetCoding: { code: "89644007" }, sourceText: "behind left ear"
+    });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), row = projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0];
+      expect(row.asNeededFor![0]).toEqual(reason);
+      expect(row.doseAndRate![0].doseQuantity).toMatchObject({ value: 1 });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("retains the dosage site after a complete known use-when symptom", () => {
+    const parsed = parseSig("Apply 1 FTU use when itchy to left knee", { locale: "en" });
+    expect(parsed.input).toBe("Apply 1 FTU use when itchy to left knee");
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.asNeededFor![0].text).toBe("itch");
+      expect(row.asNeededFor![0].coding![0].code).toBe("418363000:363698007=82169009");
+      expect(row.site?.text).toBe("left knee");
+      expect(row.doseAndRate![0].doseQuantity).toMatchObject({ value: 1, unit: "FTU" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each(["use if", "use when"])("retains unknown predicate wording after %s", lead => {
+    const text = "the patient has unfamiliar pain behind left ear";
+    const reason = parseSig("1 tab po " + lead + " " + text).fhir[0].asNeededFor![0];
+    expect(reason.text).toBe(text); expect(reason.coding).toBeUndefined();
+  });
+  it("keeps the exact selected whole reason before conditional composition", () => {
+    const text = "the patient has pain behind left ear";
+    const parsed = parseSig("1 tab po use if " + text, { prnReasonMap: {
+      [text]: { text, coding: { system: "urn:clinic:symptoms", code: "complete-choice" } }
+    } });
+    expect(parsed.fhir[0].asNeededFor![0]).toMatchObject({ text,
+      coding: [{ system: "urn:clinic:symptoms", code: "complete-choice" }] });
+  });
+});

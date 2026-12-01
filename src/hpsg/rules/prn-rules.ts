@@ -768,6 +768,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const nextLeadLower = nextLead && !context.state.consumed.has(nextLead.index)
       ? normalizeTokenLower(nextLead)
       : undefined;
+    let hasConditionalReasonLead = Boolean(contextualLead) || PRN_STANDALONE_REASON_LEADS.has(leadLower);
     if (contextualLead) {
       if (
         previousTokensEndNegatedDirectivePrefix(context, start) ||
@@ -780,6 +781,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // not itself governed by a preceding negative/modal safety directive.
       // `should not use if ...` must remain a scoped safety action.
       if (previousTokensEndDirectivePrefix(context, start)) return [];
+      hasConditionalReasonLead = hasConditionalReasonLead || PRN_STANDALONE_REASON_LEADS.has(nextLeadLower);
       tokens.push(nextLead);
       cursor = start + 2;
     } else if (PRN_STANDALONE_REASON_LEADS.has(leadLower)) {
@@ -828,7 +830,6 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     } else if (!PRN_LEADS.has(leadLower)) {
       return [];
     }
-    let hasConditionalReasonLead = Boolean(contextualLead) || PRN_STANDALONE_REASON_LEADS.has(leadLower);
     while (cursor < context.limit) {
       const leadIn = context.tokens[cursor];
       if (!leadIn || context.state.consumed.has(leadIn.index)) {
