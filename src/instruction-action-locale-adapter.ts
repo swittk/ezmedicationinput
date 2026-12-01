@@ -98,6 +98,8 @@ export interface InstructionActionLocaleAdapter {
   composeAttributiveSite?(head: string, qualifiers: readonly string[], source: string): string;
   /** Realize registered nominal modifiers outside a translated anatomical head. */
   bodySiteNominalModifiers?(head: string, modifiers: readonly string[]): string;
+  /** Registered wording for an already recognized anatomy; this does not admit input aliases. */
+  bodySiteTranslation?(text: string, code?: string): string | undefined;
   bodySiteRestriction?(input: BodySiteRestrictionRealizationInput): string | undefined;
   bodySiteObject?(features: BodySiteFeatureStructure): string;
   bodySiteDisplay?(features: BodySiteFeatureStructure): string;

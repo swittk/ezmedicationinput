@@ -2,6 +2,7 @@
 
 import { ROUTE_TEXT, findPrnReasonDefinitionByCoding } from "../../maps";
 import { resolveSymptomDefinition } from "../../symptom-terminology";
+import { inferMedicationLocale } from "../../locale-detection";
 import { getBodySiteText } from "../../body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "../../snomed-postcoordination";
 import { SNOMED_SYSTEM } from "../../snomed";
@@ -12,13 +13,13 @@ import { canonicalClauseHasAdministrationSemantics } from "../../ir";
 import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type LocalizedTimingGrammar } from "../../localized-timing";
 
 import { appendClinicalConditionText, type SigLongContext, type SigDoseScope } from "../../i18n";
-import { getLocalizedCanonicalPrnReasonText } from "../../prn";
+import { getLocalizedCanonicalPrnReasonText, resolveLocatedPrnWording } from "../../prn";
 
 import { findAdditionalInstructionDefinitionByCoding } from "../../advice";
 import { getPrimitiveTranslation } from "../../fhir-translations";
 import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
-import { baseLanguageTag, quantityComparatorText } from "../../localization";
+import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction } from "../../body-site-grammar";
@@ -734,7 +735,7 @@ function renderSpatialSiteEnglish(
 /** Complete authored wording stays intact; an omitted coded site remains visible. */
 function realizeGeneratedPrnReasonEnglish(
   reason: CanonicalPrnReasonExpr, localizedText: string | undefined,
-  renderedSiteText?: string, renderedSiteCoding?: FhirCoding
+  renderedSiteText?: string, renderedSiteCoding?: FhirCoding, locale = "en"
 ): string | undefined {
   const coding = reason.coding;
   const system = coding?.system ?? SNOMED_SYSTEM;
@@ -743,12 +744,23 @@ function realizeGeneratedPrnReasonEnglish(
   const definition = (coding?.code ? findPrnReasonDefinitionByCoding(system, findingSite?.focusCode ?? coding.code) : undefined) ??
     (reason.text ? resolveSymptomDefinition(reason.text) : undefined);
   const display = definition?.text ?? definition?.coding?.display;
+  const wording = resolveLocatedPrnWording(reason, localizedText);
+  let composed = localizedText;
+  if (wording?.symptom && localizedText && inferMedicationLocale(localizedText, "en") !== "en" &&
+      !localizedValue(reason.i18n, locale) && !localizedValue(coding?.i18n, locale)) {
+    const head = wording.symptom.i18n?.en ?? wording.symptom.text ?? wording.symptom.coding?.display;
+    const site = wording.spatialRelation
+      ? renderSpatialSiteEnglish(wording.spatialRelation, DEFAULT_ROUTE_GRAMMAR, undefined, ENGLISH_COURSE)?.text
+      : "at " + wording.site.displayText;
+    if (head && site) composed = head.charAt(0).toLowerCase() + head.slice(1) + " " + site;
+  }
+  if (wording?.coversSpatialRelation) return composed;
   // Selected wording may add severity without naming its coded anatomy.
   // Registered site identity, including laterality, establishes coverage.
   if (findingSite && !reason.spatialRelation && localizedText &&
       bodySiteWordingIncludesTarget(localizedText, { system: SNOMED_SYSTEM, code: findingSite.siteCode }))
     return localizedText;
-  const text = localizedText ?? (display ? display.charAt(0).toLowerCase() + display.slice(1) : undefined);
+  const text = composed ?? (display ? display.charAt(0).toLowerCase() + display.slice(1) : undefined);
   if (!text) return undefined;
   const spatial = reason.spatialRelation;
   let site = spatial?.sourceText ?? renderSpatialSiteEnglish(spatial, DEFAULT_ROUTE_GRAMMAR, undefined, ENGLISH_COURSE)?.text;
@@ -1010,9 +1022,9 @@ function shouldSuppressRoutePhrase(
 
 function realizeTriggeredPrnReasonEnglish(
   reason: CanonicalPrnReasonExpr, localizedText: string | undefined,
-  renderedSiteText?: string, renderedSiteCoding?: FhirCoding
+  renderedSiteText?: string, renderedSiteCoding?: FhirCoding, locale = "en"
 ): string | undefined {
-  const text = realizeGeneratedPrnReasonEnglish(reason, localizedText, renderedSiteText, renderedSiteCoding);
+  const text = realizeGeneratedPrnReasonEnglish(reason, localizedText, renderedSiteText, renderedSiteCoding, locale);
   if (reason.triggerPhase === "onset")
     return text ? "at onset of " + text : "as needed (onset reason needs review)";
   return text ? "as needed for " + text : undefined;
@@ -1167,7 +1179,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
       : clause.prn.reason?.triggerPhase === "onset";
     const reason = getLocalizedCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons, locale, undefined,
       (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
-        item, text, sitePart, renderedSite?.wordingCoding));
+        item, text, sitePart, renderedSite?.wordingCoding, locale));
     if (reason) {
       parts.push(hasOnset ? reason : `PRN ${reason}`);
     } else {
@@ -1285,7 +1297,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     : clause.prn?.reason?.triggerPhase === "onset";
   const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, locale, undefined,
     (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
-        item, text, sitePart, renderedSite?.wordingCoding));
+        item, text, sitePart, renderedSite?.wordingCoding, locale));
   const asNeededPart = clause.prn?.enabled
     ? hasOnset ? reason : reason ? `as needed for ${reason}` : "as needed"
     : undefined;

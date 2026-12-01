@@ -1,10 +1,19 @@
 import { getInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
-import { CanonicalPrnReasonExpr } from "./types";
+import { CanonicalPrnReasonExpr, type BodySiteSpatialRelation, type SymptomDefinition } from "./types";
 import { baseLanguageTag, localizedValue } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
-import { joinLocalizedTokens } from "./locale-realization";
-import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N } from "./hpsg/lexical-classes";
+import { joinLocalizedTokens, localeRealizationProfile } from "./locale-realization";
+import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, PRN_REASON_SITE_CONNECTORS } from "./hpsg/lexical-classes";
 import { lexInput } from "./lexer/lex";
+import { DEFAULT_SYMPTOM_ENTRIES, normalizeSymptomKey, resolveSymptomDefinition } from "./symptom-terminology";
+import { resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
+import { bodySiteWordingIncludesTarget } from "./body-site-target";
+import { getBodySiteText } from "./body-site-lookup";
+import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
+import { getBodySiteRelationRealization, getRelationLocaleLexemeAliases, normalizeBodySiteRelation } from "./relation-terminology";
+import { medicationConditionLexicalFeatures } from "./medication-condition";
+import { SNOMED_SYSTEM } from "./snomed";
+
 
 export function getCanonicalPrnReasonText(reason: CanonicalPrnReasonExpr | undefined): string | undefined {
   return reason?.text ?? reason?.coding?.display;
@@ -96,4 +105,135 @@ export function getLocalizedCanonicalPrnReasonText(
   if (texts.length === 2) return joinLocalizedTokens(locale, [texts[0], joiner, texts[1]]);
   const head = texts.slice(0, -1).join(", ");
   return joinLocalizedTokens(locale, [head, joiner, texts[texts.length - 1]]);
+}
+
+
+export interface LocatedPrnWording {
+  symptom?: SymptomDefinition;
+  site: ResolvedBodySitePhrase;
+  spatialRelation?: BodySiteSpatialRelation;
+  coversSpatialRelation: boolean;
+}
+
+/** Check complete constituent wording against typed finding facts. Unknown
+ * heads remain authored text; a Coding alone never proves that text's meaning. */
+export function resolveLocatedPrnWording(
+  reason: CanonicalPrnReasonExpr, text: string | undefined
+): LocatedPrnWording | undefined {
+  if (!text) return undefined;
+  const coding = reason.coding;
+  const finding = (coding?.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM
+    ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
+  const targetCoding = finding ? { system: SNOMED_SYSTEM, code: finding.siteCode }
+    : reason.spatialRelation?.targetCoding;
+  if (!targetCoding?.code || (targetCoding.system ?? SNOMED_SYSTEM) !== SNOMED_SYSTEM) return undefined;
+  const focusCode = finding?.focusCode ?? coding?.code;
+  const focusSystem = coding?.system ?? SNOMED_SYSTEM;
+  const locale = inferMedicationLocale(text, "en");
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  const separator = localeRealizationProfile(locale).tokenSeparator;
+  const source = normalizeSymptomKey(text);
+  const stateText = (value: string): string => {
+    for (const prefix of medicationConditionLexicalFeatures(locale).stateLeads)
+      value = value.replace(prefix, "").trim();
+    return value;
+  };
+  const symptom = (head: string): SymptomDefinition | undefined => {
+    const definition = resolveSymptomDefinition(head) ?? resolveSymptomDefinition(stateText(head));
+    return definition?.coding?.code && definition.coding.code === focusCode &&
+      (definition.coding.system ?? SNOMED_SYSTEM) === focusSystem ? definition : undefined;
+  };
+  const remainder = (value: string, part: string, first: boolean): string | undefined => {
+    const edge = first ? part + separator : separator + part;
+    return first ? value.startsWith(edge) ? value.slice(edge.length).trim() : undefined
+      : value.endsWith(edge) ? value.slice(0, value.length - edge.length).trim() : undefined;
+  };
+  const knownTargetText = getBodySiteText(targetCoding);
+  const knownTarget = knownTargetText ? resolveBodySitePhrase(knownTargetText) : undefined;
+  const translatedTarget = knownTarget && adapter.bodySiteTranslation?.(knownTarget.displayText, knownTarget.coding?.code);
+  const connectors = new Set(PRN_REASON_SITE_CONNECTORS);
+  for (const [surface, canonical] of getRelationLocaleLexemeAliases(locale))
+    if (PRN_REASON_SITE_CONNECTORS.has(canonical)) connectors.add(surface);
+  const targetMatches = (site: ResolvedBodySitePhrase): boolean => {
+    const actual = site.coding ?? site.spatialRelation?.targetCoding;
+    return Boolean(actual?.code && bodySiteWordingIncludesTarget(site.displayText, targetCoding, actual));
+  };
+  const location = (value: string): ResolvedBodySitePhrase | undefined => {
+    for (const connector of connectors) {
+      const rest = remainder(value, connector, true);
+      if (rest) { value = rest; break; }
+    }
+    const resolved = resolveBodySitePhrase(value, undefined, { allowTerminalModifierInheritance: true });
+    if (resolved && targetMatches(resolved)) return resolved;
+    // A registered output label can prove supplied wire wording without
+    // adding that label to the SIG input vocabulary.
+    return knownTarget && targetMatches(knownTarget) && translatedTarget &&
+      normalizeSymptomKey(translatedTarget) === value ? knownTarget : undefined;
+  };
+  const result = (head: string, site: ResolvedBodySitePhrase, spatial = site.spatialRelation): LocatedPrnWording => {
+    const supplied = reason.spatialRelation;
+    const suppliedTarget = supplied?.targetText ? location(normalizeSymptomKey(supplied.targetText)) : undefined;
+    const suppliedTargetCoding = suppliedTarget?.coding ?? suppliedTarget?.spatialRelation?.targetCoding ??
+      (!supplied?.targetText ? supplied?.targetCoding : undefined);
+    const relationKey = (value: string) => normalizeBodySiteRelation(value) ?? normalizeSymptomKey(value);
+    const covers = !supplied || Boolean(spatial && suppliedTargetCoding?.code &&
+      relationKey(spatial.relationText) === relationKey(supplied.relationText) &&
+      bodySiteWordingIncludesTarget(site.displayText, suppliedTargetCoding, site.coding ?? spatial.targetCoding));
+    return { symptom: symptom(head), site, spatialRelation: spatial, coversSpatialRelation: covers };
+  };
+  const entry = DEFAULT_SYMPTOM_ENTRIES.find(value =>
+    value.definition.coding?.code === focusCode &&
+    (value.definition.coding?.system ?? SNOMED_SYSTEM) === focusSystem);
+  if (entry) {
+    const predicate = stateText(source);
+    for (const term of entry.terms) {
+      const key = normalizeSymptomKey(term);
+      for (const first of [true, false]) {
+        const rest = remainder(predicate, key, first);
+        if (!rest) continue;
+        const site = location(rest);
+        if (site) return result(key, site);
+      }
+    }
+  }
+  if (!knownTarget || !targetMatches(knownTarget)) return undefined;
+  // The complementary direction covers a qualified/opaque head and a complete
+  // registered location. It proves only location coverage, never that head.
+  const targets = new Map<string, ResolvedBodySitePhrase>();
+  const addTarget = (site: ResolvedBodySitePhrase): void => {
+    targets.set(site.displayText, site); targets.set(site.englishObjectText, site);
+    const translated = adapter.bodySiteTranslation?.(site.displayText, site.coding?.code);
+    if (translated) targets.set(translated, site);
+  };
+  addTarget(knownTarget);
+  const supplied = reason.spatialRelation;
+  if (supplied?.targetText) {
+    const selected = location(normalizeSymptomKey(supplied.targetText));
+    if (selected) addTarget(selected);
+  }
+  const spans: Array<{ text: string; site: ResolvedBodySitePhrase; spatial?: BodySiteSpatialRelation }> = [];
+  if (supplied) {
+    const realization = getBodySiteRelationRealization(supplied.relationText, locale);
+    if (realization) for (const [target, site] of targets) {
+      const value = realization.strategy === "suffix"
+        ? joinLocalizedTokens(locale, [target, realization.surface])
+        : realization.strategy === "partitive"
+          ? adapter.bodySiteSpatialText?.(realization.surface, target, "modifier")
+          : joinLocalizedTokens(locale, [realization.surface, target]);
+      if (value) spans.push({ text: value, site, spatial: {
+        relationText: supplied.relationText, relationCoding: supplied.relationCoding,
+        targetText: site.displayText, targetCoding: site.coding?.code ? {
+          code: site.coding.code, system: site.coding.system, display: site.coding.display
+        } : undefined
+      } });
+    }
+  } else for (const [target, site] of targets) {
+    for (const connector of connectors) spans.push({ text: joinLocalizedTokens(locale, [connector, target]), site });
+    spans.push({ text: target, site });
+  }
+  for (const span of spans) for (const first of [true, false]) {
+    const rest = remainder(source, normalizeSymptomKey(span.text), first);
+    if (rest) return result(rest, span.site, span.spatial);
+  }
+  return undefined;
 }

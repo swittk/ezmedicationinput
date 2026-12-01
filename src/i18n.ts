@@ -28,7 +28,7 @@ import {
   frequencyDisplay, registeredMethodManner
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
-import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX } from "./instruction-action-locale-adapter";
+import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import {
@@ -58,9 +58,8 @@ import {
   normalizeBodySiteKey, splitBodySiteLaterality,
   WORD_FREQUENCIES, ROUTE_TEXT
 } from "./maps";
-import { getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText } from "./prn";
+import { getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording } from "./prn";
 import { resolveSymptomDefinition } from "./symptom-terminology";
-import { medicationConditionLexicalFeatures } from "./medication-condition";
 import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
@@ -393,6 +392,9 @@ function createThaiLocalization(): SigLocalization {
 }
 
 registerSigLocalization(createThaiLocalization());
+registerInstructionActionLocaleAdapter({
+  ...getInstructionActionLocaleAdapter("th"), bodySiteTranslation: translateSiteThai
+});
 const THAI_NATIVE_RENDERING: NativeClauseRendering = {
   course: THAI_COURSE,
   long: formatLongThai, short: formatShortThai, timing: THAI_CLAUSE_TIMING,
@@ -1905,24 +1907,22 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, renderedSiteText
   const coding = reason.coding;
   const findingSite = (coding?.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM
     ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
-  // A typed source span can establish a stock symptom plus its spatial tail.
-  // Other untranslatable authored qualifiers retain their complete wording.
-  const spatialSource = reason.spatialRelation?.sourceText?.trim();
-  const sourceHead = sourceText && spatialSource && sourceText.endsWith(spatialSource)
-    ? sourceText.slice(0, sourceText.length - spatialSource.length).trim() : undefined;
-  let sourceHeadDefinition = sourceHead && resolveSymptomDefinition(sourceHead);
-  if (!sourceIsThai && !translated && sourceHead && !sourceHeadDefinition) {
-    // The typed spatial tail already selects its head. Reuse the registered
-    // state lead on that head without reconstructing a located source phrase.
-    let stateHead = sourceHead;
-    for (const prefix of medicationConditionLexicalFeatures("th").stateLeads) {
-      stateHead = stateHead.replace(prefix, "").trim();
+  const wording = resolveLocatedPrnWording(reason, text);
+  let composedWording = false;
+  if (wording?.symptom && !sourceIsThai && !translated) {
+    const head = wording.symptom.conditionI18n?.th ?? wording.symptom.i18n?.th;
+    const site = wording.spatialRelation
+      ? translateSpatialSiteThai(undefined, wording.spatialRelation)
+      : translateSiteThai(wording.site.displayText, wording.site.coding?.code);
+    if (head && site) {
+      text = head + (wording.spatialRelation ? "" : "ที่") + site;
+      composedWording = true;
     }
-    sourceHeadDefinition = resolveSymptomDefinition(stateHead);
   }
+  if (wording?.coversSpatialRelation) return text;
   const authoredQualifier = sourceText && !resolveSymptomDefinition(sourceText) &&
-    !sourceHeadDefinition;
-  if (coding?.code) {
+    !wording?.symptom;
+  if (coding?.code && !composedWording) {
     const definition = findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(
       coding.system ?? "http://snomed.info/sct",
       coding.code
@@ -1966,9 +1966,6 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, renderedSiteText
   if (!text) return text;
   const spatial = translateSpatialSiteThai(undefined, reason.spatialRelation);
   if (spatial) {
-    // A retained complete source already expresses its owned spatial tail,
-    // even when its selected head has no complete Thai translation.
-    if (text === sourceText && sourceHead !== undefined) return text;
     return text.includes(spatial) ? text : text + spatial;
   }
   if (findingSite) {

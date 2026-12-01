@@ -1224,7 +1224,8 @@ describe("registered symptom predicates before located-reason composition", () =
       system: SNOMED, code: siteCode ? "22253000:363698007=" + siteCode : "22253000"
     });
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
-      expect(normalized(input, "en")).toContain(text);
+      expect(normalized(input, "en")).toContain(siteCode ? "pain at left ear" : text);
+      if (siteCode) expect(normalized(input, "en")).not.toContain(text);
       expect(normalized(input, "th")).toContain(text);
       expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
     }
@@ -1235,7 +1236,7 @@ describe("registered symptom predicates before located-reason composition", () =
 
 describe("registered state leads on located symptom heads", () => {
   it.each([
-    { text: "the patient has pain at left ear", site: "left ear", code: "22253000:363698007=89644007", thai: "the patient has pain at left ear" },
+    { text: "the patient has pain at left ear", site: "left ear", code: "22253000:363698007=89644007", thai: "ปวดที่หูซ้าย" },
     { text: "the patient has pain behind left ear", site: "behind left ear", code: "22253000:363698007=89644007", thai: "ปวดด้านหลังหูซ้าย", spatial: true },
     { text: "the patient has pain at clinician-marked area", site: "clinician marked area", code: "22253000", thai: "the patient has pain at clinician-marked area" }
   ])("preserves the known focus and actual site in $text", ({ text, site, code, thai, spatial }) => {
@@ -1362,6 +1363,154 @@ describe("registered state leads on located symptom heads", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
+});
+
+describe("complete registered located PRN wording", () => {
+  it("preserves a recognized finer location rather than replacing it with its coded parent", () => {
+    const foot = resolveBodySitePhrase("left foot")!.coding!;
+    const text = "pain at left heel";
+    const source = wire({ ...oral, asNeededFor: [{ text, coding: [{
+      system: SNOMED, code: "22253000:363698007=" + foot.code
+    }] }] });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      expect(normalized(input, "th")).toContain("ปวดที่ส้นเท้าซ้าย");
+      expect(normalized(input, "th").split("ส้นเท้าซ้าย")).toHaveLength(2);
+      expect(normalized(input, "en")).toContain(text);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it("keeps an independently supplied finer spatial target beside known broader source wording", () => {
+    const foot = resolveBodySitePhrase("left foot")!.coding!;
+    const text = "ปวดด้านหลังเท้าซ้าย";
+    const source = wire({ ...oral, asNeededFor: [{
+      text, coding: [{ system: SNOMED, code: "22253000:363698007=" + foot.code }],
+      extension: [buildBodySiteSpatialRelationExtension({
+        relationText: "behind", targetText: "left heel", targetCoding: foot
+      })!]
+    }] });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      const en = normalized(input, "en"), th = normalized(input, "th");
+      expect(en).toContain("pain behind the left foot");
+      expect(en).toContain("behind the left heel");
+      expect(en.split("left heel")).toHaveLength(2);
+      expect(th).toContain(text); expect(th).toContain("ด้านหลังส้นเท้าซ้าย");
+      expect(parseBodySiteSpatialRelationExtension(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0]))
+        .toMatchObject({ relationText: "behind", targetText: "left heel", targetCoding: { code: foot.code } });
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it("uses another registered symptom and retains an independently supplied relation", () => {
+    const text = "itching at left knee";
+    const source = wire({ ...oral, asNeededFor: [{
+      text, coding: [{ system: SNOMED, code: "418363000:363698007=82169009" }],
+      extension: [buildBodySiteSpatialRelationExtension({
+        relationText: "behind", targetText: "left knee",
+        targetCoding: { system: SNOMED, code: "82169009" }
+      })!]
+    }] });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      const th = normalized(input, "th"), en = normalized(input, "en");
+      expect(th).toContain("คันที่เข่าซ้าย"); expect(th).toContain("ด้านหลังเข่าซ้าย");
+      expect(th.split("ด้านหลังเข่าซ้าย")).toHaveLength(2);
+      expect(en).toContain(text); expect(en).toContain("behind the left knee");
+      expect(parseBodySiteSpatialRelationExtension(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0]))
+        .toMatchObject({ relationText: "behind", targetCoding: { code: "82169009" } });
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each([
+    ["pain at left knee", "ปวดที่เข่าซ้าย", "82169009"],
+    ["pain in right knee", "ปวดที่เข่าขวา", "6757004"],
+    ["pain at both knees", "ปวดที่เข่าทั้งสองข้าง", "36701003"],
+    ["the patient has pain at left ear", "ปวดที่หูซ้าย", "89644007"],
+    ["behind left ear pain", "ปวดด้านหลังหูซ้าย", "89644007"]
+  ])("translates the completely known source %s without changing its facts", (text, thai, siteCode) => {
+    const parsed = parseSig("1 tab po when " + text, { locale: "en" });
+    const reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
+    expect(reason).toMatchObject({ text, coding: [{ code: "22253000:363698007=" + siteCode }] });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      for (const style of ["short", "long"] as const) {
+        const output = normalized(input, "th", style);
+        expect(output).toContain(thai);
+        expect(output.split(thai)).toHaveLength(2);
+        expect(output).not.toContain(text);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    ["pain at left knee", "ปวดที่เข่าซ้าย", "pain at left knee", "82169009"],
+    ["ปวดที่เข่าซ้าย", "ปวดที่เข่าซ้าย", "pain at left knee", "82169009"],
+    ["มีอาการปวดที่หูซ้าย", "มีอาการปวดที่หูซ้าย", "pain at left ear", "89644007"],
+    ["pain at left knee only", "ปวดที่เข่าซ้ายเท่านั้น", "pain at left knee only", "82169009"]
+  ])("realizes fresh typed locative reason %s in both languages", (text, thai, english, siteCode) => {
+    const source = wire({ ...oral, asNeededFor: [{ text, coding: [{ system: SNOMED, code: "22253000:363698007=" + siteCode }] }] });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const style of ["short", "long"] as const) {
+        expect(normalized(input, "th", style)).toContain(thai);
+        const en = normalized(input, "en", style);
+        expect(en).toContain(english); expect(en.split(english)).toHaveLength(2);
+        if (text !== english) expect(en).not.toContain(text);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0].text).toBe(text);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0].coding![0].code).toBe("22253000:363698007=" + siteCode);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each([
+    ["Pain behind Left Ear", undefined, "ปวดด้านหลังหูซ้าย"],
+    ["Pain behind Left Ear", "behind left ear", "ปวดด้านหลังหูซ้าย"],
+    ["behind left ear pain", undefined, "ปวดด้านหลังหูซ้าย"],
+    ["ปวดด้านหลังหูซ้าย", undefined, "ปวดด้านหลังหูซ้าย"],
+    ["unfamiliar pain behind left ear", undefined, "unfamiliar pain behind left ear"]
+  ])("recognizes complete spatial wording %s independently of optional sourceText %s", (text, sourceText, thai) => {
+    const relation = { relationText: "behind", targetText: "left ear", targetCoding: { system: SNOMED, code: "89644007" }, ...(sourceText ? { sourceText } : {}) };
+    const source = wire({ ...oral, asNeededFor: [{
+      text, ...(text.startsWith("unfamiliar") ? {} : { coding: [{ system: SNOMED, code: "22253000:363698007=89644007" }] }),
+      extension: [buildBodySiteSpatialRelationExtension(relation)!]
+    }] });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const style of ["short", "long"] as const) {
+        const th = normalized(input, "th", style);
+        expect(th).toContain(thai); expect(th.split(thai)).toHaveLength(2);
+        if (text.startsWith("unfamiliar")) expect(th).not.toContain("หูซ้าย");
+        else expect(th.split("หูซ้าย")).toHaveLength(2);
+        const en = normalized(input, "en", style);
+        if (text === "ปวดด้านหลังหูซ้าย") {
+          expect(en).toContain("pain behind the left ear");
+          expect(en).not.toContain(text);
+        }
+      }
+      expect(parseBodySiteSpatialRelationExtension(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0])).toMatchObject(relation);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each([
+    ["severe pain at left knee", "22253000:363698007=82169009"],
+    ["pain at clinician-marked area", "22253000"],
+    ["itch at left knee", "22253000:363698007=82169009"],
+    ["pain at right knee", "22253000:363698007=82169009"]
+  ])("retains unmatched or conflicting authored wording %s", (text, code) => {
+    const source = wire({ ...oral, asNeededFor: [{ text, coding: [{ system: SNOMED, code }] }] });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      expect(normalized(input, "th")).toContain(text);
+      expect(normalized(input, "en")).toContain(text);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
 });
 
 
