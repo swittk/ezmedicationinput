@@ -11078,3 +11078,37 @@ describe("taking and inserting administration ownership", () => {
     expect(actions[0].args.find(argument => argument.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(1);
   });
 });
+
+
+describe("complete registered action objects", () => {
+  const options: ParseOptions = { instructionConceptMap: {
+    "eye protective dressing": { code: "clinic-eye-dressing", role: AdviceArgumentRole.Object,
+      display: "eye protective dressing", aliases: ["eye sterile protective dressing"] }
+  } };
+  it.each(["eye protective dressing", "eye sterile protective dressing"])(
+    "keeps the complete registered %s as a temporal complement", product => {
+      const source = "Wash hands after applying " + product;
+      const actions = parseInstructionActions(source, 0, options);
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
+      const parsed = parsePublicSig(source, options), before = JSON.stringify(parsed);
+      expect(parsed.fhirNext.renderedInstruction).toBe(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members.flatMap(member => member.syntax?.instructionGraph?.actions.map(
+          action => action.predicate.lemma) ?? [])).toEqual(["wash"]);
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+        expect(text).toContain("after"); expect(text).toContain(product);
+      }
+      expect(JSON.stringify(parsed)).toBe(before);
+    });
+
+  it("retains an explicit measured administration of the same registered object", () => {
+    const source = "Wash hands after applying 1 g of eye protective dressing";
+    const actions = parseInstructionActions(source, 0, options);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["wash", "apply"]);
+    expect(actions[0].args.some(argument => argument.role === AdviceArgumentRole.Amount)).toBe(false);
+    expect(actions[1].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Amount,
+      quantity: { value: 1, unit: "g" } }));
+  });
+});

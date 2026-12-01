@@ -46,6 +46,7 @@ const DEFAULT_CONCEPTS = (source.concepts as ConceptSource[]).map(normalizeDefin
 const DEFAULT_BY_CODE = new Map<string, MedicationInstructionConceptDefinition>();
 const DEFAULT_BY_CODING = new Map<string, MedicationInstructionConceptDefinition>();
 const DEFAULT_BY_ALIAS = new Map<string, MedicationInstructionConceptDefinition>();
+const DEFAULT_SPAN_BY_LEAD = new Map<string, number>();
 
 for (const definition of DEFAULT_CONCEPTS) {
   DEFAULT_BY_CODE.set(definition.code, definition);
@@ -59,12 +60,32 @@ for (const definition of DEFAULT_CONCEPTS) {
     ...flattenLocaleAliases(definition.localeAliases)
   ]) {
     const normalized = normalizeConceptSurface(alias);
-    if (normalized && !DEFAULT_BY_ALIAS.has(normalized)) DEFAULT_BY_ALIAS.set(normalized, definition);
+    if (normalized && !DEFAULT_BY_ALIAS.has(normalized)) {
+      DEFAULT_BY_ALIAS.set(normalized, definition);
+      const words = normalized.split(" ");
+      DEFAULT_SPAN_BY_LEAD.set(words[0], Math.max(DEFAULT_SPAN_BY_LEAD.get(words[0]) ?? 1, words.length));
+    }
   }
 }
 
 export function normalizeConceptSurface(value: string): string {
   return value.trim().toLowerCase().replace(/[{}]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Bound complete nominal arbitration by the same registered surfaces as exact lookup. */
+export function medicationInstructionConceptSpanLimit(lead: string, options?: ParseOptions): number {
+  let limit = DEFAULT_SPAN_BY_LEAD.get(lead) ?? 1;
+  const map = options?.instructionConceptMap;
+  if (!map) return limit;
+  for (const surface of Object.keys(map)) {
+    const input = map[surface];
+    for (const alias of [surface, input.code ?? "", ...(input.aliases ?? []),
+      ...flattenLocaleAliases(input.localeAliases)]) {
+      const words = normalizeConceptSurface(alias).split(" ");
+      if (words[0] === lead) limit = Math.max(limit, words.length);
+    }
+  }
+  return limit;
 }
 
 function cloneCoding(coding: FhirCoding | undefined): FhirCoding | undefined {

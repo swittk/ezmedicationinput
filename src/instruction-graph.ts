@@ -104,6 +104,7 @@ import { EVERY_INTERVAL_TOKENS, FREQUENCY_NUMBER_WORDS, FREQUENCY_SIMPLE_WORDS, 
 import {
   cloneMedicationInstructionConceptComponents,
   medicationInstructionConceptCodings,
+  medicationInstructionConceptSpanLimit,
   resolveMedicationInstructionConcept,
   getMedicationInstructionConcept
 } from "./instruction-concept-terminology";
@@ -2812,11 +2813,16 @@ function actionHasResolvedSiteBefore(
       if (start === directObjectStart) {
         // Complete registered products own an anatomical modifier: the eye in
         // "eye drops" is not a separate target for a bare temporal activity.
-        const nominal = resolveMedicationInstructionConcept(siteText, options);
+        let nominal = resolveMedicationInstructionConcept(siteText, options);
+        const nominalEnd = Math.min(parts.length,
+          start + medicationInstructionConceptSpanLimit(key(parts[start]), options));
+        let compoundText = siteText;
+        for (let end = index; end < nominalEnd && (!nominal || nominal.role === AdviceArgumentRole.Site); end++) {
+          compoundText += " " + key(parts[end]);
+          nominal = resolveMedicationInstructionConcept(compoundText, options);
+        }
         const extended = parts[index] && `${siteText} ${key(parts[index])}`;
-        const compound = extended ? resolveMedicationInstructionConcept(extended, options) : undefined;
         if (nominal && nominal.role !== AdviceArgumentRole.Site ||
-            compound && compound.role !== AdviceArgumentRole.Site ||
             productRouteHint(siteText) || extended && productRouteHint(extended)) continue;
       }
       return true;
