@@ -850,9 +850,16 @@ describe("procedural instruction graph", () => {
     expect(graph?.relations?.filter(relation => relation.kind === "if").map(relation => relation.toActionIndex))
       .toEqual([0, 1]);
     expect(graph?.coverage).toMatchObject({ opaqueCharacters: 0, complete: true, ratio: 1 });
-    expect(parsed.longText).toBe(
-      "หากฝันชัดเจนให้เอาแผ่นแปะออกก่อนนอน จากนั้นหากฝันชัดเจนให้แปะแผ่นใหม่ตอนเช้า."
-    );
+    const expected = "หากฝันชัดเจนให้เอาแผ่นแปะออกก่อนนอน จากนั้นหากฝันชัดเจนให้แปะแผ่นใหม่ตอนเช้า";
+    expect(parsed.longText).toBe(expected + ".");
+    const typed = structuredClone(graph!);
+    const sequence = typed.relations!.find(relation => relation.kind === AdviceRelation.Then)!;
+    delete sequence.text;
+    delete sequence.span;
+    const restored = parseInstructionGraphExtension(
+      JSON.parse(JSON.stringify([buildInstructionGraphExtension(typed)!]))
+    )!;
+    expect(realizeInstructionGraph(restored, "th")).toBe(expected);
   });
 
   it("keeps reconstitution quantities local to MIX instead of promoting them to the swallowed dose", () => {

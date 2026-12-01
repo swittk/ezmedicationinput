@@ -6959,7 +6959,12 @@ function realizeInstructionGraphInternal(
           output += `. ${text}`;
         }
         else {
-          const sequence = relationHasSemanticClass(explicitRelation?.kind, "sequence");
+          // A conjunction can carry the default sequence edge without authoring
+          // a temporal connective before the next action's repeated condition.
+          const coordinatedCondition = !node.understood && explicitRelation?.text &&
+            coordinationConnectorKind(normalizedInstructionSurface(explicitRelation.text)) === "conjunction" &&
+            !lexInput(explicitRelation.text).some(part => ACTION_SEQUENCE_MARKERS.has(key(part)));
+          const sequence = relationHasSemanticClass(explicitRelation?.kind, "sequence") && !coordinatedCondition;
           const sentence = !sequence && (previous.rowIndex !== undefined || node.rowIndex !== undefined);
           output += sequence ? localeAdapter.sequenceSeparator() : sentence ? ". " : "; ";
           const text = sentence && presentSentence
