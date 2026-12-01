@@ -618,6 +618,7 @@ function appendUnique<T>(left: T[] | undefined, right: T[] | undefined): T[] | u
 }
 
 function appendUniqueStructured<T>(left: T[] | undefined, right: T[] | undefined): T[] | undefined {
+  if (!left?.length && !right?.length) return undefined;
   const result: T[] = [];
   const seen = new Map<number, T[]>();
   for (const items of [left, right]) {
