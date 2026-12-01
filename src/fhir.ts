@@ -2200,6 +2200,7 @@ export function deserializeCanonicalContext(
           code: methodCoding.code,
           display: methodCoding.display,
           system: methodCoding.system,
+          _system: clonePrimitiveElement(methodCoding._system),
           _display: clonePrimitiveElement(methodCoding._display),
           i18n: getPrimitiveTranslations(methodCoding._display)
         }

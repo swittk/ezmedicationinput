@@ -14,6 +14,7 @@ import {
   BODY_SITE_SPATIAL_RELATION_CODINGS
 } from "./relation-terminology";
 import {
+  codingSystemWithSnomedDefault,
   SNOMED_CT_BILATERAL_QUALIFIER_CODE,
   SNOMED_CT_LEFT_QUALIFIER_CODE,
   SNOMED_CT_RIGHT_QUALIFIER_CODE,
@@ -180,18 +181,13 @@ const LATERALITY_TEXT_BY_CODE: Record<string, "left" | "right" | "both"> = {
 };
 
 
-/** A primitive annotation without a system scalar does not declare SNOMED identity. */
-export function bodySiteCodingSystem(coding: Pick<FhirCoding | FhirR6Coding, "system" | "_system"> | undefined): string | undefined {
-  return coding?.system ?? (coding?._system === undefined ? SNOMED_SYSTEM : undefined);
-}
-
 function toBodySiteCode(coding: FhirCoding | BodySiteCode | undefined): BodySiteCode | undefined {
   if (!coding?.code) {
     return undefined;
   }
   return {
     ...coding,
-    system: bodySiteCodingSystem(coding),
+    system: codingSystemWithSnomedDefault(coding),
     code: coding.code
   };
 }
@@ -371,7 +367,7 @@ function bodySiteCodeFromInput(
   const shouldParsePostcoordination =
     options?.postcoordination !== false &&
     options?.parsePostcoordination !== false;
-  if (!shouldParsePostcoordination || bodySiteCodingSystem(coding) !== SNOMED_SYSTEM) return coding;
+  if (!shouldParsePostcoordination || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return coding;
   const findingSite = parseSnomedFindingSitePostcoordinationCode(coding?.code);
   const siteCoding = findingSite ? {
     system: coding?.system ?? SNOMED_SYSTEM, code: findingSite.siteCode
@@ -394,7 +390,7 @@ function parsedPostcoordinationForInput(
   const shouldParse =
     options?.postcoordination !== false &&
     options?.parsePostcoordination !== false;
-  if (!shouldParse || bodySiteCodingSystem(originalCoding) !== SNOMED_SYSTEM) {
+  if (!shouldParse || codingSystemWithSnomedDefault(originalCoding) !== SNOMED_SYSTEM) {
     return {};
   }
   const findingSite = parseSnomedFindingSitePostcoordinationCode(originalCoding?.code);
@@ -432,8 +428,8 @@ function codeMatches(
   if (!right?.code) {
     return false;
   }
-  const leftSystem = bodySiteCodingSystem(left);
-  const rightSystem = bodySiteCodingSystem(right);
+  const leftSystem = codingSystemWithSnomedDefault(left);
+  const rightSystem = codingSystemWithSnomedDefault(right);
   return leftSystem !== undefined && left.code === right.code && leftSystem === rightSystem;
 }
 
@@ -629,8 +625,8 @@ export function buildBodySiteTopographicalModifierCoding(
   if (!canBuildTopographicalModifierPostcoordination(relation)) {
     return undefined;
   }
-  const targetSystem = bodySiteCodingSystem(relation.targetCoding);
-  const relationSystem = bodySiteCodingSystem(relation.relationCoding);
+  const targetSystem = codingSystemWithSnomedDefault(relation.targetCoding);
+  const relationSystem = codingSystemWithSnomedDefault(relation.relationCoding);
   if (targetSystem !== SNOMED_SYSTEM || relationSystem !== SNOMED_SYSTEM) {
     return undefined;
   }

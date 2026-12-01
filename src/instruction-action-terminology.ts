@@ -1,7 +1,7 @@
 import source from "./instruction-action-terminology.json";
 import { cloneLocaleAliases, flattenLocaleAliases, localizedConfig } from "./localization";
 import { shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { SNOMED_SYSTEM } from "./snomed";
+import { codingSystemWithSnomedDefault } from "./snomed";
 import {
   AdviceArgument,
   CanonicalMethodExpr,
@@ -40,15 +40,10 @@ const DEFAULT_SEPARABLE_BY_LEAD = new Map<string, Map<string, MedicationInstruct
 const DEFAULT_SPAN_BY_LEAD = new Map<string, number>();
 const DEFAULT_BY_METHOD = new Map<string, Map<string, MedicationInstructionActionDefinition>>();
 
-/** A primitive companion does not supply an absent code-system identity. */
-function methodCodingSystem(coding: FhirR6Coding): string | undefined {
-  return coding.system ?? (coding._system === undefined ? SNOMED_SYSTEM : undefined);
-}
-
 function sameMethodCoding(left: FhirR6Coding | undefined, right: FhirR6Coding): boolean {
-  const system = left && methodCodingSystem(left);
+  const system = left && codingSystemWithSnomedDefault(left);
   return Boolean(left?.code && left.code === right.code && system !== undefined &&
-    system === methodCodingSystem(right));
+    system === codingSystemWithSnomedDefault(right));
 }
 
 /** A shared generic method chooses its canonical action, not a specialized
@@ -63,7 +58,7 @@ function methodActionRank(definition: MedicationInstructionActionDefinition, cod
 
 function indexMethodCoding(coding: FhirCoding | undefined, definition: MedicationInstructionActionDefinition): void {
   if (!coding?.code) return;
-  const system = methodCodingSystem(coding);
+  const system = codingSystemWithSnomedDefault(coding);
   if (system === undefined) return;
   let byCode = DEFAULT_BY_METHOD.get(system);
   if (!byCode) DEFAULT_BY_METHOD.set(system, (byCode = new Map()));
@@ -513,7 +508,7 @@ export function resolveMedicationInstructionActionByMethod(
     const selected = fallback ?? external ?? externalFallback;
     if (selected !== undefined) return normalizeCustomDefinition(selected, customMap[selected]);
   }
-  const system = methodCodingSystem(coding);
+  const system = codingSystemWithSnomedDefault(coding);
   return system === undefined ? undefined : DEFAULT_BY_METHOD.get(system)?.get(coding.code);
 }
 

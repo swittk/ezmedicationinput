@@ -3386,6 +3386,9 @@ describe("round29 action scope and external graph preservation", () => {
           .toBe(unknown ? "Use 1 tablet." : "Chew 1 tablet.");
         expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].method?.coding).toEqual([coding]);
       }
+      const loaded = fromFhirDosage(row, { locale: "en", realizationMode: "normalized" });
+      expect(loaded.longText).toBe(unknown ? "Use 1 tablet." : "Chew 1 tablet.");
+      expect(loaded.meta.canonical.clauses[0].method?.coding?._system).toEqual(coding._system);
       expect(resolveMedicationInstructionActionByMethod(coding, { instructionActionMap: {
         "clinic chew": { code: "clinic-chew", display: "Clinic chew",
           administrationMethod: { system, code: "738992009" } }
