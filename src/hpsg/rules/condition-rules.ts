@@ -643,8 +643,12 @@ function withholdingDoseTarget(
     else {
       delete target.site;
       const qualified: typeof selectors = [];
-      for (const selector of selectors.length ? selectors : [{}])
-        for (const site of sites) qualified.push({ ...selector, site });
+      for (const selector of selectors.length ? selectors : [{}]) {
+        // A shared locative fills missing anatomy; a named member keeps its
+        // own site paired with its amount and clock exactly once.
+        if (selector.site) qualified.push(selector);
+        else for (const site of sites) qualified.push({ ...selector, site });
+      }
       selectors = qualified;
     }
   }
