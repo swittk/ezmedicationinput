@@ -800,12 +800,17 @@ function formatSite(
   words: CourseLanguage = ENGLISH_COURSE
 ): RenderedBodySite | undefined {
   let text = clause.site?.text?.trim();
+  let resolvedSite = text ? resolveBodySitePhrase(text) : undefined;
   const spatial = clause.site?.spatialRelation;
   const targetText = (spatial ? resolveBodySiteSpatialTargetText(spatial) : undefined)?.trim();
   const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar, clause.site?.administrationTargetCount, words);
   const spatialSite = renderedSpatialSite?.text;
-  if (!text || targetText && text.toLowerCase() === targetText.toLowerCase() ||
-      spatialSite && text.toLowerCase() === spatialSite.toLowerCase()) {
+  const visibleSite = (resolvedSite?.displayText ?? text)?.toLowerCase();
+  const resolvedTarget = spatialSite && targetText ? resolveBodySitePhrase(targetText) : undefined;
+  // Compare complete recognized wording, never the independently supplied code.
+  const sameTarget = targetText && (visibleSite === (resolvedTarget?.displayText ?? targetText).toLowerCase() ||
+    visibleSite === resolvedTarget?.englishObjectText.toLowerCase());
+  if (!text || sameTarget || spatialSite && text.toLowerCase() === spatialSite.toLowerCase()) {
     if (spatialSite) {
       return { text: appendSiteRestrictionsEnglish(clause, spatialSite), wordingCoding: renderedSpatialSite?.wordingCoding };
     }
@@ -817,11 +822,11 @@ function formatSite(
     } else {
       text = clause.site?.coding?.code?.trim();
     }
+    resolvedSite = text ? resolveBodySitePhrase(text) : undefined;
   }
   if (!text) {
     return undefined;
   }
-  const resolvedSite = resolveBodySitePhrase(text);
   const normalizedText = resolvedSite?.displayText ?? text;
   const lower = normalizedText.toLowerCase();
   const routeText = clause.route?.text?.trim().toLowerCase();

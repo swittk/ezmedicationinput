@@ -1228,3 +1228,52 @@ describe("registered symptom predicates before located-reason composition", () =
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("equivalent authored anatomy beside a spatial target", () => {
+  const siteViews = (text: string, code: string, targetText = "left ear", targetCode = "89644007") => {
+    const site = { text, coding: [{ system: SNOMED, code }], extension: [
+      buildBodySiteSpatialRelationExtension({ relationText: "behind", targetText,
+        targetCoding: { system: SNOMED, code: targetCode } })!
+    ] };
+    const shared = { doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      route: { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] },
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+    return { site, inputs: [{ ...shared, site }, ...views(wire({ ...shared, site: { concept: site } }))] };
+  };
+  it.each([
+    ["หูซ้าย", "left ear"],
+    ["the left ear", "left ear"],
+    ["left ear", "หูซ้าย"],
+  ])("renders %s and spatial target %s once", (text, target) => {
+    const { site, inputs } = siteViews(text, "89644007", target);
+    for (const input of inputs) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        const english = normalized(input, "en", style), thai = normalized(input, "th", style);
+        expect(english).toContain("behind the left ear");
+        expect(english.split("left ear")).toHaveLength(2);
+        expect(thai).toContain("ด้านหลังหูซ้าย");
+        expect(thai.split("หูซ้าย")).toHaveLength(2);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].site).toEqual({ concept: site });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each([
+    ["rash", "89644007", "left ear", "89644007", "to the rash behind the left ear", "ผื่นด้านหลังหูซ้าย"],
+    ["left ear only", "89644007", "left ear", "89644007", "only", "เท่านั้น"],
+    ["left foot", "22335008", "left heel", "723606006", "to the left foot behind the left heel", "เท้าซ้ายด้านหลังส้นเท้าซ้าย"],
+    ["right ear", "25577004", "left ear", "89644007", "the right ear behind the left ear", "หูขวาด้านหลังหูซ้าย"],
+  ])("preserves distinct or qualified %s wording", (text, code, target, targetCode, en, th) => {
+    const { site, inputs } = siteViews(text, code, target, targetCode);
+    for (const input of inputs) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        expect(normalized(input, "en", style)).toContain(en);
+        expect(normalized(input, "th", style)).toContain(th);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].site).toEqual({ concept: site });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

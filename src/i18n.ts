@@ -1717,10 +1717,13 @@ function translateSiteThai(
   const qualified = (value: string): string => appendBodySiteQualifierThai(value, qualifier);
   const spatial = translateSpatialSiteThai(site, spatialRelation);
   const targetText = spatialRelation && resolveBodySiteSpatialTargetText(spatialRelation);
+  const visibleSite = normalizeBodySiteKey(resolvedPhrase?.displayText ?? site);
+  const resolvedTarget = spatial && targetText ? resolveBodySitePhrase(targetText) : undefined;
+  const sameTarget = targetText && (visibleSite === normalizeBodySiteKey(resolvedTarget?.displayText ?? targetText) ||
+    visibleSite === normalizeBodySiteKey(resolvedTarget?.englishObjectText ?? ""));
   const sourceSpatial = resolvedPhrase?.spatialRelation &&
     translateSpatialSiteThai(site, resolvedPhrase.spatialRelation);
-  if (spatial && (!spatialRelation || sourceSpatial === spatial ||
-      targetText && normalized === normalizeBodySiteKey(targetText) ||
+  if (spatial && (!spatialRelation || sourceSpatial === spatial || sameTarget ||
       normalized === normalizeBodySiteKey(spatial))) return qualified(spatial);
   const composed = (value: string): string => qualified(
     spatial && !value.includes(spatial) ? value + spatial : value);
