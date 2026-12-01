@@ -801,7 +801,7 @@ function guardPredicateConstituent(
     const members = tokenRange(from, to);
     if (!members.length) return undefined;
     if (coordinated) {
-      const lead = medicationGuardLeadLexeme(context.source.slice(from, to), false, context.lexicon);
+      const lead = medicationGuardLeadLexeme(context.source.slice(from, to), true, context.lexicon);
       if (lead?.start === 0 && lead.marker !== "unless") {
         let predicateStart = from + lead.end;
         while (predicateStart < to && /\s/u.test(context.source[predicateStart])) predicateStart++;
@@ -1016,7 +1016,7 @@ function parseMedicationGuardAt(
   const precedingIndex = tokens.indexOf(markerTokens[0]) - 1;
   const coordinatedFronted = precedingIndex >= 0 &&
     coordinationConnectorKind(normalizeTokenLower(tokens[precedingIndex])) !== "unknown" &&
-    (precedingIndex === 0 || /^[,;.!?]$/u.test(normalizeTokenLower(tokens[precedingIndex - 1])));
+    (precedingIndex === 0 || /^[,;.!?]$/u.test(tokens[precedingIndex - 1].original));
   if (scope?.end === undefined && (!prefix || /[.;!?]$/u.test(prefix) || coordinatedFronted)) {
     const comma = tail.search(/[,;:]/u);
     end = Math.min(end, lead.end + (comma >= 0 ? comma : tail.length));

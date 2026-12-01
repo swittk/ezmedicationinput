@@ -4944,6 +4944,16 @@ describe("independent guarded alternative scopes", () => {
         expect(members[item.independent].choice).toBeUndefined();
         expect(members[item.independent].predicate).toMatchObject({ kind: "measurement", operation: "gt", value: 120 });
       }
+      // Assert each imported admission's own time independently of the
+      // clinical truth table below; no unbounded search for a withheld dose.
+      const timedMembers: Array<[typeof selected, string]> = [[selected, "22:00"], [fallback, "22:00"]];
+      if (item.independent !== undefined) timedMembers.push([members[item.independent], "08:00"]);
+      for (const [member, clock] of timedMembers) {
+        expect(nextDueDoses({ kind: "course", stages: [{ administrations: [member] }] }, {
+          ...query, limit: 1, eventClock: { MORN: "08:00", HS: "22:00" },
+          alternativeChoices: member.choice ? { [member.choice.groupId]: member.choice.branchId } : undefined
+        })).toEqual([`2027-01-01T${clock}:00+00:00`]);
+      }
       for (const bp of [90, 100, 110, 130, undefined]) {
         const observations = bp === undefined ? {} : { "systolic bp": bp };
         const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
@@ -4957,6 +4967,7 @@ describe("independent guarded alternative scopes", () => {
           expect(calculateTotalUnits({ dosage: input, ...query, evaluateCondition,
             alternativeChoices: { [member.choice!.groupId]: member.choice!.branchId } }).totalUnits)
             .toBe(independentAmount + amount);
+
         }
       }
       expect(input).toEqual(before);
@@ -5715,5 +5726,92 @@ describe("review47c shared lexical and guard owners", () => {
       kind: "measurement", name: "systolic bp", operation: "gt", value: 140
     });
     expect(parsed.fhir[1].doseAndRate).toBeUndefined();
+  });
+});
+
+
+describe("coordinated guard marker ownership", () => {
+  it.each(["or", "and"])("keeps a repeated if out of a coordinated %s state name", connector => {
+    const source = `Take 1 tablet only if temperature > 38 C ${connector} if the patient has chills`;
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+      const predicate = importCanonicalCourse(input).stages[0].administrations[0].predicate!;
+      expect(predicate).toMatchObject({ kind: connector === "or" ? "any" : "all", conditions: [
+        { kind: "measurement", name: "temperature", operation: "gt", value: 38 },
+        { kind: "state", name: "chills", expected: true }
+      ] });
+      for (const [temperature, chills] of [[37, false], [37, true], [39, false], [39, true]] as const)
+        expect(evaluateMedicationCondition(predicate, { temperature, chills }))
+          .toBe(connector === "or" ? temperature > 38 || chills : temperature > 38 && chills);
+    }
+    expect(parseMedicationGuard("Take 1 tablet if chills")).toBeUndefined();
+  });
+  it.each([",", ";", "."])("retains a fronted guard after %s and", punctuation => {
+    const source = `Take 1 tablet now${punctuation} and only if glucose > 180 take 2 tablets`;
+    const guard = parseMedicationGuard(source)!;
+    expect(guard.condition).toMatchObject({ kind: "measurement", name: "glucose", operation: "gt", value: 180 });
+    expect(guard.administrationStart).toBe(source.indexOf("take 2 tablets"));
+    const members = parseBatch(source).meta.canonical.course.stages.flatMap(stage => stage.administrations);
+    expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+    expect(members[0].predicate).toBeUndefined();
+    expect(members[1].predicate).toEqual(guard.condition);
+  });
+});
+
+
+describe("quantified medication target identity", () => {
+  it.each(["hold 2 tablets", "hold the 2 tablets"])("retains the complete quantified medication nominal: %s", instruction => {
+    const parsed = parseBatch(`Take 2 tablets daily. If nauseated, ${instruction}.`);
+    for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "nauseated" } });
+      expect(evaluateMedicationCondition(member.predicate!, { nauseated: true })).toBe(false);
+    }
+  });
+  it.each(["coffee", "water", "tea"])("keeps a measured %s warning independent of medication supply", beverage => {
+    const parsed = parseBatch(`Take 250 mL daily. If nauseated, do not drink 250 mL of ${beverage}.`);
+    for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toBeUndefined();
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        durationValue: 1, durationUnit: "d", timeZone: "UTC",
+        evaluateCondition: condition => evaluateMedicationCondition(condition, { nauseated: true }) }).totalUnits).toBe(250);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(beverage);
+    }
+  });
+  it.each(["do not drink 250 mL", "do not drink 250 mL of medicine", "do not take 250 mL with coffee", "hold the 250 mL"])(
+    "retains an actual medication withholding target: %s", instruction => {
+      const parsed = parseBatch(`Take 250 mL daily. If nauseated, ${instruction}.`);
+      const predicate = parsed.meta.canonical.course.stages[0].administrations[0].predicate;
+      expect(predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "nauseated" } });
+      expect(evaluateMedicationCondition(predicate!, { nauseated: true })).toBe(false);
+    });
+});
+
+
+describe("independent wash phase ownership", () => {
+  it.each(["the scalp", "the left arm"])("retains the wash phase before application to %s", site => {
+    const parsed = parseBatch(`Wash the scalp daily for 7 days; then apply 1 mL to ${site} at bedtime`);
+    const expected = [1, 2, 3, 4, 5, 6, 7].map(day => `2027-01-0${day}T08:00:00+00:00`)
+      .concat("2027-01-08T22:00:00+00:00");
+    for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      expect(course.stages[0].administrations[0].method?.text?.toLowerCase()).toContain("wash");
+      expect(course.stages[0].administrations[0].target?.coding?.[0]?.code).toBe("41695006");
+      expect(course.stages[1].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "mL" });
+      expect(nextDueDoses(input, { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 8, eventClock: { HS: "22:00" }, frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } }))
+        .toEqual(expected);
+    }
+  });
+  it("retains an immediately sequenced wash as preparation for a different site", () => {
+    const parsed = parseBatch("Wash hands then apply 1 g to the left arm daily");
+    const members = parsed.meta.canonical.course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].method?.text?.toLowerCase()).toContain("apply");
+    expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+    expect(formatSig(parsed.meta.canonical.course, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("wash");
   });
 });

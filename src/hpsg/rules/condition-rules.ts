@@ -28,6 +28,7 @@ import { countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimin
 import { LexKind } from "../../lexer/token-types";
 import { hasDayOfWeekMeaning, hasPrnMeaning } from "../../lexer/meaning";
 import { normalizeUnit } from "../../unit-lexicon";
+import { explicitDoseLexicalEnd } from "./core-rules";
 import { mapIntervalUnit } from "../timing-lexicon";
 import {
   HpsgClauseContext,
@@ -361,8 +362,14 @@ function withholdsMedicationAdministration(
     if (span && context.tokens.some(token => token.sourceStart >= span.start && token.sourceEnd <= span.end &&
       SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(token)))) return false;
   }
+  // A quantity belongs to its direct nominal. An explicit food or beverage
+  // object cannot become a medication target merely because it has a measure.
+  const hasDirectNominal = frame.args.some(argument => !argument.relation &&
+    (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
+      argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material));
   return frame.args.some((argument) => {
-    if (prohibitedAdministration && argument.role === AdviceArgumentRole.Amount && argument.quantity) return true;
+    if (prohibitedAdministration && argument.role === AdviceArgumentRole.Amount && argument.quantity)
+      return !hasDirectNominal;
     // Registered avoidance uses a Theme argument, whereas HOLD uses Object.
     // A medication/product noun is a legitimate explicit medication target;
     // unrelated food, breath, container and activity objects remain distinct.
@@ -381,8 +388,16 @@ function withholdsMedicationAdministration(
     if (nominalTokens.some(temporal) && nominalTokens.every(token => temporal(token) ||
         DOSE_TARGET_NOMINAL_MODIFIERS.has(normalizeTokenLower(token)) ||
         DOSE_TARGET_QUANTIFIERS.has(normalizeTokenLower(token)))) return true;
-    if (words.some(word => resolveMedicationInstructionConcept(word, context.options)?.code === "medication-dose" ||
-        effect === "withhold" && normalizeUnit(word, context.options))) return true;
+    if (words.some(word => {
+      const concept = resolveMedicationInstructionConcept(word, context.options)?.code;
+      return concept === "medication-dose" || concept === "product";
+    })) return true;
+    let doseStart = 0;
+    while (doseStart < nominalTokens.length && DOSE_TARGET_NOMINAL_MODIFIERS.has(words[doseStart])) doseStart++;
+    if (effect === "withhold" && (explicitDoseLexicalEnd(nominalTokens, doseStart, context.options) === nominalTokens.length ||
+        words.some(word => normalizeUnit(word, context.options)) && words.every(word =>
+          normalizeUnit(word, context.options) || DOSE_TARGET_NOMINAL_MODIFIERS.has(word) ||
+          DOSE_TARGET_QUANTIFIERS.has(word) || DOSE_TARGET_EVENT_MEMBERS.has(EVENT_TIMING_TOKENS[word])))) return true;
 
     // A selected dose slot is a nominal head plus its event modifier, not a
     // food object. The typed conditionTarget below must subsequently bind to

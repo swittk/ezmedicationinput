@@ -7,7 +7,7 @@ import { ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, relationH
 import { medicationGuardForContext, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
 import { guardHasMeasurement } from "./constructions";
 import { LexKind } from "../lexer/token-types";
-import { MEAL_TIMING_BY_RELATION } from "./lexical-classes";
+import { MEAL_TIMING_BY_RELATION, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
 
 const PROCEDURAL_FRAME_CACHE = new WeakMap<object, AdviceFrame[]>();
@@ -320,6 +320,17 @@ export function sourceRangeAttachmentClass(
         if (following.span.start < enclosing.span.end || following.polarity === AdvicePolarity.Negate ||
             !following.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) ||
             !following.args.some(arg => arg.role === AdviceArgumentRole.Site)) continue;
+        const site = enclosing.args.find(arg => arg.role === AdviceArgumentRole.Site);
+        const followingSite = following.args.find(arg => arg.role === AdviceArgumentRole.Site)!;
+        if (site && (site.coding?.code && site.coding.code === followingSite.coding?.code &&
+              site.coding.system === followingSite.coding?.system ||
+            site.normalized && site.normalized === followingSite.normalized)) continue;
+        // Only a locally sequenced preparation can share this later dose.
+        // An intervening cadence or duration belongs to the wash's own phase.
+        if (context.tokens.some(token => token.sourceStart >= enclosing!.span.end &&
+            token.sourceEnd <= following.span.start && !/^[,;.!?:]$/u.test(token.original) &&
+            !ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(token)) &&
+            coordinationConnectorKind(normalizeTokenLower(token)) !== "conjunction")) continue;
         const followingDefinition = frameActionDefinition(following, context.options);
         if (followingDefinition && !followingDefinition.procedural) return "procedure";
       }

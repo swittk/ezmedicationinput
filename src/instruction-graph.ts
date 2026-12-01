@@ -672,12 +672,12 @@ function timeArgumentsFromParts(
     break;
   }
   const alternative = members.some(member => coordinationConnectorKind(member.connector) === "disjunction");
-  // Temporal activity relations already retain a complete opaque choice.
-  if (alternative && relationHasGrammarFeature(relation, "activityFallback")) return undefined;
   if (members.length > 1) {
     const times: AdviceArgument[] = [];
     let inheritedRelation = relation;
-    for (const member of members) {
+    // Activity governors license an opaque temporal choice as one complete
+    // daughter; a covered later relation must not add a second obligation.
+    if (!alternative || !relationHasGrammarFeature(relation, "activityFallback")) for (const member of members) {
       let begin = member.start;
       const overt = resolveActionRelationSurfaceByGrammarFeature(key(parts[begin]), "timeComplement");
       if (overt) { inheritedRelation = overt; begin++; }
@@ -5010,7 +5010,8 @@ function realizeAction(
         objectArg.span.start <= amountArg.span.start && amountArg.span.end <= objectArg.span.end);
     if (containsAmount) amount = undefined;
   }
-  const themeArg = objectArg && (objectArg.role === AdviceArgumentRole.Theme || objectArg.role === AdviceArgumentRole.Object)
+  const themeArg = objectArg && (objectArg.role === AdviceArgumentRole.Theme || objectArg.role === AdviceArgumentRole.Object ||
+      realizerKey === "relation-duration" && objectArg.role === AdviceArgumentRole.Substance)
     ? objectArg : realizerKey === "relation-duration" ? undefined
       : firstArguments[AdviceArgumentRole.Theme] ?? firstArguments[AdviceArgumentRole.Object];
   let theme = themeArg && !(realizerKey === "site-relation" && relationHasSemanticClass(themeArg.relation, "accompaniment"))
@@ -5029,7 +5030,7 @@ function realizeAction(
   const material = first(AdviceArgumentRole.Material);
   const manner = first(AdviceArgumentRole.Manner);
   let input: ActionRealizationContext = {
-    frame, locale, label, amount, theme, container, destination, site,
+    frame, locale, label, amount, theme, container, destination, site, selectedObject: objectArg,
     substance, result, activity, selectedActivity: firstArguments[AdviceArgumentRole.Activity], time, selectedTime: timeArg,
     timeRelation: timeArg ? timeArg.relation ?? inheritedTimeRelation : undefined, duration, material, manner,
     realizerConfig: frame.predicate.realizerConfig ?? definition?.realizerConfig,

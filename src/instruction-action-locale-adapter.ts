@@ -35,6 +35,8 @@ export interface InstructionActionRealizationInput {
   label: string;
   amount?: string;
   theme?: string;
+  /** Nominal selected by the shared action valence, independent of its lexical role. */
+  selectedObject?: AdviceArgument;
   container?: string;
   destination?: string;
   site?: string;
@@ -216,6 +218,7 @@ function siteRelationActivity(input: InstructionActionRealizationInput): string 
 function accompanimentContent(c: InstructionActionRealizationInput): Array<{ text: string; relation: AdviceRelation }> {
   const contents: Array<{ text: string; relation: AdviceRelation }> = [];
   for (const arg of c.frame.args) {
+    if (arg === c.selectedObject) continue;
     if (arg.role !== AdviceArgumentRole.Substance &&
         (arg.role === AdviceArgumentRole.Time || !relationHasSemanticClass(arg.relation, "accompaniment"))) continue;
     const relation = arg.relation ?? (relationHasSemanticClass(c.frame.relation, "accompaniment")

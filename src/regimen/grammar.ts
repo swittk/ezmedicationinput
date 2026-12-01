@@ -584,7 +584,8 @@ export const CONSTRUCTIONS: readonly Construction[] = [
   { id: 'regimen.sequence', priority: 750, relation: 'sequence', constraints: [
     constraint('connector.sequence-or-typed-next-point', f => f.site.kind === 'sequence' || typedNextPoint(f)),
     ...scheduledRight,
-    constraint('right.omitsHead-or-typed-next-point', f => !f.right.hasHead || typedNextPoint(f)), usableLeft
+    constraint('right.omitsHead-or-independent-phase', f => !f.right.hasHead || typedNextPoint(f) ||
+      f.left.complete && Boolean(f.left.method) && f.left.hasSchedule && hasPhaseBoundary(f.left.clause)), usableLeft
   ] },
   { id: 'regimen.target-phase-transition', priority: 770, relation: 'sequence',
     semanticLicense: 'target-transition', constraints: [

@@ -6451,6 +6451,11 @@ describe("independent primary graph rendering owners", () => {
         expect(times.map(arg => [arg.normalized, arg.relation])).toEqual([
           [EventTiming.Breakfast, AdviceRelation.Before], [EventTiming.Lunch, AdviceRelation.Before]
         ]);
+      } else if (complement === "breakfast or lunch") {
+        expect(times).toEqual([expect.objectContaining({
+          role: AdviceArgumentRole.Time, text: complement, normalized: complement, relation: AdviceRelation.Before
+        })]);
+        expect(action.args.some(arg => arg.role === AdviceArgumentRole.Activity)).toBe(false);
       } else {
         expect(times).toEqual([]);
         expect(action.args).toContainEqual(expect.objectContaining({
@@ -10518,5 +10523,38 @@ describe("measured instruction arguments", () => {
     const decoded = parseInstructionGraphExtension([buildInstructionGraphExtension({ actions: [container] })!])!;
     expect(realizeInstructionGraph(decoded, "en", { preferSourceText: false }))
       .toBe("Dilute 1 mL to 10 mL in 20 mL syringe");
+  });
+});
+
+
+describe("complete temporal choices and direct substance objects", () => {
+  it.each(["before breakfast or after dinner", "before exercise or after dinner", "after lunch or before bedtime"])(
+    "retains one complete temporal choice for %s", phrase => {
+      const source = "Take 1 tablet " + phrase;
+      const actions = parseInstructionActions(source);
+      const times = actions[0].args.filter(argument => argument.role === AdviceArgumentRole.Time);
+      expect(times).toHaveLength(1);
+      expect(times[0].text).toContain(" or ");
+      expect(times[0].span?.end).toBe(source.length);
+      expect(realizeInstructionGraph({ sourceText: source, actions }, "en", { preferSourceText: false })).toContain(phrase);
+    });
+  it("keeps conjunctions as two independently governed temporal daughters", () => {
+    const actions = parseInstructionActions("Take 1 tablet before breakfast and after dinner");
+    expect(actions[0].args.filter(argument => argument.role === AdviceArgumentRole.Time)
+      .map(argument => [argument.normalized, argument.relation])).toEqual([
+        ["CM", AdviceRelation.Before], ["CV", AdviceRelation.After]
+      ]);
+  });
+  it("renders the discarded substance as the object while retaining the rinse accompaniment", () => {
+    const source = "Rinse the measuring cup with water, then discard the water";
+    const actions = parseInstructionActions(source);
+    expect(actions[0].args.find(argument => argument.role === AdviceArgumentRole.Substance)?.relation).toBe(AdviceRelation.With);
+    expect(actions[1].args.find(argument => argument.role === AdviceArgumentRole.Substance)?.relation).toBeUndefined();
+    const graph = { sourceText: source, actions };
+    expect(realizeInstructionGraph(graph, "en", { preferSourceText: false }))
+      .toBe("Rinse the measuring cup with water; discard water");
+    const thai = realizeInstructionGraph(graph, "th", { preferSourceText: false });
+    expect(thai).toContain("ทิ้งน้ำ");
+    expect(thai).not.toContain("ทิ้งด้วยน้ำ");
   });
 });
