@@ -4,6 +4,7 @@ import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES,
   INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
+import { BODY_SITE_LATERALITIES } from "./maps";
 import {
   getAdviceRelationDefinition,
   getBodySiteRelationRealization,
@@ -999,19 +1000,20 @@ export function applyBodySiteNominalModifiersThai(
   modifierWords: readonly string[] | undefined
 ): string {
   if (!modifierWords?.length) return translatedBase;
-  const prefixes: string[] = [], attributes: string[] = [];
+  const prefixes: string[] = [], sides: string[] = [], attributes: string[] = [];
   for (const word of modifierWords) {
     if (BODY_SITE_BARE_NOMINAL_PREFIXES.has(word)) {
-      const translated = BODY_SITE_BARE_NOMINAL_PREFIX_I18N[word]?.th;
+      const laterality = BODY_SITE_LATERALITIES.find(value => value.textPrefix === word);
+      const translated = laterality?.localeSuffixes.th[0] ?? BODY_SITE_BARE_NOMINAL_PREFIX_I18N[word]?.th;
       if (!translated) return translatedBase;
-      prefixes.push(translated);
+      (laterality ? sides : prefixes).push(translated);
     } else if (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word)) {
       const translated = BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[word]?.th;
       if (!translated) return translatedBase;
       attributes.push(translated);
     }
   }
-  return prefixes.join("") + translatedBase + THAI_COURSE.joinList(attributes);
+  return prefixes.join("") + translatedBase + sides.join("") + THAI_COURSE.joinList(attributes);
 }
 
 const TH_ADAPTER: InstructionActionLocaleAdapter = {

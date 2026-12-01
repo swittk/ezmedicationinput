@@ -117,7 +117,8 @@ interface LateralizableBodySiteDefinition {
   routeHint?: RouteCode;
 }
 
-const BODY_SITE_LATERALITIES = [
+/** Canonical laterality metadata shared by anatomical lookup and realization. */
+export const BODY_SITE_LATERALITIES = [
   {
     textPrefix: "left",
     englishPrefix: "left",
