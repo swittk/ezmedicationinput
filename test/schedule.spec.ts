@@ -9290,3 +9290,73 @@ describe("resolved scalar bounds avoid repeated calendar encoding", () => {
       .toEqual([iso(25, 8), iso(25, 8), iso(25, 12), iso(25, 12)]);
   });
 });
+
+
+describe("calendar recurrence retains its source month day", () => {
+  it.each([
+    { name: "day 28 is not an end-of-month rule", period: 1, unit: Unit.Month,
+      dates: ["2027-01-28", "2027-02-28", "2027-03-28", "2027-04-28"] },
+    { name: "day 29", period: 1, unit: Unit.Month,
+      dates: ["2027-01-29", "2027-02-28", "2027-03-29", "2027-04-29"] },
+    { name: "day 30", period: 1, unit: Unit.Month,
+      dates: ["2027-01-30", "2027-02-28", "2027-03-30", "2027-04-30"] },
+    { name: "day 31", period: 1, unit: Unit.Month,
+      dates: ["2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30"] },
+    { name: "leap February", period: 1, unit: Unit.Month,
+      dates: ["2028-01-31", "2028-02-29", "2028-03-31", "2028-04-30"] },
+    { name: "six-month period", period: 6, unit: Unit.Month,
+      dates: ["2027-08-31", "2028-02-29", "2028-08-31", "2029-02-28", "2029-08-31"] },
+    { name: "annual leap-day return", period: 1, unit: Unit.Year,
+      dates: ["2024-02-29", "2025-02-28", "2026-02-28", "2027-02-28", "2028-02-29"] },
+  ])("retains the original day for $name in scheduling, later queries and supply", ({ period, unit, dates }) => {
+    const dosage: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
+      timing: { repeat: { frequency: 1, period, periodUnit: unit, count: dates.length } } };
+    const expected = dates.map(day => day + "T08:15:00+00:00");
+    const query = { from: expected[0], orderedAt: expected[0], timeZone: "UTC" };
+    expect(nextDueDoses(dosage, { ...query, limit: 10 })).toEqual(expected);
+    expect(nextDueDoses(dosage, { ...query, from: dates[1] + "T08:16:00+00:00", limit: 10 }))
+      .toEqual(expected.slice(2));
+    expect(calculateTotalUnits({ dosage, ...query, from: expected[expected.length - 1],
+      durationValue: 1, durationUnit: Unit.Day })).toMatchObject({ totalUnits: 1, unit: "tab" });
+  });
+
+  it.each(["r5", "r6"] as const)("retains parsed monthly dose dates and local clock across DST: %s", version => {
+    const parsed = parsePublicSig("Take 1 tablet monthly for 4 doses.");
+    const dosage = version === "r5" ? parsed.fhir : parsed.fhirNext;
+    const query = { from: "2027-01-31T08:15:00-05:00", orderedAt: "2027-01-31T08:15:00-05:00",
+      timeZone: "America/New_York" };
+    expect(nextDueDoses(dosage, { ...query, limit: 6 })).toEqual([
+      "2027-01-31T08:15:00-05:00", "2027-02-28T08:15:00-05:00",
+      "2027-03-31T08:15:00-04:00", "2027-04-30T08:15:00-04:00",
+    ]);
+    expect(calculateTotalUnits({ dosage, ...query, from: "2027-03-01T00:00:00-05:00",
+      durationValue: 30, durationUnit: Unit.Day }).totalUnits).toBe(0);
+  });
+
+  it("seeds a repeated monthly course from its original anchor even after a clamped query jump", () => {
+    const dosage: FhirR6DosageInstruction = { repeatCycle: { value: 1, unit: "mo" }, step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: Unit.Day, timeOfDay: ["09:00:00"],
+        boundsDuration: { value: 1, unit: "d" } } },
+    }] }] };
+    const query = { from: "2027-01-31T00:00:00+00:00", orderedAt: "2027-01-31T00:00:00+00:00", timeZone: "UTC" };
+    expect(nextDueDoses(dosage, { ...query, limit: 4 })).toEqual([
+      "2027-01-31T09:00:00+00:00", "2027-02-28T09:00:00+00:00",
+      "2027-03-31T09:00:00+00:00", "2027-04-30T09:00:00+00:00",
+    ]);
+    expect(nextDueDoses(dosage, { ...query, from: "2027-02-28T12:00:00+00:00", limit: 2 }))
+      .toEqual(["2027-03-31T09:00:00+00:00", "2027-04-30T09:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage, ...query, from: "2027-03-30T00:00:00+00:00",
+      durationValue: 2, durationUnit: Unit.Day }).totalUnits).toBe(1);
+  });
+
+  it("preserves the already anchored explicit-clock monthly path", () => {
+    const dosage: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: Unit.Month, timeOfDay: ["08:15:00"] } } };
+    const query = { from: "2027-01-31T00:00:00+00:00", orderedAt: "2027-01-31T00:00:00+00:00", timeZone: "UTC" };
+    expect(nextDueDoses(dosage, { ...query, limit: 4 })).toEqual([
+      "2027-01-31T08:15:00+00:00", "2027-02-28T08:15:00+00:00",
+      "2027-03-31T08:15:00+00:00", "2027-04-30T08:15:00+00:00",
+    ]);
+  });
+});

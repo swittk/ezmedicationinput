@@ -2912,8 +2912,10 @@ function durationStepper(
   // intervals. q24h interval scheduling still uses createIntervalStepper.
   const calendar = normalizedCalendarInterval(value, periodUnit);
   if (calendar?.days !== undefined) return calendarDayStepper(anchor, calendar.days, timeZone, sourceClock);
-  if (sourceClock && calendar?.months !== undefined)
-    return (instant) => addCalendarMonths(instant, calendar.months!, timeZone, sourceClock);
+  if (calendar?.months !== undefined) {
+    const source = getTimeParts(anchor, timeZone);
+    return (instant) => addCalendarMonths(instant, calendar.months!, timeZone, sourceClock ?? source, source.day);
+  }
   return createIntervalStepper({ period: value, periodUnit }, timeZone);
 }
 /**
@@ -6910,7 +6912,7 @@ function generateIntervalSeries(
   const results: string[] = [];
   const seen = new Set<string>();
   let current = seekIntervalNearQuery(baseTime, from, repeat, timeZone);
-  // The day/month stepper captures its source clock on the FIRST call.
+  // The day/month stepper captures its source clock/day on the FIRST call.
   // Seed it from the true anchor, not a DST-shifted jump target.
   if (current !== baseTime) increment(baseTime);
   let guard = 0;
@@ -7223,15 +7225,12 @@ function createIntervalStepper(
   }
   if (periodUnit === "mo" || periodUnit === "a") {
     const months = periodUnit === "mo" ? period : period * 12;
-    let clock: Pick<TimeParts, "hour" | "minute" | "second"> | undefined;
+    let source: TimeParts | undefined;
     return (value: Date) => {
-      // Calendar recurrence owns the original wall clock, even when an
-      // intervening cycle boundary has to pass through a DST gap.
-      if (!clock) {
-        const { hour, minute, second } = getTimeParts(value, timeZone);
-        clock = { hour, minute, second };
-      }
-      return addCalendarMonths(value, months, timeZone, clock);
+      // A clamped month day or DST-shifted clock does not replace the
+      // original recurrence anchor.
+      if (!source) source = getTimeParts(value, timeZone);
+      return addCalendarMonths(value, months, timeZone, source, source.day);
     };
   }
   return null;
