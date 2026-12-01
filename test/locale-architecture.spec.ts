@@ -499,18 +499,23 @@ describe("review89 generated spatial PRN locale ownership", () => {
   });
 
   it("keeps authored spatial wording and coded finding-site wording through the existing English provider", () => {
-    const authored: FhirDosage = { asNeeded: true, asNeededFor: [{
-      text: "pain at the patient's chosen ear site", coding: [{ system, code: "22253000", display: "Pain" }],
-      extension: [extension]
-    }] };
+    for (const text of ["pain at the patient's chosen ear site", "pain at the patient's chosen ear site behind the ear"]) {
+      const authored: FhirDosage = { asNeeded: true, asNeededFor: [{
+        text, coding: [{ system, code: "22253000", display: "Pain" }], extension: [extension]
+      }] };
+      for (const input of [[authored], JSON.parse(JSON.stringify(toDosageDetails([authored])))]) {
+        const before = JSON.stringify(input);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe("Use the medication as needed for pain at the patient's chosen ear site behind the ear.");
+        expect(formatSig(input, "short", { locale: "en" }))
+          .toBe("PRN pain at the patient's chosen ear site behind the ear");
+        expect(toFhirR5Dosages(input)[0].asNeededFor?.[0]).toEqual(authored.asNeededFor?.[0]);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
     const coded: FhirDosage = { asNeeded: true, asNeededFor: [{ coding: [{
       system, code: buildSnomedFindingSitePostcoordinationCode("22253000", "117590005")
     }] }] };
-    for (const input of [[authored], JSON.parse(JSON.stringify(toDosageDetails([authored])))]) {
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Use the medication as needed for pain at the patient's chosen ear site.");
-      expect(toFhirR5Dosages(input)[0].asNeededFor?.[0].text).toBe(authored.asNeededFor?.[0].text);
-    }
     expect(formatSig([coded], "long", { locale: "en", realizationMode: "normalized" }))
       .toBe("Use the medication as needed for pain at ear.");
   });

@@ -1396,7 +1396,7 @@ describe("registered anatomy selection and multiplicity", () => {
     const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 8 };
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      const members = course.stages.flatMap(stage => stage.administrations);
+      const members = course.stages.map(stage => stage.administrations).reduce((all, members) => all.concat(members), []);
       expect(members.filter(member => member.predicate).map(member => member.target?.coding?.[0]?.code).sort())
         .toEqual([...fixture.heldCodes].sort());
       for (const member of members) expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
@@ -1456,7 +1456,7 @@ describe("registered anatomy selection and multiplicity", () => {
       const projected = projectCanonicalCourse(course);
       expect(projected.fhir[0].site?.coding).toEqual(site.coding);
       expect(projected.fhir[0].site?.extension).toContainEqual(note);
-      expect(projected.fhirNext.step[0].component[0].doseAndRate).toEqual(row.doseAndRate);
+      expect(projected.fhirNext.step![0].component[0].doseAndRate).toEqual(row.doseAndRate);
       expect(JSON.stringify(input)).toBe(before);
     }
   });
