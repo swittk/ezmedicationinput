@@ -996,8 +996,10 @@ function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGr
 /** One traversal per known graph/action/argument node. Repeated children retain
  * order, first scalar fields retain ownership, and unknown metadata remains
  * outside interpreted clinical meaning. No indexed heap copies or cached
- * input identities are needed to read the same mutable external input again. */
-export function parseInstructionGraphExtension<T extends Pick<FhirExtension,"url">>(extensions:readonly T[]|undefined):CanonicalInstructionGraph|undefined {
+ * input identities are needed to read the same mutable external input again.
+ * Infer the complete input array so a union of R5/R6 arrays retains its own
+ * element types until the existing URL discriminator selects this graph. */
+export function parseInstructionGraphExtension<T extends readonly Pick<FhirExtension,"url">[]>(extensions:T|undefined):CanonicalInstructionGraph|undefined {
   let graph:FhirExtension|undefined;
   for(const item of extensions??[])if(item.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL){graph=item as FhirExtension;break;}
   if(!graph)return undefined;
