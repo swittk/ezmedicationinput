@@ -805,11 +805,11 @@ function formatSite(
   const targetText = (spatial ? resolveBodySiteSpatialTargetText(spatial) : undefined)?.trim();
   const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar, clause.site?.administrationTargetCount, words);
   const spatialSite = renderedSpatialSite?.text;
-  const visibleSite = (resolvedSite?.displayText ?? text)?.toLowerCase();
+  const visibleSite = (resolvedSite?.englishObjectText ?? resolvedSite?.displayText ?? text)?.toLowerCase();
   const resolvedTarget = spatialSite && targetText ? resolveBodySitePhrase(targetText) : undefined;
-  // Compare complete recognized wording, never the independently supplied code.
-  const sameTarget = targetText && (visibleSite === (resolvedTarget?.displayText ?? targetText).toLowerCase() ||
-    visibleSite === resolvedTarget?.englishObjectText.toLowerCase());
+  // Compare the same complete wording form on both sides, never supplied codes.
+  const sameTarget = targetText && visibleSite ===
+    (resolvedTarget?.englishObjectText ?? resolvedTarget?.displayText ?? targetText).toLowerCase();
   if (!text || sameTarget || spatialSite && text.toLowerCase() === spatialSite.toLowerCase()) {
     if (spatialSite) {
       return { text: appendSiteRestrictionsEnglish(clause, spatialSite), wordingCoding: renderedSpatialSite?.wordingCoding };

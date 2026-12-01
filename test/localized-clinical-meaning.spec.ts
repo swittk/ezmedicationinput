@@ -1413,3 +1413,66 @@ describe("equivalent authored anatomy beside a spatial target", () => {
     }
   });
 });
+
+
+describe("spatial site wording symmetry and coding displays", () => {
+  const siteViews = (text: string | undefined, display: string | undefined,
+    code: string, targetText: string, relationText = "behind") => {
+    const site = { ...(text === undefined ? {} : { text }), coding: [{ system: SNOMED, code, ...(display === undefined ? {} : { display }) }], extension: [
+      buildBodySiteSpatialRelationExtension({ relationText, targetText,
+        targetCoding: { system: SNOMED, code } })!
+    ] };
+    const shared = { doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      route: { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] },
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+    return { site, inputs: [{ ...shared, site }, ...views(wire({ ...shared, site: { concept: site } }))] };
+  };
+  it.each([
+    ["left ear", "the left ear"],
+    ["หูซ้าย", "the left ear"],
+    ["the left ear", "the left ear"],
+  ])("treats complete selected %s and target %s wording symmetrically", (text, target) => {
+    const { site, inputs } = siteViews(text, undefined, "89644007", target);
+    for (const input of inputs) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        const english = normalized(input, "en", style), thai = normalized(input, "th", style);
+        expect(english).toContain("behind the left ear"); expect(english.split("left ear")).toHaveLength(2);
+        expect(thai).toContain("ด้านหลังหูซ้าย"); expect(thai.split("หูซ้าย")).toHaveLength(2);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].site).toEqual({ concept: site });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each([
+    ["1290031003", "Structure of left eye proper", "left eye", "ตาซ้าย"],
+    ["127949000", "Elbow region structure", "elbow", "ข้อศอก"],
+  ])("keeps standard coding display %s as a fallback beside the explicit spatial site", (code, display, target, thaiTarget) => {
+    const { site, inputs } = siteViews(undefined, display, code, target, "around");
+    for (const input of inputs) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        const english = normalized(input, "en", style), thai = normalized(input, "th", style);
+        expect(english).toContain("around the " + target); expect(english.split(target)).toHaveLength(2);
+        expect(thai).toContain("รอบ" + thaiTarget); expect(thai.split(thaiTarget)).toHaveLength(2);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].site).toEqual({ concept: site });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each([
+    ["rash", "ผื่นด้านหลังหูซ้าย"],
+    ["left ear only", "เท่านั้น"],
+  ])("preserves independently authored %s even beside a standard coding display", (text, thai) => {
+    const { site, inputs } = siteViews(text, "Structure of left external ear", "89644007", "the left ear");
+    for (const input of inputs) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        expect(normalized(input, "en", style)).toContain(text);
+        expect(normalized(input, "th", style)).toContain(thai);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].site).toEqual({ concept: site });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
