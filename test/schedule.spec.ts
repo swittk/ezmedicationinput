@@ -9098,4 +9098,23 @@ describe("bounded ordinary phase enumeration", () => {
       expect(calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: Unit.Day }).totalUnits).toBe(1);
     }
   });
+  it.each([
+    ["QD", ["07:00"]], ["BID", ["07:00", "19:00"]], ["BED", ["21:00"]]
+  ] as const)("retains configured code-only %s cadence inside the resolved window", (code, clocks) => {
+    const source = fixture();
+    source.step![0].component![0].timing = {
+      code: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code }] }
+    };
+    const options = { ...query, limit: 8, frequencyDefaults: { byCode: { [code]: [...clocks] } } };
+    const expected = [4, 5].flatMap(day => clocks.map(clock => instant(day, clock + ":00")));
+    for (const dosage of views(source)) {
+      const before = JSON.stringify(dosage);
+      expect(nextDueDoses(dosage, options)).toEqual(expected);
+      expect(nextDueDoses(dosage, { ...options, from: instant(5, "00:00:00") }))
+        .toEqual(clocks.map(clock => instant(5, clock + ":00")));
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 3, durationUnit: Unit.Day }).totalUnits).toBe(expected.length);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
 });
