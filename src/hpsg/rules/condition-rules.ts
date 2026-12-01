@@ -443,6 +443,7 @@ function withholdingDoseTarget(
   const words = context.tokens.map(normalizeTokenLower);
   const quantityContext = { tokens: context.tokens, options: context.options };
   for (const span of nominalSpans) {
+    let selector: typeof target | undefined;
     for (let index = 0; index < context.tokens.length; index++) {
       const token = context.tokens[index];
       if (token.sourceStart < span.start || token.sourceEnd > span.end || eventTokens.has(index)) continue;
@@ -452,6 +453,12 @@ function withholdingDoseTarget(
         continue;
       }
       const word = words[index];
+      // One nominal owns intersecting qualifiers; overt coordination starts
+      // another named slot with alternative anchors.
+      if (LIST_SEPARATORS.has(word) || coordinationConnectorKind(word) !== "unknown") {
+        selector = undefined;
+        continue;
+      }
       if (!target.site && span.allowsSite) {
         let end = index + 1;
         while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
@@ -480,25 +487,25 @@ function withholdingDoseTarget(
       const clock = parseClockToken(token, next);
       if (clock) {
         target.timeOfDay = [...new Set([...(target.timeOfDay ?? []), clock.value])];
-        selectors.push({ timeOfDay: [clock.value] });
+        if (!selector) selectors.push(selector = {});
+        if (!selector.timeOfDay) selector.timeOfDay = [];
+        if (selector.timeOfDay.indexOf(clock.value) < 0) selector.timeOfDay.push(clock.value);
         for (let offset = 0; offset < clock.tokens.length; offset++) eventTokens.add(index + offset);
         continue;
       }
-      const selector: typeof target = {};
       const meridiemRange = DOSE_TARGET_MERIDIEM_CLOCK_RANGES.get(word);
       if (meridiemRange) {
+        if (!selector) selectors.push(selector = {});
         (target.clockRanges ??= []).push({ ...meridiemRange });
-        selector.clockRanges = [{ ...meridiemRange }];
+        (selector.clockRanges ??= []).push({ ...meridiemRange });
       }
       const quantifier = DOSE_TARGET_QUANTIFIERS.get(word);
       if (quantifier) target.quantifier = quantifier;
       let eventEnd = Math.min(context.tokens.length, index + MAX_EVENT_TIMING_EXPRESSION_PARTS);
       while (eventEnd > index && context.tokens[eventEnd - 1].sourceEnd > span.end) eventEnd--;
       const event = resolveEventTimingExpression(words, index, eventEnd);
-      if (!event) {
-        if (selector.clockRanges) selectors.push(selector);
-        continue;
-      }
+      if (!event) continue;
+      if (!selector) selectors.push(selector = {});
       for (let offset = 0; offset < event.length; offset++) eventTokens.add(index + offset);
       const members = doseTargetEventFamily(event.timing);
       const clockRange = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event.timing);
@@ -507,8 +514,8 @@ function withholdingDoseTarget(
         (selector.clockRanges ??= []).push({ ...clockRange });
       }
       target.when = [...new Set([...(target.when ?? []), ...members])];
-      selector.when = [...members];
-      selectors.push(selector);
+      if (!selector.when) selector.when = [];
+      for (const member of members) if (selector.when.indexOf(member) < 0) selector.when.push(member);
     }
   }
   // Preserve each source-named slot with its own event aliases and clock

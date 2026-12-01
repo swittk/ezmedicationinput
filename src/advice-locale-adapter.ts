@@ -94,7 +94,15 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
         cue: calendar.cue.global || calendar.cue.sticky
           ? new RegExp(calendar.cue.source, calendar.cue.flags.replace("g", "")) : calendar.cue,
         sourceCue: new RegExp(calendar.cue.source, calendar.cue.flags.replace(/[gy]/g, "")),
-        startCue: new RegExp("^(?:" + calendar.cue.source + ")", calendar.cue.flags.replace(/[gy]/g, ""))
+        startCue: new RegExp("^(?:" + calendar.cue.source + ")", calendar.cue.flags.replace(/[gy]/g, "")),
+        cycle: calendar.cycle && {
+          ...calendar.cycle,
+          cue: calendar.cycle.cue.global || calendar.cycle.cue.sticky
+            ? new RegExp(calendar.cycle.cue.source, calendar.cycle.cue.flags.replace(/[gy]/g, ""))
+            : calendar.cycle.cue,
+          startLead: singleConditionMatch(calendar.cycle.startLead),
+          repeatCount: singleConditionMatch(calendar.cycle.repeatCount)
+        }
       }
     };
   }

@@ -7353,3 +7353,42 @@ describe("modal antecedents retain their conditional action owner", () => {
     ]));
   });
 });
+
+describe("qualifiers within one withholding dose nominal", () => {
+  it.each([
+    { target: "8 pm evening dose", all: false },
+    { target: "evening 8 pm dose", all: false },
+    { target: "8 pm dose", all: false },
+    { target: "evening dose", all: true },
+    { target: "8 pm and evening doses", all: true },
+    { target: "evening and 8 pm doses", all: true }
+  ])("preserves the named slot in $target", ({ target, all }) => {
+    const source = "Take 1 tablet before dinner and at 8 pm daily for 2 days. " +
+      "If dizzy, do not take the " + target + ".";
+    const parsed = parsePublicSig(source);
+    const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z",
+      timeZone: "UTC", eventClock: { ACV: "18:00" }, limit: 4 };
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const course = importCanonicalCourse(input);
+      const administrations = course.stages.flatMap(stage => stage.administrations);
+      const guarded = administrations.filter(administration => administration.predicate);
+      expect(guarded.length).toBeGreaterThan(0);
+      for (const administration of administrations)
+        expect(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      if (!all) {
+        expect(guarded.flatMap(administration => administration.schedule?.recurrence?.clocks ?? []))
+          .toEqual(["20:00:00"]);
+        expect(guarded.flatMap(administration => administration.schedule?.recurrence?.anchors ?? []))
+          .toEqual([]);
+      }
+      expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toEqual(all ? [] : [
+        "2026-12-01T18:00:00+00:00", "2026-12-02T18:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
+        evaluateCondition: () => false })).toMatchObject({ totalUnits: all ? 0 : 2, unit: "tab" });
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
+        evaluateCondition: () => true })).toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(course.instruction).toBe(source);
+    }
+  });
+});

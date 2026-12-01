@@ -187,7 +187,7 @@ function actionAtDirectiveBoundary(parts: Lexeme[], index: number): boolean {
 function directivePrefixIsLicensed(
   parts: Lexeme[], start: number, prefix: (typeof ACTION_DIRECTIVE_PREFIXES)[number]
 ): boolean {
-  return prefix.force !== AdviceForce.Warning ||
+  return !prefix.requiresDirectiveBoundary ||
     actionAtDirectiveBoundary(parts, ACTION_DIRECTIVE_SUBJECTS.has(key(parts[start - 1])) ? start - 1 : start);
 }
 
@@ -1575,18 +1575,23 @@ function qualitativeAmountPrefix(
   return undefined;
 }
 
+function mixTailHasNominalComplement(relation: AdviceRelation | undefined): boolean {
+  return relationHasSemanticClass(relation, "locative") ||
+    relationHasSemanticClass(relation, "accompaniment") ||
+    relationHasGrammarFeature(relation, "accompanimentComplement");
+}
+
 /** Both registered substances and source-backed vehicles own the same
- * bounded temporal and locative daughters after their material complement. */
+ * bounded temporal and nominal daughters after their material complement. */
 function finishMixArguments(
   c: ActionArgumentParseContext, args: AdviceArgument[],
   materialTailIndex: number, materialTailEnd: number,
   materialTailRelation: AdviceRelation | undefined,
-  temporalTail: boolean | AdviceArgument[] | undefined
+  temporalTail: boolean | AdviceArgument[] | undefined, nominalTail: boolean
 ): ParsedActionArguments {
   const { parts, segmentEnd, input, offset, options } = c;
-  const locativeTail = !temporalTail && relationHasSemanticClass(materialTailRelation, "locative");
   let tailRelationIndex = temporalTail ? materialTailIndex : undefined;
-  let targetIndex = locativeTail || temporalTail ? materialTailIndex : -1;
+  let targetIndex = nominalTail || temporalTail ? materialTailIndex : -1;
   let targetEnd = materialTailEnd;
   let targetRelation = materialTailRelation;
   while (targetIndex >= 0 && targetIndex + 1 < targetEnd) {
@@ -1656,10 +1661,12 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       relationHasGrammarFeature(tailRelation, "timeComplement") &&
         timeArgumentsFromParts(parts, c.relationTargetEnd + 1, tailEnd,
           input, offset, tailRelation, tailEnd, options));
+  const selectedNominalTail = mixTailHasNominalComplement(tailRelation);
   let materialEnd = selectedTemporalTail ? c.relationTargetEnd : segmentEnd;
   const absolutePrimary = configuredConceptIndex(
     parts, argumentStart, materialEnd, definition.argumentParserConfig?.primaryConcepts);
   if (absolutePrimary < 0) {
+    if (selectedNominalTail) materialEnd = c.relationTargetEnd;
     // A syntactically licensed WITH complement does not require a known food
     // or vehicle concept. Keep an uncoded material noun fully source-backed;
     // a recognized instrument/object retains its own role, not a fabricated
@@ -1684,8 +1691,9 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         parts, relIndex + 1, materialEnd, input, offset, role, options);
       if (companion) companion.relation = c.relation;
       pushArgument(args, companion);
-      return selectedTemporalTail
-        ? finishMixArguments(c, args, c.relationTargetEnd, tailEnd, tailRelation, selectedTemporalTail)
+      return selectedTemporalTail || selectedNominalTail
+        ? finishMixArguments(c, args, c.relationTargetEnd, tailEnd, tailRelation,
+            selectedTemporalTail, selectedNominalTail)
         : { args };
     }
     return { args: parsedArgs(argumentFromParts(
@@ -1738,8 +1746,9 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     relationHasGrammarFeature(materialTailRelation, "timeComplement") &&
       timeArgumentsFromParts(parts, materialTailIndex + 1, materialTailEnd,
         input, offset, materialTailRelation, materialTailEnd, options);
-  const locativeTail = !temporalTail && relationHasSemanticClass(materialTailRelation, "locative");
-  if (materialTailIndex >= 0 && (locativeTail || temporalTail)) materialEnd = materialTailIndex;
+  const nominalTail = materialTailIndex === c.relationTargetEnd
+    ? selectedNominalTail : mixTailHasNominalComplement(materialTailRelation);
+  if (materialTailIndex >= 0 && (nominalTail || temporalTail)) materialEnd = materialTailIndex;
 
   const secondaryIndex = configuredConceptIndex(
     parts, argumentStart, materialEnd, definition.argumentParserConfig?.secondaryConcepts);
@@ -1776,7 +1785,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     substance = quantifiedEntityArgument(
       parts, prefixNominalStart, substanceEnd, input, offset, AdviceArgumentRole.Substance, options);
   }
-  if (substance && relIndex >= argumentStart && (materialRelation || !(locativeTail || temporalTail)))
+  if (substance && relIndex >= argumentStart && (materialRelation || !(nominalTail || temporalTail)))
     substance.relation = materialRelation ?? c.relation;
   if (substance?.conceptId === undefined) {
     const primary = argumentFromParts(
@@ -1798,7 +1807,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
 
   pushArgument(args, secondary);
   if (precedingLocations) for (const location of precedingLocations) pushArgument(args, location);
-  return finishMixArguments(c, args, materialTailIndex, materialTailEnd, materialTailRelation, temporalTail);
+  return finishMixArguments(c, args, materialTailIndex, materialTailEnd, materialTailRelation, temporalTail, nominalTail);
 };
 function medicationCourseTargetFromParts(
   parts: Lexeme[], start: number, end: number, input: string, offset: number, options?: ParseOptions
@@ -2465,7 +2474,7 @@ function prefixedActionAt(
 export function actionFrameHasEmbeddedModal(
   parts: Lexeme[], frame: AdviceFrame, options?: ParseOptions
 ): boolean {
-  if (frame.force !== AdviceForce.Warning || frame.modality === undefined) return false;
+  if (frame.modality === undefined) return false;
   const start = parts.findIndex(part => part.sourceStart === frame.span.start);
   const prefixed = start < 0 ? undefined : prefixedActionAt(parts, start, options);
   return prefixed !== undefined && actionDirectiveLicenseAt(parts, prefixed.actionIndex) === false;
@@ -2604,7 +2613,7 @@ function actionCandidateBelongsToCurrentFrame(
 }
 
 const ACTION_DIRECTIVE_BOUNDARY_PREFIXES = ACTION_DIRECTIVE_PREFIXES
-  .filter(prefix => prefix.force !== AdviceForce.Warning || prefix.polarity === AdvicePolarity.Negate);
+  .filter(prefix => !prefix.requiresDirectiveBoundary || prefix.polarity === AdvicePolarity.Negate);
 const ACTION_DIRECTIVE_BOUNDARIES = new Set(
   ACTION_DIRECTIVE_BOUNDARY_PREFIXES.map(prefix => prefix.parts[0])
 );
@@ -4586,8 +4595,11 @@ function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = 
       const nominal = arg.normalized ?? localizedValue(arg.i18n, locale);
       const entity = arg.role === AdviceArgumentRole.Destination || arg.role === AdviceArgumentRole.Substance ||
         arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme ||
-        arg.role === AdviceArgumentRole.Material;
-      return entity && nominal && nominal !== arg.quantity.unit && !normalizeUnit(nominal)
+        arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Container;
+      const nominalUnit = nominal && normalizeUnit(nominal);
+      const repeatsUnit = nominal === arg.quantity.unit ||
+        Boolean(nominalUnit && nominalUnit === normalizeUnit(arg.quantity.unit ?? ""));
+      return entity && nominal && !repeatsUnit
         ? joinLocalizedTokens(locale, [amount, translatedArgumentConcept(arg, locale)])
         : amount;
     }

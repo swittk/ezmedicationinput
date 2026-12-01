@@ -917,7 +917,8 @@ function parseMedicationGuardAt(
       ? match : undefined;
   };
   const consequentIndexAt = (index: number): number => {
-    if (index >= 0 && ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[index]))) index++;
+    if (index >= 0 && index < tokens.length && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[index]))) index++;
+    if (index >= 0 && index < tokens.length && ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[index]))) index++;
     for (const directive of ACTION_DIRECTIVE_PREFIXES) {
       if (index >= 0 && index + directive.parts.length <= tokens.length &&
           directive.parts.every((part, offset) => normalizeTokenLower(tokens[index + offset]) === part)) {

@@ -10423,3 +10423,74 @@ describe("review490 supported locale and condition owners", () => {
     }
   });
 });
+
+describe("independent guard alternatives", () => {
+  it.each(["then", "then you", "then you should"])("retains the known dose before an unfinished %s consequent", tail => {
+    const source = "If systolic BP > 100, take 1 tablet; if pulse > 60, " + tail;
+    const parsed = parsePublicSig(source);
+    expect(parsed.input).toBe(source);
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+  });
+  it.each(["", "then ", "then you should "])("binds the second guard alternative after %s", consequent => {
+    const parsed = parsePublicSig("If systolic BP > 100, take 1 tablet in the morning; if pulse > 60, " +
+      consequent + "take 2 tablets at bedtime; otherwise take 1 tablet at bedtime");
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(3);
+      expect(rows.map(row => row.doseAndRate?.[0].doseQuantity?.value)).toEqual([1, 2, 1]);
+      expect(rows.map(row => getDosageCondition(row))).toMatchObject([
+        { kind: "measurement", name: "systolic bp", operation: "gt", value: 100 },
+        { kind: "measurement", name: "pulse", operation: "gt", value: 60 },
+        { kind: "not", condition: { kind: "measurement", name: "pulse", operation: "gt", value: 60 } }
+      ]);
+    }
+  });
+});
+
+describe("affirmative modal administration", () => {
+  it.each(["may", "can"])("keeps affirmative %s administration outside warning-only filtering", modal => {
+    const source = "You " + modal + " take 1 tablet at bedtime as needed";
+    const actions = parseInstructionActions(source);
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({ force: AdviceForce.Sequence, modality: modal,
+      predicate: { lemma: "take" } });
+    const graph = { sourceText: source, actions };
+    expect(realizeInstructionGraph(graph, "en", { includeWarnings: false, preferSourceText: false }))
+      .toBe(modal[0].toUpperCase() + modal.slice(1) + " take 1 tablet at bedtime");
+    const decoded = parseInstructionGraphExtension([buildInstructionGraphExtension(graph)!])!;
+    expect(decoded.actions[0]).toMatchObject({ force: AdviceForce.Sequence, modality: modal });
+    const warning = parseInstructionActions(modal + " cause drowsiness")[0];
+    expect(warning.force).toBe(AdviceForce.Warning);
+    expect(realizeInstructionGraph({ actions: [warning] }, "en", { includeWarnings: false })).toBeUndefined();
+    const negative = parseInstructionActions("You " + modal + " not take 1 tablet")[0];
+    expect(negative).toMatchObject({ polarity: AdvicePolarity.Negate, modality: modal });
+  });
+});
+
+describe("measured instruction arguments", () => {
+  it.each(["water", "broth"])("keeps the %s vehicle separate from its measured accompaniment", vehicle => {
+    const actions = parseInstructionActions("Dissolve 1 tablet in " + vehicle + " with 5 mL of juice");
+    const material = actions[0].args.find(arg => arg.normalized === vehicle)!;
+    expect(material).toMatchObject({ relation: AdviceRelation.In, normalized: vehicle });
+    expect(material.quantity).toBeUndefined();
+    expect(actions[0].args).toContainEqual(expect.objectContaining({
+      relation: AdviceRelation.With, quantity: { value: 5, unit: "mL" }
+    }));
+    expect(realizeInstructionGraph({ actions }, "en", { preferSourceText: false }))
+      .toBe("Dissolve 1 tablet in " + vehicle + " with 5 mL juice");
+    const plain = parseInstructionActions("Dissolve 1 tablet in water")[0];
+    expect(plain.args.find(arg => arg.conceptId === "water")?.quantity).toBeUndefined();
+    expect(realizeInstructionGraph({ actions: [plain] }, "en", { preferSourceText: false }))
+      .toBe("Dissolve 1 tablet in water");
+  });
+  it("keeps a measured syringe beside the target dilution volume", () => {
+    const actions = parseInstructionActions("Dilute 1 mL to 10 mL in a 20 mL syringe");
+    expect(realizeInstructionGraph({ actions }, "en", { preferSourceText: false }))
+      .toBe("Dilute 1 mL to 10 mL in 20 mL syringe");
+    const container: AdviceFrame = { ...actions[0], args: actions[0].args.map(arg =>
+      arg.conceptId === "syringe" ? { ...arg, role: AdviceArgumentRole.Container } : arg) };
+    const decoded = parseInstructionGraphExtension([buildInstructionGraphExtension({ actions: [container] })!])!;
+    expect(realizeInstructionGraph(decoded, "en", { preferSourceText: false }))
+      .toBe("Dilute 1 mL to 10 mL in 20 mL syringe");
+  });
+});

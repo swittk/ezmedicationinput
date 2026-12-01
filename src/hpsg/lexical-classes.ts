@@ -579,6 +579,7 @@ export const ACTION_DIRECTIVE_PREFIXES = source.actionDirectivePrefixes.map((pre
   polarity: prefix.polarity as AdvicePolarity | undefined,
   modality: prefix.modality as AdviceModality | undefined,
   force: prefix.force as AdviceForce | undefined,
+  requiresDirectiveBoundary: prefix.requiresDirectiveBoundary === true,
   complement: prefix.complement as "contact-clause" | undefined
 }));
 export const NEGATIVE_ACTION_DIRECTIVE_LEADS = new Set(ACTION_DIRECTIVE_PREFIXES

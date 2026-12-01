@@ -1072,3 +1072,33 @@ describe("registered guard matcher ownership", () => {
     } finally { registerAdviceLocaleAdapter(original); }
   });
 });
+
+describe("registered cycle readers own no shared cursor", () => {
+  it.each(["giu", "giyu"])("retains the finite calendar with %s readers", flags => {
+    const stock = getAdviceLocaleAdapter("en"), features = stock.medicationConditions!;
+    const cycle = features.calendar.cycle!;
+    const cue = new RegExp(cycle.cue.source, flags);
+    const startLead = new RegExp(cycle.startLead.source, flags);
+    const repeatCount = new RegExp(cycle.repeatCount.source, flags);
+    const expected = [
+      "2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20",
+      "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25",
+      "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18",
+      "2026-12-19", "2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23",
+      "2027-01-11", "2027-01-12", "2027-01-13", "2027-01-14", "2027-01-15",
+      "2027-01-16", "2027-01-17", "2027-01-18", "2027-01-19", "2027-01-20"
+    ];
+    try {
+      registerAdviceLocaleAdapter({ ...stock, medicationConditions: { ...features,
+        calendar: { ...features.calendar, cycle: { ...cycle, cue, startLead, repeatCount } }
+      } });
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const parsed = parseSig("1 cap PV HS on days 16-25 of every 28-day cycle starting 2026-11-01 for 3 cycles",
+          { locale: "en" });
+        for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext])
+          expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].timing?.event).toEqual(expected);
+      }
+      expect([cue.lastIndex, startLead.lastIndex, repeatCount.lastIndex]).toEqual([0, 0, 0]);
+    } finally { registerAdviceLocaleAdapter(stock); }
+  });
+});

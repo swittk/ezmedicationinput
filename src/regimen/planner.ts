@@ -660,11 +660,14 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   // an explicit unit and the procedure has a typed temporal complement.
   // Ordinary dose continuations ("take 2 now, then 1 after 12 hours") have
   // no such procedural head and remain eligible for the existing split.
-  if (sites.some(site => site.kind === 'adjacent-dose')) {
-    const frames = evidence.actions(0, input.length);
+  {
+    let frames: AdviceFrame[] | undefined;
     for (const site of sites) {
-      if (site.kind !== 'adjacent-dose') continue;
-      const owner = frames.find(frame => {
+      if (site.kind !== 'adjacent-dose' && !(site.kind === 'coordination' &&
+          clockEnd(tokens, site.rightIndex, options) !== undefined)) continue;
+      // A clock inside the same prohibited object's coordinated nominal
+      // remains its qualifier, not a new positive dosage.
+      const owner = (frames ??= evidence.actions(0, input.length)).find(frame => {
         const definition = frameActionDefinition(frame, options);
         return (frame.polarity === AdvicePolarity.Negate ||
           definition?.procedural === true && definition.definesDose !== true) &&

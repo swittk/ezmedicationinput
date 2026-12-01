@@ -2328,7 +2328,8 @@
       ],
       "polarity": "negate",
       "modality": "may",
-      "force": "warning"
+      "force": "warning",
+      "requiresDirectiveBoundary": true
     },
     {
       "parts": [
@@ -2337,7 +2338,8 @@
       ],
       "polarity": "negate",
       "modality": "might",
-      "force": "warning"
+      "force": "warning",
+      "requiresDirectiveBoundary": true
     },
     {
       "parts": [
@@ -2346,7 +2348,8 @@
       ],
       "polarity": "negate",
       "modality": "can",
-      "force": "warning"
+      "force": "warning",
+      "requiresDirectiveBoundary": true
     },
     {
       "parts": [
@@ -2355,7 +2358,8 @@
       ],
       "polarity": "negate",
       "modality": "could",
-      "force": "warning"
+      "force": "warning",
+      "requiresDirectiveBoundary": true
     },
     {
       "parts": [
@@ -2415,28 +2419,28 @@
         "may"
       ],
       "modality": "may",
-      "force": "warning"
+      "requiresDirectiveBoundary": true
     },
     {
       "parts": [
         "can"
       ],
       "modality": "can",
-      "force": "warning"
+      "requiresDirectiveBoundary": true
     },
     {
       "parts": [
         "might"
       ],
       "modality": "might",
-      "force": "warning"
+      "requiresDirectiveBoundary": true
     },
     {
       "parts": [
         "could"
       ],
       "modality": "could",
-      "force": "warning"
+      "requiresDirectiveBoundary": true
     },
     {
       "parts": [

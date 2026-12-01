@@ -1406,7 +1406,19 @@ function selectedConditionAnchors(
   schedule: CanonicalScheduleExpr | undefined,
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
 ): { times: string[]; events: NonNullable<CanonicalScheduleExpr["when"]> } {
+  if (target.members?.length) {
+    const times: string[] = [], events: NonNullable<CanonicalScheduleExpr["when"]> = [];
+    for (const member of target.members) {
+      const selected = selectedConditionAnchors(schedule, member);
+      for (const time of selected.times) if (times.indexOf(time) < 0) times.push(time);
+      for (const event of selected.events) if (events.indexOf(event) < 0) events.push(event);
+    }
+    return { times, events };
+  }
   const times = (schedule?.timeOfDay ?? []).filter(clock => (target.timeOfDay?.indexOf(clock) ?? -1) >= 0);
+  // A clock within one dose nominal narrows its event/daypart qualifier;
+  // that qualifier cannot independently select another occurrence.
+  if (target.timeOfDay?.length) return { times, events: [] };
   if (target.clockRanges) for (const range of target.clockRanges) {
     const within = (schedule?.timeOfDay ?? []).filter(clock => {
       const hour = Number(clock.slice(0, 2));
