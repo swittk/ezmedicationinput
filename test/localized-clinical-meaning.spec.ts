@@ -146,6 +146,10 @@ describe("typed dose and timing localization", () => {
     if (daily >= 1) {
       const due = nextDueDoses(source, { ...options, limit: daily + 1 });
       expect(due.filter(time => Date.parse(time) < Date.parse("2026-01-02T00:00:00Z"))).toHaveLength(daily);
+      if (code === "Q8H") expect(due.map(time => new Date(time).toISOString())).toEqual([
+        "2026-01-01T00:00:00.000Z", "2026-01-01T08:00:00.000Z",
+        "2026-01-01T16:00:00.000Z", "2026-01-02T00:00:00.000Z"
+      ]);
       // Supply deliberately retains the authored maximum, independently of
       // the concrete cadence chosen for due doses.
       expect(calculateTotalUnits({ dosage: source, ...options,
@@ -157,6 +161,81 @@ describe("typed dose and timing localization", () => {
       expect(calculateTotalUnits({ dosage: source, ...options,
         durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 3, unit: "tab", quantityKind: "maximum" });
+    }
+  });
+
+  it.each([
+    ["AM", EventTiming.Morning, "morning", "เช้า"],
+    ["PM", EventTiming.Afternoon, "afternoon", "บ่าย"]
+  ] as const)("retains daily %s cadence beside a shifted daypart", (code, when, english, thai) => {
+    for (const offset of [
+      { offset: 30 },
+      { extension: [
+        { url: TIMING_OFFSET_MIN_EXTENSION_URL, valueDecimal: 15 },
+        { url: TIMING_OFFSET_MAX_EXTENSION_URL, valueDecimal: 45 }
+      ] }
+    ]) {
+      const timing = { code: { coding: [{ system: GTS, code }] }, repeat: { when: [when], ...offset } };
+      const source = wire({ ...oral, timing });
+      const snapshot = fresh(source);
+      for (const input of views(source)) {
+        expect(normalized(input)).toContain("daily");
+        expect(normalized(input)).toContain(english);
+        expect(normalized(input, "en", "short")).toContain("QD");
+        for (const style of ["short", "long"] as const) {
+          expect(normalized(input, "th", style)).toContain("วันละครั้ง");
+          expect(normalized(input, "th", style)).toContain(thai);
+        }
+        const projected = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext;
+        expect(projected.step[0].component[0].timing).toEqual(timing);
+      }
+      expect(source).toEqual(snapshot);
+    }
+  });
+
+  it("keeps shifted BED as an anchor without adding a daily cadence", () => {
+    const source = wire({ ...oral, timing: { code: { coding: [{ system: GTS, code: "BED" }] },
+      repeat: { when: [EventTiming["Before Sleep"]], offset: 30 } } });
+    for (const input of views(source)) {
+      expect(normalized(input)).toContain("30 minutes before bedtime");
+      expect(normalized(input)).not.toContain("daily");
+      expect(normalized(input, "en", "short")).not.toContain("QD");
+      expect(normalized(input, "th")).not.toContain("วันละครั้ง");
+    }
+  });
+
+  it.each([
+    ["Q1H", 1, true, true], ["Q2H", 2, true, true], ["Q3H", 3, true, true],
+    ["Q4H", 4, true, true], ["Q6H", 6, true, true], ["Q8H", 8, true, true],
+    ["Q8H", 8, true, false], ["Q8H", 8, false, true]
+  ] as const)("retains exact %s spacing with equal bounds (%s, %s, %s)", (code, hours, frequencyBound, periodBound) => {
+    const repeat = { frequency: 24 / hours, period: 1, periodUnit: FhirPeriodUnit.Day };
+    const exact = wire({ ...oral, timing: { code: { coding: [{ system: GTS, code }] }, repeat } });
+    const timing = { code: { coding: [{ system: GTS, code }] }, repeat: {
+      ...repeat, ...(frequencyBound ? { frequencyMax: repeat.frequency } : {}),
+      ...(periodBound ? { periodMax: repeat.period } : {})
+    } };
+    const source = wire({ ...oral, timing });
+    const snapshot = fresh(source);
+    for (const input of views(source)) {
+      for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const)
+        expect(normalized(input, locale, style)).toBe(normalized(exact, locale, style));
+      expect(normalized(input)).toMatch(hours === 1 ? /every (?:1 )?hour/ : new RegExp("every " + hours + " hours"));
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].timing)
+        .toEqual(timing);
+    }
+    expect(source).toEqual(snapshot);
+  });
+
+  it("states an equal daily frequency bound as an exact count without rewriting it", () => {
+    const timing = { repeat: { frequency: 3, frequencyMax: 3, period: 1, periodMax: 1,
+      periodUnit: FhirPeriodUnit.Day } };
+    const source = wire({ ...oral, timing });
+    for (const input of views(source)) {
+      expect(normalized(input)).toBe("Use 1 tablet three times daily.");
+      expect(normalized(input, "th")).toBe("ใช้ครั้งละ 1 เม็ด วันละ 3 ครั้ง.");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].timing)
+        .toEqual(timing);
     }
   });
 

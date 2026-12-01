@@ -26,6 +26,9 @@ export interface SuggestLocaleAdapter {
   tailLexemeSuggestionsEnabled: boolean;
   matchBodySiteInput(input: string): { lead: string; partial: string } | undefined;
   joinBodySite(lead: string, surface: string): string;
+  /** Own PRN recognition and vocabulary selection together. The vocabulary
+   * callback is lazy; legacy completion hooks remain the fallback. */
+  completePrn?(input: string, reasons: (locale?: string) => string[], limit: number): string[] | undefined;
   directPrnCompletion(input: string, reasons: string[], limit: number): string[] | undefined;
   buildUnitCandidate(prefix: string, dose: string, surface: string, route: string): string;
   unitSurface(unit: string, lexeme: SuggestLocaleLexemeResolver): string;
@@ -45,6 +48,12 @@ const ADAPTERS = new Map<string, SuggestLocaleAdapter>();
 
 export function registerSuggestLocaleAdapter(adapter: SuggestLocaleAdapter): void {
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
+  // A copied stock capability must not bypass a supplied legacy override.
+  const stock = adapter.completePrn && [EN_ADAPTER, TH_ADAPTER].find(
+    candidate => candidate.completePrn === adapter.completePrn);
+  if (stock && (adapter.directPrnCompletion !== stock.directPrnCompletion ||
+      adapter.prnReasonLocale !== stock.prnReasonLocale))
+    adapter = { ...adapter, completePrn: undefined };
   ADAPTERS.set(locale, locale === "en" ? resolveEnglishSuggestAdapter(adapter) : adapter);
 }
 
@@ -162,6 +171,12 @@ function directEnglishRelationSuggestions(
 function englishPrnLead(input: string) {
   return input.match(/^(.*?\b(?:prn|as needed(?: for)?))(?:\s+([^\s]+))?$/i);
 }
+function completeEnglishPrn(match: RegExpMatchArray, reasons: string[], limit: number): string[] | undefined {
+  const partial = (match[2] ?? "").toLowerCase();
+  const matches = reasons.filter(reason => reason.startsWith(partial));
+  return matches.length ? matches.slice(0, limit).map(reason => `${match[1]} ${reason}`) : undefined;
+}
+
 const EN_ADAPTER: SuggestLocaleAdapter = {
   ...GENERIC_ADAPTER,
   locale: "en",
@@ -172,12 +187,13 @@ const EN_ADAPTER: SuggestLocaleAdapter = {
     const match = input.match(/^(.*?(?:\binto\b|\bto\b|\bat\b|\bon\b|\bin\b))\s*(.*)$/iu);
     return match ? { lead: match[1].trim(), partial: (match[2] ?? "").trim() } : undefined;
   },
+  completePrn(input, reasons, limit) {
+    const match = englishPrnLead(input);
+    return match ? completeEnglishPrn(match, reasons("en"), limit) : undefined;
+  },
   directPrnCompletion(input, reasons, limit) {
     const match = englishPrnLead(input);
-    if (!match) return undefined;
-    const partial = (match[2] ?? "").toLowerCase();
-    const matches = reasons.filter(reason => reason.startsWith(partial));
-    return matches.length ? matches.slice(0, limit).map(reason => `${match[1]} ${reason}`) : undefined;
+    return match ? completeEnglishPrn(match, reasons, limit) : undefined;
   },
   actionDisplay: (display, custom) => custom ? display : display.toLowerCase(),
   acceptsSurface: (surface) => ASCII_ONLY.test(surface),
@@ -233,11 +249,37 @@ function resolveEnglishSuggestAdapter(adapter: SuggestLocaleAdapter): SuggestLoc
 }
 
 /** Choose the final unfinished PRN lead before choosing its vocabulary. */
-function activeThaiPrnMarker(input: string): number {
+function activeThaiPrnMarker(input: string, english = englishPrnLead(input)): number {
   const markerIndex = input.lastIndexOf("เมื่อ");
   if (markerIndex < 0) return markerIndex;
-  const english = englishPrnLead(input);
   return english && english[1].length > markerIndex ? -1 : markerIndex;
+}
+
+function completeThaiPrn(input: string, markerIndex: number, reasons: string[], limit: number): string[] | undefined {
+  const marker = "เมื่อ";
+  const symptomLeadText = "มีอาการ";
+  const before = input.slice(0, markerIndex + marker.length);
+  let tail = input.slice(markerIndex + marker.length);
+  let symptomLead = "";
+  if (tail.startsWith(symptomLeadText)) {
+    symptomLead = symptomLeadText;
+    tail = tail.slice(symptomLeadText.length);
+  }
+  const partial = tail.toLowerCase();
+  const suggestions: string[] = [];
+  const seen = new Set<string>();
+  for (const reason of reasons) {
+    let surface = reason;
+    if (symptomLead && surface.startsWith(symptomLead)) surface = surface.slice(symptomLead.length);
+    if (partial && !surface.toLowerCase().startsWith(partial)) continue;
+    const candidate = `${before}${symptomLead}${surface}`;
+    const key = candidate.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    suggestions.push(candidate);
+    if (suggestions.length >= limit) break;
+  }
+  return suggestions.length ? suggestions : undefined;
 }
 
 const TH_ADAPTER: SuggestLocaleAdapter = {
@@ -263,34 +305,19 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
     return EN_ADAPTER.matchBodySiteInput(input);
   },
   joinBodySite: (lead, surface) => `${lead}${surface}`,
+  completePrn(input, reasons, limit) {
+    const english = englishPrnLead(input);
+    const markerIndex = activeThaiPrnMarker(input, english);
+    if (markerIndex >= 0) return completeThaiPrn(input, markerIndex, reasons("th"), limit);
+    if (!english) return undefined;
+    const locale = english[2] ? THAI_SCRIPT.test(english[2]) ? "th" : "en" : undefined;
+    return completeEnglishPrn(english, reasons(locale), limit);
+  },
   directPrnCompletion(input, reasons, limit) {
     const normalized = input.trim().replace(/\s+/gu, " ");
-    const marker = "เมื่อ";
-    const symptomLeadText = "มีอาการ";
     const markerIndex = activeThaiPrnMarker(normalized);
-    if (markerIndex < 0) return EN_ADAPTER.directPrnCompletion(input, reasons, limit);
-    const before = normalized.slice(0, markerIndex + marker.length);
-    let tail = normalized.slice(markerIndex + marker.length);
-    let symptomLead = "";
-    if (tail.startsWith(symptomLeadText)) {
-      symptomLead = symptomLeadText;
-      tail = tail.slice(symptomLeadText.length);
-    }
-    const partial = tail.toLowerCase();
-    const suggestions: string[] = [];
-    const seen = new Set<string>();
-    for (const reason of reasons) {
-      let surface = reason;
-      if (symptomLead && surface.startsWith(symptomLead)) surface = surface.slice(symptomLead.length);
-      if (partial && !surface.toLowerCase().startsWith(partial)) continue;
-      const candidate = `${before}${symptomLead}${surface}`;
-      const key = candidate.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      suggestions.push(candidate);
-      if (suggestions.length >= limit) break;
-    }
-    return suggestions.length ? suggestions : undefined;
+    return markerIndex < 0 ? EN_ADAPTER.directPrnCompletion(input, reasons, limit) :
+      completeThaiPrn(normalized, markerIndex, reasons, limit);
   },
   buildUnitCandidate: (prefix, dose, surface) => `${prefix}${dose} ${surface}`,
   unitSurface: (unit, lexeme) => lexeme(unit) ?? unit,

@@ -577,6 +577,9 @@ function directLocalePrnReasonSuggestions(
   adapter: SuggestLocaleAdapter,
 ): string[] | undefined {
   const normalized = normalizeSpacing(input);
+  if (adapter.completePrn)
+    return adapter.completePrn(normalized, reasonLocale =>
+      buildPrnReasons({ ...options, locale: reasonLocale ?? locale }), limit);
   const reasonLocale = adapter.prnReasonLocale?.(normalized) ?? locale;
   return adapter.directPrnCompletion(normalized, buildPrnReasons({ ...options, locale: reasonLocale }), limit);
 }

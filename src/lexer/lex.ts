@@ -526,7 +526,17 @@ function tryNumericSlashToken(
       if (!isSurfaceText(following)) return undefined;
       const first = following.original.split("/")[0];
       const token = buildToken(first, [following], input, following.start, following.start + first.length, true);
-      if (!parseClockToken(token) && !parseClockToken(boundedLocaleToken(token, input, locale))) return undefined;
+      // A following quantity licenses the same dose separator as a spaced slash.
+      // Inspect its ordinary compact expansion without consuming that operand.
+      const range = tryNumericRangeToken(surfaces, index + 1, input, [], locale);
+      const amountTokens: LexToken[] = range?.tokens ?? [];
+      if (!range) pushTextToken(amountTokens, following, input);
+      const amount = amountTokens[0];
+      const quantity = (amount?.kind === LexKind.Number || amount?.kind === LexKind.NumberRange) &&
+        (Boolean(directDoseUnitAfter({ tokens: amountTokens, options }, 1)) ||
+          hasAdjacentDoseUnit(surfaces, index + 2, input, locale, options));
+      if (!quantity && !parseClockToken(token) && !parseClockToken(boundedLocaleToken(token, input, locale)))
+        return undefined;
     }
     for (let operand = parts[0] ? 0 : 1; operand < parts.length; operand++) {
       const part = parts[operand];

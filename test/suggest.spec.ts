@@ -802,3 +802,60 @@ describe("focused review authored clock completions", () => {
     if (expected.length === 1) expect(suggestions.join(" ")).not.toMatch(/\bpm\b/iu);
   });
 });
+
+
+describe("lazy PRN vocabulary ownership", () => {
+  it.each([
+    ["en", "1 tab po at 7:", "cliniclazyreason"],
+    ["th", "รับประทาน 1 เม็ด เวลา 17:", "ปวดคลินิกเฉพาะ"]
+  ])("does not construct PRN vocabulary for an unrelated direct completion (%s)", (locale, input, reason) => {
+    const original = getSuggestLocaleAdapter(locale);
+    let reasonVisits = 0;
+    registerSuggestLocaleAdapter({ ...original, acceptsSurface(surface) {
+      if (surface === reason) reasonVisits++;
+      return original.acceptsSurface(surface);
+    } });
+    try {
+      const expected = original.directTimeSuggestions!(input, 2)!;
+      expect(suggestSig(input, { locale, prnReasons: [reason], limit: 2 })).toEqual(expected);
+      expect(reasonVisits).toBe(0);
+    } finally { registerSuggestLocaleAdapter(original); }
+  });
+
+  it.each([
+    ["en", "1 tab po PRN cli", "cliniclazyreason", "1 tab po PRN cliniclazyreason"],
+    ["th", "รับประทาน 1 เม็ด เมื่อปว", "ปวดคลินิกเฉพาะ", "รับประทาน 1 เม็ด เมื่อปวดคลินิกเฉพาะ"]
+  ])("constructs the selected vocabulary once for a recognized PRN lead (%s)", (locale, input, reason, expected) => {
+    const original = getSuggestLocaleAdapter(locale);
+    let reasonVisits = 0;
+    registerSuggestLocaleAdapter({ ...original, acceptsSurface(surface) {
+      if (surface === reason) reasonVisits++;
+      return original.acceptsSurface(surface);
+    } });
+    try {
+      expect(suggestSig(input, { locale, prnReasons: [reason], limit: 1 })).toEqual([expected]);
+      expect(reasonVisits).toBe(1);
+    } finally { registerSuggestLocaleAdapter(original); }
+  });
+
+  it("keeps recognition and vocabulary choice inside a registered lazy provider", () => {
+    const original = getSuggestLocaleAdapter("qv");
+    let calls = 0;
+    let offered: string[] = [];
+    registerSuggestLocaleAdapter({ ...getSuggestLocaleAdapter("generic"), locale: "qv",
+      completePrn(_input, reasons, limit) {
+        calls++;
+        offered = reasons("en");
+        return ["clinic completion"].slice(0, limit);
+      },
+      directPrnCompletion() { throw new Error("The lazy provider owns completion"); }
+    });
+    try {
+      expect(suggestSig("clinic reason", { locale: "qv", prnReasons: ["headache", "ปวด"], limit: 1 }))
+        .toEqual(["clinic completion"]);
+      expect(calls).toBe(1);
+      expect(offered).toContain("headache");
+      expect(offered).not.toContain("ปวด");
+    } finally { registerSuggestLocaleAdapter({ ...original, locale: "qv" }); }
+  });
+});

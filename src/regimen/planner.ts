@@ -1160,7 +1160,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       if (denominatorOwner) proposals.push(keep(
         denominatorOwner === 'maximum' ? 'structure.maximum-dose-period' : 'structure.clinical-quantity-period', 900,
         denominatorOwner === 'maximum' ? 'maximum-constituent.owns-slash' : 'clinical-quantity.owns-slash', true));
-      else if (site.kind === 'hard' || right && (right.kind === LexKind.Number || CLAUSE_LEAD_WORDS.has(lexeme(right)))) {
+      else if (site.kind === 'hard' || right && (right.kind === LexKind.Number ||
+          CLAUSE_LEAD_WORDS.has(lexeme(right)) || explicitDoseLexicalEnd(tokens, site.rightIndex, options) !== undefined)) {
         proposals.push({ action: 'split', rule: 'boundary.explicit-delimiter', priority: 200, relation: 'independent',
           evidence: [{ feature: 'delimiter', value: site.surface }] });
       }

@@ -442,6 +442,63 @@ describe("reviewd548 compact quantity ranges", () => {
 });
 
 
+describe("integer slash doses retain quantity ownership", () => {
+  it.each([" /2", "/2", " / 2", "/ 2"])("retains both timed administrations after %s", boundary => {
+    const source = "Take 1 tablet at 08:00" + boundary + " tablets at 20:00";
+    const tokens = lexInput(source);
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    expect(tokens.find(token => token.sourceText === "/")).toMatchObject({ original: "/" });
+    expect(tokens.find(token => token.original === "2")).toMatchObject({ kind: LexKind.Number, value: 2 });
+    const parsed = reviewedClockSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity))
+        .toMatchObject([{ value: 1, unit: "tab" }, { value: 2, unit: "tab" }]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks))
+        .toEqual([["08:00:00"], ["20:00:00"]]);
+    }
+  });
+
+  it.each([
+    ["2tabs", { quantity: { value: 2, unit: "tab" } }],
+    ["1/2tablet", { quantity: { value: 0.5, unit: "tab" } }],
+    ["1-2tabs", { range: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }]
+  ])("keeps an existing compact amount after a clock-attached slash: %s", (amount, expected) => {
+    const source = "Take 1 tablet at 08:00/ " + amount + " at 20:00";
+    const parsed = reviewedClockSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[1].amounts?.[0]).toMatchObject(expected);
+      expect(members.map(member => member.schedule?.recurrence?.clocks))
+        .toEqual([["08:00:00"], ["20:00:00"]]);
+    }
+    for (const token of lexInput(source)) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+
+  it("honors the caller unit map after a clock-attached slash", () => {
+    const source = "Take 5 clinicdose at 08:00/ 2 clinicdose at bedtime";
+    const tokens = lexInput(source, { unitMap: { clinicdose: "mL" } });
+    expect(tokens.find(token => token.sourceText === "08:00")).toMatchObject({ kind: LexKind.TimeLike });
+    expect(tokens.find(token => token.sourceText === "/")).toMatchObject({ original: "/" });
+    expect(tokens.find(token => token.original === "2")).toMatchObject({ kind: LexKind.Number, value: 2 });
+  });
+
+  it("honors registered quantity lexemes after a clock-attached slash", () => {
+    const saved = getBoundedLexerPack("en")!;
+    registerBoundedLexerPack({ ...saved, apply: (tokens, input) =>
+      saved.apply(tokens, input).map(token => token.lower === "clinicdose"
+        ? { ...token, canonical: "mL" } : token) });
+    try {
+      const source = "Take 5 mL at 08:00/ 2 clinicdose at bedtime";
+      const tokens = lexInput(source);
+      expect(tokens.find(token => token.sourceText === "08:00")).toMatchObject({ kind: LexKind.TimeLike });
+      expect(tokens.find(token => token.sourceText === "/")).toMatchObject({ original: "/" });
+      expect(tokens.find(token => token.original === "2")).toMatchObject({ kind: LexKind.Number, value: 2 });
+    } finally { registerBoundedLexerPack(saved); }
+  });
+});
+
 describe("decimal slash doses retain quantity ownership", () => {
   it.each([" /2.50", "/2.50", " / 2.50", "/ 2.50"])(
     "retains the second measured administration after %s", boundary => {

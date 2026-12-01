@@ -94,7 +94,7 @@ export function timingPreviewCadenceCode(code: string, schedule: CanonicalSchedu
       schedule.offsetMin !== undefined || schedule.offsetMax !== undefined)) {
     // The shifted event owns its wording; its registered daily cadence is
     // still independent meaning, even when repeat omits redundant fields.
-    return descriptor.frequency === 1 && descriptor.period === 1 &&
+    return descriptor.code === "QD" || descriptor.frequency === 1 && descriptor.period === 1 &&
       descriptor.periodUnit === FhirPeriodUnit.Day ? "QD" : undefined;
   }
   if (schedule.when?.length === 1 && schedule.when[0] === code &&
@@ -116,7 +116,8 @@ export function frequencyDisplay(
   let timingCode = uppercaseTimingCode ? schedule?.timingCode?.toUpperCase() : schedule?.timingCode;
   const hours = timingCode ? TIMING_CODE_HOURLY_PERIODS[timingCode.toUpperCase()] : undefined;
   if (hours && !schedule?.when?.length && !schedule?.timeOfDay?.length &&
-      frequencyMax === undefined && periodMax === undefined &&
+      (frequencyMax === undefined || frequencyMax === frequency) &&
+      (periodMax === undefined || periodMax === period) &&
       matchesDailyCodeCadence(24 / hours, schedule!))
     return { mode: "code-period", countPrefix: "none", timingCode,
       codePeriod: { period: hours, periodUnit: FhirPeriodUnit.Hour } };
@@ -136,7 +137,7 @@ export function frequencyDisplay(
     return { mode: "alternate-days", countPrefix: "none" };
   } else if (frequency !== undefined && frequencyMax !== undefined &&
       periodUnit === FhirPeriodUnit.Day && (period === undefined || period === 1) && !rangedPeriod) {
-    mode = frequency === 1 && frequencyMax === 1 ? "daily-count" : "daily-range";
+    mode = frequency === frequencyMax ? "daily-count" : "daily-range";
   } else if (frequency === undefined && frequencyMax !== undefined &&
       periodUnit === FhirPeriodUnit.Day && (period === undefined || period === 1) && !rangedPeriod) {
     mode = "daily-maximum";
