@@ -10169,6 +10169,7 @@ describe("review73ba observation condition identity", () => {
     { label: "details display", details: { coding: [{ system: "urn:clinic:observation", code: "glucose", display: "Blood glucose" }] }, code: { text: "Observation threshold" }, name: "Blood glucose" },
     { label: "unknown LOINC", details: { text: "Blood glucose" }, code: { text: "Observation threshold", coding: [{ system: "http://loinc.org", code: "clinic-unregistered" }] }, name: "Blood glucose" },
     { label: "known LOINC first", details: { text: "Home blood pressure" }, code: { text: "Observation threshold", coding: [{ system: "http://loinc.org", code: "8480-6" }] }, name: "sbp" },
+    { label: "registered measurement label", details: { text: "Sitting position" }, code: { text: "sbp" }, name: "sbp" },
     { label: "code fallback", details: undefined, code: { text: "Blood glucose" }, name: "Blood glucose" }
   ])("preserves $label through condition projection and execution", row => {
     const threshold = row.name === "sbp" ? 160 : 70;

@@ -850,6 +850,11 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
       ? suppliedName : CONDITION_MEASUREMENT_NAMES.get(coding.code);
     if (name !== undefined) break;
   }
+  // A registered measurement label remains an identity even without its LOINC
+  // coding. Details can instead describe posture or other observation context.
+  const suppliedMeasurement = value.code?.text;
+  if (!name && suppliedMeasurement && CONDITION_MEASUREMENT_CODES[suppliedMeasurement.toLowerCase()])
+    name = suppliedMeasurement;
   name ??= problem ?? value.code?.coding?.find(coding => coding.display)?.display;
   if (problem && value.valueBoolean !== undefined &&
       (!value.operation || value.operation === "eq" || value.operation === "ne")) {
