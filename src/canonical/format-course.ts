@@ -766,6 +766,7 @@ function administrationOwnsSourceDirections(
   // An undurationed rate still requires its authored infusion directions.
   if (sourceText !== undefined && sourceText === administration.text &&
       administration.provenance?.sourceTextAgreed === true &&
+      (!graph || graph.coverage?.complete === true) &&
       !administrationHasAmountFacts(administration)) return true;
   if (!graph?.actions.length) return false;
   if (graph.primaryOwnership?.dose !== undefined) return true;
