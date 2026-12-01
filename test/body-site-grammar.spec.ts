@@ -583,7 +583,12 @@ describe("declared bilateral anatomy survives compatible authored wording", () =
     { code: "81745001", text: "both eyes", count: 2 },
     { code: bodySitePublic.buildSnomedBodySiteLateralityPostcoordinationCode("81745001", bodySitePublic.SNOMED_CT_BILATERAL_QUALIFIER_CODE), text: "left and right eyes", count: 2 },
     { code: "40638003", text: "ocular targets", count: 4, explicit: true },
-    { code: undefined, text: "left and right eyes", count: 1 },
+    // Complete recognized shared-head anatomy has the same count as "both eyes";
+    // recognition does not select or insert a coding into the supplied site.
+    { code: undefined, text: "left and right eyes", count: 2 },
+    { code: undefined, text: "left or right eyes", count: 1 },
+    { code: undefined, text: "left and left eyes", count: 1 },
+    { code: undefined, text: "left and right ocular targets", count: 1 },
   ])("$code / $text", config => {
     const site = { ...(config.text ? { text: config.text } : {}),
       ...(config.code ? { coding: [{ system: "http://snomed.info/sct", code: config.code }] } : {}),
@@ -598,6 +603,7 @@ describe("declared bilateral anatomy survives compatible authored wording", () =
         timeZone: "UTC", durationValue: 1, durationUnit: "d", context: { dosageForm: config.ear ? "ear drops, solution" : "eye drops, solution" } }).totalUnits).toBe(config.count);
       const projected = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(dosage)).fhir[0];
       if (config.text) expect(projected.site?.text).toBe(config.text);
+      if (!config.code) expect(projected.site?.coding).toBeUndefined();
       expect(JSON.stringify(dosage)).toBe(before);
     }
   });
@@ -920,4 +926,70 @@ describe("review5564 selected anatomy and localized focus", () => {
           .toContain(thaiSite);
       }
     });
+});
+
+
+describe("shared-head complementary anatomical sites", () => {
+  it.each([
+    ["left and right eyes", "40638003"],
+    ["right and left eyes", "40638003"],
+    ["left and right ear", "34338003"],
+    ["right and left ears", "34338003"],
+    ["left and right knees", "36701003"],
+    ["left and right index fingers",
+      bodySitePublic.buildSnomedBodySiteLateralityPostcoordinationCode(
+        "83738005", bodySitePublic.SNOMED_CT_BILATERAL_QUALIFIER_CODE)]
+  ])("resolves the complete shared anatomical head: %s", (text, code) => {
+    const resolved = resolveBodySitePhrase(text);
+    expect(resolved?.coding?.code).toBe(code);
+    expect(bodySitePublic.getBodySiteAdministrationTargetCount({
+      text: resolved?.displayText, coding: resolved?.coding
+    })).toBe(2);
+    expect(resolved?.lookupCanonical).toBe(text);
+  });
+
+  it.each([
+    "left or right eyes",
+    "left and left eyes",
+    "left and both eyes",
+    "left and right ocular targets",
+    "left and right eyes nearby",
+    "left eye and right ears"
+  ])("retains a noncomplementary or incomplete phrase without bilateral identity: %s", text => {
+    const resolved = resolveBodySitePhrase(text);
+    expect(resolved?.coding).toBeUndefined();
+    expect(resolved?.definition?.administrationTargetCount).toBeUndefined();
+    expect(resolved?.lookupCanonical).toBe(text);
+  });
+
+  it("preserves an exact configured whole-phrase definition", () => {
+    const resolved = resolveBodySitePhrase("left and right eyes", {
+      "left and right eyes": {
+        text: "selected ocular area",
+        coding: { system: "urn:test:anatomy", code: "configured" },
+        administrationTargetCount: 3
+      }
+    });
+    expect(resolved?.coding).toMatchObject({ system: "urn:test:anatomy", code: "configured" });
+    expect(resolved?.definition?.administrationTargetCount).toBe(3);
+    expect(resolved?.displayText).toBe("selected ocular area");
+  });
+
+  it.each([
+    ["eyes", "eye drops, solution"],
+    ["ears", "ear drops, solution"]
+  ])("retains typed bilateral membership through parsed and fresh-wire %s", (head, dosageForm) => {
+    const source = "Instill 1 drop in the left and right " + head + " at 08:00 daily for 2 days";
+    const parsed = bodySitePublic.parseSig(source);
+    for (const dosage of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const row = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(dosage)).fhir[0];
+      expect(row.site?.text).toBe("both " + head);
+      expect(bodySitePublic.getBodySiteAdministrationTargetCount(row.site)).toBe(2);
+      expect(bodySitePublic.calculateTotalUnits({
+        dosage, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 2, durationUnit: "d", context: { dosageForm }
+      }).totalUnits).toBe(4);
+    }
+    expect(parsed.input).toBe(source);
+  });
 });

@@ -1,6 +1,8 @@
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-action-locale-adapter";
 import { localizedValue } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
+import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
+import { matchAdviceSiteCoordination } from "./advice-locale-adapter";
+import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "./snomed";
 import { mergeI18nRecords } from "./fhir-translations";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { objectEntries } from "./utils/object";
@@ -31,7 +33,8 @@ import {
   OTIC_SITE_WORDS,
   SITE_RESTRICTION_PREDICATES,
   SITE_RESTRICTION_PREDICATES_BY_LEMMA,
-  SITE_RESTRICTION_PREDICATE_INTRODUCERS
+  SITE_RESTRICTION_PREDICATE_INTRODUCERS,
+  coordinationConnectorKind
 } from "./hpsg/lexical-classes";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
@@ -246,6 +249,34 @@ function lookupDefinitionForCanonical(
     lookupBodySiteDefinition(customSiteMap, canonical) ??
     DEFAULT_BODY_SITE_SNOMED[canonical]
   );
+}
+
+/** Complementary declared sides can share one complete registered anatomical head. */
+function coordinatedLateralityDefinition(
+  canonical: string,
+  customSiteMap?: Record<string, BodySiteDefinition>
+): BodySiteDefinition | undefined {
+  const firstEnd = canonical.indexOf(" ");
+  if (firstEnd < 0) return undefined;
+  const firstText = canonical.slice(0, firstEnd);
+  const first = BODY_SITE_LATERALITIES.find(value =>
+    value.textPrefix === firstText && value.code !== SNOMED_CT_BILATERAL_QUALIFIER_CODE);
+  if (!first) return undefined;
+  const coordination = matchAdviceSiteCoordination(canonical, "en");
+  if (!coordination || coordination.left !== first.textPrefix ||
+      coordinationConnectorKind(coordination.connector) !== "conjunction") return undefined;
+  const right = splitBodySiteLaterality(normalizeBodySiteKey(coordination.right));
+  if (!right || right.lateralityCode === first.code ||
+      right.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE) return undefined;
+  const bilateral = BODY_SITE_LATERALITIES.find(value =>
+    value.code === SNOMED_CT_BILATERAL_QUALIFIER_CODE)!;
+  const paired = lookupDefinitionForCanonical(bilateral.textPrefix + " " + right.baseText, customSiteMap);
+  if (paired) return paired;
+  const head = lookupDefinitionForCanonical(right.baseText, customSiteMap);
+  if (!head) return undefined;
+  const pairedText = getInstructionActionLocaleAdapter("en").bodySiteLaterality?.(
+    head.text ?? right.baseText, "both");
+  return pairedText ? lookupDefinitionForCanonical(normalizeBodySiteKey(pairedText), customSiteMap) : undefined;
 }
 
 function modifiedBodySiteDefinition(
@@ -1017,7 +1048,8 @@ export function resolveBodySiteLexeme(
     (contextualCanonical ? DEFAULT_BODY_SITE_SNOMED[contextualCanonical] : undefined) ??
     DEFAULT_BODY_SITE_SNOMED[lookupCanonical] ??
     lookupBodySiteDefinition(customSiteMap, canonical) ??
-    DEFAULT_BODY_SITE_SNOMED[canonical];
+    DEFAULT_BODY_SITE_SNOMED[canonical] ??
+    coordinatedLateralityDefinition(lookupCanonical, customSiteMap);
   // A registered whole constituent may itself be partitive. The modifier
   // reader owns terminal focus licensing after exact definition precedence.
   const terminal = directDefinition ? undefined
