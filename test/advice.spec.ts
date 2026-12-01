@@ -2337,3 +2337,78 @@ describe("nominal activity temporal ownership", () => {
     }
   });
 });
+
+
+describe("coordinated procedure activity relations", () => {
+  it.each([
+    { source: "Wash hands before and after use.", concept: "use", label: "use" },
+    { source: "Wash hands before use and after use.", concept: "use", label: "use" },
+    { source: "ล้างมือก่อนและหลังใช้ยา.", concept: "use", label: "use" },
+    { source: "ล้างมือก่อนใช้ยาและหลังใช้ยา.", concept: "use", label: "use" },
+    { source: "Wash hands before and after dialysis.", concept: "dialysis-procedure", label: "dialysis" },
+    { source: "Wash hands before dialysis and after dialysis.", concept: "dialysis-procedure", label: "dialysis" },
+  ])("retains both complete registered event relations in $source", ({ source, concept, label }) => {
+    const parsed = parsePublicSig(source);
+    const clause = parsed.meta.canonical.clauses[0];
+    const wash = clause.instructionGraph?.actions.find(action => action.predicate.lemma === "wash");
+    expect(wash).toBeDefined();
+    const activities = wash!.args.filter(arg => arg.conceptId === concept);
+    expect(activities.map(arg => [arg.role, arg.relation]))
+      .toEqual([[AdviceArgumentRole.Activity, AdviceRelation.Before], [AdviceArgumentRole.Activity, AdviceRelation.After]]);
+    expect(wash!.args.some(arg => arg.role === AdviceArgumentRole.Time && /^(and|และ)$/u.test(arg.text))).toBe(false);
+    for (const arg of activities) {
+      expect(arg.span).toBeDefined();
+      expect(source.slice(arg.span!.start, arg.span!.end)).toBe(arg.text);
+    }
+    expect(clause.schedule?.activityTiming).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(text.split("before " + label)).toHaveLength(2);
+      expect(text.split("after " + label)).toHaveLength(2);
+      expect(text.split("wash ")).toHaveLength(2);
+    }
+  });
+
+  it.each(["before and after clinic event", "before clinic event and after clinic event"])(
+    "composes the caller's complete registered activity: %s", tail => {
+      const options: import("../src/types").ParseOptions = { instructionConceptMap: {
+        zovu: { code: "opaque-clinic-event", role: AdviceArgumentRole.Activity,
+          display: "clinic event", aliases: ["clinic event"] },
+      } };
+      const parsed = parsePublicSig("Wash hands " + tail + ".", options);
+      const wash = parsed.meta.canonical.clauses[0].instructionGraph?.actions.find(action => action.predicate.lemma === "wash");
+      expect(wash?.args.filter(arg => arg.conceptId === "opaque-clinic-event").map(arg => arg.relation))
+        .toEqual([AdviceRelation.Before, AdviceRelation.After]);
+    }
+  );
+
+  it.each(["Wash hands before and after use.", "ล้างมือก่อนและหลังใช้ยา."])(
+    "keeps the procedure relations out of the primary medication schedule: %s", advice => {
+      const parsed = parsePublicSig("Take 1 tablet daily. " + advice);
+      const clause = parsed.meta.canonical.clauses[0];
+      expect(clause.dose).toMatchObject({ value: 1, unit: "tab" });
+      expect(clause.schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(clause.schedule?.activityTiming).toBeUndefined();
+      for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+        const course = importCanonicalCourse(input);
+        expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toMatch(/before (?:use )?and after use/u);
+        expect(calculateTotalUnits({ dosage: input, from: "2026-12-05T00:00:00Z",
+          orderedAt: "2026-12-05T00:00:00Z", timeZone: "UTC", durationValue: 2,
+          durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      }
+    }
+  );
+
+  it.each([
+    { source: "Wash hands before use.", expected: "Wash hands before use." },
+    { source: "Wash hands after use.", expected: "Wash hands after use." },
+    { source: "ล้างมือก่อนใช้ยา.", expected: "Wash the hand before use." },
+    { source: "ล้างมือหลังใช้ยา.", expected: "Wash the hand after use." },
+  ])("retains an existing single relation: $source", ({ source, expected }) => {
+    const parsed = parsePublicSig(source);
+    expect(formatSig(parsed.fhirNext, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe(expected);
+  });
+});

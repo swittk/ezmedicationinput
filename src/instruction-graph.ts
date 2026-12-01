@@ -143,6 +143,7 @@ import {
   MedicationInstructionActionArgumentParser,
   MedicationInstructionActionDefinition,
   MedicationInstructionActionRealizer,
+  MedicationInstructionConceptDefinition,
   ParseOptions,
   TextRange
 } from "./types";
@@ -386,7 +387,13 @@ function internalArgument(
   options?: ParseOptions
 ): AdviceArgument | undefined {
   const definition = resolveMedicationInstructionConcept(canonical, options);
-  if (!definition) return undefined;
+  return definition && argumentFromConceptDefinition(definition, sourceText);
+}
+
+function argumentFromConceptDefinition(
+  definition: MedicationInstructionConceptDefinition,
+  sourceText: string
+): AdviceArgument {
   const codings = medicationInstructionConceptCodings(definition);
   const preferredCoding = codings[0];
   return {
@@ -653,11 +660,48 @@ function argumentCoordinationMembers(parts: Lexeme[], start: number, endExclusiv
   return members;
 }
 
+/** A temporal governor can select a complete registered Activity nominal
+ * without introducing an executable clock or an opaque connector Time. */
+function knownTemporalActivity(
+  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions
+): AdviceArgument | undefined {
+  if (start >= end) return undefined;
+  const text = trimSemanticText(sourceFor(parts, start, end, input));
+  const argument = internalArgument(text, text, options) ??
+    internalArgument(parts.slice(start, end).map(key).join(" "), text, options);
+  if (argument?.role === AdviceArgumentRole.Activity) return argument;
+  // A licensed activity head and the generic medication object form one
+  // event nominal; the same tokens can still head independent commands.
+  if (start + 1 < end) {
+    const head = resolveMedicationInstructionConcept(key(parts[start]), options);
+    const objectText = trimSemanticText(sourceFor(parts, start + 1, end, input));
+    const object = resolveMedicationInstructionConcept(objectText, options) ??
+      resolveMedicationInstructionConcept(parts.slice(start + 1, end).map(key).join(" "), options);
+    if (head?.role === AdviceArgumentRole.Activity && head.verbalAliases && head.verbalAliases.indexOf(key(parts[start])) >= 0 &&
+        object?.code === "product") return argumentFromConceptDefinition(head, text);
+  }
+  return undefined;
+}
+
 function timeArgumentsFromParts(
   parts: Lexeme[], start: number, endExclusive: number, input: string,
   offset: number, relation: AdviceRelation | undefined, singleEnd = endExclusive, options?: ParseOptions,
   nominalComplement = false, complete = false
 ): AdviceArgument[] | undefined {
+  // Two coordinated governors can share one complete registered event.
+  if (relationHasGrammarFeature(relation, "activityFallback") &&
+      coordinationConnectorKind(key(parts[start])) === "conjunction") {
+    const next = resolveActionRelationSurfaceByGrammarFeature(key(parts[start + 1]), "activityFallback");
+    if (next && next !== relation && relationHasSemanticClass(next, "temporal") &&
+        relationHasSemanticClass(relation, "temporal")) {
+      const bounds = semanticArgumentBounds(parts, start + 2, endExclusive);
+      const activity = knownTemporalActivity(parts, bounds.start, bounds.endExclusive, input, options);
+      if (activity) {
+        const span = rangeFor(parts, bounds.start, bounds.endExclusive, offset);
+        return [{ ...activity, relation, span }, { ...activity, relation: next, span }];
+      }
+    }
+  }
   const members = argumentCoordinationMembers(parts, start, endExclusive);
   let coordinatedEnd = endExclusive;
   // Bound the Time daughters before selecting their connective. A later
@@ -682,7 +726,9 @@ function timeArgumentsFromParts(
       const overt = resolveActionRelationSurfaceByGrammarFeature(key(parts[begin]), "timeComplement");
       if (overt) { inheritedRelation = overt; begin++; }
       const bounds = semanticArgumentBounds(parts, begin, member.end);
-      const time = timeArgumentFromParts(parts, bounds.start, bounds.endExclusive, input, true, options);
+      const time = timeArgumentFromParts(parts, bounds.start, bounds.endExclusive, input, true, options) ??
+        (relationHasGrammarFeature(inheritedRelation, "activityFallback")
+          ? knownTemporalActivity(parts, bounds.start, bounds.endExclusive, input, options) : undefined);
       if (!time) {
         // A later independently marked complement belongs to the caller's
         // next relation, not to this already complete temporal conjunction.
@@ -709,7 +755,9 @@ function timeArgumentsFromParts(
   if (!member) return undefined;
   const bounds = semanticArgumentBounds(parts, member.start, Math.min(member.end, singleEnd));
   const single = timeArgumentFromParts(parts, bounds.start, bounds.endExclusive,
-    input, complete, options, nominalComplement);
+    input, complete, options, nominalComplement) ??
+    (relationHasGrammarFeature(relation, "activityFallback")
+      ? knownTemporalActivity(parts, bounds.start, bounds.endExclusive, input, options) : undefined);
   return single ? [{ ...single, relation, span: {
     start: offset + parts[bounds.start].sourceStart,
     end: offset + parts[bounds.endExclusive - 1].sourceEnd
@@ -1274,9 +1322,10 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       : undefined;
     const fallbackRole = relationHasGrammarFeature(relation, "activityFallback")
       ? AdviceArgumentRole.Activity : undefined;
-    const complement = relationDuration ?? argumentFromParts(
-      parts, relIndex + 1, relationTargetEnd, input, fallbackRole, options
-    );
+    const complement = relationDuration ??
+      (fallbackRole === AdviceArgumentRole.Activity
+        ? knownTemporalActivity(parts, relIndex + 1, relationTargetEnd, input, options) : undefined) ??
+      argumentFromParts(parts, relIndex + 1, relationTargetEnd, input, fallbackRole, options);
     const accompaniment = relationHasGrammarFeature(relation, "accompanimentComplement");
     const accompanyingQuantity = !relationDuration && accompaniment
       ? quantifiedEntityArgument(parts, relIndex + 1, relationTargetEnd, input, offset,
@@ -2328,7 +2377,10 @@ function buildActionFrame(
   const materialAttached = args.some((arg) =>
     arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material
   );
-  const frameRelation = parsed.tailRelationIndex === relIndex ? undefined
+  const coordinatedActivities = relationTimes && relationTimes.length > 1 &&
+    relationTimes.every(arg => arg.role === AdviceArgumentRole.Activity && arg.relation) &&
+    relationTimes.some(arg => arg.relation !== relationTimes[0].relation);
+  const frameRelation = coordinatedActivities || parsed.tailRelationIndex === relIndex ? undefined
     : relation && materialAttached ? relation : secondaryActivityRelation ?? relation;
   if (definition.argumentParser === "preposed-duration" &&
       !args.some((arg) => arg.role === AdviceArgumentRole.Duration)) {

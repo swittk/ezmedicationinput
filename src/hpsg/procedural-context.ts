@@ -291,7 +291,9 @@ export function sourceRangeAttachmentClass(
   if (definition && !definition.procedural &&
       !isSupplementalHydrationInstruction(enclosing)) return "administration";
 
-  const relationCanAttachLocally = relationHasGrammarFeature(enclosing.relation, "activityFallback");
+  const relationCanAttachLocally = relationHasGrammarFeature(enclosing.relation, "activityFallback") ||
+    enclosing.args.some(arg => arg.role === AdviceArgumentRole.Activity &&
+      relationHasGrammarFeature(arg.relation, "activityFallback"));
   const priorAdministrationCandidate = relationCanAttachLocally && getProceduralFrames(context).some((frame) => {
     if (frame === enclosing || frame.span.start >= enclosing.span.start || frame.polarity === AdvicePolarity.Negate) {
       return false;
