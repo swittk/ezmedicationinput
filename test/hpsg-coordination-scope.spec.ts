@@ -7698,3 +7698,92 @@ describe("review73ba mixed exclusion and member calendar scope", () => {
   });
 
 });
+
+describe("coordinated anatomical withholding arguments", () => {
+  const standing = "Instill 1 drop in the left eye at 08:00 daily for 5 days except January 4, 2026; " +
+    "instill 1 drop in the right eye at 08:00 daily for 5 days except January 4, 2026; " +
+    "instill 2 drops in the right eye at 20:00 daily for 5 days; ";
+  const query = { orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC", limit: 20 };
+  const due = [
+    "2026-01-01T08:00:00+00:00", "2026-01-01T08:00:00+00:00", "2026-01-01T20:00:00+00:00",
+    "2026-01-02T20:00:00+00:00",
+    "2026-01-03T08:00:00+00:00", "2026-01-03T08:00:00+00:00", "2026-01-03T20:00:00+00:00",
+    "2026-01-04T20:00:00+00:00",
+    "2026-01-05T08:00:00+00:00", "2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00"
+  ];
+  it.each([
+    "omit the 1 drop doses in the left eye and the right eye on Fridays.",
+    "omit the 1 drop doses in the left and right eyes on Fridays.",
+    "omit the 1-drop doses in the left and right eyes on Fridays."
+  ])("retains the selected eyes and prevents a positive dose from the held nominal: %s", instruction => {
+    const source = standing + instruction;
+    const parsed = parsePublicSig(source);
+    for (const dosage of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const before = JSON.stringify(dosage);
+      const course = importCanonicalCourse(dosage);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(3);
+      const morning = members.filter(member => member.amounts?.[0]?.quantity?.value === 1);
+      const evening = members.find(member => member.amounts?.[0]?.quantity?.value === 2)!;
+      expect(morning).toHaveLength(2);
+      for (const member of morning) {
+        expect(member.excludedWeekdays).toEqual(["fri"]);
+        expect(member.excludedDates).toEqual(["2026-01-04"]);
+      }
+      expect(evening.excludedWeekdays ?? []).toEqual([]);
+      expect(evening.excludedDates ?? []).toEqual([]);
+      expect(evening.schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+      expect(nextDueDoses(dosage, query)).toEqual(due);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 5, durationUnit: "d" })).toMatchObject({ totalUnits: 16, unit: "drop" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
+
+  it.each([
+    "omit the 1 drop doses in the left eye and the right eye on Fridays.",
+    "omit the 1 drop doses in the left and right eyes on Fridays.",
+    "omit the 1-drop doses in the left and right eyes on Fridays."
+  ])("keeps a compatible amount at an unrelated site outside the selected eye group: %s", instruction => {
+    const source = standing + "instill 1 drop in the left ear at 12:00 daily for 5 days; " + instruction;
+    const parsed = parsePublicSig(source);
+    const earDates = [1, 2, 3, 4, 5].map(day => "2026-01-0" + day + "T12:00:00+00:00");
+    for (const dosage of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(4);
+      const ear = members.find(member => member.target?.text === "left ear")!;
+      expect(ear).toBeDefined();
+      expect(ear.excludedWeekdays ?? []).toEqual([]);
+      expect(nextDueDoses(dosage, query)).toEqual([...due, ...earDates].sort());
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 5, durationUnit: "d" })).toMatchObject({ totalUnits: 21, unit: "drop" });
+    }
+  });
+
+  it("binds an anatomical member group without requiring an authored quantity", () => {
+    const source = standing + "omit the doses in the left eye and the right eye on Fridays.";
+    const parsed = parsePublicSig(source);
+    const allEyeDue = due.filter(date => date !== "2026-01-02T20:00:00+00:00");
+    for (const dosage of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(3);
+      expect(members.every(member => member.excludedWeekdays?.includes(FhirDayOfWeek.Friday))).toBe(true);
+      expect(nextDueDoses(dosage, query)).toEqual(allEyeDue);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 5, durationUnit: "d" })).toMatchObject({ totalUnits: 14, unit: "drop" });
+    }
+  });
+
+
+  it("retains incomplete anatomical selection instead of applying a dose-only hold", () => {
+    const source = standing + "omit the 1 drop doses in the left and left eyes on Fridays.";
+    const parsed = parsePublicSig(source);
+    const retained = parsed.meta.canonical.clauses.map(clause => clause.clinicalAdjuncts?.conditionTarget).filter(Boolean);
+    expect(retained.some(target => target?.site?.text === "the left and left eyes")).toBe(true);
+    for (const dosage of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(3);
+      expect(members.every(member => !member.excludedWeekdays?.includes(FhirDayOfWeek.Friday))).toBe(true);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/left and left eyes/i);
+    }
+  });
+});

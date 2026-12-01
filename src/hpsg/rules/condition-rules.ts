@@ -17,6 +17,7 @@ import { resolveMedicationInstructionConcept } from "../../instruction-concept-t
 import { guardHasMeasurement, parseMedicationGuard, scopeMedicationGuardSign, type ParsedMedicationGuard } from "../constructions";
 import {
   relationHasGrammarFeature,
+  relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
 import { getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, isConditionalAdviceFrame, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
@@ -323,10 +324,10 @@ function clinicalAdjunctSign(
 
 /** Exact nominal source ownership. A medication noun in some other argument
  * (e.g. an AFTER-taking activity) does not make the held object a drug dose. */
-function actionArgumentSpan(
-  context: HpsgClauseContext, frame: AdviceFrame, argument: AdviceFrame["args"][number]
+export function actionArgumentSpan(
+  input: string, frame: AdviceFrame, argument: AdviceFrame["args"][number]
 ): { start: number; end: number } | undefined {
-  const start = argument.span?.start ?? context.state.input.indexOf(argument.text, frame.span.start);
+  const start = argument.span?.start ?? input.indexOf(argument.text, frame.span.start);
   const end = argument.span?.end ?? start + argument.text.length;
   return start >= frame.span.start && end <= frame.span.end ? { start, end } : undefined;
 }
@@ -401,7 +402,7 @@ function withholdsMedicationAdministration(
   for (const argument of frame.args) {
     if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme &&
         argument.role !== AdviceArgumentRole.Amount) continue;
-    const span = actionArgumentSpan(context, frame, argument);
+    const span = actionArgumentSpan(context.state.input, frame, argument);
     if (span && context.tokens.some(token => token.sourceStart >= span.start && token.sourceEnd <= span.end &&
       SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(token)))) return false;
   }
@@ -417,7 +418,7 @@ function withholdsMedicationAdministration(
     // A medication/product noun is a legitimate explicit medication target;
     // unrelated food, breath, container and activity objects remain distinct.
     if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) return false;
-    const span = actionArgumentSpan(context, frame, argument);
+    const span = actionArgumentSpan(context.state.input, frame, argument);
     const nominalTokens = span ? context.tokens.filter(token =>
       token.sourceStart >= span.start && token.sourceEnd <= span.end) : [];
     const words = nominalTokens.map(normalizeTokenLower);
@@ -485,8 +486,9 @@ function withholdingDoseTarget(
   context: HpsgClauseContext, frame: AdviceFrame
 ): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
   const target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> = {};
-  const selectors: typeof target[] = [];
+  let selectors: typeof target[] = [];
   const nominalSpans: Array<AdviceFrame["span"] & { allowsSite: boolean }> = [];
+  const siteArguments: AdviceFrame["args"] = [];
   for (const argument of frame.args) {
     if (argument.quantity && (argument.role === AdviceArgumentRole.Amount ||
         (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
@@ -494,6 +496,8 @@ function withholdingDoseTarget(
       target.dose = argument.quantity;
       if (argument.role === AdviceArgumentRole.Amount) continue;
     }
+    if (!argument.coding?.code && (argument.role === AdviceArgumentRole.Site ||
+        relationHasSemanticClass(argument.relation, "locative"))) siteArguments.push(argument);
     if (argument.role === AdviceArgumentRole.Site) {
       target.site = { text: argument.normalized ?? argument.text,
         coding: argument.coding?.code ? { ...argument.coding, code: argument.coding.code } : undefined,
@@ -503,7 +507,7 @@ function withholdingDoseTarget(
     if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme &&
         argument.role !== AdviceArgumentRole.Time) continue;
     // Resolve source ownership once, then reuse the grammatical tokens.
-    const span = actionArgumentSpan(context, frame, argument);
+    const span = actionArgumentSpan(context.state.input, frame, argument);
     if (span) nominalSpans.push({ ...span, allowsSite: argument.role !== AdviceArgumentRole.Time });
   }
   // Wider, earlier nominals own their complete event phrase before overlapping
@@ -608,6 +612,42 @@ function withholdingDoseTarget(
   // keep their own amounts; the first must not prefilter the other members.
   if (doseCount === 1) target.dose = singleDose;
   else if (doseCount > 1) delete target.dose;
+  // A separate locative daughter qualifies the selected dose/clock nominals.
+  // Preserve each resolved anatomical member instead of comparing an opaque
+  // coordinated display string with one administration's site.
+  for (const argument of siteArguments) {
+    const span = actionArgumentSpan(context.state.input, frame, argument);
+    if (!span) continue;
+    let index = context.tokens.findIndex(token => token.sourceStart >= span.start);
+    if (index < 0) continue;
+    let end = index;
+    while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
+    const sites: NonNullable<typeof target.site>[] = [];
+    let completeSite = true;
+    while (index < end) {
+      const site = withholdingSiteAt(context, frame, context.tokens, index, end);
+      if (site) { sites.push(site.site); index = site.end; continue; }
+      const word = words[index];
+      if (DOSE_TARGET_NOMINAL_MODIFIERS.has(word) || DOSE_TARGET_QUANTIFIERS.has(word) ||
+          LIST_SEPARATORS.has(word) || coordinationConnectorKind(word) !== "unknown") { index++; continue; }
+      completeSite = false;
+      index++;
+    }
+    if (!completeSite || !sites.length) {
+      // Partial anatomy cannot donate only its dose to an unrestricted target.
+      // Keep the complete locative for the existing unresolved-target path.
+      if (sites.length) target.site ??= { text: argument.normalized ?? argument.text };
+      continue;
+    }
+    if (sites.length === 1) target.site = sites[0];
+    else {
+      delete target.site;
+      const qualified: typeof selectors = [];
+      for (const selector of selectors.length ? selectors : [{}])
+        for (const site of sites) qualified.push({ ...selector, site });
+      selectors = qualified;
+    }
+  }
   if (selectors.length > 1) {
     for (const selector of selectors) {
       selector.site ??= target.site;
@@ -835,7 +875,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
     for (const argument of frame.args) {
       if (argument.role !== AdviceArgumentRole.Time &&
           !(frame.relation === AdviceRelation.On && argument.role === AdviceArgumentRole.Object)) continue;
-      const argumentSpan = actionArgumentSpan(context, frame, argument);
+      const argumentSpan = actionArgumentSpan(context.state.input, frame, argument);
       if (!argumentSpan) continue;
       const members = context.tokens.filter(token =>
         token.sourceStart >= argumentSpan.start && token.sourceEnd <= argumentSpan.end);
@@ -876,7 +916,8 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
       rangeEnd = days.tokens[days.tokens.length - 1].sourceEnd;
     }
     const target = withholdingDoseTarget(context, frame);
-    if (!target.dose && !target.site && !target.when?.length && !target.timeOfDay?.length && !target.clockRanges?.length && !target.quantifier) continue;
+    if (!target.dose && !target.site && !target.when?.length && !target.timeOfDay?.length &&
+        !target.clockRanges?.length && !target.quantifier && !target.members?.length) continue;
     const range = { start: rangeStart, end: rangeEnd };
     const members = overlappingAvailableTokens(context, range.start, range.end);
     const selectedFrame = calendarSpan ? {

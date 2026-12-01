@@ -1,7 +1,7 @@
 import { equalStructuredValues } from "../stable-structure";
 import { inferMedicationLocale } from "../locale-detection";
 import { lexInput } from '../lexer/lex';
-import { calendarExclusionSourceCue, matchCalendarExclusion } from '../hpsg/rules/condition-rules';
+import { actionArgumentSpan, calendarExclusionSourceCue, matchCalendarExclusion } from '../hpsg/rules/condition-rules';
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from '../medication-condition';
 import { parseMedicationGuards } from '../hpsg/constructions';
 import { findMedicationDateListSpans } from '../date-interpretation';
@@ -699,8 +699,15 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       )) continue;
       if (site.kind === 'coordination' &&
           clockEnd(tokens, site.rightIndex, options) === undefined) {
-        const right = evidence.probe(tokens[site.rightIndex]?.sourceStart ?? ownerEnd, ownerEnd);
-        if (!right.hasDose || right.method) continue;
+        const selectedNominal = owner.args.some(argument => {
+          if (argument.role === 'amount' || argument.role === 'duration') return false;
+          const span = actionArgumentSpan(input, owner, argument);
+          return span && span.start <= site.start && span.end >= site.end;
+        });
+        if (!selectedNominal) {
+          const right = evidence.probe(tokens[site.rightIndex]?.sourceStart ?? ownerEnd, ownerEnd);
+          if (!right.hasDose || right.method) continue;
+        }
       }
       claims.push({
         id: 'typed-procedural-complement:' + owner.span.start + ':' + ownerEnd,
