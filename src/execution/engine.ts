@@ -3220,7 +3220,7 @@ function datedSuccessorBoundary(
     // A selected same-track calendar cut may be carried by a date list.
     // Its day boundary is already owned by that dependency, not by a clock
     // inferred from the event or by the predecessor's administration delay.
-    if (!successor.phasePredecessors?.length || successor.calendarPredicate) return undefined;
+    if (!successor.phasePredecessors?.length) return undefined;
     let start: Date | null = null;
     for (const event of successor.schedule?.explicitEvents ?? []) {
       if (event.length < 10) return undefined;
@@ -3230,8 +3230,11 @@ function datedSuccessorBoundary(
         zone, event.length === 10 ? 0 : displacement).start;
       start = earlierDate(start, opening);
     }
-    return start && (!precedingStart || getLocalDayNumber(start, zone) >= getLocalDayNumber(precedingStart, zone))
-      ? start : undefined;
+    if (!start || precedingStart && getLocalDayNumber(start, zone) < getLocalDayNumber(precedingStart, zone))
+      return undefined;
+    if (!successor.calendarPredicate) return start;
+    // The existing link already owns this exact-event replacement. Its day
+    // guard uses the same admission probe as a conditioned recurrence below.
   }
   if (!recurrence?.calendarWindow?.start) {
     // The shared dated-start owner also admits complete calendar dates with

@@ -6176,13 +6176,15 @@ describe("independent primary graph rendering owners", () => {
       expect(companion.text).not.toContain("08:00");
       if (quantity !== undefined) expect(companion.quantity).toEqual({ value: quantity, unit: "mL" });
       if (nominal === "mouthwash") expect(companion.coding).toBeUndefined();
-      expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Amount)).toEqual([]);
+      expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Amount)).toEqual(quantity === undefined ? [] : [
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: quantity, unit: "mL" } })
+      ]);
       expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Time)).toEqual([
         expect.objectContaining({ text: "08:00", normalized: "08:00:00", relation: AdviceRelation.On })
       ]);
       const parsed = parsePublicSig(source);
       expect(parsed.meta.canonical.clauses).toHaveLength(1);
-      expect(parsed.meta.canonical.clauses[0].dose).toBeUndefined();
+      expect(parsed.meta.canonical.clauses[0].dose).toEqual(quantity === undefined ? undefined : { value: quantity, unit: "mL" });
       for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext])
         for (const locale of ["en", "th"]) {
           const before = JSON.stringify(input);
@@ -6217,13 +6219,15 @@ describe("independent primary graph rendering owners", () => {
         const companion = action.args.find(arg => arg.role === AdviceArgumentRole.Substance)!;
         expect(companion).toMatchObject({ normalized: nominal, relation: companionRelation });
         expect(companion.quantity).toEqual(quantity === undefined ? undefined : { value: quantity, unit: "mL" });
-        expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Amount)).toEqual([]);
+        expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Amount)).toEqual(quantity === undefined ? [] : [
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: quantity, unit: "mL" } })
+      ]);
         const time = action.args.find(arg => arg.role === AdviceArgumentRole.Time)!;
         expect(time.normalized).toBe(EventTiming.Breakfast);
         expect(time.relation ?? action.relation).toBe(eventRelation);
         const parsed = parsePublicSig(source);
         expect(parsed.meta.canonical.clauses).toHaveLength(1);
-        expect(parsed.meta.canonical.clauses[0].dose).toBeUndefined();
+        expect(parsed.meta.canonical.clauses[0].dose).toEqual(quantity === undefined ? undefined : { value: quantity, unit: "mL" });
         const marker = { url: "urn:clinic:procedure-note", valueString: "Keep this annotation" };
         const fresh: FhirDosage = { extension: [marker, buildInstructionGraphExtension({
           sourceText: source, sourceLocale: "en", actions: [action]
@@ -8062,14 +8066,17 @@ describe("dotted quantity unit continuation", () => {
       const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
       expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["rinse_mouth", "spit"]);
       const args = graph!.actions[0].args;
-      expect(args).toHaveLength(2);
+      expect(args).toHaveLength(3);
+      const amount = args.find(arg => arg.role === AdviceArgumentRole.Amount);
+      expect(amount).toMatchObject({ text: "15 mL", quantity: { value: 15, unit: "mL" } });
+      expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 15, unit: "mL" });
       const material = args.find(arg => arg.role === AdviceArgumentRole.Substance);
       const duration = args.find(arg => arg.role === AdviceArgumentRole.Duration);
       expect(material).toMatchObject({ text: "15 mL water", normalized: "water", conceptId: "water",
         relation: AdviceRelation.With, quantity: { value: 15, unit: "mL" } });
       expect(duration).toMatchObject({ text: "30 seconds", quantity: { value: 30, unit: "s" } });
       expect(material?.span?.end).toBeLessThanOrEqual(duration!.span!.start);
-      for (const arg of [material!, duration!]) {
+      for (const arg of [amount!, material!, duration!]) {
         expect(source.slice(arg.span!.start, arg.span!.end)).toBe(arg.text);
       }
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
@@ -10719,6 +10726,18 @@ describe("independent clock and accompaniment relation ownership", () => {
 });
 
 describe("dose-defining quantified rinse complement", () => {
+  it.each([
+    ["Rinse mouth without 15 mL mouthwash", AdviceArgumentRole.Substance, "15 mL mouthwash", { value: 15, unit: "mL" }],
+    ["Gargle with syringe", AdviceArgumentRole.Object, "syringe", undefined]
+  ] as const)("keeps an excluded material or instrument out of the medication dose: %s", (source, role, text, quantity) => {
+    const action = parseInstructionActions(source)[0];
+    const companion = action.args.find(arg => arg.role === role);
+    expect(companion).toMatchObject({ text });
+    expect(companion?.quantity).toEqual(quantity);
+    expect(action.args.find(arg => arg.role === AdviceArgumentRole.Amount)).toBeUndefined();
+    expect(parsePublicSig(source).meta.canonical.clauses[0].dose).toBeUndefined();
+  });
+
   it.each([
     ["Rinse mouth", "rinse_mouth", "15 mL"], ["Rinse mouth", "rinse_mouth", "10-15 mL"],
     ["Gargle", "gargle", "15 mL"], ["Swish", "swish", "15 mL"]

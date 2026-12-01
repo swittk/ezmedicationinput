@@ -1570,6 +1570,13 @@ function nominalAccompanimentArgument(
   return companion;
 }
 
+/** A dose-defining procedure may use its present measured material as the
+ * dose. An excluded material or an instrument keeps its own quantity. */
+function doseDefiningAccompaniment(definition: ActionDefinition, argument?: AdviceArgument): boolean {
+  return Boolean(definition.definesDose && argument?.quantity && argument.relation === AdviceRelation.With &&
+    (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material));
+}
+
 function trailingTimeArgument(
   parts: Lexeme[],
   start: number,
@@ -2193,7 +2200,8 @@ function buildActionFrame(
   const accompaniment = nominalAccompanimentValence && !relationTimes && relIndex >= 0
     ? nominalAccompanimentArgument(parts, relIndex + 1, relationTargetEnd, input, offset, relation, options, duration)
     : undefined;
-  const headOwnsAmount = accompaniment !== undefined && !definition.definesDose || directObjectValence && !relationTimes &&
+  const headOwnsAmount = accompaniment !== undefined && !doseDefiningAccompaniment(definition, accompaniment) ||
+    directObjectValence && !relationTimes &&
       relationHasGrammarFeature(relation, "accompanimentComplement") ||
     (definition.argumentParser === "amount-material-destination" || definition.argumentParser === "mix-substance") &&
       !relationHasSemanticClass(relation, "temporal");
@@ -2217,7 +2225,7 @@ function buildActionFrame(
         : (definition.argumentParser === "amount-material-destination" || definition.argumentParser === "mix-substance") &&
           !relationHasSemanticClass(current, "temporal"));
       if (ownsQuantity) {
-        amountEnd = Math.min(amountEnd, index);
+        if (!doseDefiningAccompaniment(definition, nominal)) amountEnd = Math.min(amountEnd, index);
         if (nominal) (laterAccompaniments ??= []).push(nominal);
         else if (directObjectValence) {
           const companion = quantifiedEntityArgument(parts, index + 1,

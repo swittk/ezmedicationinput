@@ -6760,3 +6760,53 @@ describe("calendar-conditioned dated replacement continuity", () => {
     expect(course.stages[0].administrations[0].schedule?.recurrence?.calendarWindow?.end).toBeUndefined();
   });
 });
+
+
+describe("calendar-conditioned already-linked exact event replacement", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([true, false])("retains the exact event's established same-track boundary when admitted=%s", admitted => {
+    const source = "1 drop OD daily at 08:00, then 2 drops OD on 5 December 2026 at 20:00 only if it is a dialysis day; 3 drops OS BID";
+    const plan = createBoundaryPlan(source), states = plan.segments.map(segment => parseClauseState(segment.text));
+    const graph = buildRegimenGraph(plan, plan.segments);
+    scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
+    const clauses = fresh(states.map(state => state.primaryClause));
+    expect(clauses[1].clinicalAdjuncts?.calendarDayCondition).toBeDefined();
+    // Supply the exact event through the established typed event producer;
+    // the existing same-track sequence owns the link before any execution.
+    clauses[1].schedule = { calendarEvents: clauses[1].schedule!.calendarEvents!.map(event => ({
+      ...event, fhirDateTime: "2026-12-05T20:00:00Z"
+    })) };
+    const parallel = buildCanonicalParallelRegimen(clauses, plan.segments, plan, graph);
+    const course = parallel.kind === "resolved" ? courseFromParallel(parallel, plan.segments.map(segment => segment.text), source)
+      : parallel.kind === "unresolved" ? courseFromPartialParallel(parallel, plan.segments.map(segment => segment.text), source)
+        : undefined;
+    expect(course).toBeDefined();
+    const projected = projectCanonicalCourse(course!);
+    const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-05T00:00:00Z", timeZone: "UTC",
+      evaluateCondition: () => admitted };
+    const expected = admitted ? [
+      "2026-12-05T08:00:00+00:00", "2026-12-05T08:00:00+00:00",
+      "2026-12-05T20:00:00+00:00", "2026-12-05T20:00:00+00:00",
+      "2026-12-06T08:00:00+00:00", "2026-12-06T20:00:00+00:00",
+      "2026-12-07T08:00:00+00:00", "2026-12-07T20:00:00+00:00"
+    ] : [
+      "2026-12-05T08:00:00+00:00", "2026-12-05T08:00:00+00:00", "2026-12-05T20:00:00+00:00",
+      "2026-12-06T08:00:00+00:00", "2026-12-06T08:00:00+00:00", "2026-12-06T20:00:00+00:00",
+      "2026-12-07T08:00:00+00:00", "2026-12-07T08:00:00+00:00"
+    ];
+    for (const input of [course!, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = JSON.stringify(input), current = importCanonicalCourse(input);
+      const members = current.stages.reduce<CanonicalAdministration[]>((all, stage) => all.concat(stage.administrations), []);
+      const predecessor = members.find(member => member.amounts?.[0].quantity?.value === 1)!;
+      const successor = members.find(member => member.amounts?.[0].quantity?.value === 2)!;
+      expect(successor.phasePredecessors).toEqual([predecessor.sourceMember]);
+      expect(successor.calendarPredicate).toBeDefined();
+      expect(successor.schedule?.explicitEvents).toEqual(["2026-12-05T20:00:00Z"]);
+      const due = nextDueDoses(input, { ...query, limit: 8 });
+      expect(due, JSON.stringify(due)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: admitted ? 15 : 14, unit: "drop" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
