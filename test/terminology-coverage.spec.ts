@@ -629,10 +629,10 @@ describe("review51 broader anatomy with selected laterality", () => {
       const en = formatSig(input, "long", { locale: "en" });
       const th = formatSig(input, "long", { locale: "th" });
       expect(en).toContain(english);
-      expect(en).toContain("1 g");
+      expect(en).toMatch(/^Apply 1 g(?:\s|$)/u);
       expect(en).not.toMatch(english === "left shoulder" ? /right shoulder|both shoulders/iu : /left shoulder|both shoulders/iu);
       expect(th).toContain(thai);
-      expect(th).toContain("1 g");
+      expect(th).toMatch(/^ทาครั้งละ 1 g(?:\s|$)/u);
       expect(th).not.toMatch(english === "left shoulder" ? /ไหล่ขวา|ไหล่ทั้งสอง/u : /ไหล่ซ้าย|ไหล่ทั้งสอง/u);
       expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].site?.extension).toEqual(row.site?.extension);
     }
