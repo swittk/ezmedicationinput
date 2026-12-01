@@ -2195,3 +2195,47 @@ describe("reviewd548 warning system identity", () => {
     }
   });
 });
+
+
+describe("review b03 avoidance nominal complements", () => {
+  it.each([
+    "Refrain from driving if dizzy.", "Abstain from drinking alcohol.",
+    "Avoid alcohol and driving if dizzy.", "Avoid alcohol, drinking and driving if dizzy."
+  ])("keeps the selected activity under avoidance: %s", source => {
+    const frames = parseInstructionActions(source);
+    expect(frames).toHaveLength(1);
+    expect(frames[0].predicate.lemma).toBe("avoid");
+    expect(frames[0].force).toBe(AdviceForce.Warning);
+    expect(frames[0].args.some(arg => /driving|drinking/.test(arg.text))).toBe(true);
+    const parsed = parsePublicSig("Take 1 tablet daily. " + source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.predicate).toBeUndefined();
+      const actions = member.syntax?.instructionGraph?.actions ?? [];
+      expect(actions.some(frame => (frame.predicate.lemma === "drive" || frame.predicate.lemma === "drink") && frame.polarity !== AdvicePolarity.Negate)).toBe(false);
+      const formatted = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(formatted).toMatch(/Avoid.*(?:driving|drinking)/i);
+      if (source.includes("if dizzy")) expect(formatted).toContain("if dizzy");
+      expect(course.instruction).toBe("Take 1 tablet daily. " + source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+  it.each(["Drive if fully alert.", "Avoid alcohol and drive when fully alert.", "Avoid alcohol, then drive when fully alert."])(
+    "retains an independent imperative activity: %s", source => {
+      const drive = parseInstructionActions(source).find(frame => frame.predicate.lemma === "drive");
+      expect(drive).toBeDefined();
+      expect(drive?.polarity).not.toBe(AdvicePolarity.Negate);
+      expect(drive?.force).toBe(AdviceForce.Sequence);
+    }
+  );
+  it("retains a supplied administration amount after an avoidance nominal", () => {
+    const frames = parseInstructionActions("Avoid alcohol and drink 10 mL of water.");
+    expect(frames.map(frame => frame.predicate.lemma)).toEqual(["avoid", "drink"]);
+    expect(frames[1].polarity).not.toBe(AdvicePolarity.Negate);
+    expect(frames[1].args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity).toEqual({ value: 10, unit: "mL" });
+  });
+});

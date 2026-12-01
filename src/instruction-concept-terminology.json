@@ -95,6 +95,13 @@
       "aliases": ["first use", "ใช้ครั้งแรก", "การใช้ครั้งแรก"]
     },
     {
+      "code": "driving-activity",
+      "role": "activity",
+      "display": "driving",
+      "i18n": { "th": "การขับรถ" },
+      "aliases": ["driving", "การขับรถ"]
+    },
+    {
       "code": "drinking-activity",
       "coding": {"system": "http://snomed.info/sct", "code": "30953006", "display": "Drinking"},
       "role": "activity",

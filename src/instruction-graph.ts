@@ -2576,8 +2576,9 @@ function actionCandidateBelongsToCurrentFrame(
   );
   if (
     current.semanticClass === "avoidance" &&
-    ACTION_COORDINATION_CONNECTORS.has(previous) &&
-    nominal?.role === AdviceArgumentRole.Substance && !startsAmount
+    (index === argumentStart || ACTION_COORDINATION_CONNECTORS.has(previous) || previous === ",") &&
+    (nominal?.role === AdviceArgumentRole.Substance || nominal?.role === AdviceArgumentRole.Activity) &&
+    !startsAmount
   ) return true;
   // A temporal/prepositional predicate can select a coordinated LIST of
   // substances. An ambiguous noun/verb such as "drink" is not a fresh
@@ -4775,7 +4776,7 @@ const DEFAULT_ACTION_REALIZER = (
       relationHasSemanticClass(selectedActivityRelation, "accompaniment"))
     ? localizeAdviceRelation(selectedActivityRelation, c.locale) ?? selectedActivityRelation
     : undefined;
-  const activityPhrase = activityRelation && c.activity
+  const activityPhrase = c.activity && (activityRelation || !selectedActivityRelation)
     ? joinLocalizedTokens(c.locale, [activityRelation, c.activity])
     : undefined;
   const siteArgument = objectArg?.role === AdviceArgumentRole.Site ? objectArg
