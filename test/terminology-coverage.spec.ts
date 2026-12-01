@@ -782,6 +782,24 @@ describe("equivalent unscoped alcohol prohibitions", () => {
             }
           expect(hasAlcoholWarning).toBe(expected);
           expect(hasDrivingWarning).toBe(true);
+          if (tail === "Do not drink alcohol if dizzy.") {
+            let conditionalAlcohol = 0;
+            for (const row of rows) {
+              const graph = parseInstructionGraphExtension(row.extension);
+              if (!graph) continue;
+              for (let actionIndex = 0; actionIndex < graph.actions.length; actionIndex++) {
+                const action = graph.actions[actionIndex];
+                if (action.predicate.lemma !== "drink" ||
+                    !action.args.some(argument => argument.conceptId === "alcohol")) continue;
+                expect(action.polarity).toBe("negate");
+                expect(graph.relations).toContainEqual(expect.objectContaining({
+                  kind: "if", toActionIndex: actionIndex, text: "if dizzy"
+                }));
+                conditionalAlcohol++;
+              }
+            }
+            expect(conditionalAlcohol).toBeGreaterThan(0);
+          }
         }
       }
       expect(parsed.fhirNext.renderedInstruction).toBe(source);
@@ -1060,7 +1078,11 @@ describe("anatomy ownership with omitted counts and retained refinements", () =>
       expect(members.filter(member => member.predicate).map(member => member.target?.coding?.[0]?.code).sort())
         .toEqual([...fixture.predicateCodes].sort());
       for (const member of members) expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
-      expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toHaveLength(fixture.due);
+      const due = nextDueDoses(input, { ...query, evaluateCondition: () => false });
+      expect(due).toHaveLength(fixture.due);
+      expect(due).toEqual(fixture.due ? [
+        "2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00"
+      ] : []);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day,
         evaluateCondition: () => false })).toMatchObject({ totalUnits: fixture.withheld, unit: "drop" });
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day,
@@ -1194,7 +1216,7 @@ describe("annotated singleton UCUM groups retain the supported hourly rate", () 
     for (const dosage of [native, projected.fhir, projected.fhirNext]) {
       const snapshot = JSON.stringify(dosage);
       expect(calculateTotalUnits({ dosage, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
-        timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(20);
+        timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 20, unit: "mL" });
       expect(projectCanonicalCourse(importCanonicalCourse(dosage)).fhir[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
       expect(JSON.stringify(dosage)).toBe(snapshot);
     }
