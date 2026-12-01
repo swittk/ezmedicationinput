@@ -77,6 +77,9 @@ reviews:
     # This aggregate exceeded the per-file review limit. Keep its complete
     # local run and reserve review capacity for focused clinical assertions.
     - "!test/review-integrity.spec.ts"
+    # Thai follow-up assertions remain in the complete local qualification;
+    # reserve this review path for the changed production concept catalog.
+    - "!test/thai-review-followup.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |
