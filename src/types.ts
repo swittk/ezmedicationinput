@@ -1650,6 +1650,8 @@ export interface MedicationInstructionConceptDefinition {
   display: string;
   i18n?: Record<string, string>;
   aliases?: string[];
+  /** Existing activity aliases that can head an independent command after coordination. */
+  verbalAliases?: string[];
   /** Locale-specific parser lexemes; display translations are not implicitly grammar-active. */
   localeAliases?: Record<string, string[]>;
   coding?: FhirCoding;

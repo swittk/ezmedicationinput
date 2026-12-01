@@ -944,6 +944,7 @@
       "i18n": {
         "th": "การทา"
       },
+      "verbalAliases": ["apply", "ทา"],
       "aliases": [
         "application",
         "applying",

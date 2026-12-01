@@ -2564,9 +2564,9 @@ function actionCandidateBelongsToCurrentFrame(
     input, 0, current, options);
   if (initialAmount?.nominalStart === index) return true;
 
-  // A declared activity remains a nominal complement with its own amount.
-  // For an ambiguous substance/action word, a typed administration amount
-  // (rather than a numeric duration) still licenses an independent command.
+  // A selected activity keeps its amount. After coordination, registered
+  // verbal aliases can still introduce an independent action; an ambiguous
+  // substance/action word needs a typed amount rather than a duration.
   const nominal = resolveMedicationInstructionConcept(candidateSurface, options);
   const value = parts[index + 1];
   const startsAmount = Boolean(
@@ -2578,7 +2578,8 @@ function actionCandidateBelongsToCurrentFrame(
   if (
     current.semanticClass === "avoidance" &&
     (index === argumentStart || ACTION_COORDINATION_CONNECTORS.has(previous) || previous === ",") &&
-    (nominal?.role === AdviceArgumentRole.Activity ||
+    (nominal?.role === AdviceArgumentRole.Activity &&
+      (index === argumentStart || (nominal.verbalAliases?.indexOf(candidateSurface) ?? -1) < 0) ||
       nominal?.role === AdviceArgumentRole.Substance && !startsAmount)
   ) return true;
   // A temporal/prepositional predicate can select a coordinated LIST of

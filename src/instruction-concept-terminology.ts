@@ -34,6 +34,7 @@ interface ConceptSource {
   display: string;
   i18n?: Record<string, string>;
   aliases?: string[];
+  verbalAliases?: MedicationInstructionConceptDefinition["verbalAliases"];
   localeAliases?: Record<string, string[]>;
   coding?: FhirCoding;
   externalCodings?: FhirCoding[];
@@ -118,6 +119,7 @@ function normalizeDefinition(sourceDefinition: ConceptSource): MedicationInstruc
     display: sourceDefinition.display,
     i18n: sourceDefinition.i18n ? { ...sourceDefinition.i18n } : undefined,
     aliases: sourceDefinition.aliases ? [...sourceDefinition.aliases] : undefined,
+    verbalAliases: sourceDefinition.verbalAliases?.map(normalizeConceptSurface),
     localeAliases: cloneLocaleAliases(sourceDefinition.localeAliases),
     coding: cloneCatalogCoding(sourceDefinition.coding),
     components: cloneCatalogComponents(sourceDefinition.components),
@@ -137,6 +139,7 @@ function normalizeCustomDefinition(
     display: input.display?.trim() || surface.trim() || normalizedSurface,
     i18n: input.i18n ? { ...input.i18n } : undefined,
     aliases: Array.from(new Set([surface, ...(input.aliases ?? [])])),
+    verbalAliases: input.verbalAliases?.map(normalizeConceptSurface),
     localeAliases: cloneLocaleAliases(input.localeAliases),
     coding: cloneCoding(input.coding),
     components: cloneMedicationInstructionConceptComponents(input.components),

@@ -2241,3 +2241,34 @@ describe("review b03 avoidance nominal complements", () => {
     expect(frames[1].args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity).toEqual({ value: 10, unit: "mL" });
   });
 });
+
+describe("registered activity form boundaries", () => {
+  const options: import("../src/types").ParseOptions = {
+    instructionActionMap: { prax: { code: "clinic-activity", display: "Prax", semanticClass: "activity",
+      aliases: ["zovu"], acceptsAmount: true, argumentParser: "default", realizer: "default" } },
+    instructionConceptMap: { prax: { code: "clinic-nominal", role: AdviceArgumentRole.Activity,
+      display: "custom activity", aliases: ["zovu"], verbalAliases: ["PRAX"] } }
+  };
+  it("keeps the registered verbal form independent after coordination", () => {
+    const frames = parseInstructionActions("Avoid alcohol and prax 10 mL", 0, options);
+    expect(frames.map(frame => frame.predicate.lemma)).toEqual(["avoid", "clinic-activity"]);
+    expect(frames[1].polarity).not.toBe(AdvicePolarity.Negate);
+    expect(frames[1].args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity).toEqual({ value: 10, unit: "mL" });
+  });
+  it.each(["Refrain from prax 10 mL", "Avoid alcohol and zovu 10 mL"])(
+    "retains a selected nominal with an opaque registered identity: %s", source => {
+      const frames = parseInstructionActions(source, 0, options);
+      expect(frames).toHaveLength(1);
+      expect(frames[0].predicate.lemma).toBe("avoid");
+      expect(frames[0].force).toBe(AdviceForce.Warning);
+      expect(frames[0].sourceText).toBe(source);
+    }
+  );
+  it("keeps an independent application command without inventing an amount", () => {
+    const frames = parseInstructionActions("Avoid eyes and lips and apply to the cheek");
+    expect(frames.map(frame => frame.predicate.lemma)).toEqual(["avoid", "apply"]);
+    expect(frames[1].polarity).not.toBe(AdvicePolarity.Negate);
+    expect(frames[1].args.find(arg => arg.role === AdviceArgumentRole.Amount)).toBeUndefined();
+    expect(frames[1].sourceText).toBe("apply to the cheek");
+  });
+});
