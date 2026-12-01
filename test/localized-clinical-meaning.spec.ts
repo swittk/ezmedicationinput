@@ -1065,3 +1065,28 @@ describe("composition F7 replay and sequence controls", () => {
     }
   });
 });
+
+
+describe("composition F7 current-row source scope", () => {
+  it.each([
+    { kind: "unheaded dose", source: "1 เม็ด เช้า และ 1 เม็ด เย็น; ห้ามเคี้ยวและห้ามบด" },
+    { kind: "typed primary span", source: "ล้างมือก่อนใช้ยา รับประทาน 1 เม็ด เช้า และ 1 เม็ด เย็น; ห้ามเคี้ยวและห้ามบด" },
+  ])("does not replay another administration through $kind", ({ source }) => {
+    const options = { locale: "th", realizationMode: "roundtrip" as const };
+    const parsed = parseSig(source, options);
+    expect(parsed.fhir).toHaveLength(2);
+    expect(parsed.meta.canonical.clauses[0].instructionGraph?.sourceProjectionVerified).toBe(false);
+    const throughR6 = projectCanonicalCourse(importCanonicalCourse(fresh(parsed.fhirNext))).fhir;
+    for (const rows of [parsed.fhir, fresh(parsed.fhir), fresh(throughR6)]) {
+      const before = structuredClone(rows);
+      const first = formatSig(rows[0], "long", options);
+      const second = formatSig(rows[1], "long", options);
+      expect(first).toContain("เช้า"); expect(first).not.toContain("เย็น");
+      expect(second).toContain("เย็น"); expect(second).not.toContain("เช้า");
+      const joined = formatSigBatch(rows, "long", options);
+      expect(joined.split("เช้า")).toHaveLength(2);
+      expect(joined.split("เย็น")).toHaveLength(2);
+      expect(rows).toEqual(before);
+    }
+  });
+});

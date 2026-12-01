@@ -389,6 +389,8 @@ export function buildInstructionGraphExtension(
   const nested: FhirExtension[] = [];
   if (graph.sourceText) add(nested, valueString("sourceText", graph.sourceText));
   add(nested, valueCode("sourceLocale", graph.sourceLocale));
+  if (graph.sourceProjectionVerified === false)
+    nested.push({ url: "sourceProjectionVerified", valueBoolean: false });
   add(nested, valueInteger("primaryAdministrationStart", graph.primaryAdministrationSpan?.start));
   add(nested, valueInteger("primaryAdministrationEnd", graph.primaryAdministrationSpan?.end));
   if (graph.primaryOwnership) {
@@ -1019,7 +1021,7 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
   if(!graph)return undefined;
   const actions:AdviceFrame[]=[],relations:CanonicalInstructionRelation[]=[],opaque:CanonicalSourceSpan[]=[];
   let coverage:FhirExtension|undefined,start:FhirExtension|undefined,end:FhirExtension|undefined,
-    ownership:FhirExtension|undefined,
+    ownership:FhirExtension|undefined,sourceProjection:FhirExtension|undefined,
     source:FhirExtension|undefined,locale:FhirExtension|undefined,sourceExtensions:FhirExtension[]|undefined;
   for(const field of graph.extension??[])switch(field.url){
     case "action":{const action=parseActionExtension(field);if(action)actions.push(action);break;}
@@ -1055,6 +1057,13 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
         if (hasFieldMetadata(field, "valueString")) (sourceExtensions ??= []).push(field);
       }
       break;
+    case "sourceProjectionVerified":
+      if (!sourceProjection) {
+        sourceProjection = field;
+        if (field.valueBoolean !== false || hasFieldMetadata(field, "valueBoolean"))
+          (sourceExtensions ??= []).push(field);
+      }
+      break;
     case "sourceLocale":
       if (!locale) {
         locale = field;
@@ -1071,6 +1080,7 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
   sourceExtensions = retainIncompleteSpanFields(start, end, sourceExtensions);
   const result:CanonicalInstructionGraph={actions,...(sourceExtensions ? {sourceExtensions} : {}),
     ...(parsedOwnership ? {primaryOwnership:parsedOwnership} : {}),
+    ...(sourceProjection?.valueBoolean === false ? {sourceProjectionVerified:false as const} : {}),
     primaryAdministrationSpan:start?.valueInteger!==undefined&&end?.valueInteger!==undefined
     ?{start:start.valueInteger,end:end.valueInteger}:undefined,
     relations:relations.length?relations:undefined,opaqueSpans:opaque.length?opaque:undefined,

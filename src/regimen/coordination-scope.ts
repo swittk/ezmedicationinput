@@ -788,6 +788,7 @@ function inheritInstructionRelations(
   // This source also contains the donor's administration, not just the
   // recipient's current dose/timing. Retain it without granting whole replay.
   target.sourceProjectionVerified = false;
+  graph.sourceProjectionVerified = false;
   const indices = new Map<number, number>();
   for (const [donorIndex, frame] of selected) {
     let index = graph.actions.findIndex(action => sameSourceAction(action, frame));

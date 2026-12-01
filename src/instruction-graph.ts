@@ -5889,7 +5889,7 @@ export function instructionGraphSourceConflictsWithDose(
   const graph = clause.instructionGraph;
   const dose = clause.dose;
   if (!graph) return false;
-  if (clause.sourceProjectionVerified === false) return true;
+  if (clause.sourceProjectionVerified === false || graph.sourceProjectionVerified === false) return true;
   if (!dose || (dose.value === undefined && !dose.range)) return false;
   // A failed live timing/dose proof takes precedence over source ownership.
   if (dose.sourceDoseVerified === false) return true;

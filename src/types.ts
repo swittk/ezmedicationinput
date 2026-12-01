@@ -2223,6 +2223,9 @@ export interface CanonicalInstructionGraph {
   sourceId?: string;
   /** Unrecognized graph children retained at their original FHIR owner. */
   sourceExtensions?: FhirExtension[];
+  /** Whole-source replay was rejected because this graph includes another
+   * administration's source. Its actions and original text remain retained. */
+  sourceProjectionVerified?: false;
   /** Exact original source represented by this graph. */
   sourceText: string;
   /** Source language when it can be determined without guessing. */
