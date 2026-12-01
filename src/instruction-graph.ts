@@ -2564,8 +2564,9 @@ function actionCandidateBelongsToCurrentFrame(
     input, 0, current, options);
   if (initialAmount?.nominalStart === index) return true;
 
-  // An avoidance predicate selects a nominal complement. Only a typed
-  // administration amount, not a numeric duration, licenses a new command.
+  // A declared activity remains a nominal complement with its own amount.
+  // For an ambiguous substance/action word, a typed administration amount
+  // (rather than a numeric duration) still licenses an independent command.
   const nominal = resolveMedicationInstructionConcept(candidateSurface, options);
   const value = parts[index + 1];
   const startsAmount = Boolean(
@@ -2577,8 +2578,8 @@ function actionCandidateBelongsToCurrentFrame(
   if (
     current.semanticClass === "avoidance" &&
     (index === argumentStart || ACTION_COORDINATION_CONNECTORS.has(previous) || previous === ",") &&
-    (nominal?.role === AdviceArgumentRole.Substance || nominal?.role === AdviceArgumentRole.Activity) &&
-    !startsAmount
+    (nominal?.role === AdviceArgumentRole.Activity ||
+      nominal?.role === AdviceArgumentRole.Substance && !startsAmount)
   ) return true;
   // A temporal/prepositional predicate can select a coordinated LIST of
   // substances. An ambiguous noun/verb such as "drink" is not a fresh

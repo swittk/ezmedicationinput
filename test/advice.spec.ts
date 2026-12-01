@@ -2200,7 +2200,8 @@ describe("reviewd548 warning system identity", () => {
 describe("review b03 avoidance nominal complements", () => {
   it.each([
     "Refrain from driving if dizzy.", "Abstain from drinking alcohol.",
-    "Avoid alcohol and driving if dizzy.", "Avoid alcohol, drinking and driving if dizzy."
+    "Avoid alcohol and driving if dizzy.", "Avoid alcohol, drinking and driving if dizzy.",
+    "Refrain from drinking 10 mL of water.", "Avoid alcohol and drinking 10 mL of water."
   ])("keeps the selected activity under avoidance: %s", source => {
     const frames = parseInstructionActions(source);
     expect(frames).toHaveLength(1);
@@ -2210,6 +2211,7 @@ describe("review b03 avoidance nominal complements", () => {
     const parsed = parsePublicSig("Take 1 tablet daily. " + source), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
       const member = course.stages[0].administrations[0];
       expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
