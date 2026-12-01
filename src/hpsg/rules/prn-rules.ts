@@ -4,7 +4,7 @@ import {
   WORD_FREQUENCIES,
   normalizeBodySiteKey
 } from "../../maps";
-import { resolveBodySiteLexeme } from "../../body-site-grammar";
+import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { medicationConditionLexicalFeatures } from "../../medication-condition";
 import {
   normalizeSymptomKey,
@@ -163,6 +163,11 @@ function normalizePredicativeReasonHead(
   return isKnownPrnReasonText(context, predicate) ? predicate : normalized;
 }
 
+/** Opaque retained wording is not evidence for a site boundary or ellipsis. */
+function isResolvedBodySite(site: ResolvedBodySitePhrase | undefined): boolean {
+  return Boolean(site?.coding || site?.definition || site?.spatialRelation?.targetCoding?.code);
+}
+
 function canStartPrnReasonAtom(context: HpsgClauseContext, start: number): boolean {
   const first = context.tokens[start];
   if (!first || context.state.consumed.has(first.index)) {
@@ -192,7 +197,7 @@ function canStartPrnReasonAtom(context: HpsgClauseContext, start: number): boole
   const resolvedSite = resolveBodySiteLexeme(first.original, context.options?.siteCodeMap, {
     bodySiteContext: context.options?.context?.bodySiteContext
   });
-  return Boolean(resolvedSite?.coding || resolvedSite?.definition);
+  return isResolvedBodySite(resolvedSite);
 }
 
 function canContinuePrnReasonAfterSeparator(context: HpsgClauseContext, index: number): boolean {
@@ -238,9 +243,9 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
     const sourceText = joinTokenText(displayTokens).replace(/[{}]/g, "").trim();
     if (
       sourceText &&
-      resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
+      isResolvedBodySite(resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
         bodySiteContext: context.options?.context?.bodySiteContext
-      })
+      }))
     ) {
       return true;
     }
@@ -405,7 +410,7 @@ function parseLocatedPrnAtom(
     if (!site) continue;
     // A complete recognized site wins over an earlier opaque remainder such
     // as "left ear is" before the registered predicate "is painful".
-    if (site.coding || site.definition || site.spatialRelation?.targetCoding?.code) {
+    if (isResolvedBodySite(site)) {
       return createPrnReasonRequest(context, cleanDirectText, tokens, normalizedHead, siteText);
     }
     reverseFallback ??= { headText: normalizedHead, siteText };
@@ -417,9 +422,9 @@ function parseLocatedPrnAtom(
 
   if (
     previousLocatedHead &&
-    resolveBodySiteLexeme(cleanDirectText, context.options?.siteCodeMap, {
+    isResolvedBodySite(resolveBodySiteLexeme(cleanDirectText, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
-    })
+    }))
   ) {
     const normalizedHead = normalizePredicativeReasonHead(context, previousLocatedHead.text, options);
     const text = `${normalizedHead} ${PRN_DEFAULT_SITE_CONNECTOR} ${cleanDirectText}`;

@@ -1835,3 +1835,135 @@ describe("registered use conditional reason leads", () => {
       coding: [{ system: "urn:clinic:symptoms", code: "complete-choice" }] });
   });
 });
+
+
+describe("resolved PRN sites before boundary and ellipsis", () => {
+  it.each([
+    ["difficulty sleeping", "193462001"],
+    ["difficulty reading", undefined]
+  ])("preserves an independent reason after a located symptom: %s", (text, code) => {
+    const source = "1 tab po q6h prn pain at left knee or " + text;
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.asNeededFor).toHaveLength(2);
+      expect(row.asNeededFor![0]).toMatchObject({
+        text: "pain at left knee", coding: [{ code: "22253000:363698007=82169009" }]
+      });
+      expect(row.asNeededFor![1].text).toBe(text);
+      if (code) expect(row.asNeededFor![1].coding![0].code).toBe(code);
+      else expect(row.asNeededFor![1].coding).toBeUndefined();
+      expect(normalized(input, "en")).toContain(text);
+      expect(normalized(input, "en")).not.toContain("pain at " + text);
+    }
+    expect(parsed.input).toBe(source);
+  });
+
+  it.each([
+    ["pain at left knee or right knee", "22253000:363698007=6757004", false],
+    ["pain at left ear or behind right ear", "22253000:363698007=25577004", true]
+  ] as const)("retains known coordinated anatomy in %s", (text, code, spatial) => {
+    const parsed = parseSig("1 tab po q6h prn " + text);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const reasons = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor!;
+      expect(reasons).toHaveLength(2);
+      expect(reasons[1].coding![0].code).toBe(code);
+      if (spatial) expect(parseBodySiteSpatialRelationExtension(reasons[1])).toMatchObject({
+        relationText: "behind", targetCoding: { code: "25577004" }
+      });
+    }
+  });
+
+  it("retains coordinated registered anatomy without requiring a selected code", () => {
+    const parsed = parseSig("1 tab po q6h prn pain at left knee or clinic target", {
+      siteCodeMap: { "clinic target": { text: "clinic target" } }
+    });
+    const reason = parsed.fhir[0].asNeededFor![1];
+    expect(reason.text).toBe("pain at clinic target");
+    expect(reason.coding![0].code).toBe("22253000");
+  });
+
+  it.each([
+    ["when", "unable to sleep"],
+    ["if", "unable to sleep"],
+    ["prn if", "unable to sleep"],
+    ["as needed when", "unable to breathe"],
+    ["use when", "unable to sleep"]
+  ])("preserves the complete conditional reason after %s: %s", (lead, text) => {
+    const source = "1 tab po " + lead + " " + text, parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.asNeededFor![0].text).toBe(text);
+      if (text === "unable to sleep") expect(row.asNeededFor![0].coding![0].code).toBe("193462001");
+      else expect(row.asNeededFor![0].coding).toBeUndefined();
+      expect(row.site).toBeUndefined();
+      expect(normalized(input, "en")).toContain(text);
+    }
+    expect(parsed.input).toBe(source);
+  });
+
+  it.each([
+    ["left knee", "left knee", false],
+    ["behind left ear", "behind left ear", true]
+  ] as const)("retains the known dosage-site boundary before %s", (target, site, spatial) => {
+    const parsed = parseSig("Apply 1 FTU when itchy to " + target);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.asNeededFor![0].text).toBe("itch");
+      expect(row.site?.text).toBe(site);
+      if (spatial) expect(parseBodySiteSpatialRelationExtension(row.site)).toMatchObject({
+        relationText: "behind", targetCoding: { code: "89644007" }
+      });
+      expect(row.doseAndRate![0].doseQuantity).toMatchObject({ value: 1, unit: "FTU" });
+    }
+  });
+
+  it("retains a configured dosage-site boundary", () => {
+    const parsed = parseSig("Apply 1 FTU when itchy to clinic target", {
+      siteCodeMap: { "clinic target": { text: "clinic target" } }
+    });
+    expect(parsed.fhir[0].asNeededFor![0].text).toBe("itch");
+    expect(parsed.fhir[0].site?.text).toBe("clinic target");
+  });
+
+  it.each([
+    ["1 tab po when unable to sleep", "unable to sleep"],
+    ["1 tab po prn pain at left knee or difficulty sleeping", "difficulty sleeping"]
+  ])("keeps exact complete provider authority in %s", (source, text) => {
+    const parsed = parseSig(source, { prnReasonMap: {
+      [text]: { text, coding: { system: "urn:clinic:reason", code: "chosen" } }
+    } });
+    const reasons = parsed.fhir[0].asNeededFor!;
+    expect(reasons[reasons.length - 1]).toMatchObject({ text,
+      coding: [{ system: "urn:clinic:reason", code: "chosen" }] });
+  });
+});
+
+
+describe("connectorless PRN existing partial and resolved sites", () => {
+  it.each([
+    ["1 tab po prn pain behind left ear", "89644007", "22253000:363698007=89644007"],
+    ["1 tab po เมื่อปวดเข่าซ้าย", undefined, "22253000"],
+    ["1 tab po เมื่อปวดหลังหูซ้าย", "89644007", "161891005:363698007=89644007"]
+  ])("retains the existing connectorless interpretation in %s", (source, siteCode, reasonCode) => {
+    const request = parseClauseState(source).prnReasonLookupRequest!;
+    expect(request.locativeSiteCoding?.code).toBe(siteCode);
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const reason = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0];
+      expect(reason.text).toBe(request.sourceText);
+      expect(reason.coding![0].code).toBe(reasonCode);
+    }
+  });
+
+  it("retains an explicitly located opaque site without inventing a code", () => {
+    const text = "pain at clinician-marked area", source = "1 tab po prn " + text;
+    const request = parseClauseState(source).prnReasonLookupRequest!;
+    expect(request.headCanonical).toBe("pain");
+    expect(request.locativeSiteCanonical).toBe("clinician marked area");
+    expect(request.locativeSiteCoding).toBeUndefined();
+    expect(parseSig(source).fhir[0].asNeededFor![0]).toMatchObject({
+      text, coding: [{ code: "22253000" }]
+    });
+  });
+});
