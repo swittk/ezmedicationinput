@@ -1682,10 +1682,24 @@ export function scopeMedicationConditionTargets(
         delete clinical.condition;
         delete clinical.calendarDayCondition;
       }
-      // A complete action graph already retains the authored warning.
-      // Whole-clause fallback would repeat its standing administration too.
-      if (!donor.primaryClause.instructionGraph?.coverage?.complete)
+      const graph = donor.primaryClause.instructionGraph;
+      if (!graph?.coverage?.complete) {
         donor.primaryClause.patientInstruction = donor.primaryClause.patientInstruction ?? donor.input;
+      } else if (predicate && donor.primaryClause.patientInstruction === undefined) {
+        // Complete action coverage does not resolve its clinical qualifier.
+        // A condition span that owns the action retains that whole instruction,
+        // without copying the separate standing administration into it.
+        const instructions: string[] = [];
+        for (const item of clinical.evidence ?? []) {
+          if (item.clinicalKind !== 'condition') continue;
+          for (const span of item.spans) {
+            if (span.text && graph.actions.some(action =>
+              span.start <= action.span.start && action.span.end <= span.end) &&
+              instructions.indexOf(span.text) < 0) instructions.push(span.text);
+          }
+        }
+        if (instructions.length) donor.primaryClause.patientInstruction = instructions.join('; ');
+      }
       continue;
     }
     if (predicate) {
