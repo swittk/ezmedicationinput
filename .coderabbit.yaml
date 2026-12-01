@@ -49,6 +49,9 @@ reviews:
     # Remove this exclusion if any non-version package field changes.
     - "!package.json"
     - "!package-lock.json"
+    # The bundle export suite remains in mandatory distribution qualification.
+    # Keep all changed production and handwritten FHIR files below 100 paths.
+    - "!test-dist/exports.spec.ts"
     # Additional overlapping test suites remain in complete qualification;
     # all production and handwritten FHIR files stay selected below 100 paths.
     - "!test/advice.spec.ts"
