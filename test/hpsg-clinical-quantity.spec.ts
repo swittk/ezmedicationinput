@@ -6306,7 +6306,7 @@ describe("weighted ranges with explicit period division", () => {
       }
       expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
-        .toThrow(/administered dose is not a single known positive quantity/u);
+        .toThrowError(expect.objectContaining({ code: "infusion-duration-required" }));
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -7592,12 +7592,16 @@ describe("review89 shared weight denominator classification", () => {
       if (rate) {
         expect(recurrence).toMatchObject({ count: 1, occurrenceDuration: 2, occurrenceDurationUnit: "h" });
         expect(recurrence?.courseLength).toBeUndefined();
-        if (fixture.ranged)
-          expect(() => calculateTotalUnits({ dosage: input, ...query })).toThrow(/administered dose is not a single known positive quantity/u);
+        if (fixture.ranged && fixture.unit === "mg/kg/30min")
+          expect(() => calculateTotalUnits({ dosage: input, ...query }))
+            .toThrowError(expect.objectContaining({ code: "rate-units-unresolved" }));
         else {
           const supply = calculateTotalUnits({ dosage: input, ...query });
-          expect(supply.totalUnits).toBeCloseTo(fixture.total, 10);
+          // The finite ranged endpoint doubles each scalar fixture: e.g.
+          // 0.1 mcg/kg/min x 70 kg x 120 min = 840 mcg maximum.
+          expect(supply.totalUnits).toBeCloseTo(fixture.total * (fixture.ranged ? 2 : 1), 10);
           expect(supply.unit).toBe(fixture.totalUnit);
+          if (fixture.ranged) expect(supply.quantityKind).toBe("maximum");
         }
       } else {
         expect(recurrence?.courseLength?.value).toBe(2);

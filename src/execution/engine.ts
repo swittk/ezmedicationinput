@@ -3044,9 +3044,11 @@ function resolveAdministrationWindow(
   // A scalar parallel phaseOrigin survives unrelated global step cuts.
   // A relative phaseStart still honors later stage eligibility and takes
   // precedence over that marker, just as it does for cadence resolution.
-  // An authored component calendar start also owns its count history;
-  // an unrelated global stage cut cannot restart that finite allowance.
-  const countFloor = (cadence.hasPhaseOrigin || absoluteStart) && !administration.phaseStart && stage.start
+  // A dated source member carries its original track allowance through
+  // global cuts. An independent structured stage without that identity still
+  // owns its eligibility floor; calendar cadence alone cannot erase the floor.
+  const countFloor = (cadence.hasPhaseOrigin || absoluteStart && administration.sourceMember !== undefined) &&
+      !administration.phaseStart && stage.start
     ? actualStart && actualStart > durationOrigin ? actualStart : durationOrigin
     : eligibleFrom;
   const allowanceStart = countFloor > durationOrigin ? countFloor : undefined;
