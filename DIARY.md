@@ -17739,3 +17739,14 @@ The existing FHIR retention codec preserves nested dosage values that cannot rem
 Focused checks cover the changed clinical families and their ordinary opposing cases. Existing withholding assertions now verify complete distinct dates. The README identifies editable rows separately from strict R5 wire export.
 
 Combined qualification follow-through separates native Timing-carrier reads from legal core-field promotion, using the same decoded offsets in existing adapters. Declared nested Dosage annotations retain the complete original value at incompatible wire boundaries. Incomplete offsets remain under timing review, and explicit infusion runtime remains intact before an immediate-start suffix. Complete PRN wording is not recomposed; sticky exclusion cues preserve their anchoring, and instrument-only instructions use the existing relation-aware nominal owner. Existing source quantities, target counts and supply assertions remain unchanged.
+
+
+### PR14 — composed instructions, authored anatomy, and relative boundaries
+
+The current correction pass keeps procedural and medication ownership aligned before projection. Measured rinse companions retain their dose; hygiene keeps its own anatomy, while a following apply or inhale event owns its medication quantity, site and cadence. Generic instruction fallback yields to an already-parsed primary locative Site. Independent preparation remains before the primary unless an authored temporal dependency orders it otherwise. Coordinated warnings retain conjunction meaning without inventing a sequential step.
+
+Relative course boundaries preserve signed one-sided ranges and approximate quantities through the registered course-language owner. Explicit linked event replacements use ordinary calendar admission. Rolling civil limits remain typed, retained limits rather than an invented elapsed-time cap. Registered observation names take precedence over descriptive posture details.
+
+Localized PRN and site realization retain coded finding sites, opaque authored anatomy, broader selected sites and independent spatial relations. Generated focus-only labels no longer stand in for a complete located reason. Exact combined/provider wording and plain stock symptoms keep their existing authority. A widened instruction graph carries its existing negative whole-source replay decision through the graph codec, so agreement with one serialized row cannot authorize replay of another administration. Ordinary single-row authored replay remains supported.
+
+Focused tests cover native and fresh R5/R6 representations, opposing clinical cases, source quantities and wire retention. Unsupported lexical ambiguity is not repaired through formatter patches or new input grammar. Full integrated qualification and installed-package evidence are recorded with the candidate before publication.
