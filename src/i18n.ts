@@ -1743,9 +1743,16 @@ function translateSiteThai(
   if (code) {
     const translatedByCode = THAI_SITE_CODE_TRANSLATIONS[code];
     if (translatedByCode) {
-      return composed(applyBodySiteNominalModifiersThai(
-        translatedByCode, resolvedPhrase?.nominalModifiers
-      ));
+      // A complete registered object form also covers its authored article.
+      // Independently supplied coding cannot replace an opaque longer label.
+      const codedText = resolvedPhrase?.coding?.code ? undefined : getBodySiteText({ code });
+      const codedObject = codedText ? resolveBodySitePhrase(codedText)?.englishObjectText : undefined;
+      if (resolvedPhrase?.coding?.code || codedObject &&
+          resolvedPhrase?.englishObjectText.toLowerCase() === codedObject.toLowerCase()) {
+        return composed(applyBodySiteNominalModifiersThai(
+          translatedByCode, resolvedPhrase?.nominalModifiers
+        ));
+      }
     }
   }
   const resolvedDefinitionTranslation = resolvedPhrase?.definition?.i18n?.th;

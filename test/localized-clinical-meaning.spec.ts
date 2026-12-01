@@ -1514,3 +1514,43 @@ describe("conditional reason leads after a PRN lead", () => {
     expect(parsed.fhir[0].asNeededFor![0]).toMatchObject({ text, coding: [{ system: "urn:clinic:symptoms", code: "complete-choice" }] });
   });
 });
+
+
+describe("complete authored site wording before code fallback", () => {
+  const siteViews = (text: string, spatial: boolean) => {
+    const site = { text, coding: [{ system: SNOMED, code: "89644007" }], ...(spatial ? { extension: [
+      buildBodySiteSpatialRelationExtension({ relationText: "behind", targetText: "left ear",
+        targetCoding: { system: SNOMED, code: "89644007", display: "Left ear" } })!
+    ] } : {}) };
+    const shared = { doseAndRate: [{ doseQuantity: { value: 1, unit: "FTU" } }],
+      route: { coding: [{ system: SNOMED, code: RouteCode["Topical route"], display: "Topical route" }] },
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+    return { site, inputs: [{ ...shared, site }, ...views(wire({ ...shared, site: { concept: site } }))] };
+  };
+  it.each([
+    ["rash on scalp", true], ["rash on scalp", false],
+    ["clinician-marked area", true], ["clinician-marked area", false],
+  ] as const)("retains complete %s with spatial relation %s", (text, spatial) => {
+    const { site, inputs } = siteViews(text, spatial);
+    for (const input of inputs) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        for (const locale of ["en", "th"]) {
+          const output = normalized(input, locale, style);
+          expect(output).toContain(text); expect(output.split(text)).toHaveLength(2);
+          if (spatial) expect(output).toContain(locale === "en" ? "behind the left ear" : "ด้านหลังหูซ้าย");
+        }
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].site).toEqual({ concept: site });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each([["rash", "ผื่นด้านหลังหูซ้าย"], ["left ear only", "เท่านั้น"]])(
+    "keeps complete registered wording for %s", (text, thai) => {
+      const { inputs } = siteViews(text, true);
+      for (const input of inputs) {
+        expect(normalized(input, "en")).toContain(text);
+        expect(normalized(input, "th")).toContain(thai);
+      }
+    });
+});
