@@ -1003,7 +1003,8 @@ describe("review65 anatomical selection and spatial carriers", () => {
     { text: "left foot", code: "362804005", en: "left heel", th: "ส้นเท้าซ้าย" },
     { text: "right foot", code: "362804005", en: "right heel", th: "ส้นเท้าขวา" },
     { text: "left ear", code: "368566007", en: "right ear canal", th: "ช่องหูขวา" },
-    { text: "clinician-marked area beside the ear", code: "181178004", en: "clinician-marked area beside the ear", th: "ช่องหู" }
+    // Opaque authored wording remains complete in either language; coding cannot replace it.
+    { text: "clinician-marked area beside the ear", code: "181178004", en: "clinician-marked area beside the ear", th: "clinician-marked area beside the ear" }
   ])("combines compatible anatomy without rewriting $text / $code", ({ text, code, en, th }) => {
     const site = { text, coding: [{ system: SNOMED, code, _code: { id: "authored-site-code" } }],
       extension: [{ url: "urn:clinic:site-note", valueString: "retain both supplied fields" }] };
