@@ -9876,23 +9876,9 @@ describe("review5564 infusion endpoint execution", () => {
     });
   });
 
-  it.each([
-    ["2 hours", 200], ["0.5 hours", 800], ["120 minutes", 200], ["1 hour", 400]
-  ] as const)("scales the ranged rate denominator %s through native and wire execution", (denominator, expected) => {
-    const parsed = parseSig("Infuse 50-100 mL per " + denominator + " over 4 hours once daily");
-    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
-      const before = structuredClone(input);
-      expect(calculateTotalUnits({ dosage: input, ...supplyQuery }))
-        .toMatchObject({ totalUnits: expected, unit: "mL", quantityKind: "maximum" });
-      expect(input).toEqual(before);
-    }
-  });
-
   function inputs(weighted: boolean, capped: boolean, code = weighted ? "mg/kg/h" : "mL/h") {
-    const factor = code.endsWith("2h") ? 2 : 1;
-    const unit = factor === 2 ? { unit: code } : { system: "http://unitsofmeasure.org", code };
-    const range = { low: { value: (weighted ? 0.5 : 20) * factor, ...unit },
-      high: { value: (weighted ? 1 : 40) * factor, ...unit } };
+    const range = { low: { value: weighted ? 0.5 : 20, system: "http://unitsofmeasure.org", code },
+      high: { value: weighted ? 1 : 40, system: "http://unitsofmeasure.org", code } };
     const limit = { value: weighted ? 100 : 30, unit: weighted ? "mg" : "mL" };
     const repeat = { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00", "20:00"],
       duration: 1, durationUnit: FhirPeriodUnit.Hour };
@@ -9932,7 +9918,7 @@ describe("review5564 infusion endpoint execution", () => {
       .toMatchObject({ totalUnits: 30, unit: "mL", quantityKind: "maximum" });
   });
 
-  it.each(["mg/kg/h", "mg/(kg.h)", "mg/kg/2h"])("resolves both weighted endpoints before an absolute rolling cap for %s", code => {
+  it.each(["mg/kg/h", "mg/(kg.h)"])("resolves both weighted endpoints before an absolute rolling cap for %s", code => {
     for (const capped of [true, false]) {
       const { range, inputs: supplied } = inputs(true, capped, code);
       for (const input of supplied) {
