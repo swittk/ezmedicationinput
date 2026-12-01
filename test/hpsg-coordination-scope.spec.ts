@@ -2203,6 +2203,27 @@ describe("prefix guard constituent ownership", () => {
 
 
 describe("site and clock complement ownership", () => {
+  it("preserves an exact configured article-bearing site span and full source", () => {
+    const source = "Wash the face at 08:00";
+    const parsed = parsePublicSig(source, { siteCodeMap: {
+      "the face": { text: "selected facial surface", coding: { system: "urn:clinic:anatomy", code: "selected-face" } }
+    } });
+    const saved = JSON.stringify(parsed), clause = parsed.meta.canonical.clauses[0];
+    expect(clause.site).toMatchObject({ text: "selected facial surface",
+      coding: { system: "urn:clinic:anatomy", code: "selected-face" }, range: { start: 5, end: 13 } });
+    expect(source.slice(clause.site!.range!.start, clause.site!.range!.end)).toBe("the face");
+    expect(clause.schedule?.timeOfDay).toEqual(["08:00:00"]);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const administration = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(administration.target).toMatchObject({ text: "selected facial surface",
+        coding: [{ system: "urn:clinic:anatomy", code: "selected-face" }] });
+    }
+    expect(parsed.input).toBe(source);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+
   it.each([
     ["Wash on the face at 08:00", "face", 12, 16, "89545001", "08:00:00"],
     ["Wash on the face at 8.30", "face", 12, 16, "89545001", "08:30:00"],

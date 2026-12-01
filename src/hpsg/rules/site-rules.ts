@@ -854,6 +854,10 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!resolved?.coding && !resolved?.definition) {
         continue;
       }
+      // A grammatical article belongs to the containing phrase, not the bare
+      // anatomical span. Exact configured article-bearing phrases still own it.
+      if (EVENT_ARTICLE_TOKENS.has(firstLower) &&
+          resolved.lookupCanonical !== resolved.resolutionCanonical) continue;
       const displayText = resolved.displayText ?? sourceText;
       const routeHint = routeHintForSite(resolved, context.options?.siteCodeMap);
       const featureScore = BODY_SITE_FEATURE_SCORE_BONUS.get(resolved.features.kind) ?? 0;
