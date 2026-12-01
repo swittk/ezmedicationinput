@@ -2117,7 +2117,7 @@ export function getDoseQuantityUnit(
   const codedUnit = !quantity.system || quantity.system === "http://unitsofmeasure.org"
     ? recognizedUnit(code, quantity.system === "http://unitsofmeasure.org") : undefined;
   const dimensionalCode = !includeOpaqueCode && quantity.system === "http://unitsofmeasure.org"
-    ? code : undefined;
+    ? code || undefined : undefined;
   return codedUnit ?? recognizedUnit(quantity.unit) ?? dimensionalCode ?? quantity.unit ?? fallbackCode ?? "";
 }
 

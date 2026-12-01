@@ -1321,3 +1321,36 @@ describe("review5564 annotation operands preserve UCUM operators", () => {
     expect(output.fhirNext.step![0].component[0].doseAndRate?.[0].doseQuantity).toEqual(quantity);
   });
 });
+
+describe("reviewb03 annotation-only quantity fallback", () => {
+  it.each([
+    ["{puff}", "inhalation", "inhalation"],
+    ["{dose}", "medicated application", "medicated application"],
+    ["{tbl}", "tablets", "tab"],
+    ["{puff}", undefined, ""],
+    ["mg{dose}", "inhalation", "mg"],
+    ["ML{solution}", "inhalation", "ML"]
+  ])("retains the available display and dimensional identity for %s (%s)", (code, unit, expected) => {
+    const quantity = { value: 2, system: "http://unitsofmeasure.org", code, ...(unit ? { unit } : {}) };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: quantity }] };
+    const before = JSON.stringify(row);
+    expect(getDoseQuantityUnit(quantity, false)).toBe(expected);
+    const projected = projectCanonicalCourse(importCanonicalCourse(row));
+    for (const output of [projected.fhir[0], projected.fhirNext.step![0].component[0]])
+      expect(output.doseAndRate?.[0].doseQuantity).toEqual(quantity);
+    for (const wire of [projected.fhir, projected.fhirNext]) {
+      const reopened = projectCanonicalCourse(importCanonicalCourse(JSON.parse(JSON.stringify(wire))));
+      expect(reopened.fhir[0].doseAndRate?.[0].doseQuantity).toEqual(quantity);
+      expect(reopened.fhirNext.step![0].component[0].doseAndRate?.[0].doseQuantity).toEqual(quantity);
+    }
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it("keeps opaque foreign coding out of normalized unit labels without losing its wire identity", () => {
+    const quantity = { value: 2, system: "https://example.org/dose-unit", code: "dose-X" };
+    expect(getDoseQuantityUnit(quantity, false)).toBe("");
+    expect(getDoseQuantityUnit(quantity)).toBe("dose-X");
+    expect(getDoseQuantityUnit({ ...quantity, unit: "inhalation" }, false)).toBe("inhalation");
+    expect(getDoseQuantityUnit({ value: 2, code: "{puff}", unit: "inhalation" }, false)).toBe("inhalation");
+  });
+});

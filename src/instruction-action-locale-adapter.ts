@@ -137,6 +137,15 @@ function lowerInitial(value: string): string {
   return value ? value.charAt(0).toLowerCase() + value.slice(1) : value;
 }
 
+/** Only stock action wording belongs to the inherited English casing rules. */
+function hasSelectedActionWording(frame: AdviceFrame, locale: string): boolean {
+  const definition = getMedicationInstructionAction(frame.predicate.lemma);
+  const selected = localizedValue(frame.predicate.i18n, locale);
+  return selected !== undefined
+    ? selected !== localizedValue(definition?.i18n, locale)
+    : frame.predicate.display !== undefined && frame.predicate.display !== definition?.display;
+}
+
 function suppressSite(input: InstructionActionRealizationInput): boolean {
   const arg = input.frame.args.find((candidate) => candidate.role === AdviceArgumentRole.Site);
   if (!arg?.conceptId ||
@@ -929,7 +938,9 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     let object = c.site ?? c.theme ?? c.substance ?? c.material;
     const relationTarget = c.activity ?? c.time;
     const prefix = (c.frame.modality && EN_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "Do not ";
-    if (completeAction) return prefix + lowerInitial(completeAction);
+    const selectedWording = hasSelectedActionWording(c.frame, c.locale);
+    if (completeAction) return prefix + (selectedWording ? completeAction : lowerInitial(completeAction));
+    const label = selectedWording ? c.label : c.label.toLowerCase();
     const objectRelation = object ? instructionFrameSiteRelation(c.frame) : undefined;
     if (c.site && !objectRelation &&
         (c.definition?.code === "apply" || c.definition?.code === "reapply")) {
@@ -946,7 +957,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     if (relationTarget && c.frame.relation === AdviceRelation.Without) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "without";
-      return `${prefix}${c.label.toLowerCase()}${object ? ` ${object}` : ""}${c.duration ? ` for ${c.duration}` : ""} ${relation} ${relationTarget}`;
+      return `${prefix}${label}${object ? ` ${object}` : ""}${c.duration ? ` for ${c.duration}` : ""} ${relation} ${relationTarget}`;
     }
     const temporalRelation = !c.activity && c.time ? c.timeRelation : c.frame.relation;
     if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
@@ -954,17 +965,17 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
       const renderedTime = c.activity ? realizeTimeArgument(c) : undefined;
       const localTime = renderedTime ? ` ${renderedTime}` : "";
-      return `${prefix}${c.label.toLowerCase()}${object ? ` ${object}` : ""}${c.duration ? ` for ${c.duration}` : ""}${localTime} ${relation} ${relationTarget}`;
+      return `${prefix}${label}${object ? ` ${object}` : ""}${c.duration ? ` for ${c.duration}` : ""}${localTime} ${relation} ${relationTarget}`;
     }
-    if (c.duration) return `${prefix}${c.label.toLowerCase()}${object ? ` ${object}` : ""} for ${c.duration}`;
+    if (c.duration) return `${prefix}${label}${object ? ` ${object}` : ""} for ${c.duration}`;
     const fallback = object ?? c.activity ?? realizeTimeArgument(c);
-    return `${prefix}${c.label.toLowerCase()}${fallback ? ` ${fallback}` : ""}`;
+    return `${prefix}${label}${fallback ? ` ${fallback}` : ""}`;
   },
   applyPositiveModality(text, frame) {
     if (!frame.modality) return text;
     const prefix = EN_POSITIVE_MODALITY_PREFIX[frame.modality];
     if (!prefix || text.trim().toLowerCase().startsWith(prefix.trim().toLowerCase())) return text;
-    return `${prefix}${lowerInitial(text)}`;
+    return prefix + (hasSelectedActionWording(frame, this.locale) ? text : lowerInitial(text));
   },
   parseConditionPersistence(body) {
     const match = body.match(/^(.+?)\s+(?:persists?|continues?|remains?)$/iu);

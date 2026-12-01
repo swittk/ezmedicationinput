@@ -394,7 +394,7 @@ describe("review89 typed language realization ownership", () => {
       }
       const authored = parseSig("Take 1 tablet daily. Might cause dizziness.", options);
       for (const rows of [authored.fhir[0].additionalInstruction, authored.fhirNext.step![0].component[0].additionalInstruction]) {
-        expect(getPrimitiveTranslation(rows?.[0]._text, "qv")).toBe("Might cAUSE dizziness");
+        expect(getPrimitiveTranslation(rows?.[0]._text, "qv")).toBe("Might CAUSE dizziness");
       }
     } finally { registerInstructionActionLocaleAdapter({ ...previous, locale: "qv" }); }
   });
@@ -1100,5 +1100,56 @@ describe("registered cycle readers own no shared cursor", () => {
       }
       expect([cue.lastIndex, startLead.lastIndex, repeatCount.lastIndex]).toEqual([0, 0, 0]);
     } finally { registerAdviceLocaleAdapter(stock); }
+  });
+});
+
+describe("reviewb03 registered action wording", () => {
+  it("preserves selected labels while stock labels keep their language-owned modal casing", () => {
+    const english = getInstructionActionLocaleAdapter("en"), previous = getInstructionActionLocaleAdapter("qv");
+    const cause = getMedicationInstructionAction("cause")!, cover = getMedicationInstructionAction("cover")!;
+    registerInstructionActionLocaleAdapter({ ...english, locale: "qv" });
+    try {
+      const options = { instructionActionMap: {
+        cause: { ...cause, i18n: { ...cause.i18n, en: "CAUSE", qv: "CAUSE" } },
+        cover: { ...cover, i18n: { ...cover.i18n, en: "COVER", qv: "COVER" } }
+      } };
+      for (const modal of ["Should", "Must", "May", "Might", "Can", "Could"]) {
+        const source = modal + " cause dizziness.";
+        const stock = parseInstructionActions(source)[0];
+        const selected = parseInstructionActions(source, 0, options)[0];
+        expect(realizeInstructionAction(stock, "en")).toBe(modal + " cause dizziness");
+        for (const locale of ["en", "qv"])
+          expect(realizeInstructionAction(selected, locale)).toBe(modal + " CAUSE dizziness");
+      }
+      const source = "Do not cover the patch.";
+      const selected = parseInstructionActions(source, 0, options)[0];
+      expect(realizeInstructionAction(parseInstructionActions(source)[0], "en")).toBe("Do not cover patch");
+      for (const locale of ["en", "qv"])
+        expect(realizeInstructionAction(selected, locale)).toBe("Do not COVER patch");
+      expect(realizeInstructionAction(parseInstructionActions("Cause dizziness.")[0], "en")).toBe("Causes dizziness");
+    } finally { registerInstructionActionLocaleAdapter({ ...previous, locale: "qv" }); }
+  });
+
+  it("retains complete modality wording supplied by the registered provider", () => {
+    const english = getInstructionActionLocaleAdapter("en"), previous = getInstructionActionLocaleAdapter("qv");
+    const cause = getMedicationInstructionAction("cause")!;
+    const calls: string[] = [];
+    registerInstructionActionLocaleAdapter({ ...english, locale: "qv",
+      applyPositiveModality(text, frame) {
+        if (!frame.modality) return text;
+        calls.push(text);
+        return "PROVIDER " + text;
+      }
+    });
+    try {
+      const parsed = parseSig("Take 1 tablet daily. Might cause dizziness.", {
+        locale: "en", instructionActionMap: { cause: { ...cause, i18n: { ...cause.i18n, qv: "CAUSE" } } }
+      });
+      expect(calls).toContain("CAUSE dizziness");
+      for (const rows of [parsed.fhir[0].additionalInstruction, parsed.fhirNext.step![0].component[0].additionalInstruction,
+        toFhirR5Dosages(JSON.parse(JSON.stringify(parsed.fhirNext)))[0].additionalInstruction]) {
+        expect(getPrimitiveTranslation(rows?.[0]._text, "qv")).toBe("PROVIDER CAUSE dizziness");
+      }
+    } finally { registerInstructionActionLocaleAdapter({ ...previous, locale: "qv" }); }
   });
 });
