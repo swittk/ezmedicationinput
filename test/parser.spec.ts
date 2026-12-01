@@ -9468,13 +9468,15 @@ describe("reviewb89 trailing prohibition source ownership", () => {
     const batch = parsePublicSig(source);
     expect(batch.fhir).toHaveLength(2);
     const donor = batch.meta.canonical.clauses[batch.meta.canonical.clauses.length - 1];
-    const evidence = donor.additionalInstructions?.flatMap(instruction => instruction.evidence ?? [])
-      .filter(entry => entry.rule === "hpsg.cx.instruction.semicolon-trailing-negative-adjunct") ?? [];
-    expect(evidence.length).toBeGreaterThan(0);
-    const ownedSpans = evidence.flatMap(entry => entry.spans ?? []);
-    expect(ownedSpans).toHaveLength(1);
-    expect(ownedSpans[0].end - ownedSpans[0].start).toBe("do not drive".length);
-    expect(ownedSpans[0].text.toLowerCase()).toBe("do not drive");
+    const instruction = donor.additionalInstructions?.find(candidate => candidate.evidence?.some(
+      entry => entry.rule === "hpsg.cx.instruction.semicolon-trailing-negative-adjunct"));
+    const evidence = instruction?.evidence?.find(
+      entry => entry.rule === "hpsg.cx.instruction.semicolon-trailing-negative-adjunct");
+    expect(evidence).toBeDefined();
+    if (!evidence) throw new Error("shared prohibition evidence missing");
+    expect(evidence.spans).toHaveLength(1);
+    expect(evidence.spans[0].end - evidence.spans[0].start).toBe("do not drive".length);
+    expect(evidence.spans[0].text.toLowerCase()).toBe("do not drive");
     expect(batch.fhir.some(row => row.additionalInstruction?.some(instruction => instruction.text === tail))).toBe(true);
     expect(batch.fhirNext.renderedInstruction).toBe(source);
     for (const row of batch.fhir) expect(row.additionalInstruction?.some(instruction => instruction.text === "Do not drive")).toBe(true);

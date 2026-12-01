@@ -1290,15 +1290,22 @@ export function scopeTrailingSharedNegativeInstructions(
     !selectedTarget && donorClinical.localRanges?.length &&
     donorClinical.localRanges.every(range => tail.start <= range.start && range.end <= tail.end)
     ? donorClinical : undefined;
+  const sharedGuardSpans: CanonicalSourceSpan[] = [];
+  for (const evidence of sharedGuard?.evidence ?? []) {
+    if (evidence.clinicalKind === 'condition') sharedGuardSpans.push(...evidence.spans);
+  }
 
   for (const instruction of shared) {
-    // Each shared instruction owns its matched actions. Separately retained
-    // text keeps its own existing evidence.
+    // Each shared instruction owns its matched actions and attached typed
+    // guard. Separately retained text keeps its own existing evidence.
     const localEvidence: CanonicalEvidence = {
       rule: 'hpsg.cx.instruction.semicolon-trailing-negative-adjunct',
-      spans: negativeActions.filter(action =>
-        instruction.frames?.some(frame => sameSourceAction(action, frame))
-      ).map(action => ({ ...action.span, text: donor.input.slice(action.span.start, action.span.end) }))
+      spans: [
+        ...negativeActions.filter(action =>
+          instruction.frames?.some(frame => sameSourceAction(action, frame))
+        ).map(action => action.span),
+        ...sharedGuardSpans
+      ].map(range => ({ ...range, text: donor.input.slice(range.start, range.end) }))
     };
     instruction.evidence = [...(instruction.evidence ?? [])];
     appendEvidence(instruction.evidence, cloneEvidence(localEvidence));
