@@ -9118,3 +9118,112 @@ describe("bounded ordinary phase enumeration", () => {
   });
 
 });
+
+
+describe("resolved finite-count candidate handoff", () => {
+  type Repeat = NonNullable<NonNullable<CanonicalAdministration["schedule"]>["recurrence"]>;
+  const origin = "2027-01-01T00:00:00Z";
+  const query = { orderedAt: origin, from: origin, timeZone: "UTC", limit: 10 };
+  const stamp = (day: number, clock = "08:00") =>
+    "2027-01-" + String(day).padStart(2, "0") + "T" + clock + ":00+00:00";
+  const member = (repeat: Partial<Repeat> = {}, extra: Partial<CanonicalAdministration> = {}): CanonicalAdministration => ({
+    kind: "administration", sourceMember: 0, phaseOrigin: { value: 0, unit: "d" },
+    amounts: [{ quantity: { value: 1, unit: "tab" } }],
+    predicate: { kind: "text", text: "when permitted" },
+    ...extra,
+    schedule: { recurrence: { count: 3, frequency: 1, period: 1, periodUnit: Unit.Day,
+      clocks: ["08:00:00"], ...repeat } }
+  });
+  const course = (administration = member(), dependent = false): CanonicalCourse => ({
+    kind: "course", stages: [{ administrations: [administration, ...(dependent ? [{
+      kind: "administration" as const, sourceMember: 1, phasePredecessors: [0],
+      amounts: [{ quantity: { value: 2, unit: "tab" } }],
+      schedule: { recurrence: { count: 1, frequency: 1, period: 1, periodUnit: Unit.Day, clocks: ["20:00:00"] } }
+    }] : [])] }]
+  });
+  const forms = (input: CanonicalCourse) => [input, courseToR5(input), courseToR6(input)];
+
+  it.each([
+    { name: "late clearance", from: origin, limit: 10, expected: [2, 3, 4] },
+    { name: "later query", from: "2027-01-03T00:00:00Z", limit: 10, expected: [3, 4] },
+    { name: "smaller query limit", from: "2027-01-03T00:00:00Z", limit: 1, expected: [3] }
+  ])("reuses the admitted source prefix for $name", ({ from, limit, expected }) => {
+    for (const input of forms(course())) {
+      const considered: string[] = [];
+      expect(nextDueDoses(input, { ...query, from, limit, evaluateCondition: (_condition, at) => {
+        considered.push(at); return Date.parse(at) >= Date.parse("2027-01-02T00:00:00Z");
+      } })).toEqual(expected.map(day => stamp(day)));
+      expect(considered).toEqual([1, 2, 3, 4].map(day => stamp(day)));
+    }
+  });
+
+  it("retains an empty bounded search without evaluating the same window again", () => {
+    let evaluated = 0;
+    expect(nextDueDoses(course(), { ...query, evaluateCondition: () => { evaluated++; return false; } })).toEqual([]);
+    expect(evaluated).toBe(10000);
+  });
+
+  it("keeps a short accepted list without completing its dependent phase", () => {
+    let evaluated = 0;
+    expect(nextDueDoses(course(member(), true), { ...query, evaluateCondition: (_condition, at) => {
+      evaluated++; return Date.parse(at) < Date.parse("2027-01-03T00:00:00Z");
+    } })).toEqual([stamp(1), stamp(2)]);
+    expect(evaluated).toBe(10000);
+  });
+
+  it("keeps every accepted dose when a variable duration cannot establish completion", () => {
+    const input = course(member({ occurrenceDurationRange: {
+      low: { value: 1, unit: "h" }, high: { value: 2, unit: "h" }
+    } }), true);
+    const considered: string[] = [];
+    expect(nextDueDoses(input, { ...query, evaluateCondition: (_condition, at) => {
+      considered.push(at); return true;
+    } })).toEqual([stamp(1), stamp(2), stamp(3)]);
+    expect(considered).toEqual([stamp(1), stamp(2), stamp(3)]);
+  });
+
+  it.each([
+    { name: "an explicit zero prior count", from: origin, priorCount: 0, expected: [2, 3, 4] },
+    { name: "a consumed prior count", from: "2027-01-03T00:00:00Z", priorCount: 1, expected: [3, 4] },
+    { name: "recorded history", from: "2027-01-03T00:00:00Z", priorDoseTimes: ["2027-01-02T08:00:00Z"], expected: [3, 4] }
+  ])("retains the separate history path with $name", ({ from, priorCount, priorDoseTimes, expected }) => {
+    const considered: string[] = [];
+    expect(nextDueDoses(course(), { ...query, from, priorCount, priorDoseTimes,
+      evaluateCondition: (_condition, at) => {
+        considered.push(at); return Date.parse(at) >= Date.parse("2027-01-02T00:00:00Z");
+      }
+    })).toEqual(expected.map(day => stamp(day)));
+    expect(considered.length).toBeGreaterThan(new Set(considered).size);
+  });
+
+  it("retains the future opportunity path for PRN", () => {
+    const considered: string[] = [];
+    expect(nextDueDoses(course(member({}, { asNeeded: true })), {
+      ...query, from: "2027-01-03T00:00:00Z", evaluateCondition: (_condition, at) => {
+        considered.push(at); return true;
+      }
+    })).toEqual([stamp(3), stamp(4), stamp(5)]);
+    expect(considered.length).toBeGreaterThan(new Set(considered).size);
+  });
+
+  it("retains partial-event handling instead of treating an incomplete list as a complete search", () => {
+    const administration = member({ clocks: undefined, frequency: undefined, period: undefined, periodUnit: undefined });
+    administration.schedule!.explicitEvents = ["2027", "2027-01-02T08:00:00Z"];
+    const considered: string[] = [];
+    expect(nextDueDoses(course(administration), { ...query, evaluateCondition: (_condition, at) => {
+      considered.push(at); return true;
+    } })).toEqual([stamp(2)]);
+    expect(considered.length).toBeGreaterThan(new Set(considered).size);
+  });
+
+  it("uses each operation's configured clock and current evaluator", () => {
+    const input = course(member({ clocks: undefined, anchors: [EventTiming.Morning] }));
+    for (const { clock, clearDay } of [{ clock: "09:15", clearDay: 2 }, { clock: "10:30", clearDay: 3 }]) {
+      const considered: string[] = [];
+      expect(nextDueDoses(input, { ...query, eventClock: { MORN: clock }, evaluateCondition: (_condition, at) => {
+        considered.push(at); return Date.parse(at) >= Date.parse("2027-01-0" + clearDay + "T00:00:00Z");
+      } })).toEqual([clearDay, clearDay + 1, clearDay + 2].map(day => stamp(day, clock)));
+      expect(considered).toEqual(Array.from({ length: clearDay + 2 }, (_, index) => stamp(index + 1, clock)));
+    }
+  });
+});

@@ -2936,6 +2936,9 @@ interface ResolvedAdministrationWindow {
   eligibleFrom: Date;
   endExclusive: Date | null;
   completionPoint?: Date;
+  /** Accepted source-prefix candidates from this window's own count probe.
+   * Their presence, including an empty list, says nothing about completion. */
+  finiteCandidates?: string[];
   countEligibilityStart?: Date;
   /** Original allowance opening, retained across unrelated stage cuts. */
   allowanceStart?: Date;
@@ -3104,8 +3107,9 @@ function resolveAdministrationWindow(
       (hasPeriodLimits(administration) &&
         (executableDoseRange(administration, capContext)?.caps.length ??
           executableQuantityCaps(administration, capContext).length)));
+  let finiteCandidates: string[] | undefined;
   if (hasCountCompletion && !deferCount) {
-    const completion = finiteAdministrationCompletion(
+    const result = finiteAdministrationCompletion(
       administration,
       {
         recurrenceOrigin: cadence.origin,
@@ -3117,6 +3121,18 @@ function resolveAdministrationWindow(
       countOptions ?? { from: cadence.origin, orderedAt: cadence.origin, timeZone },
       timeZone
     );
+    const completion = result?.completion;
+    const phase = countOptions as PhaseCountOptions | undefined;
+    // Only an unchanged source-prefix query can hand its admissions to this
+    // same window. History, PRN, shared ledgers and partial/supply diagnostics
+    // retain their separate query contexts; no public evaluator is memoized.
+    if (!deferFiniteCompletion && !administration.asNeeded &&
+        !administration.schedule?.explicitEvents?.length &&
+        countOptions?.priorCount === undefined && countOptions?.priorDoseTimes === undefined &&
+        !phase?.quantityEstimation && !phase?.completionSearchEnd &&
+        !phase?.countedActualTimes && !phase?.prnOpportunityFrom &&
+        !phase?.deferredCalendarAllowances && !phase?.calendarEligibility && !phase?.explicitEventStatus)
+      finiteCandidates = result?.candidates;
     if (completion) {
       const fence = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
       if (!endExclusive || fence <= endExclusive) {
@@ -3132,6 +3148,7 @@ function resolveAdministrationWindow(
     eligibleFrom,
     endExclusive,
     completionPoint,
+    ...(finiteCandidates !== undefined ? { finiteCandidates } : {}),
     countEligibilityStart,
     allowanceStart,
     priorCount,
@@ -4207,12 +4224,17 @@ function scheduleTreatmentRelativeCourse(
           emitNext(effectiveFrom);
           return;
         }
-        const times = nextDueDoses(execution, { ...localOptions, limit });
+        // The resolved member already owns this exact source-prefix search.
+        // A later query selects its suffix without re-spending the source count.
+        const times = (!collect && !rollingUsage ? member.finiteCandidates : undefined) ??
+          nextDueDoses(execution, { ...localOptions, limit });
         // Register even an all-partial list so history can exhaust its quota.
         if (eventStatus) collect!(undefined, key, original, quota);
-        let history = rollingUsage?.get(key);
+        let history = rollingUsage?.get(key), emitted = 0;
         for (const at of times) {
-          if (effectiveEnd && Date.parse(at) >= effectiveEnd.getTime()) break;
+          const instant = Date.parse(at);
+          if (instant < effectiveFrom.getTime()) continue;
+          if (effectiveEnd && instant >= effectiveEnd.getTime()) break;
           if (collect) collect(at, key, original, quota);
           else {
             doses.push(at);
@@ -4221,6 +4243,7 @@ function scheduleTreatmentRelativeCourse(
               history.push(at);
             }
           }
+          if (++emitted >= limit) break;
         }
         if (resumed && canComplete && member.endExclusive)
           finishMember({ end: member.endExclusive, point: member.completionPoint });
@@ -9730,8 +9753,8 @@ function calculateCourseTotalUnits(
         if (!end) {
           const memberOptions = member.priorCount === options.priorCount
             ? options : { ...options, priorCount: member.priorCount };
-          const completion = finiteAdministrationCompletion(member.administration, member, memberOptions, zone, "earliest");
-          const lastCompletion = finiteAdministrationCompletion(member.administration, member, memberOptions, zone, "latest");
+          const completion = finiteAdministrationCompletion(member.administration, member, memberOptions, zone, "earliest")?.completion;
+          const lastCompletion = finiteAdministrationCompletion(member.administration, member, memberOptions, zone, "latest")?.completion;
           if (!completion || !lastCompletion) {
             earliestCompletion = latestCompletion = undefined;
             break;
@@ -10257,18 +10280,18 @@ function explicitAdministrationCompletion(
   const last = ownedCount ? new Date(due[ownedCount - 1]) : undefined;
   return last ? completionAfterAcceptedAdministration(dosage, last, zone) : undefined;
 }
+interface FiniteAdministrationResult {
+  completion?: { end: Date; point: boolean };
+  /** The actual accepted list, even when it cannot establish a phase end. */
+  candidates?: string[];
+}
 function finiteAdministrationCompletion(
   dosage: CanonicalAdministration,
   window: Pick<ResolvedAdministrationWindow, "recurrenceOrigin" | "eligibleFrom" | "endExclusive" | "countEligibilityStart" | "clockOrigin">,
   options: NextDueDoseOptions,
   zone: string,
   purpose: "exact" | "earliest" | "latest" = "exact"
-):
-  | {
-      end: Date;
-      point: boolean;
-    }
-  | undefined {
+): FiniteAdministrationResult | undefined {
   const repeat = dosage.schedule?.recurrence;
   if (!repeat) return undefined;
   const count = finiteCompletionCount(repeat);
@@ -10295,7 +10318,7 @@ function finiteAdministrationCompletion(
   if (actual.length >= count) {
     const last = new Date(actual[count - 1]);
     return !endExclusive || last < endExclusive
-      ? completionAfterAcceptedAdministration(dosage, last, zone, purpose, durationRange) : undefined;
+      ? { completion: completionAfterAcceptedAdministration(dosage, last, zone, purpose, durationRange) } : undefined;
   }
   // Supplied consumption and PRN use do not imply nominal past events.
   // A count alone reduces the allowance without supplying a completion time.
@@ -10330,10 +10353,10 @@ function finiteAdministrationCompletion(
     // later eligibility cut and must not re-anchor a count-only administration.
     countEligibilityStart,
   } as PhaseCountOptions);
-  if (due.length !== remaining) return undefined;
-  const last = new Date(due[due.length - 1]);
-  return !endExclusive || last < endExclusive
-    ? completionAfterAcceptedAdministration(dosage, last, zone, purpose, durationRange) : undefined;
+  const last = due.length === remaining ? new Date(due[due.length - 1]) : undefined;
+  return { candidates: due,
+    completion: last && (!endExclusive || last < endExclusive)
+      ? completionAfterAcceptedAdministration(dosage, last, zone, purpose, durationRange) : undefined };
 }
 
 /** The occurrence's duration extends its final accepted point. Both local
