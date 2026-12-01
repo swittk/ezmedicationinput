@@ -3136,7 +3136,8 @@ describe("locale-extensible language architecture", () => {
     expect(frame.args).toEqual([expect.objectContaining({
       role: AdviceArgumentRole.MealState, conceptId: "empty_stomach", text: "an empty stomach"
     })]);
-    expect(realizeInstructionAction(frame, "en")).toBe("Do not selected take on an empty stomach");
+    expect(realizeInstructionAction(frame, "en")).toBe("Do not Selected take on an empty stomach");
+    expect(realizeInstructionAction(selected, "en")).toBe("Do not take on an empty stomach");
     const calls: string[] = [];
     registerInstructionActionLocaleAdapter({
       ...getInstructionActionLocaleAdapter("en"), locale: "meal-selected",

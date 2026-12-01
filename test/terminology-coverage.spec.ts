@@ -1351,6 +1351,7 @@ describe("reviewb03 annotation-only quantity fallback", () => {
     expect(getDoseQuantityUnit(quantity, false)).toBe("");
     expect(getDoseQuantityUnit(quantity)).toBe("dose-X");
     expect(getDoseQuantityUnit({ ...quantity, unit: "inhalation" }, false)).toBe("inhalation");
-    expect(getDoseQuantityUnit({ value: 2, code: "{puff}", unit: "inhalation" }, false)).toBe("inhalation");
+    const annotationQuantity = { value: 2, code: "{puff}", unit: "inhalation" };
+    expect(getDoseQuantityUnit(annotationQuantity, false)).toBe("inhalation");
   });
 });

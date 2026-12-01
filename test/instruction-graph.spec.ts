@@ -5598,12 +5598,15 @@ describe("round73 selected negated site attachment", () => {
     const r6 = toDosageDetails(parsed.fhir), saved = JSON.parse(JSON.stringify(toFhirR5Dosages(r6)));
     for (const input of [parsed.fhir, r6, saved]) {
       expect(formatSig(input, "long", { ...options, locale: "en", realizationMode: "normalized" }))
-        .toMatch(/^Do not wash the /u);
+        .toMatch(/^Do not Wash the /u);
       expect(formatSig(input, "long", { ...options, locale: "th", realizationMode: "normalized" }))
         .toBe("ห้ามล้างผิวหนัง.");
     }
     expect(JSON.stringify(parsed.fhir)).toBe(before);
     expect(JSON.stringify(saved)).toContain(source);
+    // A registered identity owns Wash; the stock action retains English case inflection.
+    expect(realizeInstructionAction(parseInstructionActions("Do not wash the skin.")[0], "en"))
+      .toMatch(/^Do not wash the /u);
   });
 });
 
@@ -6005,7 +6008,7 @@ describe("scoped action conditions and independent complements", () => {
     const row: FhirDosage = { extension: [buildInstructionGraphExtension(graph)!] };
     const r6 = toDosageDetails([fresh(row)]);
     for (const [locale, clock, body] of [
-      ["en", enTime, "Do not apply new patch"], ["th", thTime, "ห้ามแปะแผ่นใหม่"]
+      ["en", enTime, "Do not Apply new patch"], ["th", thTime, "ห้ามแปะแผ่นใหม่"]
     ]) {
       for (const text of [
         realizeInstructionGraph(graph, locale),
