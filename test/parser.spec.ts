@@ -6133,8 +6133,10 @@ describe("round77 independent advice and selected Time ownership", () => {
     const source = "Rinse mouth 15 mL after breakfast or dinner";
     const parsed = parsePublicSig(source);
     const frame = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
-    expect(frame.args.filter(arg => arg.role === AdviceArgumentRole.Time)).toHaveLength(0);
-    expect(frame.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Activity, text: "breakfast or dinner" }));
+    expect(frame.args.filter(arg => arg.role === AdviceArgumentRole.Time)).toEqual([
+      expect.objectContaining({ role: AdviceArgumentRole.Time, text: "breakfast or dinner", relation: AdviceRelation.After })
+    ]);
+    expect(frame.args.some(arg => arg.role === AdviceArgumentRole.Activity)).toBe(false);
     expect(frame.relation).toBe(AdviceRelation.After);
     expect(parsed.meta.canonical.clauses[0].schedule?.when ?? []).toEqual([]);
     for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext), persist(toFhirR5Dosages(parsed.fhirNext))]) {
