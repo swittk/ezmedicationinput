@@ -26,9 +26,10 @@ import { EVENT_TIMING_TOKENS } from "../../maps";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum } from "./timing-rules";
 import { LexKind } from "../../lexer/token-types";
-import { hasDayOfWeekMeaning, hasPrnMeaning } from "../../lexer/meaning";
+import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
 import { normalizeUnit } from "../../unit-lexicon";
 import { explicitDoseLexicalEnd } from "./core-rules";
+import { siteLexicalRule } from "./site-rules";
 import { mapIntervalUnit } from "../timing-lexicon";
 import {
   HpsgClauseContext,
@@ -323,6 +324,41 @@ function actionArgumentSpan(
   return start >= frame.span.start && end <= frame.span.end ? { start, end } : undefined;
 }
 
+/** Admission and target binding share the same registered anatomy constituent. */
+function withholdingSiteAt(
+  context: HpsgClauseContext, frame: AdviceFrame, tokens: Readonly<HpsgClauseContext["tokens"]>, start: number, limit: number
+) {
+  for (let end = limit; end > start; end--) {
+    const site = resolveBodySiteLexeme(
+      context.state.input.slice(tokens[start].sourceStart, tokens[end - 1].sourceEnd),
+      context.options?.siteCodeMap,
+      { bodySiteContext: context.options?.context?.bodySiteContext }
+    );
+    if (site?.definition || site?.coding) return { end, site: {
+      text: site.displayText,
+      coding: site.coding?.code ? { ...site.coding, code: site.coding.code } : undefined,
+      administrationTargetCount: site.definition?.administrationTargetCount,
+      spatialRelation: site.spatialRelation
+    } };
+  }
+  // Abbreviations retain the site grammar's contextual licensing, including
+  // suppression beside systemic doses. They are not new anatomy aliases.
+  if (hasSiteMeaningCandidate(tokens[start])) {
+    const sourceIndex = tokens === context.tokens ? start : context.tokens.indexOf(tokens[start]);
+    const governorStart = context.tokens.findIndex(token => token.sourceStart >= frame.span.start);
+    for (const sign of siteLexicalRule(governorStart).match(context, sourceIndex)) {
+      const site = sign.synsem.valence.site;
+      const end = start + sign.tokens.length;
+      if (!site?.coding?.code || end > limit || tokens[end - 1] !== sign.tokens[sign.tokens.length - 1]) continue;
+      return { end, site: {
+        text: site.text, coding: { ...site.coding, code: site.coding.code },
+        administrationTargetCount: site.administrationTargetCount, spatialRelation: site.spatialRelation
+      } };
+    }
+  }
+  return undefined;
+}
+
 /**
  * A conditional withhold action contributes the inverse administration
  * guard, not a positive permission to administer when the HOLD predicate is
@@ -392,12 +428,23 @@ function withholdsMedicationAdministration(
       const concept = resolveMedicationInstructionConcept(word, context.options)?.code;
       return concept === "medication-dose" || concept === "product";
     })) return true;
-    let doseStart = 0;
-    while (doseStart < nominalTokens.length && DOSE_TARGET_NOMINAL_MODIFIERS.has(words[doseStart])) doseStart++;
-    if (effect === "withhold" && (explicitDoseLexicalEnd(nominalTokens, doseStart, context.options) === nominalTokens.length ||
-        words.some(word => normalizeUnit(word, context.options)) && words.every(word =>
-          normalizeUnit(word, context.options) || DOSE_TARGET_NOMINAL_MODIFIERS.has(word) ||
-          DOSE_TARGET_QUANTIFIERS.has(word) || DOSE_TARGET_EVENT_MEMBERS.has(EVENT_TIMING_TOKENS[word])))) return true;
+    if (effect === "withhold") {
+      let medicationHead = false, index = 0;
+      // A dose noun can carry registered site qualifiers before or after its
+      // quantity/unit. Every token must still belong to that medication target.
+      while (index < nominalTokens.length) {
+        const word = words[index];
+        const doseEnd = explicitDoseLexicalEnd(nominalTokens, index, context.options);
+        if (doseEnd !== undefined) { medicationHead = true; index = doseEnd; continue; }
+        if (normalizeUnit(word, context.options)) { medicationHead = true; index++; continue; }
+        if (DOSE_TARGET_NOMINAL_MODIFIERS.has(word) || DOSE_TARGET_QUANTIFIERS.has(word) ||
+            DOSE_TARGET_EVENT_MEMBERS.has(EVENT_TIMING_TOKENS[word])) { index++; continue; }
+        const site = withholdingSiteAt(context, frame, nominalTokens, index, nominalTokens.length);
+        if (!site) break;
+        index = site.end;
+      }
+      if (medicationHead && index === nominalTokens.length) return true;
+    }
 
     // A selected dose slot is a nominal head plus its event modifier, not a
     // food object. The typed conditionTarget below must subsequently bind to
@@ -479,21 +526,8 @@ function withholdingDoseTarget(
         while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
         // The registered anatomy inside this medication-dose noun phrase
         // qualifies its target just as the event/clock modifiers below do.
-        for (; end > index; end--) {
-          const site = resolveBodySiteLexeme(
-            context.state.input.slice(token.sourceStart, context.tokens[end - 1].sourceEnd),
-            context.options?.siteCodeMap,
-            { bodySiteContext: context.options?.context?.bodySiteContext }
-          );
-          if (!site?.definition && !site?.coding) continue;
-          target.site = {
-            text: site.displayText,
-            coding: site.coding?.code ? { ...site.coding, code: site.coding.code } : undefined,
-            administrationTargetCount: site.definition?.administrationTargetCount,
-            spatialRelation: site.spatialRelation
-          };
-          break;
-        }
+        const site = withholdingSiteAt(context, frame, context.tokens, index, end)?.site;
+        if (site) target.site = site;
       }
       const following = context.tokens[index + 1];
       const next = following && following.sourceEnd <= span.end ? following : undefined;

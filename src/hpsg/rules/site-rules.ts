@@ -340,9 +340,11 @@ function shouldUseSiteRouteHint(sourceText: string, routeHint: RouteCode | undef
   return !EXTERNAL_SITE_LOCATIVE_PREFIXES.has(first);
 }
 
-function hasSystemicCueBeforeSiteAbbreviation(context: HpsgClauseContext, start: number): boolean {
+function hasSystemicCueBeforeSiteAbbreviation(
+  context: HpsgClauseContext, start: number, governorStart: number
+): boolean {
   let sawNonOcularDose = false;
-  for (let index = 0; index < start; index += 1) {
+  for (let index = governorStart; index < start; index += 1) {
     const token = context.tokens[index];
     if (!token) {
       continue;
@@ -406,10 +408,11 @@ function contextSuggestsNonOcularSite(context: HpsgClauseContext): boolean {
 function shouldSuppressEyeSiteAbbreviation(
   context: HpsgClauseContext,
   start: number,
-  lower: string
+  lower: string,
+  governorStart: number
 ): boolean {
   return EYE_SITE_ABBREVIATIONS.has(lower) && (
-    hasSystemicCueBeforeSiteAbbreviation(context, start) ||
+    hasSystemicCueBeforeSiteAbbreviation(context, start, governorStart) ||
     contextSuggestsNonOcularSite(context)
   );
 }
@@ -520,7 +523,8 @@ const NON_SITE_ANCHORED_PARTS = Array.from(
   NON_SITE_ANCHORED_PHRASES, (surface) => surface.split(" ")
 );
 
-export function siteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
+/** A selected argument governor may bound abbreviation context to its own action. */
+export function siteLexicalRule(governorStart = 0): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.site", (context, start) => {
     const token = tokensAvailable(context, start, 1)?.[0];
     if (!token) {
@@ -556,7 +560,7 @@ export function siteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (
       siteCandidate &&
       !(previousRoutePhrase && DEFAULT_ROUTE_SYNONYMS[previousRoutePhrase]) &&
-      !shouldSuppressEyeSiteAbbreviation(context, start, lower)
+      !shouldSuppressEyeSiteAbbreviation(context, start, lower, governorStart)
     ) {
       const abbreviationTokens = [token];
       for (let cursor = start + 1; cursor < context.limit; cursor++) {

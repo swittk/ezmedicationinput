@@ -7392,3 +7392,30 @@ describe("qualifiers within one withholding dose nominal", () => {
     }
   });
 });
+
+describe("site-qualified medication withholding nouns", () => {
+  it.each([
+    ["in both eyes", "OU drops", "40638003", 2],
+    ["in the left eye", "the left eye drops", "1290031003", 1],
+    ["clinic eye", "the clinic eye drops", "1290032005", 1]
+  ] as const)("retains the registered site in %s / %s", (site, target, code, targetCount) => {
+    const options = { siteCodeMap: { "clinic eye": { text: "right eye",
+      coding: { system: "http://snomed.info/sct", code: "1290032005", display: "Right eye" } } } };
+    const source = "Instill 1 drop " + site + " daily at 08:00 and 20:00 for 2 days. If itchy, withhold " + target + ".";
+    const parsed = parsePublicSig(source, options);
+    const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 8 };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.target?.coding?.[0]?.code).toBe(code);
+      expect(member.targetCount ?? 1).toBe(targetCount);
+      expect(nextDueDoses(input, { ...query, evaluateCondition: condition => evaluateMedicationCondition(condition, { itchy: true }) })).toEqual([]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
+        evaluateCondition: condition => evaluateMedicationCondition(condition, { itchy: true }) })).toMatchObject({ totalUnits: 0, unit: "drop" });
+      expect(nextDueDoses(input, { ...query, evaluateCondition: condition => evaluateMedicationCondition(condition, { itchy: false }) })).toEqual([
+        "2026-12-01T08:00:00+00:00", "2026-12-01T20:00:00+00:00",
+        "2026-12-02T08:00:00+00:00", "2026-12-02T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
+        evaluateCondition: condition => evaluateMedicationCondition(condition, { itchy: false }) })).toMatchObject({ totalUnits: 4 * targetCount, unit: "drop" });
+    }
+  });
+});
