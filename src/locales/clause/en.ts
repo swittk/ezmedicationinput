@@ -690,6 +690,8 @@ function buildRoutePhrase(
 
 interface RenderedBodySite {
   text: string;
+  /** A spatial post-modifier does not repeat the administration's preposition. */
+  modifierText?: string;
   /** Registered anatomy expressed by these words, not the supplied site code. */
   wordingCoding?: FhirCoding;
 }
@@ -722,7 +724,9 @@ function renderSpatialSiteEnglish(
     const head = realization.article === "none"
       ? realization.surface
       : `the ${realization.surface}`;
-    return { text: `${grammar.sitePreposition ?? "at"} ${head} of ${target}`.trim(), wordingCoding };
+    const nominal = `${head} of ${target}`;
+    return { text: `${grammar.sitePreposition ?? "at"} ${nominal}`.trim(),
+      modifierText: `at ${nominal}`, wordingCoding };
   }
   return { text: `${target} ${realization.surface}`, wordingCoding };
 }
@@ -849,8 +853,9 @@ function formatSite(
   const resolvedSpatialSite = renderedResolvedSpatialSite?.text;
   const spatialIncluded = spatialSite && (resolvedSpatialSite?.toLowerCase() === spatialSite.toLowerCase() ||
     lower.includes(spatialSite.toLowerCase()) ||
+    renderedSpatialSite?.modifierText && lower.includes(renderedSpatialSite.modifierText.toLowerCase()) ||
     spatial?.relationText && targetText && lower.includes(`${spatial.relationText} ${targetText}`.toLowerCase()));
-  if (spatialSite && !spatialIncluded) noun += ` ${spatialSite}`;
+  if (spatialSite && !spatialIncluded) noun += ` ${renderedSpatialSite?.modifierText ?? spatialSite}`;
   const wordingCoding = resolvedSite?.coding ?? renderedResolvedSpatialSite?.wordingCoding ??
     (spatialSite && !spatialIncluded ? renderedSpatialSite?.wordingCoding : undefined);
   if (resolvedSite?.features.kind === "locative" || directObject)

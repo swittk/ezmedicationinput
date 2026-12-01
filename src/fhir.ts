@@ -41,6 +41,7 @@ import { buildActionExtension, buildInstructionCoverageExtension, buildInstructi
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { joinCanonicalPrnReasonTexts } from "./prn";
+import { resolveSymptomDefinition } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
   ROUTE_SNOMED,
@@ -1204,7 +1205,12 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   const defaultDef = coding?.code
     ? findPrnReasonDefinitionByCoding(coding.system ?? SNOMED_SYSTEM, coding.code)
     : undefined;
-  const i18n = codeableConceptTranslationI18n(concept, coding, defaultDef?.i18n);
+  const authoredDefinition = concept.text ? resolveSymptomDefinition(concept.text) : undefined;
+  // A focus label is only a fallback for the same complete registered text.
+  // Supplied translations retain precedence over this optional stock fallback.
+  const fallback = !concept.text?.trim() || authoredDefinition?.coding?.code === defaultDef?.coding?.code &&
+    authoredDefinition?.coding?.system === defaultDef?.coding?.system ? defaultDef?.i18n : undefined;
+  const i18n = codeableConceptTranslationI18n(concept, coding, fallback);
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);
   return {
     text: concept.text,

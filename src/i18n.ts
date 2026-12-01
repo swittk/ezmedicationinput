@@ -1,5 +1,8 @@
 import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish } from "./locales/clause/en";
-import { bodySiteTextConflictsWithCoding, resolveBodySiteSpatialTargetText } from "./body-site-target";
+import { bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
+import { getBodySiteText } from "./body-site-lookup";
+import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
+import { SNOMED_SYSTEM } from "./snomed";
 import { joinLocalizedList } from "./utils/text";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
 import type { CourseLanguage } from "./localization";
@@ -1713,9 +1716,14 @@ function translateSiteThai(
   const qualifier = resolvedPhrase?.features.qualifier;
   const qualified = (value: string): string => appendBodySiteQualifierThai(value, qualifier);
   const spatial = translateSpatialSiteThai(site, spatialRelation);
-  if (spatial) {
-    return qualified(spatial);
-  }
+  const targetText = spatialRelation && resolveBodySiteSpatialTargetText(spatialRelation);
+  const sourceSpatial = resolvedPhrase?.spatialRelation &&
+    translateSpatialSiteThai(site, resolvedPhrase.spatialRelation);
+  if (spatial && (!spatialRelation || sourceSpatial === spatial ||
+      targetText && normalized === normalizeBodySiteKey(targetText) ||
+      normalized === normalizeBodySiteKey(spatial))) return qualified(spatial);
+  const composed = (value: string): string => qualified(
+    spatial && !value.includes(spatial) ? value + spatial : value);
   const nominal = resolvedPhrase?.nominalModifiers?.length ? resolvedPhrase.resolutionCanonical : normalized;
   const exactTranslation = THAI_SITE_DEFINITION_TRANSLATIONS[nominal] ?? THAI_SITE_TRANSLATIONS[nominal];
   const lateralized = exactTranslation ? undefined : splitBodySiteLaterality(nominal);
@@ -1724,30 +1732,30 @@ function translateSiteThai(
   const definitionTranslation = exactTranslation ?? (baseTranslation
     ? baseTranslation + (lateralized!.localeSuffixes.th?.[0] ?? "") : undefined);
   if (definitionTranslation && (!code || !bodySiteTextConflictsWithCoding(nominal, { code }))) {
-    return qualified(applyBodySiteNominalModifiersThai(
+    return composed(applyBodySiteNominalModifiersThai(
       definitionTranslation, resolvedPhrase?.nominalModifiers
     ));
   }
   if (code) {
     const translatedByCode = THAI_SITE_CODE_TRANSLATIONS[code];
     if (translatedByCode) {
-      return qualified(applyBodySiteNominalModifiersThai(
+      return composed(applyBodySiteNominalModifiersThai(
         translatedByCode, resolvedPhrase?.nominalModifiers
       ));
     }
   }
   const resolvedDefinitionTranslation = resolvedPhrase?.definition?.i18n?.th;
   if (resolvedDefinitionTranslation) {
-    return qualified(applyBodySiteNominalModifiersThai(
+    return composed(applyBodySiteNominalModifiersThai(
       resolvedDefinitionTranslation, resolvedPhrase?.nominalModifiers
     ));
   }
   if (definitionTranslation) {
-    return qualified(applyBodySiteNominalModifiersThai(
+    return composed(applyBodySiteNominalModifiersThai(
       definitionTranslation, resolvedPhrase?.nominalModifiers
     ));
   }
-  return qualified(site);
+  return composed(site);
 }
 
 function formatIsoCalendarDateThai(value: string | undefined): string | undefined {
@@ -1873,17 +1881,26 @@ function findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(
   return findPrnReasonDefinitionByCoding(system, code.split(":")[0] ?? code);
 }
 
-function translatePrnReasonThai(reason: CanonicalPrnReasonExpr): string | undefined {
+function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, renderedSiteText?: string): string | undefined {
   // A Thai source reason is already a surface proposition (e.g. "มีไข้",
   // "ปวด", "มีอาการปวด"). Preserve it instead of replacing it with a
   // nominal terminology label such as "ไข้". Coded terminology is used when
   // we actually need to translate a non-Thai/no-source reason into Thai.
-  const sourceText = reason.text?.trim();
+  const sourceText = reason.text?.trim() ?? reason.coding?.display?.trim();
   const sourceIsThai = Boolean(sourceText && /[\u0E00-\u0E7F]/u.test(sourceText));
   const reasonTranslation = reason.i18n?.th?.trim();
   const translated = reasonTranslation || reason.coding?.i18n?.th?.trim();
-  let text = sourceIsThai ? sourceText : translated ?? reason.coding?.display ?? sourceText;
+  let text = sourceIsThai ? sourceText : translated ?? sourceText;
   const coding = reason.coding;
+  const findingSite = (coding?.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM
+    ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
+  // A typed source span can establish a stock symptom plus its spatial tail.
+  // Other untranslatable authored qualifiers retain their complete wording.
+  const spatialSource = reason.spatialRelation?.sourceText?.trim();
+  const sourceHead = sourceText && spatialSource && sourceText.endsWith(spatialSource)
+    ? sourceText.slice(0, sourceText.length - spatialSource.length).trim() : undefined;
+  const authoredQualifier = sourceText && !resolveSymptomDefinition(sourceText) &&
+    !(sourceHead && resolveSymptomDefinition(sourceHead));
   if (coding?.code) {
     const definition = findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(
       coding.system ?? "http://snomed.info/sct",
@@ -1904,14 +1921,15 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr): string | undefi
       if (sourceIsRegisteredSurface) {
         text = definition?.conditionI18n?.th ?? text;
       }
-    } else if (!translated || translated === definition?.i18n?.th?.trim() ||
-        translated === definition?.conditionI18n?.th?.trim()) {
+    } else if (!(authoredQualifier && !translated) && (!translated ||
+        translated === definition?.i18n?.th?.trim() ||
+        translated === definition?.conditionI18n?.th?.trim())) {
       // Parser-produced translations may live on the reason or its coding.
       // Only a registered noun/condition label takes the condition form
       // ("ไข้" -> "มีไข้", "ไมเกรน" -> "มีอาการไมเกรน"); different authored
       // wording remains intact in ordinary, coordinated and onset contexts.
       text = definition?.conditionI18n?.th ?? definition?.i18n?.th ?? text;
-    } else if (definition?.coding && sourceText) {
+    } else if (translated && definition?.coding && sourceText) {
       const oldLabel = resolveSymptomDefinition(translated);
       // An exact registered label can survive a wire edit of the indication.
       // Retire it in the preview only when the current source and code agree;
@@ -1924,17 +1942,26 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr): string | undefi
       }
     }
   }
+  if (!text) return text;
   const spatial = translateSpatialSiteThai(undefined, reason.spatialRelation);
-  if (text && spatial) {
-    return `${text}${spatial}`;
+  if (spatial) return text.includes(spatial) ? text : text + spatial;
+  if (findingSite) {
+    const siteCoding = { system: SNOMED_SYSTEM, code: findingSite.siteCode };
+    const siteText = getBodySiteText(siteCoding);
+    const target = translateSiteThai(siteText, findingSite.siteCode);
+    // Exact localized wording is coverage, not identity inferred from a payload.
+    const includesTarget = (value: string): boolean => bodySiteWordingIncludesTarget(value, siteCoding) ||
+      Boolean(target && value.includes(target));
+    if (target && !includesTarget(text) && !(renderedSiteText && includesTarget(renderedSiteText)))
+      return text + "ที่" + target;
   }
   return text;
 }
 
-function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[], ordinaryLead?: string): string | undefined {
+function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[], ordinaryLead?: string, renderedSiteText?: string): string | undefined {
   const phrases = reasons
     .map((reason) => {
-      const text = translatePrnReasonThai(reason)?.trim();
+      const text = translatePrnReasonThai(reason, renderedSiteText)?.trim();
       return text && ordinaryLead !== undefined
         ? `${reason.triggerPhase === "onset" ? "เมื่อเริ่ม" : ordinaryLead}${text}` : text;
     })
@@ -1944,7 +1971,8 @@ function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[], ordinary
 
 function formatAsNeededThai(
   clause: CanonicalSigClause,
-  embeddedAfterVerb = false
+  embeddedAfterVerb = false,
+  renderedSiteText?: string
 ): string | undefined {
   if (!clause.prn?.enabled) {
     return undefined;
@@ -1954,11 +1982,11 @@ function formatAsNeededThai(
     ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
     : clause.prn.reason?.triggerPhase === "onset";
   if (hasOnset) return joinPrnReasonsThai(
-    clause.prn.reasons?.length ? clause.prn.reasons : [clause.prn.reason!], lead);
+    clause.prn.reasons?.length ? clause.prn.reasons : [clause.prn.reason!], lead, renderedSiteText);
   const joined = clause.prn.reasons?.length
-    ? joinPrnReasonsThai(clause.prn.reasons)
+    ? joinPrnReasonsThai(clause.prn.reasons, undefined, renderedSiteText)
     : undefined;
-  const reason = joined ?? translatePrnReasonThai(clause.prn.reason ?? {});
+  const reason = joined ?? translatePrnReasonThai(clause.prn.reason ?? {}, renderedSiteText);
   // Thai condition morphology has two realization contexts. With preceding
   // administration material, make the PRN clause explicit ("... ใช้เมื่อปวด").
   // If the administration verb itself is immediately followed by the condition,
@@ -1999,10 +2027,8 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   } else if (clause.route?.text) {
     parts.push(clause.route.text);
   }
-  if (clause.site) {
-    const site = formatSiteThai(clause, resolveRouteGrammarThai(clause), words);
-    if (site) parts.push(site);
-  }
+  const site = clause.site ? formatSiteThai(clause, resolveRouteGrammarThai(clause), words) : undefined;
+  if (site) parts.push(site);
   const timing = describeFrequencyThai(schedule, words);
   const previewCode = schedule.timingCode && timingPreviewCadenceCode(schedule.timingCode, schedule);
   const codeText = independentTimingText(schedule.timingCode, schedule);
@@ -2074,7 +2100,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (occurrenceCap) parts.push(occurrenceCap);
   const clockWindow = describeClockWindow(schedule, THAI_CLAUSE_TIMING);
   if (clockWindow) parts.push(clockWindow);
-  const asNeeded = formatAsNeededThai(clause);
+  const asNeeded = formatAsNeededThai(clause, false, site);
   if (asNeeded) {
     parts.push(asNeeded);
   }
@@ -2280,7 +2306,8 @@ function formatLongThai(
   );
   const asNeeded = formatAsNeededThai(
     clause,
-    prnCanAttachToVerb || prnCanAttachToGenericObject
+    prnCanAttachToVerb || prnCanAttachToGenericObject,
+    sitePart
   );
   if (asNeeded) {
     if (prnCanAttachToGenericObject) segments[0] = `${segments[0]}${asNeeded}`;

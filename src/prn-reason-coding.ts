@@ -117,6 +117,10 @@ function buildPostcoordinatedPrnReasonDefinition(
 
   return {
     ...definition,
+    // A focus-only label does not translate the complete finding and its site.
+    // Exact combined/provider definitions return above and retain their wording.
+    i18n: undefined,
+    conditionI18n: undefined,
     coding
   };
 }
