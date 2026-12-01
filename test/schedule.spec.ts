@@ -5074,6 +5074,26 @@ describe("round34 execution boundary regressions", () => {
     expect(JSON.stringify(input)).toBe(original);
   });
 
+  it.each(versions)("continues the third clamped month from each resolved exclusive end (%s)", version => {
+    const maintenance = dose(2);
+    maintenance.schedule!.recurrence!.courseLength = { value: 2, unit: "d" };
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { start: relative(1, "mo"), end: relative(2, "mo"), count: 3, administrations: [dose()] },
+      { administrations: [maintenance] },
+    ] };
+    const input = wire(course, version), original = JSON.stringify(input);
+    const query = { from: "2026-01-31T00:00:00Z", orderedAt: "2026-01-31T00:00:00Z", timeZone: "UTC" };
+    // Feb28-Mar31, Mar31-Apr30, Apr30-May30: 31 + 30 + 30 daily tablets.
+    // The resolved Apr30 end owns the last month, then two tablets on May30/31.
+    expect(nextDueDoses(input, { ...query, from: "2026-05-29T00:00:00Z", limit: 5 })).toEqual([
+      "2026-05-29T09:00:00+00:00", "2026-05-30T09:00:00+00:00", "2026-05-31T09:00:00+00:00",
+    ]);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 122, durationUnit: Unit.Day }).totalUnits).toBe(95);
+    expect(calculateTotalUnits({ dosage: input, ...query, from: "2026-05-29T00:00:00Z",
+      durationValue: 3, durationUnit: Unit.Day }).totalUnits).toBe(5);
+    expect(JSON.stringify(input)).toBe(original);
+  });
+
   it.each(versions)("retains clamped one-month spans when the first repeated step starts at treatment (%s)", version => {
     const course: CanonicalCourse = { kind: "course", stages: [
       { start: relative(0), end: relative(1, "mo"), count: 3, administrations: [dose()] },

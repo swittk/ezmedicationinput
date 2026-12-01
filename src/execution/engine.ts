@@ -2883,7 +2883,7 @@ function durationStepper(
   quantity: CanonicalMeasure | undefined,
   timeZone: string,
   anchor: Date,
-  purpose: "recurrence" | "upper-bound" = "recurrence",
+  purpose: "recurrence" | "continuation" | "upper-bound" = "recurrence",
   sourceClock?: TreatmentWallClock
 ): ((value: Date) => Date | null) | null {
   const value = quantity?.value;
@@ -2914,7 +2914,10 @@ function durationStepper(
   if (calendar?.days !== undefined) return calendarDayStepper(anchor, calendar.days, timeZone, sourceClock);
   if (calendar?.months !== undefined) {
     const source = getTimeParts(anchor, timeZone);
-    return (instant) => addCalendarMonths(instant, calendar.months!, timeZone, sourceClock ?? source, source.day);
+    // Recurrences retain the authored day; a repeated stage instead adds its
+    // next duration to each resolved exclusive end, including month clamping.
+    const anchorDay = purpose === "continuation" ? undefined : source.day;
+    return (instant) => addCalendarMonths(instant, calendar.months!, timeZone, sourceClock ?? source, anchorDay);
   }
   return createIntervalStepper({ period: value, periodUnit }, timeZone);
 }
@@ -3658,7 +3661,7 @@ function* treatmentStepWindows(
           if (advance === undefined) {
             const span = stepRepeatSpan(stage, window, index === 0 && window.start.getTime() === localAnchor.getTime());
             civilRepetition = !!normalizedCalendarInterval(span?.value, parseBoundsDurationUnit(span));
-            advance = durationStepper(span, timeZone, window.end, "recurrence", window.capClock);
+            advance = durationStepper(span, timeZone, window.end, "continuation", window.capClock);
           }
           const nextEnd = advance?.(window.end);
           if (!nextEnd || nextEnd <= window.end)
