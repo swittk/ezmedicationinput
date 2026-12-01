@@ -559,7 +559,7 @@ describe("independent sentence advice ownership", () => {
 
 
 describe("complete drowsiness composite meaning", () => {
-  it.each(["418954008", "418914006", "418071006"])("requires machinery as well as driving for %s", code => {
+  it.each(["418954008", "418914006"])("requires machinery as well as driving for %s", code => {
     const frames = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, code)!;
     const saved = JSON.stringify(frames);
     const codes = matchComposedAdviceCodings(frames).map(definition => definition.coding?.code);
@@ -579,17 +579,17 @@ describe("complete drowsiness composite meaning", () => {
     ["Avoid alcohol", true], ["Do not drink alcohol", true], ["Do not take with alcohol", false],
     ["Do not use with alcohol", false], ["Do not administer with alcohol", false],
     ["Drink alcohol", false], ["Take with alcohol", false], ["Mix with alcohol", false]
-  ] as const)("requires owned alcohol avoidance in the next-day warning: %s", (source, expected) => {
-    const template = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "418071006")!;
+  ] as const)("requires owned alcohol avoidance in the complete drowsiness warning: %s", (source, expected) => {
+    const template = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "418914006")!;
     const authored = parseAdditionalInstructions(source, { start: 0, end: source.length }).flatMap(row => row.frames);
     const frames = [...template.filter(frame => frame.predicate.lemma !== "avoid"), ...authored];
     const saved = JSON.stringify(frames);
-    expect(matchComposedAdviceCodings(frames).some(definition => definition.coding?.code === "418071006"))
+    expect(matchComposedAdviceCodings(frames).some(definition => definition.coding?.code === "418914006"))
       .toBe(expected);
     expect(JSON.stringify(frames)).toBe(saved);
   });
 
-  it("keeps a next-day administration separate from the drowsiness effect", () => {
+  it("does not infer persistence from same-frame or separate next-day timing", () => {
     const frames = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "418071006")!;
     const cause = frames.find(frame => frame.predicate.lemma === "cause")!;
     const nextDay = cause.args.filter(argument => argument.conceptId === "next_day");
@@ -599,32 +599,32 @@ describe("complete drowsiness composite meaning", () => {
     separate.push({ force: AdviceForce.Instruction, predicate: { lemma: "take", semanticClass: "administration" },
       args: nextDay, span: { start: 0, end: 13 }, sourceText: "Take next day" });
     const saved = JSON.stringify(separate);
-    expect(matchComposedAdviceCodings(frames).map(definition => definition.coding?.code)).toContain("418071006");
+    expect(matchComposedAdviceCodings(frames).map(definition => definition.coding?.code)).not.toContain("418071006");
     expect(matchComposedAdviceCodings(separate).map(definition => definition.coding?.code)).not.toContain("418071006");
     expect(JSON.stringify(separate)).toBe(saved);
   });
 });
 
 
-describe("next-day cause certainty ownership", () => {
+describe("drowsiness composite certainty ownership", () => {
   it.each([
-    [undefined, undefined, true], [undefined, AdvicePolarity.Affirm, true],
-    [AdviceModality.May, AdvicePolarity.Affirm, false],
+    [undefined, undefined, false], [undefined, AdvicePolarity.Affirm, false],
+    [AdviceModality.May, AdvicePolarity.Affirm, true], [AdviceModality.Can, AdvicePolarity.Affirm, true],
     [undefined, AdvicePolarity.Negate, false], [AdviceModality.May, AdvicePolarity.Negate, false]
-  ] as const)("matches only affirmative unmodal causes (%s, %s)", (modality, polarity, expected) => {
-    const template = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "418071006")!;
+  ] as const)("matches only affirmative modal causes (%s, %s)", (modality, polarity, expected) => {
+    const template = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "418914006")!;
     const frames = template.map(frame => frame.predicate.lemma === "cause" ? { ...frame, modality, polarity } : frame);
     const before = JSON.stringify(frames);
-    expect(matchComposedAdviceCodings(frames).some(definition => definition.coding?.code === "418071006")).toBe(expected);
+    expect(matchComposedAdviceCodings(frames).some(definition => definition.coding?.code === "418914006")).toBe(expected);
     expect(JSON.stringify(frames)).toBe(before);
   });
 
-  it("keeps certainty scoped to the matched cause when another modal cause is present", () => {
-    const frames = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "418071006")!;
+  it("keeps certainty scoped to the matched cause when another unmodal cause is present", () => {
+    const frames = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "418914006")!;
     const cause = frames.find(frame => frame.predicate.lemma === "cause")!;
-    const current = [{ ...cause, modality: AdviceModality.May }, ...frames];
+    const current = [{ ...cause, modality: undefined }, ...frames];
     const before = JSON.stringify(current);
-    expect(matchComposedAdviceCodings(current).some(definition => definition.coding?.code === "418071006")).toBe(true);
+    expect(matchComposedAdviceCodings(current).some(definition => definition.coding?.code === "418914006")).toBe(true);
     expect(JSON.stringify(current)).toBe(before);
   });
 });
@@ -2410,5 +2410,118 @@ describe("coordinated procedure activity relations", () => {
     const parsed = parsePublicSig(source);
     expect(formatSig(parsed.fhirNext, "long", { locale: "en", realizationMode: "normalized" }))
       .toBe(expected);
+  });
+});
+
+describe("next-day persistence ownership", () => {
+  it.each([
+    ["Causes drowsiness which may continue the next day", true],
+    ["Causes drowsiness the next day", false]
+  ] as const)("preserves the next-day source without inventing persistence: %s", (effect, persistence) => {
+    const warning = effect + "; if affected, do not drive or operate machinery; avoid alcohol";
+    const instructions = parseAdditionalInstructions(warning, { start: 0, end: warning.length });
+    if (!persistence) {
+      expect(instructions.some(row => row.coding?.code === "418071006")).toBe(false);
+      expect(matchComposedAdviceCodings(instructions.flatMap(row => row.frames))
+        .some(definition => definition.coding?.code === "418071006")).toBe(false);
+    }
+    const source = "Take 1 tablet daily. " + warning + ".";
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].additionalInstruction ?? [];
+      if (!persistence) expect(rows.some(row => row.coding?.some(coding => coding.code === "418071006"))).toBe(false);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain(effect.slice("Causes ".length));
+      const dosage = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(dosage.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1 });
+      expect(dosage.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+describe("admitted onset-only warning graphs", () => {
+  it.each(["r5", "r6"] as const)("does not certify persistence from an admitted %s onset frame", version => {
+    const source = "Take 1 tablet daily. Causes drowsiness the next day; if affected, do not drive or operate machinery; avoid alcohol.";
+    const span = (text: string) => ({ start: source.indexOf(text), end: source.indexOf(text) + text.length });
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+      primaryAdministrationSpan: span("Take 1 tablet daily"), actions: [
+        { force: AdviceForce.Warning, predicate: { lemma: "cause", semanticClass: "effect" },
+          args: [{ role: AdviceArgumentRole.Object, text: "drowsiness", conceptId: "drowsiness" },
+            { role: AdviceArgumentRole.Time, text: "next day", conceptId: "next_day" }],
+          sourceText: "Causes drowsiness the next day", span: span("Causes drowsiness the next day") },
+        { force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+          predicate: { lemma: "drive", semanticClass: "activity" }, relation: AdviceRelation.If,
+          args: [{ role: AdviceArgumentRole.Object, text: "or operate machinery" },
+            { role: AdviceArgumentRole.Free, text: "affected" }],
+          sourceText: "if affected, do not drive or operate machinery", span: span("if affected, do not drive or operate machinery") },
+        { force: AdviceForce.Warning, predicate: { lemma: "avoid", semanticClass: "avoidance" },
+          args: [{ role: AdviceArgumentRole.Substance, text: "alcohol", conceptId: "alcohol" }],
+          sourceText: "avoid alcohol", span: span("avoid alcohol") }
+      ] };
+    const row = { text: source, timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], extension: [buildInstructionGraphExtension(graph)!] };
+    const current = version === "r5" ? [row] : { renderedInstruction: source, step: [{ component: [row] }] };
+    const saved = JSON.stringify(current), native = importCanonicalCourse(current), projected = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const retained = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(retained.actions[0].args).toMatchObject(graph.actions[0].args);
+      const wire = projectCanonicalCourse(course);
+      const codes = (wire.fhir[0].additionalInstruction ?? []).flatMap(item => item.coding?.map(coding => coding.code) ?? []);
+      expect(codes).not.toContain("418071006");
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.toLowerCase()).toContain("drowsiness");
+      expect(en.toLowerCase()).toContain("next day");
+      expect(en.toLowerCase()).not.toContain("may continue");
+      expect(wire.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(wire.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      expect(JSON.stringify(input)).toBe(before);
+      const composed = matchComposedAdviceCodings(retained.actions).map(definition => definition.coding?.code);
+      expect(composed).not.toContain("418071006");
+    }
+    expect(JSON.stringify(current)).toBe(saved);
+  });
+});
+
+describe("selected next-day persistence wording", () => {
+  it.each([
+    "Causes drowsiness which may continue the next day; if affected, do not drive or operate machinery; avoid alcohol",
+    "ทำให้ง่วงซึมซึ่งอาจต่อเนื่องถึงวันถัดมา; ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักรหากมีอาการ; หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์"
+  ])("retains the complete registered persistence warning: %s", source => {
+    const rows = parseAdditionalInstructions(source, { start: 0, end: source.length });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].coding).toMatchObject({ system: SNOMED_SYSTEM, code: "418071006" });
+  });
+
+  it.each(["r5", "r6"] as const)("retains an explicitly selected persistence code beside its admitted %s graph", version => {
+    const source = "Causes drowsiness which may continue the next day; if affected, do not drive or operate machinery; avoid alcohol";
+    const frames = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "418071006", source)!;
+    const graph: CanonicalInstructionGraph = { actions: frames, sourceText: source, sourceLocale: "en" };
+    const selected = { id: "selected-next-day-warning", text: source,
+      coding: [{ system: SNOMED_SYSTEM, code: "418071006" }],
+      extension: [{ url: "urn:clinic:warning-note", valueString: "Retain selected persistence meaning" }] };
+    const row = { text: source, timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], additionalInstruction: [selected],
+      extension: [buildInstructionGraphExtension(graph)!] };
+    const current = version === "r5" ? [row] : { renderedInstruction: source, step: [{ component: [row] }] };
+    const saved = JSON.stringify(current), native = importCanonicalCourse(current), first = projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(first.fhir)), JSON.parse(JSON.stringify(first.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      expect(course.stages[0].administrations[0].syntax!.instructionGraph!.actions[0].args).toMatchObject(frames[0].args);
+      for (const output of [projected.fhir[0], projected.fhirNext.step![0].component[0]]) {
+        expect(output.additionalInstruction).toContainEqual(selected);
+        expect(output.doseAndRate).toEqual(row.doseAndRate);
+        expect(output.timing?.repeat).toEqual(row.timing.repeat);
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain("drowsiness which may continue the next day");
+      // The supplied complete graph wording remains authoritative; code-only stock translation is tested separately.
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(current)).toBe(saved);
   });
 });

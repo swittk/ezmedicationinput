@@ -1002,94 +1002,9 @@
         }
       ],
       "matcher": {
-        "allOf": [
-          {
-            "frame": {
-              "polarity": "affirm",
-              "modality": null,
-              "relations": null,
-              "predicateLemmas": [
-                "cause"
-              ],
-              "argConcepts": [
-                {
-                  "conceptIds": [
-                    "drowsiness"
-                  ]
-                },
-                {
-                  "conceptIds": [
-                    "next_day"
-                  ],
-                  "role": "time"
-                }
-              ]
-            }
-          },
-          {
-            "anyOf": [
-              {
-                "frame": {
-                  "predicateLemmas": [
-                    "avoid"
-                  ],
-                  "polarity": "affirm",
-                  "relations": null,
-                  "argConcepts": [
-                    {
-                      "conceptIds": [
-                        "alcohol"
-                      ],
-                      "role": "substance"
-                    }
-                  ]
-                }
-              },
-              {
-                "frame": {
-                  "predicateLemmas": [
-                    "drink"
-                  ],
-                  "polarity": "negate",
-                  "relations": null,
-                  "argConcepts": [
-                    {
-                      "conceptIds": [
-                        "alcohol"
-                      ],
-                      "role": "substance"
-                    }
-                  ]
-                }
-              }
-            ]
-          },
-          {
-            "frame": {
-              "predicateLemmas": [
-                "drive"
-              ],
-              "polarity": "negate",
-              "relations": [
-                "if"
-              ],
-              "argLiterals": [
-                {
-                  "roles": [
-                    "free",
-                    "object"
-                  ],
-                  "value": "affected"
-                },
-                {
-                  "roles": [
-                    "object"
-                  ],
-                  "value": "or operate machinery"
-                }
-              ]
-            }
-          }
+        "normalizedTexts": [
+          "Causes drowsiness which may continue the next day; if affected, do not drive or operate machinery; avoid alcohol",
+          "ทำให้ง่วงซึมซึ่งอาจต่อเนื่องถึงวันถัดมา; ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักรหากมีอาการ; หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์"
         ]
       }
     },
