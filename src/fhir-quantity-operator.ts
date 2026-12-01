@@ -240,7 +240,7 @@ function dosageNeedsR6Retention(dosage: FhirR6Dosage): boolean {
 const codingPrimitiveFields = ["_system", "_version", "_code", "_display", "_userSelected"] as const;
 const extensionPrimitiveFields = [
   "_valueCode", "_valueString", "_valueMarkdown", "_valueDecimal", "_valueDate", "_valueTime",
-  "_valueInteger", "_valueBoolean", "_valueUri", "_valueUrl", "_valueCanonical", "_valueDateTime",
+  "_valueInteger", "_valueBoolean", "_valueUri", "_valueUrl", "_valueCanonical", "_valueDateTime", "_valueInstant",
   "_valuePositiveInt", "_valueUnsignedInt"
 ] as const;
 export function quantityAnnotationExtensions(

@@ -44,7 +44,7 @@ export interface FhirR6CodeableConcept extends Omit<FhirCodeableConcept,
  * Declared interpreted choices below keep their destination-specific types. */
 type FhirOpaqueExtensionValues = Partial<Record<
   "valueBase64Binary" | "_valueBase64Binary" | "valueId" | "_valueId" |
-  "valueInstant" | "_valueInstant" | "valueInteger64" | "_valueInteger64" |
+  "valueInteger64" | "_valueInteger64" |
   "valueOid" | "_valueOid" | "valueUuid" | "_valueUuid" |
   "valueAddress" | "valueAge" | "valueAnnotation" | "valueAttachment" |
   "valueCount" | "valueDistance" | "valueHumanName" | "valueMoney" |
@@ -83,6 +83,8 @@ export interface FhirExtension extends FhirOpaqueExtensionValues {
   _valueCanonical?: FhirPrimitiveElement;
   valueDateTime?: string;
   _valueDateTime?: FhirPrimitiveElement;
+  valueInstant?: string;
+  _valueInstant?: FhirPrimitiveElement;
   valueTime?: string;
   _valueTime?: FhirPrimitiveElement;
   valuePositiveInt?: number;
@@ -105,7 +107,7 @@ export interface FhirExtension extends FhirOpaqueExtensionValues {
 export interface FhirR6Extension extends Omit<FhirExtension, "extension" | "valueQuantity" | "valueDuration" | "valueRatio" | "valueTiming" | "valueReference" | "valueCodeableReference" |
   "valueCoding" | "valueCodeableConcept" | "valueRange" | "valueExpression" | "valuePeriod" | "valueIdentifier" |
   "_valueCode" | "_valueString" | "_valueMarkdown" | "_valueDecimal" | "_valueDate" | "_valueTime" | "_valueInteger" | "_valueBoolean" |
-  "_valueUri" | "_valueUrl" | "_valueCanonical" | "_valueDateTime" | "_valuePositiveInt" | "_valueUnsignedInt"> {
+  "_valueUri" | "_valueUrl" | "_valueCanonical" | "_valueDateTime" | "_valueInstant" | "_valuePositiveInt" | "_valueUnsignedInt"> {
   _valueBoolean?: FhirR6PrimitiveElement;
   _valueCode?: FhirR6PrimitiveElement;
   _valueString?: FhirR6PrimitiveElement;
@@ -118,6 +120,7 @@ export interface FhirR6Extension extends Omit<FhirExtension, "extension" | "valu
   _valueUrl?: FhirR6PrimitiveElement;
   _valueCanonical?: FhirR6PrimitiveElement;
   _valueDateTime?: FhirR6PrimitiveElement;
+  _valueInstant?: FhirR6PrimitiveElement;
   _valuePositiveInt?: FhirR6PrimitiveElement;
   _valueUnsignedInt?: FhirR6PrimitiveElement;
   extension?: FhirR6Extension[];

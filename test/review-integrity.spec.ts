@@ -54,7 +54,7 @@ import {
   formatCanonicalClause
 } from "../src/format";
 import { numericAdministrationLimits } from "../src/canonical/course";
-import { simpleQuantityForR5, getQuantityComparator } from "../src/fhir-quantity-operator";
+import { simpleQuantityForR5, getQuantityComparator, quantityAnnotationExtensions } from "../src/fhir-quantity-operator";
 import { cloneStructuredValue } from "../src/stable-structure";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { readFileSync, readdirSync } from "node:fs";
@@ -8197,5 +8197,136 @@ describe("opaque nested dosage representation", () => {
     const r5 = toFhirR5Dosages(source);
     expect(r5[0].extension).toContainEqual(extension);
     expect(toDosageDetails(r5).step![0].component[0].extension).toContainEqual(extension);
+  });
+});
+
+
+describe("fresh graph field and instant annotation ownership", () => {
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  const graph = () => buildInstructionGraphExtension({
+    sourceText: "Take before food", sourceLocale: "en",
+    actions: [{ force: AdviceForce.Instruction, predicate: { lemma: "take" },
+      relation: AdviceRelation.Before, args: [{ role: AdviceArgumentRole.MealState,
+        text: "food", relation: AdviceRelation.Before }],
+      span: { start: 0, end: 16 }, sourceText: "Take before food" }]
+  })!;
+  const ownerFields = (marker: FhirExtension, owner: "action" | "argument") => {
+    const action = marker.extension!.find(field => field.url === "action")!;
+    return owner === "action" ? action : action.extension!.find(field => field.url === "argument")!;
+  };
+
+  it.each(["action", "argument"] as const)("keeps displaced %s relation Coding annotations on their original Coding", owner => {
+    const marker = fresh(graph()), fields = ownerFields(marker, owner);
+    const original: FhirExtension = { id: "clinic-relation", url: "relationCoding", valueCoding: {
+      system: "urn:clinic:relation", code: "before-food", display: "Before food", _display: { id: "clinic-display" }
+    } };
+    fields.extension = fields.extension!.filter(field => field.url !== "relation" && field.url !== "relationCoding");
+    fields.extension.push({ url: "relation", valueCode: AdviceRelation.Before }, original);
+    const before = fresh(marker);
+    let current = marker;
+    for (let save = 0; save < 2; save++) {
+      current = buildInstructionGraphExtension(parseInstructionGraphExtension([fresh(current)])!)!;
+      const output = ownerFields(current, owner).extension!;
+      expect(output.find(field => field.url === "sourceRelationCoding"))
+        .toEqual({ ...original, url: "sourceRelationCoding" });
+      expect(output.find(field => field.url === "relationCoding")?.id).toBeUndefined();
+      const native = parseInstructionGraphExtension([fresh(current)])!.actions[0];
+      expect(owner === "action" ? native.relation : native.args[0].relation).toBe(AdviceRelation.Before);
+    }
+    expect(marker).toEqual(before);
+  });
+
+  it.each(["action", "argument"] as const)("keeps matching %s relation Coding annotations active", owner => {
+    const marker = fresh(graph()), field = ownerFields(marker, owner).extension!
+      .find(value => value.url === "relationCoding")!;
+    field.id = "recognized-relation";
+    field.valueCoding!._display = { id: "recognized-display" };
+    const before = fresh(marker);
+    const rebuilt = buildInstructionGraphExtension(parseInstructionGraphExtension([fresh(marker)])!)!;
+    const output = ownerFields(rebuilt, owner).extension!;
+    expect(output.find(value => value.url === "relationCoding")).toEqual(field);
+    expect(output.some(value => value.url === "sourceRelationCoding")).toBe(false);
+    expect(marker).toEqual(before);
+  });
+
+  it("normalizes recognized legacy locale values with their field and primitive annotations", () => {
+    const marker = fresh(graph()), action = ownerFields(marker, "action");
+    const fallback: FhirExtension = { id: "thai-fallback", url: "predicateRealizerThaiFallbackObject",
+      valueString: "ยา", _valueString: { id: "fallback-label", extension: [{
+        url: "urn:clinic:translation-note", valueString: "Authored fallback label"
+      }] } };
+    const activity: FhirExtension = { id: "thai-activity", url: "predicateRealizerThaiSuppressActivityConcept",
+      valueString: "swallow", _valueString: { id: "activity-label", extension: [{
+        url: "urn:clinic:activity-note", valueString: "Authored activity concept"
+      }] } };
+    action.extension!.push(fallback, activity);
+    const before = fresh(marker);
+    let current = marker;
+    for (let save = 0; save < 2; save++) {
+      const native = parseInstructionGraphExtension([fresh(current)])!;
+      expect(native.actions[0].predicate.realizerConfig?.locales?.th)
+        .toEqual({ fallbackObject: "ยา", suppressActivityConcepts: ["swallow"] });
+      current = buildInstructionGraphExtension(native)!;
+      const output = ownerFields(current, "action").extension!;
+      const locale = output.find(field => field.url === "predicateRealizerLocale"
+        && field.extension?.some(value => value.url === "locale" && value.valueCode === "th"))!;
+      expect(locale.extension).toContainEqual({ ...fallback, url: "fallbackObject" });
+      expect(locale.extension).toContainEqual({ ...activity, url: "suppressActivityConcept" });
+      expect(output.some(field => field.url === fallback.url || field.url === activity.url)).toBe(false);
+    }
+    expect(marker).toEqual(before);
+  });
+
+  it("leaves unannotated legacy locale labels on the existing normalized path", () => {
+    const marker = fresh(graph());
+    ownerFields(marker, "action").extension!.push(
+      { url: "predicateRealizerThaiFallbackObject", valueString: "ยา" },
+      { url: "predicateRealizerThaiSuppressActivityConcept", valueString: "swallow" });
+    const rebuilt = buildInstructionGraphExtension(parseInstructionGraphExtension([fresh(marker)])!)!;
+    expect(ownerFields(rebuilt, "action").extension!.find(field => field.url === "predicateRealizerLocale"))
+      .toEqual({ url: "predicateRealizerLocale", extension: [
+        { url: "locale", valueCode: "th" }, { url: "fallbackObject", valueString: "ยา" },
+        { url: "suppressActivityConcept", valueString: "swallow" }
+      ] });
+  });
+
+  it("converts fresh instant primitive annotations through public native R5 and R6 projections", () => {
+    const annotation: FhirR6Extension = { id: "verified", url: "urn:clinic:verification",
+      valueInstant: "2026-12-01T00:00:00Z", _valueInstant: { id: "verification-time", extension: [{
+        url: "urn:clinic:uncertainty", valueDuration: { value: 30, unit: "min", code: "min",
+          system: "http://unitsofmeasure.org", comparator: "~", _value: { id: "uncertainty-value" } }
+      }] } };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], extension: [annotation]
+    }] }] };
+    const before = fresh(source), native = importCanonicalCourse(fresh(source));
+    const projected = projectCanonicalCourse(native);
+    for (const rows of [toFhirR5Dosages(fresh(source)), fresh(projected.fhir)]) {
+      const output = rows[0].extension!.find(field => field.url === annotation.url)!;
+      expect(output.valueInstant).toBe(annotation.valueInstant);
+      expect(output._valueInstant?.id).toBe("verification-time");
+      const duration = output._valueInstant!.extension![0].valueDuration!;
+      expect(duration.comparator).toBeUndefined();
+      expect(getEmaQuantityComparator(duration)).toBe("~");
+      expect(duration).toMatchObject({ value: 30, unit: "min", code: "min",
+        system: "http://unitsofmeasure.org", _value: { id: "uncertainty-value" } });
+      expect(toDosageDetails(fresh(rows)).step![0].component[0].extension!
+        .find(field => field.url === annotation.url)).toEqual(annotation);
+    }
+    expect(projected.fhirNext.step![0].component[0].extension!.find(field => field.url === annotation.url)).toEqual(annotation);
+    expect(source).toEqual(before);
+  });
+
+  it("keeps an ID-only instant companion unchanged", () => {
+    const annotation: FhirR6Extension = { url: "urn:clinic:verification",
+      valueInstant: "2026-12-01T00:00:00Z", _valueInstant: { id: "verification-time" } };
+    expect(quantityAnnotationExtensions([annotation], "r5")[0]).toBe(annotation);
+    expect(quantityAnnotationExtensions([annotation], "r6")[0]).toBe(annotation);
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], extension: [annotation]
+    }] }] };
+    const rows = toFhirR5Dosages(fresh(source));
+    expect(rows[0].extension).toContainEqual(annotation);
+    expect(toDosageDetails(fresh(rows)).step![0].component[0].extension).toContainEqual(annotation);
   });
 });

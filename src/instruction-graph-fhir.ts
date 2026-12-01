@@ -255,7 +255,10 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
     });
   }
   add(nested, sourceRelation);
-  if (argument.sourceExtensions) addFieldSources(nested, argument.sourceExtensions);
+  // Field annotations travel with a displaced Coding, not its replacement.
+  const fieldSources = sourceRelation ? argument.sourceExtensions?.map(field =>
+    field.url === "relationCoding" ? { ...field, url: "sourceRelationCoding" } : field) : argument.sourceExtensions;
+  addFieldSources(nested, fieldSources);
   const result: FhirExtension = { url: "argument", extension: nested };
   if (argument.sourceId !== undefined) result.id = argument.sourceId;
   return result;
@@ -359,7 +362,8 @@ export function buildActionExtension(frame: AdviceFrame): FhirExtension {
         }
         nested[current] = { ...field, ...active };
       } else nested.push(field);
-    } else (fieldSources ??= []).push(field);
+    } else (fieldSources ??= []).push(sourceRelation && field.url === "relationCoding"
+      ? { ...field, url: "sourceRelationCoding" } : field);
   }
   addFieldSources(nested, fieldSources);
   const result: FhirExtension = { url: "action", extension: nested };
@@ -813,8 +817,21 @@ function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
       break;
     }
     // Actual historically persisted locale annotations, not new grammar rules.
-    case "predicateRealizerThaiFallbackObject":if(!legacyFallback)legacyFallback=field;break;
-    case "predicateRealizerThaiSuppressActivityConcept":if(field.valueString)legacyActivities.push(field.valueString);break;
+    case "predicateRealizerThaiFallbackObject":
+    case "predicateRealizerThaiSuppressActivityConcept": {
+      const fallback = field.url === "predicateRealizerThaiFallbackObject";
+      if (fallback) { if (!legacyFallback) legacyFallback = field; }
+      else if (field.valueString) legacyActivities.push(field.valueString);
+      // The normalized locale field owns both the value and its annotations.
+      // Keeping a second active legacy field would let it override that owner.
+      if (hasFieldMetadata(field, "valueString")) (sourceExtensions ??= []).push({
+        url: "predicateRealizerLocale", extension: [
+          { url: "locale", valueCode: "th" },
+          { ...field, url: fallback ? "fallbackObject" : "suppressActivityConcept" },
+        ],
+      });
+      break;
+    }
     case "predicateComponent":{
       let role:FhirExtension|undefined,coding:FhirExtension|undefined,componentSource:FhirExtension[]|undefined;
       for(const part of field.extension??[])switch(part.url){
