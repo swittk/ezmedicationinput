@@ -4541,7 +4541,7 @@ describe("short timing labels retain selected event ownership", () => {
       repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [EventTiming.Morning] },
       clock: "07:15", en: "1 tab 1x/d MORN", th: "1 เม็ด วันละครั้ง ตอนเช้า" },
     { name: "offset morning", code: "AM", repeat: { when: [EventTiming.Morning], offset: 30 },
-      clock: "07:45", en: "1 tab 30 minutes after the scheduled morning time", th: "1 เม็ด หลังเวลาเช้า 30 นาที" },
+      clock: "07:45", en: "1 tab QD 30 minutes after the scheduled morning time", th: "1 เม็ด วันละครั้ง หลังเวลาเช้า 30 นาที" },
     { name: "code-only AM", code: "AM", clock: "10:15", en: "1 tab QD MORN", th: "1 เม็ด วันละครั้ง ตอนเช้า" },
     { name: "code-only PM", code: "PM", clock: "15:30", en: "1 tab QD AFT", th: "1 เม็ด วันละครั้ง ตอนบ่าย" },
     { name: "PM with independent evening", code: "PM", repeat: { when: [EventTiming.Evening] },
