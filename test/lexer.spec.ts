@@ -440,3 +440,59 @@ describe("reviewd548 compact quantity ranges", () => {
     expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, frequencyMax: 2, period: 1, periodUnit: "d" });
   });
 });
+
+
+describe("decimal slash doses retain quantity ownership", () => {
+  it.each([" /2.50", "/2.50", " / 2.50", "/ 2.50"])(
+    "retains the second measured administration after %s", boundary => {
+      const source = "Take 5 mL at 08:00" + boundary + " mL at bedtime";
+      const parsed = reviewedClockSig(source);
+      for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+        const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members.map(member => [member.amounts?.[0].quantity?.value, member.amounts?.[0].quantity?.unit]))
+          .toEqual([[5, "mL"], [2.5, "mL"]]);
+        expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+        expect(members[1].schedule?.recurrence?.anchors).toEqual(["HS"]);
+      }
+      for (const token of lexInput(source))
+        expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    }
+  );
+
+  it.each(["tablets", "mg/kg", "eye drops", "two finger rule", "of a cap filled to line"])(
+    "uses the existing quantity owner for the adjacent %s unit", unit => {
+      const source = "Take 1 tablet at 08:00 /2.50 " + unit + " at bedtime";
+      expect(lexInput(source).find(token => token.original === "2.50"))
+        .toMatchObject({ kind: LexKind.Number, value: 2.5 });
+    }
+  );
+
+  it("honors the caller unit map at the numeric slash boundary", () => {
+    const source = "Take 5 clinicdose at 08:00 /2.50 clinicdose at bedtime";
+    const options: ParseOptions = { unitMap: { clinicdose: "mL" } };
+    expect(lexInput(source, options).find(token => token.original === "2.50"))
+      .toMatchObject({ kind: LexKind.Number, value: 2.5 });
+  });
+
+  it("uses registered quantity lexemes through a bounded provider lookup", () => {
+    const saved = getBoundedLexerPack("en")!;
+    const inputs: string[] = [];
+    registerBoundedLexerPack({ ...saved, apply: (tokens, input) => {
+      inputs.push(input);
+      return saved.apply(tokens, input).map(token => token.lower === "clinicdose"
+        ? { ...token, canonical: "mL" } : token);
+    } });
+    try {
+      const source = "Take 5 mL at 08:00 /2.50 clinicdose at bedtime";
+      expect(lexInput(source).find(token => token.original === "2.50"))
+        .toMatchObject({ kind: LexKind.Number, value: 2.5 });
+      expect(inputs.filter(input => input === source)).toHaveLength(1);
+    } finally { registerBoundedLexerPack(saved); }
+  });
+
+  it("keeps an attached amount on its existing numeric expansion path", () => {
+    const source = "Take 5 mL at 08:00 /2.50mL at bedtime";
+    expect(lexInput(source).find(token => token.original === "2.50"))
+      .toMatchObject({ kind: LexKind.Number, value: 2.5 });
+  });
+});

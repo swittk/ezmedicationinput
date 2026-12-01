@@ -3,13 +3,17 @@ import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
-  parseClockToken } from "../hpsg/lexical-classes";
+  parseClockToken, COMPOUND_DOSE_UNITS } from "../hpsg/lexical-classes";
+import { directDoseUnitAfter, normalizeClinicalDoseUnit } from "../hpsg/quantity-lexicon";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { scanSurfaceTokens } from "./surface";
 import { applyLocaleLexicon } from "./locale";
 import { inferMedicationLocale } from "../locale-detection";
 
 const PER_SLASH_UNITS = new Set(lexicalVocabulary.compactLexicalFeatures.perSlashUnits);
+// An optional partitive/article can precede the longest declared compound unit.
+const ADJACENT_DOSE_UNIT_TOKEN_LIMIT = 2 + COMPOUND_DOSE_UNITS.reduce((longest, unit) =>
+  Math.max(longest, 2, ...(unit.tailSequences ?? []).map(tail => tail.length + 1)), 1);
 
 const COMPACT_DISCRETE_UNITS_PATTERN = new RegExp(lexicalVocabulary.compactLexicalFeatures.discreteUnits, "i");
 const PER_SLASH_QUANTITY = new RegExp("^([0-9]+(?:\\.[0-9]+)?)/(" + lexicalVocabulary.compactLexicalFeatures.perSlashUnits.join("|") + ")$", "i");
@@ -470,12 +474,36 @@ function trySlashUnitExpansion(
   };
 }
 
+/** Quantity evidence is local to the numeric slash operand, before any forced clock kind. */
+function hasAdjacentDoseUnit(
+  surfaces: SurfaceToken[], index: number, input: string, locale: string, options?: ParseOptions
+): boolean {
+  const first = surfaces[index];
+  if (!isSurfaceText(first)) return false;
+  if (normalizeClinicalDoseUnit(first.original, options)) return true;
+  const tokens: LexToken[] = [];
+  const limit = Math.min(surfaces.length, index + ADJACENT_DOSE_UNIT_TOKEN_LIMIT);
+  for (let cursor = index; cursor < limit; cursor++) {
+    const surface = surfaces[cursor];
+    if (!isSurfaceText(surface)) break;
+    tokens.push(buildToken(surface.original, [surface], input));
+  }
+  if (directDoseUnitAfter({ tokens, options }, 0)) return true;
+  const source = input.slice(first.start, tokens[tokens.length - 1].sourceEnd);
+  for (const token of tokens) {
+    token.sourceStart -= first.start;
+    token.sourceEnd -= first.start;
+  }
+  return Boolean(directDoseUnitAfter({ tokens: applyLocaleLexicon(tokens, source, locale), options }, 0));
+}
+
 function tryNumericSlashToken(
   surfaces: SurfaceToken[],
   index: number,
   input: string,
   preceding: readonly LexToken[],
-  locale: string
+  locale: string,
+  options?: ParseOptions
 ): { tokens: LexToken[]; nextIndex: number } | undefined {
   const left = surfaces[index];
   const slash = surfaces[index + 1];
@@ -506,9 +534,12 @@ function tryNumericSlashToken(
       const token = buildToken(part, [left], input, start, start + part.length, true);
       // Provider output is local to this operand. Read its clock facts only;
       // emitted tokens retain their exact positions in the original source.
-      const clock = parseClockToken(token) ?? parseClockToken(boundedLocaleToken(token, input, locale));
-      if (!clock || operand === 0 && !hasClockListContext(preceding, input, locale)) return undefined;
-      tokens.push({ ...token, kind: LexKind.TimeLike });
+      const quantity = token.kind === LexKind.Number && operand === parts.length - 1 &&
+        hasAdjacentDoseUnit(surfaces, index + 1, input, locale, options);
+      const clock = quantity ? undefined :
+        parseClockToken(token) ?? parseClockToken(boundedLocaleToken(token, input, locale));
+      if (!quantity && !clock || operand === 0 && !hasClockListContext(preceding, input, locale)) return undefined;
+      tokens.push(quantity ? token : { ...token, kind: LexKind.TimeLike });
       start += part.length;
       if (operand < parts.length - 1) {
         tokens.push(buildToken("/", [left], input, start, start + 1, true));
@@ -744,7 +775,7 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
       continue;
     }
 
-    const fraction = tryNumericSlashToken(surfaces, index, input, output, locale);
+    const fraction = tryNumericSlashToken(surfaces, index, input, output, locale, options);
     if (fraction) {
       output.push(...fraction.tokens);
       index = fraction.nextIndex;
