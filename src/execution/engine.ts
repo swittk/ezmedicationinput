@@ -6084,9 +6084,11 @@ function generateWakingHoursIntervalSeries(
   const results: string[] = [];
   let queryDay = startOfLocalDay(from, timeZone);
   if (overnight) queryDay = addLocalDays(queryDay, -1, timeZone);
-  // Resolve every continuous elapsed grid from its source origin's window.
-  // Later queries retain that opening and the authored elapsed step.
-  let openingPending = continuousElapsed && Boolean(cadenceAnchor);
+  // An event window owns its initial opening. An explicit clock restriction
+  // retains a reachable order grid and its existing whole-elapsed-day opening
+  // fallback. Later queries preserve whichever source origin owns the grid.
+  let openingPending = continuousElapsed && Boolean(cadenceAnchor) &&
+    (!clockWindow || Number.isInteger(elapsedPeriod! / (MINUTES_PER_DAY * 60000)));
   let currentDay = openingPending ? startOfLocalDay(cadenceAnchor!, timeZone) : queryDay;
   if (openingPending && overnight) currentDay = addLocalDays(currentDay, -1, timeZone);
   let dayIterations = 0;
