@@ -8454,3 +8454,244 @@ describe("reviewb89 supplied timing and compact quantity projections", () => {
     }
   });
 });
+
+
+describe("reviewd548 public FHIR retention and formatter contracts", () => {
+  const ucum = "http://unitsofmeasure.org";
+  const clock = { orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC", limit: 8 };
+  const quantity = (value: number, code: string) => ({ value, system: ucum, code });
+
+  it.each(["dl", "dL", "dl{daily}"])("applies the authored %s cap without a display unit", code => {
+    const numerator = { ...quantity(1, code), _value: { id: "authored-cap" },
+      _code: { extension: [{ url: "urn:clinic:cap-note", valueString: "Daily allowance" }] } };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: quantity(60, "mL") }],
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00", "20:00:00"] } },
+      maxDosePerPeriod: [{ numerator, denominator: quantity(24, "h") }] };
+    const before = structuredClone(row), native = importCanonicalCourse(row), r6 = toDosageDetails([row]);
+    for (const dosage of [row, native, r6]) {
+      expect(nextDueDoses(dosage, { ...clock, limit: 3 })).toEqual([
+        "2026-01-01T08:00:00+00:00", "2026-01-02T08:00:00+00:00", "2026-01-03T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...clock, dosage, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 60, unit: "mL" });
+    }
+    expect(projectCanonicalCourse(native).fhir[0].maxDosePerPeriod![0].numerator).toEqual(numerator);
+    expect(r6.step![0].component[0].safety!.doseLimit![0].valueQuantity).toEqual(numerator);
+    expect(row).toEqual(before);
+  });
+
+  it("retains unknown coded caps without folding SI prefix case or terminology ownership", () => {
+    for (const numerator of [{ ...quantity(1, "DL") }, { value: 1, code: "dl", system: "urn:clinic:units" }]) {
+      const row: FhirDosage = { doseAndRate: [{ doseQuantity: quantity(60, "mL") }],
+        timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } },
+        maxDosePerPeriod: [{ numerator, denominator: quantity(24, "h") }] };
+      expect(calculateTotalUnits({ ...clock, dosage: row, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 120, quantityKind: "maximum" });
+      expect(projectCanonicalCourse(importCanonicalCourse(row)).fhir[0].maxDosePerPeriod![0].numerator).toEqual(numerator);
+    }
+  });
+
+  it.each([["h", 1], ["(h)", 1], ["(min)", 60], ["(s)", 3600]] as const)(
+    "calculates a 30-minute infusion with denominator %s without rewriting its quantity", (code, value) => {
+      const denominator = { ...quantity(value, code), _code: { id: "authored-duration" } };
+      const row: FhirDosage = { doseAndRate: [{ rateRatio: { numerator: quantity(100, "mL"), denominator } }],
+        timing: { repeat: { count: 1, duration: 30, durationUnit: FhirPeriodUnit.Minute } } };
+      const before = structuredClone(row), native = importCanonicalCourse(row), r6 = toDosageDetails([row]);
+      for (const dosage of [row, native, r6])
+        expect(calculateTotalUnits({ ...clock, dosage, durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 50, unit: "mL" });
+      expect(projectCanonicalCourse(native).fhir[0].doseAndRate![0].rateRatio!.denominator).toEqual(denominator);
+      expect(r6.step![0].component[0].doseAndRate![0].rateRatio!.denominator).toEqual(denominator);
+      expect(row).toEqual(before);
+    });
+
+  it("does not assign grouped opaque or compound rate denominators a time dimension", () => {
+    for (const denominator of [
+      quantity(1, "(H)"), quantity(1, "(h.d)"), { value: 1, code: "(h)", system: "urn:clinic:units" }
+    ]) {
+      const row: FhirDosage = { doseAndRate: [{ rateRatio: { numerator: quantity(100, "mL"), denominator } }],
+        timing: { repeat: { count: 1, duration: 30, durationUnit: FhirPeriodUnit.Minute } } };
+      expect(() => calculateTotalUnits({ ...clock, dosage: row, durationValue: 1, durationUnit: "d" }))
+        .toThrow(/units cannot be converted/);
+      expect(projectCanonicalCourse(importCanonicalCourse(row)).fhir[0].doseAndRate![0].rateRatio!.denominator)
+        .toEqual(denominator);
+    }
+  });
+
+  it.each([
+    ["valueBase64Binary", "_valueBase64Binary", "YQ=="],
+    ["valueId", "_valueId", "dose-1"],
+    ["valueInteger64", "_valueInteger64", "123"],
+    ["valueOid", "_valueOid", "urn:oid:1.2.3"],
+    ["valueUuid", "_valueUuid", "urn:uuid:11111111-1111-4111-8111-111111111111"],
+    ["valueString", "_valueString", "clinic-protocol"]
+  ] as const)("retains declared %s primitive annotations through two fresh R5 saves", (valueField, companionField, value) => {
+    const remote: FhirR6Extension = { url: "urn:clinic:follow-up", valueVirtualServiceDetail: {
+      channelType: { system: "urn:clinic:channel", code: "phone" }, addressString: "Call the clinic"
+    } };
+    const annotation: FhirR6Extension = { url: "urn:clinic:protocol", [valueField]: value,
+      [companionField]: { id: "authored-protocol", extension: [remote,
+        { url: "urn:clinic:estimate", valueQuantity: { value: 2, unit: "mg", comparator: "~" } }] } };
+    const plain: FhirR6Extension = { url: "urn:clinic:contact", valueContactPoint: { system: "phone", value: "555-0100" } };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      route: { text: "oral", extension: [annotation, plain] }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    }] }] };
+    const before = structuredClone(input);
+    let source = input;
+    for (let pass = 0; pass < 2; pass++) {
+      const rows = toFhirR5Dosages(source);
+      const converted = rows[0].route!.extension!.find(item => item.url === annotation.url)!;
+      expect(converted[valueField]).toBe(value);
+      expect(converted[companionField]?.id).toBe("authored-protocol");
+      expect(JSON.stringify(converted)).not.toContain('"valueVirtualServiceDetail":');
+      const estimate = converted[companionField]!.extension!.find(item => item.url === "urn:clinic:estimate")!.valueQuantity!;
+      expect(estimate.comparator).toBeUndefined();
+      expect(getEmaQuantityComparator(estimate)).toBe("~");
+      source = toDosageDetails(JSON.parse(JSON.stringify(rows)));
+      expect(source.step![0].component[0].route!.extension).toContainEqual(annotation);
+      expect(source.step![0].component[0].route!.extension).toContainEqual(plain);
+    }
+    expect(input).toEqual(before);
+  });
+
+  it("keeps annotation-only declared primitives and ordinary extension metadata", () => {
+    const annotation: FhirR6Extension = { url: "urn:clinic:protocol", _valueId: { extension: [
+      { url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" },
+      { url: "urn:clinic:follow-up", valueVirtualServiceDetail: { addressString: "Call the clinic" } }
+    ] } };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      route: { extension: [annotation] }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    }] }] };
+    const rows = toFhirR5Dosages(input), converted = rows[0].route!.extension![0];
+    expect(converted.valueId).toBeUndefined();
+    expect(JSON.stringify(converted)).not.toContain('"valueVirtualServiceDetail":');
+    expect(converted._valueId!.extension![0]).toEqual(annotation._valueId!.extension![0]);
+    expect(toDosageDetails(JSON.parse(JSON.stringify(rows))).step![0].component[0].route!.extension).toContainEqual(annotation);
+  });
+
+  it("already preserves whole-clause R5 roundtrip callbacks and complete authored defaults", () => {
+    const row: FhirDosage = { text: "Take 1 tablet daily.", doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+    const before = structuredClone(row);
+    for (const returned of ["Clinic directions.\nReview the label.", ""]) {
+      const formatter = vi.fn((context: Parameters<NonNullable<NonNullable<FormatOptions["i18n"]>["formatLong"]>>[0]) => {
+        expect(context.defaultText).toBe(context.formatDefault("long"));
+        expect(context.defaultText).toContain("original directions: Take 1 tablet daily.");
+        expect(context.formatDefault("short")).toContain("original directions: Take 1 tablet daily.");
+        expect(context.clause.dose?.value).toBe(1);
+        expect(context.realizationMode).toBe("roundtrip");
+        return returned;
+      });
+      const options: FormatOptions = { locale: "en", realizationMode: "roundtrip", i18n: { inherit: "en", formatLong: formatter } };
+      expect(formatSig(row, "long", options)).toBe(returned);
+      expect(formatter).toHaveBeenCalledTimes(1);
+      formatter.mockClear();
+      const imported = fromFhirDosage(row, options);
+      expect(imported.longText).toBe(returned);
+      expect(imported.fhir.text).toBe(row.text);
+      expect(formatter).toHaveBeenCalledTimes(1);
+    }
+    expect(row).toEqual(before);
+  });
+
+  it.each(["start", "end", "complete"] as const)("preserves %s graph intervals without inventing a typed partial span", missing => {
+    const absent = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };
+    const fields = (start: number, end: number, startName = "spanStart", endName = "spanEnd"): FhirExtension[] => [
+      { url: startName, ...(missing === "start" ? { _valueInteger: absent } : { valueInteger: start }) },
+      { url: endName, ...(missing === "end" ? { _valueInteger: absent } : { valueInteger: end }) }
+    ];
+    const argumentSpan = fields(5, 13), relationSpan = fields(14, 18), primarySpan = fields(0, 13, "primaryAdministrationStart", "primaryAdministrationEnd");
+    const wire: FhirExtension = { url: "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph", extension: [
+      { url: "action", extension: [
+        { url: "predicateLemma", valueString: "take" }, { url: "force", valueCode: AdviceForce.Instruction },
+        { url: "sourceText", valueString: "Take 1 tablet" }, { url: "spanStart", valueInteger: 0 }, { url: "spanEnd", valueInteger: 13 },
+        { url: "argument", extension: [{ url: "role", valueCode: AdviceArgumentRole.Amount }, { url: "text", valueString: "1 tablet" }, ...argumentSpan] }
+      ] },
+      { url: "action", extension: [
+        { url: "predicateLemma", valueString: "drive" }, { url: "force", valueCode: AdviceForce.Instruction },
+        { url: "sourceText", valueString: "do not drive." }, { url: "spanStart", valueInteger: 19 }, { url: "spanEnd", valueInteger: 32 }
+      ] },
+      { url: "graphRelation", extension: [{ url: "kind", valueCode: AdviceRelation.Then },
+        { url: "fromActionIndex", valueInteger: 0 }, { url: "toActionIndex", valueInteger: 1 }, ...relationSpan] },
+      ...primarySpan
+    ] };
+    const before = structuredClone(wire), parsed = parseInstructionGraphExtension([wire])!;
+    const spans = [parsed.actions[0].args[0].span, parsed.relations![0].span, parsed.primaryAdministrationSpan];
+    expect(spans).toEqual(missing === "complete" ? [{ start: 5, end: 13 }, { start: 14, end: 18 }, { start: 0, end: 13 }] : [undefined, undefined, undefined]);
+    const check = (rebuilt: FhirR6Extension) => {
+      const action = rebuilt.extension!.find(item => item.url === "action")!;
+      const argument = action.extension!.find(item => item.url === "argument")!;
+      const relation = rebuilt.extension!.find(item => item.url === "graphRelation")!;
+      for (const [container, expected] of [[argument, argumentSpan], [relation, relationSpan], [rebuilt, primarySpan]] as const) {
+        for (const field of expected) {
+          expect(container.extension!.filter(item => item.url === field.url)).toEqual([field]);
+        }
+      }
+    };
+    check(buildInstructionGraphExtension(parsed)!);
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], extension: [wire] };
+    const projected = projectCanonicalCourse(importCanonicalCourse(row));
+    for (const component of [projected.fhir[0], projected.fhirNext.step![0].component[0]])
+      check(component.extension!.find(item => item.url === wire.url)!);
+    expect(wire).toEqual(before);
+  });
+
+  it.each(["course", "stage"] as const)("appends a %s cap without altering custom clause punctuation", scope => {
+    const safety: NonNullable<FhirR6DosageInstruction["safety"]> = { doseLimit: [
+      { scope: "period", valueQuantity: { value: 4, unit: "tab" }, period: quantity(1, "d") }
+    ] };
+    for (const rich of [false, true]) {
+      const component: FhirR6Dosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" },
+        ...(rich ? { rateRatio: { numerator: { value: 1, unit: "tab" }, denominator: quantity(1, "h") } } : {}) }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+      const input: FhirR6DosageInstruction = { ...(scope === "course" ? { safety } : {}),
+        step: [{ ...(scope === "stage" ? { safety } : {}), component: [component] }] };
+      const authored = "Take one tablet.\nReview the label.";
+      const formatter = vi.fn(() => authored);
+      const options: FormatOptions = { locale: "en", i18n: { inherit: "en", formatLong: formatter } };
+      const text = formatSig(input, "long", options);
+      expect(text.startsWith(authored + "; ")).toBe(true);
+      expect(text).toContain("4 tab / 1 d");
+      expect(formatter).toHaveBeenCalledTimes(1);
+      const generated = formatSig(input, "long", { locale: "en" });
+      expect(generated).toContain("4 tab / 1 d");
+      expect(generated).not.toContain(".;");
+      expect(generated).not.toContain(".; ");
+    }
+  });
+
+  it.each([false, true])("labels the finite allowance on supported choice members; every arm shares=%s", allShared => {
+    const shared: FhirR6Extension = { url: "urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count", extension: [
+      { url: "groupId", valueString: "four-dose-course" }, { url: "count", valueInteger: 4 }
+    ] };
+    const member = (clockText: string, branch?: string, shares = true): FhirR6Dosage => ({
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: [clockText],
+        ...(shares ? { extension: [shared] } : { count: 2 }) } },
+      ...(branch ? { modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-alternative-choice", extension: [
+        { url: "groupId", valueString: "evening-choice" }, { url: "branchId", valueString: branch },
+        { url: "selectionBehavior", valueCode: "exactly-one" }
+      ] }] } : {})
+    });
+    const input: FhirR6DosageInstruction = { step: [{ component: [member("08:00:00"), member("20:00:00", "a"), member("18:00:00", "b", allShared)] }] };
+    const before = structuredClone(input), native = importCanonicalCourse(input), rows = toFhirR5Dosages(input);
+    for (const dosage of [input, native, rows]) {
+      const text = formatSig(dosage, "long", { locale: "en" });
+      expect(text.match(/\b4\b/gu)).toHaveLength(allShared ? 1 : 2);
+      expect(text).toContain("Choose one:");
+      for (const clockText of ["8:00 am", "8:00 pm", "6:00 pm"]) expect(text).toContain(clockText);
+      if (!allShared) {
+        expect(text.split("Choose one:")[1]).toContain("total of 4 administrations: Use 1 tablet once daily at 8:00 pm");
+        expect(text.match(/\b2\b/gu)).toHaveLength(1);
+      }
+      for (const branch of ["a", "b"]) {
+        expect(calculateTotalUnits({ ...clock, dosage, durationValue: 7, durationUnit: "d",
+          alternativeChoices: { "evening-choice": branch } }).totalUnits).toBe(branch === "a" || allShared ? 4 : 6);
+      }
+    }
+    expect(nextDueDoses(input, { ...clock, alternativeChoices: { "evening-choice": "a" } })).toEqual([
+      "2026-01-01T08:00:00+00:00", "2026-01-01T20:00:00+00:00", "2026-01-02T08:00:00+00:00", "2026-01-02T20:00:00+00:00"
+    ]);
+    expect(input).toEqual(before);
+  });
+});

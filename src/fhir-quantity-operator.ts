@@ -241,7 +241,8 @@ const codingPrimitiveFields = ["_system", "_version", "_code", "_display", "_use
 const extensionPrimitiveFields = [
   "_valueCode", "_valueString", "_valueMarkdown", "_valueDecimal", "_valueDate", "_valueTime",
   "_valueInteger", "_valueBoolean", "_valueUri", "_valueUrl", "_valueCanonical", "_valueDateTime", "_valueInstant",
-  "_valuePositiveInt", "_valueUnsignedInt"
+  "_valuePositiveInt", "_valueUnsignedInt", "_valueBase64Binary", "_valueId",
+  "_valueInteger64", "_valueOid", "_valueUuid"
 ] as const;
 export function quantityAnnotationExtensions(
   source: FhirR6Extension[], target: "r5"

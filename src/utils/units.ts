@@ -145,7 +145,12 @@ export function sameCodedQuantityUnit(left: QuantityUnit | undefined, right: Qua
 export function getQuantityComparisonUnit(quantity: QuantityUnit | undefined): string {
     const unit = getDoseQuantityUnit(quantity, false);
     const supported = quantity?.system === "http://unitsofmeasure.org" && quantity.code || unit.includes("/")
-        ? getStandardDoseUnitCoding(unit) : undefined;
+        ? getStandardDoseUnitCoding(unit) ??
+            // Resolve the alternate UCUM litre symbol on a lookup miss without
+            // changing registered codes, SI prefix case or the source quantity.
+            (quantity?.system === "http://unitsofmeasure.org" && quantity.code && unit.includes("l")
+                ? getStandardDoseUnitCoding(unit.replace(/l(?=\/|$)/g, "L")) : undefined)
+        : undefined;
     if (quantity?.system === "http://unitsofmeasure.org" && quantity.code) {
         // Explicit UCUM codes retain their identity. Lexical aliases such as U
         // are licensed for authored unit labels, not for coded quantities.

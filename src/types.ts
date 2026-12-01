@@ -43,9 +43,7 @@ export interface FhirR6CodeableConcept extends Omit<FhirCodeableConcept,
 /** Valid wire choices outside medication semantics are retained as opaque data.
  * Declared interpreted choices below keep their destination-specific types. */
 type FhirOpaqueExtensionValues = Partial<Record<
-  "valueBase64Binary" | "_valueBase64Binary" | "valueId" | "_valueId" |
-  "valueInteger64" | "_valueInteger64" |
-  "valueOid" | "_valueOid" | "valueUuid" | "_valueUuid" |
+  "valueBase64Binary" | "valueId" | "valueInteger64" | "valueOid" | "valueUuid" |
   "valueAddress" | "valueAge" | "valueAnnotation" | "valueAttachment" |
   "valueCount" | "valueDistance" | "valueHumanName" | "valueMoney" |
   "valueRatioRange" | "valueSampledData" | "valueSignature" | "valueContactDetail" |
@@ -91,6 +89,11 @@ export interface FhirExtension extends FhirOpaqueExtensionValues {
   _valuePositiveInt?: FhirPrimitiveElement;
   valueUnsignedInt?: number;
   _valueUnsignedInt?: FhirPrimitiveElement;
+  _valueBase64Binary?: FhirPrimitiveElement;
+  _valueId?: FhirPrimitiveElement;
+  _valueInteger64?: FhirPrimitiveElement;
+  _valueOid?: FhirPrimitiveElement;
+  _valueUuid?: FhirPrimitiveElement;
   valueRange?: FhirRange;
   valueRatio?: FhirRatio;
   valuePeriod?: FhirPeriod;
@@ -107,7 +110,8 @@ export interface FhirExtension extends FhirOpaqueExtensionValues {
 export interface FhirR6Extension extends Omit<FhirExtension, "extension" | "valueQuantity" | "valueDuration" | "valueRatio" | "valueTiming" | "valueReference" | "valueCodeableReference" |
   "valueCoding" | "valueCodeableConcept" | "valueRange" | "valueExpression" | "valuePeriod" | "valueIdentifier" |
   "_valueCode" | "_valueString" | "_valueMarkdown" | "_valueDecimal" | "_valueDate" | "_valueTime" | "_valueInteger" | "_valueBoolean" |
-  "_valueUri" | "_valueUrl" | "_valueCanonical" | "_valueDateTime" | "_valueInstant" | "_valuePositiveInt" | "_valueUnsignedInt"> {
+  "_valueUri" | "_valueUrl" | "_valueCanonical" | "_valueDateTime" | "_valueInstant" | "_valuePositiveInt" | "_valueUnsignedInt" |
+  "_valueBase64Binary" | "_valueId" | "_valueInteger64" | "_valueOid" | "_valueUuid"> {
   _valueBoolean?: FhirR6PrimitiveElement;
   _valueCode?: FhirR6PrimitiveElement;
   _valueString?: FhirR6PrimitiveElement;
@@ -123,6 +127,11 @@ export interface FhirR6Extension extends Omit<FhirExtension, "extension" | "valu
   _valueInstant?: FhirR6PrimitiveElement;
   _valuePositiveInt?: FhirR6PrimitiveElement;
   _valueUnsignedInt?: FhirR6PrimitiveElement;
+  _valueBase64Binary?: FhirR6PrimitiveElement;
+  _valueId?: FhirR6PrimitiveElement;
+  _valueInteger64?: FhirR6PrimitiveElement;
+  _valueOid?: FhirR6PrimitiveElement;
+  _valueUuid?: FhirR6PrimitiveElement;
   extension?: FhirR6Extension[];
   valueQuantity?: FhirR6Quantity;
   valueDuration?: FhirR6Quantity;
@@ -1919,7 +1928,7 @@ export interface CanonicalDoseExpr {
   /** Resolved Quantity unit identity for clinical scope in the compact display
    * view. The authored unit label and complete native quantity stay unchanged. */
   unitIdentity?: string;
-  /** Exact authored Quantity comparator; R5 uses the EMA extension, R6 native. */
+  /** Exact authored comparator; scalar doseQuantity uses the EMA extension in both R5 and R6. */
   comparator?: FhirR6Quantity["comparator"];
   evidence?: CanonicalEvidence[];
 }

@@ -269,6 +269,10 @@ export function getQuantityDurationUnit(
   let candidate = quantity?.code
     ? stripUcumAnnotations(quantity.code.trim())
     : quantity?.unit?.trim();
+  // A singleton UCUM group has the same duration dimension as its member.
+  // Composite expressions still fall through without assigning a time unit.
+  if (candidate?.startsWith("(") && candidate.endsWith(")"))
+    candidate = candidate.replace(/^\(([^()]+)\)$/u, "$1");
   // Explicit UCUM codes are case-sensitive (S is conductance; s is time).
   // Uncoded labels and the supported systemless shorthand remain permissive.
   if (!quantity?.code || !quantity.system) candidate = candidate?.toLowerCase();

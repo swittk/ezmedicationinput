@@ -635,6 +635,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
   if(relationCoding?.valueCoding)result.sourceRelationCoding=readCoding(relationCoding.valueCoding);
   if(components.length)result.components=components;
   if (codingSources) for (const field of codingSources) (sourceExtensions ??= []).push(field);
+  sourceExtensions = retainIncompleteSpanFields(spanStart, spanEnd, sourceExtensions);
   if(sourceExtensions)result.sourceExtensions=sourceExtensions;
   if(spanStart?.valueInteger!==undefined&&spanEnd?.valueInteger!==undefined)
     result.span={start:spanStart.valueInteger,end:spanEnd.valueInteger};
@@ -875,6 +876,18 @@ function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
   return frame;
 }
 
+/** An incomplete interval has no typed span; retain each supplied wire endpoint. */
+function retainIncompleteSpanFields(
+  start: FhirExtension | undefined,
+  end: FhirExtension | undefined,
+  source: FhirExtension[] | undefined
+): FhirExtension[] | undefined {
+  if (start?.valueInteger !== undefined && end?.valueInteger !== undefined) return source;
+  if (start && !hasFieldMetadata(start, "valueInteger")) (source ??= []).push(start);
+  if (end && !hasFieldMetadata(end, "valueInteger")) (source ??= []).push(end);
+  return source;
+}
+
 function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelation|undefined {
   let coding:FhirExtension|undefined,kind:FhirExtension|undefined,to:FhirExtension|undefined,from:FhirExtension|undefined,
     start:FhirExtension|undefined,end:FhirExtension|undefined,text:FhirExtension|undefined;
@@ -910,6 +923,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   const value=coding?.valueCoding;
   const relation=getGraphRelationByCoding(value)??firstRelation(undefined,kind?.valueCode);
   if(!relation||to?.valueInteger===undefined)return undefined;
+  sourceExtensions = retainIncompleteSpanFields(start, end, sourceExtensions);
   return {kind:relation,...(value ? {sourceKindCoding:readCoding(value)} : {}),fromActionIndex:from?.valueInteger,toActionIndex:to.valueInteger,text:text?.valueString,
     ...(extension.id !== undefined ? {sourceId:extension.id} : {}),
     ...(sourceExtensions ? {sourceExtensions} : {}),
@@ -1054,6 +1068,7 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
   if (coverage && !parsedCoverage) (sourceExtensions ??= []).push(coverage);
   const parsedOwnership = ownership ? parsePrimaryOwnership(ownership) : undefined;
   if (ownership && !parsedOwnership) (sourceExtensions ??= []).push(ownership);
+  sourceExtensions = retainIncompleteSpanFields(start, end, sourceExtensions);
   const result:CanonicalInstructionGraph={actions,...(sourceExtensions ? {sourceExtensions} : {}),
     ...(parsedOwnership ? {primaryOwnership:parsedOwnership} : {}),
     primaryAdministrationSpan:start?.valueInteger!==undefined&&end?.valueInteger!==undefined

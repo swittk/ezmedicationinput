@@ -483,7 +483,7 @@ export function formatCourseChoices<T>(
       if (!common) outerGroup = undefined;
     }
     for (const [branchId, branch] of branches) {
-      const text = (hasSharedGroups ? groupMembers(branch, unconditionalSharedGroups) : branch.map(item => item.text)).join(separator);
+      const text = (hasSharedGroups ? groupMembers(branch, outerGroup === undefined ? undefined : unconditionalSharedGroups) : branch.map(item => item.text)).join(separator);
       if (!text) continue;
       if (body) body += labels ? separator : words.anySeparator;
       const grouped = branch.length > 1 ? "(" + text + ")" : text;
@@ -684,7 +684,8 @@ function appendDoseLimits(
   limits: readonly CanonicalDoseLimit[] | undefined,
   words: CourseLanguage,
   owner?: "course" | "stage",
-  ifExceeded?: string
+  ifExceeded?: string,
+  preserveText = false
 ): string {
   const action = ifExceeded?.trim();
   if (!limits?.length && !action) return text;
@@ -693,7 +694,7 @@ function appendDoseLimits(
   const values = limits?.length ? formatDoseLimits(limits, words) : "";
   const response = action ? words.ifLimitExceeded(action) : "";
   const rendered = label + (response && values ? joinGeneratedClauses([values, response]) : values || response);
-  return text ? joinGeneratedClauses([text, rendered]) : rendered;
+  return text ? preserveText ? text + "; " + rendered : joinGeneratedClauses([text, rendered]) : rendered;
 }
 
 function safetyHasClinicalFacts(safety: CanonicalSafety | undefined): boolean {
@@ -1116,9 +1117,9 @@ export function formatCanonicalCourse(
         administration, style, options, compiled?.get(administration), environment, administration, authored
       );
       if (only.safety)
-        rendered = appendDoseLimits(rendered, only.safety.limits, words, "stage", only.safety.ifExceeded);
+        rendered = appendDoseLimits(rendered, only.safety.limits, words, "stage", only.safety.ifExceeded, customFormatter);
       if (oneOrCourse.safety)
-        rendered = appendDoseLimits(rendered, oneOrCourse.safety.limits, words, "course", oneOrCourse.safety.ifExceeded);
+        rendered = appendDoseLimits(rendered, oneOrCourse.safety.limits, words, "course", oneOrCourse.safety.ifExceeded, customFormatter);
       if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
       return headerDirections ? words.withAuthoredDirections(rendered, headerDirections) : rendered;
     }
@@ -1468,7 +1469,7 @@ export function formatCanonicalCourse(
       environment.localization
     );
     if (step.safety)
-      rendered = appendDoseLimits(rendered, step.safety.limits, words, "stage", step.safety.ifExceeded);
+      rendered = appendDoseLimits(rendered, step.safety.limits, words, "stage", step.safety.ifExceeded, customFormatter);
     if (!rendered.trim() && !step.start && !step.end && step.count === undefined && !step.countUnresolved) continue;
     let timing = "";
     let timingRequiresReview = false;
@@ -1606,7 +1607,7 @@ export function formatCanonicalCourse(
     (hasTimedStages || oneOrCourse.cycleInterval || oneOrCourse.cycleCount !== undefined || oneOrCourse.cycleCountUnresolved
       ? " " : words.stageSeparator))].join(" ");
   const current = oneOrCourse.safety
-    ? appendDoseLimits(rendered, oneOrCourse.safety.limits, words, "course", oneOrCourse.safety.ifExceeded)
+    ? appendDoseLimits(rendered, oneOrCourse.safety.limits, words, "course", oneOrCourse.safety.ifExceeded, customFormatter)
     : rendered;
   if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
   return headerDirections ? words.withAuthoredDirections(current, headerDirections) : current;
