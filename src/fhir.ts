@@ -1,8 +1,8 @@
 import { resolveCourseLanguage } from "./i18n";
-import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity } from "./canonical/compile";
+import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
 import {
-  setDosageCondition, setDosageExcludedDates, setDosageExcludedWeekdays, attachQualifiedR5AmountDetails,
+  setDosageCondition, setDosageExcludedDates, setDosageExcludedWeekdays, attachQualifiedR5Details,
   getDosageCondition, getDosageCalendarDayCondition, getDosageExcludedDates, getDosageExcludedWeekdays,
   retainField, readRetainedField, DOSAGE_RECONCILIATION_SOURCE_URL, withTimingCountMinimum, withTimingDurationMinimum, withTimingPeriodMinimum
 } from "./dosage-course";
@@ -1571,6 +1571,8 @@ export function serializeCanonicalContext(
     coverage?: CanonicalInstructionCoverage;
   }> = [];
   for (const instruction of clause.additionalInstructions ?? []) {
+    // The typed safety owner projects this maximum once, including its full text.
+    if (instruction.unresolvedMaximum) continue;
     const text = instruction.text?.trim();
     if (!text) continue;
     let i18n = instruction.i18n;
@@ -2056,10 +2058,13 @@ export function canonicalToFhir(
   // value. Safety checks must never reparse and overwrite clinical dosage.
   if (clause.clinicalQuantity)
     projectHpsgClinicalQuantityToFhir(dosage, clause.clinicalQuantity);
-  if (clause.dose?.comparator || clause.clinicalQuantity?.numerator.comparator ||
+  const unresolvedLimits = unresolvedMaximumLimits(clause);
+  if (unresolvedLimits || clause.dose?.comparator || clause.clinicalQuantity?.numerator.comparator ||
       clause.clinicalQuantity?.projectedDose?.comparator || clause.clinicalQuantity?.rateNumerator?.comparator ||
       clause.clinicalQuantity?.administrationDuration?.comparator)
-    attachQualifiedR5AmountDetails(dosage);
+    attachQualifiedR5Details(dosage, unresolvedLimits ? {
+      doseLimit: unresolvedLimits.map(limit => ({ scope: limit.scope, valueInteger: limit.count, text: limit.text }))
+    } : undefined);
 
   // The HPSG clinical scope is already resolved in CanonicalSigClause.
   // FHIR projects it exactly once; it must never decide which daughter

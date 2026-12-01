@@ -36,6 +36,19 @@ const quantity = (
 ): CanonicalMeasure | undefined =>
   value === undefined ? undefined : { value, unit, ...(comparator ? { comparator } : {}) };
 
+/** Preserve a typed occurrence maximum without inventing an executable period. */
+export function unresolvedMaximumLimits(clause: CanonicalSigClause):
+  { scope: "period" | "administration"; count: number; text?: string }[] | undefined {
+  const instructions = clause.additionalInstructions;
+  if (!instructions?.length) return undefined;
+  let limits: ReturnType<typeof unresolvedMaximumLimits>;
+  for (const instruction of instructions) {
+    const maximum = instruction.unresolvedMaximum;
+    if (maximum) (limits ??= []).push({ ...maximum, text: instruction.text });
+  }
+  return limits;
+}
+
 /** A single authored time denominator is shared by native and FHIR rate projection. */
 export function clinicalQuantityTimeDenominator(
   quantity: NonNullable<CanonicalSigClause["clinicalQuantity"]>
@@ -232,6 +245,11 @@ export function administrationFromClause(
   }));
   for (const limit of s?.maxDosePerAdministration ?? [])
     (limits ??= []).push({ scope: "administration", amount: quantity(limit.amount, limit.unit, limit.amountComparator) });
+  const unresolvedLimits = unresolvedMaximumLimits(clause);
+  if (unresolvedLimits) (limits ??= []).push(...unresolvedLimits);
+  const instructions = unresolvedLimits
+    ? clause.additionalInstructions?.filter(instruction => !instruction.unresolvedMaximum)
+    : clause.additionalInstructions;
   const administration: CanonicalAdministration = {
     kind: "administration",
     stageOrdinal,
@@ -242,7 +260,7 @@ export function administrationFromClause(
     syntax: clause,
     text,
     patientInstruction: clause.patientInstruction,
-    additionalInstructions: clause.additionalInstructions?.map((instruction) => ({
+    additionalInstructions: instructions?.map((instruction) => ({
       ...(instruction.text !== undefined ? { text: instruction.text } : {}),
       ...(instruction.coding ? { coding: [{
         ...instruction.coding,
@@ -279,7 +297,7 @@ export function administrationFromClause(
     delayMinutes: s?.administrationOffsetMinutes,
     cycleDays: s?.cycleDayConstraint,
     anchoredLength,
-    ...(limits?.length ? { safety: { maximaDeclared: true } } : {}),
+    ...(limits?.length ? { safety: { maximaDeclared: true, ...(unresolvedLimits ? { requiresReview: true } : {}) } } : {}),
     limits,
   };
   if (clause.site?.spatialRelation) administration.siteSpatialRelation = clause.site.spatialRelation;

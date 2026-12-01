@@ -1,5 +1,5 @@
 import { administrationHasDatedSelectedStart } from "../src/canonical/course";
-import { getTimingClocks } from "../src/fhir";
+import { canonicalToFhir, getTimingClocks } from "../src/fhir";
 import { DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL } from "../src/dosage-course";
 import { describe, expect, it } from "vitest";
 import type { FhirR6DosageInstruction, FhirDosage, CanonicalCourse } from "../src";
@@ -5470,7 +5470,7 @@ describe("a8e review quantity periods and calendar coding", () => {
       if (rollingCivil) {
         expect(member.schedule?.recurrence?.occurrenceCap).toBeUndefined();
         expect(member.schedule?.recurrence?.countMax).toBeUndefined();
-        expect(member.additionalInstructions?.some(item => item.text === "maximum 3 doses in any day")).toBe(true);
+        expect(member.limits).toContainEqual(expect.objectContaining({ count: 3, scope: "period", text: "maximum 3 doses in any day" }));
       } else if (period !== undefined) {
         expect(member.schedule?.recurrence?.occurrenceCap).toEqual({ max: 3, period, periodUnit });
         expect(member.schedule?.recurrence?.countMax).toBeUndefined();
@@ -5915,6 +5915,62 @@ describe("reviewd1 dose nominal selectors", () => {
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: dizzy ? 2 : 4, unit: "tab" });
       }
+    }
+  });
+});
+
+
+describe("review73ba unresolved rolling civil occurrence limits", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+    durationValue: 3, durationUnit: FhirPeriodUnit.Day, timeZone: "UTC" };
+  it.each([
+    ["in any day", 1, 12],
+    ["in any 7 days", 1, 12],
+    ["in any day", 2, 24],
+  ] as const)("qualifies %s without inventing a period or converting a count to quantity (%s tablets)",
+    (period, dose, total) => {
+      const authoredLimit = "maximum 3 doses " + period;
+      const source = `Take ${dose} tablets every 6 hours for 3 days, ${authoredLimit}`;
+      const parsed = parseBatch(source), clause = parsed.items[0].meta.canonical.clauses[0];
+      expect(clause.rawText).toBe(source);
+      expect(clause.additionalInstructions?.find(item => item.text === authoredLimit))
+        .toMatchObject({ unresolvedMaximum: { count: 3, scope: "period" } });
+      expect(parsed.fhirNext.renderedInstruction).toBe(source);
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext),
+        fresh(canonicalToFhir(clause))]) {
+        const before = JSON.stringify(input);
+        const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: dose, unit: "tab" });
+        expect(member.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+        expect(member.schedule?.recurrence?.countMax).toBeUndefined();
+        expect(member.limits).toContainEqual(expect.objectContaining({ count: 3, scope: "period", text: authoredLimit }));
+        const maximum = member.limits!.find(item => item.count === 3)!;
+        expect(maximum.amount).toBeUndefined();
+        expect(maximum.period).toBeUndefined();
+        expect(member.safety?.requiresReview).toBe(true);
+        expect(calculateTotalUnits({ dosage: input, ...query }))
+          .toMatchObject({ totalUnits: total, unit: "tab", quantityKind: "maximum",
+            explanation: expect.stringContaining("retained but not evaluated") });
+        const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(preview.split(authoredLimit)).toHaveLength(2);
+        const wire = projectCanonicalCourse(course).fhirNext.step[0].component[0].safety?.doseLimit;
+        expect(wire).toContainEqual(expect.objectContaining({ valueInteger: 3, scope: "period", text: authoredLimit }));
+        expect(wire?.find(item => item.valueInteger === 3)?.period).toBeUndefined();
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+  it("keeps the supported elapsed 24-hour count cap executable", () => {
+    const parsed = parseBatch("Take 1 tablet every 6 hours for 3 days, maximum 3 doses in any 24 hours");
+    const clause = parsed.items[0].meta.canonical.clauses[0];
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext),
+      fresh(canonicalToFhir(clause))]) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.occurrenceCap)
+        .toEqual({ max: 3, period: 24, periodUnit: FhirPeriodUnit.Hour });
+      const result = calculateTotalUnits({ dosage: input, ...query });
+      expect(result).toMatchObject({ totalUnits: 9, unit: "tab" });
+      expect(result.quantityKind ?? "scheduled").toBe("scheduled");
+      expect(result.explanation ?? "").not.toContain("not evaluated");
     }
   });
 });

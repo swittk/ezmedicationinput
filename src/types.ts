@@ -2167,6 +2167,8 @@ export interface CanonicalPrnExpr {
 }
 
 export interface CanonicalAdditionalInstructionExpr {
+  /** Recognized occurrence maximum whose authored window has no numeric execution policy. */
+  unresolvedMaximum?: { count: number; scope: "period" | "administration" };
   text?: string;
   i18n?: Record<string, string>;
   coding?: FhirCoding;

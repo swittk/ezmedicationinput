@@ -5305,7 +5305,10 @@ describe("complete numeric quantities and maximum periods", () => {
       expect(member.schedule?.recurrence?.anchors).toEqual([EventTiming["Before Sleep"]]);
       expect(member.schedule?.recurrence?.countMax).toBeUndefined();
       expect(member.schedule?.recurrence?.occurrenceCap).toBeUndefined();
-      expect(member.additionalInstructions?.some(item => item.text === "maximum 2 doses " + period)).toBe(true);
+      expect(member.limits).toContainEqual(expect.objectContaining({ count: 2, scope: "period", text: "maximum 2 doses " + period }));
+      expect(member.safety?.requiresReview).toBe(true);
+      expect(formatSig(value, "long", { locale: "en", realizationMode: "normalized" })
+        .split("maximum 2 doses " + period)).toHaveLength(2);
       expect(nextDueDoses(value, { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
         timeZone: "UTC", limit: 3 })).toEqual(["2026-12-01T22:00:00+00:00", "2026-12-02T22:00:00+00:00", "2026-12-03T22:00:00+00:00"]);
     }
@@ -5583,7 +5586,9 @@ describe("elapsed occurrence windows and canonical rate terms", () => {
       expect(member.schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
       expect(member.schedule?.recurrence?.occurrenceCap).toBeUndefined();
       expect(member.schedule?.recurrence?.countMax).toBeUndefined();
-      expect(member.additionalInstructions?.some(item => item.text === "maximum 2 doses within 1 day")).toBe(true);
+      expect(member.limits).toContainEqual(expect.objectContaining({ count: 2, scope: "period", text: "maximum 2 doses within 1 day" }));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, quantityKind: "maximum", explanation: expect.stringContaining("retained but not evaluated") });
       expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
         "2026-12-01T18:00:00+00:00", "2026-12-02T00:00:00+00:00",
         "2026-12-02T06:00:00+00:00", "2026-12-02T12:00:00+00:00"
@@ -7244,7 +7249,8 @@ describe("reviewed duration cadence and rolling ownership", () => {
     for (const input of fresh(parsePublicSig("Take 1 tablet every 6 hours, " + warning))) {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.schedule?.recurrence?.occurrenceCap).toBeUndefined();
-      expect(member.additionalInstructions?.some(item => item.text === warning)).toBe(true);
+      expect(member.limits).toContainEqual(expect.objectContaining({ count: 2, scope: "period", text: warning }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).split(warning)).toHaveLength(2);
       expect(nextDueDoses(input, query)).toEqual(["2026-12-01T18:00:00+00:00", "2026-12-02T00:00:00+00:00", "2026-12-02T06:00:00+00:00", "2026-12-02T12:00:00+00:00"]);
     }
   });

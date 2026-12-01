@@ -2169,28 +2169,36 @@ export function attachR5RetainedRow(row: FhirDosage | EzDosage, retained: Compac
   if (retained.countScope === undefined) extension.push({ url: "countScope", valueCode: "step" });
   replacementExtensions(row, DOSAGE_DETAILS_R5_URL, { url: DOSAGE_DETAILS_R5_URL, extension });
 }
-/** Qualifiers in SimpleQuantity cannot be ignored as exact numeric doses.
- * The clause writer calls this only after finding a typed qualifier, using the
- * same modifier and edit baseline as the direct native R5 writer. */
-export function attachQualifiedR5AmountDetails(row: FhirDosage): void {
+/** Typed quantity qualifiers and unevaluated safety use the same retained-row
+ * modifier and edit baseline as the direct native R5 writer. */
+export function attachQualifiedR5Details(row: FhirDosage, safety?: FhirR6DosageSafety): void {
   const amounts = row.doseAndRate;
-  if (!amounts?.some(value =>
+  const qualifiedAmounts = amounts?.some(value =>
     getEmaQuantityComparator(value.doseQuantity) || getEmaQuantityComparator(value.doseRange?.low) ||
     getEmaQuantityComparator(value.doseRange?.high) || getEmaQuantityComparator(value.rateQuantity) ||
     getEmaQuantityComparator(value.rateRange?.low) || getEmaQuantityComparator(value.rateRange?.high) ||
     getEmaQuantityComparator(value.rateRatio?.denominator) ||
-    !value.rateRatio?.numerator?.comparator && getEmaQuantityComparator(value.rateRatio?.numerator))) return;
+    !value.rateRatio?.numerator?.comparator && getEmaQuantityComparator(value.rateRatio?.numerator));
+  if (!qualifiedAmounts && !safety) return;
+  const numericSafety = safety ? toR6Safety(row) : undefined;
   attachR5RetainedRow(row, {
     rowIndex: 0, sequence: row.sequence ?? 1, stepCount: row.sequence ?? 1,
-    component: { doseAndRate: amounts },
-    baseline: { doseAndRate: amounts.map(value => ({
-      ...(value.doseQuantity || value.doseRange ? { dose: compactProjectionFingerprint({
-        doseQuantity: value.doseQuantity, doseRange: value.doseRange
-      }) } : {}),
-      ...(value.rateQuantity || value.rateRange || value.rateRatio ? { rate: compactProjectionFingerprint({
-        rateQuantity: value.rateQuantity, rateRange: value.rateRange, rateRatio: value.rateRatio
-      }) } : {})
-    })) }
+    component: {
+      ...(qualifiedAmounts ? { doseAndRate: amounts } : {}),
+      ...(safety ? { safety: { ...safety,
+        doseLimit: [...(numericSafety?.doseLimit ?? []), ...(safety.doseLimit ?? [])] } } : {})
+    },
+    baseline: {
+      ...(safety ? { safety: compactProjectionFingerprint(numericSafety) } : {}),
+      ...(qualifiedAmounts ? { doseAndRate: amounts!.map(value => ({
+        ...(value.doseQuantity || value.doseRange ? { dose: compactProjectionFingerprint({
+          doseQuantity: value.doseQuantity, doseRange: value.doseRange
+        }) } : {}),
+        ...(value.rateQuantity || value.rateRange || value.rateRatio ? { rate: compactProjectionFingerprint({
+          rateQuantity: value.rateQuantity, rateRange: value.rateRange, rateRatio: value.rateRatio
+        }) } : {})
+      })) } : {})
+    }
   });
 }
 /** A course with no administration has a source carrier, not a fabricated

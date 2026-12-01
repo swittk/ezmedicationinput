@@ -10319,3 +10319,79 @@ describe("reviewd1 elapsed waking-window origin", () => {
     }
   });
 });
+
+
+describe("review73ba calendar frequency clock windows", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const query = { orderedAt: "2026-01-01T09:00:00Z", from: "2026-01-01T09:00:00Z", timeZone: "UTC" };
+  it.each([
+    ["weekly", ["2026-01-01", "2026-01-04", "2026-01-08", "2026-01-11"]],
+    ["monthly", ["2026-01-01", "2026-01-16", "2026-02-01", "2026-02-15"]],
+  ] as const)("retains the opening clock and existing %s date distribution", (period, dates) => {
+    const parsed = parseSig(`Take 1 tablet twice ${period} between 18:00 and 20:00`);
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(dosage);
+      expect(nextDueDoses(dosage, { ...query, limit: 4 }))
+        .toEqual(dates.map(day => day + "T18:00:00+00:00"));
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Hour }))
+        .toMatchObject({ totalUnits: 0, unit: "tab" });
+      expect(nextDueDoses(dosage, { ...query, from: "2026-01-02T09:00:00Z", limit: 1 }))
+        .toEqual([dates[1] + "T18:00:00+00:00"]);
+      expect(importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence?.clockWindow)
+        .toEqual({ start: "18:00:00", end: "20:00:00", endInclusive: true });
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  it.each([FhirPeriodUnit.Week, FhirPeriodUnit.Month])("rejects a zero-width %s window", periodUnit => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ kind: "administration",
+      amounts: [{ quantity: { value: 1, unit: "tab" } }], schedule: { recurrence: {
+        frequency: 2, period: 1, periodUnit,
+        clockWindow: { start: "18:00:00", end: "18:00:00", endInclusive: false }
+      } } }] }] };
+    for (const dosage of [course, fresh(courseToR5(course)), fresh(courseToR6(course))]) {
+      expect(() => nextDueDoses(dosage, { ...query, limit: 1 })).toThrow(/WAKE precedes HS/u);
+      expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(/WAKE precedes HS/u);
+    }
+  });
+  it("leaves an unspecified intraday calendar-window distribution unresolved", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ kind: "administration",
+      amounts: [{ quantity: { value: 1, unit: "tab" } }], schedule: { recurrence: {
+        frequency: 14, period: 1, periodUnit: FhirPeriodUnit.Week,
+        clockWindow: { start: "18:00:00", end: "20:00:00", endInclusive: false }
+      } } }] }] };
+    for (const dosage of [course, fresh(courseToR5(course)), fresh(courseToR6(course))]) {
+      const before = JSON.stringify(dosage);
+      expect(() => nextDueDoses(dosage, { ...query, limit: 4 })).toThrow(/explicit intraday clocks/u);
+      expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(/explicit intraday clocks/u);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+  it.each(["weekly", "monthly"])("preserves the clockless %s source clock", period => {
+    const parsed = parseSig(`Take 1 tablet twice ${period}`);
+    expect(nextDueDoses(parsed.meta.canonical.course!, { ...query, limit: 1 }))
+      .toEqual(["2026-01-01T09:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: parsed.meta.canonical.course!, ...query,
+      durationValue: 3, durationUnit: FhirPeriodUnit.Hour })).toMatchObject({ totalUnits: 1 });
+  });
+  it.each([
+    { label: "selected weekdays", days: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], end: "20:00:00",
+      dates: ["2026-01-01", "2026-01-05", "2026-01-08"] },
+    { label: "overnight window", days: undefined, end: "06:00:00",
+      dates: ["2026-01-01", "2026-01-04", "2026-01-08"] },
+  ])("preserves finite count and history with $label", row => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ kind: "administration",
+      amounts: [{ quantity: { value: 1, unit: "tab" } }], schedule: { recurrence: {
+        frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Week, count: 3,
+        dayOfWeek: row.days, clockWindow: { start: "18:00:00", end: row.end, endInclusive: false }
+      } } }] }] };
+    for (const dosage of [course, fresh(courseToR5(course)), fresh(courseToR6(course))]) {
+      expect(nextDueDoses(dosage, { ...query, limit: 5 }))
+        .toEqual(row.dates.map(day => day + "T18:00:00+00:00"));
+      expect(nextDueDoses(dosage, { ...query, from: "2026-01-02T09:00:00Z", limit: 5,
+        priorDoseTimes: ["2026-01-01T18:00:00Z"] }))
+        .toEqual(row.dates.slice(1).map(day => day + "T18:00:00+00:00"));
+    }
+  });
+});

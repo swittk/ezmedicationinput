@@ -5991,12 +5991,14 @@ function intervalEventWindow(repeat: CanonicalRecurrence | undefined):
     ? { start: TimingEvent.Wake, end: TimingEvent["Before Sleep"] }
     : undefined;
 }
-/** A clockless daily dose shares the established explicit-window origin.
+/** A clockless dose shares the established explicit-window origin.
  * Authored dose clocks and event anchors keep their existing precedence. */
 function usesClockWindowCadence(repeat: CanonicalRecurrence): boolean {
   return !repeat.clocks?.length && !repeat.anchors?.length &&
-    (usesIntervalCadence(repeat) ||
-      positiveInteger(repeat.frequency) !== undefined && repeat.period === 1 && repeat.periodUnit === DurationUnit.Day);
+    (usesIntervalCadence(repeat) || positiveInteger(repeat.frequency) !== undefined &&
+      (repeat.period === 1 && repeat.periodUnit === DurationUnit.Day ||
+       repeat.periodUnit === DurationUnit.Week && positiveInteger(repeat.period) !== undefined ||
+       normalizedCalendarInterval(repeat.period, repeat.periodUnit)?.months !== undefined));
 }
 function isWakingHoursInterval(repeat: CanonicalRecurrence | undefined): boolean {
   return (
@@ -6071,7 +6073,24 @@ function generateWakingHoursIntervalSeries(
       checkedWindow = at;
       return true;
     };
-    visitClockOccurrences(repeat, [{ time: wakeClock, dayShift: 0 }], calendarAnchor,
+    const openingClock = [{ time: wakeClock, dayShift: 0 }];
+    if (hasDistributedClockFrequency(repeat, openingClock, enforceDayFilter)) {
+      return generateFrequencyPerPeriodSeries(
+        startOfLocalDay(calendarAnchor, timeZone), from, limit, repeat, timeZone, orderedAt,
+        courseEnd, openingClock, calendarDays, false, undefined,
+        (at, periodDays) => {
+          // One opening clock supplies the established calendar day slots.
+          // A denser plan needs an intraday clock owner, not elapsed slots that
+          // could escape the authored window.
+          if (repeat.frequency! > periodDays)
+            throw new MedicationQuantityCalculationError("timing-required",
+              "This calendar frequency needs explicit intraday clocks within its authored window.");
+          return opensWindow(at) && (!calendarOptions?.eligibleFrom || at >= calendarOptions.eligibleFrom) &&
+            (!calendarEligibility || calendarEligibility(at));
+        }
+      );
+    }
+    visitClockOccurrences(repeat, openingClock, calendarAnchor,
       from, orderedAt, courseEnd, timeZone, limit, dayFilter, enforceDayFilter, calendarDays, at => {
         // The visitor can omit quota state when every opportunity fits. Both
         // admission paths still require the exact closing endpoint to exist.
@@ -6996,7 +7015,8 @@ function generateFrequencyPerPeriodSeries(
   clocks: readonly (string | ClockEntry)[] = [],
   calendarDays?: CalendarDaySelection,
   configuredClock = false,
-  dayFilter?: Set<string>
+  dayFilter?: Set<string>,
+  calendarEligibility?: (at: Date, periodDays: number) => boolean
 ): string[] {
   const frequency = positiveInteger(repeat.frequency);
   const period = positiveNumber(repeat.period);
@@ -7178,7 +7198,8 @@ function generateFrequencyPerPeriodSeries(
         (orderedAt && candidate < orderedAt) ||
         (upperBound && candidate >= upperBound) ||
         (dayFilter && !dayFilter.has(getLocalWeekday(candidate, timeZone))) ||
-        !matchesCalendarDaySelection(candidate, calendarDays, timeZone)
+        !matchesCalendarDaySelection(candidate, calendarDays, timeZone) ||
+        (calendarEligibility && !calendarEligibility(candidate, spanDays))
       )
         continue;
       const iso = formatZonedIso(candidate, timeZone);

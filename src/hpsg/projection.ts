@@ -548,7 +548,8 @@ export function projectHpsgSignToState(
           i18n: instruction.i18n ? { ...instruction.i18n } : undefined,
           coding: instruction.coding,
           frames: instruction.frames,
-          evidence: instruction.evidence
+          evidence: instruction.evidence,
+          ...(instruction.unresolvedMaximum ? { unresolvedMaximum: instruction.unresolvedMaximum } : {})
         };
         const sourceStart = instructionSourceStart(projected);
         const following = sourceStart === undefined ? -1 : existing.findIndex((candidate) => {

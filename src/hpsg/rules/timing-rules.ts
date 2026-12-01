@@ -19,7 +19,7 @@ import {
 import { annotateLexTokens, getDayOfWeekMeaning, TokenWordClass } from "../../lexer/meaning";
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
-import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, type CanonicalCalendarEventExpr, type FhirQuantity, type ParseOptions } from "../../types";
+import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, type CanonicalCalendarEventExpr, type CanonicalAdditionalInstructionExpr, type FhirQuantity, type ParseOptions } from "../../types";
 import {
   MAX_EVENT_TIMING_EXPRESSION_PARTS,
   resolveEventTimingExpression,
@@ -2638,12 +2638,15 @@ function timingRangeIsProcedureLocalDuration(
   return false;
 }
 
-function authoredMaximumConstraint(context: HpsgClauseContext, tokens: Token[], rateConstraint = false): HpsgSign {
+function authoredMaximumConstraint(
+  context: HpsgClauseContext, tokens: Token[], rateConstraint = false,
+  unresolvedMaximum?: CanonicalAdditionalInstructionExpr["unresolvedMaximum"]
+): HpsgSign {
   const text = context.state.input.slice(tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd);
   return lexicalSign({
     type: "instruction-sign", rule: rateConstraint ? "hpsg.lex.instruction.rateConstraint" : "hpsg.lex.instruction.maximumPerDaypart",
     tokens, synsem: {
-      head: {}, valence: { instructions: [{ text }] }, cont: { clauseKind: "administration" }
+      head: {}, valence: { instructions: [{ text, ...(unresolvedMaximum ? { unresolvedMaximum } : {}) }] }, cont: { clauseKind: "administration" }
     }, score: 35 + tokens.length
   });
 }
@@ -3104,7 +3107,9 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         // and rolling civil periods remain complete authored instructions.
         const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
         for (const token of matched) owned.add(token.index);
-        return [authoredMaximumConstraint(context, matched)];
+        return [authoredMaximumConstraint(context, matched, false, {
+          count: countValue, scope: "administration" in period ? "administration" : "period"
+        })];
       }
       if (period) {
         signs.push(lexicalSign({
