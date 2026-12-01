@@ -820,7 +820,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     } else if (!PRN_LEADS.has(leadLower)) {
       return [];
     }
-    const isStandaloneConditionalLead = Boolean(contextualLead) || PRN_STANDALONE_REASON_LEADS.has(leadLower);
+    let hasConditionalReasonLead = Boolean(contextualLead) || PRN_STANDALONE_REASON_LEADS.has(leadLower);
     while (cursor < context.limit) {
       const leadIn = context.tokens[cursor];
       if (!leadIn || context.state.consumed.has(leadIn.index)) {
@@ -833,11 +833,15 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const next = context.tokens[cursor + 1];
       const multiword = next ? `${lower} ${normalizeTokenLower(next)}` : lower;
       if (PRN_REASON_MULTIWORD_LEAD_INS.has(multiword)) {
+        hasConditionalReasonLead = hasConditionalReasonLead ||
+          PRN_STANDALONE_REASON_LEADS.has(lower) || PRN_STANDALONE_REASON_LEADS.has(multiword);
         tokens.push(leadIn, next);
         cursor += 2;
         continue;
       }
       if (PRN_REASON_LEAD_INS.has(lower)) {
+        // A consumed conditional marker owns the same predicate as a standalone lead.
+        hasConditionalReasonLead = hasConditionalReasonLead || PRN_STANDALONE_REASON_LEADS.has(lower);
         tokens.push(leadIn);
         cursor += 1;
         continue;
@@ -875,7 +879,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         break;
       }
       if (
-        isStandaloneConditionalLead &&
+        hasConditionalReasonLead &&
         reasonTokens.length > 0 &&
         startsDosageSiteComplement(context, cursor)
       ) {
@@ -893,7 +897,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const reasonText = rawReasonText.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
     const range = rangeFromTokens(reasonTokens);
     const reasonAtoms = parsePrnReasonAtoms(context, reasonTokens, {
-      predicative: isStandaloneConditionalLead
+      predicative: hasConditionalReasonLead
     });
     const primaryRequest = reasonAtoms[0]?.request;
     const canonical = normalizeSymptomKey(reasonText);

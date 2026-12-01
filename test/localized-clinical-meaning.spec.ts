@@ -1476,3 +1476,41 @@ describe("spatial site wording symmetry and coding displays", () => {
     }
   });
 });
+
+
+describe("conditional reason leads after a PRN lead", () => {
+  it.each([
+    ["1 tab po as needed when ", "the patient has pain behind left ear", "22253000:363698007=89644007", true],
+    ["1 tab po prn if ", "the patient has pain at left ear", "22253000:363698007=89644007", false],
+    ["1 tab po prn when ", "the patient has pain", "22253000", false],
+    ["1 tab po prn เมื่อ ", "มีอาการปวดที่หูซ้าย", "22253000:363698007=89644007", false],
+  ] as const)("retains predicate ownership after %s", (lead, reasonText, code, spatial) => {
+    const source = lead + reasonText, state = parseClauseState(source, { locale: "en" });
+    expect(state.prnReasonLookupRequest?.sourceText).toBe(reasonText);
+    const parsed = parseSig(source, { locale: "en" }), before = JSON.stringify(parsed);
+    const reason = parsed.fhir[0].asNeededFor![0];
+    expect(reason.text).toBe(reasonText);
+    expect(reason.coding![0]).toMatchObject({ system: SNOMED, code });
+    if (spatial) expect(parseBodySiteSpatialRelationExtension(reason)).toMatchObject({
+      relationText: "behind", targetCoding: { code: "89644007" }, sourceText: "behind left ear"
+    });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const projected = projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" });
+      expect(projected.fhir[0].asNeededFor![0]).toEqual(reason);
+      expect(projected.fhir[0].doseAndRate![0].doseQuantity).toMatchObject({ value: 1 });
+    }
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+  it.each(["prn if", "as needed when"])("retains an unknown qualified head after %s", lead => {
+    const reasonText = "the patient has unfamiliar pain behind left ear";
+    const parsed = parseSig("1 tab po " + lead + " " + reasonText), reason = parsed.fhir[0].asNeededFor![0];
+    expect(reason.text).toBe(reasonText); expect(reason.coding).toBeUndefined();
+  });
+  it("keeps exact provider authority after a consumed conditional lead", () => {
+    const text = "the patient has pain behind left ear";
+    const parsed = parseSig("1 tab po prn if " + text, { prnReasonMap: {
+      [text]: { text, coding: { system: "urn:clinic:symptoms", code: "complete-choice" } }
+    } });
+    expect(parsed.fhir[0].asNeededFor![0]).toMatchObject({ text, coding: [{ system: "urn:clinic:symptoms", code: "complete-choice" }] });
+  });
+});
