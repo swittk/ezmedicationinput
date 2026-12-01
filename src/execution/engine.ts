@@ -2269,6 +2269,13 @@ function getCodedCalculationUnit(quantity: CanonicalMeasure): string | undefined
     ? getDoseQuantityUnit({ system: quantity.system, code: quantity.code }, false)
     : undefined;
 }
+/** Clinical rate labels may retain an authored numeric time denominator. */
+function rateDenominatorSeconds(unit: string): number | undefined {
+  const match = unit.match(/^(\d+(?:\.\d+)?|\.\d+)?(s|min|h|d|wk)$/i);
+  if (!match) return undefined;
+  const scale = match[1] === undefined ? 1 : Number(match[1]);
+  return scale > 0 && Number.isFinite(scale) ? scale * INFUSION_TIME_SECONDS[match[2].toLowerCase()] : undefined;
+}
 function getRateQuantityUnit(rate: CanonicalMeasure): string | undefined {
   const unit = getCodedCalculationUnit(rate) ?? rate.unit ?? (getDoseQuantityUnit(rate, false) || undefined);
   // UCUM groups the same weight and elapsed-time denominator with a dot.
@@ -2276,7 +2283,7 @@ function getRateQuantityUnit(rate: CanonicalMeasure): string | undefined {
   const dimensions = unit?.match(/^(.+?)\/(?:\(([^.()]+)\.([^.()]+)\)|([^/()]+)\/([^/()]+))$/);
   const first = dimensions?.[2] ?? dimensions?.[4], second = dimensions?.[3] ?? dimensions?.[5];
   const elapsed = first === "kg" ? second : second === "kg" ? first : undefined;
-  return dimensions && elapsed && INFUSION_TIME_SECONDS[elapsed]
+  return dimensions && elapsed && rateDenominatorSeconds(elapsed)
     ? dimensions[1] + "/kg/" + elapsed : unit;
 }
 function measuredRateQuantity(
@@ -2299,8 +2306,8 @@ function measuredRateQuantity(
     // The UCUM code owns a coded rate's dimension; the display label may
     // be absent or localized. Uncoded authoring retains its unit-label path.
     const rateUnit = getRateQuantityUnit(amount.rate);
-    const match = rateUnit?.match(/^(.+?)\/(s|min|h|d|wk)$/i);
-    const per = match ? INFUSION_TIME_SECONDS[match[2].toLowerCase()] : undefined;
+    const match = rateUnit?.match(/^(.+?)\/([^/]+)$/);
+    const per = match ? rateDenominatorSeconds(match[2]) : undefined;
     if (per) {
       value = amount.rate.value * duration * seconds / per;
       unit = match![1];
@@ -5756,7 +5763,7 @@ export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDos
     } = one;
     const capContext = (options as Partial<CanonicalSupplyOptions>).context;
     const requireExactPeriod = !(options as PhaseCountOptions).quantityEstimation;
-    const range = one.amounts?.[0]?.range || one.schedule?.recurrence?.occurrenceDurationRange
+    const range = hasAuthoredQuantityRange(one)
       ? executableDoseRange(one, capContext, requireExactPeriod) : undefined;
     const quantityCaps = range?.caps ?? executableQuantityCaps(one, capContext, false, requireExactPeriod);
     const occurrenceCap = getTimingOccurrenceCap(one.schedule?.recurrence);
@@ -6107,7 +6114,7 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
   dosage = prepareBestEffortTiming(dosage);
   const capContext = (options as Partial<CanonicalSupplyOptions>).context;
   const requireExactPeriod = !(options as PhaseCountOptions).quantityEstimation;
-  const range = dosage.amounts?.[0]?.range || dosage.schedule?.recurrence?.occurrenceDurationRange
+  const range = hasAuthoredQuantityRange(dosage)
       ? executableDoseRange(dosage, capContext, requireExactPeriod) : undefined;
   const quantityCaps = range?.caps ?? executableQuantityCaps(dosage, capContext, false, requireExactPeriod);
   if (quantityCaps.length) {
@@ -8220,8 +8227,8 @@ function weightResolvedQuantity(quantity: CanonicalMeasure, weight: number): Can
 /** Resolve only numeric weight dimensions. Keep the authored rate so later
  * supply measurement still owns infusion-duration ranges and maxima. */
 function weightResolvedRate(rate: CanonicalMeasure, weight: number): CanonicalMeasure {
-  const perKg = getRateQuantityUnit(rate)?.match(/^(.+?)\/kg\/(s|min|h|d|wk)$/i);
-  if (!perKg || rate.value === undefined) return rate;
+  const perKg = getRateQuantityUnit(rate)?.match(/^(.+?)\/kg\/([^/]+)$/i);
+  if (!perKg || !rateDenominatorSeconds(perKg[2]) || rate.value === undefined) return rate;
   const unit = perKg[1] + "/" + perKg[2];
   return { ...rate, value: rate.value * weight, unit, code: rate.code ? unit : undefined };
 }
@@ -8234,19 +8241,25 @@ function weightResolvedAdministration(
     const source = dosage.amounts![index];
     const quantity = source.quantity && weightResolvedQuantity(source.quantity, weight);
     const rate = source.rate && weightResolvedRate(source.rate, weight);
-    let range = source.range, rateRatio = source.rateRatio;
+    let range = source.range, rateRange = source.rateRange, rateRatio = source.rateRatio;
     if (range) {
       const low = range.low && weightResolvedQuantity(range.low, weight);
       const high = range.high && weightResolvedQuantity(range.high, weight);
       if (low !== range.low || high !== range.high) range = { ...range, low, high };
     }
+    if (rateRange) {
+      const low = rateRange.low && weightResolvedRate(rateRange.low, weight);
+      const high = rateRange.high && weightResolvedRate(rateRange.high, weight);
+      if (low !== rateRange.low || high !== rateRange.high) rateRange = { ...rateRange, low, high };
+    }
     if (rateRatio?.numerator) {
       const numerator = weightResolvedQuantity(rateRatio.numerator, weight);
       if (numerator !== rateRatio.numerator) rateRatio = { ...rateRatio, numerator };
     }
-    if (quantity !== source.quantity || range !== source.range || rate !== source.rate || rateRatio !== source.rateRatio) {
+    if (quantity !== source.quantity || range !== source.range || rate !== source.rate ||
+        rateRange !== source.rateRange || rateRatio !== source.rateRatio) {
       amounts ??= dosage.amounts!.slice();
-      amounts[index] = { ...source, quantity, range, rate, rateRatio };
+      amounts[index] = { ...source, quantity, range, rate, rateRange, rateRatio };
     }
   }
   let limits: typeof dosage.limits | undefined;

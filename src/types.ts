@@ -561,8 +561,12 @@ export interface FhirTimingRepeat extends FhirElement {
 /** R6 Snapshot 1 adds period-local interlacing windows to Timing.repeat.
  * These are not R5 Timing fields and must remain confined to the R6 wire type. */
 export interface FhirR6TimingRepeat extends Omit<FhirTimingRepeat, "boundsDuration" | "boundsRange" | "boundsPeriod" | "extension" |
+  "durationUnit" | "periodUnit" |
   "_count" | "_countMax" | "_frequency" | "_frequencyMax" | "_duration" | "_durationMax" | "_durationUnit" |
   "_period" | "_periodMax" | "_periodUnit" | "_dayOfWeek" | "_timeOfDay" | "_when" | "_offset">, FhirR6Element {
+  /** Bounded wire codes accept JSON literals as well as the exported enum. */
+  durationUnit?: `${FhirPeriodUnit}`;
+  periodUnit?: `${FhirPeriodUnit}`;
   _count?: FhirR6PrimitiveElement;
   _countMax?: FhirR6PrimitiveElement;
   _durationMax?: FhirR6PrimitiveElement;

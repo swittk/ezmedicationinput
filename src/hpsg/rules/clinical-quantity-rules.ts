@@ -626,12 +626,15 @@ function weightQuantity(
   });
 }
 
-/** Explicit route registrations use the same adjacent lexical constituent as
- * route projection. Ordinary annotated single-token routes keep their fast path. */
+/** Stock phrases and explicit registrations share the adjacent route constituent.
+ * Ordinary annotated single-token routes keep their fast path. */
 function rateRouteCode(context: HpsgClauseContext, index: number, before = false): RouteCode | undefined {
   const token = context.tokens[index];
   if (!token || !available(context, index)) return undefined;
-  if (!context.options?.routeMap) return getRouteMeaning(token)?.code;
+  if (!context.options?.routeMap) {
+    const code = getRouteMeaning(token)?.code;
+    if (code) return code;
+  }
   const route = routeLexicalRule(before ? index + 1 : undefined);
   if (!before) return route.match(context, index)[0]?.synsem.head.route?.code;
   // The existing route owner admits at most 24 tokens. Each lookbehind asks

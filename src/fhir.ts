@@ -221,7 +221,7 @@ export const TIMING_ADMINISTRATION_DURATION_EXTENSION_URL =
 /** Decode one classified marker without flattening independent endpoints. */
 export function parseTimingAdministrationDuration(
   extension: FhirR6Extension | undefined,
-  current?: Pick<FhirTimingRepeat, "duration" | "durationMax" | "durationUnit">
+  current?: Pick<FhirR6TimingRepeat, "duration" | "durationMax" | "durationUnit">
 ): (Partial<NonNullable<HpsgClinicalQuantityFeature["administrationDuration"]>> & {
   range?: import("./canonical/course").CanonicalRange;
 }) | undefined {

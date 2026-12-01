@@ -9841,3 +9841,107 @@ describe("reviewd548 shared timing and infusion range interactions", () => {
       .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "maximum" });
   });
 });
+
+
+describe("review5564 infusion endpoint execution", () => {
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 4 };
+  const supplyQuery = { ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day };
+
+  it.each([
+    ["1 hour to 90 minutes", { low: { value: 1, unit: "h" }, high: { value: 90, unit: "min" } }],
+    ["30 minutes to 1 hour", { low: { value: 30, unit: "min" }, high: { value: 1, unit: "h" } }],
+    ["60 minutes to 90 minutes", { low: { value: 60, unit: "min" }, high: { value: 90, unit: "min" } }]
+  ] as const)("retains authored runtime endpoints for %s without inventing a point rate", (runtime, range) => {
+    const parsed = parseSig("Infuse 100 mL over " + runtime + " once daily");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule?.recurrence?.occurrenceDurationRange).toEqual(range);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain(range.low.value + " " + (range.low.unit === "h" ? "hour" : "minute"));
+      expect(text).toContain(range.high.value + " " + (range.high.unit === "h" ? "hour" : "minute"));
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 100, unit: "mL" });
+      expect(member.amounts?.[0].rate).toBeUndefined();
+      expect(member.amounts?.[0].rateRatio).toBeUndefined();
+      expect(calculateTotalUnits({ dosage: input, ...supplyQuery })).toMatchObject({ totalUnits: 100, unit: "mL" });
+    }
+  });
+
+  it("keeps an exact one-hour runtime and its exact derived rate", () => {
+    const parsed = parseSig("Infuse 100 mL over 1 hour once daily");
+    const member = parsed.meta.canonical.course!.stages[0].administrations[0];
+    expect(member.schedule?.recurrence).toMatchObject({ occurrenceDuration: 1, occurrenceDurationUnit: "h" });
+    expect(member.schedule?.recurrence?.occurrenceDurationRange).toBeUndefined();
+    expect(member.amounts?.[0].rateRatio).toMatchObject({
+      numerator: { value: 100, unit: "mL" }, denominator: { value: 1, unit: "h" }
+    });
+  });
+
+  it.each([
+    ["2 hours", 200], ["0.5 hours", 800], ["120 minutes", 200], ["1 hour", 400]
+  ] as const)("scales the ranged rate denominator %s through native and wire execution", (denominator, expected) => {
+    const parsed = parseSig("Infuse 50-100 mL per " + denominator + " over 4 hours once daily");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      expect(calculateTotalUnits({ dosage: input, ...supplyQuery }))
+        .toMatchObject({ totalUnits: expected, unit: "mL", quantityKind: "maximum" });
+      expect(input).toEqual(before);
+    }
+  });
+
+  function inputs(weighted: boolean, capped: boolean, code = weighted ? "mg/kg/h" : "mL/h") {
+    const factor = code.endsWith("2h") ? 2 : 1;
+    const unit = factor === 2 ? { unit: code } : { system: "http://unitsofmeasure.org", code };
+    const range = { low: { value: (weighted ? 0.5 : 20) * factor, ...unit },
+      high: { value: (weighted ? 1 : 40) * factor, ...unit } };
+    const limit = { value: weighted ? 100 : 30, unit: weighted ? "mg" : "mL" };
+    const repeat = { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00", "20:00"],
+      duration: 1, durationUnit: FhirPeriodUnit.Hour };
+    const period = { value: 24, unit: "h" };
+    const row: FhirDosage = { doseAndRate: [{ rateRange: range }], timing: { repeat },
+      ...(capped ? { maxDosePerPeriod: [{ numerator: limit, denominator: period }] } : {}) };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ rateRange: range }], timing: { repeat },
+      ...(capped ? { safety: { doseLimit: [{ scope: "period", valueQuantity: limit, period }] } } : {})
+    }] }] };
+    const native: CanonicalCourse = { kind: "course", stages: [{ administrations: [{
+      kind: "administration", amounts: [{ rateRange: range }],
+      schedule: { recurrence: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
+        clocks: ["08:00", "20:00"], occurrenceDuration: 1, occurrenceDurationUnit: FhirPeriodUnit.Hour } },
+      ...(capped ? { limits: [{ scope: "period", amount: limit, period }] } : {})
+    }] }] };
+    return { range, inputs: [row, r6, native] };
+  }
+
+  it.each([true, false])("admits only feasible rate-range opportunities with capped=%s", capped => {
+    for (const input of inputs(false, capped).inputs) {
+      expect(nextDueDoses(input, query).filter(value => value.startsWith("2026-12-01")))
+        .toEqual(capped ? ["2026-12-01T08:00:00+00:00"] :
+          ["2026-12-01T08:00:00+00:00", "2026-12-01T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...supplyQuery }))
+        .toMatchObject({ totalUnits: capped ? 30 : 80, unit: "mL", quantityKind: "maximum" });
+    }
+  });
+
+  it("uses the same range admission while filtering excluded calendar dates", () => {
+    const course = inputs(false, true).inputs[2] as CanonicalCourse;
+    const member = course.stages[0].administrations[0];
+    const excluded: CanonicalAdministration = { ...member, excludedDates: ["2026-12-02"] };
+    expect(nextDueDoses(excluded, { ...query, limit: 3 })).toEqual([
+      "2026-12-01T08:00:00+00:00", "2026-12-03T08:00:00+00:00", "2026-12-04T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: excluded, ...supplyQuery }))
+      .toMatchObject({ totalUnits: 30, unit: "mL", quantityKind: "maximum" });
+  });
+
+  it.each(["mg/kg/h", "mg/(kg.h)", "mg/kg/2h"])("resolves both weighted endpoints before an absolute rolling cap for %s", code => {
+    for (const capped of [true, false]) {
+      const { range, inputs: supplied } = inputs(true, capped, code);
+      for (const input of supplied) {
+        const before = structuredClone(input);
+        expect(calculateTotalUnits({ dosage: input, ...supplyQuery, patientWeightKg: 70 }))
+          .toMatchObject({ totalUnits: capped ? 100 : 140, unit: "mg", quantityKind: "maximum" });
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].doseAndRate?.[0].rateRange).toEqual(range);
+        expect(input).toEqual(before);
+      }
+    }
+  });
+});

@@ -8435,3 +8435,30 @@ describe("reviewb109 licensed numeric boundaries", () => {
     expect(lexInput(source).some(token => token.original === ".")).toBe(true);
   });
 });
+
+
+describe("review5564 stock route rate licensing", () => {
+  it.each(["intravenous route 100 mL/hr", "100 mL/hr intravenous route",
+    "IV drip 100 mL/hr", "100 mL/hr IV drip", "IV 100 mL/hr"])(
+  "uses the stock route constituent consistently for %s", source => {
+    for (const options of [undefined, { routeMap: { unrelated: RouteCode["Oral route"] } }]) {
+      const parsed = parsePublicSig(source, options);
+      expect(parsed.meta.canonical.clauses[0].clinicalQuantity)
+        .toMatchObject({ representation: "rate-quantity", status: "resolved",
+          numerator: { value: 100, unit: "mL" } });
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].rate).toMatchObject({ value: 100, unit: "mL/h" });
+        expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: RouteCode["Intravenous route"] }));
+      }
+    }
+  });
+
+  it("keeps an explicit non-IV registration ahead of the stock multiword route", () => {
+    const parsed = parsePublicSig("intravenous route 100 mL/hr",
+      { routeMap: { "intravenous route": RouteCode["Oral route"] } });
+    expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toBeUndefined();
+    expect(parsed.meta.canonical.course!.stages[0].administrations[0].route?.coding)
+      .toContainEqual(expect.objectContaining({ code: RouteCode["Oral route"] }));
+  });
+});

@@ -2020,9 +2020,7 @@ export function stripUcumAnnotations(code: string): string {
   let index = 0;
   const stripGroup = (denominator = false): string => {
     const units: string[] = [];
-    const groupStart = index;
-    let start = index, factorStart = index, factor = "";
-    let factors: string[] = [];
+    let factorStart = index, factor = "", operator = "";
     for (; index <= code.length; index++) {
       const char = code[index];
       if (char === "{") {
@@ -2042,22 +2040,20 @@ export function stripUcumAnnotations(code: string): string {
         continue;
       }
       if (index === code.length || char === ")" || char === "/" || char === ".") {
-        // An annotation-only factor contributes unity, so its adjacent product
-        // separator is not part of the remaining dimensional expression.
-        if (factor || index === factorStart) factors.push(factor);
+        // An annotation-only operand is unity. UCUM multiplication and
+        // division have equal precedence: retain each surviving operand's
+        // own operator, so mg/{dose}.mL remains mg.mL rather than mg/mL.
+        if (factor || index === factorStart) {
+          if (!units.length && operator === "/") units.push("1");
+          units.push((units.length ? operator : "") + factor);
+        }
         factor = "";
         factorStart = index + 1;
-        if (char === ".") continue;
-        const unit = factors.join(".");
-        // A standalone annotation still denotes the caller's presentation count.
-        if (unit || index === start) units.push(unit);
-        else if (start === groupStart) units.push(index === code.length || char === ")" ? "" : "1");
-        if (index === code.length || char === ")") return units.join("/");
-        start = index + 1;
-        factors = [];
+        if (index === code.length || char === ")") return units.join("");
+        operator = char;
       } else factor += char;
     }
-    return units.join("/");
+    return units.join("");
   };
   const stripped = stripGroup();
   // An incomplete root walk must not discard substantive opaque suffixes.

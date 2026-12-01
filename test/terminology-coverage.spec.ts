@@ -1304,3 +1304,20 @@ describe("reviewb89 composed and selected site identity", () => {
     expect(options).toStrictEqual(beforeOptions);
   });
 });
+
+
+describe("review5564 annotation operands preserve UCUM operators", () => {
+  it.each([
+    ["mg/{dose}.mL", "mg.mL"], ["mg/{dose}/mL", "mg/mL"],
+    ["mg.{dose}/mL", "mg/mL"], ["{dose}/mL", "1/mL"],
+    ["mg/({dose}.mL)", "mg/mL"], ["mg/({dose}/mL)", "mg/(1/mL)"]
+  ])("preserves the dimensional identity of %s", (code, expected) => {
+    expect(stripUcumAnnotations(code)).toBe(expected);
+    const quantity = { value: 5, system: "http://unitsofmeasure.org", code };
+    expect(getDoseQuantityUnit(quantity, false)).toBe(expected);
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: quantity }] };
+    const output = projectCanonicalCourse(importCanonicalCourse(row));
+    expect(output.fhir[0].doseAndRate?.[0].doseQuantity).toEqual(quantity);
+    expect(output.fhirNext.step![0].component[0].doseAndRate?.[0].doseQuantity).toEqual(quantity);
+  });
+});

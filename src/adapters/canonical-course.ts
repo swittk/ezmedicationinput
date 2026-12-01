@@ -20,6 +20,7 @@ import { projectNativeR5Course } from "./r5-course";
 import type {
   FhirDosage,
   FhirDayOfWeek,
+  FhirPeriodUnit,
   EventTiming,
   EzDosage,
   FhirR6Dosage,
@@ -396,13 +397,14 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
       frequencyMax: r.frequencyMax,
       period: r.period,
       periodMax: r.periodMax,
-      periodUnit: r.periodUnit,
+      // Wire literals and enum members have the same bounded period codes.
+      periodUnit: r.periodUnit as FhirPeriodUnit | undefined,
       occurrenceDuration: annotations?.occurrenceDurationRange ? undefined : r.duration ?? annotations?.occurrenceDuration,
       occurrenceDurationMax: annotations?.occurrenceDurationRange ? undefined : r.durationMax,
       occurrenceDurationRange: annotations?.occurrenceDurationRange,
       occurrenceDurationUnit: annotations?.occurrenceDurationRange ? undefined :
         r.duration === undefined && annotations?.occurrenceDuration !== undefined
-          ? annotations.occurrenceDurationUnit : r.durationUnit,
+          ? annotations.occurrenceDurationUnit : r.durationUnit as FhirPeriodUnit | undefined,
       occurrenceDurationComparator: r.duration === undefined ? annotations?.occurrenceDurationComparator : undefined,
       courseLength: r5 ? measureFromR5(r.boundsDuration as FhirQuantity) : measureFromWire(r.boundsDuration),
       courseLengthRange: rangeFromFhir(r.boundsRange),

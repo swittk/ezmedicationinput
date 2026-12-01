@@ -8,6 +8,7 @@ export {
 } from "./quantity-lexicon";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { EVENT_TIMING_TOKENS } from "../maps";
+import { FIXED_TIMING_PERIOD_SECONDS } from "../timing-summary";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
 import { shouldJoinAdjacentSourceTokens } from "../locale-detection";
@@ -363,14 +364,18 @@ export function clinicalDurationAt(
   if (value === undefined || !unit || !unitSurface) return undefined;
   const end = unitIndex + (rawUnit ? 0 : 1);
   // A repeated unit closes the lower duration daughter before TO/AND.
-  // Only matching elapsed units share this range; unrelated following
-  // quantities and administration heads retain their own constituents.
+  // Compatible elapsed units share this range without changing either
+  // authored endpoint; unrelated quantities retain their own constituents.
   if (allowRange && !qualified && quantityTokenAvailable(context, end) &&
       RANGE_CONNECTORS.has(normalizeTokenLower(context.tokens[end]))) {
     const upper = clinicalDurationAt(context, end + 1);
-    if (upper && !upper.comparator && upper.unit === unit && upper.value >= value)
-      return { value, maximum: upper.value, unit, unitSurface,
-        range: { low: { value, unit }, high: { value: upper.value, unit } }, end: upper.end };
+    const lowerSeconds = FIXED_TIMING_PERIOD_SECONDS[unit];
+    const upperSeconds = upper && FIXED_TIMING_PERIOD_SECONDS[upper.unit];
+    const maximum = upper && (upper.unit === unit ? upper.value :
+      lowerSeconds && upperSeconds ? upper.value * upperSeconds / lowerSeconds : undefined);
+    if (upper && !upper.comparator && maximum !== undefined && maximum >= value)
+      return { value, maximum, unit, unitSurface,
+        range: { low: { value, unit }, high: { value: upper.value, unit: upper.unit } }, end: upper.end };
   }
   return { value, unit, unitSurface, comparator: qualified?.comparator, end };
 }
