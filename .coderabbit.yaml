@@ -44,7 +44,7 @@ reviews:
     # Pinned upstream reference data; handwritten FHIR definitions, public
     # types and the suites checking this contract remain selected.
     - "!fhir/r6/official-snapshot1-20261113-contract.json"
-    # Beta release metadata only: package.json changes only version.
+    # Release metadata only: package.json changes only version.
     # Dependencies, scripts, exports and published-file rules are unchanged.
     # Remove this exclusion if any non-version package field changes.
     - "!package.json"
@@ -80,6 +80,9 @@ reviews:
     # Thai follow-up assertions remain in the complete local qualification;
     # reserve this review path for the changed production concept catalog.
     - "!test/thai-review-followup.spec.ts"
+    # Reserve review capacity for the procedural-context production owner.
+    # All distribution export checks remain in full local package qualification.
+    - "!test-dist/exports.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |
