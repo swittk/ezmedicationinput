@@ -23,6 +23,7 @@ import {
   DEFAULT_PRN_REASON_DEFINITIONS, findPrnReasonDefinitionByCoding, normalizePrnReasonKey
 } from "../maps";
 import { SNOMED_SYSTEM } from "../snomed";
+import { selectPreferredSiteCoding } from "../body-site-spatial";
 import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
 import type { RouteCode } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
@@ -729,14 +730,8 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     const same=routeCode===base?.route?.code&&routeText===base?.route?.text;
     result.route=Object.assign({},same?base?.route:undefined,{code:routeCode,text:routeText});
   }else result.route=undefined;
-  let targetCode:NonNullable<NonNullable<typeof a.target>["coding"]>[number]|undefined;
-  // Match the interchange decoder's site priority while retaining the full
-  // concept on the administration: a local translation is not the preferred
-  // clinical site when the same concept also supplies a SNOMED coding.
-  for(const code of a.target?.coding??[])if(code.code){
-    targetCode??=code;
-    if(code.system===SNOMED_SYSTEM){targetCode=code;break;}
-  }
+  // Retain the complete concept while sharing the interchange site selector.
+  const targetCode = selectPreferredSiteCoding(a.target);
   if(a.target){
     const changedCode=base?.site?.coding?.code!==targetCode?.code ||
       (base?.site?.coding?.system??SNOMED_SYSTEM)!==(targetCode?.system??SNOMED_SYSTEM);

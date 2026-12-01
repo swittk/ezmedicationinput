@@ -19,6 +19,7 @@ import {
 } from "../../relation-terminology";
 import unitTerminologySource from "../../unit-terminology.json";
 import instructionActionSource from "../../instruction-action-terminology.json";
+import { getMedicationInstructionAction } from "../../instruction-action-terminology";
 import instructionConceptSource from "../../instruction-concept-terminology.json";
 import adviceRulesSource from "../../advice-rules.json";
 import meaningTerminologySource from "../meaning-terminology.json";
@@ -474,6 +475,27 @@ function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: str
       return;
     }
     start = end - 3;
+  }
+  else if (result[end - 3]?.original === "." && DOSE_UNIT_CANONICALS.has(
+      (DEFAULT_UNIT_SYNONYMS[token.lower] ?? token.canonical ?? canonicalLocaleLexeme(token.lower) ?? token.lower).toLowerCase())) {
+    const head = result[end - 4], point = result[end - 3], digits = result[end - 2];
+    const contiguous = head && head.sourceEnd === point.sourceStart && point.sourceEnd === digits.sourceStart;
+    let action = contiguous
+      ? getMedicationInstructionAction(head.canonical ?? canonicalLocaleLexeme(head.lower) ?? head.lower) : undefined;
+    if (contiguous && !action) {
+      const matchesHead = (phrase: LocalePhrase) => phraseMatches(result, end - 3 - phrase.parts.length, phrase);
+      const phrase = DECLARATIVE_LOCALE_PHRASES.find(matchesHead) ?? THAI_PHRASES.find(matchesHead);
+      if (phrase) action = getMedicationInstructionAction(phrase.canonical);
+    }
+    // A registered dose head and the following dose unit license this compact
+    // leading decimal. A sentence period before independent advice stays separate.
+    const value = action?.acceptsAmount && action.definesDose
+      ? medicationNumberValue(input.slice(point.sourceStart, digits.sourceEnd)) : undefined;
+    if (value === undefined) return;
+    const numeric = fragmentToken(point, input, point.sourceStart, digits.sourceEnd, value);
+    numeric.surfaceIndices = [...new Set([...point.surfaceIndices, ...digits.surfaceIndices])];
+    result.splice(end - 3, 2, numeric);
+    return;
   }
   else if ((result[end - 3]?.original === "/" ||
       result[end - 2]?.original.startsWith("/") || result[end - 3]?.original.endsWith("/")) &&

@@ -11,6 +11,7 @@ import {
 } from "./types";
 import { objectEntries } from "./utils/object";
 import { lexInput } from "./lexer/lex";
+import { resolveBodySitePhrase } from "./body-site-grammar";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
@@ -271,7 +272,11 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
     ? new Set(lexInput(definition.text).map(token => token.canonical ?? token.lower)) : undefined;
   if (modifiers?.length && internal.siteLookupRequest?.text &&
       !modifiers.every(modifier => selectedWords?.has(modifier))) {
-    internal.siteText = internal.siteLookupRequest.text;
+    const focusedText = definition.text && [definition.text,
+      ...modifiers.filter(modifier => !selectedWords?.has(modifier))].join(" ");
+    internal.siteText = focusedText
+      ? resolveBodySitePhrase(focusedText)?.displayText ?? focusedText
+      : internal.siteLookupRequest.text;
   } else if (definition.text) {
     internal.siteText = definition.text;
   } else if (internal.siteLookupRequest?.text) {

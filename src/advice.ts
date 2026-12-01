@@ -34,15 +34,18 @@ import {
   relationHasSemanticClass
 } from "./relation-terminology";
 
-const SNOMED_SYSTEM = "http://snomed.info/sct";
+import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 
 /** Directed clinical Coding identity; presentation and Element annotations stay on their owner. */
 export function preservesAdviceCoding(selected: FhirCoding | undefined, actual: FhirCoding | undefined): boolean {
   if (!selected) return true;
-  if (!actual) return !selected.code && !selected.system && !selected.version;
-  const system = selected.system || (selected.code ? SNOMED_SYSTEM : undefined);
+  if (!actual) return !selected.code && selected.system === undefined && selected._system === undefined && !selected.version;
+  // A supplied unknown namespace constrains the actual Coding to that unresolved
+  // state; it is not the unconstrained absence of a selected identity.
+  const hasIdentity = Boolean(selected.code || selected.system !== undefined || selected._system !== undefined);
+  const system = codingSystemWithSnomedDefault(selected);
   return (!selected.code || selected.code === actual.code) &&
-    (!system || system === (actual.system || SNOMED_SYSTEM)) &&
+    (!hasIdentity || system === codingSystemWithSnomedDefault(actual)) &&
     (!selected.version || selected.version === actual.version);
 }
 

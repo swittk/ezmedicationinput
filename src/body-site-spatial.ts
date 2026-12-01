@@ -12,7 +12,7 @@ import { cloneStructuredValue } from "./stable-structure";
 import { mergeTranslationPrimitiveElement } from "./fhir-translations";
 import { quantityAnnotationExtensions } from "./fhir-quantity-operator";
 
-const SNOMED_SYSTEM = "http://snomed.info/sct";
+import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 
 export const BODY_SITE_SPATIAL_RELATION_EXTENSION_URL =
   "urn:ezmedicationinput:body-site-spatial-relation";
@@ -77,7 +77,7 @@ export function selectPreferredSiteCoding<TCoding extends FhirR6Coding>(
   let first: TCoding | undefined;
   for (const coding of site?.coding ?? []) {
     if (!coding.code) continue;
-    if (coding.system === SNOMED_SYSTEM) return coding;
+    if (codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM) return coding;
     first ??= coding;
   }
   return first;

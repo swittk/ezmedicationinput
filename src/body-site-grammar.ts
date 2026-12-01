@@ -272,11 +272,11 @@ function modifiedBodySiteDefinition(
     if (!allowAttributiveInheritance && !prefix.every(word => BODY_SITE_POSTPOSITIVE_MODIFIERS.has(word))) continue;
     const head = words.slice(start, end).join(" ");
     let definition = lookupDefinitionForCanonical(head, customSiteMap);
-    if (!definition) {
-      // The strictly shorter, focus-free constituent can have a composed site
-      // identity even when it has no whole-phrase dictionary entry.
+    if (!definition?.spatialRelation) {
+      // Focus modifies the complete anatomical head, including a coded alias;
+      // keep the head's relation and target independent of its displayed focus.
       const composed = resolveBodySiteLexeme(head, customSiteMap);
-      if (composed?.features.kind === "partitive" && composed.features.attributive && composed.spatialRelation) definition = {
+      if (composed?.features.kind === "partitive" && composed.spatialRelation) definition = {
         ...composed.definition,
         spatialRelation: { ...composed.spatialRelation, sourceText: canonical }
       };

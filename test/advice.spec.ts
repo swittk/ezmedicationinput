@@ -22,7 +22,7 @@ import {
   type AdviceFrame, type CanonicalSigClause, type CanonicalInstructionGraph
 } from "../src/types";
 import type { CanonicalCourse } from "../src/canonical/course";
-import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
@@ -2161,5 +2161,37 @@ describe("review a8e coadministration restriction", () => {
       expect(input).toEqual(before);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(sig);
+  });
+});
+
+
+describe("reviewd548 warning system identity", () => {
+  it.each(["unknown-selected", "unknown-actual", "legacy", "explicit"])(
+    "keeps independently supplied warning namespace facts (%s)", kind => {
+    const base = parseInstructionActions("Do not chew")[0];
+    const annotation = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };
+    const annotated = { ...base, predicate: { ...base.predicate, codings: base.predicate.codings?.map(coding =>
+      coding.system === SNOMED_SYSTEM ? { ...coding, system: undefined, _system: annotation } : coding) } };
+    const legacy = { ...base, predicate: { ...base.predicate, codings: base.predicate.codings?.map(coding =>
+      coding.system === SNOMED_SYSTEM ? { ...coding, system: undefined } : coding) } };
+    const selected = kind === "unknown-selected" ? annotated : kind === "legacy" ? legacy : base;
+    const actual = kind === "unknown-actual" ? annotated : base;
+    const graph = (frame: AdviceFrame) => buildInstructionGraphExtension({
+      sourceText: "Do not chew", sourceLocale: "en", actions: [frame]
+    })!;
+    const row = { extension: [graph(actual)], additionalInstruction: [{ text: "Do not chew", extension: [graph(selected)] }] };
+    const course = importCanonicalCourse(row);
+    for (const input of [row, course, projectCanonicalCourse(course).fhirNext]) {
+      const before = JSON.stringify(input), projected = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      const warnings = projected.additionalInstruction ?? [];
+      expect(warnings).toHaveLength(kind.startsWith("unknown") ? 2 : 1);
+      const coded = warnings.map(warning => parseInstructionGraphExtension(warning.extension ?? [])!.actions[0].predicate.codings!);
+      if (kind.startsWith("unknown")) {
+        expect(coded.some(codings => codings.some(coding => coding._system))).toBe(true);
+        expect(coded.some(codings => codings.some(coding => coding.system === SNOMED_SYSTEM))).toBe(true);
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Do not chew.");
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 });

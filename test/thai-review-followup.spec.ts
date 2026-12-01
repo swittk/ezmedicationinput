@@ -818,7 +818,7 @@ describe("review89 followup fresh clinical wording", () => {
       for (const realizationMode of ["normalized", "roundtrip"] as const) {
         const preview = formatSig(input, "long", { locale, realizationMode });
         expect(preview).toContain(text);
-        expect(preview).toContain("20");
+        expect(preview).toMatch(/20 (?:mg|มิลลิกรัม)/u);
         expect(preview).toContain(locale === "en" ? "Inject" : "ฉีด");
         expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].route?.text).toBe(text);
       }
@@ -831,7 +831,7 @@ describe("review89 followup fresh clinical wording", () => {
     for (const input of wireInputs(parsed.fhirNext)) for (const locale of ["en", "th"]) {
       const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
       expect(preview).toContain(technique);
-      expect(preview).toContain("20");
+      expect(preview).toMatch(/20 (?:mg|มิลลิกรัม)/u);
       expect(preview).toContain(locale === "en" ? "once daily" : "วันละครั้ง");
     }
   });
@@ -971,5 +971,44 @@ describe("review65 route qualifier and Thai clock fidelity", () => {
         .toEqual([clock, "20:15:45"]);
     }
     expect(JSON.stringify(wire)).toBe(before);
+  });
+});
+
+
+describe("reviewd548 Thai quantity and route identity", () => {
+  it.each(["กิน.๕ เม็ด", "รับประทาน.๕เม็ด", "กิน .๕ เม็ด", "ครั้งละ.๕เม็ด"])(
+    "retains the half-tablet dose in %s", source => {
+    const parsed = parsePublicSig(source + " วันละครั้ง", { locale: "th" });
+    expect(parsed.input).toBe(source + " วันละครั้ง");
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 0.5, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("0.5 เม็ด");
+    }
+  });
+  it("keeps the sentence boundary before independent Thai advice", () => {
+    const parsed = parsePublicSig("กิน 1 เม็ด. ห้ามขับรถ", { locale: "th" });
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(parsed.longText).toContain("1 เม็ด. งดขับรถ.");
+  });
+  it.each(["unknown", "explicit", "legacy", "local"])("preserves the %s route system without inferring an unknown namespace", kind => {
+    const annotation = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };
+    const coding = { code: "26643006", ...(kind === "unknown" ? { _system: annotation }
+      : kind === "explicit" ? { system: SNOMED } : kind === "local" ? { system: "urn:clinic:route" } : {}) };
+    const row: FhirDosage = { route: { coding: [coding] }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+    const course = importCanonicalCourse(row);
+    for (const input of [row, course, projectCanonicalCourse(course).fhirNext]) {
+      const before = JSON.stringify(input);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].route?.coding).toEqual([coding]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe(kind === "unknown" || kind === "local" ? "Use 1 tablet." : "Take 1 tablet orally.");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("prefers an explicit route over legacy shorthand without rewriting either coding", () => {
+    const route = { coding: [{ code: "26643006" }, { system: SNOMED, code: "47625008" }] };
+    const row = { route, doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }] };
+    expect(formatSig(row, "long", { locale: "en", realizationMode: "normalized" })).toBe("Inject 1 mL intravenously.");
+    expect(projectCanonicalCourse(importCanonicalCourse(row)).fhir[0].route).toEqual(route);
   });
 });

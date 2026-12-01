@@ -4,6 +4,7 @@ import {
   EventTiming,
   FhirDayOfWeek,
   type FhirCoding,
+  type FhirR6Coding,
   FhirPeriodUnit,
   PrnReasonDefinition,
   RouteCode,
@@ -16,7 +17,8 @@ import {
   SNOMED_CT_LEFT_QUALIFIER_DISPLAY,
   SNOMED_CT_RIGHT_QUALIFIER_CODE,
   SNOMED_CT_RIGHT_QUALIFIER_DISPLAY,
-  SNOMED_SYSTEM
+  SNOMED_SYSTEM,
+  codingSystemWithSnomedDefault
 } from "./snomed";
 import { buildSnomedBodySiteLateralityPostcoordinationCode } from "./snomed-postcoordination";
 import {
@@ -62,10 +64,10 @@ export const ROUTE_BY_SNOMED = objectFromEntries(
 ) as Record<SNOMEDCTRouteCodes, RouteCode>;
 
 /** Prefer the first explicitly identified route; keep a systemless legacy fallback. */
-export function routeCodeFromCodings(codings: readonly Pick<FhirCoding, "system" | "code">[] | undefined): RouteCode | undefined {
+export function routeCodeFromCodings(codings: readonly Pick<FhirCoding | FhirR6Coding, "system" | "_system" | "code">[] | undefined): RouteCode | undefined {
   let fallback: RouteCode | undefined;
   for (const coding of codings ?? []) {
-    if (!coding.code || coding.system && coding.system !== SNOMED_SYSTEM) continue;
+    if (!coding.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) continue;
     const route = ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes];
     if (!route) continue;
     if (coding.system === SNOMED_SYSTEM) return route;
@@ -499,6 +501,33 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "1162715001", display: "All teeth" }, routeHint: RouteCode["Topical route"] }
     },
     {
+      names: ["upper arm"],
+      definition: {
+        coding: { code: "40983000", display: "Upper arm structure" },
+        text: "upper arm",
+        i18n: { th: "ต้นแขน" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["left upper arm"],
+      definition: {
+        coding: { code: "368208006", display: "Left upper arm structure" },
+        text: "left upper arm",
+        i18n: { th: "ต้นแขนซ้าย" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["right upper arm"],
+      definition: {
+        coding: { code: "368209003", display: "Right upper arm" },
+        text: "right upper arm",
+        i18n: { th: "ต้นแขนขวา" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
       names: ["arm", "แขน"],
       definition: {
         coding: { code: "40983000", display: "Upper arm structure" },
@@ -526,38 +555,11 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["upper arm"],
-      definition: {
-        coding: { code: "40983000", display: "Upper arm structure" },
-        text: "upper arm",
-        i18n: { th: "ต้นแขน" },
-        routeHint: RouteCode["Topical route"]
-      }
-    },
-    {
       names: ["entire upper arm"],
       definition: {
         coding: { code: "302538001", display: "Entire upper arm" },
         text: "entire upper arm",
         i18n: { th: "ต้นแขนทั้งหมด" },
-        routeHint: RouteCode["Topical route"]
-      }
-    },
-    {
-      names: ["left upper arm"],
-      definition: {
-        coding: { code: "368208006", display: "Left upper arm structure" },
-        text: "left upper arm",
-        i18n: { th: "ต้นแขนซ้าย" },
-        routeHint: RouteCode["Topical route"]
-      }
-    },
-    {
-      names: ["right upper arm"],
-      definition: {
-        coding: { code: "368209003", display: "Right upper arm" },
-        text: "right upper arm",
-        i18n: { th: "ต้นแขนขวา" },
         routeHint: RouteCode["Topical route"]
       }
     },

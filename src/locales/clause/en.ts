@@ -775,7 +775,7 @@ function formatSite(
 ): string | undefined {
   let text = clause.site?.text?.trim();
   const spatial = clause.site?.spatialRelation;
-  const targetText = (spatial?.targetText ?? spatial?.targetCoding?.display)?.trim();
+  const targetText = (spatial ? resolveBodySiteSpatialTargetText(spatial) : undefined)?.trim();
   const spatialSite = renderSpatialSiteEnglish(spatial, grammar, clause.site?.administrationTargetCount, words);
   if (!text || targetText && text.toLowerCase() === targetText.toLowerCase() ||
       spatialSite && text.toLowerCase() === spatialSite.toLowerCase()) {
