@@ -1032,6 +1032,128 @@ export function formatCanonicalAdministration(
   );
 }
 
+/** Keep a stage's policy and heading together, including member-derived windows. */
+function formatStageScope(
+  rendered: string, oneOrCourse: CanonicalCourse, index: number,
+  window: ReturnType<typeof previewCourseWindows>["windows"][number],
+  words: CourseLanguage, cycleStart: string | undefined, customFormatter: boolean
+): string {
+  const step = oneOrCourse.stages[index];
+  const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = window;
+  const displayEnd = datedEnd ? undefined : step.end;
+  if (step.safety)
+    rendered = appendDoseLimits(rendered, step.safety.limits, words, "stage", step.safety.ifExceeded, customFormatter);
+  if (!rendered.trim() && !step.start && !step.end && step.count === undefined && !step.countUnresolved) return "";
+  let timing = "";
+  let timingRequiresReview = false;
+  const previous = !step.start && !choiceDependentStart && !datedStart && index > 0
+    ? oneOrCourse.stages[index - 1] : undefined;
+  const inheritedStart = previous && !previous.countUnresolved && (previous.count === undefined || previous.count === 1)
+    ? treatmentStepOffsetQuantity(previous.end) : undefined;
+  if (step.start || displayEnd || index > 0) {
+    const reversedWindow = startAnchor === endAnchor &&
+      startDays !== undefined && endDays !== undefined && endDays <= startDays;
+    if (
+      (step.start && startDays === undefined) ||
+      (inheritedStart && startDays === undefined) ||
+      (displayEnd && endDays === undefined) ||
+      reversedWindow
+    ) {
+      // Unsupported event anchors must stay visible instead of becoming
+      // an unconditional dose when the original source text is absent.
+      const startQuantity = step.start
+        ? treatmentStepOffsetQuantity(step.start)
+        : index === 0 && !datedStart
+        ? { value: 0, unit: "d" }
+        : startDays !== undefined
+        ? { value: startDays, unit: "d" }
+        : inheritedStart;
+      const endQuantity = treatmentStepOffsetQuantity(displayEnd);
+      if (
+        (!step.start || startQuantity) &&
+        (!displayEnd || endQuantity) &&
+        !reversedWindow
+      ) {
+        timing = formatCalendarStepWindow(startQuantity, endQuantity, words, startAnchor, endAnchor, cycleStart);
+        if (index > 0 && !step.start && !startQuantity)
+          timing = words.afterPreviousPhase + "; " + timing;
+      } else {
+        const startRange = treatmentBoundaryRangeText(step.start, words, cycleStart);
+        const endRange = treatmentBoundaryRangeText(displayEnd, words, cycleStart);
+        if ((startRange || !step.start || startQuantity) &&
+            (endRange || !displayEnd || endQuantity) && (startRange || endRange)) {
+          timing = words.calendarWindow(startRange ?? courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart), endRange ?? courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart));
+          if (index > 0 && !step.start && !startQuantity)
+            timing = words.afterPreviousPhase + "; " + timing;
+        } else {
+          // Current structured bounds own the window. Descriptive source is
+          // a fallback, and each side is a point rather than an open window.
+          const start = startRange ?? boundaryEventText(step.start, words, cycleStart) ??
+            courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart) ?? step.start?.description;
+          const end = endRange ?? boundaryEventText(displayEnd, words, cycleStart) ??
+            courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart) ?? displayEnd?.description;
+          const contextualStart = index > 0 && isPreviousPhaseAnchor(step.start?.anchor);
+          const contextualEnd = index > 0 && isPreviousPhaseAnchor(displayEnd?.anchor);
+          const unresolvedEnd = Boolean(displayEnd && !end);
+          const window = unresolvedEnd ? [start, words.reviewTiming(undefined, "end")].filter(Boolean).join("; ")
+            : words.calendarWindow(start, end);
+          timingRequiresReview = !unresolvedEnd && !((contextualStart || contextualEnd) &&
+            (!step.start || startQuantity || startRange || contextualStart) &&
+            (!displayEnd || endQuantity || endRange || contextualEnd));
+          timing = timingRequiresReview ? words.reviewTiming(window || undefined) : window;
+          if (index > 0 && !step.start && !startQuantity)
+            timing = words.afterPreviousPhase + "; " + timing;
+        }
+      }
+    } else if (startAnchor === "treatment-day-start" &&
+        (endAnchor === undefined || endAnchor === "treatment-day-start")) {
+      timing = endDays !== undefined && startDays !== undefined
+        ? words.dayRange(startDays + 1, endDays)
+        : startDays !== undefined ? words.fromDay(startDays + 1)
+        : endDays !== undefined ? words.throughDay(endDays) : "";
+      if (index > 0 && !step.start && startDays === undefined)
+        timing = timing ? words.afterPreviousPhase + "; " + timing : words.afterPreviousPhase;
+    } else if (startDays !== undefined || endDays !== undefined) {
+      timing = formatCalendarStepWindow(
+        startDays === undefined ? undefined : { value: startDays, code: "d" },
+        endDays === undefined ? undefined : { value: endDays, code: "d" },
+        words, startAnchor, endAnchor, cycleStart
+      );
+      if (index > 0 && !step.start && startDays === undefined)
+        timing = words.afterPreviousPhase + "; " + timing;
+    } else if (index > 0) {
+      // The next phase is ordered even when its predecessor has no exact
+      // end; displaying it without this context would make it immediate.
+      timing = inheritedStart
+        ? formatCalendarStepWindow(inheritedStart, undefined, words, previous?.end?.anchor, undefined, cycleStart)
+        : words.afterPreviousPhase;
+    }
+  }
+  // A successor can finish this stage before any open-ended continuation.
+  // Show the known origin as a point; do not invent an end that could
+  // contradict the member's earlier duration/count completion.
+  if (!displayEnd && index + 1 < oneOrCourse.stages.length &&
+      (index > 0 || !isPreviousPhaseAnchor(step.start?.anchor))) {
+    const quantity = step.start ? treatmentStepOffsetQuantity(step.start)
+      : startDays === undefined ? inheritedStart : { value: startDays, unit: "d" };
+    const point = treatmentBoundaryRangeText(step.start, words, cycleStart) ??
+      courseBoundaryPoint(quantity, startAnchor ?? previous?.end?.anchor, words, cycleStart) ??
+      boundaryEventText(step.start, words, cycleStart);
+    if (point) timing = timingRequiresReview ? words.reviewTiming(point) : point;
+  }
+  if (datedEnd && step.end) {
+    const point = treatmentBoundaryRangeText(step.end, words, cycleStart) ??
+      courseBoundaryPoint(treatmentStepOffsetQuantity(step.end), step.end.anchor, words, cycleStart) ??
+      boundaryEventText(step.end, words, cycleStart);
+    const limit = point ? words.upTo(point) : words.reviewTiming(step.end.description, "end");
+    timing = timing ? timing + "; " + limit : limit;
+  }
+  const stageCount = step.countUnresolved ? words.unresolvedPhaseCount
+    : step.count !== undefined ? words.phaseCount(step.count) : "";
+  const heading = [timing, stageCount].filter(Boolean).join("; ");
+  return rendered.trim() ? heading ? `${heading}: ${rendered}` : rendered : heading;
+}
+
 export function formatCanonicalCourse(
   oneOrCourse: CanonicalCourse,
   style: "short" | "long" = "long",
@@ -1070,9 +1192,20 @@ export function formatCanonicalCourse(
   const words = environment.words;
   const tracks = independentTrackCourses(oneOrCourse);
   if (tracks) {
-    const trackText = tracks.map(track => formatCanonicalCourse(track, style, options, compiled)).join(options?.separator ?? words.stageSeparator);
+    const policies: string[] = [];
+    if (oneOrCourse.stages.some(stage => stage.safety)) {
+      // The original stage owns one policy across its independent tracks.
+      // Its administrations still supply inferred phase boundaries here.
+      const { windows } = previewCourseWindows(oneOrCourse, previewChoiceGroups(oneOrCourse));
+      for (let index = 0; index < oneOrCourse.stages.length; index++)
+        if (oneOrCourse.stages[index].safety) policies.push(formatStageScope("", oneOrCourse, index,
+          windows[index], words, oneOrCourse.cycleInterval ? words.cycleStart : undefined, customFormatter));
+      // These stage objects are already-owned display views, not source stages.
+      for (const track of tracks) for (const stage of track.stages) delete stage.safety;
+    }
+    const trackText = tracks.map(track => formatCanonicalCourse(track, style, options, compiled)).join(options?.separator ?? words.allSeparator);
     const repetition = formatCourseRepetition(oneOrCourse, words);
-    const rendered = repetition ? trackText + " " + repetition : trackText;
+    const rendered = [trackText, ...policies, repetition].filter(Boolean).join(" ");
     const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, words, "course", oneOrCourse.safety?.ifExceeded, customFormatter);
     const headerDirections = (!sourceReplayAllowed || authored?.displayText !== undefined) &&
       headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction) ? headerInstruction : undefined;
@@ -1479,118 +1612,8 @@ export function formatCanonicalCourse(
       customFormatter,
       environment.localization
     );
-    if (step.safety)
-      rendered = appendDoseLimits(rendered, step.safety.limits, words, "stage", step.safety.ifExceeded, customFormatter);
-    if (!rendered.trim() && !step.start && !step.end && step.count === undefined && !step.countUnresolved) continue;
-    let timing = "";
-    let timingRequiresReview = false;
-    const previous = !step.start && !choiceDependentStart && !datedStart && index > 0
-      ? oneOrCourse.stages[index - 1] : undefined;
-    const inheritedStart = previous && !previous.countUnresolved && (previous.count === undefined || previous.count === 1)
-      ? treatmentStepOffsetQuantity(previous.end) : undefined;
-    if (step.start || displayEnd || index > 0) {
-      const reversedWindow = startAnchor === endAnchor &&
-        startDays !== undefined && endDays !== undefined && endDays <= startDays;
-      if (
-        (step.start && startDays === undefined) ||
-        (inheritedStart && startDays === undefined) ||
-        (displayEnd && endDays === undefined) ||
-        reversedWindow
-      ) {
-        // Unsupported event anchors must stay visible instead of becoming
-        // an unconditional dose when the original source text is absent.
-        const startQuantity = step.start
-          ? treatmentStepOffsetQuantity(step.start)
-          : index === 0 && !datedStart
-          ? { value: 0, unit: "d" }
-          : startDays !== undefined
-          ? { value: startDays, unit: "d" }
-          : inheritedStart;
-        const endQuantity = treatmentStepOffsetQuantity(displayEnd);
-        if (
-          (!step.start || startQuantity) &&
-          (!displayEnd || endQuantity) &&
-          !reversedWindow
-        ) {
-          timing = formatCalendarStepWindow(startQuantity, endQuantity, words, startAnchor, endAnchor, cycleStart);
-          if (index > 0 && !step.start && !startQuantity)
-            timing = words.afterPreviousPhase + "; " + timing;
-        } else {
-          const startRange = treatmentBoundaryRangeText(step.start, words, cycleStart);
-          const endRange = treatmentBoundaryRangeText(displayEnd, words, cycleStart);
-          if ((startRange || !step.start || startQuantity) &&
-              (endRange || !displayEnd || endQuantity) && (startRange || endRange)) {
-            timing = words.calendarWindow(startRange ?? courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart), endRange ?? courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart));
-            if (index > 0 && !step.start && !startQuantity)
-              timing = words.afterPreviousPhase + "; " + timing;
-          } else {
-            // Current structured bounds own the window. Descriptive source is
-            // a fallback, and each side is a point rather than an open window.
-            const start = startRange ?? boundaryEventText(step.start, words, cycleStart) ??
-              courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart) ?? step.start?.description;
-            const end = endRange ?? boundaryEventText(displayEnd, words, cycleStart) ??
-              courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart) ?? displayEnd?.description;
-            const contextualStart = index > 0 && isPreviousPhaseAnchor(step.start?.anchor);
-            const contextualEnd = index > 0 && isPreviousPhaseAnchor(displayEnd?.anchor);
-            const unresolvedEnd = Boolean(displayEnd && !end);
-            const window = unresolvedEnd ? [start, words.reviewTiming(undefined, "end")].filter(Boolean).join("; ")
-              : words.calendarWindow(start, end);
-            timingRequiresReview = !unresolvedEnd && !((contextualStart || contextualEnd) &&
-              (!step.start || startQuantity || startRange || contextualStart) &&
-              (!displayEnd || endQuantity || endRange || contextualEnd));
-            timing = timingRequiresReview ? words.reviewTiming(window || undefined) : window;
-            if (index > 0 && !step.start && !startQuantity)
-              timing = words.afterPreviousPhase + "; " + timing;
-          }
-        }
-      } else if (startAnchor === "treatment-day-start" &&
-          (endAnchor === undefined || endAnchor === "treatment-day-start")) {
-        timing = endDays !== undefined && startDays !== undefined
-          ? words.dayRange(startDays + 1, endDays)
-          : startDays !== undefined ? words.fromDay(startDays + 1)
-          : endDays !== undefined ? words.throughDay(endDays) : "";
-        if (index > 0 && !step.start && startDays === undefined)
-          timing = timing ? words.afterPreviousPhase + "; " + timing : words.afterPreviousPhase;
-      } else if (startDays !== undefined || endDays !== undefined) {
-        timing = formatCalendarStepWindow(
-          startDays === undefined ? undefined : { value: startDays, code: "d" },
-          endDays === undefined ? undefined : { value: endDays, code: "d" },
-          words, startAnchor, endAnchor, cycleStart
-        );
-        if (index > 0 && !step.start && startDays === undefined)
-          timing = words.afterPreviousPhase + "; " + timing;
-      } else if (index > 0) {
-        // The next phase is ordered even when its predecessor has no exact
-        // end; displaying it without this context would make it immediate.
-        timing = inheritedStart
-          ? formatCalendarStepWindow(inheritedStart, undefined, words, previous?.end?.anchor, undefined, cycleStart)
-          : words.afterPreviousPhase;
-      }
-    }
-    // A successor can finish this stage before any open-ended continuation.
-    // Show the known origin as a point; do not invent an end that could
-    // contradict the member's earlier duration/count completion.
-    if (!displayEnd && index + 1 < oneOrCourse.stages.length &&
-        (index > 0 || !isPreviousPhaseAnchor(step.start?.anchor))) {
-      const quantity = step.start ? treatmentStepOffsetQuantity(step.start)
-        : startDays === undefined ? inheritedStart : { value: startDays, unit: "d" };
-      const point = treatmentBoundaryRangeText(step.start, words, cycleStart) ??
-        courseBoundaryPoint(quantity, startAnchor ?? previous?.end?.anchor, words, cycleStart) ??
-        boundaryEventText(step.start, words, cycleStart);
-      if (point) timing = timingRequiresReview ? words.reviewTiming(point) : point;
-    }
-    if (datedEnd && step.end) {
-      const point = treatmentBoundaryRangeText(step.end, words, cycleStart) ??
-        courseBoundaryPoint(treatmentStepOffsetQuantity(step.end), step.end.anchor, words, cycleStart) ??
-        boundaryEventText(step.end, words, cycleStart);
-      const limit = point ? words.upTo(point) : words.reviewTiming(step.end.description, "end");
-      timing = timing ? timing + "; " + limit : limit;
-    }
-    const stageCount = step.countUnresolved ? words.unresolvedPhaseCount
-      : step.count !== undefined ? words.phaseCount(step.count) : "";
-    const heading = [timing, stageCount].filter(Boolean).join("; ");
-    if (rendered.trim()) stages.push(heading ? `${heading}: ${rendered}` : rendered);
-    else if (heading) stages.push(heading);
+    const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], words, cycleStart, customFormatter);
+    if (scoped) stages.push(scoped);
   }
   const pauseText = (pause: { start: number; end: number }, anchor: CanonicalBoundary["anchor"] | undefined): string =>
     anchor === "treatment-day-start"

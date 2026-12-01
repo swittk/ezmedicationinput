@@ -10192,3 +10192,80 @@ describe("review73ba observation condition identity", () => {
     expect(input).toEqual(before);
   });
 });
+
+
+describe("review73ba scoped track preview ownership", () => {
+  const boundary = (value: number) => ({ contextCode: { coding: [{
+    system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start"
+  }] }, offsetDuration: { value, unit: "days", code: "d", system: "http://unitsofmeasure.org" } });
+  const fixture = (cycles = true, policy = true): FhirR6DosageInstruction => ({
+    ...(cycles ? { modifierExtension: [{ url: COURSE_TRACK_CYCLE_EXTENSION_URL, extension: [
+      { url: "interval", valueQuantity: { value: 28, unit: "days", code: "d", system: "http://unitsofmeasure.org" } },
+      { url: "sourceMember", valueInteger: 0 }, { url: "count", valueInteger: 3 }
+    ] }] } : {}),
+    step: [{
+      ...(policy ? { safety: { doseLimit: [{ scope: "period", valueQuantity: { value: 8, unit: "drop" },
+        period: { value: 1, unit: "day", code: "d", system: "http://unitsofmeasure.org" } }] } } : {}),
+      component: [0, 1].map(member => ({
+        modifierExtension: [{ url: PARALLEL_COMPONENT_PHASE_ORIGIN_URL, extension: [{ url: "sourceMember", valueInteger: member }] }],
+        doseAndRate: [{ doseQuantity: { value: member + 1, unit: "drop" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+          timeOfDay: [member ? "20:00:00" : "08:00:00"], boundsDuration: { value: member ? 21 : 5, unit: "days", code: "d" } } },
+        safety: { doseLimit: [{ scope: "administration", valueQuantity: { value: member + 2, unit: "drop" } }] }
+      }))
+    }]
+  });
+  const views = (input: FhirR6DosageInstruction) => {
+    const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    return [input, native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))];
+  };
+  it.each([["en", "Within this stage: "], ["th", "ในขั้นตอนนี้: "]] as const)(
+    "renders one original shared stage policy across its tracks in %s", (locale, label) => {
+      const input = fixture(), before = structuredClone(input);
+      for (const view of views(input)) {
+        const text = formatSig(view, "long", { locale, realizationMode: "normalized" });
+        expect(text.split(label).length - 1).toBe(1);
+        const projected = projectCanonicalCourse(importCanonicalCourse(view)).fhirNext;
+        // The established single-step wire writer lifts safety to the root,
+        // retaining the original stage owner for import.
+        expect(projected.safety).toStrictEqual(input.step[0].safety);
+        expect(importCanonicalCourse(projected).stages[0].safety)
+          .toStrictEqual(importCanonicalCourse(input).stages[0].safety);
+        expect(projected.step[0].component.map(member => member.safety)).toStrictEqual(input.step[0].component.map(member => member.safety));
+      }
+      expect(input).toStrictEqual(before);
+    });
+  it("keeps each original stage's shared policy with its original boundary", () => {
+    const input = fixture();
+    input.step[0].end = boundary(7);
+    input.step.push({ start: boundary(7), end: boundary(21), component: structuredClone(input.step[0].component),
+      safety: { doseLimit: [{ scope: "period", valueQuantity: { value: 6, unit: "drop" }, period: { value: 1, unit: "day", code: "d" } }] } });
+    for (const view of views(input)) {
+      const text = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.split("Within this stage: ").length - 1).toBe(2);
+      expect(text).toMatch(/7 days[^.]*Within this stage: [^.]*8 drop/u);
+      expect(text).toMatch(/21 days[^.]*Within this stage: [^.]*6 drop/u);
+      expect(projectCanonicalCourse(importCanonicalCourse(view)).fhirNext.step.map(stage => stage.safety))
+        .toStrictEqual(input.step.map(stage => stage.safety));
+    }
+  });
+  it.each([["en", " and ", " then "], ["th", " และ ", " จากนั้น "]] as const)(
+    "coordinates concurrent tracks in %s and respects an explicit separator", (locale, parallel, sequential) => {
+      for (const view of views(fixture(true, false))) {
+        const text = formatSig(view, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(parallel);
+        expect(text).not.toContain(sequential);
+        expect(formatSig(view, "long", { locale, realizationMode: "normalized", separator: " | " })).toContain(" | ");
+      }
+    });
+  it.each(["short", "long"] as const)("keeps the scoped cycle in the imported %s batch preview", style => {
+    const batch = fromFhir(fixture(true, false), { locale: "en" });
+    expect(formatParseBatch(batch, style, " | ")).toBe(style === "short" ? batch.shortText : batch.longText);
+    expect(formatParseBatch(batch, style)).toContain("28 days");
+    expect(formatParseBatch(batch, style)).toContain("3 cycles");
+  });
+  it("keeps ordinary item joining and its explicit batch separator", () => {
+    const batch = fromFhir(fixture(false, false), { locale: "en" });
+    expect(formatParseBatch(batch, "long", " | ")).toBe(batch.items.map(item => item.longText).join(" | "));
+  });
+});

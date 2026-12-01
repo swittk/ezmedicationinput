@@ -1373,7 +1373,7 @@ function formatParseBatchContents(
   if(importedBatchesWithHeaderDirections.has(batch)||
       course?.provenance?.format==="r6"&&course.instruction&&whole===course.instruction)return whole;
   if(steps&&steps.length>1)return whole;
-  if(batch.fhirNext.repeatCycle||batch.fhirNext.safety||course?.cycleCount!==undefined||course?.cycleCountUnresolved)
+  if(batch.fhirNext.repeatCycle||batch.fhirNext.safety||course?.cycleCount!==undefined||course?.cycleCountUnresolved||course?.trackCycles?.length)
     return style==="short"?batch.shortText:batch.longText;
   for(const step of steps??[])if(step.start||step.end||step.count!==undefined||
       "countUnresolved" in step&&step.countUnresolved||step.safety)
