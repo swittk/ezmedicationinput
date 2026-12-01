@@ -6700,3 +6700,63 @@ describe("reviewd1 independent track cycles", () => {
     }
   });
 });
+
+
+describe("calendar-conditioned dated replacement continuity", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
+  it.each([undefined, "2027-01-09"])("keeps an open predecessor when no successor day is admitted (%s)", firstDay => {
+    const parsed = parseSig("Take 1 tablet daily at 08:00, then starting 5 January 2027 take 2 tablets daily at 20:00 for 3 days only if it is a dialysis day");
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-05T00:00:00Z", timeZone: "UTC",
+      evaluateCondition: (_condition: unknown, at: string) => firstDay !== undefined && at.slice(0, 10) >= firstDay };
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(nextDueDoses(dosage, { ...query, limit: 3 })).toEqual([
+        "2027-01-05T08:00:00+00:00", "2027-01-06T08:00:00+00:00", "2027-01-07T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 3, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: 3, unit: "tab" });
+    }
+  });
+
+  it("does not extend an exhausted finite predecessor to bridge a rejected successor day", () => {
+    const parsed = parseSig("Take 1 tablet daily at 08:00 for 4 doses, then starting 5 January 2027 take 2 tablets daily at 20:00 for 3 days only if it is a dialysis day");
+    const course = parsed.meta.canonical.course!;
+    expect(course.stages[0].administrations[0].schedule?.recurrence?.count).toBe(4);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+      evaluateCondition: (_condition: unknown, at: string) => at.slice(0, 10) >= "2027-01-06" };
+    for (const dosage of [course, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(nextDueDoses(dosage, { ...query, limit: 10 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00", "2027-01-03T08:00:00+00:00",
+        "2027-01-04T08:00:00+00:00", "2027-01-06T20:00:00+00:00", "2027-01-07T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...query, from: "2027-01-05T00:00:00Z",
+        durationValue: 1, durationUnit: Unit.Day })).toMatchObject({ totalUnits: 0 });
+      expect(calculateTotalUnits({ dosage, ...query, from: "2027-01-05T00:00:00Z",
+        durationValue: 3, durationUnit: Unit.Day })).toMatchObject({ totalUnits: 4, unit: "tab" });
+    }
+  });
+
+  it.each([5, 6])("keeps the predecessor until the first eligible successor day %s", firstDay => {
+    const source = "Take 1 tablet daily at 08:00, then starting 5 January 2027 take 2 tablets daily at 20:00 for 3 days only if it is a dialysis day";
+    const parsed = parseSig(source), course = parsed.meta.canonical.course!;
+    const predicate = course.stages[1].administrations[0].calendarPredicate;
+    expect(predicate).toBeDefined();
+    expect(course.stages[1].administrations[0].predicate).toEqual(predicate);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+      evaluateCondition: (_condition: unknown, at: string) => at.slice(0, 10) >= "2027-01-0" + firstDay };
+    const expected = Array.from({ length: firstDay }, (_, index) => "2027-01-0" + (index + 1) + "T08:00:00+00:00")
+      .concat(Array.from({ length: 8 - firstDay }, (_, index) => "2027-01-0" + (firstDay + index) + "T20:00:00+00:00"));
+    for (const dosage of [course, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(dosage);
+      const due = nextDueDoses(dosage, { ...query, limit: 10 });
+      expect(due, JSON.stringify(due)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage, ...query, from: "2027-01-05T00:00:00Z",
+        durationValue: 3, durationUnit: Unit.Day })).toMatchObject({ totalUnits: firstDay === 5 ? 7 : 6, unit: "tab" });
+      const successor = importCanonicalCourse(dosage).stages[1].administrations[0];
+      expect(successor.calendarPredicate).toEqual(predicate);
+      expect(successor.schedule?.recurrence?.calendarWindow?.start).toBe("2027-01-05");
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+    expect(course.stages[0].administrations[0].schedule?.recurrence?.calendarWindow?.end).toBeUndefined();
+  });
+});

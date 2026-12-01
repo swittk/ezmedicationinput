@@ -3210,12 +3210,17 @@ function datedSuccessorBoundary(
   let recurrence = successor.schedule?.recurrence;
   const displacement = (getAdministrationOffsetMinutes(successor) ?? 0) * 60000;
   let bounds = recurrence?.calendarWindow?.start ? resolveRepeatBoundsPeriod(recurrence, zone, displacement) : undefined;
-  if (!administrationHasDatedStart(successor, bounds?.nominalStart, selectedEvent) &&
-      !administrationHasDatedSelectedStart(successor, bounds?.nominalStart, selectedEvent)) {
+  // A source-certified day condition defers admission, not the authored
+  // calendar facts. Resolve its first eligible occurrence with the ordinary
+  // scheduler below; changing clinical guards retain structural ownership.
+  const structural = successor.calendarPredicate
+    ? { ...successor, predicate: undefined, calendarPredicate: undefined } : successor;
+  if (!administrationHasDatedStart(structural, bounds?.nominalStart, selectedEvent) &&
+      !administrationHasDatedSelectedStart(structural, bounds?.nominalStart, selectedEvent)) {
     // A selected same-track calendar cut may be carried by a date list.
     // Its day boundary is already owned by that dependency, not by a clock
     // inferred from the event or by the predecessor's administration delay.
-    if (!successor.phasePredecessors?.length) return undefined;
+    if (!successor.phasePredecessors?.length || successor.calendarPredicate) return undefined;
     let start: Date | null = null;
     for (const event of successor.schedule?.explicitEvents ?? []) {
       if (event.length < 10) return undefined;
@@ -3238,12 +3243,12 @@ function datedSuccessorBoundary(
   bounds ??= resolveRepeatBoundsPeriod(recurrence, zone, displacement);
   if (!bounds.start || !bounds.nominalStart ||
       precedingStart && getLocalDayNumber(bounds.start, zone) < getLocalDayNumber(precedingStart, zone)) return undefined;
-  // A precise timestamp already owns its cutoff; only a calendar date
-  // needs its selected recurrence to refine that opening.
-  if (recurrence.calendarWindow!.start!.length !== 10 ||
-      !administrationHasDatedSelectedStart(successor, undefined, selectedEvent)) return bounds.start;
+  // An unconditioned precise timestamp already owns its cutoff. A selected
+  // calendar date or day condition resolves its first admitted occurrence.
+  if (!successor.calendarPredicate && (recurrence.calendarWindow!.start!.length !== 10 ||
+      !administrationHasDatedSelectedStart(successor, undefined, selectedEvent))) return bounds.start;
   const execution = { ...successor, phaseOrigin: undefined, phaseStart: undefined, phaseEnd: undefined,
-    phaseOriginIssue: undefined, phasePredecessors: undefined, predicate: undefined };
+    phaseOriginIssue: undefined, phasePredecessors: undefined, predicate: successor.calendarPredicate };
   const first = nextDueDoses(execution, {
     ...options, from: bounds.start, orderedAt: bounds.nominalStart, timeZone: zone, limit: 1,
     // This is the independently authored phase opening, not the next query
@@ -3490,6 +3495,7 @@ function treatmentStepWindow(
         !repetitionWindow && !completionPending &&
         stage.administrations.every(member => !hasDeclaredAdministrationCompletion(member));
       end = selectedEvent ? datedSuccessorBoundary(successor, start, timeZone, options, true)
+        : successor.calendarPredicate ? undefined
         : resolveRepeatBoundsPeriod(successor.schedule?.recurrence, timeZone,
           (getAdministrationOffsetMinutes(successor) ?? 0) * 60000).start ?? undefined;
       // A retained empty predecessor cannot block an independently anchored

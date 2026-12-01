@@ -413,10 +413,10 @@ export function earliestCalendarOpening(administrations: readonly CanonicalAdmin
   { start: string; deferred: boolean } | undefined {
   let opening: { start: string; deferred: boolean } | undefined;
   for (const administration of administrations) {
-    // Unselected alternatives and clockless optional use cannot prove a
-    // replacement. Keep looking for an independently authored opening;
-    // selected clock timing retains its existing deferred execution owner.
-    if (administration.choice || administration.choiceIssue ||
+    // Unselected alternatives, calendar-day conditions and clockless optional
+    // use cannot prove a replacement. Keep looking for an independently
+    // authored opening; selected clocks retain their deferred execution owner.
+    if (administration.choice || administration.choiceIssue || administration.calendarPredicate ||
         administration.asNeeded && !administrationHasDatedSelectedStart(administration)) continue;
     const timing = administration.schedule;
     let start = timing?.recurrence?.calendarWindow?.start;
