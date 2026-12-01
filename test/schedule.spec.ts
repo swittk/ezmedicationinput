@@ -9016,3 +9016,86 @@ describe("guarded clock visitor admission", () => {
     expect(considered[0]).toBe("2027-01-01T06:00:00+00:00");
   });
 });
+
+
+describe("bounded ordinary phase enumeration", () => {
+  const query = { orderedAt: "2026-12-04T00:00:00Z", from: "2026-12-04T00:00:00Z", timeZone: "UTC", limit: 4 };
+  const instant = (day: number, clock = "08:00:00") => `2026-12-${String(day).padStart(2, "0")}T${clock}+00:00`;
+  const fixture = (): FhirR6DosageInstruction => ({ step: [{
+    end: { contextCode: { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] },
+      offsetDuration: { value: 2, unit: "d", code: "d", system: "http://unitsofmeasure.org" } },
+    component: [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: Unit.Day, timeOfDay: ["08:00:00"] } } }]
+  }] });
+  const views = (source: FhirR6DosageInstruction) => {
+    const native = importCanonicalCourse(source), projected = projectCanonicalCourse(native);
+    return [source, native, projected.fhir, projected.fhirNext];
+  };
+  it.each([
+    { clearDay: 4, excluded: false, days: [4, 5] },
+    { clearDay: 5, excluded: false, days: [5] },
+    { clearDay: 6, excluded: false, days: [] },
+    { clearDay: 4, excluded: true, days: [4] }
+  ])("stops condition/exclusion work at the resolved end: %j", ({ clearDay, excluded, days }) => {
+    const source = fixture(), parsed = parsePublicSig("Take 1 tablet at 08:00 daily" +
+      (excluded ? " except Saturdays" : "") + ". If dizzy, hold the morning dose.");
+    source.step![0].component = parsed.fhirNext.step![0].component;
+    for (const dosage of views(source)) {
+      const visited: string[] = [];
+      const evaluateCondition = (_condition: MedicationCondition, at: string) => {
+        visited.push(at);
+        return Date.parse(at) >= Date.parse(instant(clearDay, "00:00:00"));
+      };
+      expect(nextDueDoses(dosage, { ...query, evaluateCondition })).toEqual(days.map(day => instant(day)));
+      expect(visited).toEqual((excluded ? [4] : [4, 5]).map(day => instant(day)));
+      visited.length = 0;
+      expect(nextDueDoses(dosage, { ...query, from: instant(5, "00:00:00"), evaluateCondition }))
+        .toEqual(days.filter(day => day >= 5).map(day => instant(day)));
+      expect(visited.every(at => Date.parse(at) < Date.parse(instant(6, "00:00:00")))).toBe(true);
+      expect(calculateTotalUnits({ dosage, ...query, evaluateCondition, durationValue: 3, durationUnit: Unit.Day }).totalUnits)
+        .toBe(days.length);
+      visited.length = 0;
+      expect(nextDueDoses(dosage, { ...query, from: instant(6, "00:00:00"), evaluateCondition })).toEqual([]);
+      expect(visited).toEqual([]);
+    }
+  });
+  it.each([
+    { minutes: 60, clock: "23:30:00", expected: [instant(5, "00:30:00")] },
+    { minutes: -60, clock: "00:30:00", expected: [instant(4, "23:30:00"), instant(5, "23:30:00")] }
+  ])("clips actual administrations after a $minutes minute displacement", ({ minutes, clock, expected }) => {
+    const source = fixture(), row = source.step![0].component![0];
+    row.timing!.repeat!.timeOfDay = [clock];
+    row.modifierExtension = [{ url: "urn:ezmedicationinput:StructureDefinition:medication-administration-offset",
+      valueQuantity: { value: minutes, unit: "min", code: "min", system: "http://unitsofmeasure.org" } }];
+    for (const dosage of views(source)) {
+      expect(nextDueDoses(dosage, query)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: Unit.Day }).totalUnits).toBe(expected.length);
+      expect(nextDueDoses(dosage, { ...query, from: instant(5, "00:00:00") }))
+        .toEqual(expected.filter(at => Date.parse(at) >= Date.parse(instant(5, "00:00:00"))));
+    }
+  });
+  it.each([undefined, 2, 3])("retains source count and supplied consumption: %s", priorCount => {
+    const source = fixture(); source.step![0].component![0].timing!.repeat!.count = 3;
+    for (const dosage of views(source)) {
+      const options = { ...query, from: instant(5, "00:00:00"), ...(priorCount === undefined ? {} : { priorCount }) };
+      const expected = priorCount === 3 ? [] : [instant(5)];
+      expect(nextDueDoses(dosage, options)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: Unit.Day }).totalUnits).toBe(expected.length);
+    }
+  });
+  it("retains recorded history and an authored end earlier than the stage end", () => {
+    const source = fixture(), repeat = source.step![0].component![0].timing!.repeat!;
+    repeat.count = 2;
+    for (const dosage of views(source)) {
+      const options = { ...query, from: instant(5, "00:00:00"), priorDoseTimes: [instant(4, "10:00:00")] };
+      expect(nextDueDoses(dosage, options)).toEqual([instant(5)]);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: Unit.Day }).totalUnits).toBe(1);
+    }
+    repeat.boundsPeriod = { end: instant(5, "00:00:00") };
+    for (const dosage of views(source)) {
+      expect(nextDueDoses(dosage, query)).toEqual([instant(4)]);
+      expect(nextDueDoses(dosage, { ...query, from: instant(5, "00:00:00") })).toEqual([]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: Unit.Day }).totalUnits).toBe(1);
+    }
+  });
+});

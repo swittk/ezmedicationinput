@@ -4061,7 +4061,7 @@ function scheduleTreatmentRelativeCourse(
         // A bare daily code still needs the known stage fence before scalar
         // expansion. Resolve only this execution copy, leaving source timing intact.
         const originalRepeat = original.schedule?.recurrence ??
-          (effectiveEnd && (collect || rollingUsage) ? prepareBestEffortTiming(original).schedule?.recurrence : undefined);
+          (effectiveEnd ? prepareBestEffortTiming(original).schedule?.recurrence : undefined);
         const shared = collect ? originalRepeat?.sharedCount : undefined;
         const quota: CycleEventQuota = {
           remaining: collect && originalRepeat && !shared ? repeatOccurrenceCap(originalRepeat) ??
@@ -4100,9 +4100,10 @@ function scheduleTreatmentRelativeCourse(
         // Eligibility is already owned by effectiveFrom/countEligibilityStart.
         // Keep the resolved nominal grid when a separate calendar floor exists.
         const executionRepeat = recurrenceAtResolvedOrigin(counted, member.recurrenceOrigin);
-        // The resolved end fences actual administrations. The recurrence
-        // below is enumerated in nominal time, before its displacement.
-        const nominalEnd = effectiveEnd && originalRepeat && (collect || rollingUsage)
+        // The resolved end fences actual administrations for ordinary scheduling
+        // as well as collection. Bound enumeration before applying conditions;
+        // the recurrence below remains nominal, before its displacement.
+        const nominalEnd = effectiveEnd && originalRepeat
           ? new Date(effectiveEnd.getTime() - (getAdministrationOffsetMinutes(original) ?? 0) * 60000 - 1).toISOString()
           : undefined;
         const execution: CanonicalAdministration = { ...original };
@@ -4115,7 +4116,7 @@ function scheduleTreatmentRelativeCourse(
         // evaluates their original condition before spending shared limits.
         if (collect && (deferred || shared)) execution.predicate = undefined;
         if (collect) execution.limits = original.limits?.filter(item => item.scope !== "period");
-        if (originalRepeat && (collect || (rollingUsage && effectiveEnd))) {
+        if (originalRepeat && (collect || effectiveEnd)) {
           const recurrence = { ...executionRepeat };
           if (collect) recurrence.occurrenceCap = undefined;
           if (effectiveEnd) {
