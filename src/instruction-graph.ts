@@ -326,7 +326,12 @@ export function actionMatchAt(
                   resolveMedicationInstructionAction(tail, options) ||
                   relation && !relationHasSemanticClass(relation, "locative")) break;
               if (actionHasResolvedSiteBefore(parts, index, end, options, index + length)) {
-                explicitAdministration = true;
+                // An undosed event reference stays with its governor when the
+                // next head supplies the same action independently. The full
+                // event (including its site) remains the selected complement.
+                const repeated = relationHasGrammarFeature(governingRelation, "activityFallback") &&
+                  actionMatchAt(parts, end, options)?.definition.code === definition.code;
+                explicitAdministration = !repeated;
                 break;
               }
             }
@@ -686,6 +691,15 @@ function knownTemporalActivity(
   const argument = internalArgument(text, text, options) ??
     internalArgument(parts.slice(start, end).map(key).join(" "), text, options);
   if (argument?.role === AdviceArgumentRole.Activity) return argument;
+  // A complete administration head can declare its event nominal independently
+  // of its imperative alias (including compounds supplied by a locale lexer).
+  if (!argument && start + 1 === end) {
+    const action = resolveMedicationInstructionAction(key(parts[start]), options);
+    const concept = action?.semanticClass === "administration"
+      ? action.argumentParserConfig?.implicitMatchedConcept : undefined;
+    const implicit = concept ? internalArgument(concept, text, options) : undefined;
+    if (implicit?.role === AdviceArgumentRole.Activity) return implicit;
+  }
   // A licensed activity head and the generic medication object form one
   // event nominal; the same tokens can still head independent commands.
   if (start + 1 < end) {
@@ -2027,10 +2041,17 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   else if (c.accompaniment) pushArgument(args, c.accompaniment);
   else if (c.relationTimes) for (const time of c.relationTimes) pushArgument(args, time);
   else if (relIndex >= 0 && relIndex < semanticEnd) {
+    const role = relationHasGrammarFeature(relation, "activityFallback") &&
+      resolveMedicationInstructionAction(key(parts[relIndex + 1]), options)
+        ? AdviceArgumentRole.Activity : preferredRinseRole(relation);
     const target = argumentFromParts(parts, relIndex + 1, Math.min(c.relationTargetEnd, semanticEnd),
-      input, preferredRinseRole(relation), options);
+      input, role, options);
     if (target?.role === AdviceArgumentRole.Site && relationHasSemanticClass(relation, "locative"))
       target.relation = relation;
+    if (target?.role === AdviceArgumentRole.Activity && relationHasGrammarFeature(relation, "activityFallback")) {
+      target.relation = relation;
+      target.span = rangeFor(parts, relIndex + 1, Math.min(c.relationTargetEnd, semanticEnd), c.offset);
+    }
     pushArgument(args, target);
   }
   else {
@@ -2071,7 +2092,8 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       ? c.relIndex + 1
       : durationTailStart ?? c.argumentStart;
   let activity = activityStart !== undefined && activityStart < c.segmentEnd
-    ? argumentFromParts(c.parts, activityStart, c.segmentEnd, c.input, AdviceArgumentRole.Activity, c.options)
+    ? knownTemporalActivity(c.parts, activityStart, c.segmentEnd, c.input, c.options) ??
+      argumentFromParts(c.parts, activityStart, c.segmentEnd, c.input, AdviceArgumentRole.Activity, c.options)
     : undefined;
   if (activity && activityStart !== undefined) {
     const bounds = semanticArgumentBounds(c.parts, activityStart, c.segmentEnd);
@@ -2655,6 +2677,10 @@ function actionCandidateBelongsToCurrentFrame(
     instructionQuantityUnitAt(parts, index + 2, parts.length, options) &&
     !durationArgumentAt(parts, index + 1, parts.length, input, 0)
   );
+  // A course selects the complete Activity daughter. Its existing target
+  // validator decides whether that activity continues this medication.
+  if (current.semanticClass === "course" && index === argumentStart &&
+      nominal?.role === AdviceArgumentRole.Activity && !startsAmount) return true;
   if (
     current.semanticClass === "avoidance" &&
     (index === argumentStart || ACTION_COORDINATION_CONNECTORS.has(previous) || previous === ",") &&
@@ -4386,12 +4412,15 @@ export function buildInstructionGraph(
     return false;
   };
   // Fragment recovery can begin inside a selected action's negator, modal,
-  // or typed material nominal. The whole-input frame owns that source scope.
+  // material nominal or governed activity. The whole-input frame owns that scope.
   const selectedSourceAction = (fragment: AdviceFrame): AdviceFrame => {
     let selected: AdviceFrame | undefined;
     for (const candidate of fullInputFrames) {
       if (candidate.span.start > fragment.span.start || fragment.span.end > candidate.span.end) continue;
       if (candidate.predicate.lemma !== fragment.predicate.lemma && !candidate.args.some(argument => {
+        if (argument.role === AdviceArgumentRole.Activity && argument.span &&
+            relationHasGrammarFeature(argument.relation ?? candidate.relation, "activityFallback"))
+          return argument.span.start <= fragment.span.start && fragment.span.end <= argument.span.end;
         if ((argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.Material) ||
             !argument.span || argument.span.start > fragment.span.start ||
             fragment.span.start >= argument.span.end) return false;

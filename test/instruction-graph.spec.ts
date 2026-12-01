@@ -11142,3 +11142,58 @@ describe("registered product heads retain anatomical opposition", () => {
     }));
   });
 });
+
+
+describe("selected activity ownership with medication action aliases", () => {
+  it("does not substitute a procedural head's selected object for its complete event", () => {
+    const actions = parseInstructionActions("ล้างมือหลังหยุดใช้", 0, { locale: "th" });
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
+    const event = actions[0].args.find(argument => argument.text === "หยุดใช้");
+    expect(event).toMatchObject({ role: AdviceArgumentRole.Activity, text: "หยุดใช้" });
+    expect(event?.conceptId).not.toBe("use");
+  });
+
+  it.each(["รับประทานยา", "กินยา", "ทานยา"])(
+    "retains the declared medication event for the complete alias %s", alias => {
+      const source = "ไม่ควรนอนราบทันทีหลัง" + alias;
+      const actions = parseInstructionActions(source, 0, { locale: "th" });
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["lie-down"]);
+      expect(actions[0]).toMatchObject({ polarity: AdvicePolarity.Negate,
+        modality: AdviceModality.Should, relation: AdviceRelation.After });
+      expect(actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Activity, conceptId: "medication-administration", text: alias,
+        coding: expect.objectContaining({ code: "18629005" })
+      }));
+    });
+
+  it.each([
+    ["ล้างมือก่อนหยอดตา หยอดตาขวา 1 หยด แล้วหลับตา", "หยอดตา", ["wash", "instill", "close"]],
+    ["Wash hands before applying behind the left ear apply 1 g behind the left ear", "applying behind the left ear", ["wash", "apply"]]
+  ] as const)("retains the complete governed event before its repeated action: %s", (source, event, heads) => {
+    const actions = parseInstructionActions(source);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(heads);
+    expect(actions[0].args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Activity, text: event
+    }));
+    expect(actions[0].sourceText).toContain(event);
+    expect(actions[1].args.some(argument => argument.role === AdviceArgumentRole.Amount)).toBe(true);
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const frames = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(frames.some(frame => frame.predicate.lemma === "wash" && frame.args.some(
+        argument => argument.role === AdviceArgumentRole.Activity && argument.text === event))).toBe(true);
+      expect(frames.filter(frame => frame.sourceText === event)).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["Wash hands before applying skin; apply 1 g to skin", ["wash", "apply", "apply"]],
+    ["Wash hands before applying skin then apply 1 g to skin", ["wash", "apply", "apply"]],
+    ["Wash hands before applying skin instill 1 drop into left eye", ["wash", "apply", "instill"]],
+    ["Wash hands before applying 1 g to skin apply 2 g to skin", ["wash", "apply", "apply"]]
+  ] as const)("keeps independently licensed administration boundaries: %s", (source, heads) => {
+    expect(parseInstructionActions(source).map(action => action.predicate.lemma)).toEqual(heads);
+  });
+});
