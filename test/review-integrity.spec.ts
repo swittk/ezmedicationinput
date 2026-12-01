@@ -3475,12 +3475,12 @@ describe("complete native clause defaults", () => {
       for (const text of [long, short]) {
         const [current, source] = text.split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ");
         expect(current).toContain(primary);
-        expect(source).toBe(sourceText);
+        expect(source).toBe(sourceText + (locale === "en" ? " only if" : " เฉพาะเมื่อ") + " SBP > 160.");
         expect(current.indexOf(primary)).toBeLessThan(current.indexOf("Recheck") < 0 ? current.length : current.indexOf("Recheck"));
       }
       expect(long).toContain("Recheck BP only if SBP > 160");
       expect(long).toContain("Otherwise hold");
-      expect(long.match(/SBP > 160/gu)).toHaveLength(2);
+      expect(long.match(/SBP > 160/gu)).toHaveLength(3);
       let calls = 0;
       expect(formatSig(input, "long", { ...options, i18n: { formatLong: context => {
         calls++;

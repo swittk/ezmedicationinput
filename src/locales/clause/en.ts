@@ -17,14 +17,14 @@ import { getLocalizedCanonicalPrnReasonText } from "../../prn";
 import { findAdditionalInstructionDefinitionByCoding } from "../../advice";
 import { getPrimitiveTranslation } from "../../fhir-translations";
 import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
-import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
+import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, quantityComparatorText } from "../../localization";
 import { getMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction } from "../../body-site-grammar";
-import { resolveBodySiteSpatialTargetText } from "../../body-site-target";
+import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
-import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, RouteCode } from "../../types";
+import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
 import { scheduleOf, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 
@@ -124,6 +124,20 @@ interface RouteGrammar {
 
 const DEFAULT_ROUTE_GRAMMAR: RouteGrammar = { verb: "Use" };
 
+/** A named region is not an injection depth. Only a rendered anatomical
+ * compartment under an injection's INTO attachment can convey that route. */
+function injectionSiteConveysRoute(clause: CanonicalSigClause, compartmentCode: string): boolean {
+  const site = clause.site;
+  const text = site?.text ?? site?.coding?.display;
+  if (!text || site?.spatialRelation) return false;
+  const resolved = resolveBodySitePhrase(text);
+  if (resolved?.spatialRelation || resolved?.features.kind !== "nominal" ||
+      resolved.coding?.code !== compartmentCode) return false;
+  const relation = instructionGraphPrimarySiteRelation(clause);
+  if (relation && relation !== AdviceRelation.Into) return false;
+  return !clause.method || resolveMedicationInstructionActionForMethod(clause.method)?.code === "inject";
+}
+
 const ROUTE_GRAMMAR: Partial<Record<RouteCode, RouteGrammar>> = {
   [RouteCode["Oral route"]]: { verb: "Take", routePhrase: "orally" },
   [RouteCode["Sublingual route"]]: { verb: "Use", routePhrase: "sublingually" },
@@ -135,7 +149,7 @@ const ROUTE_GRAMMAR: Partial<Record<RouteCode, RouteGrammar>> = {
   },
   [RouteCode["Intravitreal route (qualifier value)"]]: {
     verb: "Inject",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "into the eye"),
+    routePhrase: "intravitreally",
     sitePreposition: "into"
   },
   [RouteCode["Per rectum"]]: {
@@ -160,17 +174,19 @@ const ROUTE_GRAMMAR: Partial<Record<RouteCode, RouteGrammar>> = {
   },
   [RouteCode["Subcutaneous route"]]: {
     verb: "Inject",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "subcutaneously"),
+    routePhrase: "subcutaneously",
     sitePreposition: "into"
   },
   [RouteCode["Intramuscular route"]]: {
     verb: "Inject",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "intramuscularly"),
+    routePhrase: ({ hasSite, clause }) => hasSite && injectionSiteConveysRoute(clause, "362876008")
+      ? undefined : "intramuscularly",
     sitePreposition: "into"
   },
   [RouteCode["Intravenous route"]]: {
     verb: "Inject",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "intravenously"),
+    routePhrase: ({ hasSite, clause }) => hasSite && injectionSiteConveysRoute(clause, "181367001")
+      ? undefined : "intravenously",
     sitePreposition: "into"
   },
   [RouteCode["Otic route"]]: {
@@ -707,7 +723,7 @@ function renderSpatialSiteEnglish(
   return `${target} ${realization.surface}`;
 }
 
-/** Complete authored wording stays intact; a known generic focus can take its typed site. */
+/** Complete authored wording stays intact; an omitted coded site remains visible. */
 function realizeGeneratedPrnReasonEnglish(reason: CanonicalPrnReasonExpr, localizedText: string | undefined): string | undefined {
   const coding = reason.coding;
   const system = coding?.system ?? SNOMED_SYSTEM;
@@ -715,17 +731,14 @@ function realizeGeneratedPrnReasonEnglish(reason: CanonicalPrnReasonExpr, locali
   if (!reason.spatialRelation && !findingSite && localizedText) return localizedText;
   const definition = (coding?.code ? findPrnReasonDefinitionByCoding(system, findingSite?.focusCode ?? coding.code) : undefined) ??
     (reason.text ? resolveSymptomDefinition(reason.text) : undefined);
-  if (reason.text && reason.text.toLowerCase() !== definition?.text?.toLowerCase() &&
+  if (!findingSite && reason.text && reason.text.toLowerCase() !== definition?.text?.toLowerCase() &&
       reason.text.toLowerCase() !== definition?.coding?.display?.toLowerCase()) return localizedText;
   const display = definition?.text ?? definition?.coding?.display;
-  // A finding-site Coding names the whole finding. Only its registered
-  // generic focus label licenses adding the omitted site; fuller supplied
-  // wording already belongs to that whole concept.
-  if (findingSite && !reason.spatialRelation && localizedText) {
-    const label = localizedText.toLowerCase();
-    if (label !== definition?.text?.toLowerCase() && label !== definition?.coding?.display?.toLowerCase())
-      return localizedText;
-  }
+  // Selected wording may add severity without naming its coded anatomy.
+  // Registered site identity, including laterality, establishes coverage.
+  if (findingSite && !reason.spatialRelation && localizedText &&
+      bodySiteWordingIncludesTarget(localizedText, { system: SNOMED_SYSTEM, code: findingSite.siteCode }))
+    return localizedText;
   const text = localizedText ?? (display ? display.charAt(0).toLowerCase() + display.slice(1) : undefined);
   if (!text) return undefined;
   const spatial = reason.spatialRelation;

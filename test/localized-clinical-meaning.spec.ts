@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdviceForce, EventTiming, FhirPeriodUnit,
+  AdviceArgumentRole, AdviceForce, EventTiming, FhirPeriodUnit, RouteCode,
   parseSig, formatSig, importCanonicalCourse, projectCanonicalCourse,
   calculateTotalUnits, nextDueDoses, buildInstructionGraphExtension, parseInstructionGraphExtension,
   realizeInstructionGraph, type CanonicalInstructionGraph, type FhirR6Dosage,
@@ -14,6 +14,8 @@ import {
   TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL,
   TIMING_ACTIVITY_WINDOW_EXTENSION_URL
 } from "../src/fhir";
+
+import { DOSAGE_EXCLUDED_DATES_R5_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL } from "../src/dosage-course";
 
 const SNOMED = "http://snomed.info/sct";
 const GTS = "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation";
@@ -299,6 +301,133 @@ describe("specific instruction sites and PRN reasons", () => {
       expect(text).toContain("as needed (onset reason needs review)");
       if (withHeadache) expect(text).toContain("or as needed for headache");
       expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].asNeededFor).toEqual(reasons);
+    }
+  });
+});
+
+describe("reviewf0fd complete clinical wording", () => {
+  it.each(["none", "calendar", "condition-and-calendar"])("retains qualifications on rich amounts: %s", qualification => {
+    const qualified = qualification !== "none", guarded = qualification === "condition-and-calendar";
+    const component: FhirR6Dosage = {
+      text: "Infuse over 2 hours",
+      doseAndRate: [{ rateQuantity: { value: 5, unit: "mL/h", system: "http://unitsofmeasure.org", code: "mL/h" } }],
+      additionalInstruction: [{ text: "Call the clinic" }],
+      ...(guarded ? { condition: [{
+        code: { coding: [{ system: "http://loinc.org", code: "8480-6" }], text: "sbp" },
+        operation: "gt" as const, valueQuantity: { value: 160 }, text: "SBP > 160"
+      }] } : {}),
+      ...(qualified ? {
+        modifierExtension: [{ url: DOSAGE_EXCLUDED_DATES_R5_URL, extension: [{ url: "date", valueDate: "2027-01-02" }] }],
+        extension: [{ url: DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, extension: [{ url: "day", valueCode: "mon" }] }]
+      } : {})
+    };
+    const source = wire(component), before = JSON.stringify(source);
+    for (const input of views(source)) for (const locale of ["en", "th"]) {
+      for (const style of ["short", "long"] as const) {
+        const text = normalized(input, locale, style);
+        const [current, authored] = text.split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ");
+        expect(current).toContain("5 mL/h");
+        if (qualified && !guarded) {
+          // This existing public path composes one qualified authored primary.
+          expect(text).toContain(component.text);
+          expect(text).toContain("2027-01-02");
+          expect(text).toContain(locale === "en" ? "Monday" : "จันทร์");
+        } else {
+          expect(authored, text).toContain(component.text);
+          if (guarded) for (const part of [current, authored]) {
+            expect(part).toContain("SBP > 160");
+            expect(part).toContain("2027-01-02");
+            expect(part).toContain(locale === "en" ? "Monday" : "จันทร์");
+          }
+          else expect(authored).toBe(component.text);
+          if (style === "long") expect(authored).not.toContain("Call the clinic");
+        }
+        if (style === "long") expect(current).toContain("Call the clinic");
+      }
+    }
+    expect(JSON.stringify(source)).toBe(before);
+  });
+
+  it.each([
+    [RouteCode["Intramuscular route"], "left thigh", "61396006", "intramuscularly"],
+    [RouteCode["Intramuscular route"], "left buttock", "723979003", "intramuscularly"],
+    [RouteCode["Subcutaneous route"], "abdomen", "302553009", "subcutaneously"],
+    [RouteCode["Intravenous route"], "left arm", "368208006", "intravenously"],
+    [RouteCode["Intravitreal route (qualifier value)"], "left eye", "8966001", "intravitreally"]
+  ])("retains injection route %s beside the selected %s site", (code, siteText, siteCode, routeText) => {
+    const route = { coding: [{ system: SNOMED, code }] };
+    const site = { concept: { text: siteText, coding: [{ system: SNOMED, code: siteCode }] } };
+    const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }], route, site });
+    const before = JSON.stringify(source);
+    for (const input of views(source)) {
+      const text = normalized(input);
+      expect(text).toContain("Inject");
+      expect(text).toContain(routeText);
+      expect(text.split(siteText)).toHaveLength(2);
+      expect(text.split(routeText)).toHaveLength(2);
+      const projected = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(projected.route).toEqual(route);
+      expect(projected.site).toEqual(site);
+    }
+    expect(JSON.stringify(source)).toBe(before);
+  });
+
+  it.each([
+    [RouteCode["Intramuscular route"], "muscle", "362876008", "intramuscularly"],
+    [RouteCode["Intravenous route"], "vein", "181367001", "intravenously"]
+  ])("lets an explicit anatomical compartment convey route %s", (code, siteText, siteCode, routeText) => {
+    const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }],
+      route: { coding: [{ system: SNOMED, code }] },
+      site: { concept: { text: siteText, coding: [{ system: SNOMED, code: siteCode }] } }
+    });
+    for (const input of views(source)) {
+      const text = normalized(input);
+      expect(text).toContain("into the " + siteText);
+      expect(text).not.toContain(routeText);
+    }
+  });
+
+  it("retains the injection route when a spatial relation does not enter its compartment", () => {
+    const spatial = buildBodySiteSpatialRelationExtension({
+      relationText: "near", targetText: "vein", targetCoding: { system: SNOMED, code: "181367001" }
+    })!;
+    const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }],
+      route: { coding: [{ system: SNOMED, code: RouteCode["Intravenous route"] }] },
+      site: { concept: { extension: [spatial] } }
+    });
+    for (const input of views(source)) {
+      const text = normalized(input);
+      expect(text).toContain("intravenously");
+      expect(text).toContain("near the vein");
+    }
+  });
+
+  it.each([
+    ["severe pain", "72696002", "severe pain at knee"],
+    ["severe knee pain", "72696002", "severe knee pain"],
+    ["pain in the knee", "72696002", "pain in the knee"],
+    ["severe pain", "82169009", "severe pain at left knee"],
+    ["severe left knee pain", "82169009", "severe left knee pain"],
+    ["severe left knee pain", "72696002", "severe left knee pain"],
+    ["severe left gluteal pain", "723979003", "severe left gluteal pain"]
+  ])("preserves selected PRN wording and coded anatomy for %s (%s)", (label, siteCode, expected) => {
+    for (const inDisplay of [false, true]) {
+      const reason = {
+        ...(inDisplay ? {} : { text: label }),
+        coding: [{ system: SNOMED, code: "22253000:363698007=" + siteCode, ...(inDisplay ? { display: label } : {}) }]
+      };
+      const source = wire({ ...oral, asNeeded: true, asNeededFor: [reason] }), before = JSON.stringify(source);
+      for (const input of views(source)) {
+        for (const style of ["short", "long"] as const) {
+          const text = normalized(input, "en", style);
+          expect(text).toContain(expected);
+          expect(text.split(expected)).toHaveLength(2);
+          if (label.includes("knee")) expect(text.split("knee")).toHaveLength(2);
+          if (label.includes("gluteal")) expect(text).not.toContain("buttock");
+        }
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].asNeededFor).toEqual([reason]);
+      }
+      expect(JSON.stringify(source)).toBe(before);
     }
   });
 });

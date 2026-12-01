@@ -292,6 +292,28 @@ export function bodySiteTextWithInheritedLaterality(
     ? composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers) : lateralized ?? text;
 }
 
+/** A complete label can retain a registered site alias without repeating its
+ * coded target. Broader wording does not discharge independent laterality. */
+export function bodySiteWordingIncludesTarget(text: string, coding: FhirCoding): boolean {
+  if (!coding.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return false;
+  const wording = " " + normalizeBodySiteKey(text) + " ";
+  const codedText = getBodySiteText(coding);
+  if (codedText && wording.includes(" " + normalizeBodySiteKey(codedText) + " ")) return true;
+  const targetIdentity = bodySiteSelectionIdentity({ coding });
+  for (const alias in DEFAULT_BODY_SITE_SNOMED) {
+    if (!wording.includes(" " + alias + " ")) continue;
+    const definition = DEFAULT_BODY_SITE_SNOMED[alias], candidate = definition.coding;
+    if (!candidate?.code || codingSystemWithSnomedDefault(candidate) !== SNOMED_SYSTEM) continue;
+    if (candidate.code === coding.code) return true;
+    const candidateIdentity = bodySiteSelectionIdentity({ coding: candidate });
+    if (targetIdentity && candidateIdentity &&
+        targetIdentity.siteCode === candidateIdentity.siteCode &&
+        targetIdentity.lateralityCode === candidateIdentity.lateralityCode) return true;
+    if (!targetIdentity && refinesBodySite(candidate.code, coding.code)) return true;
+  }
+  return false;
+}
+
 export function bodySiteTextConflictsWithCoding(text: string, coding: Pick<FhirCoding | FhirR6Coding, "system" | "_system" | "code"> | undefined): boolean {
   return compatibleBodySiteText(text, coding) === undefined;
 }

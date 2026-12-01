@@ -641,7 +641,8 @@ export function composeNativePrimaryDirections(
     // them before its qualifiers and before the locale adds independent advice.
     const primary = rendered.trim().replace(/[.!?]+$/u, "");
     const current = (primary ? primary + "; " : "") + deferredDirections.current;
-    if (authored) deferredDirections.text = authored;
+    if (authored) deferredDirections.text = qualified
+      ? qualifyNativePrimaryDirections(authored, condition, words, calendar) : authored;
     return qualified ? qualifyNativePrimaryDirections(current, condition, words, calendar) : current;
   }
   if (!authored) return qualified ? qualifyNativePrimaryDirections(rendered, condition, words, calendar) : rendered;
