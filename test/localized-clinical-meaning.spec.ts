@@ -1090,3 +1090,63 @@ describe("composition F7 current-row source scope", () => {
     }
   });
 });
+
+
+describe("composed PRN wording without coded anatomy", () => {
+  it.each([
+    ["รับประทาน 1 เม็ด ทุก 6 ชั่วโมง เมื่อปวดที่เข่าซ้าย", "ปวดที่เข่าซ้าย", "22253000"],
+    ["รับประทาน 1 เม็ด เมื่อปวดรอบเข่าซ้าย", "ปวดรอบเข่าซ้าย", "22253000"],
+    ["1 tab po prn pain at clinician-marked area", "pain at clinician-marked area", "22253000"],
+    ["1 tab po prn itch at treated crease", "itch at treated crease", "418363000"]
+  ])("keeps the already composed reason %s complete without inventing anatomy coding", (source, reasonText, focusCode) => {
+    const parsed = parseSig(source, { locale: "en" }), saved = JSON.stringify(parsed);
+    const reason = parsed.fhir[0].asNeededFor![0];
+    expect(reason.text).toBe(reasonText);
+    expect(reason.coding![0].code).toBe(focusCode);
+    expect(reason.coding![0].display).toBeUndefined();
+    expect(getPrimitiveTranslation(reason._text, "th")).toBeUndefined();
+    expect(getPrimitiveTranslation(reason.coding![0]._display, "th")).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
+        const text = normalized(input, locale, style);
+        expect(text).toContain(reasonText);
+        expect(text.split(reasonText)).toHaveLength(2);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    ["1 tab po prn pain", "22253000", "Pain", "ปวด"],
+    ["ทาเมื่อปวดหลัง", "161891005", "Backache", "ปวดหลัง"]
+  ])("retains the unqualified registered symptom metadata for %s", (source, code, display, thai) => {
+    const parsed = parseSig(source, { locale: "en" });
+    const reason = parsed.fhir[0].asNeededFor![0];
+    expect(reason.coding![0]).toMatchObject({ code, display });
+    expect(getPrimitiveTranslation(reason._text, "th")).toBe(thai);
+    expect(getPrimitiveTranslation(reason.coding![0]._display, "th")).toBe(thai);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)])
+      expect(normalized(input, "th")).toContain(thai);
+  });
+
+  it("preserves an exact complete provider selection for an opaque located reason", () => {
+    const phrase = "pain at marked area", translated = "ปวดตรงจุดที่ทำเครื่องหมายตามที่กำหนด";
+    const parsed = parseSig("1 tab po prn " + phrase, { locale: "en",
+      prnReasonMap: { [phrase]: { text: phrase,
+        coding: { system: SNOMED, code: "22253000", display: "Selected located pain" }, i18n: { th: translated } } }
+    });
+    const reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
+    expect(reason.text).toBe(phrase);
+    expect(reason.coding![0]).toMatchObject({ code: "22253000", display: "Selected located pain" });
+    expect(getPrimitiveTranslation(reason._text, "th")).toBe(translated);
+    expect(getPrimitiveTranslation(reason.coding![0]._display, "th")).toBe(translated);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(normalized(input, "th")).toContain(translated);
+      expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

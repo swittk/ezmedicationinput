@@ -100,7 +100,7 @@ function buildPostcoordinatedPrnReasonDefinition(
     !definition?.coding?.code ||
     hasSnomedFindingSitePostcoordination(definition.coding.code) ||
     !request.headCanonical ||
-    !request.locativeSiteCoding?.code
+    (!request.locativeSiteCanonical && !request.locativeSiteCoding?.code)
   ) {
     return definition;
   }
@@ -110,10 +110,14 @@ function buildPostcoordinatedPrnReasonDefinition(
     siteCoding: request.locativeSiteCoding,
     display: request.text,
     spatialRelation: request.locativeSiteSpatialRelation
-  });
-  if (!coding) {
-    return definition;
-  }
+  }) ?? {
+    // The known focus code can remain partial when its authored site is opaque.
+    // Its stock label must not become the whole composed reason's fallback.
+    ...definition.coding,
+    display: undefined,
+    _display: undefined,
+    i18n: undefined
+  };
 
   return {
     ...definition,
