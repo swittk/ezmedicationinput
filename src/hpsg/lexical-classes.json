@@ -2419,6 +2419,7 @@
         "may"
       ],
       "modality": "may",
+      "force": "warning",
       "requiresDirectiveBoundary": true
     },
     {
@@ -2426,6 +2427,7 @@
         "can"
       ],
       "modality": "can",
+      "force": "warning",
       "requiresDirectiveBoundary": true
     },
     {
@@ -2433,6 +2435,7 @@
         "might"
       ],
       "modality": "might",
+      "force": "warning",
       "requiresDirectiveBoundary": true
     },
     {
@@ -2440,6 +2443,7 @@
         "could"
       ],
       "modality": "could",
+      "force": "warning",
       "requiresDirectiveBoundary": true
     },
     {

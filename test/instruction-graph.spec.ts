@@ -10463,7 +10463,22 @@ describe("affirmative modal administration", () => {
     expect(warning.force).toBe(AdviceForce.Warning);
     expect(realizeInstructionGraph({ actions: [warning] }, "en", { includeWarnings: false })).toBeUndefined();
     const negative = parseInstructionActions("You " + modal + " not take 1 tablet")[0];
-    expect(negative).toMatchObject({ polarity: AdvicePolarity.Negate, modality: modal });
+    expect(negative).toMatchObject({ force: AdviceForce.Warning, polarity: AdvicePolarity.Negate, modality: modal });
+  });
+
+  it.each([
+    ["swallow 1 tablet", "swallow", AdviceForce.Sequence],
+    ["measure 5 mL", "measure", AdviceForce.Warning]
+  ] as const)("uses declared primary-administration ownership for may %s", (tail, lemma, force) => {
+    const source = "May " + tail;
+    const [frame] = parseInstructionActions(source);
+    expect(frame).toMatchObject({ force, modality: AdviceModality.May, predicate: { lemma } });
+    const graph = { sourceText: source, actions: [frame] };
+    const preview = realizeInstructionGraph(graph, "en", { includeWarnings: false, preferSourceText: false });
+    if (force === AdviceForce.Sequence) expect(preview).toBe("May swallow 1 tablet");
+    else expect(preview).toBeUndefined();
+    const decoded = parseInstructionGraphExtension([buildInstructionGraphExtension(graph)!])!;
+    expect(decoded.actions[0]).toMatchObject({ force, modality: AdviceModality.May, predicate: { lemma } });
   });
 });
 

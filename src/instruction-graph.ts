@@ -2398,8 +2398,13 @@ function buildActionFrame(
       args.some(arg => arg.quantity && arg.span?.end === lexicalSpan.end)) {
     span.end = lexicalSpan.end;
   }
+  // Optional procedural actions retain their lexical warning force. A
+  // licensed affirmative administration takes the action's own force instead.
+  const prefixForce = prefixed?.force === AdviceForce.Warning &&
+    polarity !== AdvicePolarity.Negate && definitionCanRepresentPrimaryAdministration(definition)
+    ? undefined : prefixed?.force;
   const frame: AdviceFrame = {
-    force: prefixed?.force ?? (polarity === AdvicePolarity.Negate
+    force: prefixForce ?? (polarity === AdvicePolarity.Negate
       ? AdviceForce.Warning
       : modality === AdviceModality.Should
         ? AdviceForce.Instruction
