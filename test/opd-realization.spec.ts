@@ -3553,7 +3553,7 @@ describe("round55: current clinical facts and independent graph meaning", () => 
   });
 
   it.each([
-    { text: "upper outer right arm", code: "302538001" },
+    { text: "upper outer right arm", code: "40983000" },
     { text: "right arm where irritated", code: "368209003" }
   ])("preserves a qualified site with a coarser coding: $text", ({ text, code }) => {
     const raw: FhirR6DosageInstruction = { step: [{ component: [{

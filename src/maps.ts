@@ -501,7 +501,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["arm", "แขน"],
       definition: {
-        coding: { code: "302538001", display: "Entire upper arm" },
+        coding: { code: "40983000", display: "Upper arm structure" },
         text: "arm",
         i18n: { th: "แขน" },
         routeHint: RouteCode["Topical route"]
@@ -528,9 +528,18 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["upper arm"],
       definition: {
-        coding: { code: "302538001", display: "Entire upper arm" },
+        coding: { code: "40983000", display: "Upper arm structure" },
         text: "upper arm",
         i18n: { th: "ต้นแขน" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["entire upper arm"],
+      definition: {
+        coding: { code: "302538001", display: "Entire upper arm" },
+        text: "entire upper arm",
+        i18n: { th: "ต้นแขนทั้งหมด" },
         routeHint: RouteCode["Topical route"]
       }
     },

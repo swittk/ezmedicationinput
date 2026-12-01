@@ -3368,6 +3368,32 @@ describe("round29 action scope and external graph preservation", () => {
     expect(formatSig(qualified, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/^Swallow whole 1 tablet/u);
   });
 
+  it("keeps an annotated unknown method system unresolved through public import", () => {
+    const system = "http://snomed.info/sct";
+    const annotation = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason",
+      valueCode: "unknown" }] };
+    for (const coding of [
+      { code: "738992009", _system: annotation },
+      { system, code: "738992009", _system: annotation },
+      { code: "738992009" }
+    ]) {
+      const row: FhirDosage = { method: { coding: [coding] },
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+      const unknown = !coding.system && coding._system !== undefined;
+      const before = structuredClone(row), course = importCanonicalCourse(row);
+      for (const input of [course, structuredClone(row), structuredClone(projectCanonicalCourse(course).fhirNext)]) {
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe(unknown ? "Use 1 tablet." : "Chew 1 tablet.");
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].method?.coding).toEqual([coding]);
+      }
+      expect(resolveMedicationInstructionActionByMethod(coding, { instructionActionMap: {
+        "clinic chew": { code: "clinic-chew", display: "Clinic chew",
+          administrationMethod: { system, code: "738992009" } }
+      } })?.code).toBe(unknown ? undefined : "clinic-chew");
+      expect(row).toStrictEqual(before);
+    }
+  });
+
   it("preserves declared coding annotations through graph import and projection", () => {
     const frame = structuredClone(parseInstructionActions("Swallow 1 tablet")[0]);
     const coding = frame.predicate.codings![0];
@@ -10120,6 +10146,31 @@ describe("review6c supported instruction owners", () => {
       expect(codes).not.toContain("418914006");
       expect(parsed.longText).toContain("if taken with alcohol");
     } else expect(codes).toContain("418954008");
+  });
+
+  it.each([undefined, "8 hours"])("retains the exact duration of a composed driving warning (%s)", duration => {
+    const source = "May cause drowsiness. If affected, do not drive or operate machinery" +
+      (duration ? " for " + duration : "");
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      const codes = rows.flatMap(row => row.additionalInstruction?.flatMap(value =>
+        value.coding?.map(coding => coding.code) ?? []) ?? []);
+      expect(codes).toContain("418639000");
+      expect(codes.includes("418954008")).toBe(!duration);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toContain("If affected, do not drive or operate machinery");
+      if (duration) {
+        expect(preview).toContain("for 8 hours");
+        const drive = course.stages[0].administrations[0].syntax?.instructionGraph?.actions
+          .find(action => action.predicate.lemma === "drive");
+        expect(drive?.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
+          .toMatchObject({ value: 8, unit: "h" });
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed.input).toBe(source);
   });
 
   it.each([AdviceRelation.With, undefined])("keeps Site accompaniment distinct from a direct wash target (%s)", relation => {

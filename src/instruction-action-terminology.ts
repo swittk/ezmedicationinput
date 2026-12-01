@@ -40,9 +40,15 @@ const DEFAULT_SEPARABLE_BY_LEAD = new Map<string, Map<string, MedicationInstruct
 const DEFAULT_SPAN_BY_LEAD = new Map<string, number>();
 const DEFAULT_BY_METHOD = new Map<string, Map<string, MedicationInstructionActionDefinition>>();
 
+/** A primitive companion does not supply an absent code-system identity. */
+function methodCodingSystem(coding: FhirR6Coding): string | undefined {
+  return coding.system ?? (coding._system === undefined ? SNOMED_SYSTEM : undefined);
+}
+
 function sameMethodCoding(left: FhirR6Coding | undefined, right: FhirR6Coding): boolean {
-  return Boolean(left?.code && left.code === right.code &&
-    (left.system ?? SNOMED_SYSTEM) === (right.system ?? SNOMED_SYSTEM));
+  const system = left && methodCodingSystem(left);
+  return Boolean(left?.code && left.code === right.code && system !== undefined &&
+    system === methodCodingSystem(right));
 }
 
 /** A shared generic method chooses its canonical action, not a specialized
@@ -57,7 +63,8 @@ function methodActionRank(definition: MedicationInstructionActionDefinition, cod
 
 function indexMethodCoding(coding: FhirCoding | undefined, definition: MedicationInstructionActionDefinition): void {
   if (!coding?.code) return;
-  const system = coding.system ?? SNOMED_SYSTEM;
+  const system = methodCodingSystem(coding);
+  if (system === undefined) return;
   let byCode = DEFAULT_BY_METHOD.get(system);
   if (!byCode) DEFAULT_BY_METHOD.set(system, (byCode = new Map()));
   const current = byCode.get(coding.code);
@@ -506,7 +513,8 @@ export function resolveMedicationInstructionActionByMethod(
     const selected = fallback ?? external ?? externalFallback;
     if (selected !== undefined) return normalizeCustomDefinition(selected, customMap[selected]);
   }
-  return DEFAULT_BY_METHOD.get(coding.system ?? SNOMED_SYSTEM)?.get(coding.code);
+  const system = methodCodingSystem(coding);
+  return system === undefined ? undefined : DEFAULT_BY_METHOD.get(system)?.get(coding.code);
 }
 
 /** A translated coding can precede the known method in a CodeableConcept.

@@ -271,8 +271,18 @@ function modifiedBodySiteDefinition(
     // entrypoint. Other inherited modifiers retain the caller's existing opt-in.
     if (!allowAttributiveInheritance && !prefix.every(word => BODY_SITE_POSTPOSITIVE_MODIFIERS.has(word))) continue;
     const head = words.slice(start, end).join(" ");
-    const definition = lookupDefinitionForCanonical(head, customSiteMap);
-    if (definition?.coding?.code || definition?.routeHint || definition?.internalRouteHint) return {
+    let definition = lookupDefinitionForCanonical(head, customSiteMap);
+    if (!definition) {
+      // The strictly shorter, focus-free constituent can have a composed site
+      // identity even when it has no whole-phrase dictionary entry.
+      const composed = resolveBodySiteLexeme(head, customSiteMap);
+      if (composed?.features.kind === "partitive" && composed.features.attributive && composed.spatialRelation) definition = {
+        ...composed.definition,
+        spatialRelation: { ...composed.spatialRelation, sourceText: canonical }
+      };
+    }
+    if (definition?.coding?.code || definition?.routeHint || definition?.internalRouteHint ||
+        definition?.spatialRelation) return {
       canonical: head, definition,
       modifiers: [...prefix, ...words.slice(end)]
     };
@@ -496,7 +506,7 @@ function buildNominalFeatures(
 ): BodySiteNominalFeatures {
   const normalized = normalizeBodySiteKey(text);
   const firstWord = normalized.split(/\s+/)[0];
-  const definition = lookupDefinitionForCanonical(canonical, customSiteMap) ??
+  const definition = coding ? undefined : lookupDefinitionForCanonical(canonical, customSiteMap) ??
     modifiedBodySiteDefinition(canonical, customSiteMap, false)?.definition;
   return {
     kind: "nominal",

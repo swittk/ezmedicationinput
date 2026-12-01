@@ -10,6 +10,7 @@ import {
   SiteCodeSuggestionsResult
 } from "./types";
 import { objectEntries } from "./utils/object";
+import { lexInput } from "./lexer/lex";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
@@ -265,7 +266,11 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
         i18n: mergeI18nRecords(definition.i18n, coding.i18n)
       }
     : undefined;
-  if (internal.siteLookupRequest?.nominalModifiers?.length && internal.siteLookupRequest.text) {
+  const modifiers = internal.siteLookupRequest?.nominalModifiers;
+  const selectedWords = modifiers?.length && definition.text
+    ? new Set(lexInput(definition.text).map(token => token.canonical ?? token.lower)) : undefined;
+  if (modifiers?.length && internal.siteLookupRequest?.text &&
+      !modifiers.every(modifier => selectedWords?.has(modifier))) {
     internal.siteText = internal.siteLookupRequest.text;
   } else if (definition.text) {
     internal.siteText = definition.text;

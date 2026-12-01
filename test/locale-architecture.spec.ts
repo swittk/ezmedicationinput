@@ -477,6 +477,23 @@ describe("review89 generated spatial PRN locale ownership", () => {
     expect(JSON.stringify(row)).toBe(before);
   });
 
+  it.each(["pain", "pain around the incision"])("retains a separate location beside the authored reason %s", text => {
+    const spatial = buildBodySiteSpatialRelationExtension({ relationText: "around", targetText: "incision" })!;
+    const row: FhirDosage = { asNeeded: true, asNeededFor: [{
+      text, coding: [{ system, code: "22253000", display: "Pain" }], extension: [spatial]
+    }] };
+    const course = importCanonicalCourse(row);
+    for (const input of [course, structuredClone(row), structuredClone(projectCanonicalCourse(course).fhirNext)]) {
+      const before = structuredClone(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Use the medication as needed for pain around the incision.");
+      expect(formatSig(input, "short", { locale: "en" })).toBe("PRN pain around the incision");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor?.[0])
+        .toEqual(row.asNeededFor![0]);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
   it("keeps authored spatial wording and coded finding-site wording through the existing English provider", () => {
     const authored: FhirDosage = { asNeeded: true, asNeededFor: [{
       text: "pain at the patient's chosen ear site", coding: [{ system, code: "22253000", display: "Pain" }],

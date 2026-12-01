@@ -49,7 +49,7 @@ describe("body-site preposition grammar", () => {
   it.each([
     [
       "apply 1 mL at 08:00 to arm where irritated",
-      "302538001",
+      "40983000",
       "irritated",
       "state",
       undefined,

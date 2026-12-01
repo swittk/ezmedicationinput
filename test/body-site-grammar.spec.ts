@@ -352,7 +352,8 @@ describe("Thai site-anchor lexical ambiguity", () => {
     expect(signs?.some(sign => sign.type === "site-sign" &&
       sign.tokens.some(token => token.lower === "แขน"))).toBe(true);
     const dosage = parseSig(source).fhir;
-    expect(dosage.site?.coding?.[0]?.code).toBe("302538001");
+    expect(dosage.site?.coding?.[0]?.code).toBe("40983000");
+    expect(getBodySiteText("302538001")).toBe("entire upper arm");
     expect(dosage.timing?.repeat?.frequency).toBe(2);
   });
 });

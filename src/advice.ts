@@ -831,6 +831,11 @@ function frameMatches(frame: AdviceFrame, matcher: AdviceFrameMatcher): boolean 
       }
     }
   }
+  // A duration scopes the instruction; a rule must declare that argument
+  // before its unqualified code can represent the complete frame.
+  if (frame.args.some(argument => argument.role === AdviceArgumentRole.Duration) &&
+      !matcher.argConcepts?.some(argument => argument.role === AdviceArgumentRole.Duration) &&
+      !matcher.argLiterals?.some(argument => argument.roles.indexOf(AdviceArgumentRole.Duration) >= 0)) return false;
   return true;
 }
 

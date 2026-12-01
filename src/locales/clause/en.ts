@@ -1,6 +1,7 @@
 
 
 import { ROUTE_TEXT, findPrnReasonDefinitionByCoding } from "../../maps";
+import { resolveSymptomDefinition } from "../../symptom-terminology";
 import { getBodySiteText } from "../../body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "../../snomed-postcoordination";
 import { SNOMED_SYSTEM } from "../../snomed";
@@ -706,14 +707,17 @@ function renderSpatialSiteEnglish(
   return `${target} ${realization.surface}`;
 }
 
-/** Authored reason text is already complete; only missing wording is composed. */
+/** Complete authored wording stays intact; a known generic focus can take its typed site. */
 function realizeGeneratedPrnReasonEnglish(reason: CanonicalPrnReasonExpr, localizedText: string | undefined): string | undefined {
-  if (reason.text) return localizedText;
+  if (reason.text && !reason.spatialRelation) return localizedText;
   const coding = reason.coding;
   const system = coding?.system ?? SNOMED_SYSTEM;
   const findingSite = system === SNOMED_SYSTEM ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
   if (!reason.spatialRelation && !findingSite && localizedText) return localizedText;
-  const definition = coding?.code ? findPrnReasonDefinitionByCoding(system, findingSite?.focusCode ?? coding.code) : undefined;
+  const definition = (coding?.code ? findPrnReasonDefinitionByCoding(system, findingSite?.focusCode ?? coding.code) : undefined) ??
+    (reason.text ? resolveSymptomDefinition(reason.text) : undefined);
+  if (reason.text && reason.text.toLowerCase() !== definition?.text?.toLowerCase() &&
+      reason.text.toLowerCase() !== definition?.coding?.display?.toLowerCase()) return localizedText;
   const display = definition?.text ?? definition?.coding?.display;
   // A finding-site Coding names the whole finding. Only its registered
   // generic focus label licenses adding the omitted site; fuller supplied
@@ -1119,7 +1123,8 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
     const hasOnset = clause.prn.reasons?.length
       ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
       : clause.prn.reason?.triggerPhase === "onset";
-    const needsGeneratedReason = clause.prn.reasons?.some(reason => !reason.text) ?? !clause.prn.reason?.text;
+    const needsGeneratedReason = clause.prn.reasons?.some(reason => !reason.text || reason.spatialRelation) ??
+      (!clause.prn.reason?.text || Boolean(clause.prn.reason?.spatialRelation));
     const reason = hasOnset
       ? getLocalizedCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons, locale, undefined, realizeTriggeredPrnReasonEnglish)
       : needsGeneratedReason

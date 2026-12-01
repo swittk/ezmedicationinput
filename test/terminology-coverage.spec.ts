@@ -961,7 +961,9 @@ describe("review65 anatomical selection and spatial carriers", () => {
     const beforeOptions = JSON.stringify(options);
     const source = "Apply to both arms daily; skip the " + side + "-arm dose on Fridays";
     const parsed = parsePublicSig(source, options);
-    expect(parsePublicSig("Apply to arm daily").fhir[0].site?.coding?.[0].code).toBe("302538001");
+    for (const site of ["arm", "upper arm"])
+      expect(parsePublicSig("Apply to " + site + " daily").fhir[0].site?.coding?.[0].code).toBe("40983000");
+    expect(getBodySiteCode("entire upper arm")?.code).toBe("302538001");
     for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
       const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
       expect(rows).toHaveLength(1);
@@ -1233,5 +1235,50 @@ describe("annotated missing body-site terminology system", () => {
       }
       expect(row).toStrictEqual(original);
     }
+  });
+});
+
+describe("reviewb89 composed and selected site identity", () => {
+  it("retains the composed left palm under focus restriction", () => {
+    for (const site of ["left palm", "left palm only", "only left palm"]) {
+      const lookup = lookupBodySite(site);
+      expect(lookup?.text).toBe(site);
+      expect(lookup?.spatialRelation).toMatchObject({ relationText: "left side",
+        targetCoding: { code: "731973001" } });
+      const source = "Apply 1 g to " + site + " twice daily", parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const row = projectCanonicalCourse(course).fhir[0];
+        expect(row.site?.coding?.[0].code).toBe("731973001:106233006=49370004");
+        expect(row.site?.text).toBe(site);
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+        expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(site);
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed.input).toBe(source);
+    }
+    const exact = lookupBodySite("left palm only", { siteCodeMap: {
+      "left palm only": { text: "selected palm only", coding: { system: "urn:clinic", code: "palm-only" } }
+    } });
+    expect(exact?.coding).toMatchObject({ system: "urn:clinic", code: "palm-only" });
+    expect(exact?.text).toBe("selected palm only");
+  });
+
+  it.each(["dorsum of hand only", "dorsum of hand"])("retains a selected site label with its focus (%s)", selected => {
+    const options: ParseOptions = { siteCodeSelections: { text: "back of hand only", resolution: {
+      text: selected, coding: { system: "http://snomed.info/sct", code: "731077003", display: "Dorsum of hand" }
+    } } };
+    const beforeOptions = structuredClone(options);
+    const parsed = parsePublicSig("Apply 1 g to back of hand only daily", options);
+    const expected = selected.endsWith("only") ? selected : "back of hand only";
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.site?.text).toBe(expected);
+      expect(row.site?.coding?.[0]).toMatchObject({ system: "http://snomed.info/sct", code: "731077003" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("only");
+      expect(input).toStrictEqual(before);
+    }
+    expect(options).toStrictEqual(beforeOptions);
   });
 });

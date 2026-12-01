@@ -208,7 +208,15 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding | FhirR6Co
     return codedLaterality && !textLaterality
       ? bodySiteTextWithLaterality(definition.text ?? text, codedLaterality) ?? text : text;
   }
-  if (refinesBodySite(codedCode, textCode.code)) return codedText ?? text;
+  if (refinesBodySite(codedCode, textCode.code)) {
+    // A pure laterality refinement keeps the authored anatomical label.
+    // A finer anatomical part still uses its own registered wording.
+    const sameAnatomy = codedRefinement?.lateralized &&
+      (codedRefinement.unqualified ?? codedRefinement.broader) === textCode.code;
+    return sameAnatomy && codedLaterality && !textLaterality
+      ? bodySiteTextWithLaterality(definition.text ?? text, codedLaterality) ?? codedText ?? text
+      : codedText ?? text;
+  }
   if (!textRefinement?.lateralized && !textLaterality && codedLaterality) {
     const parentCode = codedIdentity?.siteCode ?? (registeredLaterality
       ? DEFAULT_BODY_SITE_SNOMED[registeredLaterality.baseText]?.coding?.code : undefined);
