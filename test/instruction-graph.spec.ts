@@ -10672,3 +10672,99 @@ describe("independent procedure criteria and explicit instruments", () => {
     }
   });
 });
+
+
+describe("independent clock and accompaniment relation ownership", () => {
+  it.each([
+    [AdviceRelation.With, undefined, true, "at 08:00", AdviceRelation.With],
+    [AdviceRelation.With, undefined, true, "at 08:00", undefined],
+    [AdviceRelation.With, AdviceRelation.Before, true, "before 08:00", AdviceRelation.With],
+    [AdviceRelation.Before, undefined, false, "before 08:00", undefined]
+  ] as const)("keeps frame %s and Time %s on their selected arguments", (relation, timeRelation, water, clockPhrase, waterRelation) => {
+    const frame: AdviceFrame = { force: AdviceForce.Sequence, predicate: { lemma: "swallow", display: "Swallow",
+      semanticClass: "ingest" }, relation, span: { start: 0, end: 0 }, sourceText: "", args: [
+      { role: AdviceArgumentRole.Amount, text: "1 tablet", quantity: { value: 1, unit: "tab" } },
+      ...(water ? [{ role: AdviceArgumentRole.Substance, text: "water", normalized: "water", conceptId: "water",
+        relation: waterRelation }] : []),
+      { role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00", relation: timeRelation }
+    ] };
+    const row: FhirDosage = { method: { text: "Swallow" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      extension: [buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame] })!] };
+    expect(realizeInstructionAction(frame, "en")).toContain(clockPhrase);
+    for (const dosage of [row, toDosageDetails([row]), importCanonicalCourse(row)]) {
+      const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain(clockPhrase);
+      expect(en).not.toContain("with 08:00");
+      if (water) expect(en.match(/with water/g)).toHaveLength(1);
+    }
+  });
+  it("covers an identical scheduled point without losing the water relation", () => {
+    const frame: AdviceFrame = { force: AdviceForce.Sequence, predicate: { lemma: "swallow", display: "Swallow",
+      semanticClass: "ingest" }, relation: AdviceRelation.With, span: { start: 0, end: 0 }, sourceText: "", args: [
+      { role: AdviceArgumentRole.Amount, text: "1 tablet", quantity: { value: 1, unit: "tab" } },
+      { role: AdviceArgumentRole.Substance, text: "water", normalized: "water", conceptId: "water", relation: AdviceRelation.With },
+      { role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00" }
+    ] };
+    const row: FhirDosage = { method: { text: "Swallow" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { timeOfDay: ["08:00:00"] } },
+      extension: [buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame] })!] };
+    for (const dosage of [row, toDosageDetails([row]), importCanonicalCourse(row)]) {
+      const display = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(display.match(/8:00 am/g) ?? [], display).toHaveLength(1);
+      expect(display).toContain("at 8:00 am");
+      expect(display).toContain("with water");
+      expect(display).not.toContain("with 08:00");
+    }
+  });
+});
+
+describe("dose-defining quantified rinse complement", () => {
+  it.each([
+    ["Rinse mouth", "rinse_mouth", "15 mL"], ["Rinse mouth", "rinse_mouth", "10-15 mL"],
+    ["Gargle", "gargle", "15 mL"], ["Swish", "swish", "15 mL"]
+  ] as const)("retains %s (%s) %s as the dose and its measured material", (head, lemma, amount) => {
+    const source = head + " with " + amount + " of chlorhexidine for 30 seconds, then spit out";
+    const parsed = parsePublicSig(source);
+    const frame = parsed.meta.canonical.clauses[0].instructionGraph!.actions.find(action =>
+      action.predicate.lemma === lemma)!;
+    const quantity = amount === "15 mL" ? { value: 15, unit: "mL" } : { range: { low: 10, high: 15 }, unit: "mL" };
+    expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity).toMatchObject(quantity);
+    const material = frame.args.find(arg => arg.role === AdviceArgumentRole.Substance &&
+      arg.relation === AdviceRelation.With)!;
+    expect(material.quantity).toMatchObject(quantity);
+    expect(source.slice(material.span!.start, material.span!.end)).toContain("chlorhexidine");
+    expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
+      .toMatchObject({ value: 30, unit: "s" });
+    expect(parsed.meta.canonical.clauses[0].dose).toMatchObject(quantity);
+    for (const dosage of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(dosage)).fhir[0];
+      if (amount === "15 mL") expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 15, unit: "mL" });
+      else expect(row.doseAndRate?.[0].doseRange).toMatchObject({ low: { value: 10, unit: "mL" }, high: { value: 15, unit: "mL" } });
+      const display = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(display.toLowerCase()).toContain("chlorhexidine");
+      expect(display.toLowerCase()).toContain("spit");
+      expect(display).toMatch(/30\s*(seconds|sec|s)/);
+      expect(display.match(/mL/g)).toHaveLength(1);
+    }
+  });
+
+  it.each(["Rinse the wound with 15 mL saline", "Rinse mouth with water for 30 seconds"])(
+    "does not invent a dose from a nondose material or duration: %s", source => {
+    const frame = parseInstructionActions(source)[0];
+    expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Amount)).toBeUndefined();
+  });
+
+  it("keeps a negated measured rinse out of the positive dose", () => {
+    const parsed = parsePublicSig("Do not rinse mouth with 15 mL of chlorhexidine for 30 seconds");
+    expect(parsed.meta.canonical.clauses[0].dose).toBeUndefined();
+    expect(parsed.meta.canonical.clauses[0].instructionGraph!.actions[0].polarity).toBe(AdvicePolarity.Negate);
+  });
+
+  it("keeps a separately authored swallow dose distinct from its water quantity", () => {
+    const parsed = parsePublicSig("Swallow 1 tablet with 200 mL water");
+    expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tab" });
+    const frame = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
+    expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Substance)?.quantity).toMatchObject({ value: 200, unit: "mL" });
+  });
+});

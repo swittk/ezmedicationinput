@@ -136,9 +136,16 @@ export function quantityUnitIdentityCode(quantity: QuantityUnit): string | undef
 /** Exact coding compares quantities without assigning an opaque code a dimension. */
 export function sameCodedQuantityUnit(left: QuantityUnit | undefined, right: QuantityUnit | undefined): boolean {
     if (!left?.system || !left.code || left.system !== right?.system || !right.code) return false;
-    if (left.code === right.code) return true;
-    if (left.system !== "http://unitsofmeasure.org") return false;
-    return quantityUnitIdentityCode(left) === quantityUnitIdentityCode(right);
+    if (left.system !== "http://unitsofmeasure.org") return left.code === right.code;
+    if (left.code === right.code && left.code !== "1" && !left.code.includes("{")) return true;
+    const leftCode = stripUcumAnnotations(left.code), rightCode = stripUcumAnnotations(right.code);
+    // Unity counts can carry a medication presentation. Its registered label
+    // distinguishes tablets from drops without changing either wire quantity.
+    if ((!leftCode || leftCode === "1") && (!rightCode || rightCode === "1")) {
+        const leftUnit = getQuantityComparisonUnit(left), rightUnit = getQuantityComparisonUnit(right);
+        if (leftUnit || rightUnit) return Boolean(leftUnit && leftUnit === rightUnit);
+    }
+    return (leftCode || left.code) === (rightCode || right.code);
 }
 
 /** The calculation unit shared by numeric comparison and compatible-unit indexing. */

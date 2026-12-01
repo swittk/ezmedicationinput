@@ -1461,3 +1461,55 @@ describe("registered anatomy selection and multiplicity", () => {
     }
   });
 });
+
+
+describe("recognized UCUM unity presentation identity", () => {
+  it.each(["tablet", "tablets", "drop", "capsule", undefined])(
+    "keeps a second-stage %s identity distinct or equivalent to tablets", secondUnit => {
+    const quantities = [{ value: 2, unit: "tablet", system: "http://unitsofmeasure.org", code: "1" },
+      { value: 3, ...(secondUnit ? { unit: secondUnit } : {}), system: "http://unitsofmeasure.org", code: "1" }];
+    const input: FhirR6DosageInstruction = { step: quantities.map(quantity => ({ component: [{
+      doseAndRate: [{ doseQuantity: quantity }], timing: { repeat: { count: 1 } }
+    }] })) };
+    const before = JSON.stringify(input);
+    const native = importCanonicalCourse(input);
+    for (const dosage of [input, native, toFhirR5Dosages(input)]) {
+      const calculate = () => calculateTotalUnits({ dosage, orderedAt: "2027-01-01T00:00:00Z",
+        from: "2027-01-01T00:00:00Z", timeZone: "UTC", durationValue: 2, durationUnit: FhirPeriodUnit.Day });
+      if (secondUnit === "tablet" || secondUnit === "tablets")
+        expect(calculate()).toMatchObject({ totalUnits: 5, unit: "tab" });
+      else expect(calculate).toThrow(expect.objectContaining({ code: "incompatible-dose-units" }));
+      const output = projectCanonicalCourse(importCanonicalCourse(dosage));
+      expect(output.fhir.map(row => row.doseAndRate?.[0].doseQuantity)).toEqual(quantities);
+      expect(output.fhirNext.step!.map(step => step.component[0].doseAndRate?.[0].doseQuantity)).toEqual(quantities);
+    }
+    expect(JSON.stringify(input)).toBe(before);
+  });
+});
+
+describe("whole-expression UCUM rate grouping", () => {
+  it.each(["mL/h", "(mL/h)", "((mL/h))", "(mL{solution}/(h.{infusion}))", "((mL)/h){infusion}"])(
+    "calculates the fixed scalar infusion while retaining %s", code => {
+    const rate = { value: 10, unit: "selected rate", system: "http://unitsofmeasure.org", code,
+      extension: [{ url: "urn:clinic:rate-note", valueString: "authored" }] };
+    const row: FhirDosage = { doseAndRate: [{ rateQuantity: rate }],
+      timing: { repeat: { count: 1, duration: 2, durationUnit: FhirPeriodUnit.Hour } } };
+    for (const dosage of [row, toDosageDetails([row]), importCanonicalCourse(row)]) {
+      expect(calculateTotalUnits({ dosage, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 20, unit: "mL" });
+      const projected = projectCanonicalCourse(importCanonicalCourse(dosage));
+      expect(projected.fhir[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
+      expect(projected.fhirNext.step![0].component[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
+    }
+  });
+
+  it("retains a substantive grouped denominator and standalone scalar identity", () => {
+    expect(stripUcumAnnotations("mg/(kg.h)")).toBe("mg/(kg.h)");
+    expect(stripUcumAnnotations("mg/(kg/h)")).toBe("mg/(kg/h)");
+    expect(stripUcumAnnotations("(mL/h)2")).toBe("(mL/h)2");
+    expect(stripUcumAnnotations("(mL/h)(g)")).toBe("(mL/h)(g)");
+    expect(stripUcumAnnotations("(mg)")).toBe("(mg)");
+    expect(stripUcumAnnotations("(mg.{dose})")).toBe("(mg)");
+  });
+});

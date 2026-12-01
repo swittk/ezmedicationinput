@@ -2193,7 +2193,7 @@ function buildActionFrame(
   const accompaniment = nominalAccompanimentValence && !relationTimes && relIndex >= 0
     ? nominalAccompanimentArgument(parts, relIndex + 1, relationTargetEnd, input, offset, relation, options, duration)
     : undefined;
-  const headOwnsAmount = accompaniment !== undefined || directObjectValence && !relationTimes &&
+  const headOwnsAmount = accompaniment !== undefined && !definition.definesDose || directObjectValence && !relationTimes &&
       relationHasGrammarFeature(relation, "accompanimentComplement") ||
     (definition.argumentParser === "amount-material-destination" || definition.argumentParser === "mix-substance") &&
       !relationHasSemanticClass(relation, "temporal");
@@ -4795,6 +4795,17 @@ function defaultActionArguments(frame: AdviceFrame) {
   return { objectArg, additionalObjects, relationTargetArg, amountArg, additionalAccompaniments, frameRelationOwner };
 }
 
+/** An explicitly governed nominal owns its frame relation independently of a Time. */
+function inheritedFrameTimeRelation(
+  frame: AdviceFrame, selected?: ReturnType<typeof defaultActionArguments>
+): AdviceRelation | undefined {
+  if (!relationHasGrammarFeature(frame.relation, "timeComplement")) return undefined;
+  const argumentsByRole = selected ?? defaultActionArguments(frame);
+  const owner = argumentsByRole.frameRelationOwner ??
+    (relationHasSemanticClass(frame.relation, "accompaniment") ? argumentsByRole.relationTargetArg : undefined);
+  return !owner || owner.role === AdviceArgumentRole.Time ? frame.relation : undefined;
+}
+
 function defaultActionAccompaniment(c: ActionRealizationContext, arg: AdviceArgument | undefined): string | undefined {
   if (!arg) return undefined;
   const relation = arg.relation ?? c.frame.relation;
@@ -5023,13 +5034,17 @@ function realizeAction(
       prefersAuthoredAction(frame, locale)) {
     return trimSemanticText(frame.sourceText);
   }
+  const definition = instructionActionDefinitionForRealization(frame);
+  const realizerKey = frame.predicate.realizer ?? definition?.realizer ?? "default";
+  const defaultArguments = realizerKey === "default" || realizerKey === "relation-duration"
+    ? defaultActionArguments(frame) : undefined;
   const firstArguments: Partial<Record<AdviceArgumentRole, AdviceArgument>> = {};
   let temporalAdjuncts: AdviceArgument[] | undefined;
   let retainedMeasuredSource: string | undefined;
   const independentTemporal = !frame.relation || !relationHasSemanticClass(frame.relation, "temporal");
   // A frame relation can govern its Time only when that registered relation
   // admits a temporal complement. Duration/purpose relations keep their owner.
-  const inheritedTimeRelation = relationHasGrammarFeature(frame.relation, "timeComplement") ? frame.relation : undefined;
+  const inheritedTimeRelation = inheritedFrameTimeRelation(frame, defaultArguments);
   for (const arg of frame.args) {
     if (instructionArgumentNeedsAuthoredDirections(arg, locale) && arg.text)
       retainedMeasuredSource = retainedMeasuredSource ? retainedMeasuredSource + "; " + arg.text : arg.text;
@@ -5060,12 +5075,17 @@ function realizeAction(
     const arg = firstArguments[role];
     return arg ? translatedArgument(arg, locale) : undefined;
   };
-  const definition = instructionActionDefinitionForRealization(frame);
   const label = actionLabel(frame, locale, definition, roundtripSafe);
   let amount = first(AdviceArgumentRole.Amount);
-  const realizerKey = frame.predicate.realizer ?? definition?.realizer ?? "default";
-  const defaultArguments = realizerKey === "default" || realizerKey === "relation-duration"
-    ? defaultActionArguments(frame) : undefined;
+  const amountArgument = firstArguments[AdviceArgumentRole.Amount];
+  // A dose-defining procedure can use the measured companion as its dose.
+  // Its shared source extent and quantity prove one nominal, rendered intact
+  // by the accompaniment owner rather than repeated before the duration.
+  if (amount && realizerKey === "amount-duration" && amountArgument?.span &&
+      frame.args.some(arg => arg !== amountArgument && arg.quantity && arg.span &&
+        relationHasSemanticClass(arg.relation, "accompaniment") &&
+        arg.span.start <= amountArgument.span!.start && amountArgument.span!.end <= arg.span.end &&
+        sameArgumentQuantity(amountArgument, arg))) amount = undefined;
   const objectArg = defaultArguments?.objectArg;
   let objectText = objectArg ? translatedArgument(objectArg, locale) : undefined;
   if (objectArg) {
@@ -5498,7 +5518,7 @@ function timeArgumentCoveredBySchedule(
     KNOWN_EVENT_TIMINGS.has(arg.normalized) ? arg.normalized as EventTiming : undefined
 ): boolean {
   if (!timing || !clause.schedule?.when?.length) return false;
-  const relation = arg.relation ?? frame.relation;
+  const relation = arg.relation ?? inheritedFrameTimeRelation(frame);
   const relationMapping = relation
     ? MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")
     : undefined;
@@ -5546,7 +5566,7 @@ function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: CanonicalS
       const event = ownsEvents ? argumentEventTiming(arg) : undefined;
       // A newly added structured clock does not take ownership of an
       // independent graph time. Identical clocks need only one display.
-      const clockRelation = arg.relation ?? frame.relation;
+      const clockRelation = arg.relation ?? inheritedFrameTimeRelation(frame);
       const directClock = clock && (!clockRelation || relationHasGrammarFeature(clockRelation, "directTimeRealization"));
       const mirrorsClock = directClock && hasClocks && schedule!.timeOfDay!.some(time =>
         (time.length === 5 ? time + ":00" : time.replace(/\.0+$/u, "")) ===

@@ -8623,3 +8623,32 @@ describe("infusion course and occurrence duration ownership", () => {
     }
   });
 });
+
+
+describe("dated event infusion duration ownership", () => {
+  it.each(["on 5 October 2026", "starting 2026-10-05"])(
+    "treats one dated clock as a single elapsed administration: %s", date => {
+    const parsed = parsePublicSig("Infuse 100 mL " + date + " at 08:00 for 30 minutes");
+    for (const dosage of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const recurrence = importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence).toMatchObject({ count: 1, occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+      expect(recurrence?.courseLength).toBeUndefined();
+      expect(nextDueDoses(dosage, { orderedAt: "2026-10-05T00:00:00Z", from: "2026-10-05T00:00:00Z",
+        timeZone: "UTC", limit: 4 })).toEqual(["2026-10-05T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, orderedAt: "2026-10-05T00:00:00Z", from: "2026-10-05T00:00:00Z",
+        timeZone: "UTC", durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 100, unit: "mL" });
+    }
+  });
+
+  it.each(["on 5 October 2026 and 6 October 2026 at 08:00", "daily on 5 October 2026 at 08:00"])(
+    "preserves an independently recurring date or frequency: %s", cadence => {
+    const parsed = parsePublicSig("Infuse 100 mL " + cadence + " for 30 minutes");
+    for (const dosage of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const recurrence = importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.count).toBeUndefined();
+      expect(recurrence?.occurrenceDuration).toBeUndefined();
+      expect(recurrence?.courseLength).toMatchObject({ value: 30 });
+    }
+  });
+});

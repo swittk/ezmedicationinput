@@ -2024,6 +2024,7 @@ export function stripUcumAnnotations(code: string): string {
   const stripGroup = (denominator = false): string => {
     const units: string[] = [];
     let factorStart = index, factor = "", operator = "";
+    let wholeRateGroup: string | undefined;
     for (; index <= code.length; index++) {
       const char = code[index];
       if (char === "{") {
@@ -2035,6 +2036,9 @@ export function stripUcumAnnotations(code: string): string {
         const groupedDenominator = denominator || code[index - 1] === "/";
         index++;
         const group = stripGroup(groupedDenominator);
+        // A complete outer rate group is redundant. Retain its body only
+        // while no substantive adjacent factor, operator or exponent follows.
+        wholeRateGroup = !denominator && !units.length && !factor && group.includes("/") ? group : undefined;
         // A singleton denominator such as (h) shares the bare rate dimension.
         // Scalar groups keep their existing comparison identity, while products
         // and quotients retain their substantive dimensional boundaries.
@@ -2059,9 +2063,14 @@ export function stripUcumAnnotations(code: string): string {
         }
         factor = "";
         factorStart = index + 1;
-        if (index === code.length || char === ")") return units.join("");
+        if (index === code.length || char === ")") return units.length === 1 && wholeRateGroup !== undefined
+          ? wholeRateGroup : units.join("");
+        wholeRateGroup = undefined;
         operator = char;
-      } else factor += char;
+      } else {
+        wholeRateGroup = undefined;
+        factor += char;
+      }
     }
     return units.join("");
   };
