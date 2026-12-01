@@ -355,20 +355,25 @@ function clockOperandBeforeNumericFold(
   if (rangeUnit && /^[^0-9.\s/]/u.test(rangeUnit) && rangeUnit.includes("/")) return undefined;
   const token = buildToken(surface.original, [surface], input);
   if (!parseClockToken(token)) return undefined;
+  return hasClockListContext(preceding, input, locale) ? token : undefined;
+}
+
+/** The same typed head/list context licenses a preserved atom and a compact list. */
+function hasClockListContext(preceding: readonly LexToken[], input: string, locale: string): boolean {
   const previous = preceding[preceding.length - 1];
-  if (!previous) return undefined;
+  if (!previous) return false;
   const head = CLOCK_LEAD_TOKENS.has(previous.canonical ?? previous.lower) ||
     isClockListSeparator(previous.canonical ?? previous.lower) ? previous :
     boundedLocaleToken(previous, input, locale);
   const key = head?.canonical ?? head?.lower;
-  if (key && CLOCK_LEAD_TOKENS.has(key)) return token;
+  if (key && CLOCK_LEAD_TOKENS.has(key)) return true;
   const previousClock = preceding[preceding.length - 2];
-  if (!key || !isClockListSeparator(key) || !previousClock) return undefined;
-  if (parseClockToken(previousClock)) return token;
+  if (!key || !isClockListSeparator(key) || !previousClock) return false;
+  if (parseClockToken(previousClock)) return true;
   const clockTail = boundedLocaleToken(previousClock, input, locale);
-  if (parseClockToken(clockTail)) return token;
+  if (parseClockToken(clockTail)) return true;
   const withMeridiem = parseClockToken(preceding[preceding.length - 3], clockTail);
-  return withMeridiem?.tokens.length === 2 ? token : undefined;
+  return withMeridiem?.tokens.length === 2;
 }
 
 function tryNumericRangeToken(
@@ -463,6 +468,27 @@ function tryNumericSlashToken(
   const left = surfaces[index];
   const slash = surfaces[index + 1];
   const right = surfaces[index + 2];
+
+  if (isSurfaceText(left) && left.original.includes("/")) {
+    const parts = left.original.split("/");
+    const tokens: LexToken[] = [];
+    let start = left.start;
+    for (let operand = 0; operand < parts.length; operand++) {
+      const part = parts[operand];
+      const token = buildToken(part, [left], input, start, start + part.length, true);
+      // Provider output is local to this operand. Read its clock facts only;
+      // emitted tokens retain their exact positions in the original source.
+      const clock = parseClockToken(token) ?? parseClockToken(boundedLocaleToken(token, input, locale));
+      if (!clock || operand === 0 && !hasClockListContext(preceding, input, locale)) return undefined;
+      tokens.push({ ...token, kind: LexKind.TimeLike });
+      start += part.length;
+      if (operand < parts.length - 1) {
+        tokens.push(buildToken("/", [left], input, start, start + 1, true));
+        start++;
+      }
+    }
+    return { tokens, nextIndex: index + 1 };
+  }
 
   if (isSurfaceText(left) && slash?.original.startsWith("/")) {
     const clock = clockOperandBeforeNumericFold(left, preceding, input, locale);

@@ -375,3 +375,41 @@ describe("review490 bounded clock recognition before numeric folding", () => {
     expect(batch.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
   });
 });
+
+describe("compact slash clock lists", () => {
+  it.each([
+    { source: "Take 1 tablet at 08:00/20:00", atoms: ["08:00", "20:00"], clocks: ["08:00:00", "20:00:00"] },
+    { source: "Take 1 tablet at 08:00/12:00/20:00", atoms: ["08:00", "12:00", "20:00"], clocks: ["08:00:00", "12:00:00", "20:00:00"] },
+    { source: "Take 1 tablet at 8am/8pm", atoms: ["8am", "8pm"], clocks: ["08:00:00", "20:00:00"] },
+    { source: "รับประทาน 1 เม็ด เวลา 08.00/20.00", atoms: ["08.00", "20.00"], clocks: ["08:00:00", "20:00:00"] },
+    { source: "Take 1 tablet at 08:00 / 20:00", atoms: ["08:00", "20:00"], clocks: ["08:00:00", "20:00:00"] }
+  ])("preserves each clock and source span in $source", ({ source, atoms, clocks }) => {
+    const tokens = lexInput(source);
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    for (const atom of atoms) {
+      const start = source.indexOf(atom);
+      expect(tokens.find(token => token.sourceStart === start && token.sourceEnd === start + atom.length))
+        .toMatchObject({ sourceText: atom });
+    }
+    const parsed = reviewedClockSig(source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(clocks);
+    }
+  });
+
+  it("keeps the compact half-tablet amount on the fraction path", () => {
+    const source = "Take 1/2 tablet daily";
+    const parsed = reviewedClockSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 0.5, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    }
+  });
+});
