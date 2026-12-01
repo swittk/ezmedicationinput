@@ -10267,3 +10267,52 @@ describe("review46a period and dated-selector ownership", () => {
     }
   );
 });
+
+
+describe("reviewd1 elapsed waking-window origin", () => {
+  const query = { from: "2026-01-01T00:00:00Z", orderedAt: "2026-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+    config: { eventClock: { WAKE: "08:00", HS: "22:00" } } };
+  const forms = (source: string) => {
+    const parsed = parseSig(source);
+    return [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)];
+  };
+  it.each([
+    { hours: 36, dates: ["01T08", "02T20", "04T08", "05T20"] },
+    { hours: 60, dates: ["01T08", "03T20", "06T08", "08T20"] },
+  ])("opens the $hours-hour grid at WAKE and retains that origin in later queries", ({ hours, dates }) => {
+    const expected = dates.map(date => "2026-01-" + date + ":00:00+00:00");
+    for (const input of forms("Take 1 tablet every " + hours + " hours while awake")) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence)
+        .toMatchObject({ period: hours, periodUnit: "h", eventWindow: { start: "WAKE", end: "HS" } });
+      expect(nextDueDoses(input, query)).toEqual(expected);
+      expect(nextDueDoses(input, { ...query, from: "2026-01-02T00:00:00Z", limit: 3 })).toEqual(expected.slice(1));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+    }
+  });
+  it.each([
+    { hour: "10", expected: ["2026-01-01T10:00:00+00:00", "2026-01-04T10:00:00+00:00"] },
+    { hour: "23", expected: ["2026-01-02T08:00:00+00:00", "2026-01-03T20:00:00+00:00"] },
+  ])("respects a source origin at $hour:00 and the exclusive closing clock", ({ hour, expected }) => {
+    const origin = "2026-01-01T" + hour + ":00:00Z";
+    for (const input of forms("Take 1 tablet every 36 hours while awake"))
+      expect(nextDueDoses(input, { ...query, orderedAt: origin, from: origin, limit: 2 })).toEqual(expected);
+  });
+  it("opens a long elapsed grid inside an overnight waking window", () => {
+    const origin = "2026-01-01T12:00:00Z";
+    for (const input of forms("Take 1 tablet every 36 hours while awake"))
+      expect(nextDueDoses(input, { ...query, orderedAt: origin, from: origin, limit: 3,
+        config: { eventClock: { WAKE: "20:00", HS: "10:00" } } }))
+        .toEqual(["2026-01-01T20:00:00+00:00", "2026-01-03T08:00:00+00:00", "2026-01-04T20:00:00+00:00"]);
+  });
+  it("keeps the established daily restart for subday waking intervals", () => {
+    for (const input of forms("Take 1 tablet every 3 hours while awake")) {
+      expect(nextDueDoses(input, { ...query, limit: 6 })).toEqual([
+        "2026-01-01T08:00:00+00:00", "2026-01-01T11:00:00+00:00", "2026-01-01T14:00:00+00:00",
+        "2026-01-01T17:00:00+00:00", "2026-01-01T20:00:00+00:00", "2026-01-02T08:00:00+00:00",
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(5);
+    }
+  });
+});

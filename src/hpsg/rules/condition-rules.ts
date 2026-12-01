@@ -492,10 +492,11 @@ function withholdingDoseTarget(
         administrationTargetCount: argument.administrationTargetCount };
       continue;
     }
-    if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Time) continue;
+    if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme &&
+        argument.role !== AdviceArgumentRole.Time) continue;
     // Resolve source ownership once, then reuse the grammatical tokens.
     const span = actionArgumentSpan(context, frame, argument);
-    if (span) nominalSpans.push({ ...span, allowsSite: argument.role === AdviceArgumentRole.Object });
+    if (span) nominalSpans.push({ ...span, allowsSite: argument.role !== AdviceArgumentRole.Time });
   }
   // Wider, earlier nominals own their complete event phrase before overlapping
   // Time arguments can contribute a less-specific token from the same source.

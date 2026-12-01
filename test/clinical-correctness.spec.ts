@@ -5885,3 +5885,36 @@ describe("registered guard boundaries and fractional endpoints", () => {
     ]);
   });
 });
+
+
+describe("reviewd1 dose nominal selectors", () => {
+  it.each([AdviceArgumentRole.Object, AdviceArgumentRole.Theme].flatMap(role => [
+    { role, target: "morning", selected: "08:00:00", remaining: "20:00:00" },
+    { role, target: "evening", selected: "20:00:00", remaining: "08:00:00" },
+    { role, target: "08:00", selected: "08:00:00", remaining: "20:00:00" },
+    { role, target: "20:00", selected: "20:00:00", remaining: "08:00:00" },
+  ]))("keeps $role $target withholding on its named dose", ({ role, target, selected, remaining }) => {
+    const source = "Take 1 tablet at 08:00 and 20:00 daily for 2 days; avoid the " + target + " dose if dizzy";
+    const parsed = parseBatch(source, role === AdviceArgumentRole.Theme ? { instructionConceptMap: {
+      [target + " dose"]: { code: "medication-dose", role, display: target + " dose" },
+    } } : undefined);
+    const actions = parsed.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? []);
+    expect(actions.some(action => action.args.some(arg => arg.role === role && arg.text.includes(target)))).toBe(true);
+    const query = { from: "2026-01-01T00:00:00Z", orderedAt: "2026-01-01T00:00:00Z", timeZone: "UTC", limit: 4 };
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.filter(member => member.predicate).flatMap(member => member.schedule?.recurrence?.clocks ?? []))
+        .toEqual([selected]);
+      for (const dizzy of [true, false]) {
+        const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { dizzy }) };
+        expect(nextDueDoses(input, options)).toEqual(dizzy
+          ? ["2026-01-01T" + remaining + "+00:00", "2026-01-02T" + remaining + "+00:00"]
+          : ["2026-01-01T08:00:00+00:00", "2026-01-01T20:00:00+00:00",
+            "2026-01-02T08:00:00+00:00", "2026-01-02T20:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: dizzy ? 2 : 4, unit: "tab" });
+      }
+    }
+  });
+});
