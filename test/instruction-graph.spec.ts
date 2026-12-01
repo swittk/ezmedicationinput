@@ -11145,6 +11145,18 @@ describe("registered product heads retain anatomical opposition", () => {
 
 
 describe("selected activity ownership with medication action aliases", () => {
+  it.each([["on Monday", "mon"], ["at 08:00", "08:00:00"]])(
+    "retains a known Time after the selected activity: %s", (tail, normalized) => {
+      const actions = parseInstructionActions("Wash hands before use " + tail);
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Activity, conceptId: "use", text: "use"
+      }));
+      expect(actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, normalized
+      }));
+    });
+
   it("does not substitute a procedural head's selected object for its complete event", () => {
     const actions = parseInstructionActions("ล้างมือหลังหยุดใช้", 0, { locale: "th" });
     expect(actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
@@ -11168,7 +11180,13 @@ describe("selected activity ownership with medication action aliases", () => {
 
   it.each([
     ["ล้างมือก่อนหยอดตา หยอดตาขวา 1 หยด แล้วหลับตา", "หยอดตา", ["wash", "instill", "close"]],
-    ["Wash hands before applying behind the left ear apply 1 g behind the left ear", "applying behind the left ear", ["wash", "apply"]]
+    ["Wash hands before applying behind the left ear apply 1 g behind the left ear", "applying behind the left ear", ["wash", "apply"]],
+    ["Wash hands before instilling into left eye instill 1 drop into left eye", "instilling into left eye", ["wash", "instill"]],
+    ["Wash hands before applying to left knee apply 1 g to left knee", "applying to left knee", ["wash", "apply"]],
+    ["Wash hands before instilling in left eye instill 1 drop in left eye", "instilling in left eye", ["wash", "instill"]],
+    ["Wash hands before applying on left knee apply 1 g on left knee", "applying on left knee", ["wash", "apply"]],
+    ["Wash hands before applying to skin behind the left ear apply 1 g behind the left ear", "applying to skin behind the left ear", ["wash", "apply"]],
+    ["Wash hands before applying to skin on left arm apply 1 g to skin on left arm", "applying to skin on left arm", ["wash", "apply"]]
   ] as const)("retains the complete governed event before its repeated action: %s", (source, event, heads) => {
     const actions = parseInstructionActions(source);
     expect(actions.map(action => action.predicate.lemma)).toEqual(heads);
@@ -11192,7 +11210,10 @@ describe("selected activity ownership with medication action aliases", () => {
     ["Wash hands before applying skin; apply 1 g to skin", ["wash", "apply", "apply"]],
     ["Wash hands before applying skin then apply 1 g to skin", ["wash", "apply", "apply"]],
     ["Wash hands before applying skin instill 1 drop into left eye", ["wash", "apply", "instill"]],
-    ["Wash hands before applying 1 g to skin apply 2 g to skin", ["wash", "apply", "apply"]]
+    ["Wash hands before applying 1 g to skin apply 2 g to skin", ["wash", "apply", "apply"]],
+    ["Wash hands before applying to skin and an unrecognized site apply 1 g to skin", ["wash", "apply", "apply"]],
+    ["Wash hands before applying to skin beyond an unrecognized landmark apply 1 g to skin", ["wash", "apply", "apply"]],
+    ["Wash hands before applying to skin behind an unrecognized landmark apply 1 g to skin", ["wash", "apply", "apply"]]
   ] as const)("keeps independently licensed administration boundaries: %s", (source, heads) => {
     expect(parseInstructionActions(source).map(action => action.predicate.lemma)).toEqual(heads);
   });

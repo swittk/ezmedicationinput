@@ -55,6 +55,7 @@ import {
 } from "./instruction-action-locale-adapter";
 import { joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, renderLocaleTemplate } from "./locale-realization";
 import {
+  BODY_SITE_LOCATIVE_RELATION_ALIASES,
   BODY_SITE_LOCATIVE_RELATION_PHRASES,
   getUniqueAdviceRelationByGrammarFeature,
   getAdviceRelationDefinition,
@@ -319,21 +320,26 @@ export function actionMatchAt(
           // Reuse the resolved-site owner within this action's bounds; a bare
           // activity still remains the governing frame's argument.
           if (!explicitAdministration && !definition.procedural) {
-            for (let end = index + length + 1; end <= parts.length; end += 1) {
-              const tail = key(parts[end - 1]);
+            let end = index + length;
+            let resolvedSiteEnd = -1;
+            for (; end < parts.length; end += 1) {
+              const tail = key(parts[end]);
               const relation = resolveActionRelationSurface(tail);
               if (/^[,;.!?]$/u.test(tail) || ACTION_SEQUENCE_MARKERS.has(tail) ||
                   resolveMedicationInstructionAction(tail, options) ||
                   relation && !relationHasSemanticClass(relation, "locative")) break;
-              if (actionHasResolvedSiteBefore(parts, index, end, options, index + length)) {
-                // An undosed event reference stays with its governor when the
-                // next head supplies the same action independently. The full
-                // event (including its site) remains the selected complement.
-                const repeated = relationHasGrammarFeature(governingRelation, "activityFallback") &&
-                  actionMatchAt(parts, end, options)?.definition.code === definition.code;
-                explicitAdministration = !repeated;
-                break;
-              }
+              if (actionHasResolvedSiteBefore(parts, index, end + 1, options, index + length))
+                resolvedSiteEnd = end + 1;
+            }
+            if (resolvedSiteEnd >= 0) {
+              // A complete undosed event reference stays with its governor
+              // when the next head supplies the same action independently.
+              // A site prefix followed by an amount or unknown tail cannot
+              // establish that complete event boundary.
+              const repeated = resolvedSiteEnd === end &&
+                relationHasGrammarFeature(governingRelation, "activityFallback") &&
+                actionMatchAt(parts, end, options)?.definition.code === definition.code;
+              explicitAdministration = !repeated;
             }
           }
           if (!explicitAdministration) continue;
@@ -2188,8 +2194,22 @@ function buildActionFrame(
   const conditionalTail = relationHasGrammarFeature(rawRelation, "conditionalTail");
   // A conditional daughter starts a different constituent. Its later
   // temporal relations cannot become arguments of the preceding action.
-  const nextRelationIndex = relIndex >= 0 && !conditionalTail
+  let nextRelationIndex = relIndex >= 0 && !conditionalTail
     ? relationIndex(parts, relIndex + 1, segmentEnd, options) : -1;
+  // A governed action owns its locative complements. Continue this relation
+  // walk to the next independent adjunct before bounding the Activity.
+  if (relationHasGrammarFeature(rawRelation, "activityFallback") &&
+      resolveMedicationInstructionAction(key(parts[relIndex + 1]), options)) {
+    while (nextRelationIndex >= 0 &&
+        relationHasSemanticClass(actionArgumentRelation(key(parts[nextRelationIndex])), "locative")) {
+      const following = relationIndex(parts, nextRelationIndex + 1, segmentEnd, options);
+      // ON/AT/IN can also own a known Time. Its existing typed meaning wins
+      // over the locative surface shared with an activity's site.
+      if (timeArgumentFromParts(parts, nextRelationIndex + 1,
+          following >= 0 ? following : segmentEnd, input, true, options)) break;
+      nextRelationIndex = following;
+    }
+  }
   const nextRelation = nextRelationIndex >= 0
     ? actionArgumentRelation(
         key(parts[nextRelationIndex]),
@@ -2824,7 +2844,10 @@ function actionHasResolvedSiteBefore(
   for (let start = index - 1; start >= firstStart; start -= 1) {
     const relation = resolveActionRelationSurface(key(parts[start - 1]));
     if (start !== directObjectStart &&
-        (!relation || !relationHasSemanticClass(relation, "locative"))) continue;
+        (!relation || !relationHasSemanticClass(relation, "locative")) &&
+        !(directObjectStart !== undefined && (
+          BODY_SITE_LOCATIVE_RELATION_ALIASES.has(key(parts[start - 1])) ||
+          tokenBelongsToBodySiteRelationPhrase(parts, start - 1, directObjectStart, index)))) continue;
     const siteText = parts
       .slice(start, index)
       .map((part) => part.original)
