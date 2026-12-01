@@ -301,7 +301,10 @@ export function administrationFromClause(
     limits,
   };
   if (clause.site?.spatialRelation) administration.siteSpatialRelation = clause.site.spatialRelation;
-  if (text !== undefined && clause.instructionGraph?.actions.length && !administrationHasAmountFacts(administration))
+  // A recognized maximum is now owned by typed safety, including its full
+  // authored text. Preserve that compiled coverage across later projections.
+  if (text !== undefined && (unresolvedLimits !== undefined ||
+      clause.instructionGraph?.actions.length && !administrationHasAmountFacts(administration)))
     administration.provenance = { format: "syntax", data: {}, sourceTextAgreed: true };
   const carrier = clause.clinicalQuantity?.carrierVolume;
   if (carrier) {

@@ -762,6 +762,11 @@ function administrationOwnsSourceDirections(
     recurrence?.occurrenceDurationRange?.low?.value !== undefined ||
     recurrence?.occurrenceDurationRange?.high?.value !== undefined;
   if (administrationHasAmountFacts(administration, rateHasDuration)) return true;
+  // A just-compiled doseless member can own its source without a graph.
+  // An undurationed rate still requires its authored infusion directions.
+  if (sourceText !== undefined && sourceText === administration.text &&
+      administration.provenance?.sourceTextAgreed === true &&
+      !administrationHasAmountFacts(administration)) return true;
   if (!graph?.actions.length) return false;
   if (graph.primaryOwnership?.dose !== undefined) return true;
   return sourceText !== undefined && graph.coverage?.complete === true &&

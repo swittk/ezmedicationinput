@@ -10270,3 +10270,77 @@ describe("review73ba scoped track preview ownership", () => {
     expect(formatParseBatch(batch, "long", " | ")).toBe(batch.items.map(item => item.longText).join(" | "));
   });
 });
+
+
+describe("agreed member directions across typed source owners", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([
+    "apply cream to face bid",
+    "apply ointment to affected area nightly",
+    "apply cream q12h prn itching on scalp",
+    "apply 1 FTU cream to face bid",
+  ])("keeps a freshly parsed member free of false source disagreement: %s", source => {
+    const parsed = parseSig(source, { locale: "en" });
+    const input = fresh(parsed.fhirNext), before = JSON.stringify(input);
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(member.provenance?.sourceTextAgreed).toBe(true);
+    for (const locale of ["en", "th"]) for (const style of ["long", "short"] as const) {
+      const options = { locale, realizationMode: "normalized" as const };
+      const preview = formatSig(input, style, options);
+      expect(preview).not.toMatch(/Current:|original directions:|ปัจจุบัน:|ข้อความเดิม:/u);
+      expect(preview.length).toBeGreaterThan(10);
+      const imported = fromFhir(input, options);
+      expect(style === "long" ? imported.longText : imported.shortText).toBe(preview);
+    }
+    expect(member.target).toBeDefined();
+    expect(member.schedule).toBeDefined();
+    expect(JSON.stringify(input)).toBe(before);
+  });
+  it("retains independently authored advice beside an agreed doseless member", () => {
+    const input = fresh(parseSig("apply cream to face bid").fhirNext);
+    const instruction = { text: "Use a clean applicator.", id: "clinic-advice" };
+    input.step[0].component[0].additionalInstruction = [instruction];
+    const before = JSON.stringify(input);
+    for (const locale of ["en", "th"]) {
+      const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+      expect(preview).toContain("clean applicator");
+      expect(preview).not.toMatch(/Current:|original directions:|ปัจจุบัน:|ข้อความเดิม:/u);
+    }
+    expect(JSON.stringify(input)).toBe(before);
+  });
+  it("retains an unagreed external member's independent dose directions", () => {
+    const text = "Apply the prescribed thin layer with a clean applicator.";
+    const input: FhirR6DosageInstruction = { step: [{ component: [{ text,
+      method: { text: "Apply" },
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } }
+    }] }] };
+    const before = JSON.stringify(input);
+    for (const locale of ["en", "th"]) for (const style of ["long", "short"] as const)
+      expect(formatSig(input, style, { locale, realizationMode: "normalized" })).toContain(text);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+  it("keeps original infusion directions when a rate has no occurrence duration", () => {
+    const input = fresh(parseSig("Infuse 5 mL/hour").fhirNext);
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    const text = input.step[0].component[0].text!;
+    expect(member.amounts?.[0].rate ?? member.amounts?.[0].rateRatio).toBeDefined();
+    expect(member.schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+    expect(member.provenance?.sourceTextAgreed).toBe(true);
+    const before = JSON.stringify(input);
+    expect(formatSig(input, "short", { locale: "th", realizationMode: "normalized" })).toContain(text);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+  it("retains the course disclosure without adding a second disclosure for a compiled count limit", () => {
+    const source = "Take 1 tablet as needed; do not exceed 2 doses in any day";
+    const native = parseSig(source).meta.canonical.course!;
+    const input = fresh(projectCanonicalCourse(native).fhirNext), before = JSON.stringify(input);
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(member.limits).toContainEqual(expect.objectContaining({ count: 2, scope: "period",
+      text: "do not exceed 2 doses in any day" }));
+    const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    expect(preview.match(/original directions:/gu)).toHaveLength(1);
+    expect(preview).toContain("original directions: " + source);
+    expect(preview).toContain("2 administrations");
+    expect(JSON.stringify(input)).toBe(before);
+  });
+});
