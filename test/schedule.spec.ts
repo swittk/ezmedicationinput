@@ -9227,3 +9227,39 @@ describe("resolved finite-count candidate handoff", () => {
     }
   });
 });
+
+
+describe("global stage fences bound finite completion discovery", () => {
+  const source = "Instill 1 drop OD at 08:00 daily for 3 doses; " +
+    "Instill 1 drop OS at 20:00 daily for 1 day then 2 drops OS at 20:00 daily for 4 days. " +
+    "If itchy, withhold OU drops.";
+  const stamp = (day: number, clock = "08:00:00") =>
+    `2027-01-${String(day).padStart(2, "0")}T${clock}+00:00`;
+  const query = { orderedAt: stamp(1, "00:00:00"), timeZone: "UTC", limit: 12 };
+  it.each([
+    { name: "clearance within the second stage", clearDay: 4, fromDay: 1,
+      expected: [stamp(4), stamp(4, "20:00:00"), stamp(5), stamp(5, "20:00:00"), stamp(6)], supply: 7 },
+    { name: "clearance after both bounded stages", clearDay: 8, fromDay: 1,
+      expected: [stamp(8), stamp(9), stamp(10)], supply: 0 },
+    { name: "a later query retains the consumed source prefix", clearDay: 4, fromDay: 5,
+      expected: [stamp(5), stamp(5, "20:00:00"), stamp(6)], supply: 4 }
+  ])("retains count and conditional admission for $name", ({ clearDay, fromDay, expected, supply }) => {
+    const parsed = parsePublicSig(source);
+    for (const dosage of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const considered: string[] = [];
+      const evaluateCondition = (condition: MedicationCondition, at: string) => {
+        considered.push(at);
+        return evaluateMedicationCondition(condition, { itchy: Date.parse(at) < Date.parse(stamp(clearDay, "00:00:00")) });
+      };
+      const options = { ...query, from: stamp(fromDay, "00:00:00"), evaluateCondition };
+      expect(nextDueDoses(dosage, options)).toEqual(expected);
+      // Only the open terminal window searches beyond the authored day-five
+      // cut. Its original count origin remains day one, including held dates.
+      expect(considered.filter(at => Date.parse(at) >= Date.parse(stamp(6, "00:00:00"))))
+        .toEqual(Array.from({ length: clearDay + 2 - 5 }, (_, index) => stamp(index + 6)));
+      expect(considered).toContain(stamp(1));
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: supply, unit: "drop" });
+    }
+  });
+});

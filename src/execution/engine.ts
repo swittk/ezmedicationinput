@@ -3314,7 +3314,8 @@ function treatmentStepWindow(
   capContext?: MedicationContext,
   repetitionWindow?: { start: Date; end: Date; capClock?: TreatmentWallClock },
   cycleEnd?: Date,
-  nextStageIndex = index + 1
+  nextStageIndex = index + 1,
+  boundFiniteCompletion = false
 ): TreatmentStepWindow {
   const stage = course.stages[index];
   let clinicalOpening = repetitionWindow ? repetitionWindow.start : stage.start
@@ -3339,6 +3340,16 @@ function treatmentStepWindow(
     }
     if (allDated && opening) clinicalOpening = start = opening;
   }
+  let end = repetitionWindow?.end ??
+    (stage.end ? isPreviousPhaseAnchor(stage.end.anchor)
+      ? previousPhaseInstant(stage.end, index > 0 ? previousEnd : undefined, timeZone)
+      : treatmentRelativeInstant(stage.end, anchor, timeZone, sourceClock) : undefined);
+  // An authored global fence bounds discovery inside this slice, not the
+  // continuing member's count completion. Preserve any earlier query fence;
+  // backward/uncertain dependencies retain the unrestricted completion path.
+  const queryEnd = (options as PhaseCountOptions | undefined)?.completionSearchEnd;
+  const completionOptions = options && end && boundFiniteCompletion && (!queryEnd || end < queryEnd)
+    ? { ...options, completionSearchEnd: end } as PhaseCountOptions : options;
   const capClock = repetitionWindow ? repetitionWindow.capClock
     : stageCalendarClock(course, index, start, anchor, timeZone, sourceClock, predecessorClock, previousEnd);
   const administrations: ResolvedAdministrationWindow[] = [];
@@ -3357,7 +3368,7 @@ function treatmentStepWindow(
         completed: new Map(), waiting: new Map(), members: new Set(), pending: 0,
         resolve: (member, memberIndex, predecessor) => {
           const resolved = resolveAdministrationWindow(member, stage, index, anchor, start, previousEnd ?? anchor,
-            timeZone, sourceClock, capClock, options, predecessorPoint, successorFloor,
+            timeZone, sourceClock, capClock, completionOptions, predecessorPoint, successorFloor,
             deferFiniteCompletion, capContext, predecessor, cycleEnd,
             member.sourceMember === undefined ? undefined : replacementEnds?.get(member.sourceMember));
           resolved.sourceIndex = memberIndex;
@@ -3395,7 +3406,7 @@ function treatmentStepWindow(
       if (pending.remaining) { dependencies!.pending++; continue; }
     }
     const window = resolveAdministrationWindow(administration, stage, index, anchor, start, previousEnd ?? anchor,
-      timeZone, sourceClock, capClock, options, predecessorPoint, successorFloor,
+      timeZone, sourceClock, capClock, completionOptions, predecessorPoint, successorFloor,
       deferFiniteCompletion, capContext, ownPredecessor, cycleEnd,
       sourceMember === undefined ? undefined : replacementEnds?.get(sourceMember));
     if (dependencies) window.sourceIndex = sourceIndex;
@@ -3430,10 +3441,6 @@ function treatmentStepWindow(
         throw new MedicationQuantityCalculationError("previous-phase-required",
           "The same-track predecessor is missing; retain that phase before executing its dependent dosage.");
   }
-  let end = repetitionWindow?.end ??
-    (stage.end ? isPreviousPhaseAnchor(stage.end.anchor)
-      ? previousPhaseInstant(stage.end, index > 0 ? previousEnd : undefined, timeZone)
-      : treatmentRelativeInstant(stage.end, anchor, timeZone, sourceClock) : undefined);
   let completionPoint: Date | undefined;
   let emptyAtKnownOrigin = false;
   if (!end && allFinite && latest) {
@@ -3591,6 +3598,7 @@ function* treatmentStepWindows(
 ): Generator<PlannedTreatmentStep, void, AcceptedStageCompletion | undefined> {
   let previousEnd: Date | undefined = options?.orderedAt !== undefined ? anchor : undefined;
   let predecessorPoint: Date | undefined, predecessorClock = sourceClock;
+  let forwardCompletionDependencies: boolean | undefined;
   for (let index = 0; index < course.stages.length; index++) {
     const stage = course.stages[index];
     let nextStageIndex = index + 1;
@@ -3609,9 +3617,11 @@ function* treatmentStepWindows(
     let civilRepetition = false;
     let repetitionWindow: { start: Date; end: Date; capClock?: TreatmentWallClock } | undefined;
     for (let repetition = 0; repetition < repetitions; repetition++) {
+      const boundFiniteCompletion = Boolean((stage.end || repetitionWindow) &&
+        (forwardCompletionDependencies ??= hasForwardCompletionDependencies(course)));
       const window = treatmentStepWindow(localCourse, index, localAnchor, previousEnd,
         timeZone, localClock, predecessorClock, options, predecessorPoint,
-        deferFiniteCompletion, capContext, repetitionWindow, cycleEnd, nextStageIndex);
+        deferFiniteCompletion, capContext, repetitionWindow, cycleEnd, nextStageIndex, boundFiniteCompletion);
       const accepted = yield { index, stage, window };
       if (accepted) {
         window.end = accepted.end;
@@ -9527,8 +9537,8 @@ function requireResolvedSuccessorSupplyWindow(
   }
 }
 
-/** Only forward dependencies let a finite query bound completion discovery.
- * Backward or unresolved relative displacement retains the existing search. */
+/** Only forward dependencies let a query or authored global fence bound
+ * completion discovery. Backward or unresolved displacement retains the search. */
 function hasForwardCompletionDependencies(course: CanonicalCourse): boolean {
   const forward = (boundary: CanonicalBoundary | undefined): boolean =>
     !boundary || !isPreviousPhaseAnchor(boundary.anchor) || !boundary.displacementRange &&
