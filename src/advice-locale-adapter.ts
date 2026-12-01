@@ -34,8 +34,18 @@ export interface AdviceLocaleAdapter {
  * selected-origin anchoring without making later calls depend on lastIndex. */
 function singleConditionMatch(pattern: RegExp): RegExp {
   if (!pattern.global && !pattern.sticky) return pattern;
-  return new RegExp(pattern.sticky ? "^(?:" + pattern.source + ")" : pattern.source,
-    pattern.flags.replace(/[gy]/g, ""));
+  const single = new RegExp(pattern.source, pattern.flags.replace("g", ""));
+  if (single.sticky) {
+    // Keep the provider's multiline semantics and selected origin. The owned
+    // matcher uses the native operation with a fresh cursor for each single use.
+    single.exec = source => {
+      single.lastIndex = 0;
+      const match = RegExp.prototype.exec.call(single, source);
+      single.lastIndex = 0;
+      return match;
+    };
+  }
+  return single;
 }
 
 const ADAPTERS = new Map<string, AdviceLocaleAdapter>();

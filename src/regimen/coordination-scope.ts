@@ -1291,11 +1291,15 @@ export function scopeTrailingSharedNegativeInstructions(
     donorClinical.localRanges.every(range => tail.start <= range.start && range.end <= tail.end)
     ? donorClinical : undefined;
 
-  const localEvidence: CanonicalEvidence = {
-    rule: 'hpsg.cx.instruction.semicolon-trailing-negative-adjunct',
-    spans: [{ ...tail }]
-  };
   for (const instruction of shared) {
+    // Each shared instruction owns its matched actions. Separately retained
+    // text keeps its own existing evidence.
+    const localEvidence: CanonicalEvidence = {
+      rule: 'hpsg.cx.instruction.semicolon-trailing-negative-adjunct',
+      spans: negativeActions.filter(action =>
+        instruction.frames?.some(frame => sameSourceAction(action, frame))
+      ).map(action => ({ ...action.span, text: donor.input.slice(action.span.start, action.span.end) }))
+    };
     instruction.evidence = [...(instruction.evidence ?? [])];
     appendEvidence(instruction.evidence, cloneEvidence(localEvidence));
   }

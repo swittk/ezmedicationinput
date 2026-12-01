@@ -9402,6 +9402,8 @@ describe("relative meal course-end ownership", () => {
 describe("review490 inclusive measurement operators", () => {
   it.each([
     ["Take 1 tablet only if SBP is greater than or equal to 140", "ge", [false, true, true]],
+    ["Take 1 tablet only if SBP is more than or equal to 140", "ge", [false, true, true]],
+    ["Take 1 tablet only if SBP is more than 140", "gt", [false, false, true]],
     ["Take 1 tablet only if SBP is less than or equal to 140", "le", [true, true, false]],
     ["Take 1 tablet only if SBP is greater than  or  equal to 140", "ge", [false, true, true]],
     ["กิน 1 เม็ด เฉพาะเมื่อ SBP มากกว่าหรือเท่ากับ 140", "ge", [false, true, true]],
@@ -9419,7 +9421,7 @@ describe("review490 inclusive measurement operators", () => {
     }
   });
 
-  it.each(["greater than or equal to", ">"])("retains a genuine Boolean alternative after %s", comparator => {
+  it.each(["greater than or equal to", "more than or equal to", ">"])("retains a genuine Boolean alternative after %s", comparator => {
     const batch = parsePublicSig("Take 1 tablet only if SBP " + comparator + " 140 or DBP > 90");
     const condition = readInclusiveGuard(batch.fhir[0]);
     expect(condition).toMatchObject({ kind: "any", conditions: [
@@ -9438,6 +9440,7 @@ describe("review490 shared measurement head across an equality alternative", () 
   it.each([
     "Take 1 tablet only if SBP > 140 or equal to 120",
     "Take 1 tablet only if SBP greater than or equal to 140 or equal to 120",
+    "Take 1 tablet only if SBP more than or equal to 140 or equal to 120",
     "กิน 1 เม็ด เฉพาะเมื่อ SBP > 140 หรือ เท่ากับ 120",
     "กิน 1 เม็ด เฉพาะเมื่อ SBP มากกว่าหรือเท่ากับ 140 หรือ เท่ากับ 120"
   ])("keeps a genuine headless alternative in %s", source => {
@@ -9454,5 +9457,31 @@ describe("review490 shared measurement head across an equality alternative", () 
       expect([120, 130, 141].map(sbp => evaluateInclusiveGuard(condition, { sbp })))
         .toEqual([true, false, true]);
     }
+  });
+});
+
+
+describe("reviewb89 trailing prohibition source ownership", () => {
+  it("limits shared prohibition evidence while retaining a separately owned instruction", () => {
+    const tail = "Bring your medication diary to follow-up";
+    const source = "Take 1 tablet in the morning and 2 tablets in the evening; do not drive. " + tail;
+    const batch = parsePublicSig(source);
+    expect(batch.fhir).toHaveLength(2);
+    const donor = batch.meta.canonical.clauses[batch.meta.canonical.clauses.length - 1];
+    const evidence = donor.additionalInstructions?.flatMap(instruction => instruction.evidence ?? [])
+      .filter(entry => entry.rule === "hpsg.cx.instruction.semicolon-trailing-negative-adjunct") ?? [];
+    expect(evidence.length).toBeGreaterThan(0);
+    const ownedSpans = evidence.flatMap(entry => entry.spans ?? []);
+    expect(ownedSpans).toHaveLength(1);
+    expect(ownedSpans[0].end - ownedSpans[0].start).toBe("do not drive".length);
+    expect(ownedSpans[0].text.toLowerCase()).toBe("do not drive");
+    expect(batch.fhir.some(row => row.additionalInstruction?.some(instruction => instruction.text === tail))).toBe(true);
+    expect(batch.fhirNext.renderedInstruction).toBe(source);
+    for (const row of batch.fhir) expect(row.additionalInstruction?.some(instruction => instruction.text === "Do not drive")).toBe(true);
+  });
+  it("keeps the matched shared prohibition fully understood", () => {
+    const batch = parsePublicSig("Take 1 tablet in the morning and 2 tablets in the evening; do not drive");
+    expect(batch.meta.leftoverText).toBeUndefined();
+    for (const row of batch.fhir) expect(row.additionalInstruction?.some(instruction => instruction.text === "Do not drive")).toBe(true);
   });
 });

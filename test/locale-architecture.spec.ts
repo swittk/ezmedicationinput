@@ -960,7 +960,7 @@ describe("registered calendar cue semantics", () => {
     } finally { registerAdviceLocaleAdapter(original); }
   });
 
-  it.each(["iu", "giu"])("keeps a single-search calendar claim with cue flags %s", flags => {
+  it.each(["iu", "giu", "iyu", "giyu"])("keeps a single-search calendar claim with cue flags %s", flags => {
     const original = getAdviceLocaleAdapter("en");
     const source = "Take 1 tablet daily except Mondays and Fridays";
     const expected = planBoundaries(source).claims.filter(claim => claim.kind === "calendar-exclusion");
@@ -981,6 +981,27 @@ describe("registered calendar cue semantics", () => {
 });
 
 describe("registered guard matcher ownership", () => {
+
+  it.each(["imyu", "gimyu"])("keeps multiline provider anchors at the selected origin (%s)", flags => {
+    const original = getAdviceLocaleAdapter("en");
+    const guardLead = new RegExp("unless$", flags);
+    const cue = new RegExp("except$", flags);
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: {
+        ...original.medicationConditions!, guardLead,
+        calendar: { ...original.medicationConditions!.calendar, cue }
+      } });
+      const features = getAdviceLocaleAdapter("en").medicationConditions!;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(features.guardLead.test("unless\ndizzy")).toBe(true);
+        expect(features.guardLead.test("later\nunless")).toBe(false);
+        expect(features.calendar.startCue?.exec("except\nMondays")?.index).toBe(0);
+        expect(features.calendar.startCue?.exec("later\nexcept")?.index).not.toBe(0);
+      }
+      expect(guardLead.lastIndex).toBe(0);
+      expect(cue.lastIndex).toBe(0);
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
   it.each(["giu", "giyu"])("keeps single guard lead matching stateless with %s", flags => {
     const original = getAdviceLocaleAdapter("en");
     const guardLead = new RegExp("\\bunless\\b", flags);
