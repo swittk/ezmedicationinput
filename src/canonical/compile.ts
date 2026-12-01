@@ -678,14 +678,16 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     schedule.administrationOffsetMinutes=a.delayMinutes;schedule.cycleDayConstraint=a.cycleDays;
     let limits:NonNullable<typeof schedule.maxDosePerPeriod>|undefined;
     let administrationLimits: typeof schedule.maxDosePerAdministration;
+    // Incomplete quantities remain native limits and part of the default preview;
+    // the compact callback fields describe only supplied numeric values.
     for(const limit of a.limits??[]){
-      if (limit.scope === "administration" && limit.amount) {
-        (administrationLimits ??= []).push({ amount: limit.amount.value!, unit: limit.amount.unit ?? limit.amount.code ?? "",
+      if (limit.scope === "administration" && limit.amount?.value !== undefined) {
+        (administrationLimits ??= []).push({ amount: limit.amount.value, unit: limit.amount.unit ?? limit.amount.code ?? "",
           amountComparator: limit.amount.comparator });
       }
-      if(limit.scope!=="period"||!limit.amount||!limit.period)continue;
-      (limits??=[]).push({amount:limit.amount.value!,unit:limit.amount.unit??limit.amount.code??"",
-        amountComparator:limit.amount.comparator,period:limit.period.value!,
+      if(limit.scope!=="period"||limit.amount?.value===undefined||limit.period?.value===undefined)continue;
+      (limits??=[]).push({amount:limit.amount.value,unit:limit.amount.unit??limit.amount.code??"",
+        amountComparator:limit.amount.comparator,period:limit.period.value,
         periodUnit:(limit.period.code??limit.period.unit) as NonNullable<typeof schedule.periodUnit>,periodComparator:limit.period.comparator});
     }
     schedule.maxDosePerPeriod=limits;

@@ -8330,3 +8330,127 @@ describe("fresh graph field and instant annotation ownership", () => {
     expect(toDosageDetails(fresh(rows)).step![0].component[0].extension).toContainEqual(annotation);
   });
 });
+
+describe("reviewb89 supplied timing and compact quantity projections", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const absent = { id: "unknown", extension: [{
+    url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+  }] };
+  const daily = () => ({
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }
+  } satisfies FhirR6Dosage);
+  const options = { locale: "en", realizationMode: "normalized" } as const;
+
+  it.each(["r5", "r6"] as const)("preserves an annotation-only event offset from fresh %s", format => {
+    const component = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { offset: 30, _offset: { id: "lead" }, _when: [absent] } } } satisfies FhirDosage;
+    const source = format === "r5" ? component : { step: [{ component: [component] }] };
+    const before = fresh(source), native = importCanonicalCourse(fresh(source)), saved = fresh(native);
+    let wire = projectCanonicalCourse(native).fhirNext;
+    for (let save = 0; save < 2; save++) {
+      const projected = projectCanonicalCourse(importCanonicalCourse(fresh(wire)));
+      for (const row of [projected.fhir[0], projected.fhirNext.step![0].component[0]]) {
+        expect(row.timing!.repeat).toEqual(component.timing!.repeat);
+        const recurrence = importCanonicalCourse(row).stages[0].administrations[0].schedule!.recurrence!;
+        expect(recurrence.offset).toBe(30);
+        expect(recurrence.anchors).toBeUndefined();
+      }
+      wire = toDosageDetails(fresh(projected.fhir));
+    }
+    expect(native).toEqual(saved); expect(source).toEqual(before);
+  });
+
+  const incomplete = [
+    { name: "administration amount", limit: { scope: "administration" as const,
+      valueQuantity: { unit: "mg", _value: absent } },
+      expected: "Use 1 tablet once daily; max per administration: unspecified mg" },
+    { name: "period amount", limit: { scope: "period" as const,
+      valueQuantity: { unit: "mg", _value: absent },
+      period: { value: 1, unit: "d", code: "d", system: "http://unitsofmeasure.org" } },
+      expected: "Use 1 tablet once daily; max per period: unspecified mg / 1 d" },
+    { name: "period denominator", limit: { scope: "period" as const,
+      valueQuantity: { value: 5, unit: "mg" }, period: { unit: "d", _value: absent } },
+      expected: "Use 1 tablet once daily; max per period: 5 mg / unspecified d" }
+  ];
+  it.each(incomplete)("keeps an unknown $name in native defaults without inventing a numeric callback field", fixture => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      ...daily(), safety: { doseLimit: [fixture.limit] }
+    }] }] };
+    const before = fresh(source), native = importCanonicalCourse(fresh(source)), saved = fresh(native);
+    const nativeLimit = native.stages[0].administrations[0].limits![0];
+    expect(nativeLimit.amount).toEqual(fixture.limit.valueQuantity);
+    if ("period" in fixture.limit) expect(nativeLimit.period).toEqual(fixture.limit.period);
+    for (const view of [native, fresh(source), fresh(toFhirR5Dosages(source))]) {
+      expect(formatSig(view, "long", options)).toBe(fixture.expected);
+      const callback = vi.fn((context: Parameters<NonNullable<NonNullable<FormatOptions["i18n"]>["formatLong"]>>[0]) => {
+        const schedule = context.clause.schedule!;
+        expect((schedule.maxDosePerAdministration ?? []).map(limit => limit.amount.toFixed(1))).toEqual([]);
+        expect((schedule.maxDosePerPeriod ?? []).map(limit => [limit.amount.toFixed(1), limit.period.toFixed(1)])).toEqual([]);
+        expect(context.clause.dose).toMatchObject({ value: 1, unit: "tab" });
+        expect(context.defaultText).toBe(fixture.expected);
+        expect(context.formatDefault("long")).toBe(fixture.expected);
+        return "CLINIC";
+      });
+      expect(formatSig(view, "long", { ...options, i18n: { formatLong: callback } })).toBe("CLINIC");
+      expect(callback).toHaveBeenCalledTimes(1);
+    }
+    let wire = projectCanonicalCourse(native).fhirNext;
+    for (let save = 0; save < 2; save++) {
+      expect(wire.step![0].component[0].safety!.doseLimit).toEqual([fixture.limit]);
+      wire = toDosageDetails(fresh(toFhirR5Dosages(fresh(wire))));
+    }
+    expect(native).toEqual(saved); expect(source).toEqual(before);
+  });
+
+  it.each([0, 5])("keeps a supplied maximum of %i numeric in the complete callback context", amount => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      ...daily(), safety: { doseLimit: [
+        { scope: "administration", valueQuantity: { value: amount, unit: "mg" } },
+        { scope: "period", valueQuantity: { value: amount, unit: "mg" },
+          period: { value: 1, unit: "d", code: "d", system: "http://unitsofmeasure.org" } }
+      ] }
+    }] }] };
+    const native = importCanonicalCourse(fresh(source)), before = fresh(native);
+    for (const view of [native, fresh(source), fresh(toFhirR5Dosages(source))]) {
+      const defaultText = formatSig(view, "long", options);
+      const callback = vi.fn((context: Parameters<NonNullable<NonNullable<FormatOptions["i18n"]>["formatLong"]>>[0]) => {
+        expect(context.clause.schedule!.maxDosePerAdministration!.map(limit => limit.amount.toFixed(1)))
+          .toEqual([amount.toFixed(1)]);
+        expect(context.clause.schedule!.maxDosePerPeriod!.map(limit => [limit.amount.toFixed(1), limit.period.toFixed(1)]))
+          .toEqual([[amount.toFixed(1), "1.0"]]);
+        expect(context.defaultText).toBe(defaultText);
+        expect(context.formatDefault("long")).toBe(defaultText);
+        return "";
+      });
+      expect(formatSig(view, "long", { ...options, i18n: { formatLong: callback } })).toBe("");
+      expect(callback).toHaveBeenCalledTimes(1);
+    }
+    expect(native).toEqual(before);
+  });
+
+  it("uses only the supplied numeric endpoint's unit for either one-sided range", () => {
+    for (const endpoint of ["low", "high"] as const) {
+      for (const unit of [undefined, "mg"]) {
+        const numeric = { value: 500, ...(unit ? { unit } : {}) };
+        const unknown = { unit: "g", system: "http://unitsofmeasure.org", code: "g", _value: absent };
+        const range = endpoint === "low" ? { low: numeric, high: unknown } : { low: unknown, high: numeric };
+        const row = { ...daily(), doseAndRate: [{ doseRange: range }] } satisfies FhirDosage;
+        const source: FhirR6DosageInstruction = { step: [{ component: [row] }] };
+        const before = fresh(source), native = importCanonicalCourse(fresh(source));
+        const expected = `Use ${endpoint === "low" ? "at least" : "up to"} 500${unit ? " mg" : ""} once daily.`;
+        for (const view of [fresh(row), fresh(source), native]) {
+          expect(formatSig(view, "long", { ...options, i18n: { formatLong(context) {
+            expect(context.clause.dose!.unit).toBe(unit);
+            expect(context.defaultText).toBe(expected);
+            return context.defaultText;
+          } } })).toBe(expected);
+          const projected = projectCanonicalCourse(importCanonicalCourse(view));
+          for (const output of [projected.fhir[0], projected.fhirNext.step![0].component[0]])
+            expect(output.doseAndRate![0].doseRange).toEqual(range);
+        }
+        expect(source).toEqual(before);
+      }
+    }
+  });
+});
