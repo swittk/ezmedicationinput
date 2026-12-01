@@ -147,6 +147,22 @@ function normalizePredicativeReasonText(text: string): string {
   return PRN_PREDICATE_REASON_NORMALIZATIONS.get(normalizeSymptomKey(text) ?? "") ?? text;
 }
 
+function normalizePredicativeReasonHead(
+  context: HpsgClauseContext, text: string, options?: PrnReasonParseOptions
+): string {
+  const normalized = normalizePredicativeReasonText(text);
+  if (!options?.predicative) return normalized;
+  let stateText = text;
+  for (const prefix of medicationConditionLexicalFeatures(context.options?.locale).stateLeads) {
+    stateText = stateText.replace(prefix, "").trim();
+  }
+  if (stateText === text) return normalized;
+  // A complete selected head keeps priority over a stock state predicate.
+  if (isKnownPrnReasonText(context, text)) return text;
+  const predicate = normalizePredicativeReasonText(stateText);
+  return isKnownPrnReasonText(context, predicate) ? predicate : normalized;
+}
+
 function canStartPrnReasonAtom(context: HpsgClauseContext, start: number): boolean {
   const first = context.tokens[start];
   if (!first || context.state.consumed.has(first.index)) {
@@ -341,12 +357,8 @@ function parseLocatedPrnAtom(
   }
 
   if (options?.predicative) {
-    let stateText = cleanDirectText;
-    for (const prefix of medicationConditionLexicalFeatures(context.options?.locale).stateLeads) {
-      stateText = stateText.replace(prefix, "").trim();
-    }
-    const statePredicate = normalizePredicativeReasonText(stateText);
-    if (stateText !== cleanDirectText && isKnownPrnReasonText(context, statePredicate)) {
+    const statePredicate = normalizePredicativeReasonHead(context, cleanDirectText, options);
+    if (statePredicate !== cleanDirectText && isKnownPrnReasonText(context, statePredicate)) {
       // A registered state lead belongs to the complete symptom predicate,
       // not an opaque anatomical site. Keep the authored wording and range.
       const atom = createPrnReasonRequest(context, cleanDirectText, tokens);
@@ -360,7 +372,7 @@ function parseLocatedPrnAtom(
   );
   if (connectorIndex > 0 && connectorIndex < tokens.length - 1) {
     const headText = joinTokenText(tokens.slice(0, connectorIndex));
-    const normalizedHead = normalizePredicativeReasonText(headText);
+    const normalizedHead = normalizePredicativeReasonHead(context, headText, options);
     const siteText = joinTokenText(tokens.slice(connectorIndex + 1));
     if (headText && siteText) {
       return createPrnReasonRequest(context, cleanDirectText, tokens, normalizedHead, siteText);
@@ -369,7 +381,7 @@ function parseLocatedPrnAtom(
 
   for (let index = 1; index < tokens.length; index += 1) {
     const headText = joinTokenText(tokens.slice(0, index));
-    const normalizedHead = normalizePredicativeReasonText(headText);
+    const normalizedHead = normalizePredicativeReasonHead(context, headText, options);
     const siteText = joinTokenText(tokens.slice(index));
     if (
       isLocatedReasonHead(context, normalizedHead) &&
@@ -384,7 +396,7 @@ function parseLocatedPrnAtom(
   for (let index = tokens.length - 1; index > 0; index -= 1) {
     const siteText = joinTokenText(tokens.slice(0, index));
     const headText = joinTokenText(tokens.slice(index));
-    const normalizedHead = normalizePredicativeReasonText(headText);
+    const normalizedHead = normalizePredicativeReasonHead(context, headText, options);
     if (
       isLocatedReasonHead(context, normalizedHead) &&
       resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
@@ -401,7 +413,7 @@ function parseLocatedPrnAtom(
       bodySiteContext: context.options?.context?.bodySiteContext
     })
   ) {
-    const normalizedHead = normalizePredicativeReasonText(previousLocatedHead.text);
+    const normalizedHead = normalizePredicativeReasonHead(context, previousLocatedHead.text, options);
     const text = `${normalizedHead} ${PRN_DEFAULT_SITE_CONNECTOR} ${cleanDirectText}`;
     return createPrnReasonRequest(context, text, tokens, normalizedHead, cleanDirectText);
   }

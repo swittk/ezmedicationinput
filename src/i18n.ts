@@ -60,6 +60,7 @@ import {
 } from "./maps";
 import { getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText } from "./prn";
 import { resolveSymptomDefinition } from "./symptom-terminology";
+import { medicationConditionLexicalFeatures } from "./medication-condition";
 import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
@@ -1902,8 +1903,18 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, renderedSiteText
   const spatialSource = reason.spatialRelation?.sourceText?.trim();
   const sourceHead = sourceText && spatialSource && sourceText.endsWith(spatialSource)
     ? sourceText.slice(0, sourceText.length - spatialSource.length).trim() : undefined;
+  let sourceHeadDefinition = sourceHead && resolveSymptomDefinition(sourceHead);
+  if (!sourceIsThai && !translated && sourceHead && !sourceHeadDefinition) {
+    // The typed spatial tail already selects its head. Reuse the registered
+    // state lead on that head without reconstructing a located source phrase.
+    let stateHead = sourceHead;
+    for (const prefix of medicationConditionLexicalFeatures("th").stateLeads) {
+      stateHead = stateHead.replace(prefix, "").trim();
+    }
+    sourceHeadDefinition = resolveSymptomDefinition(stateHead);
+  }
   const authoredQualifier = sourceText && !resolveSymptomDefinition(sourceText) &&
-    !(sourceHead && resolveSymptomDefinition(sourceHead));
+    !sourceHeadDefinition;
   if (coding?.code) {
     const definition = findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(
       coding.system ?? "http://snomed.info/sct",
@@ -1947,7 +1958,12 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, renderedSiteText
   }
   if (!text) return text;
   const spatial = translateSpatialSiteThai(undefined, reason.spatialRelation);
-  if (spatial) return text.includes(spatial) ? text : text + spatial;
+  if (spatial) {
+    // A retained complete source already expresses its owned spatial tail,
+    // even when its selected head has no complete Thai translation.
+    if (text === sourceText && sourceHead !== undefined) return text;
+    return text.includes(spatial) ? text : text + spatial;
+  }
   if (findingSite) {
     const siteCoding = { system: SNOMED_SYSTEM, code: findingSite.siteCode };
     const siteText = getBodySiteText(siteCoding);

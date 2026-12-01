@@ -9,7 +9,7 @@ import {
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { parseClauseState } from "../src/parser";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
-import { buildBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
+import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
 import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
 import { getPrimitiveTranslation } from "../src/fhir-translations";
 import {
@@ -1215,11 +1215,14 @@ describe("registered symptom predicates before located-reason composition", () =
   ])("retains the independently located reason %s after the same state lead", (text, site, siteCode) => {
     const source = "รับประทาน 1 เม็ด เมื่อ" + text;
     const state = parseClauseState(source, { locale: "en" });
-    expect(state.prnReasonLookupRequest).toMatchObject({ text, sourceText: text, locativeSiteCanonical: site });
+    expect(state.prnReasonLookupRequest).toMatchObject({ text, sourceText: text, headCanonical: "ปวด", locativeSiteCanonical: site });
     expect(state.prnReasonLookupRequest?.locativeSiteCoding?.code).toBe(siteCode);
     const parsed = parseSig(source, { locale: "en" }), saved = JSON.stringify(parsed);
     const reason = parsed.fhir[0].asNeededFor![0];
     expect(reason.text).toBe(text);
+    expect(reason.coding![0]).toMatchObject({
+      system: SNOMED, code: siteCode ? "22253000:363698007=" + siteCode : "22253000"
+    });
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       expect(normalized(input, "en")).toContain(text);
       expect(normalized(input, "th")).toContain(text);
@@ -1228,6 +1231,139 @@ describe("registered symptom predicates before located-reason composition", () =
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+
+describe("registered state leads on located symptom heads", () => {
+  it.each([
+    { text: "the patient has pain at left ear", site: "left ear", code: "22253000:363698007=89644007", thai: "the patient has pain at left ear" },
+    { text: "the patient has pain behind left ear", site: "behind left ear", code: "22253000:363698007=89644007", thai: "ปวดด้านหลังหูซ้าย", spatial: true },
+    { text: "the patient has pain at clinician-marked area", site: "clinician marked area", code: "22253000", thai: "the patient has pain at clinician-marked area" }
+  ])("preserves the known focus and actual site in $text", ({ text, site, code, thai, spatial }) => {
+    const source = "1 tab po when " + text, options = { locale: "en" };
+    const state = parseClauseState(source, options), request = state.prnReasonLookupRequest!;
+    expect(request).toMatchObject({ text, sourceText: text, headCanonical: "pain", locativeSiteCanonical: site });
+    expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
+    if (spatial) expect(request.locativeSiteSpatialRelation).toMatchObject({
+      relationText: "behind", targetCoding: { code: "89644007" }, sourceText: "behind left ear"
+    });
+    const parsed = parseSig(source, options), saved = JSON.stringify(parsed), reason = parsed.fhir[0].asNeededFor![0];
+    expect(reason).toMatchObject({ text, coding: [{ system: SNOMED, code }] });
+    if (spatial) expect(parseBodySiteSpatialRelationExtension(reason)).toMatchObject({
+      relationText: "behind", targetCoding: { code: "89644007" }, sourceText: "behind left ear"
+    });
+    else expect(parseBodySiteSpatialRelationExtension(reason)).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      for (const style of ["short", "long"] as const) {
+        const en = normalized(input, "en", style), th = normalized(input, "th", style);
+        expect(en).toContain(text); expect(en.split(text)).toHaveLength(2);
+        expect(th).toContain(thai); expect(th.split(thai)).toHaveLength(2);
+        if (spatial) {
+          expect(en.split("left ear")).toHaveLength(2);
+          expect(th.split("หูซ้าย")).toHaveLength(2);
+          expect(th).not.toContain("left ear");
+        }
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps the known Thai focus when the existing spatial-looking tail is opaque", () => {
+    const text = "มีอาการปวดด้านหลังหูซ้าย", source = "รับประทาน 1 เม็ด เมื่อ" + text;
+    const state = parseClauseState(source, { locale: "en" });
+    expect(state.prnReasonLookupRequest).toMatchObject({ text, sourceText: text, headCanonical: "ปวด" });
+    expect(state.prnReasonLookupRequest?.locativeSiteCoding).toBeUndefined();
+    expect(state.prnReasonLookupRequest?.locativeSiteSpatialRelation).toBeUndefined();
+    const parsed = parseSig(source, { locale: "en" }), reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
+    expect(reason).toMatchObject({ text, coding: [{ system: SNOMED, code: "22253000" }] });
+    expect(reason.coding![0].display).toBeUndefined();
+    expect(parseBodySiteSpatialRelationExtension(reason)).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      for (const locale of ["en", "th"]) expect(normalized(input, locale)).toContain(text);
+      expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["at", "behind"])("retains an exact selected head definition before normalization beside %s", relation => {
+    const head = "the patient has pain", text = head + " " + relation + " left ear";
+    const options = { locale: "en", prnReasonMap: {
+      [head]: { text: head, coding: { system: "urn:clinic:symptoms", code: "selected-pain", display: "Selected pain state" }, i18n: { th: "อาการปวดที่เลือก" } }
+    } };
+    const state = parseClauseState("1 tab po when " + text, options);
+    expect(state.prnReasonLookupRequest?.headCanonical).toBe(head);
+    const parsed = parseSig("1 tab po when " + text, options), reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
+    expect(reason).toMatchObject({ text, coding: [{ system: "urn:clinic:symptoms", code: "selected-pain" }] });
+    expect(getPrimitiveTranslation(reason._text, "th")).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      for (const locale of ["en", "th"]) {
+        const output = normalized(input, locale);
+        expect(output).toContain(text); expect(output.split("left ear")).toHaveLength(2);
+        expect(output).not.toContain("หูซ้าย");
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("retains an exact complete provider definition over a registered state and head", () => {
+    const text = "the patient has pain behind left ear", thai = "อาการเฉพาะที่คลินิกเลือกบริเวณด้านหลังหูซ้าย";
+    const options = { locale: "en", prnReasonMap: {
+      [text]: { text, coding: { system: "urn:clinic:symptoms", code: "selected-complete", display: "Selected complete finding" }, i18n: { th: thai } },
+      "the patient has pain": { coding: { system: "urn:clinic:symptoms", code: "selected-head" } }
+    } };
+    const parsed = parseSig("1 tab po when " + text, options), reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
+    expect(reason).toMatchObject({ text, coding: [{ system: "urn:clinic:symptoms", code: "selected-complete" }] });
+    expect(getPrimitiveTranslation(reason._text, "th")).toBe(thai);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(normalized(input, "th")).toContain(thai);
+      expect(normalized(input, "th").split("หูซ้าย")).toHaveLength(2);
+      expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["at", "behind"])("retains an unknown qualified head beside %s without inventing its symptom coding", relation => {
+    const text = "the patient has unfamiliar pain " + relation + " left ear";
+    const parsed = parseSig("1 tab po when " + text, { locale: "en" }), saved = JSON.stringify(parsed);
+    const reason = parsed.fhir[0].asNeededFor![0];
+    expect(reason.text).toBe(text); expect(reason.coding).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      for (const locale of ["en", "th"]) {
+        const output = normalized(input, locale);
+        expect(output).toContain(text); expect(output.split("left ear")).toHaveLength(2);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+  it("uses a selected provider state lead for a known head without inventing a complete translation", () => {
+    const base = getAdviceLocaleAdapter("en"), locale = "qv-located-state";
+    registerAdviceLocaleAdapter({ ...base, locale, medicationConditions: {
+      ...base.medicationConditions!, stateLeads: [/^observed\s+/iu]
+    } });
+    const text = "observed pain behind left ear", source = "1 tab po when " + text;
+    const state = parseClauseState(source, { locale });
+    expect(state.prnReasonLookupRequest).toMatchObject({
+      text, sourceText: text, headCanonical: "pain", locativeSiteCanonical: "behind left ear",
+      locativeSiteCoding: { code: "89644007" },
+      locativeSiteSpatialRelation: { relationText: "behind", sourceText: "behind left ear" }
+    });
+    const parsed = parseSig(source, { locale }), reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
+    expect(reason).toMatchObject({ text, coding: [{ system: SNOMED, code: "22253000:363698007=89644007" }] });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      for (const outputLocale of ["en", "th"]) {
+        const output = normalized(input, outputLocale);
+        expect(output).toContain(text); expect(output.split("left ear")).toHaveLength(2);
+        expect(output).not.toContain("หูซ้าย");
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+});
+
 
 describe("equivalent authored anatomy beside a spatial target", () => {
   const siteViews = (text: string, code: string, targetText = "left ear", targetCode = "89644007") => {
