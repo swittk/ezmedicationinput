@@ -6541,3 +6541,44 @@ describe("reviewd548 calendar count origin", () => {
     }
   });
 });
+
+
+describe("review46a shared count phase completion", () => {
+  const query = { orderedAt: "2026-12-04T00:00:00Z", from: "2026-12-04T00:00:00Z", timeZone: "UTC", limit: 14 };
+  const views = (window: string) => {
+    const source = "Instill 1 drop in right eye at 08:00 and 20:00 " + window +
+      ", then 2 drops in right eye daily at 09:00; 3 drops in left eye daily at 10:00; skip the right-eye evening dose on Fridays";
+    const parsed = parseSig(source), native = parsed.meta.canonical.course!, projected = projectCanonicalCourse(native);
+    return [native, projected.fhir, projected.fhirNext];
+  };
+  it("advances after the fourth accepted shared dose within the authored seven-day window", () => {
+    for (const input of views("for 4 doses within 7 days")) {
+      expect(nextDueDoses(input, query)).toEqual([
+        "2026-12-04T08:00:00+00:00", "2026-12-04T10:00:00+00:00",
+        "2026-12-05T08:00:00+00:00", "2026-12-05T10:00:00+00:00", "2026-12-05T20:00:00+00:00",
+        "2026-12-06T08:00:00+00:00", "2026-12-06T09:00:00+00:00", "2026-12-06T10:00:00+00:00",
+        "2026-12-07T09:00:00+00:00", "2026-12-07T10:00:00+00:00",
+        "2026-12-08T09:00:00+00:00", "2026-12-08T10:00:00+00:00",
+        "2026-12-09T09:00:00+00:00", "2026-12-09T10:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 35, unit: "drop" });
+    }
+  });
+  it.each(["", ", maximum 1 dose per day"])("keeps the seven-day phase when no finite count is present: %s", cap => {
+    for (const input of views("for 7 days" + cap)) {
+      const native = importCanonicalCourse(input);
+      expect(native.stages[0].end?.displacement).toMatchObject({ value: 7, unit: "d" });
+      const next = native.stages[1].administrations.find(member => member.amounts?.[0].quantity?.value === 2)!;
+      expect(next.phaseOrigin).toMatchObject({ value: 7, unit: "d" });
+      if (cap) {
+        const shared = native.stages[0].administrations[0].schedule?.recurrence?.sharedCount;
+        expect(shared).toMatchObject({ sameAdministration: true });
+        expect(shared?.count).toBeUndefined();
+        expect(shared?.countMax).toBeUndefined();
+      }
+      expect(nextDueDoses(input, { ...query, from: "2026-12-11T00:00:00Z", limit: 2 }))
+        .toEqual(["2026-12-11T09:00:00+00:00", "2026-12-11T10:00:00+00:00"]);
+    }
+  });
+});

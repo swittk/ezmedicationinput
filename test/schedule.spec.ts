@@ -8875,3 +8875,32 @@ describe("a8e review calendar frequency across clock windows", () => {
     }
   });
 });
+
+
+describe("review46a finite conditional completion discovery", () => {
+  const source = "Instill 1 drop OD at 08:00 daily for 3 doses; " +
+    "Instill 1 drop OS at 20:00 daily for 1 day then 2 drops OS at 20:00 daily for 4 days. " +
+    "If itchy, withhold OU drops.";
+  const query = { orderedAt: "2026-12-05T00:00:00+07:00", from: "2026-12-05T00:00:00+07:00", timeZone: "Asia/Bangkok" };
+  it.each([
+    ["2026-12-08T00:00:00+07:00", 7, 7],
+    ["2026-12-12T00:00:00+07:00", 0, 3]
+  ] as const)("bounds finite supply while retaining later admitted doses after %s", (clearAt, expected, later) => {
+    const native = parsePublicSig(source).meta.canonical.course!, projected = projectCanonicalCourse(native);
+    const clear = Date.parse(clearAt), end = Date.parse("2026-12-12T00:00:00+07:00");
+    for (const dosage of [native, projected.fhir, projected.fhirNext]) {
+      const considered: number[] = [];
+      const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0], at: string) => {
+        considered.push(Date.parse(at));
+        return evaluateMedicationCondition(condition, { itchy: Date.parse(at) < clear });
+      };
+      expect(calculateTotalUnits({ ...query, dosage, evaluateCondition, durationValue: 7, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: expected, unit: "drop" });
+      expect(considered.length).toBeGreaterThan(0);
+      expect(considered.every(at => at < end)).toBe(true);
+      // The earlier cutoff is accounting scope, never completion of the finite count.
+      expect(calculateTotalUnits({ ...query, dosage, evaluateCondition, durationValue: 14, durationUnit: Unit.Day }))
+        .toMatchObject({ totalUnits: later, unit: "drop" });
+    }
+  });
+});

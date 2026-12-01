@@ -57,7 +57,7 @@ export interface MedicationDateLexicalFeatures {
   leadListAnchored: RegExp;
   listAnchored: RegExp;
   yearfulListAnchored: RegExp;
-  leads: ReadonlyArray<{ pattern: RegExp; relation: MedicationDateRelation }>;
+  leads: ReadonlyArray<{ group: string; relation: MedicationDateRelation }>;
 }
 
 /** Compile the existing date grammar's lexical slots once per registered pack. */
@@ -93,6 +93,9 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
   const DATE_END_INCLUSIVE_LEAD_SOURCE = `(?:${dateLexicon.endInclusiveExtra}|${relations.endInclusive})`;
   const DATE_END_EXCLUSIVE_LEAD_SOURCE = relations.endExclusive;
   const DATE_LEAD_REQUIRED_SOURCE = String.raw`(?:${DATE_START_INCLUSIVE_LEAD_SOURCE}|${DATE_START_EXCLUSIVE_LEAD_SOURCE}|${DATE_END_INCLUSIVE_LEAD_SOURCE}|${DATE_END_EXCLUSIVE_LEAD_SOURCE}|${DATE_EVENT_LEAD_SOURCE})`;
+  // Preserve the relation chosen by the full lead + date match. Contextual
+  // assertions in registered leads must see their following date only once.
+  const DATE_RELATION_LEAD_SOURCE = String.raw`(?:(?<dateStartInclusive>${DATE_START_INCLUSIVE_LEAD_SOURCE})|(?<dateStartExclusive>${DATE_START_EXCLUSIVE_LEAD_SOURCE})|(?<dateEndInclusive>${DATE_END_INCLUSIVE_LEAD_SOURCE})|(?<dateEndExclusive>${DATE_END_EXCLUSIVE_LEAD_SOURCE})|(?<dateEvent>${DATE_EVENT_LEAD_SOURCE}))`;
   const TEXTUAL_DMY_DATE_RE = new RegExp(
     `^(\\d{1,2})\\s+(${NAMED_MONTH_NAME_SOURCE})\\s+(\\d{4})$`,
     "iu"
@@ -120,19 +123,19 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
     list: DATE_LIST_SOURCE,
     yearfulList: UNANCHORED_YEARFUL_DATE_LIST_SOURCE,
     listScans: [
-      new RegExp(`(${DATE_LEAD_REQUIRED_SOURCE})(${DATE_LIST_SOURCE})`, "giu"),
+      new RegExp(`(${DATE_RELATION_LEAD_SOURCE})(${DATE_LIST_SOURCE})`, "giu"),
       new RegExp(`(${UNANCHORED_YEARFUL_DATE_LIST_SOURCE})`, "giu")
     ],
     leadPrefix: new RegExp(`^${DATE_LEAD_REQUIRED_SOURCE}`, "iu"),
-    leadListAnchored: new RegExp(`^(${DATE_LEAD_REQUIRED_SOURCE})(${DATE_LIST_SOURCE})`, "iu"),
+    leadListAnchored: new RegExp(`^(${DATE_RELATION_LEAD_SOURCE})(${DATE_LIST_SOURCE})`, "iu"),
     listAnchored: new RegExp(`^(${DATE_LIST_SOURCE})`, "iu"),
     yearfulListAnchored: new RegExp(`^(${UNANCHORED_YEARFUL_DATE_LIST_SOURCE})`, "iu"),
     leads: [
-      { pattern: new RegExp(`^(?:${DATE_START_INCLUSIVE_LEAD_SOURCE})$`, "iu"), relation: "start-inclusive" },
-      { pattern: new RegExp(`^(?:${DATE_START_EXCLUSIVE_LEAD_SOURCE})$`, "iu"), relation: "start-exclusive" },
-      { pattern: new RegExp(`^(?:${DATE_END_INCLUSIVE_LEAD_SOURCE})$`, "iu"), relation: "end-inclusive" },
-      { pattern: new RegExp(`^(?:${DATE_END_EXCLUSIVE_LEAD_SOURCE})$`, "iu"), relation: "end-exclusive" },
-      { pattern: new RegExp(`^(?:${DATE_EVENT_LEAD_SOURCE})$`, "iu"), relation: "event" }
+      { group: "dateStartInclusive", relation: "start-inclusive" },
+      { group: "dateStartExclusive", relation: "start-exclusive" },
+      { group: "dateEndInclusive", relation: "end-inclusive" },
+      { group: "dateEndExclusive", relation: "end-exclusive" },
+      { group: "dateEvent", relation: "event" }
     ]
   };
 }
@@ -144,13 +147,13 @@ function dateLexicalFeatures(locale: string): MedicationDateLexicalFeatures {
   return getMedicationLexerLocalePack(locale)?.dateLexicalFeatures ?? DEFAULT_DATE_LEXICON;
 }
 
-/** Classify the complete lead selected by the date-list match, not a shorter prefix. */
+/** Read the already selected lead without rematching a context-free prefix. */
 function matchedDateRelationLead(
-  text: string, lexicon: MedicationDateLexicalFeatures
+  match: RegExpMatchArray, lexicon: MedicationDateLexicalFeatures
 ): { length: number; relation: MedicationDateRelation } {
   for (const candidate of lexicon.leads) {
-    const match = text.match(candidate.pattern);
-    if (match?.[0]) return { length: match[0].length, relation: candidate.relation };
+    const lead = match.groups?.[candidate.group];
+    if (lead) return { length: lead.length, relation: candidate.relation };
   }
   return { length: 0, relation: "event" };
 }
@@ -569,9 +572,8 @@ function parseMatchedDateList(
   options: ParseOptions | undefined,
   lexicon: MedicationDateLexicalFeatures,
   locale: string,
-  matchedLead: string
+  lead: { length: number; relation: MedicationDateRelation }
 ): MedicationDateListMatch | undefined {
-  const lead = matchedDateRelationLead(matchedLead, lexicon);
   const listText = matchedText.slice(lead.length);
   const structural = parseStructuralParts(listText, lexicon);
   if (!structural.parts.length || structural.effectiveEnd <= 0) return undefined;
@@ -635,7 +637,7 @@ export function findMedicationDateListSpans(
       // Keep this scan's position before invoking registered date resolvers.
       cursor = pattern.lastIndex + (match[0].length === 0 ? 1 : 0);
       const parsed = parseMatchedDateList(input, match.index, match[0], options, lexicon, locale,
-        pattern === patterns[0] ? match[1] : "");
+        matchedDateRelationLead(match, lexicon));
       if (parsed) {
         const key = `${parsed.start}:${parsed.end}`;
         if (!seen.has(key)) {
@@ -675,7 +677,7 @@ export function parseMedicationDateListAt(
   const match = source.match(pattern);
   if (!match) return undefined;
   return parseMatchedDateList(input, start, match[0], options, lexicon, locale,
-    hasExplicitLead ? match[1] : "");
+    matchedDateRelationLead(match, lexicon));
 }
 
 /** True when a source range overlaps a recognized date-shaped list span. */

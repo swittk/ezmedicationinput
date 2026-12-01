@@ -5452,10 +5452,10 @@ describe("a8e review quantity periods and calendar coding", () => {
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   it.each([
     ["in any 24 hours", 24, FhirPeriodUnit.Hour, 9],
-    ["in any day", 1, FhirPeriodUnit.Day, 9],
+    ["in any day", undefined, undefined, 12, true],
     ["in 24 hours", 24, FhirPeriodUnit.Hour, 9],
     ["", undefined, undefined, 3]
-  ] as const)("retains the clinical maximum period %s", (periodText, period, periodUnit, total) => {
+  ] as const)("retains the clinical maximum period %s", (periodText, period, periodUnit, total, rollingCivil) => {
     const source = "Take 1 tablet every 6 hours for 3 days, maximum 3 doses" + (periodText ? " " + periodText : "");
     const parsed = parseBatch(source);
     expect(parsed.items[0].meta.canonical.clauses[0].rawText).toBe(source);
@@ -5463,9 +5463,15 @@ describe("a8e review quantity periods and calendar coding", () => {
       const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       const coding = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].timing?.code?.coding;
-      expect(coding).toContainEqual({ system: "urn:ezmedicationinput:CodeSystem:timing-shorthand", code: "Q6H" });
-      expect(coding).not.toContainEqual({ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "Q6H" });
-      if (period !== undefined) {
+      const constrainedSystem = "urn:ezmedicationinput:CodeSystem:timing-shorthand";
+      const ordinarySystem = "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation";
+      expect(coding).toContainEqual({ system: rollingCivil ? ordinarySystem : constrainedSystem, code: "Q6H" });
+      expect(coding).not.toContainEqual({ system: rollingCivil ? constrainedSystem : ordinarySystem, code: "Q6H" });
+      if (rollingCivil) {
+        expect(member.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+        expect(member.schedule?.recurrence?.countMax).toBeUndefined();
+        expect(member.additionalInstructions?.some(item => item.text === "maximum 3 doses in any day")).toBe(true);
+      } else if (period !== undefined) {
         expect(member.schedule?.recurrence?.occurrenceCap).toEqual({ max: 3, period, periodUnit });
         expect(member.schedule?.recurrence?.countMax).toBeUndefined();
       } else {

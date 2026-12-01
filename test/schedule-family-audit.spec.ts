@@ -10199,3 +10199,71 @@ describe("review5564 mixed meal partition scope", () => {
     }
   });
 });
+
+
+describe("review46a period and dated-selector ownership", () => {
+  const views = (source: string | FhirDosage) => {
+    const native = typeof source === "string" ? parseSig(source).meta.canonical.course! : importCanonicalCourse(source);
+    const projected = projectCanonicalCourse(native);
+    return [native, projected.fhir, projected.fhirNext];
+  };
+  it.each(["in any 7 days", "in any day", "in any week"])("retains the rolling civil constraint %s", period => {
+    const constraint = "do not exceed 2 doses " + period;
+    for (const input of views("Take 1 tablet as needed; " + constraint)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.asNeeded).toBe(true);
+      expect(member.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+      expect(member.schedule?.recurrence?.countMax).toBeUndefined();
+      expect(member.additionalInstructions?.some(item => item.text === constraint)).toBe(true);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain(constraint);
+    }
+  });
+  it.each([["in 7 days", 7, FhirPeriodUnit.Day, 2], ["in any 24 hours", 24, FhirPeriodUnit.Hour, 14]] as const)(
+    "keeps executable maximum-period semantics for %s", (periodText, period, periodUnit, total) => {
+      for (const input of views("Take 1 tablet as needed; do not exceed 2 doses " + periodText)) {
+        expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.occurrenceCap)
+          .toEqual({ max: 2, period, periodUnit });
+        expect(calculateTotalUnits({ dosage: input, from: "2026-12-03T00:00:00Z", orderedAt: "2026-12-03T00:00:00Z",
+          timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(total);
+      }
+    }
+  );
+  const query = { orderedAt: "2026-04-01T00:00:00Z", timeZone: "UTC", limit: 2,
+    config: { eventClock: { CM: "00:15", CV: "23:45" } } };
+  it.each([
+    ["2026-05-01", EventTiming["Before Breakfast"], 30, 1, "2026-04-30", ["2026-04-30T23:45:00+00:00"]],
+    ["2026-05-01", EventTiming["Before Breakfast"], 0, 1, "2026-05-01", ["2026-05-01T00:15:00+00:00"]],
+    ["2026-04-30", EventTiming["After Dinner"], 30, 30, "2026-05-01", ["2026-05-01T00:15:00+00:00"]],
+    ["2026-05-01", EventTiming["Before Breakfast"], 30, 30, "2026-04-30", []]
+  ] as const)("selects source month-day before displacing %s %s by %s minutes (day=%s)", (event, when, offset, day, from, expected) => {
+    const raw: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { event: [event], repeat: { when: [when], offset,
+        extension: [{ url: "http://hl7.org/fhir/StructureDefinition/timing-dayOfMonth", valuePositiveInt: day }] } } };
+    for (const input of views(raw)) {
+      const options = { ...query, from: from + "T00:00:00Z" };
+      expect(nextDueDoses(input, options)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(expected.length);
+    }
+  });
+  it.each([[1, false], [30, false], [1, true], [30, true]] as const)(
+    "retains partial-event uncertainty only for a selected source day (day=%s, range=%s)", (day, ranged) => {
+      const raw: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { event: ["2026-05"], repeat: { when: [EventTiming["Before Breakfast"]],
+          ...(ranged ? {} : { offset: 30 }), extension: [
+            { url: "http://hl7.org/fhir/StructureDefinition/timing-dayOfMonth", valuePositiveInt: day },
+            ...(ranged ? [{ url: TIMING_OFFSET_MIN_EXTENSION_URL, valueDecimal: 15 },
+              { url: TIMING_OFFSET_MAX_EXTENSION_URL, valueDecimal: 30 }] : [])
+          ] } } };
+      for (const input of views(raw)) {
+        const options = { ...query, from: "2026-04-30T00:00:00Z" };
+        if (ranged) expect(() => nextDueDoses(input, options)).toThrowError(expect.objectContaining({ code: "timing-required" }));
+        else expect(nextDueDoses(input, options)).toEqual([]);
+        const calculate = () => calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day });
+        if (day === 1) expect(calculate).toThrowError(expect.objectContaining({ code: "timing-required" }));
+        else expect(calculate().totalUnits).toBe(0);
+      }
+    }
+  );
+});

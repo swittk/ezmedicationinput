@@ -1152,11 +1152,12 @@ function exactTimingEventOccurrences(
           wholeYear || month === 12 ? year + 1 : year,
           wholeYear || month === 12 ? 1 : month + 1, 1, 0, 0, 0);
         if (unresolvedOffset) {
-          if (start && end && repeat?.dayOfWeek?.length) {
+          if (start && end && (repeat?.dayOfWeek?.length || calendarDays)) {
             // Weekday eligibility belongs to the source event day. Only then
             // can its offset range overlap a different administration date.
             for (let day = start; day < end && !unresolvedOffsetEvent; day = addLocalDays(day, 1, timeZone)) {
-              if (arrayIncludes(repeat.dayOfWeek, getLocalWeekday(day, timeZone)))
+              if (matchesCalendarDaySelection(day, calendarDays, timeZone) &&
+                  (!repeat?.dayOfWeek?.length || arrayIncludes(repeat.dayOfWeek, getLocalWeekday(day, timeZone))))
                 unresolvedOffsetEvent = offsetRangeMayIntersect(day, addLocalDays(day, 1, timeZone), true);
             }
           } else unresolvedOffsetEvent ||= offsetRangeMayIntersect(start, end);
@@ -1185,7 +1186,7 @@ function exactTimingEventOccurrences(
                 ? addLocalDays(day, -entry.dayShift, timeZone) : day;
               const possible = entry ? resolveExpandedTime(nominalDay, entry, timeZone) : day;
               if (possible && (entry ? possible >= begin : actualStop > begin) && possible < actualStop &&
-                  matchesCalendarDaySelection(possible, calendarDays, timeZone) &&
+                  matchesCalendarDaySelection(nominalDay, calendarDays, timeZone) &&
                   (!repeat?.dayOfWeek?.length || arrayIncludes(repeat.dayOfWeek, getLocalWeekday(nominalDay, timeZone))) &&
                   (entry ? !eligibleDate || eligibleDate(possible)
                     : possibleRangeMayIntersect(day.getTime(), Math.min(
@@ -1211,7 +1212,9 @@ function exactTimingEventOccurrences(
         0,
         0
       );
-      if (!day) continue;
+      // Calendar membership belongs to the authored event day. Its lead/lag
+      // can move the administration into another day without changing that selector.
+      if (!day || !matchesCalendarDaySelection(day, calendarDays, timeZone)) continue;
       if (unresolvedOffset) unresolvedOffsetEvent ||= offsetRangeMayIntersect(day,
         startOfLocalDay(addLocalDays(day, 1, timeZone), timeZone), true);
       if (expanded.length) {
@@ -1225,7 +1228,8 @@ function exactTimingEventOccurrences(
       continue;
     }
     const instant = new Date(value);
-    if (!Number.isNaN(instant.getTime())) candidates.push(instant);
+    if (!Number.isNaN(instant.getTime()) && matchesCalendarDaySelection(instant, calendarDays, timeZone))
+      candidates.push(instant);
   }
   const countCap = repeat ? repeatOccurrenceCap(repeat) : undefined;
   candidates.sort((left, right) => left.getTime() - right.getTime());
@@ -1236,7 +1240,6 @@ function exactTimingEventOccurrences(
     const time = candidate.getTime();
     if (time === previousTime) continue;
     previousTime = time;
-    if (!matchesCalendarDaySelection(candidate, calendarDays, timeZone)) continue;
     if (
       derivePriorCount &&
       (!orderedAt || candidate >= orderedAt) &&
@@ -5525,6 +5528,9 @@ type PhaseCountOptions = NextDueDoseOptions & {
   countedActualTimes?: ReadonlySet<number>;
   /** Numeric supply has an explanation field for retained unevaluated caps. */
   quantityEstimation?: true;
+  /** A finite supply query needs completion only while it can affect that query.
+   * This search fence never becomes an authored end or a completion point. */
+  completionSearchEnd?: Date;
   /** Boundary probes need candidates, not query-level incomplete-timing diagnostics. */
   candidateOnly?: true;
   /** Completion/range callers decide completeness after their own count admission. */
@@ -9455,6 +9461,24 @@ function requireResolvedSuccessorSupplyWindow(
   }
 }
 
+/** Only forward dependencies let a finite query bound completion discovery.
+ * Backward or unresolved relative displacement retains the existing search. */
+function hasForwardCompletionDependencies(course: CanonicalCourse): boolean {
+  const forward = (boundary: CanonicalBoundary | undefined): boolean =>
+    !boundary || !isPreviousPhaseAnchor(boundary.anchor) || !boundary.displacementRange &&
+      (!boundary.displacement || boundary.displacement.value !== undefined &&
+        boundary.displacement.value >= 0 && !boundary.displacement.comparator);
+  for (const stage of course.stages) {
+    if (!forward(stage.start) || !forward(stage.end)) return false;
+    for (const member of stage.administrations) {
+      if (!forward(member.phaseStart) || !forward(member.phaseEnd) ||
+          (getAdministrationOffsetMinutes(member) ?? 0) < 0 ||
+          isPreviousPhaseAnchor(member.onsetReference) && (member.onsetDays ?? 0) < 0) return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Calculate a complete sequential/parallel regimen with the same global R6
  * step windows that the scheduler uses. Supply is summed per component,
@@ -9526,6 +9550,8 @@ function calculateCourseTotalUnits(
   const zone = requireCourseSupplyTimeZone(options);
   const queryStart = coerceDate(options.from, "from");
   const queryEnd = calculationHorizon(options, zone);
+  if (hasForwardCompletionDependencies(course))
+    options = { ...options, completionSearchEnd: queryEnd } as CanonicalSupplyOptions & PhaseCountOptions;
   if (!course.stages.length || course.stages.every((step) => !step.administrations.length))
     throw new MedicationQuantityCalculationError(
       "missing-regimen",
@@ -10234,9 +10260,20 @@ function finiteAdministrationCompletion(
   const remaining = count - used;
   if (remaining <= 0) return undefined;
   const future = options.priorCount !== undefined || !!actual.length || !!dosage.asNeeded;
-  const probe = future && !isSingleAdministrationRepeat(executionRepeat ?? {}, dosage.schedule?.explicitEvents) ? {
+  let probe = future && !isSingleAdministrationRepeat(executionRepeat ?? {}, dosage.schedule?.explicitEvents) ? {
     ...local, schedule: { ...local.schedule, recurrence: { ...executionRepeat, count: undefined, countMax: undefined } },
   } : local;
+  const searchEnd = earlierDate(endExclusive, (options as PhaseCountOptions).completionSearchEnd ?? null);
+  if (searchEnd) {
+    if (searchEnd <= eligibleFrom || future && searchEnd <= queryFrom) return undefined;
+    const nominalEnd = searchEnd.getTime() - (getAdministrationOffsetMinutes(dosage) ?? 0) * 60000;
+    // Clip candidate generation at the actual search fence, retaining the
+    // original recurrence origin, accepted history and finite allowance.
+    const recurrence = probe.schedule!.recurrence!;
+    probe = { ...probe, schedule: { ...probe.schedule, recurrence: { ...recurrence,
+      calendarWindow: { ...recurrence.calendarWindow, end: new Date(nominalEnd - 1).toISOString() }
+    } } };
+  }
   const due = nextDueDoses(probe, {
     ...options,
     candidateOnly: true,

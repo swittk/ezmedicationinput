@@ -506,7 +506,9 @@ export function maximumDosePeriodAt(
   const rollingModifier = modifier && !context.state?.consumed.has(modifier.index) &&
     MAXIMUM_PERIOD_MODIFIERS.has(normalizeTokenLower(modifier));
   if (rollingModifier) cursor++;
-  const rolling = connectorFeatures.rolling || rollingModifier;
+  // A nominal article can also own rolling scope in a maximum-period phrase.
+  const rolling = connectorFeatures.rolling || rollingModifier ||
+    article && MAXIMUM_PERIOD_MODIFIERS.has(articleLower);
   const value = context.tokens[cursor];
   if (!quantityTokenAvailable(context, cursor)) return undefined;
   const lower = normalizeTokenLower(value);

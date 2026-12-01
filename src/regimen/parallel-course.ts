@@ -55,6 +55,7 @@ function durationPosition(clause: CanonicalSigClause): RegimenPosition | undefin
   // A delayed duration starts at its resolved administration origin.
   if (!hasExactScheduleDuration(schedule) || schedule.boundsStart || schedule.boundsEnd ||
       schedule.count !== undefined || schedule.countMax !== undefined ||
+      schedule.sharedCount?.count !== undefined || schedule.sharedCount?.countMax !== undefined ||
       !!schedule.administrationOffsetMinutes || schedule.duration <= 0 || !Number.isInteger(schedule.duration) ||
       schedule.durationMaxUnit !== undefined && schedule.durationMaxUnit !== schedule.durationUnit) {
     return undefined;

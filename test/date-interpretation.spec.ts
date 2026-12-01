@@ -2663,3 +2663,33 @@ describe("a8e review selected registered date relation", () => {
     } finally { registerReviewedDatePack(original); }
   });
 });
+
+
+describe("review46a provider date relation context", () => {
+  it.each([
+    ["à partir du", "start-inclusive", "2026-10-05"],
+    ["à partir du lendemain du", "start-exclusive", "2026-10-06"]
+  ] as const)("retains the selected %s relation with a date lookahead", (lead, relation, expectedStart) => {
+    const original = reviewedDatePack("th")!;
+    registerReviewedDatePack({ ...original, dateLexicon: {
+      ...original.dateLexicon, months: [{ month: 10, forms: ["octobre"] }],
+      relations: { ...original.dateLexicon?.relations,
+        startInclusive: "à\\s+partir\\s+du\\s+(?=\\d)",
+        startExclusive: "à\\s+partir\\s+du\\s+lendemain\\s+du\\s+(?=\\d)" }
+    } });
+    try {
+      const dateText = lead + " 5 octobre 2026", source = "Take 1 tablet daily " + dateText;
+      const options = { locale: "th", datePolicy: { referenceDate: "2026-10-01" } };
+      expect(findMedicationDateListSpans(source, options)).toMatchObject([
+        { start: 20, end: source.length, sourceText: dateText, relation, explicitLead: true }
+      ]);
+      expect(reviewedDateAt(dateText, 0, options)).toMatchObject({ relation, explicitLead: true });
+      const parsed = parseBatch(source, options);
+      for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule?.recurrence?.calendarWindow?.start).toBe(expectedStart);
+        expect(member.schedule?.explicitEvents).toBeUndefined();
+      }
+    } finally { registerReviewedDatePack(original); }
+  });
+});
