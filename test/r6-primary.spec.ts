@@ -9986,7 +9986,14 @@ describe("fresh quantity identity and integer phase metadata", () => {
 
 
 describe.each(["r5", "r6"] as const)("period-limit duration projection (%s)", version => {
-  const inputFor = (period: NonNullable<FhirR6DoseLimit["period"]>): FhirDosage[] | FhirR6DosageInstruction => {
+  const inputFor = (period: {
+    value: number;
+    unit: string;
+    system?: string;
+    code?: string;
+    id?: string;
+    extension?: { url: string; valueString: string }[];
+  }): FhirDosage[] | FhirR6DosageInstruction => {
     const doseAndRate = [{ doseQuantity: { value: 1, unit: "tab" } }];
     const timing = { repeat: { period: 6, periodUnit: FhirPeriodUnit.Hour, frequency: 1 } };
     const amount = { value: 2, unit: "tab" };
