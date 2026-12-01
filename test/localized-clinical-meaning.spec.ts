@@ -296,7 +296,7 @@ describe("typed dose and timing localization", () => {
       boundsDuration: { value: 1, unit: "d" }
     } } }, count);
     for (const input of views(source))
-      expect(normalized(input, "th")).toContain("ให้ยาตามขั้นตอนนี้ทั้งหมด " + count + " ครั้ง");
+      expect(normalized(input, "th")).toContain("ทำขั้นตอนนี้ทั้งหมด " + count + " ครั้ง");
     expect(importCanonicalCourse(source).stages[0].count).toBe(count);
     expect(calculateTotalUnits({
       dosage: source, orderedAt: new Date("2026-01-01T00:00:00Z"), from: new Date("2026-01-01T00:00:00Z"),
@@ -586,5 +586,89 @@ describe("reviewf0fd complete clinical wording", () => {
       }
       expect(JSON.stringify(source)).toBe(before);
     }
+  });
+});
+
+describe("retained authored clinical details", () => {
+  it.each([
+    [undefined, undefined, "ช้าๆ"],
+    ["Slowly", undefined, "ช้าๆ"],
+    ["Take slowly with a full glass of water", undefined, "Take slowly with a full glass of water"],
+    ["Take slowly with a full glass of water", "รับประทานช้าๆ พร้อมน้ำหนึ่งแก้วเต็ม", "รับประทานช้าๆ พร้อมน้ำหนึ่งแก้วเต็ม"]
+  ] as const)("keeps extra directions beside Slowly coding: %s (%s)", (text, translated, expected) => {
+    const instruction = { ...(text ? { text } : {}),
+      coding: [{ system: SNOMED, code: "419443000", display: "Slowly" }],
+      ...(translated ? { _text: { extension: [{
+        url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+          { url: "lang", valueCode: "th" }, { url: "content", valueString: translated }
+        ]
+      }] } } : {})
+    };
+    const source = wire({ ...oral, additionalInstruction: [instruction] }), before = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const realizationMode of ["normalized", "roundtrip"] as const)
+        expect(formatSig(input, "long", { locale: "th", realizationMode })).toContain(expected);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].additionalInstruction)
+        .toEqual([instruction]);
+    }
+    expect(JSON.stringify(source)).toBe(before);
+  });
+
+  it.each(["lower eyelid", "lower eyelids", "lower lid", "lower lids"])(
+    "preserves registered anatomical number for bilateral %s", text => {
+      const site = { concept: { text, coding: [{ system: SNOMED, code: "80243003:272741003=51440002" }] } };
+      const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }], site });
+      const before = JSON.stringify(source);
+      for (const input of views(source)) {
+        expect(normalized(input)).toContain("both lower eyelids");
+        expect(normalized(input)).not.toContain("eyelidses");
+        expect(normalized(input, "th")).toContain("เปลือกตาส่วนล่างทั้งสองข้าง");
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].site).toEqual(site);
+      }
+      expect(JSON.stringify(source)).toBe(before);
+    }
+  );
+
+  it.each([
+    ["washing the treated area", undefined, "washing the treated area", "washing the treated area"],
+    ["washing", undefined, "washing", "การล้าง"],
+    ["การล้างบริเวณที่รักษา", "washing the treated area", "washing the treated area", "การล้างบริเวณที่รักษา"],
+    [undefined, undefined, "washing", "การล้าง"]
+  ] as const)("keeps the selected activity anchor beside its registered code: %s", (text, translated, expected, thai) => {
+    const activity = { ...(text ? { text } : {}),
+      coding: [{ system: "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", code: "washing", display: "washing" }],
+      ...(translated ? { _text: { extension: [{
+        url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+          { url: "lang", valueCode: "en" }, { url: "content", valueString: translated }
+        ]
+      }] } } : {})
+    };
+    const extension = { url: TIMING_ACTIVITY_WINDOW_EXTENSION_URL, extension: [
+      { url: "relation", valueCode: "before" }, { url: "activity", valueCodeableConcept: activity },
+      { url: "offset", valueQuantity: { value: 30, unit: "minutes", system: "http://unitsofmeasure.org", code: "min" } }
+    ] };
+    const source = wire({ ...oral, timing: { repeat: { extension: [extension] } } }), before = JSON.stringify(source);
+    for (const input of views(source)) for (const style of ["short", "long"] as const) {
+      expect(normalized(input, "en", style)).toContain("30 minutes before " + expected);
+      expect(normalized(input, "th", style)).toContain(thai);
+    }
+    expect(JSON.stringify(source)).toBe(before);
+  });
+
+  it("labels two complete phase performances independently of three doses in each phase", () => {
+    const source = wire({ ...oral, timing: { repeat: {
+      count: 3, frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["09:00:00"]
+    } } }, 2), before = JSON.stringify(source);
+    const query = { orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC" };
+    for (const input of views(source)) {
+      expect(normalized(input, "th")).toContain("ทำขั้นตอนนี้ทั้งหมด 2 ครั้ง");
+      const projected = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext;
+      expect(projected.step[0].count).toBe(2);
+      expect(projected.step[0].component[0].timing?.repeat?.count).toBe(3);
+      expect(nextDueDoses(input, { ...query, limit: 10 })).toHaveLength(6);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 10, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 6, unit: "tab" });
+    }
+    expect(JSON.stringify(source)).toBe(before);
   });
 });

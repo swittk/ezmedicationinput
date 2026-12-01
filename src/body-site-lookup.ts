@@ -719,15 +719,25 @@ for (const { definition } of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
 
 /** Realize an already selected laterality with the existing anatomical text owner.
  * Internal consumers must establish anatomical compatibility before calling. */
-export function bodySiteTextWithLaterality(text: string, lateralityCode: string): string | undefined {
+export function bodySiteTextWithLaterality(
+  text: string, lateralityCode: string, features?: ResolvedBodySitePhrase["features"]
+): string | undefined {
   const laterality = LATERALITY_TEXT_BY_CODE[lateralityCode];
+  const adapter = getInstructionActionLocaleAdapter("en");
   if (laterality === "both") {
     const coding = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)]?.coding;
     const registered = coding?.code && REGISTERED_PAIRED_SITE_TEXT.get((coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code);
     if (registered) return registered;
+    if (features?.kind === "partitive" && features.attributive && features.whole.coding) {
+      const head = getBodySiteText(features.whole.coding);
+      // The registered nominal head supplies number before bilateral realization.
+      // A plural alias must not be pluralized a second time with its modifiers.
+      if (head) text = adapter.bodySiteDisplay?.({
+        ...features, whole: { ...features.whole, text: head }
+      }) ?? text;
+    }
   }
-  return text && laterality
-    ? getInstructionActionLocaleAdapter("en").bodySiteLaterality?.(text, laterality) : undefined;
+  return text && laterality ? adapter.bodySiteLaterality?.(text, laterality) : undefined;
 }
 
 /** Recover the registered base wording of an authored paired site. Code-only

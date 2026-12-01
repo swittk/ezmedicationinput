@@ -104,7 +104,7 @@ export const THAI_COURSE: CourseLanguage = {
   noDoseDays: (first, last) => `งดยาในวันที่ ${first}–${last}.`,
   noDoseWindow: (start, end) => `งดยาตั้งแต่${start}จนถึง${end}.`,
   unresolvedPhaseCount: "ยังไม่ระบุจำนวนครั้งที่ทำซ้ำระยะนี้",
-  phaseCount: (count) => `ให้ยาตามขั้นตอนนี้ทั้งหมด ${count} ครั้ง`,
+  phaseCount: (count) => `ทำขั้นตอนนี้ทั้งหมด ${count} ครั้ง`,
   repeatCount: (count) => `จำนวน ${count} รอบ`,
   repeatCycle: (interval, exact, count) => {
     if (count === 1) return exact ? `ใช้แผนการใช้ยานี้รวม 1 รอบ (ระยะรอบการใช้ยา: ${interval}).`

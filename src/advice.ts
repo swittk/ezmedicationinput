@@ -1624,7 +1624,7 @@ function splitSequenceSegments(
   let leading = true;
   let trimmedPrefix = false;
   for (const token of tokens) {
-    const word = normalizeAdditionalInstructionKey(token.original);
+    const word = normalizeAdditionalInstructionKey(token.canonical ?? token.original);
     if (leading && LEADING_NOISE_WORDS.has(word)) {
       segmentStart = token.sourceEnd;
       trimmedPrefix = true;

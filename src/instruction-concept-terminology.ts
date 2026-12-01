@@ -1,5 +1,5 @@
 import source from "./instruction-concept-terminology.json";
-import { cloneLocaleAliases, flattenLocaleAliases } from "./localization";
+import { cloneLocaleAliases, flattenLocaleAliases, localizedValue } from "./localization";
 import { cloneStructuredValue } from "./stable-structure";
 import {
   AdviceArgumentRole,
@@ -242,4 +242,19 @@ export function medicationInstructionConceptCodings(
     display: definition.display,
     i18n: definition.i18n ? { ...definition.i18n } : undefined
   }];
+}
+
+/** Keep a selected qualifier while translating only registered whole-concept labels. */
+export function localizedInstructionConceptText(
+  value: { text?: string; coding?: FhirCoding; i18n?: Record<string, string> },
+  locale: string
+): string | undefined {
+  const translated = localizedValue(value.i18n, locale);
+  if (translated !== undefined) return translated;
+  const text = value.text?.trim();
+  const authored = text ? resolveMedicationInstructionConcept(text) : undefined;
+  const definition = value.coding?.code
+    ? getMedicationInstructionConcept(value.coding.code, value.coding.system) : authored;
+  if (text && authored?.code !== definition?.code) return text;
+  return localizedValue(definition?.i18n, locale) ?? definition?.display ?? text;
 }

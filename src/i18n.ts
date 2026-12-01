@@ -43,7 +43,7 @@ import {
   resolveMedicationInstructionAction,
   resolveMedicationInstructionActionByMethod
 } from "./instruction-action-terminology";
-import { getMedicationInstructionConcept, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, localizedInstructionConceptText } from "./instruction-concept-terminology";
 import {
   collectLocalizedWhenPhrases,
   combineLocalizedFrequencyAndEvents,
@@ -1370,10 +1370,7 @@ function formatEventOffsetQuantityThai(minutes: number, maximum?: number): strin
 function formatActivityTimingThai(schedule: CanonicalScheduleExpr | undefined): string[] {
   const result: string[] = [];
   for (const timing of schedule?.activityTiming ?? []) {
-    const definition = timing.activity.coding?.code
-      ? getMedicationInstructionConcept(timing.activity.coding.code, timing.activity.coding.system)
-      : resolveMedicationInstructionConcept(timing.activity.text);
-    const activity = timing.activity.i18n?.th ?? definition?.i18n?.th ?? timing.activity.text;
+    const activity = localizedInstructionConceptText(timing.activity, "th");
     const relation = timing.relation === "before" ? "ก่อน" : "หลัง";
     if (timing.offsetMin !== undefined && timing.offsetMax !== undefined) {
       result.push(`${relation}${activity} ${formatEventOffsetQuantityThai(timing.offsetMin, timing.offsetMax)}`);
@@ -2115,6 +2112,8 @@ function thaiIntegratedAdministrationQualifier(
     coding.system ?? "http://snomed.info/sct",
     coding.code
   );
+  if (definition && (!isStockAdditionalInstructionWording(instruction.text, definition) ||
+      instruction.i18n?.th && instruction.i18n.th !== definition.i18n?.th)) return undefined;
   const declaredSuffix = definition?.verbSuffixI18n?.th?.trim();
   if (declaredSuffix) return declaredSuffix;
   const concept = getMedicationInstructionConcept(coding.code, coding.system);
@@ -2472,9 +2471,7 @@ function reconstructAdditionalInstructionThai(text: string): string | undefined 
 function formatAdditionalInstructionThai(
   instruction: NonNullable<CanonicalSigClause["additionalInstructions"]>[number], verb: string
 ): string | undefined {
-  if (instruction.coding?.code === SLOWLY_QUALIFIER_CODE) return `${verb ? `${verb}ช้าๆ` : "ช้าๆ"}.`;
-  if (!instruction.i18n?.th && isEmptyStomachInstruction(instruction)) return "ขณะท้องว่าง.";
-  const definition = !instruction.i18n?.th && instruction.coding?.code ? findAdditionalInstructionDefinitionByCoding(
+  const definition = instruction.coding?.code ? findAdditionalInstructionDefinitionByCoding(
     instruction.coding.system ?? "http://snomed.info/sct", instruction.coding.code
   ) : undefined;
   // A stock code label translates its stock wording. Independently authored
@@ -2482,6 +2479,10 @@ function formatAdditionalInstructionThai(
   // retain it whole unless the caller supplied its Thai realization. Comma
   // and semicolon presentation alone do not add meaning to full stock wording.
   const authoredWording = definition && !isStockAdditionalInstructionWording(instruction.text, definition);
+  const selectedTranslation = instruction.i18n?.th && instruction.i18n.th !== definition?.i18n?.th;
+  if (!authoredWording && !selectedTranslation && instruction.coding?.code === SLOWLY_QUALIFIER_CODE)
+    return `${verb ? `${verb}ช้าๆ` : "ช้าๆ"}.`;
+  if (!authoredWording && !instruction.i18n?.th && isEmptyStomachInstruction(instruction)) return "ขณะท้องว่าง.";
   let text = instruction.i18n?.th ?? (authoredWording ? instruction.text : undefined) ??
     (instruction.frames?.length ? realizeAdviceFramesThai(instruction.frames) : undefined) ??
     (instruction.text ? THAI_ADMINISTRATION_WINDOW_TRANSLATIONS.get(instruction.text.toLowerCase().trim()) : undefined) ??

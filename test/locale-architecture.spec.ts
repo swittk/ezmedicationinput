@@ -1,3 +1,4 @@
+import { parseAdditionalInstructions } from "../src/advice";
 import { lexInput } from "../src/lexer/lex";
 import { LexKind } from "../src/lexer/token-types";
 import { parseClauseSign, parseClauseState } from "../src/parser";
@@ -1260,5 +1261,47 @@ describe("selected provider action entry", () => {
     const thai = "ห้ามเคี้ยวแคปซูล";
     expect(parseInstructionActions(thai, 0, { locale }))
       .toMatchObject([{ predicate: { lemma: "chew" }, polarity: "negate", sourceText: thai }]);
+  });
+});
+
+describe("inherited header and registered advice prefixes", () => {
+  it.each([false, true])("retains inherited header translations with exact label precedence=%s", exact => {
+    const translation = (lang: string, text: string) => ({
+      url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+        { url: "lang", valueCode: lang }, { url: "content", valueString: text }
+      ]
+    });
+    const input: FhirR6DosageInstruction = { renderedInstruction: "Base clinician instructions.",
+      _renderedInstruction: { extension: [
+        translation("th", "คำแนะนำของแพทย์"),
+        ...(exact ? [translation("clinic-label", "Selected clinic instructions.")] : [])
+      ] }, step: [] };
+    const before = JSON.stringify(input), options = { i18n: { locale: "clinic-label", inherit: "th" } };
+    const expected = exact ? "Selected clinic instructions." : "คำแนะนำของแพทย์";
+    expect(fromFhir(input, options).longText).toContain(expected);
+    expect(formatCanonicalCourse(importCanonicalCourse(input), "long", options)).toContain(expected);
+    expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext._renderedInstruction).toEqual(input._renderedInstruction);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+
+  it("uses provider canonical prefix facts while retaining actual action spans", () => {
+    const original = getMedicationLexerLocalePack("en")!;
+    const input = "kindlyx do not crush or chew", offset = 11;
+    try {
+      registerMedicationLexerLocalePack({ ...original, apply(tokens, source) {
+        return original.apply(tokens, source).map(token => token.lower === "kindlyx"
+          ? { ...token, canonical: "please" } : token);
+      } });
+      const rows = parseAdditionalInstructions(input, { start: offset, end: offset + input.length });
+      expect(rows.flatMap(row => row.frames).map(frame => frame.predicate.lemma)).toEqual(["crush", "chew"]);
+      for (const frame of rows.flatMap(row => row.frames)) {
+        expect(frame.polarity).toBe("negate");
+        expect(input.slice(frame.span.start - offset, frame.span.end - offset)).toBe(frame.sourceText);
+      }
+      expect(rows[0].frames[0].span.start).toBe(offset + "kindlyx ".length);
+      for (const source of ["please do not crush or chew", "do not crush or chew"])
+        expect(parseAdditionalInstructions(source, { start: 0, end: source.length })
+          .flatMap(row => row.frames).map(frame => frame.predicate.lemma)).toEqual(["crush", "chew"]);
+    } finally { registerMedicationLexerLocalePack(original); }
   });
 });

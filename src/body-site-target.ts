@@ -182,7 +182,7 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding | FhirR6Co
       if (refined && features?.kind === "partitive" && features.attributive &&
           features.whole.coding?.code === lateralized.siteCode &&
           (features.whole.coding.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM) {
-        const combined = bodySiteTextWithLaterality(refined.displayText, lateralized.lateralityCode);
+        const combined = bodySiteTextWithLaterality(refined.displayText, lateralized.lateralityCode, features);
         if (combined) return combined;
       }
     }

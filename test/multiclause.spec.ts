@@ -3275,7 +3275,7 @@ describe("review family: course preview preserves partial clinical bounds", () =
         end: { anchor: "treatment-start", displacement: { value: 1, unit: "d" } },
         administrations: [tablet()] }] };
     const text = formatCanonicalCourse(course, "long", { locale });
-    expect(text).toContain(locale === "en" ? "Perform this phase 2 times" : "ให้ยาตามขั้นตอนนี้ทั้งหมด 2 ครั้ง");
+    expect(text).toContain(locale === "en" ? "Perform this phase 2 times" : "ทำขั้นตอนนี้ทั้งหมด 2 ครั้ง");
     expect(text).toContain(locale === "en" ? "Repeat this schedule every 3 days for 4 cycles" : "ทุก 3 วัน รวม 4 รอบ (นับรวมรอบแรก)");
   });
 

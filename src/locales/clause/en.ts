@@ -19,7 +19,7 @@ import { getPrimitiveTranslation } from "../../fhir-translations";
 import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, quantityComparatorText } from "../../localization";
-import { getMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction } from "../../body-site-grammar";
 import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "../../body-site-target";
@@ -540,13 +540,10 @@ function formatEventOffsetQuantityEnglish(minutes: number, maximum?: number): st
   return `${stripTrailingZero(minutes)} minute${minutes === 1 ? "" : "s"}`;
 }
 
-function formatActivityTimingEnglish(schedule: CanonicalScheduleExpr | undefined): string[] {
+function formatActivityTimingEnglish(schedule: CanonicalScheduleExpr | undefined, locale = "en"): string[] {
   const result: string[] = [];
   for (const timing of schedule?.activityTiming ?? []) {
-    const definition = timing.activity.coding?.code
-      ? getMedicationInstructionConcept(timing.activity.coding.code, timing.activity.coding.system)
-      : undefined;
-    const activity = definition?.display ?? timing.activity.text;
+    const activity = localizedInstructionConceptText(timing.activity, locale);
     const relation = timing.relation;
     if (timing.offsetMin !== undefined && timing.offsetMax !== undefined) {
       result.push(`${formatEventOffsetQuantityEnglish(timing.offsetMin, timing.offsetMax)} ${relation} ${activity}`);
@@ -1107,7 +1104,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
     parts.push(eventSchedule.offset !== undefined || eventSchedule.offsetMin !== undefined || eventSchedule.offsetMax !== undefined
       ? collectWhenPhrases(eventSchedule).join(" ") : eventSchedule.when.join(" "));
   }
-  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingEnglish(schedule));
+  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingEnglish(schedule, locale));
   const eventWindow = describeEventWindowEnglish(schedule, words);
   if (eventWindow) parts.push(eventWindow);
   if (schedule.dayOfMonth?.length) {
@@ -1285,7 +1282,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const timingParts: LongAdministrationTimingParts = {
     frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
     clockWindow: describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING),
-    activities: formatActivityTimingEnglish(schedule), calendarEvents: calendarEventPart,
+    activities: formatActivityTimingEnglish(schedule, locale), calendarEvents: calendarEventPart,
     dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
     count: countPart, administrationDuration: administrationDurationPart,
     duration: durationPart, occurrenceCap: occurrenceCapPart

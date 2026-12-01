@@ -3823,8 +3823,8 @@ describe("review cbb current preview ownership", () => {
         for (const text of [result.shortText, result.longText]) {
           expect(text).toMatch(locale === "en" ? /(?<!\d)4 days\b/u : /(?<!\d)4 วัน(?!\d)/u);
           expect(text).toMatch(locale === "en" ? /(?<!\d)8 days\b/u : /(?<!\d)8 วัน(?!\d)/u);
-          if (count !== undefined) expect(text).toContain(locale === "en" ? "phase 2 times" : "ให้ยาตามขั้นตอนนี้ทั้งหมด 2 ครั้ง");
-          else expect(text).not.toMatch(locale === "en" ? /\bphase \d+ times\b/u : /ให้ยาตามขั้นตอนนี้ทั้งหมด\s*\d/u);
+          if (count !== undefined) expect(text).toContain(locale === "en" ? "phase 2 times" : "ทำขั้นตอนนี้ทั้งหมด 2 ครั้ง");
+          else expect(text).not.toMatch(locale === "en" ? /\bphase \d+ times\b/u : /ทำขั้นตอนนี้ทั้งหมด\s*\d/u);
         }
       }
       expect(view).toEqual(before);
