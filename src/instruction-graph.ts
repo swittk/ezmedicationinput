@@ -1575,10 +1575,17 @@ function qualitativeAmountPrefix(
   return undefined;
 }
 
-function mixTailHasNominalComplement(relation: AdviceRelation | undefined): boolean {
-  return relationHasSemanticClass(relation, "locative") ||
-    relationHasSemanticClass(relation, "accompaniment") ||
-    relationHasGrammarFeature(relation, "accompanimentComplement");
+function mixNominalTail(
+  c: ActionArgumentParseContext, index: number, end: number, relation: AdviceRelation | undefined
+): boolean | AdviceArgument {
+  if (relationHasSemanticClass(relation, "locative")) return true;
+  if (!relationHasSemanticClass(relation, "accompaniment") &&
+      !relationHasGrammarFeature(relation, "accompanimentComplement")) return false;
+  const companion = nominalAccompanimentArgument(c.parts, index + 1, end,
+    c.input, c.offset, relation, c.options);
+  // A separately measured daughter owns its amount. An unmeasured nominal
+  // complement remains part of the authored material, such as water with saline.
+  return companion?.quantity ? companion : false;
 }
 
 /** Both registered substances and source-backed vehicles own the same
@@ -1587,7 +1594,7 @@ function finishMixArguments(
   c: ActionArgumentParseContext, args: AdviceArgument[],
   materialTailIndex: number, materialTailEnd: number,
   materialTailRelation: AdviceRelation | undefined,
-  temporalTail: boolean | AdviceArgument[] | undefined, nominalTail: boolean
+  temporalTail: boolean | AdviceArgument[] | undefined, nominalTail: boolean | AdviceArgument
 ): ParsedActionArguments {
   const { parts, segmentEnd, input, offset, options } = c;
   let tailRelationIndex = temporalTail ? materialTailIndex : undefined;
@@ -1627,8 +1634,9 @@ function finishMixArguments(
       if (companion) companion.relation = targetRelation;
       pushArgument(args, companion);
     } else {
-      const companion = nominalAccompanimentArgument(parts, targetIndex + 1, targetEnd,
-        input, offset, targetRelation, options);
+      const companion = targetIndex === materialTailIndex && typeof nominalTail === "object" ? nominalTail
+        : nominalAccompanimentArgument(parts, targetIndex + 1, targetEnd,
+            input, offset, targetRelation, options);
       if (!companion) {
         tailRelationIndex = targetIndex;
         break;
@@ -1661,7 +1669,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       relationHasGrammarFeature(tailRelation, "timeComplement") &&
         timeArgumentsFromParts(parts, c.relationTargetEnd + 1, tailEnd,
           input, offset, tailRelation, tailEnd, options));
-  const selectedNominalTail = mixTailHasNominalComplement(tailRelation);
+  const selectedNominalTail = mixNominalTail(c, c.relationTargetEnd, tailEnd, tailRelation);
   let materialEnd = selectedTemporalTail ? c.relationTargetEnd : segmentEnd;
   const absolutePrimary = configuredConceptIndex(
     parts, argumentStart, materialEnd, definition.argumentParserConfig?.primaryConcepts);
@@ -1747,7 +1755,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       timeArgumentsFromParts(parts, materialTailIndex + 1, materialTailEnd,
         input, offset, materialTailRelation, materialTailEnd, options);
   const nominalTail = materialTailIndex === c.relationTargetEnd
-    ? selectedNominalTail : mixTailHasNominalComplement(materialTailRelation);
+    ? selectedNominalTail : mixNominalTail(c, materialTailIndex, materialTailEnd, materialTailRelation);
   if (materialTailIndex >= 0 && (nominalTail || temporalTail)) materialEnd = materialTailIndex;
 
   const secondaryIndex = configuredConceptIndex(

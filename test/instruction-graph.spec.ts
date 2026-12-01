@@ -10468,6 +10468,17 @@ describe("affirmative modal administration", () => {
 });
 
 describe("measured instruction arguments", () => {
+  it("keeps an independently measured companion after an unmeasured material head", () => {
+    const actions = parseInstructionActions("Mix water with 5 mL of saline");
+    const water = actions[0].args.find(arg => arg.conceptId === "water")!;
+    expect(water).toMatchObject({ normalized: "water" });
+    expect(water.quantity).toBeUndefined();
+    expect(actions[0].args).toContainEqual(expect.objectContaining({
+      relation: AdviceRelation.With, quantity: { value: 5, unit: "mL" }
+    }));
+    expect(realizeInstructionGraph({ actions }, "en", { preferSourceText: false }))
+      .toBe("Mix water with 5 mL saline");
+  });
   it.each(["water", "broth"])("keeps the %s vehicle separate from its measured accompaniment", vehicle => {
     const actions = parseInstructionActions("Dissolve 1 tablet in " + vehicle + " with 5 mL of juice");
     const material = actions[0].args.find(arg => arg.normalized === vehicle)!;
