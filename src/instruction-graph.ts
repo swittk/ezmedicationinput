@@ -34,6 +34,7 @@ import {
 import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
 import { hasRouteMeaning } from "./lexer/meaning";
 import { normalizeUnit } from "./unit-lexicon";
+import { productRouteHint } from "./hpsg/rules/product-route";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import { resolveEventTimingExpression } from "./event-timing-expression";
 import { maximumDosePerPeriodAt, medicationAmountAt, compoundDoseUnitAt, parseClockToken, plainClinicalNumberAt } from "./hpsg/rule-context";
@@ -2807,7 +2808,19 @@ function actionHasResolvedSiteBefore(
       bodySiteContext: options?.context?.bodySiteContext,
       allowTerminalModifierInheritance: true
     });
-    if (resolved?.coding || resolved?.definition) return true;
+    if (resolved?.coding || resolved?.definition) {
+      if (start === directObjectStart) {
+        // Complete registered products own an anatomical modifier: the eye in
+        // "eye drops" is not a separate target for a bare temporal activity.
+        const nominal = resolveMedicationInstructionConcept(siteText, options);
+        const extended = parts[index] && `${siteText} ${key(parts[index])}`;
+        const compound = extended ? resolveMedicationInstructionConcept(extended, options) : undefined;
+        if (nominal && nominal.role !== AdviceArgumentRole.Site ||
+            compound && compound.role !== AdviceArgumentRole.Site ||
+            productRouteHint(siteText) || extended && productRouteHint(extended)) continue;
+      }
+      return true;
+    }
   }
   return false;
 }
@@ -2859,7 +2872,16 @@ function actionTailIsRegimenModifier(
   if (PRN_LEADS.has(token) || actionTailStartsPhrase(parts, index, AS_NEEDED_LEAD_PHRASES)) {
     return true;
   }
-  if (!actionArgumentRelation(token) &&
+  const previous = parts[index - 1];
+  const previousValue = previous
+    ? previous.kind === "NUMBER" || previous.kind === "NUMBER_RANGE" ||
+      INSTRUCTION_NUMBER_WORDS.has(key(previous))
+    : false;
+  const localAmountUnit = definition?.acceptsAmount && previousValue
+    ? instructionQuantityUnitAt(parts, index, parts.length, options)
+    : undefined;
+  // A counted presentation keeps its unit even when that word also names a route.
+  if (!localAmountUnit && !actionArgumentRelation(token) &&
       (options?.routeMap?.[token] || hasRouteMeaning({ lower: token }))) {
     const previousRelation = actionArgumentRelation(key(parts[index - 1]));
     const nominal = resolveMedicationInstructionConcept(token, options) ?? (next
@@ -2871,14 +2893,6 @@ function actionTailIsRegimenModifier(
         !relationHasSemanticClass(previousRelation, "accompaniment") &&
         !relationHasGrammarFeature(previousRelation, "accompanimentComplement")) return true;
   }
-  const previous = parts[index - 1];
-  const previousValue = previous
-    ? previous.kind === "NUMBER" || previous.kind === "NUMBER_RANGE" ||
-      INSTRUCTION_NUMBER_WORDS.has(key(previous))
-    : false;
-  const localAmountUnit = definition?.acceptsAmount && previousValue
-    ? instructionQuantityUnitAt(parts, index, parts.length, options)
-    : undefined;
   // The complete typed maximum is a regimen adjunct after the preparation.
   // A comparator without a period still belongs to its own amount/material.
   if (!negatedAction && definition?.definesDose && previous &&

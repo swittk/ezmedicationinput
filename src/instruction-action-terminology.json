@@ -1324,9 +1324,13 @@
       },
       "aliases": [
         "take",
+        "taking",
         "รับประทาน",
+        "รับประทานยา",
         "กิน",
-        "ทาน"
+        "กินยา",
+        "ทาน",
+        "ทานยา"
       ],
       "procedural": false,
       "acceptsAmount": true,
@@ -1543,7 +1547,9 @@
       },
       "aliases": [
         "insert",
-        "สอด"
+        "inserting",
+        "สอด",
+        "สอดยา"
       ],
       "procedural": false,
       "externalCodings": [

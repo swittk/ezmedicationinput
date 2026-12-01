@@ -10983,3 +10983,98 @@ describe("composition sibling administration action ownership", () => {
     expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(value);
   });
 });
+
+
+describe("compound medication products before anatomy", () => {
+  it.each([
+    ["Wait 5 minutes after instilling eye drops", "wait", "eye drops"],
+    ["Wash hands after applying eye ointment", "wash", "eye ointment"],
+    ["Wash hands after applying body lotion", "wash", "body lotion"],
+    ["Wash hands after applying lip balm", "wash", "lip balm"]
+  ])("keeps the complete product in its temporal activity: %s", (source, procedure, product) => {
+    const actions = parseInstructionActions(source);
+    expect(actions.map(action => action.predicate.lemma)).toEqual([procedure]);
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(text).toContain(product);
+      expect(text).toContain("after");
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.some(member => member.syntax?.instructionGraph?.actions.some(
+        action => action.predicate.semanticClass === "administration"))).toBe(false);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("lets a registered compound object own its anatomical modifier", () => {
+    const source = "Wash hands after applying eye dressing";
+    const actions = parseInstructionActions(source, 0, { instructionConceptMap: {
+      "eye dressing": { code: "clinic-eye-dressing", role: AdviceArgumentRole.Object, display: "eye dressing" }
+    } });
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
+  });
+});
+
+describe("taking and inserting administration ownership", () => {
+  it.each([
+    { source: "Do not lie down for 30 minutes after taking 1 tablet once weekly", action: "take", method: "738990001", procedure: "lie-down", unit: "tab", weekly: true },
+    { source: "Wash hands after inserting 1 suppository rectally at bedtime", action: "insert", method: "738993004", procedure: "wash", unit: "suppository", bedtime: true },
+    { source: "ล้างมือหลังรับประทานยา 1 เม็ด วันละ 2 ครั้ง", action: "take", method: "738990001", procedure: "wash", unit: "tab" },
+    { source: "ล้างมือหลังกินยา 1 เม็ด วันละ 2 ครั้ง", action: "take", method: "738990001", procedure: "wash", unit: "tab" },
+    { source: "ล้างมือหลังทานยา 1 เม็ด วันละ 2 ครั้ง", action: "take", method: "738990001", procedure: "wash", unit: "tab" },
+    { source: "ล้างมือหลังสอดยา 1 เม็ด ก่อนนอน", action: "insert", method: "738993004", procedure: "wash", unit: "tab", bedtime: true }
+  ])("keeps the primary dose separate from counseling: $source", ({ source, action, method, procedure, unit, weekly, bedtime }) => {
+    const parsed = parsePublicSig(source);
+    const clause = parsed.meta.canonical.clauses.find(candidate => candidate.method?.coding?.code === method);
+    expect(clause).toBeDefined();
+    expect(clause!.dose).toMatchObject({ value: 1, unit });
+    if (weekly) expect(clause!.schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "wk" });
+    else if (bedtime) expect(clause!.schedule?.when).toContain("HS");
+    else expect(clause!.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    const graph = clause!.instructionGraph!;
+    expect(graph.actions.find(frame => frame.predicate.lemma === action)?.args).toContainEqual(
+      expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 1, unit } }));
+    if (unit === "suppository") expect(clause!.route?.text).toBe("rectal");
+    const adjunct = graph.actions.find(frame => frame.predicate.lemma === procedure)!;
+    expect(adjunct).toBeDefined();
+    expect(adjunct.args.filter(argument => argument.role === AdviceArgumentRole.Amount)).toEqual([]);
+    if (weekly) {
+      expect(adjunct.polarity).toBe(AdvicePolarity.Negate);
+      expect(adjunct.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Duration,
+        quantity: { value: 30, unit: "min" } }));
+    } else expect(adjunct.args.find(argument => argument.role === AdviceArgumentRole.Site)?.text).toMatch(/hands|มือ/u);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const primaryAt = text.indexOf(action), procedureAt = text.indexOf(procedure === "wash" ? "wash" : "lie down");
+      expect(primaryAt).toBeGreaterThanOrEqual(0);
+      expect(procedureAt).toBeGreaterThan(primaryAt);
+      expect(text).toMatch(/1 (?:tablet|suppository)/);
+      if (weekly) expect(text).toContain("30 minutes");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    "Remain upright after taking", "Wash hands before taking medication",
+    "Wash hands after inserting", "Wash hands after inserting rectally", "ล้างมือหลังสอดยา"
+  ])("retains a bare administration activity: %s", source => {
+    const actions = parseInstructionActions(source);
+    expect(actions).toHaveLength(1);
+    expect(actions[0].predicate.semanticClass).not.toBe("administration");
+  });
+
+  it.each([
+    ["ห้ามรับประทานยา 1 เม็ด", "take"], ["ห้ามกินยา 1 เม็ด", "take"],
+    ["ห้ามทานยา 1 เม็ด", "take"], ["ห้ามสอดยา 1 เม็ด", "insert"]
+  ])("retains negation on a medication alias: %s", (source, action) => {
+    const actions = parseInstructionActions(source);
+    expect(actions).toHaveLength(1);
+    expect(actions[0].predicate.lemma).toBe(action);
+    expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+    expect(actions[0].args.find(argument => argument.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(1);
+  });
+});
