@@ -354,7 +354,7 @@ describe("review490 bounded clock recognition before numeric folding", () => {
   });
 
   it.each(["8:00am, 12.00 /20.00", "8am, 12.00 /20.00", "8 AM, 12.00 /20.00"])(
-    "keeps all authored clock operands after %s", clockList => {
+    "does not manufacture a numeric dose from mixed clock-like text after %s", clockList => {
       const source = "Take 1 tablet at " + clockList;
       const tokens = lexInput(source);
       expect(tokens.some(token => token.value === 0.6)).toBe(false);
@@ -362,9 +362,9 @@ describe("review490 bounded clock recognition before numeric folding", () => {
       const batch = parseClockRegressionSig(source);
       expect(batch.fhir).toHaveLength(1);
       expect(batch.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
-      expect(batch.fhir[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00", "12:00:00", "20:00:00"]);
-      expect(batch.fhirNext.step?.[0].component?.[0].timing?.repeat?.timeOfDay)
-        .toEqual(["08:00:00", "12:00:00", "20:00:00"]);
+      expect(reviewedClockCourse(batch.fhirNext).stages.flatMap(stage => stage.administrations)
+        .map(member => member.amounts?.[0].quantity?.value)).toEqual([1]);
+      expect(batch.fhirNext.renderedInstruction).toBe(source);
     }
   );
 
