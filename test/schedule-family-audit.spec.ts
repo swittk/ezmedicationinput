@@ -10212,14 +10212,30 @@ describe("review46a period and dated-selector ownership", () => {
   };
   it.each(["in any 7 days", "in any day", "in any week"])("retains the rolling civil constraint %s", period => {
     const constraint = "do not exceed 2 doses " + period;
-    for (const input of views("Take 1 tablet as needed; " + constraint)) {
+    const source = "Take 1 tablet as needed; " + constraint;
+    const parsed = parseSig(source), native = parsed.meta.canonical.course!;
+    const projected = projectCanonicalCourse(native);
+    const clause = parsed.items[0].meta.canonical.clauses[0];
+    expect(clause.rawText).toBe(source);
+    expect(clause.additionalInstructions).toContainEqual(expect.objectContaining({
+      text: constraint, unresolvedMaximum: { count: 2, scope: "period" }
+    }));
+    expect(clause.evidence?.some(evidence => evidence.spans.some(span => span.text === constraint))).toBe(true);
+    for (const input of [native, projected.fhir, projected.fhirNext]) {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.asNeeded).toBe(true);
       expect(member.schedule?.recurrence?.occurrenceCap).toBeUndefined();
       expect(member.schedule?.recurrence?.countMax).toBeUndefined();
-      expect(member.additionalInstructions?.some(item => item.text === constraint)).toBe(true);
+      expect(member.limits).toContainEqual(expect.objectContaining({ count: 2, scope: "period", text: constraint }));
+      const maximum = member.limits!.find(limit => limit.count === 2)!;
+      expect(maximum.amount).toBeUndefined();
+      expect(maximum.period).toBeUndefined();
+      expect(member.safety?.requiresReview).toBe(true);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain(constraint);
+      expect(() => calculateTotalUnits({ dosage: input, from: "2026-12-03T00:00:00Z", orderedAt: "2026-12-03T00:00:00Z",
+        timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
     }
   });
   it.each([["in 7 days", 7, FhirPeriodUnit.Day, 2], ["in any 24 hours", 24, FhirPeriodUnit.Hour, 14]] as const)(
