@@ -4,7 +4,7 @@ import {
   calculateTotalUnits, formatSig, lintSig, nextDueDoses, parseSig, parseSigAsync, suggestSig, toDosageDetails,
   MedicationQuantityCalculationError, importCanonicalCourse, projectCanonicalCourse,
   toFhirR5Dosages, fromFhir, getDosageExcludedWeekdays,
-  EventTiming, FhirDayOfWeek, FhirPeriodUnit, TIMING_OCCURRENCE_CAP_EXTENSION_URL, TIMING_OFFSET_EXACT_EXTENSION_URL
+  EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, TIMING_OCCURRENCE_CAP_EXTENSION_URL, TIMING_OFFSET_EXACT_EXTENSION_URL
 } from "../src";
 import type { CanonicalScheduleExpr, FhirDosage, FhirR6DosageInstruction, FhirR6DosageStep } from "../src";
 import { canonicalToFhir, getTimingClocks, TIMING_ADDITIONAL_CLOCK_EXTENSION_URL,
@@ -9928,6 +9928,274 @@ describe("review5564 infusion endpoint execution", () => {
         expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].doseAndRate?.[0].rateRange).toEqual(range);
         expect(input).toEqual(before);
       }
+    }
+  });
+});
+
+
+describe("review5564 temporal onset and ordering", () => {
+  const query = { orderedAt: "2026-11-01T00:00:00Z", from: "2026-11-01T00:00:00Z", timeZone: "UTC", limit: 5 };
+  const parsedViews = (parsed: ReturnType<typeof parseSig>) => [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext];
+
+  it.each(["starting in 6 hours", "starting after 6 hours", "in 6 hours from now"])(
+    "preserves the authored infusion onset through inherited methods: %s", onset => {
+      const parsed = parseSig("Infuse 100 mL now, then 50 mL every 8 hours " + onset);
+      for (const input of parsedViews(parsed)) {
+        const member = importCanonicalCourse(input).stages[1].administrations[0];
+        expect(member.delayMinutes).toBe(360);
+        expect(member.schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+        expect(nextDueDoses(input, query)).toEqual([
+          "2026-11-01T00:00:00+00:00", "2026-11-01T06:00:00+00:00", "2026-11-01T14:00:00+00:00",
+          "2026-11-01T22:00:00+00:00", "2026-11-02T06:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 250, unit: "mL" });
+      }
+    }
+  );
+
+  it("keeps an unanchored interval successor one interval after the immediate dose", () => {
+    for (const input of parsedViews(parseSig("Infuse 100 mL now, then 50 mL every 8 hours"))) {
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([
+        "2026-11-01T00:00:00+00:00", "2026-11-01T08:00:00+00:00", "2026-11-01T16:00:00+00:00"
+      ]);
+    }
+  });
+
+  it("retains a local runtime independently of an explicit onset", () => {
+    for (const input of parsedViews(parseSig("Infuse 50 mL every 8 hours starting in 6 hours over 1 hour"))) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.delayMinutes).toBe(360);
+      expect(member.schedule?.recurrence).toMatchObject({ occurrenceDuration: 1, occurrenceDurationUnit: "h" });
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([
+        "2026-11-01T06:00:00+00:00", "2026-11-01T14:00:00+00:00", "2026-11-01T22:00:00+00:00"
+      ]);
+    }
+  });
+
+  it("retains the inherited method's unqualified runtime", () => {
+    const parsed = parseSig("Infuse 100 mL now, then 50 mL in 6 hours");
+    for (const input of parsedViews(parsed)) {
+      const member = importCanonicalCourse(input).stages[1].administrations[0];
+      expect(member.delayMinutes).toBeUndefined();
+      expect(member.schedule?.recurrence).toMatchObject({ occurrenceDuration: 360, occurrenceDurationUnit: "min" });
+    }
+  });
+
+  it.each(["in 4 hours to 6 hours", "in 4 to 6 hours", "after 4 hours to 6 hours"])(
+    "does not select an exact administration from the authored delay window: %s", interval => {
+      const source = "Take 1 tablet " + interval;
+      const parsed = parseSig(source);
+      expect(parsed.fhir[0].text).toBe(source);
+      for (const input of parsedViews(parsed)) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.delayMinutes).toBeUndefined();
+        expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+        expect(nextDueDoses(input, query)).toEqual([]);
+      }
+    }
+  );
+
+  it("retains an exact scalar administration delay", () => {
+    for (const input of parsedViews(parseSig("Take 1 tablet in 4 hours")))
+      expect(nextDueDoses(input, query)).toEqual(["2026-11-01T04:00:00+00:00"]);
+  });
+
+  it("keeps a forward clock then evening dose coordinated every day", () => {
+    const parsed = parseSig("Take 1 tablet at 08:00, then 2 tablets in the evening");
+    for (const input of parsedViews(parsed)) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(2);
+      expect(members[0].schedule?.recurrence?.count).toBeUndefined();
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2026-11-01T08:00:00+00:00", "2026-11-01T19:00:00+00:00",
+        "2026-11-02T08:00:00+00:00", "2026-11-02T19:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 6, unit: "tab" });
+    }
+  });
+
+  it.each(["at 20:00, then 2 tablets in the morning", "at 20:00, then 2 tablets in the evening", "at 08:00, then 2 tablets at night"])(
+    "retains sequential ownership when mixed anchor order is backward or unproved: %s", continuation => {
+      const parsed = parseSig("Take 1 tablet " + continuation);
+      for (const input of parsedViews(parsed)) {
+        const course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(2);
+        expect(course.stages[0].administrations[0].schedule?.recurrence?.count).toBe(1);
+      }
+    }
+  );
+
+  it("retains the settled pure-event coordination policy", () => {
+    const parsed = parseSig("Take 1 tablet in the evening, then 2 tablets in the morning");
+    expect(parsed.meta.canonical.course!.stages).toHaveLength(1);
+    expect(parsed.meta.canonical.course!.stages[0].administrations).toHaveLength(2);
+  });
+
+  it.each(["5/10, 7/10, and 9/10", "5/10, 7/10, 9/10", "5/10 and 7/10 and 9/10"])(
+    "retains every authored calendar exclusion: %s", list => {
+      const parsed = parseSig("Take 1 tablet daily except " + list,
+        { datePolicy: { referenceDate: "2026-10-01", dateOrder: "DMY" } });
+      for (const input of parsedViews(parsed)) {
+        const members = importCanonicalCourse(input).stages[0].administrations;
+        expect(members).toHaveLength(1);
+        expect(members[0].excludedDates).toEqual(["2026-10-05", "2026-10-07", "2026-10-09"]);
+        expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-10-01T00:00:00Z", from: "2026-10-01T00:00:00Z",
+          timeZone: "UTC", durationValue: 10, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 7, unit: "tab" });
+      }
+    }
+  );
+
+  it("keeps route ownership distinct from an unmatched indication prefix", () => {
+    const options = { routeMap: { "for oral use": RouteCode["Oral route"] } };
+    const routed = parseSig("Take 1 tablet for oral use every 6 hours", options);
+    expect(routed.meta.canonical.clauses[0].route?.code).toBe(RouteCode["Oral route"]);
+    expect(routed.meta.canonical.clauses[0].prn?.enabled).not.toBe(true);
+    for (const selected of [undefined, options]) {
+      const indicated = parseSig("Take 1 tablet for pain every 6 hours", selected);
+      expect(indicated.meta.canonical.clauses[0].prn?.enabled).toBe(true);
+      expect(indicated.meta.canonical.clauses[0].prn?.reason?.text).toMatch(/pain/i);
+      expect(indicated.fhir[0].timing?.repeat).toMatchObject({ period: 6, periodUnit: "h" });
+    }
+  });
+});
+
+describe("review5564 partial dates and chronological completion", () => {
+  const forms = (course: CanonicalCourse) => [course, courseToR5(course), courseToR6(course)];
+  it.each([
+    ["2026-11", 120, "2026-11-30", "2026-12-01T00:30:00Z", true],
+    ["2026-11", 0, "2026-11-30", "2026-12-01T00:30:00Z", false],
+    ["2026-11", 120, "2026-12-01", "2026-12-01T00:30:00Z", false],
+    ["2026-12", -120, "2026-12-01", "2026-11-30T22:30:00Z", true],
+    ["2026-12", -120, "2026-11-30", "2026-11-30T22:30:00Z", false],
+    ["2026-11", 120, "2026-11-30", "2026-11-30T23:30:00Z", true]
+  ] as const)("checks the actual dates touched by a partial-event slice: %s %s %s %s", (event, delayMinutes, excluded, from, unresolved) => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ kind: "administration",
+      amounts: [{ quantity: { value: 1, unit: "tab" } }], delayMinutes, excludedDates: [excluded],
+      schedule: { explicitEvents: [event] } }] }] };
+    for (const input of forms(course)) {
+      const options = { dosage: input, orderedAt: "2026-11-01T00:00:00Z", from,
+        timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Hour };
+      expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual([]);
+      if (unresolved) expect(() => calculateTotalUnits(options)).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      else expect(calculateTotalUnits(options)).toMatchObject({ totalUnits: 0, unit: "tab" });
+    }
+  });
+
+  const loadingCourse = (hours?: number): CanonicalCourse => ({ kind: "course", cycleInterval: { value: 1, unit: "wk" },
+    stages: [{ administrations: [{ kind: "administration", amounts: [{ rate: { value: 10, unit: "mL/h" } }],
+      schedule: { recurrence: { count: 1, clocks: ["08:00:00"], ...(hours === undefined
+        ? { occurrenceDurationRange: { low: { value: 1, unit: "h" }, high: { value: 2, unit: "h" } } }
+        : { occurrenceDuration: hours, occurrenceDurationUnit: FhirPeriodUnit.Hour }) } },
+      limits: [{ scope: "period", amount: { value: 30, unit: "mL" }, period: { value: 24, unit: "h" } }] }] },
+    { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 10, unit: "mL" } }],
+      schedule: { recurrence: { clocks: ["09:30:00"] } } }] }] });
+  const options = { orderedAt: "2026-11-01T00:00:00Z", from: "2026-11-01T00:00:00Z",
+    timeZone: "UTC", durationValue: 10.5, durationUnit: FhirPeriodUnit.Hour };
+
+  it("does not report loading-only supply when an unresolved successor can contribute", () => {
+    for (const input of forms(loadingCourse()))
+      expect(() => calculateTotalUnits({ dosage: input, ...options }))
+        .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+  });
+
+  it.each([8.5, 9.25])("retains numeric supply before any possible successor (%s hours)", hours => {
+    for (const input of forms(loadingCourse()))
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: hours }))
+        .toMatchObject({ totalUnits: 20, unit: "mL", quantityKind: "maximum" });
+  });
+
+  it.each([[1, 20], [1.5, 25], [2, 20]])("retains exact loading completion: %s hours", (hours, totalUnits) => {
+    for (const input of forms(loadingCourse(hours)))
+      expect(calculateTotalUnits({ dosage: input, ...options })).toMatchObject({ totalUnits, unit: "mL" });
+  });
+
+  it("uses a later exact concurrent completion without choosing an infusion endpoint", () => {
+    const course = loadingCourse();
+    course.stages[0].administrations.push({ kind: "administration", amounts: [{ quantity: { value: 5, unit: "mL" } }],
+      schedule: { recurrence: { count: 1, clocks: ["12:00:00"] } } });
+    course.stages[1].administrations[0].schedule!.recurrence!.clocks = ["13:00:00"];
+    for (const input of forms(course))
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 14 })).toMatchObject({ totalUnits: 35, unit: "mL" });
+  });
+
+  it("retains an independently anchored successor", () => {
+    const course = loadingCourse();
+    course.stages[1].start = { anchor: "treatment-start", displacement: { value: 570, unit: "min" } };
+    for (const input of forms(course))
+      expect(calculateTotalUnits({ dosage: input, ...options })).toMatchObject({ totalUnits: 30, unit: "mL" });
+  });
+});
+
+
+describe("review5564 mixed meal partition scope", () => {
+  const query = { orderedAt: "2026-12-05T00:00:00+07:00", from: "2026-12-05T00:00:00+07:00",
+    timeZone: "Asia/Bangkok", limit: 12, config: { eventClock: { CM: "08:00", CV: "18:30" } } };
+  const views = (source: string) => {
+    const parsed = parseSig(source);
+    return [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)];
+  };
+
+  it.each(["except Sunday", "except 2026-12-06"])(
+    "keeps shared calendar eligibility after separating event relations: %s", exclusion => {
+      const source = "Take 1 tablet 30 minutes before breakfast and with dinner for 2 days " + exclusion;
+      for (const input of views(source)) {
+        expect(nextDueDoses(input, query)).toEqual([
+          "2026-12-05T07:30:00+07:00", "2026-12-05T18:30:00+07:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+      }
+    }
+  );
+
+  it("preserves shared explicit cadence while restoring its excluded weekday", () => {
+    for (const [tail, expected] of [["", 4], [" except Sunday", 2]] as const) {
+      const source = "Take 1 tablet twice daily 30 minutes before breakfast and with dinner for 2 days" + tail;
+      for (const input of views(source)) {
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+          .toBe(expected);
+      }
+    }
+  });
+
+  it("counts one finite allowance only on eligible dates after a mixed meal partition", () => {
+    const source = "Take 1 tablet 30 minutes before breakfast and with dinner for 3 doses except Sunday";
+    for (const input of views(source)) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members[0].schedule?.recurrence?.sharedCount).toMatchObject({ count: 3, sameAdministration: true });
+      expect(members[1].schedule?.recurrence?.sharedCount).toEqual(members[0].schedule?.recurrence?.sharedCount);
+      expect(nextDueDoses(input, query)).toEqual([
+        "2026-12-05T07:30:00+07:00", "2026-12-05T18:30:00+07:00", "2026-12-07T07:30:00+07:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(3);
+    }
+  });
+
+  it("retains independently authored weekday alternatives on timing daughters", () => {
+    const source = "Take 1 tablet 30 minutes before breakfast except Saturday and with dinner except Sunday for 2 days";
+    for (const input of views(source)) {
+      expect(nextDueDoses(input, query)).toEqual([
+        "2026-12-05T18:30:00+07:00", "2026-12-06T07:30:00+07:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(2);
+    }
+  });
+
+  it("keeps an explicit successor after an inherited dose head and shared finite allowance", () => {
+    const source = "Take 1 tablet 30 minutes before breakfast and with dinner for 3 doses, then take 0.5 tablet at 20:00 daily for 2 days";
+    for (const input of views(source)) {
+      expect(importCanonicalCourse(input).stages).toHaveLength(2);
+      expect(nextDueDoses(input, query)).toEqual([
+        "2026-12-05T07:30:00+07:00", "2026-12-05T18:30:00+07:00", "2026-12-06T07:30:00+07:00",
+        "2026-12-06T20:00:00+07:00", "2026-12-07T20:00:00+07:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 5, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
     }
   });
 });

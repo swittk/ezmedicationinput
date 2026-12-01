@@ -385,7 +385,8 @@ describe("compact slash clock lists", () => {
     { source: "รับประทาน 1 เม็ด เวลา 08.00/20.00", atoms: ["08.00", "20.00"], clocks: ["08:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 08:00 / 20:00", atoms: ["08:00", "20:00"], clocks: ["08:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 08:00/ 20:00", atoms: ["08:00", "20:00"], clocks: ["08:00:00", "20:00:00"] },
-    { source: "Take 1 tablet at 08:00 /20:00/22:00", atoms: ["08:00", "20:00", "22:00"], clocks: ["08:00:00", "20:00:00", "22:00:00"] }
+    { source: "Take 1 tablet at 08:00 /20:00/22:00", atoms: ["08:00", "20:00", "22:00"], clocks: ["08:00:00", "20:00:00", "22:00:00"] },
+    { source: "Take 1 tablet at 08:00 /12:00 /16:00 /20:00", atoms: ["08:00", "12:00", "16:00", "20:00"], clocks: ["08:00:00", "12:00:00", "16:00:00", "20:00:00"] }
   ])("preserves each clock and source span in $source", ({ source, atoms, clocks }) => {
     const tokens = lexInput(source);
     for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));

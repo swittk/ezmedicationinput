@@ -5543,8 +5543,10 @@ describe("round 42 execution phase and history ownership", () => {
         "2026-01-01T08:00:00+00:00",
         exact ? "2026-01-01T11:00:00+00:00" : "2026-01-08T08:00:00+00:00"
       ]);
-      expect(calculateTotalUnits({ dosage, ...context,
-        durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(exact ? 50 : 40);
+      const calculate = () => calculateTotalUnits({ dosage, ...context,
+        durationValue: 1, durationUnit: FhirPeriodUnit.Day });
+      if (exact) expect(calculate().totalUnits).toBe(50);
+      else expect(calculate).toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
     }
     expect(raw).toEqual(before);
   });

@@ -1,4 +1,4 @@
-import { isNextDayScheduleRule } from "../hpsg/lexical-classes";
+import { DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
 import { hasRecurringSchedule } from "../hpsg/projection";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type CanonicalSigClause } from "../types";
@@ -161,6 +161,27 @@ const hasContinuationDoseUnit = (f: BoundaryFacts): boolean =>
     f.right.hasDose &&
     (Boolean(f.left.clause.dose?.unit) || f.inheritedAdministration && f.left.hasDose && !f.left.method);
 
+/** Mixed anchors share one day only when the existing daypart window proves
+ * their authored order. No event clock is chosen; overlapping/wrapping ranges
+ * retain the sequential reading, and pure event pairs retain their policy. */
+function sameDayAnchorOrder(f: BoundaryFacts): boolean {
+  const left = f.left.clocks, right = f.right.clocks;
+  if (!left.length && !right.length) return true;
+  if (left.length && right.length) return left[left.length - 1] <= right[0];
+  const clockFirst = Boolean(left.length);
+  const clock = clockFirst ? left[left.length - 1] : right[0];
+  const schedule = (clockFirst ? f.right : f.left).clause.schedule;
+  const events = schedule?.when;
+  if (!events?.length || f.left.hasOffset || f.right.hasOffset || schedule?.eventWindow || schedule?.clockWindow) return false;
+  const minutes = Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5)) +
+    Number(clock.slice(6) || 0) / 60;
+  return events.every(event => {
+    const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
+    return Boolean(range && range.startHour < range.endHour &&
+      (clockFirst ? minutes <= range.startHour * 60 : minutes >= range.endHour * 60));
+  });
+}
+
 const SAME_DAY_DOSE_CONSTRAINTS: readonly Constraint[] = [
     constraint('connector.sequence', f => f.site.kind === 'sequence'),
     constraint('left.complete', f => f.left.complete),
@@ -170,13 +191,7 @@ const SAME_DAY_DOSE_CONSTRAINTS: readonly Constraint[] = [
     constraint('right.explicit-or-inherited-unit', hasContinuationDoseUnit),
     constraint('left.hasSameDayAnchor', f => hasSameDayAnchor(f.left.clause)),
     constraint('right.hasSameDayAnchor', f => hasSameDayAnchor(f.right.clause)),
-    // Probe clocks are already sorted. A backward pair cannot share one civil
-    // day; a clock and an event anchor have no shared ordering without context.
-    // Both keep the existing sequential reading rather than invent event clocks.
-    constraint('clocks.preserve-sequence-order', f =>
-      !f.left.clocks.length && !f.right.clocks.length ||
-      Boolean(f.left.clocks.length && f.right.clocks.length) &&
-      f.left.clocks[f.left.clocks.length - 1] <= f.right.clocks[0]),
+    constraint('clocks.preserve-sequence-order', sameDayAnchorOrder),
     constraint('left.omitsPhaseBoundary', f => !hasPhaseBoundary(f.left.clause)),
     constraint('right.omitsPhaseBoundary', f => !hasPhaseBoundary(f.right.clause)),
     constraint('right.not-procedural', f => !f.rightHasProcedure),
@@ -512,7 +527,9 @@ export const CONSTRUCTIONS: readonly Construction[] = [
   { id: 'regimen.dose-continuation', priority: 700, relation: 'coordination',
     semanticLicense: 'dose-continuation', constraints: [
     coordinationOrSequence, conjunctionOrSequence,
-    constraint('right.explicit-or-inherited-unit', hasContinuationDoseUnit), constraint('left.hasDose', f => f.left.hasDose),
+    constraint('right.explicit-or-inherited-unit', hasContinuationDoseUnit),
+    constraint('left.has-explicit-or-inherited-dose', f => f.left.hasDose ||
+      f.site.kind === 'sequence' && f.inheritedAdministration && f.left.complete && f.left.hasSchedule),
     constraint('right.hasDose', f => f.right.hasDose), constraint('right.not-after-first-administration', f => !f.rightAfterFirstAdministration),
     constraint('right.schedule-method-target-or-adjunct', f => f.right.hasSchedule || f.right.method ||
       f.right.hasTargets || f.right.prn || hasAdministrationAdjunct(f.right.clause))

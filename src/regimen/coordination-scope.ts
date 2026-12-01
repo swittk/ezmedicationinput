@@ -2126,12 +2126,15 @@ export function applyCoordinatedCadenceScopes(
           });
         }
       }
-      continue;
+      // A timing partition still shares the original administration's trailing
+      // calendar and clinical adjuncts. Continue through their existing owner;
+      // local event anchors remain protected by the typed group merge below.
+      if (pass.direction !== 'trailing' || !eventEllipsis) continue;
     }
     const alternative = selected.semantic.construction.operation ===
       'preserve-disjunctive-dosages';
     const leading = selected.semantic.construction.operation === 'share-leading-adjuncts';
-    const trailing = alternative ||
+    const trailing = alternative || eventEllipsis ||
       selected.semantic.construction.operation === 'share-trailing-cadence' ||
       selected.semantic.construction.operation === 'share-trailing-adjuncts' ||
       selected.semantic.construction.operation === 'share-trailing-course-duration';
@@ -2144,11 +2147,11 @@ export function applyCoordinatedCadenceScopes(
     const targetClause = recipient.state.primaryClause;
     const courseDurationOnly = selected.semantic.construction.operation ===
       'share-trailing-course-duration';
-    const copySchedule = courseDurationOnly
+    const copySchedule = eventEllipsis || (courseDurationOnly
       ? hasTrailingCourseDurationEvidence(donorClause)
       : leading
       ? isFrontedEvidence(donorClause, 'schedule')
-      : isTrailingEvidence(donorClause, 'schedule');
+      : isTrailingEvidence(donorClause, 'schedule'));
     const scheduleMerge = copySchedule
       ? mergeScheduleFeatureGroups(
           targetClause.schedule,
@@ -2202,7 +2205,7 @@ export function applyCoordinatedCadenceScopes(
     const positiveGuard = donorClinical?.condition &&
       !donorClinical.conditionTarget && donorClinical.condition.kind !== 'not';
     const clinicalSharing = !leading &&
-      (selected.semantic.construction.operation === 'share-trailing-adjuncts' ||
+      (eventEllipsis || selected.semantic.construction.operation === 'share-trailing-adjuncts' ||
        scheduleMerge.fields.length > 0 || copyPrn);
     const copyCondition = Boolean(clinicalSharing && positiveGuard &&
       !targetClinical?.condition);
@@ -2211,7 +2214,7 @@ export function applyCoordinatedCadenceScopes(
       scheduleMerge.fields.indexOf('dayOfWeek') >= 0);
     const copyExcludedDates = Boolean(clinicalSharing &&
       donorClinical?.excludedDates?.length &&
-      (scheduleMerge.fields.length > 0 || copyPrn));
+      (eventEllipsis || scheduleMerge.fields.length > 0 || copyPrn));
     const clinicalFields: string[] = [];
     if (copyCondition || copyExcludedDates || copyExcludedWeekdays) {
       const scopedClinical = targetClinical ?? {};

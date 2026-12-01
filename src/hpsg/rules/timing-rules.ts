@@ -64,6 +64,7 @@ import {
   NEXT_DAY_MODIFIERS,
   NEXT_DAY_HEADS,
   NEXT_DAY_PREPOSITIONS,
+  NEXT_DAY_START_LEADS,
   RELATIVE_TIME_END_LEADS,
   attachedNumberUnitAt,
   NEXT_DAY_SCHEDULE_RULE,
@@ -2718,19 +2719,25 @@ function relativeAdministrationIntervalSign(
   start: number,
   firstLower: string
 ): HpsgSign | undefined {
-  const isPossibleLeadingRelation = firstLower === AdviceRelation.After ||
-    firstLower === AdviceRelation.In;
+  const hasStartLead = NEXT_DAY_START_LEADS.has(firstLower);
+  const relationStart = start + (hasStartLead ? 1 : 0);
+  const relationLower = hasStartLead && context.tokens[relationStart]
+    ? normalizeTokenLower(context.tokens[relationStart]) : firstLower;
+  const isPossibleLeadingRelation = relationLower === AdviceRelation.After ||
+    relationLower === AdviceRelation.In;
   const relation = isPossibleLeadingRelation
-    ? resolveActionRelationSurface(firstLower, ["temporal"])
+    ? resolveActionRelationSurface(relationLower, ["temporal"])
     : undefined;
   const hasLeadingRelation = relation === AdviceRelation.After || relation === AdviceRelation.In;
-  const durationStart = start + (hasLeadingRelation ? 1 : 0);
-  const duration = clinicalDurationAt(context, durationStart);
-  // A qualified interval does not assert an exact administration instant.
-  if (!duration || duration.comparator) return undefined;
+  if (hasStartLead && !hasLeadingRelation) return undefined;
+  const durationStart = relationStart + (hasLeadingRelation ? 1 : 0);
+  const duration = clinicalDurationAt(context, durationStart, true);
+  // A qualified or ranged interval does not assert an exact administration instant.
+  if (!duration || duration.comparator || duration.maximum !== undefined) return undefined;
   // The registered onset relation plus Immediate names the treatment origin;
   // it cannot be selected as the inherited method's run time.
-  const treatmentOrigin = treatmentStartOriginAt(context, duration.end, durationStart);
+  const hasOriginTail = treatmentStartOriginAt(context, duration.end, durationStart);
+  const treatmentOrigin = hasStartLead || hasOriginTail;
   if (!treatmentOrigin && hasLeadingRelation && precedingMethodOwnsAdministrationDuration(
     context, start, firstLower
   )) return undefined;
@@ -2744,7 +2751,7 @@ function relativeAdministrationIntervalSign(
   if (minutes === undefined || timingRangeIsProcedureLocalDuration(
     context, context.tokens[durationStart].sourceStart, context.tokens[duration.end - 1].sourceEnd
   )) return undefined;
-  const tokens = tokensAvailable(context, start, duration.end - start + (treatmentOrigin ? 2 : hasLeadingRelation ? 0 : 1));
+  const tokens = tokensAvailable(context, start, duration.end - start + (hasOriginTail ? 2 : hasLeadingRelation ? 0 : 1));
   if (!tokens) return undefined;
   const schedule: HpsgScheduleFeature = { administrationOffsetMinutes: minutes,
     ...(treatmentOrigin ? { treatmentStartOffsetDays: 0 } : {}) };

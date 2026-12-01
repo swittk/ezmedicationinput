@@ -359,20 +359,23 @@ function clockOperandBeforeNumericFold(
 }
 
 /** The same typed head/list context licenses a preserved atom and a compact list. */
-function hasClockListContext(preceding: readonly LexToken[], input: string, locale: string): boolean {
-  const previous = preceding[preceding.length - 1];
+function hasClockListContext(
+  preceding: readonly LexToken[], input: string, locale: string, separator?: LexToken
+): boolean {
+  const previous = separator ?? preceding[preceding.length - 1];
   if (!previous) return false;
   const head = CLOCK_LEAD_TOKENS.has(previous.canonical ?? previous.lower) ||
     isClockListSeparator(previous.canonical ?? previous.lower) ? previous :
     boundedLocaleToken(previous, input, locale);
   const key = head?.canonical ?? head?.lower;
   if (key && CLOCK_LEAD_TOKENS.has(key)) return true;
-  const previousClock = preceding[preceding.length - 2];
+  const clockIndex = preceding.length - (separator ? 1 : 2);
+  const previousClock = preceding[clockIndex];
   if (!key || !isClockListSeparator(key) || !previousClock) return false;
   if (parseClockToken(previousClock)) return true;
   const clockTail = boundedLocaleToken(previousClock, input, locale);
   if (parseClockToken(clockTail)) return true;
-  const withMeridiem = parseClockToken(preceding[preceding.length - 3], clockTail);
+  const withMeridiem = parseClockToken(preceding[clockIndex - 1], clockTail);
   return withMeridiem?.tokens.length === 2;
 }
 
@@ -485,7 +488,7 @@ function tryNumericSlashToken(
     // clock and the next complete clock still license the same local list.
     if (!parts[0]) {
       const separator = buildToken("/", [left], input, start, start + 1, true);
-      if (!hasClockListContext([...preceding, separator], input, locale)) return undefined;
+      if (!hasClockListContext(preceding, input, locale, separator)) return undefined;
       tokens.push(separator);
       start++;
     }

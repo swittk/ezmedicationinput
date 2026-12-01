@@ -1094,34 +1094,34 @@ function exactTimingEventOccurrences(
         clocks: expandWhenCodes([code], config,
           { ...repeat, offset: 0, offsetMin: undefined, offsetMax: undefined }, !repeat.clocks?.length) };
     }) : undefined;
+  const possibleRangeMayIntersect = (opening: number, closing: number, inclusiveEnd: boolean): boolean => {
+    const first = Math.max(opening, begin.getTime());
+    const last = queryEnd ? Math.min(closing, queryEnd.getTime()) : closing;
+    const closed = inclusiveEnd && (!queryEnd || closing < queryEnd.getTime());
+    if (first > last || first === last && !closed) return false;
+    if (!eligibleDate) return true;
+    // These are possible local-date slices, never chosen dose instants.
+    // The predicate already applies any administration delay; only the
+    // slice boundaries must be visited in that same actual-date domain.
+    const shift = calendar?.eligibleDateOffsetMs ?? 0;
+    let day = new Date(first + shift);
+    const stop = last + shift;
+    while (day.getTime() < stop || closed && day.getTime() === stop) {
+      if (eligibleDate(shift ? new Date(day.getTime() - shift) : day)) return true;
+      day = addLocalDays(startOfLocalDay(day, timeZone), 1, timeZone);
+    }
+    return false;
+  };
   const offsetRangeMayIntersect = (start: Date | null, end: Date | null, dated = false): boolean => {
     if (queryEnd && begin >= queryEnd) return false;
     if (!start || !end || repeat?.offsetMin === undefined || repeat.offsetMax === undefined) return true;
-    const possibleRange = (opening: number, closing: number, inclusiveEnd: boolean): boolean => {
-      const first = Math.max(opening, begin.getTime());
-      const last = queryEnd ? Math.min(closing, queryEnd.getTime()) : closing;
-      const closed = inclusiveEnd && (!queryEnd || closing < queryEnd.getTime());
-      if (first > last || first === last && !closed) return false;
-      if (!eligibleDate) return true;
-      // These are possible local-date slices, never chosen dose instants.
-      // The predicate already applies any administration delay; only the
-      // slice boundaries must be visited in that same actual-date domain.
-      const shift = calendar?.eligibleDateOffsetMs ?? 0;
-      let day = new Date(first + shift);
-      const stop = last + shift;
-      while (day.getTime() < stop || closed && day.getTime() === stop) {
-        if (eligibleDate(shift ? new Date(day.getTime() - shift) : day)) return true;
-        day = addLocalDays(startOfLocalDay(day, timeZone), 1, timeZone);
-      }
-      return false;
-    };
     if (dated && rangeClocks?.length && rangeClocks.every(entry => entry.clocks.length)) {
       for (const entry of rangeClocks) for (const clock of entry.clocks) {
         const anchor = resolveExpandedTime(start, clock, timeZone);
         if (!anchor) continue;
         const opening = anchor.getTime() + entry.low * 60000;
         const closing = anchor.getTime() + entry.high * 60000;
-        if (possibleRange(opening, closing, true)) return true;
+        if (possibleRangeMayIntersect(opening, closing, true)) return true;
       }
       return false;
     }
@@ -1133,7 +1133,7 @@ function exactTimingEventOccurrences(
       high = Math.max(high, a, b);
     }
     const opening = start.getTime() + low * 60000, closing = end.getTime() + high * 60000;
-    return possibleRange(opening, closing, false);
+    return possibleRangeMayIntersect(opening, closing, false);
   };
   let partialEvent = false;
   let unresolvedOffsetEvent = false;
@@ -1163,7 +1163,7 @@ function exactTimingEventOccurrences(
         }
         partialEvent = !start || !end;
         if (start && end) {
-          if (!expanded.length && !calendarDays && !repeat?.dayOfWeek?.length && !eventStatus?.eligibleDate) partialEvent = end > begin &&
+          if (!expanded.length && !calendarDays && !repeat?.dayOfWeek?.length && !eligibleDate) partialEvent = end > begin &&
             (!queryEnd || start < queryEnd && begin < queryEnd);
           else for (const entry of expanded.length ? expanded : [undefined]) {
             const elapsed = entry?.elapsedOffsetMinutes === undefined ? undefined : entry.elapsedOffsetMinutes * 60000;
@@ -1186,7 +1186,9 @@ function exactTimingEventOccurrences(
               if (possible && (entry ? possible >= begin : actualStop > begin) && possible < actualStop &&
                   matchesCalendarDaySelection(possible, calendarDays, timeZone) &&
                   (!repeat?.dayOfWeek?.length || arrayIncludes(repeat.dayOfWeek, getLocalWeekday(nominalDay, timeZone))) &&
-                  (!eventStatus?.eligibleDate || eventStatus.eligibleDate(possible))) {
+                  (entry ? !eligibleDate || eligibleDate(possible)
+                    : possibleRangeMayIntersect(day.getTime(), Math.min(
+                      addLocalDays(day, 1, timeZone).getTime(), stop.getTime()), false))) {
                 partialEvent = true; break;
               }
               day = addLocalDays(day, 1, timeZone);
@@ -3992,6 +3994,23 @@ function scheduleTreatmentRelativeCourse(
       let pending = dependencies?.pending ?? 0,
         canComplete = Boolean(collect && (window.completionPending || !window.end));
       let latest: AcceptedStageCompletion | undefined;
+      let unresolvedCount = 0;
+      let earliestUnresolved: Date | undefined, latestUnresolved: Date | undefined;
+      const checkUnresolvedCompletion = () => {
+        if (pending !== unresolvedCount || !earliestUnresolved || !latestUnresolved || !eventQueryEnd) return;
+        const earliest = latest && latest.end > earliestUnresolved ? latest.end : earliestUnresolved;
+        const last = latest && latest.end > latestUnresolved ? latest.end : latestUnresolved;
+        // A later exact concurrent completion can settle the stage without
+        // choosing any endpoint of the earlier member's runtime range.
+        if (earliest.getTime() === last.getTime()) {
+          pending = unresolvedCount = 0;
+          consume(planner.next({ end: last,
+            point: latest && latestUnresolved < latest.end ? latest.point : undefined }));
+          return;
+        }
+        requireResolvedSuccessorSupplyWindow(course, index, anchor, earliest, last,
+          options, timeZone, eventQueryFrom ?? from, eventQueryEnd, sourceClock, window.capClock, eventCycleEnd);
+      };
       if (canComplete) {
         for (const member of window.administrations) {
           if (member.completionPending && finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined) {
@@ -4020,6 +4039,7 @@ function scheduleTreatmentRelativeCourse(
         else if (completion.end.getTime() === latest.end.getTime() && !completion.point)
           latest.point = undefined;
         if (--pending === 0 && latest) consume(planner.next(latest));
+        else if (unresolvedCount) checkUnresolvedCompletion();
       };
       const scheduleMember = (member: ResolvedAdministrationWindow, memberIndex: number, resumed = false): void => {
         const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex, member.administration.sourceMember);
@@ -4167,6 +4187,16 @@ function scheduleTreatmentRelativeCourse(
                 // The authored fence still completes this window when the
                 // accepted infusion cannot supply an exact completion point.
                 if (effectiveEnd) completeMember({ end: effectiveEnd });
+                else if (canComplete && requiresCompleteSupplyTiming(options) && eventQueryEnd) {
+                  const first = completionAfterAcceptedAdministration(original, new Date(at), timeZone, "earliest");
+                  const last = completionAfterAcceptedAdministration(original, new Date(at), timeZone, "latest");
+                  if (first && last) {
+                    unresolvedCount++;
+                    if (!earliestUnresolved || first.end > earliestUnresolved) earliestUnresolved = first.end;
+                    if (!latestUnresolved || last.end > latestUnresolved) latestUnresolved = last.end;
+                    checkUnresolvedCompletion();
+                  }
+                }
                 return;
               }
               const end = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
@@ -9330,6 +9360,105 @@ interface UnscheduledWindowPlan {
   dosage: CanonicalAdministration;
   windows: SupplyCapacityWindow[];
 }
+/** A variable phase completion may exclude a successor from this query,
+ * but cannot silently make an eligible successor contribute zero supply. */
+function requireResolvedSuccessorSupplyWindow(
+  course: CanonicalCourse, index: number, treatmentStart: Date,
+  earliestCompletion: Date, latestCompletion: Date | undefined,
+  options: NextDueDoseOptions, zone: string, queryStart: Date, queryEnd: Date,
+  sourceClock?: TreatmentWallClock, capClock?: TreatmentWallClock, eventCycleEnd?: Date
+): void {
+  if (earliestCompletion >= queryEnd || index + 1 >= course.stages.length) return;
+  // The successor's own offset, calendar and clocks can keep every dose
+  // outside this query even after the earliest predecessor completion.
+  // This diagnostic window never becomes the actual phase cutover.
+  const unresolved = () => new MedicationQuantityCalculationError("course-duration-unresolved",
+    "An administration duration range leaves the next treatment stage's start unresolved within the requested supply window. Resolve that duration before calculating the complete supply; its endpoints and source remain retained.");
+  const firstBounds = new Map<number, number>();
+  const inspectCompletion = (completion: Date, endpoint: boolean) => {
+    const successor = treatmentStepWindow(course, index + 1, treatmentStart, completion,
+      zone, sourceClock, capClock, options, undefined, false, undefined, undefined, eventCycleEnd);
+    for (let memberIndex = 0; memberIndex < successor.administrations.length; memberIndex++) {
+      const member = successor.administrations[memberIndex];
+      const end = minDate(queryEnd, cycleOwnedAdministrationEnd(successor, member, eventCycleEnd));
+      const query: PhaseCountOptions = {
+        ...options, from: member.eligibleFrom, orderedAt: member.recurrenceOrigin,
+        priorCount: member.priorCount, countEligibilityStart: member.countEligibilityStart,
+        eligibleFrom: member.allowanceStart, clockOrigin: member.clockOrigin,
+        candidateOnly: true, limit: 1
+      };
+      const current = administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin);
+      const first = nextDueDoses(current, query)[0];
+      if (!first) continue;
+      const at = Date.parse(first);
+      if (endpoint) {
+        const previous = firstBounds.get(memberIndex);
+        firstBounds.set(memberIndex, at);
+        // Distinct endpoint dates can straddle the window even when neither
+        // endpoint itself lands inside it. Do not silently choose one bound.
+        if (previous !== undefined && previous !== at &&
+            Math.min(previous, at) < queryEnd.getTime() && Math.max(previous, at) >= queryStart.getTime()) {
+          // A complete explicit clock set can prove a gap within one
+          // civil day without choosing a completion or enumerating phases.
+          // All other straddles keep the existing conservative diagnostic.
+          const clockRepeat = current.schedule?.recurrence;
+          const delay = (getAdministrationOffsetMinutes(current) ?? 0) * 60000;
+          const nominalFrom = new Date(queryStart.getTime() - delay);
+          const nominalEnd = new Date(end.getTime() - delay);
+          const day = startOfLocalDay(nominalFrom, zone);
+          const emptyClockGap = clockRepeat?.clocks?.length && !clockRepeat.anchors?.length &&
+            !current.schedule?.explicitEvents?.length && nominalEnd <= addLocalDays(day, 1, zone) &&
+            clockRepeat.clocks.every(clock => {
+              const possible = resolveExpandedTime(day, { time: normalizeClock(clock), dayShift: 0 }, zone);
+              return !possible || possible < nominalFrom || possible >= nominalEnd;
+            });
+          if (!emptyClockGap) throw unresolved();
+        }
+      }
+      if (at >= queryStart.getTime() && at < end.getTime()) throw unresolved();
+      if (at < queryStart.getTime() && end > queryStart) {
+        const within = nextDueDoses(current, { ...query, from: queryStart })[0];
+        if (within && Date.parse(within) < end.getTime()) throw unresolved();
+      }
+    }
+    return successor;
+  };
+  inspectCompletion(earliestCompletion, true);
+  if (latestCompletion && latestCompletion.getTime() !== earliestCompletion.getTime()) {
+    const latest = inspectCompletion(latestCompletion, true);
+    const witnessed = new Set<number>([earliestCompletion.getTime(), latestCompletion.getTime()]);
+    for (const member of latest.administrations) {
+      const current = administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin);
+      const timing = current.schedule;
+      const repeat = executionRecurrence(timing, resolveExecutionConfig(options, zone));
+      if (!repeat || !usesIntervalCadence(repeat) || repeat.clocks?.length ||
+          repeat.anchors?.length || timing?.explicitEvents?.length) continue;
+      const end = minDate(queryEnd, cycleOwnedAdministrationEnd(latest, member, eventCycleEnd));
+      const offset = (getAdministrationOffsetMinutes(current) ?? 0) * 60000;
+      const from = new Date(queryStart.getTime() - offset);
+      const to = new Date(end.getTime() - offset);
+      const dayFilter = new Set((repeat.dayOfWeek ?? []).map(day => day.toLowerCase()));
+      const calendarDays = resolveCalendarDaySelection(repeat, member.clockOrigin ?? member.recurrenceOrigin, zone);
+      // Query eligibility owns civil-day slices. The existing interval
+      // seeker supplies a nominal opportunity before endpoint admission:
+      // both endpoint grids may be filtered out while an interior grid fits.
+      // No duration values are enumerated and no phase origin is selected.
+      for (let day = startOfLocalDay(from, zone); day < to; day = addLocalDays(day, 1, zone)) {
+        if (!matchesCalendarDay(day, dayFilter, dayFilter.size > 0, calendarDays, zone)) continue;
+        const opening = day > from ? day : from;
+        const nominal = generateIntervalSeries(member.recurrenceOrigin, opening, 1,
+          repeat, zone, dayFilter, false, null)[0];
+        if (!nominal) continue;
+        const witness = latestCompletion.getTime() - (Date.parse(nominal) - opening.getTime());
+        if (witness <= earliestCompletion.getTime() || witness >= latestCompletion.getTime() || witnessed.has(witness)) continue;
+        witnessed.add(witness);
+        // Full phase, count, calendar and cap admission remains the proof.
+        inspectCompletion(new Date(witness), false);
+      }
+    }
+  }
+}
+
 /**
  * Calculate a complete sequential/parallel regimen with the same global R6
  * step windows that the scheduler uses. Supply is summed per component,
@@ -9550,96 +9679,9 @@ function calculateCourseTotalUnits(
         if (!earliestCompletion || end > earliestCompletion) earliestCompletion = end;
         if (latest && (!latestCompletion || latest > latestCompletion)) latestCompletion = latest;
       }
-      if (unresolvedDuration && earliestCompletion && earliestCompletion < queryEnd) {
-        // The successor's own offset, calendar and clocks can keep every dose
-        // outside this query even after the earliest predecessor completion.
-        // This diagnostic window never becomes the actual phase cutover.
-        const unresolved = () => new MedicationQuantityCalculationError("course-duration-unresolved",
-          "An administration duration range leaves the next treatment stage's start unresolved within the requested supply window. Resolve that duration before calculating the complete supply; its endpoints and source remain retained.");
-        const firstBounds = new Map<number, number>();
-        const inspectCompletion = (completion: Date, endpoint: boolean) => {
-          const successor = treatmentStepWindow(course, index + 1, treatmentStart, completion,
-            zone, sourceClock, window.capClock, options, undefined, false, undefined, undefined, eventCycleEnd);
-          for (let memberIndex = 0; memberIndex < successor.administrations.length; memberIndex++) {
-            const member = successor.administrations[memberIndex];
-            const end = minDate(queryEnd, cycleOwnedAdministrationEnd(successor, member, eventCycleEnd));
-            const query: PhaseCountOptions = {
-              ...options, from: member.eligibleFrom, orderedAt: member.recurrenceOrigin,
-              priorCount: member.priorCount, countEligibilityStart: member.countEligibilityStart,
-              eligibleFrom: member.allowanceStart, clockOrigin: member.clockOrigin,
-              candidateOnly: true, limit: 1
-            };
-            const current = administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin);
-            const first = nextDueDoses(current, query)[0];
-            if (!first) continue;
-            const at = Date.parse(first);
-            if (endpoint) {
-              const previous = firstBounds.get(memberIndex);
-              firstBounds.set(memberIndex, at);
-              // Distinct endpoint dates can straddle the window even when neither
-              // endpoint itself lands inside it. Do not silently choose one bound.
-              if (previous !== undefined && previous !== at &&
-                  Math.min(previous, at) < queryEnd.getTime() && Math.max(previous, at) >= queryStart.getTime()) {
-                // A complete explicit clock set can prove a gap within one
-                // civil day without choosing a completion or enumerating phases.
-                // All other straddles keep the existing conservative diagnostic.
-                const clockRepeat = current.schedule?.recurrence;
-                const delay = (getAdministrationOffsetMinutes(current) ?? 0) * 60000;
-                const nominalFrom = new Date(queryStart.getTime() - delay);
-                const nominalEnd = new Date(end.getTime() - delay);
-                const day = startOfLocalDay(nominalFrom, zone);
-                const emptyClockGap = clockRepeat?.clocks?.length && !clockRepeat.anchors?.length &&
-                  !current.schedule?.explicitEvents?.length && nominalEnd <= addLocalDays(day, 1, zone) &&
-                  clockRepeat.clocks.every(clock => {
-                    const possible = resolveExpandedTime(day, { time: normalizeClock(clock), dayShift: 0 }, zone);
-                    return !possible || possible < nominalFrom || possible >= nominalEnd;
-                  });
-                if (!emptyClockGap) throw unresolved();
-              }
-            }
-            if (at >= queryStart.getTime() && at < end.getTime()) throw unresolved();
-            if (at < queryStart.getTime() && end > queryStart) {
-              const within = nextDueDoses(current, { ...query, from: queryStart })[0];
-              if (within && Date.parse(within) < end.getTime()) throw unresolved();
-            }
-          }
-          return successor;
-        };
-        inspectCompletion(earliestCompletion, true);
-        if (latestCompletion && latestCompletion.getTime() !== earliestCompletion.getTime()) {
-          const latest = inspectCompletion(latestCompletion, true);
-          const witnessed = new Set<number>([earliestCompletion.getTime(), latestCompletion.getTime()]);
-          for (const member of latest.administrations) {
-            const current = administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin);
-            const timing = current.schedule;
-            const repeat = executionRecurrence(timing, resolveExecutionConfig(options, zone));
-            if (!repeat || !usesIntervalCadence(repeat) || repeat.clocks?.length ||
-                repeat.anchors?.length || timing?.explicitEvents?.length) continue;
-            const end = minDate(queryEnd, cycleOwnedAdministrationEnd(latest, member, eventCycleEnd));
-            const offset = (getAdministrationOffsetMinutes(current) ?? 0) * 60000;
-            const from = new Date(queryStart.getTime() - offset);
-            const to = new Date(end.getTime() - offset);
-            const dayFilter = new Set((repeat.dayOfWeek ?? []).map(day => day.toLowerCase()));
-            const calendarDays = resolveCalendarDaySelection(repeat, member.clockOrigin ?? member.recurrenceOrigin, zone);
-            // Query eligibility owns civil-day slices. The existing interval
-            // seeker supplies a nominal opportunity before endpoint admission:
-            // both endpoint grids may be filtered out while an interior grid fits.
-            // No duration values are enumerated and no phase origin is selected.
-            for (let day = startOfLocalDay(from, zone); day < to; day = addLocalDays(day, 1, zone)) {
-              if (!matchesCalendarDay(day, dayFilter, dayFilter.size > 0, calendarDays, zone)) continue;
-              const opening = day > from ? day : from;
-              const nominal = generateIntervalSeries(member.recurrenceOrigin, opening, 1,
-                repeat, zone, dayFilter, false, null)[0];
-              if (!nominal) continue;
-              const witness = latestCompletion.getTime() - (Date.parse(nominal) - opening.getTime());
-              if (witness <= earliestCompletion.getTime() || witness >= latestCompletion.getTime() || witnessed.has(witness)) continue;
-              witnessed.add(witness);
-              // Full phase, count, calendar and cap admission remains the proof.
-              inspectCompletion(new Date(witness), false);
-            }
-          }
-        }
-      }
+      if (unresolvedDuration && earliestCompletion) requireResolvedSuccessorSupplyWindow(
+        course, index, treatmentStart, earliestCompletion, latestCompletion,
+        options, zone, queryStart, queryEnd, sourceClock, window.capClock, eventCycleEnd);
     }
     for (let memberIndex=0;memberIndex<window.administrations.length;memberIndex++) {
       const member = window.administrations[memberIndex];
@@ -10094,7 +10136,8 @@ function successorIntervalStart(
     return { recurrenceOrigin: fallback, eligibleFrom: fallback };
   }
   if (
-    predecessorPoint &&
+    predecessorPoint && !dosage.phaseStart && !dosage.phaseOrigin &&
+    !repeat?.calendarWindow?.start &&
     repeat?.period &&
     repeat.periodUnit &&
     !repeat.anchors?.length &&

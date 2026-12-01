@@ -400,6 +400,9 @@ function routeTokenIsSitePrepositionBeforeResolvableSite(
 /** An exact end lets an adjacent constituent request this same route owner. */
 export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.route", (context, start) => {
+    const cached = context.clinicalCache.routeLookahead?.get(start);
+    if (cached) return exactEnd === undefined ? cached
+      : cached.filter(sign => sign.tokens.length === exactEnd - start);
     const signs: HpsgSign[] = [];
     const maxSpan = Math.min(24, context.limit - start);
     const firstSpan = exactEnd === undefined ? maxSpan : exactEnd - start;
@@ -467,6 +470,7 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
         })
       );
     }
+    if (exactEnd === undefined) (context.clinicalCache.routeLookahead ??= new Map()).set(start, signs);
     return signs;
   });
 }

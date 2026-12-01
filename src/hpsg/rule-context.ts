@@ -79,6 +79,8 @@ export interface HpsgClauseContext {
     quantityLookahead?: Map<number, HpsgSign[]>;
     /** PRN daughters requested early by conditional target ownership. */
     prnLookahead?: Map<number, HpsgSign[]>;
+    /** Route ownership is shared by chart admission and adjacent lexical consumers. */
+    routeLookahead?: Map<number, HpsgSign[]>;
     medicationGuardScanned?: true;
     medicationGuard?: ParsedMedicationGuard;
     /** Tokens owned by a complete medication range, dimensional quantity or cumulative limit.
@@ -185,6 +187,9 @@ export function selectedMethodOwnsAdministrationDuration(
   definition: MedicationInstructionActionDefinition | undefined
 ): boolean {
   if (!definition?.administrationDurationIntroducers?.length) return false;
+  // An explicit onset head owns its IN/AFTER interval, including a range.
+  const onset = context.tokens[start - 1];
+  if (onset && NEXT_DAY_START_LEADS.has(normalizeTokenLower(onset))) return false;
   const duration = clinicalDurationAt(context, start + 1, true);
   if (!duration || !licensesAdministrationDuration(definition, relation, duration.unit)) return false;
   // An ambiguous IN interval remains onset when its next daughter supplies

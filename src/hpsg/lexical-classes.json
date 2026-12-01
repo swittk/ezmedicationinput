@@ -3364,7 +3364,7 @@
         ]
       }
     ],
-    "listSeparator": "\\s*(?:,|และ|and)\\s*",
+    "listSeparator": "\\s*(?:,\\s*(?:and|และ)?|and|และ)\\s*",
     "eventLead": "(?:\\bon\\b\\s+|วันที่\\s*)",
     "endInclusiveExtra": "\\bup\\s+to\\b\\s*"
   },
