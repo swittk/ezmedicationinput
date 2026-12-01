@@ -393,18 +393,26 @@ function parseLocatedPrnAtom(
     }
   }
 
+  let reverseFallback: { headText: string; siteText: string } | undefined;
   for (let index = tokens.length - 1; index > 0; index -= 1) {
     const siteText = joinTokenText(tokens.slice(0, index));
     const headText = joinTokenText(tokens.slice(index));
     const normalizedHead = normalizePredicativeReasonHead(context, headText, options);
-    if (
-      isLocatedReasonHead(context, normalizedHead) &&
-      resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
-        bodySiteContext: context.options?.context?.bodySiteContext
-      })
-    ) {
+    if (!isLocatedReasonHead(context, normalizedHead)) continue;
+    const site = resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
+      bodySiteContext: context.options?.context?.bodySiteContext
+    });
+    if (!site) continue;
+    // A complete recognized site wins over an earlier opaque remainder such
+    // as "left ear is" before the registered predicate "is painful".
+    if (site.coding || site.definition || site.spatialRelation?.targetCoding?.code) {
       return createPrnReasonRequest(context, cleanDirectText, tokens, normalizedHead, siteText);
     }
+    reverseFallback ??= { headText: normalizedHead, siteText };
+  }
+  if (reverseFallback) {
+    return createPrnReasonRequest(context, cleanDirectText, tokens,
+      reverseFallback.headText, reverseFallback.siteText);
   }
 
   if (

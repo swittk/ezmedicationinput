@@ -1516,6 +1516,92 @@ describe("conditional reason leads after a PRN lead", () => {
 });
 
 
+describe("reverse located symptom candidate preference", () => {
+  it.each([
+    ["left ear is painful", "left ear"],
+    ["left ear painful", "left ear"],
+    ["behind left ear is painful", "behind left ear"]
+  ])("prefers the complete recognized site in %s", (text, site) => {
+    const source = "1 tab po when " + text, options = { locale: "en" };
+    const request = parseClauseState(source, options).prnReasonLookupRequest!;
+    expect(request).toMatchObject({ text, sourceText: text, headCanonical: "pain",
+      locativeSiteCanonical: site, locativeSiteCoding: { code: "89644007" } });
+    expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
+    const parsed = parseSig(source, options), reason = parsed.fhir[0].asNeededFor![0], before = JSON.stringify(parsed);
+    expect(reason).toMatchObject({ text, coding: [{ system: SNOMED, code: "22253000:363698007=89644007" }] });
+    if (site.startsWith("behind")) {
+      expect(request.locativeSiteSpatialRelation).toMatchObject({ relationText: "behind", targetCoding: { code: "89644007" } });
+      expect(parseBodySiteSpatialRelationExtension(reason)).toMatchObject({ relationText: "behind", targetCoding: { code: "89644007" } });
+    }
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)])
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0]).toEqual(reason);
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+
+  it.each([false, true])("recognizes a registered site definition with coding=%s", coded => {
+    const text = "clinic mark is painful", source = "1 tab po when " + text;
+    const options = { locale: "en", siteCodeMap: { "clinic mark": { text: "clinic mark",
+      ...(coded ? { coding: { system: SNOMED, code: "89644007", display: "Left ear" } } : {}) } } };
+    const request = parseClauseState(source, options).prnReasonLookupRequest!;
+    expect(request).toMatchObject({ text, sourceText: text, headCanonical: "pain", locativeSiteCanonical: "clinic mark" });
+    expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
+    if (coded) expect(request.locativeSiteCoding?.code).toBe("89644007");
+    else expect(request.locativeSiteCoding).toBeUndefined();
+    const reason = parseSig(source, options).fhir[0].asNeededFor![0];
+    expect(reason.text).toBe(text);
+    expect(reason.coding?.[0].code).toBe(coded ? "22253000:363698007=89644007" : "22253000");
+  });
+
+  it("retains an exact whole-provider definition before reverse candidates", () => {
+    const text = "left ear is painful", source = "1 tab po when " + text;
+    const options = { locale: "en", prnReasonMap: {
+      [text]: { coding: { system: "urn:clinic:symptoms", code: "whole", display: "Selected finding" } },
+      "is painful": { coding: { system: "urn:clinic:symptoms", code: "predicate" } }
+    } };
+    const request = parseClauseState(source, options).prnReasonLookupRequest!;
+    expect(request.headCanonical).toBeUndefined();
+    expect(request.locativeSiteCanonical).toBeUndefined();
+    expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
+    expect(parseSig(source, options).fhir[0].asNeededFor![0]).toMatchObject({ text,
+      coding: [{ system: "urn:clinic:symptoms", code: "whole" }] });
+  });
+
+  it("retains the selected complete predicate beside a resolved site", () => {
+    const text = "left ear is painful", source = "1 tab po when " + text;
+    const options = { locale: "en", prnReasonMap: {
+      "is painful": { coding: { system: "urn:clinic:symptoms", code: "predicate", display: "Selected pain state" } }
+    } };
+    const request = parseClauseState(source, options).prnReasonLookupRequest!;
+    expect(request).toMatchObject({ text, sourceText: text, headCanonical: "is painful", locativeSiteCanonical: "left ear" });
+    expect(parseSig(source, options).fhir[0].asNeededFor![0]).toMatchObject({ text,
+      coding: [{ system: "urn:clinic:symptoms", code: "predicate" }] });
+  });
+
+  it.each(["clinician-marked area is painful", "behind clinician-marked area is painful"])(
+    "retains the existing opaque candidate and source when no site resolves: %s", text => {
+      const source = "1 tab po when " + text;
+      const request = parseClauseState(source, { locale: "en" }).prnReasonLookupRequest!;
+      expect(request).toMatchObject({ text, sourceText: text, headCanonical: "pain",
+        locativeSiteCanonical: text.replace(/-/, " ").replace(/ painful$/, "") });
+      expect(request.locativeSiteCoding).toBeUndefined();
+      expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
+      expect(parseSig(source, { locale: "en" }).fhir[0].asNeededFor![0]).toMatchObject({ text,
+        coding: [{ system: SNOMED, code: "22253000" }] });
+    });
+
+  it("does not assign a known symptom to an opaque predicate", () => {
+    const text = "left ear is unfamiliar", source = "1 tab po when " + text;
+    const request = parseClauseState(source, { locale: "en" }).prnReasonLookupRequest!;
+    expect(request).toMatchObject({ text, sourceText: text });
+    expect(request.headCanonical).toBeUndefined();
+    expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
+    const reason = parseSig(source, { locale: "en" }).fhir[0].asNeededFor![0];
+    expect(reason.text).toBe(text); expect(reason.coding).toBeUndefined();
+  });
+});
+
+
+
 describe("complete authored site wording before code fallback", () => {
   const siteViews = (text: string, spatial: boolean) => {
     const site = { text, coding: [{ system: SNOMED, code: "89644007" }], ...(spatial ? { extension: [
