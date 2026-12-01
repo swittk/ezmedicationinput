@@ -391,6 +391,12 @@ export const DOSE_TARGET_DAYPART_CLOCK_RANGES = new Map<EventTiming, { startHour
   Object.keys(source.doseTargetDaypartClockRanges).map(key => [key as EventTiming,
     (source.doseTargetDaypartClockRanges as Record<string, { startHour: number; endHour: number }>)[key]])
 );
+/** Select an existing clock within a named daypart, including one crossing midnight. */
+export function clockHourInRange(hour: number, range: { startHour: number; endHour: number }): boolean {
+  return range.startHour <= range.endHour
+    ? hour >= range.startHour && hour < range.endHour
+    : hour >= range.startHour || hour < range.endHour;
+}
 /** Meridiem nominals select existing clock slots without asserting a meal time. */
 export const DOSE_TARGET_MERIDIEM_CLOCK_RANGES = new Map<string, { startHour: number; endHour: number }>(
   Object.keys(source.doseTargetMeridiemClockRanges).map(key => [key,

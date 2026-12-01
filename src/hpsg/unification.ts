@@ -6,7 +6,7 @@ import { resolveEventTimingExpression } from "../event-timing-expression";
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, DOSE_TARGET_DAYPART_CLOCK_RANGES, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, isNextDayScheduleRule, coordinationConnectorKind } from "./lexical-classes";
+import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, isNextDayScheduleRule, coordinationConnectorKind } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
 import {
@@ -1273,7 +1273,7 @@ function fixedClockEventAdjunctSynsem(
       // events, such as bedtime, retain their independent occurrences.
       if (range && clock.timeOfDay.some(value => {
         const hour = Number(value.slice(0, 2));
-        return hour >= range.startHour && hour < range.endHour;
+        return clockHourInRange(hour, range);
       })) (qualifiedDayparts ??= new Set()).add(event);
     }
   }

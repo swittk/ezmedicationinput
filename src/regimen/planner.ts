@@ -17,13 +17,13 @@ import { EVENT_TIMING_TOKENS } from '../maps';
 import { maximumCountLeadAt, maximumDosePerPeriodAt, medicationAmountAt, parseClockToken } from '../hpsg/rule-context';
 import { explicitDoseLexicalEnd, phaseAdjustmentAt } from '../hpsg/rules/core-rules';
 import {
-  ordinalWeekStageSequence, followingCourseDurationHeaderAt,
+  ordinalWeekStageSequence, followingCourseDurationHeaderAt, eventOffsetQuantityAt,
   treatmentRelativePeriodStartAt, recognizeCycles, maximumOccurrenceAt
 } from '../hpsg/rules/timing-rules';
 import { normalizeUnit } from '../unit-lexicon';
 import { FREQUENCY_SIMPLE_WORDS, mapFrequencyAdverb, mapIntervalUnit } from '../hpsg/timing-lexicon';
 import { ACTION_DISCOURSE_CONNECTORS, ACTION_COORDINATION_CONNECTORS, ACTION_SEQUENCE_MARKERS, CLAUSE_LEAD_WORDS,
-  DOSE_ADDITIVE_QUANTITY_CONNECTORS, DOSE_FRACTION_ARTICLES,
+  DOSE_ADDITIVE_QUANTITY_CONNECTORS, DOSE_FRACTION_ARTICLES, MEAL_RELATION_BY_TOKEN,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS,
   HARD_SEGMENT_BOUNDARY_TOKENS, RANGE_CONNECTORS, isClockListSeparator, sequenceConnectorEnd,
   TREATMENT_PERIOD_START_LEADS, RELATIVE_INTERVAL_TRAILING_RELATIONS,
@@ -764,48 +764,48 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     });
   }
   // A selected HPSG relative-event sign owns its internal coordination.
-  // Without the claim below, the independent regimen planner can split a
-  // valid "immediately after breakfast AND dinner" timing constituent into
-  // separate prescriptions. Reuse the SAME selected clause sign as evidence
-  // instead of maintaining a duplicate surface-language timing parser.
-  // Ordinary SIGs have no such event seam and perform no extra chart work.
+  // The same proof covers both immediate and measured shared offsets; an
+  // independently stated right-hand offset remains a separate regimen.
+  // Ordinary SIGs without an event seam perform no extra chart work.
   for (const site of sites) {
     if (site.kind !== 'coordination' ||
         coordinationConnectorKind(lexeme(tokens[site.tokenIndex])) !== 'conjunction' ||
         !hasEventTimingMeaning(tokens[site.tokenIndex - 1])) continue;
     let rightEndIndex = site.rightIndex;
+    if (EVENT_TIMING_TOKENS[lexeme(tokens[rightEndIndex])] === EventTiming.Immediate) rightEndIndex++;
+    if (MEAL_RELATION_BY_TOKEN.has(lexeme(tokens[rightEndIndex]))) rightEndIndex++;
     if (!hasEventTimingMeaning(tokens[rightEndIndex])) continue;
-    if (EVENT_TIMING_TOKENS[lexeme(tokens[rightEndIndex])] === EventTiming.Immediate) {
-      rightEndIndex += 2;
-      if (!hasEventTimingMeaning(tokens[rightEndIndex])) continue;
-    }
     const rightEnd = tokens[rightEndIndex]?.sourceEnd;
-    if (rightEnd === undefined) continue;
-    let immediateStart: number | undefined;
+    if (rightEnd === undefined ||
+        eventOffsetQuantityAt({ tokens, options }, rightEndIndex + 1)) continue;
+    let offsetStart: number | undefined;
     for (let index = site.tokenIndex - 2; index >= 0; index -= 1) {
       if (EVENT_TIMING_TOKENS[lexeme(tokens[index])] === EventTiming.Immediate) {
-        immediateStart = tokens[index].sourceStart;
+        offsetStart = tokens[index].sourceStart;
+        break;
+      }
+      const quantity = eventOffsetQuantityAt({ tokens, options }, index);
+      if (quantity && MEAL_RELATION_BY_TOKEN.has(lexeme(tokens[quantity.next]))) {
+        offsetStart = tokens[index].sourceStart;
         break;
       }
       if (tokens[index].original === ';' || tokens[index].original === '.') break;
     }
-    if (immediateStart === undefined) continue;
-    const offsetStart = immediateStart;
+    if (offsetStart === undefined) continue;
     const probe = evidence.probe(offsetStart, rightEnd);
-    const ownsConnector = probe.clause.schedule?.offset === 0 &&
-      (probe.clause.schedule.when?.length ?? 0) >= 2 &&
-      probe.clause.evidence.some(item =>
-        (item.scheduleFields?.indexOf('offset') ?? -1) >= 0 &&
-        (item.scheduleFields?.indexOf('when') ?? -1) >= 0 &&
-        item.spans.some(span =>
-          offsetStart + span.start <= site.start &&
-          offsetStart + span.end >= site.end
-        ));
-    if (!ownsConnector) continue;
+    const schedule = probe.clause.schedule;
+    const ownership = probe.complete && (schedule?.when?.length ?? 0) >= 2 &&
+      (schedule?.offset !== undefined || schedule?.offsetMin !== undefined || schedule?.offsetMax !== undefined)
+      ? probe.clause.evidence.find(item =>
+        item.scheduleFields?.some(field => field === 'offset' || field === 'offsetMin' || field === 'offsetMax') &&
+        item.scheduleFields.indexOf('when') >= 0 &&
+        item.spans.some(span => offsetStart! + span.start <= site.start && offsetStart! + span.end >= site.end))
+      : undefined;
+    if (!ownership) continue;
     claims.push({
       id: `event-timing-list:${offsetStart}:${rightEnd}`,
       kind: 'event-timing-list', start: offsetStart, end: rightEnd,
-      producer: 'hpsg.lex.schedule.eventOffset.immediate',
+      producer: ownership.rule,
       resolved: true, policy: 'no-external-split'
     });
   }

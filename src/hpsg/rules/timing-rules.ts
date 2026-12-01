@@ -1,4 +1,4 @@
-import { clinicalMassTerm } from "../quantity-lexicon";
+import { clinicalMassTerm, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
 import { medicationConditionLexicalFeatures } from "../../medication-condition";
 import { resolveCompoundAdviceNominalEndingAt } from "../../advice";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
@@ -1864,16 +1864,19 @@ function coordinatedRelatedEventsAt(
     // An overt relation starts its own coordinated phrase. Only an omitted
     // relation inherits from the nearest source head (before breakfast,
     // after lunch and dinner), never from the first phrase unconditionally.
-    const tailRelation = mealRelationFromToken(tailExpression.parts[0] ?? "") ?? inheritedRelation;
-    const direct = relatedEventTimingExpression(tailExpression.parts, tailRelation);
-    let consumed = direct?.length ?? 0;
+    const overtRelation = mealRelationFromToken(tailExpression.parts[0] ?? "");
+    const tailRelation = overtRelation ?? inheritedRelation;
+    const relationLength = overtRelation ? 1 : 0;
+    const eventParts = tailExpression.parts.slice(relationLength);
+    const direct = relatedEventTimingExpression(eventParts, tailRelation);
+    let consumed = direct ? direct.length + relationLength : 0;
     let timing = direct?.timing;
-    if (!timing && sharedHead.length && tailExpression.parts.length) {
-      const synthetic = [...sharedHead, tailExpression.parts[0]];
+    if (!timing && sharedHead.length && eventParts.length) {
+      const synthetic = [...sharedHead, eventParts[0]];
       const resolved = relatedEventTimingExpression(synthetic, tailRelation);
       if (resolved?.length === synthetic.length) {
         timing = resolved.timing;
-        consumed = 1;
+        consumed = 1 + relationLength;
       }
     }
     if (!timing || consumed < 1 || timings.indexOf(timing) !== -1) break;
@@ -1911,7 +1914,7 @@ function coordinatedRelatedEventSign(
 }
 
 function eventOffsetLeadLength(
-  context: HpsgClauseContext,
+  context: QuantityLexicalContext,
   start: number,
   sequences: readonly (readonly string[])[]
 ): number {
@@ -1921,7 +1924,7 @@ function eventOffsetLeadLength(
       const token = context.tokens[start + offset];
       if (
         !token ||
-        context.state.consumed.has(token.index) ||
+        !quantityTokenAvailable(context, start + offset) ||
         normalizeTokenLower(token) !== sequence[offset]
       ) {
         matches = false;
@@ -1963,12 +1966,12 @@ interface EventOffsetQuantity {
   next: number;
 }
 
-function eventOffsetQuantityAt(
-  context: HpsgClauseContext,
+export function eventOffsetQuantityAt(
+  context: QuantityLexicalContext,
   start: number
 ): EventOffsetQuantity | undefined {
   const first = context.tokens[start];
-  if (!first || context.state.consumed.has(first.index)) return undefined;
+  if (!first || !quantityTokenAvailable(context, start)) return undefined;
   const firstLower = normalizeTokenLower(first);
   const canStartWithValue =
     (first.kind === LexKind.Number && first.value !== undefined) ||
@@ -1981,7 +1984,7 @@ function eventOffsetQuantityAt(
     : eventOffsetLeadLength(context, start, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES);
   const cursor = start + (minimumLead || maximumLead);
   const valueToken = context.tokens[cursor];
-  if (!valueToken || context.state.consumed.has(valueToken.index)) return undefined;
+  if (!valueToken || !quantityTokenAvailable(context, cursor)) return undefined;
   const value = valueToken.kind === LexKind.Number && valueToken.value !== undefined
     ? valueToken.value
     : FREQUENCY_NUMBER_WORDS[normalizeTokenLower(valueToken)] ??
@@ -1992,7 +1995,7 @@ function eventOffsetQuantityAt(
   const article = context.tokens[unitIndex];
   if (article && EVENT_OFFSET_ARTICLES.has(normalizeTokenLower(article))) unitIndex += 1;
   const unitToken = context.tokens[unitIndex];
-  if (!unitToken || context.state.consumed.has(unitToken.index)) return undefined;
+  if (!unitToken || !quantityTokenAvailable(context, unitIndex)) return undefined;
   const unit = mapIntervalUnit(normalizeTokenLower(unitToken));
   if (!unit) return undefined;
   const minutes = eventOffsetMinutes(value, unit);

@@ -14,7 +14,7 @@ import { relationHasGrammarFeature } from '../relation-terminology';
 import { ParserState } from '../parser-state';
 import { administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
 import { AdviceArgumentRole, AdvicePolarity, FhirDayOfWeek, FhirPeriodUnit } from '../types';
-import { MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
+import { clockHourInRange, MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
 import { resolveEventTimingExpression } from '../event-timing-expression';
 import { EVENT_TIMING_TOKENS } from '../maps';
 import { ordinalWeekStageHeaderAt } from '../hpsg/rules/timing-rules';
@@ -1399,7 +1399,7 @@ function selectedConditionAnchors(
   if (target.clockRanges) for (const range of target.clockRanges) {
     const within = (schedule?.timeOfDay ?? []).filter(clock => {
       const hour = Number(clock.slice(0, 2));
-      return hour >= range.startHour && hour < range.endHour;
+      return clockHourInRange(hour, range);
     });
     // A singular daypart dose must have a unique existing clock antecedent.
     if (within.length === 1 && times.indexOf(within[0]) < 0) times.push(within[0]);

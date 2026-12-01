@@ -5,7 +5,7 @@ import { EventTiming, FhirPeriodUnit } from "../types";
 import {
   COUNT_CONNECTOR_WORDS_DATA,
   COURSE_CONTINUATION_MODIFIERS, DURATION_LEAD_TOKENS, EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES,
-  OCCURRENCE_COUNT_MODIFIERS, normalizeTokenLower, doseRangeNumberAt,
+  OCCURRENCE_COUNT_MODIFIERS, INSTRUCTION_DURATION_UNITS, normalizeTokenLower, doseRangeNumberAt,
   COUNT_MARKER_TOKENS_DATA,
   EVERY_INTERVAL_TOKENS_DATA,
   FREQUENCY_ADVERB_UNITS_DATA,
@@ -237,7 +237,8 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   const valueIndex = cursor;
   const value = tokens[valueIndex];
   // A qualified unit, such as "the next week" or "another week", names one.
-  if (hasModifier && (hasArticle || followingCourse) && value && mapIntervalUnit(normalizeTokenLower(value))) {
+  if (hasModifier && (hasArticle || followingCourse) && value &&
+      (mapIntervalUnit(normalizeTokenLower(value)) ?? INSTRUCTION_DURATION_UNITS.get(normalizeTokenLower(value)))) {
     return { valueIndex, tokenEnd: valueIndex + 1, implicitSingle: true };
   }
   if (!value || !(value.kind === LexKind.Number || value.kind === LexKind.NumberRange ||
@@ -248,7 +249,7 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   if (!hasModifier && !trailingModifier) return undefined;
   if (trailingModifier) unitIndex++;
   const unit = tokens[unitIndex];
-  if (!unit || !mapIntervalUnit(normalizeTokenLower(unit))) return undefined;
+  if (!unit || !(mapIntervalUnit(normalizeTokenLower(unit)) ?? INSTRUCTION_DURATION_UNITS.get(normalizeTokenLower(unit)))) return undefined;
   return { valueIndex, tokenEnd: unitIndex + 1, ...(range ? { range: range.range } : {}) };
 }
 

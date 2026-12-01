@@ -3081,6 +3081,10 @@
     "EVE": {
       "startHour": 18,
       "endHour": 24
+    },
+    "NIGHT": {
+      "startHour": 18,
+      "endHour": 6
     }
   },
   "doseTargetMeridiemClockRanges": {

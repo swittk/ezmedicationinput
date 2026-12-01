@@ -1,5 +1,5 @@
 import { isPreviousPhaseAnchor } from "../canonical/course";
-import { DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
+import { DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
 import { hasImplicitSingleCount, singleClockWithoutRecurrence, terminalAdministrationDelay } from "./grammar";
 import { applyAdministrationDurationSemantics } from "../hpsg/defaults";
 import { hasRecurringSchedule as hasIndependentRecurrence } from "../hpsg/projection";
@@ -495,7 +495,7 @@ export function scopeSequentialPhaseSemantics(
           const hour = preceding.when?.length ? Number(preceding.timeOfDay[0].slice(0, 2)) : 0;
           if (!preceding.when?.length || preceding.when.every(event => {
             const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
-            return range && hour >= range.startHour && hour < range.endHour;
+            return range && clockHourInRange(hour, range);
           })) singleClockPredecessor = prior[0];
         }
         // Every finite duration can end within a local day. The execution

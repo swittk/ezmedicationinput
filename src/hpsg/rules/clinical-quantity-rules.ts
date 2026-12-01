@@ -4,7 +4,7 @@ import { resolveActionRelationSurface } from "../../relation-terminology";
 import { routeLexicalRule } from "./core-rules";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning, hasPrnMeaning, hasTimingAbbreviationMeaning } from "../../lexer/meaning";
-import { FhirPeriodUnit, RouteCode, type CanonicalDoseRange } from "../../types";
+import { FhirPeriodUnit, RouteCode, type EventTiming, type CanonicalDoseRange } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
 import {
   HpsgClauseContext, lexicalRule, maximumDosePerPeriodAt, normalizeTokenLower,
@@ -117,10 +117,12 @@ function compactUnitExpression(
         // A compact dimensional term may end with the numeric half of a
         // time denominator (`mg/kg/24 hours`). Complete only that existing
         // denominator before asking the construction to license the whole unit.
-        const timeUnit = expectsSeparator ? mapIntervalUnit(normalizeTokenLower(token)) : undefined;
+        const unitSurface = normalizeTokenLower(token);
+        const timeUnit = expectsSeparator ? mapIntervalUnit(unitSurface) : undefined;
         const slash = compact.lastIndexOf("/");
         if (timeUnit && slash >= 0 && clinicalTimeDenominator(compact.slice(slash + 1) + timeUnit)) {
-          const completed = compact.toLowerCase().replace(/[μµ]/gu, "u") + timeUnit;
+          const completed = compact.toLowerCase().replace(/[μµ]/gu, "u") +
+            (DAYPART_INTERVAL_TOKENS.has(unitSurface) ? unitSurface : timeUnit);
           if (accepts(completed)) result = { compact: completed, end: cursor + 1 };
         }
         break;
@@ -131,7 +133,8 @@ function compactUnitExpression(
     if (!separator && part > 1) {
       const duration = clinicalDurationAt(context, cursor - 1);
       if (duration && duration.comparator === undefined) {
-        term = `${duration.value}${duration.unit}`;
+        term = `${duration.value}${DAYPART_INTERVAL_TOKENS.has(duration.unitSurface)
+          ? duration.unitSurface : duration.unit}`;
         cursor = duration.end;
       }
     }
@@ -156,12 +159,13 @@ export function volumeOrMassTerm(value: number, raw: string): HpsgDimensionalQua
  * Each construction keeps its own licensed time-unit domain. */
 function clinicalTimeDenominator(
   raw: string, resolveUnit: (unit: string) => FhirPeriodUnit | undefined = mapIntervalUnit
-): { value: number; unit: FhirPeriodUnit; dimension: "time" } | undefined {
+): { value: number; unit: FhirPeriodUnit; dimension: "time"; daypart?: EventTiming } | undefined {
   const parts = raw.match(/^(\d+(?:\.\d+)?|\.\d+)?([a-z]+)$/u);
   if (!parts) return undefined;
   const value = parts[1] ? Number(parts[1]) : 1;
   const unit = resolveUnit(parts[2]);
-  return value > 0 && unit ? { value, unit, dimension: "time" } : undefined;
+  const daypart = DAYPART_INTERVAL_TOKENS.get(parts[2]);
+  return value > 0 && unit ? { value, unit, dimension: "time", ...(daypart ? { daypart } : {}) } : undefined;
 }
 
 export function clinicalRatePeriodUnit(raw: string): FhirPeriodUnit.Hour | FhirPeriodUnit.Minute | undefined {
@@ -679,10 +683,10 @@ function fixedTimeQuantity(
   const parts = expression.compact.split("/");
   if (parts.length !== 2) return undefined;
   const scalar = volumeOrMassTerm(value, parts[0]);
-  const daypart = DAYPART_INTERVAL_TOKENS.get(parts[1]);
-  const denominator = clinicalTimeDenominator(parts[1],
-    daypart && !maximum ? mapIntervalUnit : doseQuantityPeriodUnit);
-  if (!scalar || !denominator) return undefined;
+  const parsedDenominator = clinicalTimeDenominator(parts[1], surface =>
+    !maximum && DAYPART_INTERVAL_TOKENS.has(surface) ? mapIntervalUnit(surface) : doseQuantityPeriodUnit(surface));
+  if (!scalar || !parsedDenominator) return undefined;
+  const { daypart, ...denominator } = parsedDenominator;
   // Calendar-denominated maximums remain cumulative dose limits, even when
   // an infusion method independently licenses an unqualified daily flow.
   if (maximum && !clinicalRatePeriodUnit(denominator.unit)) return undefined;

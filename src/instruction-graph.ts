@@ -1026,7 +1026,7 @@ function durationArgumentAt(
   const following = followingCourseDurationHeaderAt(parts, start);
   if (following && following.tokenEnd > endExclusive) return undefined;
   if (following?.implicitSingle) {
-    const unit = mapIntervalUnit(key(parts[following.valueIndex]));
+    const unit = durationUnitFromKey(key(parts[following.valueIndex])) ?? mapIntervalUnit(key(parts[following.valueIndex]));
     if (!unit) return undefined;
     return { role: AdviceArgumentRole.Duration,
       text: sourceFor(parts, start, following.tokenEnd, input), normalized: `1 ${unit}`,
@@ -1075,7 +1075,7 @@ function durationArgumentAt(
   }
   const unitToken = parts[unitIndex];
   if (!unitToken || unitIndex >= endExclusive) return undefined;
-  const unit = following ? mapIntervalUnit(key(unitToken)) : durationUnitFromKey(key(unitToken));
+  const unit = durationUnitFromKey(key(unitToken)) ?? (following ? mapIntervalUnit(key(unitToken)) : undefined);
   if (!unit) return undefined;
 
   let quantity: AdviceArgument["quantity"] | undefined;

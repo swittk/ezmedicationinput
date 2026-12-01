@@ -6,7 +6,7 @@ import { R6_DRAFT_STEPS_SOURCE_URL,R6_SCOPED_SAFETY_MODIFIER_URL,R6_SINGLE_STEP_
 import type { CanonicalCourse } from "../src/canonical/course";
 import { numericAdministrationLimits } from "../src/canonical/course";
 import { COURSE_CYCLE_COUNT_EXTENSION_URL,decodeR5RetainedFields,decodeR6SourceMetadata,DOSAGE_ALTERNATIVE_CHOICE_URL,DOSAGE_CONDITION_R5_URL,DOSAGE_DETAILS_R5_URL,DOSAGE_EXCLUDED_DATES_R5_URL,DOSAGE_EXCLUDED_WEEKDAYS_R5_URL,DOSAGE_RECONCILIATION_SOURCE_URL,DOSAGE_RECONCILIATION_WARNING_URL,DOSAGE_RENDERED_INSTRUCTION_R5_URL,dosageMatchesSavedProjection,encodeR5RetainedFields,encodeR6SourceMetadata,getCourseCycleCount,getDosageCondition,getDosageExcludedDates,getDosageSourceTextAgreement,isRenderedInstructionMarker,PARALLEL_COMPONENT_PHASE_ORIGIN_URL,readRetainedField,retainField,setCourseCycleCount,setDosageAlternativeChoice,setDosageCondition,setDosageExcludedDates,setDosageExcludedWeekdays,toEzDosages,withDosageEditProvenance } from "../src/dosage-course";
-import { ADMINISTRATION_OFFSET_EXTENSION_URL,ANCHORED_COURSE_DURATION_EXTENSION_URL,canonicalFromFhir,canonicalToFhir,CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,cycleDayConstraintExtension,getAnchoredCourseDuration,getCycleDayConstraint,getTimingClocks,getTimingMonthDays,getTimingOccurrenceCap,getTimingWeekdayOrdinal,parserStateFromFhir,toFhir as parserStateToFhir,TIMING_ACTIVITY_WINDOW_EXTENSION_URL,TIMING_ADDITIONAL_CLOCK_EXTENSION_URL,TIMING_ADMINISTRATION_DURATION_EXTENSION_URL,TIMING_FREQUENCY_MIN_EXTENSION_URL } from "../src/fhir";
+import { ADMINISTRATION_OFFSET_EXTENSION_URL,ANCHORED_COURSE_DURATION_EXTENSION_URL,canonicalFromFhir,canonicalToFhir,CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,cycleDayConstraintExtension,getAnchoredCourseDuration,getCycleDayConstraint,getTimingClocks,getTimingMonthDays,getTimingOccurrenceCap,getTimingWeekdayOrdinal,parserStateFromFhir,toFhir as parserStateToFhir,TIMING_ACTIVITY_WINDOW_EXTENSION_URL,TIMING_ADDITIONAL_CLOCK_EXTENSION_URL,TIMING_ADMINISTRATION_DURATION_EXTENSION_URL,TIMING_FREQUENCY_MIN_EXTENSION_URL,TIMING_OFFSET_MIN_EXTENSION_URL,TIMING_OFFSET_MAX_EXTENSION_URL } from "../src/fhir";
 import { EMA_QUANTITY_COMPARATOR_EXTENSION_URL,EMA_QUANTITY_OPERATOR_SYSTEM,getEmaQuantityComparator,getQuantityComparator,QUANTITY_OPERATOR_SOURCE_URL,quantityForR5,quantityFromR5,quantityFromWire,simpleQuantityForR5 } from "../src/fhir-quantity-operator";
 import { FHIR_TRANSLATION_EXTENSION_URL,getPrimitiveTranslation } from "../src/fhir-translations";
 import type { CanonicalInstructionGraph,EzDosage,FhirDosage,FhirDoseAndRate,FhirElement,FhirExtension,FhirR6Dosage,FhirR6DosageCondition,FhirR6DosageInstructionInput,FhirR6DosageStep,FhirR6DoseAndRate,FhirR6PrimitiveElement,FhirR6Quantity,FhirR6Ratio,FhirR6Reference,FhirR6RelativeTime,FhirR6SimpleQuantity,FhirR6Timing,FhirRatio,FhirReference } from "../src/index";
@@ -6367,3 +6367,214 @@ describe("current dosage annotations and sparse phase ordering", () => {
   });
 });
 }
+
+
+describe("review490 temporal meaning and eligibility", () => {
+  const orderedAt = "2027-01-01T00:00:00Z";
+  const query = { timeZone: "UTC", orderedAt, from: orderedAt, limit: 4 };
+  const dose = (value = 1) => ({ doseAndRate: [{ doseQuantity: { value, unit: "tab" } }] });
+  it.each([false, true])("shows a member start without promising continuation past a successor (%s)", terminal => {
+    const source = "Take 1 tablet every morning and from day 2 take 2 tablets every evening" +
+      (terminal ? "" : ", then from day 7 take 1 tablet daily");
+    const parsed = parsePublicSig(source);
+    const options = { ...query, eventClock: { MORN: "08:00", EVE: "20:00" },
+      frequencyFallbackTimes: { byFrequency: { 1: ["09:00"] } } };
+    for (const input of [parsed.fhirNext, JSON.parse(JSON.stringify(parsed.fhir))]) {
+      const before = structuredClone(input);
+      const native = importCanonicalCourse(input);
+      expect(native.stages[0].administrations[1].phaseStart)
+        .toMatchObject({ anchor: "treatment-day-start", displacement: { value: 1, unit: "d" } });
+      const preview = formatSig(input, "long", { realizationMode: "normalized" });
+      if (terminal) expect(preview).toContain("From day 2 onward");
+      else {
+        expect(preview).not.toContain("From day 2 onward");
+        expect(preview).toContain("1 day after the start of the first treatment day");
+        expect(nextDueDoses(input, { ...options, from: "2027-01-06T00:00:00Z", limit: 3 }))
+          .toEqual(["2027-01-06T08:00:00+00:00", "2027-01-06T20:00:00+00:00", "2027-01-07T09:00:00+00:00"]);
+      }
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: terminal ? 19 : 17, unit: "tab" });
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each([
+    ["per 2 nights", [EventTiming.Night]],
+    ["/2 nights", [EventTiming.Night]],
+    ["per 2 days", undefined]
+  ] as const)("preserves the daypart in a numeric time denominator: %s", (denominator, anchors) => {
+    const parsed = parsePublicSig("Take 1 mg " + denominator);
+    const member = importCanonicalCourse(parsed.fhirNext).stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg" });
+    expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 2, periodUnit: "d" });
+    expect(member.schedule?.recurrence?.anchors).toEqual(anchors);
+  });
+
+  it.each([["seconds", "s"], ["minutes", "min"]] as const)(
+    "owns the whole qualified procedural duration in %s", (surface, unit) => {
+      const parsed = parsePublicSig("Apply the gel, leave it on for the next 30 " + surface + ", then rinse");
+      const clause = parsed.meta.canonical.clauses[0];
+      const leave = clause.instructionGraph?.actions.find(action => action.predicate.lemma === "leave");
+      expect(leave?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: { value: 30, unit },
+        text: "for the next 30 " + surface
+      }));
+      expect(clause.prn).toBeUndefined();
+      expect(parsed.longText).not.toContain("as needed");
+    }
+  );
+
+  it.each([
+    ["before breakfast and before dinner", ["ACM", "ACV"], ["07:30", "17:30"]],
+    ["before breakfast and dinner", ["ACM", "ACV"], ["07:30", "17:30"]],
+    ["before breakfast and after dinner", ["ACM", "PCV"], ["07:30", "18:30"]]
+  ] as const)("shares the interval across related meal daughters: %s", (events, anchors, clocks) => {
+    const parsed = parsePublicSig("Take 1 tablet 30 minutes " + events);
+    const members = importCanonicalCourse(parsed.fhirNext).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    expect(members[0].schedule?.recurrence).toMatchObject({ anchors, offset: 30 });
+    expect(nextDueDoses(parsed.fhirNext, { ...query, limit: 2, config: {
+      eventClock: { CM: "08:00", CV: "18:00" }
+    } }).map(at => at.slice(11, 16))).toEqual(clocks);
+  });
+
+  it.each([
+    ["60 minutes before dinner", 60, 1],
+    ["before dinner 60 minutes", 60, 1],
+    ["after dinner 0 minutes", 0, 1],
+    ["immediately before dinner", 0, 1],
+    ["take 2 tablets before dinner", undefined, 2]
+  ] as const)("retains an independent meal head or offset: %s", (tail, offset, amount) => {
+    const parsed = parsePublicSig("Take 1 tablet 30 minutes before breakfast and " + tail);
+    const members = importCanonicalCourse(parsed.fhirNext).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    expect(members[0].schedule?.recurrence).toMatchObject({ anchors: ["ACM"], offset: 30 });
+    expect(members[1].schedule?.recurrence?.anchors).toEqual([tail.startsWith("after") ? "PCV" : "ACV"]);
+    expect(members[1].schedule?.recurrence?.offset).toBe(offset);
+    expect(members[1].amounts?.[0].quantity?.value).toBe(amount);
+  });
+
+  it("keeps an explicit event disjunction as a branch choice", () => {
+    const parsed = parsePublicSig("Take 1 tablet 30 minutes before breakfast or before dinner");
+    const members = importCanonicalCourse(parsed.fhirNext).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+    expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+    expect(() => nextDueDoses(parsed.fhirNext, query))
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+  });
+
+  it.each([
+    ["every night at 9 PM", undefined, ["21:00", "21:00"]],
+    ["every night at 1 AM", undefined, ["01:00", "01:00"]],
+    ["every night at 6 PM", undefined, ["18:00", "18:00"]],
+    ["every night at 6 AM", [EventTiming.Night], undefined],
+    ["every night at 9 AM", [EventTiming.Night], undefined],
+    ["every other night at 9 PM", undefined, ["21:00", "21:00"]],
+    ["every night", [EventTiming.Night], ["22:00", "22:00"]],
+    ["every night and at 9 PM", [EventTiming.Night], ["21:00", "22:00"]]
+  ] as const)("keeps a daypart qualifier distinct from another administration: %s", (timing, anchors, clocks) => {
+    const parsed = parsePublicSig("Take 1 tablet " + timing);
+    const member = importCanonicalCourse(parsed.fhirNext).stages[0].administrations[0];
+    expect(member.schedule?.recurrence?.anchors).toEqual(anchors);
+    const options = { ...query, limit: 2, config: { eventClock: { NIGHT: "22:00" } } };
+    // Nonmatching dayparts are only lexical containment oppositions here;
+    // contradictory uncoordinated wording is not a new dose-count contract.
+    if (clocks) expect(nextDueDoses(parsed.fhirNext, options).map(at => at.slice(11, 16))).toEqual(clocks);
+    if (timing === "every night at 9 PM") expect(calculateTotalUnits({
+      dosage: parsed.fhirNext, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day
+    }).totalUnits).toBe(2);
+  });
+
+  it.each([
+    ["coded-excluded", true, true, ["2027-01-02T09:00:00+00:00"]],
+    ["coded-eligible", true, false, ["2027-01-01T09:00:00+00:00"]],
+    ["count-only-excluded", false, true, []]
+  ] as const)("charges a count to the eligible coded occurrence: %s", (_id, coded, excluded, expected) => {
+    const row: FhirDosage = { ...dose(), timing: {
+      ...(coded ? { code: { coding: [{ code: "QD" }] } } : {}), repeat: { count: 1 }
+    } };
+    if (excluded) setDosageExcludedDates(row, ["2027-01-01"]);
+    const before = structuredClone(row);
+    expect(nextDueDoses(row, { ...query, config: { frequencyFallbackTimes: { byFrequency: { 1: ["09:00"] } } } }))
+      .toEqual(expected);
+    expect(row).toEqual(before);
+  });
+
+  const rangedEvent = (event: string, dayOfWeek?: FhirDayOfWeek[]): FhirDosage => ({
+    ...dose(), timing: { event: [event], repeat: {
+      when: [EventTiming["Before Breakfast"]], ...(dayOfWeek ? { dayOfWeek } : {}),
+      extension: [
+        { url: TIMING_OFFSET_MIN_EXTENSION_URL, valueDecimal: 30 },
+        { url: TIMING_OFFSET_MAX_EXTENSION_URL, valueDecimal: 60 }
+      ]
+    } }
+  });
+
+  it.each([
+    ["excluded", ["2027-01-01"], false],
+    ["eligible", [], true],
+    ["another-date-excluded", ["2027-01-02"], true]
+  ] as const)("applies date eligibility before declaring a ranged event unresolved: %s", (_id, excluded, unresolved) => {
+    const row = rangedEvent("2027-01-01");
+    setDosageExcludedDates(row, [...excluded]);
+    const before = structuredClone(row);
+    const options = { ...query, config: { eventClock: { CM: "08:00" } } };
+    if (unresolved) expect(() => nextDueDoses(row, options)).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    else {
+      expect(nextDueDoses(row, options)).toEqual([]);
+      expect(calculateTotalUnits({ dosage: row, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(0);
+    }
+    expect(row).toEqual(before);
+  });
+
+  it("does not use a time-specific condition to rule out a whole unresolved event range", () => {
+    const row = rangedEvent("2027-01-01");
+    setDosageCondition(row, { kind: "text", text: "Only when the clinical assessment permits" });
+    expect(() => nextDueDoses(row, { ...query, config: { eventClock: { CM: "08:00" } },
+      evaluateCondition: (_condition, at) => Date.parse(at) >= Date.parse("2027-01-01T07:15:00Z")
+    })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  });
+
+  it.each([false, true])("checks displaced range eligibility in actual local dates (%s)", allExcluded => {
+    const row = rangedEvent("2027-01-01");
+    row.modifierExtension = [{ url: ADMINISTRATION_OFFSET_EXTENSION_URL,
+      valueQuantity: { value: 1005, unit: "min" } }];
+    setDosageExcludedDates(row, allExcluded ? ["2027-01-01", "2027-01-02"] : ["2027-01-01"]);
+    const due = () => nextDueDoses(row, { ...query, config: { eventClock: { CM: "08:00" } } });
+    if (allExcluded) expect(due()).toEqual([]);
+    else expect(due).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  });
+
+  it("keeps ordinary partial-date due policy when date exclusions are present", () => {
+    const row: FhirDosage = { ...dose(), timing: { event: ["2027-01"] } };
+    setDosageExcludedDates(row, ["2027-01-01"]);
+    expect(nextDueDoses(row, query)).toEqual([]);
+    expect(() => calculateTotalUnits({ dosage: row, ...query,
+      durationValue: 2, durationUnit: FhirPeriodUnit.Day })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  });
+
+  it.each([false, true])("uses the actual course end for partial-event due feasibility (%s)", bounded => {
+    const row = rangedEvent("2027-01", [FhirDayOfWeek.Thursday]);
+    if (bounded) row.timing!.repeat!.boundsPeriod = { end: "2027-01-03T00:00:00Z" };
+    const due = () => nextDueDoses(row, { ...query, from: "2027-01-02T00:00:00Z",
+      config: { eventClock: { CM: "08:00" } } });
+    if (bounded) expect(due()).toEqual([]);
+    else expect(due).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  });
+
+  it.each([
+    ["non-source-weekday", "2027-01-02T00:00:00Z", "08:00", 1440, false],
+    ["source-weekday", "2027-01-07T00:00:00Z", "08:00", 1440, true],
+    ["preceding-date-overlap", "2027-01-06T23:30:00Z", "00:45", 30, true]
+  ] as const)("tests the source weekday before the partial event offset: %s", (_id, from, clock, minutes, unresolved) => {
+    const row = rangedEvent("2027-01", [FhirDayOfWeek.Thursday]);
+    const before = structuredClone(row);
+    const calculate = () => calculateTotalUnits({ dosage: row, ...query, from,
+      eventClock: { CM: clock }, durationValue: minutes, durationUnit: FhirPeriodUnit.Minute });
+    if (unresolved) expect(calculate).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    else expect(calculate().totalUnits).toBe(0);
+    expect(row).toEqual(before);
+  });
+});

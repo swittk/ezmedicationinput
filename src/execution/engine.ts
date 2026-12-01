@@ -1062,7 +1062,8 @@ function exactTimingEventOccurrences(
   priorCount: number,
   derivePriorCount: boolean,
   quantityEstimation = false,
-  eventStatus?: ExplicitEventStatus
+  eventStatus?: ExplicitEventStatus,
+  dateEligibility?: Pick<ExplicitEventStatus, "eligibleDate" | "eligibleDateOffsetMs">
 ): string[] | undefined {
   if (!timing.explicitEvents?.length) return undefined;
   const whenCodes = repeat?.anchors ?? [];
@@ -1080,6 +1081,10 @@ function exactTimingEventOccurrences(
   const queryFrom = eventStatus?.from ?? from;
   const queryEnd = earlierDate(courseEnd, eventStatus?.end ?? null);
   const begin = orderedAt && orderedAt > queryFrom ? orderedAt : queryFrom;
+  // Calendar feasibility is independent of supply deferral. A due-time
+  // query keeps its ordinary partial-date policy while honoring exclusions.
+  const calendar = eventStatus?.eligibleDate ? eventStatus : dateEligibility;
+  const eligibleDate = calendar?.eligibleDate;
   // Only prove disjointness from known calendar bounds. These widened bounds
   // are possibilities, never selected administration instants.
   const rangeClocks = unresolvedOffset && repeat?.offsetMin !== undefined && repeat.offsetMax !== undefined
@@ -1097,15 +1102,15 @@ function exactTimingEventOccurrences(
       const last = queryEnd ? Math.min(closing, queryEnd.getTime()) : closing;
       const closed = inclusiveEnd && (!queryEnd || closing < queryEnd.getTime());
       if (first > last || first === last && !closed) return false;
-      if (!eventStatus?.eligibleDate) return true;
+      if (!eligibleDate) return true;
       // These are possible local-date slices, never chosen dose instants.
       // The predicate already applies any administration delay; only the
       // slice boundaries must be visited in that same actual-date domain.
-      const shift = eventStatus.eligibleDateOffsetMs ?? 0;
+      const shift = calendar?.eligibleDateOffsetMs ?? 0;
       let day = new Date(first + shift);
       const stop = last + shift;
       while (day.getTime() < stop || closed && day.getTime() === stop) {
-        if (eventStatus.eligibleDate(shift ? new Date(day.getTime() - shift) : day)) return true;
+        if (eligibleDate(shift ? new Date(day.getTime() - shift) : day)) return true;
         day = addLocalDays(startOfLocalDay(day, timeZone), 1, timeZone);
       }
       return false;
@@ -1146,7 +1151,14 @@ function exactTimingEventOccurrences(
           wholeYear || month === 12 ? year + 1 : year,
           wholeYear || month === 12 ? 1 : month + 1, 1, 0, 0, 0);
         if (unresolvedOffset) {
-          unresolvedOffsetEvent ||= offsetRangeMayIntersect(start, end);
+          if (start && end && repeat?.dayOfWeek?.length) {
+            // Weekday eligibility belongs to the source event day. Only then
+            // can its offset range overlap a different administration date.
+            for (let day = start; day < end && !unresolvedOffsetEvent; day = addLocalDays(day, 1, timeZone)) {
+              if (arrayIncludes(repeat.dayOfWeek, getLocalWeekday(day, timeZone)))
+                unresolvedOffsetEvent = offsetRangeMayIntersect(day, addLocalDays(day, 1, timeZone), true);
+            }
+          } else unresolvedOffsetEvent ||= offsetRangeMayIntersect(start, end);
           if (!expanded.length) continue;
         }
         partialEvent = !start || !end;
@@ -5459,6 +5471,9 @@ type PhaseCountOptions = NextDueDoseOptions & {
   eligibleFrom?: Date;
   /** Existing calendar and clinical eligibility, checked before a recurring allowance is spent. */
   calendarEligibility?: (date: Date) => boolean;
+  /** Pure date exclusions can rule out uncertain events without evaluating
+   * time-specific conditions or spending caps at speculative timestamps. */
+  explicitEventDateEligibility?: Pick<ExplicitEventStatus, "eligibleDate" | "eligibleDateOffsetMs">;
   /** Ranged supply chooses quantities and recurring frequency together. The clock walk owns these period identities. */
   deferredCalendarAllowances?: CalendarFrequencyAllowances;
   /** Original query floor for PRN and actual-history phase replay. */
@@ -5549,7 +5564,7 @@ export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDos
     }
     return scheduleTreatmentRelativeCourse(course, options);
   }
-  const one = dosage as CanonicalAdministration;
+  let one = dosage as CanonicalAdministration;
   const choice = executionChoice(one);
   if (choice) {
     const selected = options.alternativeChoices?.[choice.groupId];
@@ -5572,6 +5587,9 @@ export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDos
   requireConsistentTimingCode(one.schedule);
   if (administrationRequiresCourseContext(one))
     return nextDueDoses(courseFromCanonicalRows([one]), options);
+  // The same known-code cadence must own both count eligibility and clock
+  // generation. A coded daily count is not a one-time count-only order.
+  one = prepareTimingCodeCadence(one);
   // The successor's cadence can be anchored to its predecessor's last
   // administration, even though that point belongs to the PREVIOUS phase.
   // Enumerate the first N actual eligible administrations once with the count
@@ -5698,6 +5716,12 @@ export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDos
       return true;
     } : undefined;
     const eventStatus = (options as PhaseCountOptions).explicitEventStatus;
+    const inheritedDateEligibility = (options as PhaseCountOptions).explicitEventDateEligibility;
+    const explicitEventDateEligibility = eligibleDate ? {
+      ...inheritedDateEligibility,
+      eligibleDate: inheritedDateEligibility?.eligibleDate
+        ? (date: Date) => eligibleDate(date) && inheritedDateEligibility.eligibleDate!(date) : eligibleDate,
+    } : inheritedDateEligibility;
     const filteredEventStatus: ExplicitEventStatus | undefined = eligibleDate && one.schedule?.explicitEvents?.length &&
       (eventStatus || requiresCompleteSupplyTiming(options)) ? {
         ...eventStatus, possible: false,
@@ -5773,6 +5797,7 @@ export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDos
       const candidates = nextDueDoses(unconstrained, {
         ...options, from: eligibleFrom, priorCount: exactCount === undefined ? options.priorCount : undefined, limit: candidateLimit,
         ...(filteredEventStatus ? { explicitEventStatus: filteredEventStatus } : {}),
+        ...(explicitEventDateEligibility ? { explicitEventDateEligibility } : {}),
         ...((quantityCaps.length || occurrenceCap) ? {
           calendarEligibility: quantityAllowanceEligibility(one, options, timeZone, capContext,
             requireExactPeriod, allowanceEligibility)
@@ -6136,6 +6161,11 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
       for (const at of recorded) countedActualTimes.add(at - delta);
     }
     const eventStatus = (options as PhaseCountOptions).explicitEventStatus;
+    const eventDates = (options as PhaseCountOptions).explicitEventDateEligibility;
+    const nominalDateEligibility = eventDates?.eligibleDate ? {
+      eligibleDate: (date: Date) => eventDates.eligibleDate!(new Date(date.getTime() + delta)),
+      eligibleDateOffsetMs: (eventDates.eligibleDateOffsetMs ?? 0) + delta,
+    } : eventDates;
     const calendarEligibility = (options as PhaseCountOptions).calendarEligibility;
     const calendarAllowances = (options as PhaseCountOptions).deferredCalendarAllowances;
     const nominalCalendarAllowances = calendarAllowances
@@ -6151,6 +6181,7 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
     const result = nextDueDoses(base, {
       ...options,
       explicitEventStatus: nominalStatus,
+      explicitEventDateEligibility: nominalDateEligibility,
       deferredCalendarAllowances: nominalCalendarAllowances,
       calendarEligibility: calendarEligibility
         ? date => calendarEligibility(new Date(date.getTime() + delta)) : undefined,
@@ -6207,7 +6238,8 @@ function nextDueDosesSingle(dosage: CanonicalAdministration, options: NextDueDos
       priorCount,
       needsDerivedPriorCount,
       requiresCompleteSupplyTiming(options),
-      (options as PhaseCountOptions).explicitEventStatus
+      (options as PhaseCountOptions).explicitEventStatus,
+      (options as PhaseCountOptions).explicitEventDateEligibility
     );
     if (exactEvents !== undefined) {
       return exactEvents;

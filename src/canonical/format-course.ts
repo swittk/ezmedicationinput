@@ -1420,7 +1420,7 @@ export function formatCanonicalCourse(
             if (knownOrigin) memberStartPoint = point ??
               (!boundary.displacement && !boundary.displacementRange ? originText : undefined);
             memberTiming = knownOrigin && memberStartPoint
-              ? component.phaseEnd || step.end ? memberStartPoint
+              ? component.phaseEnd || step.end || index + 1 < oneOrCourse.stages.length ? memberStartPoint
                 : days !== undefined ? words.fromDay(days + 1) : words.calendarWindow(memberStartPoint)
               : words.reviewTiming(point ?? boundary.description ?? (knownOrigin ? originText : undefined));
           }
@@ -1438,7 +1438,8 @@ export function formatCanonicalCourse(
             }
             if (!stageCoversOrigin) {
               memberStartPoint = afterCourseStart(formatCourseTimeQuantity(origin, words), words, cycleStart);
-              memberTiming = component.phaseEnd || step.end ? memberStartPoint : words.calendarWindow(memberStartPoint);
+              memberTiming = component.phaseEnd || step.end || index + 1 < oneOrCourse.stages.length
+                ? memberStartPoint : words.calendarWindow(memberStartPoint);
             }
           }
           if (component.phaseEnd) {
