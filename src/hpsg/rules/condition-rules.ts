@@ -4,7 +4,7 @@ import { CALENDAR_EXCLUSION_TOKENS } from "../lexical-classes";
 import { medicationGuardLeadLexeme } from "../../medication-condition";
 import { registeredActivityDayAt, isProceduralInstructionFrame } from "./instruction-rules";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
-import { frameActionDefinition } from "../../instruction-graph";
+import { frameActionDefinition, parseQuantityArgument } from "../../instruction-graph";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, MedicationCondition, ParseOptions } from "../../types";
 import {
@@ -37,7 +37,6 @@ import {
   tokensAvailable,
   rangeFromTokens,
   medicationGuardForContext,
-  medicationAmountAt,
   maximumDosePerPeriodAt,
   maximumCountLeadAt,
   normalizeTokenLower,
@@ -501,17 +500,30 @@ function withholdingDoseTarget(
   // Wider, earlier nominals own their complete event phrase before overlapping
   // Time arguments can contribute a less-specific token from the same source.
   nominalSpans.sort((a, b) => a.start - b.start || b.end - a.end);
-  const eventTokens = new Set<number>();
+  const qualifierTokens = new Set<number>();
   const words = context.tokens.map(normalizeTokenLower);
-  const quantityContext = { tokens: context.tokens, options: context.options };
   for (const span of nominalSpans) {
     let selector: typeof target | undefined;
-    for (let index = 0; index < context.tokens.length; index++) {
+    const start = context.tokens.findIndex(token => token.sourceStart >= span.start);
+    if (start < 0) continue;
+    let end = start;
+    while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
+    // An action's typed amount licenses quantity ownership in its nominal.
+    // Without that license, a dotted clock keeps its existing temporal meaning.
+    // Resolve each amount once with the action quantity owner; its source span
+    // stays with the same selector as its clock/site qualifiers.
+    let amount = target.dose && span.allowsSite
+      ? parseQuantityArgument(context.tokens, start, end, context.state.input, 0, context.options)
+      : undefined;
+    for (let index = start; index < end; index++) {
       const token = context.tokens[index];
-      if (token.sourceStart < span.start || token.sourceEnd > span.end || eventTokens.has(index)) continue;
-      const amount = target.dose && medicationAmountAt(quantityContext, index);
-      if (amount && context.tokens[amount.end - 1].sourceEnd <= span.end) {
-        index = amount.end - 1;
+      if (amount?.span && token.sourceStart >= amount.span.end)
+        amount = parseQuantityArgument(context.tokens, index, end, context.state.input, 0, context.options);
+      if (qualifierTokens.has(index)) continue;
+      if (amount?.span && token.sourceStart >= amount.span.start && token.sourceEnd <= amount.span.end) {
+        if (!selector) selectors.push(selector = {});
+        selector.dose = amount.quantity;
+        qualifierTokens.add(index);
         continue;
       }
       const word = words[index];
@@ -542,7 +554,7 @@ function withholdingDoseTarget(
         if (!selector) selectors.push(selector = {});
         if (!selector.timeOfDay) selector.timeOfDay = [];
         if (selector.timeOfDay.indexOf(clock.value) < 0) selector.timeOfDay.push(clock.value);
-        for (let offset = 0; offset < clock.tokens.length; offset++) eventTokens.add(index + offset);
+        for (let offset = 0; offset < clock.tokens.length; offset++) qualifierTokens.add(index + offset);
         continue;
       }
       const meridiemRange = DOSE_TARGET_MERIDIEM_CLOCK_RANGES.get(word);
@@ -558,7 +570,7 @@ function withholdingDoseTarget(
       const event = resolveEventTimingExpression(words, index, eventEnd);
       if (!event) continue;
       if (!selector) selectors.push(selector = {});
-      for (let offset = 0; offset < event.length; offset++) eventTokens.add(index + offset);
+      for (let offset = 0; offset < event.length; offset++) qualifierTokens.add(index + offset);
       const members = doseTargetEventFamily(event.timing);
       const clockRange = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event.timing);
       if (clockRange) {
@@ -578,6 +590,15 @@ function withholdingDoseTarget(
     singleSite = selector.site;
   }
   if (!target.site && siteCount === 1) target.site = singleSite;
+  let doseCount = 0, singleDose: typeof target.dose;
+  for (const selector of selectors) if (selector.dose) {
+    doseCount++;
+    singleDose = selector.dose;
+  }
+  // One amount may qualify coordinated times. Independently quantified slots
+  // keep their own amounts; the first must not prefilter the other members.
+  if (doseCount === 1) target.dose = singleDose;
+  else if (doseCount > 1) delete target.dose;
   if (selectors.length > 1) {
     for (const selector of selectors) {
       selector.site ??= target.site;

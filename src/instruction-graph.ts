@@ -942,7 +942,7 @@ function instructionQuantityUnitAt(
   return undefined;
 }
 
-function parseQuantityArgument(
+export function parseQuantityArgument(
   parts: Lexeme[],
   start: number,
   endExclusive: number,

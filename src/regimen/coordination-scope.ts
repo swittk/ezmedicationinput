@@ -1633,7 +1633,8 @@ export function scopeMedicationConditionTargets(
         administrations += unexpandedAdministrationTargets(states[index].clauses)?.length ?? 1;
         selected.push(index);
       }
-      if (!selected.length && (member.dose || member.site)) continue;
+      // Selection is complete across the related regimen. A missing dose or
+      // site target is unresolved just like a missing named clock.
       // A pair of clocks and a pair of conjunctive sites are alternative
       // antecedents of 'both', not a multiplied Cartesian administration count.
       if (!selected.length) {
@@ -1681,7 +1682,10 @@ export function scopeMedicationConditionTargets(
         delete clinical.condition;
         delete clinical.calendarDayCondition;
       }
-      donor.primaryClause.patientInstruction = donor.primaryClause.patientInstruction ?? donor.input;
+      // A complete action graph already retains the authored warning.
+      // Whole-clause fallback would repeat its standing administration too.
+      if (!donor.primaryClause.instructionGraph?.coverage?.complete)
+        donor.primaryClause.patientInstruction = donor.primaryClause.patientInstruction ?? donor.input;
       continue;
     }
     if (predicate) {

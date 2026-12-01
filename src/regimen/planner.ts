@@ -663,10 +663,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   {
     let frames: AdviceFrame[] | undefined;
     for (const site of sites) {
-      if (site.kind !== 'adjacent-dose' && !(site.kind === 'coordination' &&
-          clockEnd(tokens, site.rightIndex, options) !== undefined)) continue;
-      // A clock inside the same prohibited object's coordinated nominal
-      // remains its qualifier, not a new positive dosage.
+      if (site.kind !== 'adjacent-dose' && site.kind !== 'coordination') continue;
+      // A clock or amount inside the same prohibited object's coordinated
+      // nominal remains its qualifier, not a new positive dosage.
       const owner = (frames ??= evidence.actions(0, input.length)).find(frame => {
         const definition = frameActionDefinition(frame, options);
         return (frame.polarity === AdvicePolarity.Negate ||
@@ -698,6 +697,11 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         claim.kind === 'procedural-argument' &&
         claim.start === owner.span.start && claim.end === ownerEnd
       )) continue;
+      if (site.kind === 'coordination' &&
+          clockEnd(tokens, site.rightIndex, options) === undefined) {
+        const right = evidence.probe(tokens[site.rightIndex]?.sourceStart ?? ownerEnd, ownerEnd);
+        if (!right.hasDose || right.method) continue;
+      }
       claims.push({
         id: 'typed-procedural-complement:' + owner.span.start + ':' + ownerEnd,
         kind: 'procedural-argument',

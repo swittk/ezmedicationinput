@@ -7451,3 +7451,166 @@ describe("independently qualified withholding dose slots", () => {
     expect(parsed.input).toBe(source);
   });
 });
+
+
+describe("unmatched nominal condition target retention", () => {
+  const warning = "Unresolved medication-condition target: confirm which administration the instruction refers to.";
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const forms = (parsed: ReturnType<typeof parsePublicSig>) => [
+    parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))
+  ];
+  const at = (clock: string) => "2027-01-01T" + clock + ":00+00:00";
+
+  it.each([
+    { sourceDose: "10 mg", namedDose: "5 mg", value: 10, targetValue: 5, targetUnit: "mg" },
+    { sourceDose: "5 mg", namedDose: "5 mL", value: 5, targetValue: 5, targetUnit: "mL" }
+  ])("retains an unmatched $namedDose target without applying it to $sourceDose", ({ sourceDose, namedDose, value, targetValue, targetUnit }) => {
+    const source = "Take " + sourceDose + " at 08:00 daily; hold the " + namedDose + " dose if INR > 3.";
+    const parsed = parsePublicSig(source);
+    expect(parsed.warnings.filter(value => value === warning)).toHaveLength(1);
+    const clause = parsed.meta.canonical.clauses.find(item => item.clinicalAdjuncts?.conditionTarget)!;
+    expect(clause.clinicalAdjuncts?.conditionTarget).toMatchObject({
+      dose: { value: targetValue, unit: targetUnit },
+      condition: { kind: "not", condition: { kind: "measurement", name: "inr", operation: "gt", value: 3 } }
+    });
+    expect(clause.clinicalAdjuncts?.condition).toBeUndefined();
+    expect(clause.patientInstruction).toContain("hold the " + namedDose + " dose if INR > 3");
+    for (const input of forms(parsed)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toBeUndefined();
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value, unit: "mg" });
+      const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+        evaluateMedicationCondition(condition, { inr: 4 });
+      expect(nextDueDoses(input, { ...query, evaluateCondition })[0]).toBe(at("08:00"));
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d", evaluateCondition }))
+        .toMatchObject({ totalUnits: value, unit: "mg" });
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toContain(namedDose);
+      expect(preview.toLowerCase()).toContain("inr > 3");
+    }
+  });
+
+  it("retains an unmatched named anatomical target without withholding another site", () => {
+    const source = "Instill 1 drop in the left eye at 08:00 daily; if itchy, withhold the right eye drops.";
+    const parsed = parsePublicSig(source);
+    expect(parsed.warnings.filter(value => value === warning)).toHaveLength(1);
+    const target = parsed.meta.canonical.clauses.find(item => item.clinicalAdjuncts?.conditionTarget)?.clinicalAdjuncts?.conditionTarget;
+    expect(target?.site?.text).toContain("right eye");
+    expect(target?.condition).toMatchObject({ kind: "not", condition: { kind: "state", name: "itchy", expected: true } });
+    for (const input of forms(parsed)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toBeUndefined();
+      const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+        evaluateMedicationCondition(condition, { itchy: true });
+      expect(nextDueDoses(input, { ...query, evaluateCondition })[0]).toBe(at("08:00"));
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d", evaluateCondition }))
+        .toMatchObject({ totalUnits: 1, unit: "drop" });
+    }
+  });
+
+  it("does not warn about an unrelated dose after the named dose binds", () => {
+    const parsed = parsePublicSig("Take 5 mg at 08:00 and 10 mg at 20:00 daily; hold the 5 mg dose if INR > 3.");
+    expect(parsed.warnings).not.toContain(warning);
+    for (const input of forms(parsed)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.find(member => member.amounts?.[0].quantity?.value === 5)?.predicate)
+        .toMatchObject({ kind: "not", condition: { kind: "measurement", name: "inr", value: 3 } });
+      expect(members.find(member => member.amounts?.[0].quantity?.value === 10)?.predicate).toBeUndefined();
+      for (const inr of [2, 4]) {
+        const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { inr });
+        expect(nextDueDoses(input, { ...query, evaluateCondition }).filter(value => value.startsWith("2027-01-01")))
+          .toEqual(inr > 3 ? [at("20:00")] : [at("08:00"), at("20:00")]);
+        expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d", evaluateCondition }).totalUnits)
+          .toBe(inr > 3 ? 10 : 15);
+      }
+    }
+  });
+
+  it("binds an equivalent converted amount without an unresolved warning", () => {
+    const parsed = parsePublicSig("Take 10 mg at 08:00 daily; hold the 0.01 g dose if INR > 3.");
+    expect(parsed.warnings).not.toContain(warning);
+    for (const input of forms(parsed)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mg" });
+      expect(members[0].predicate).toMatchObject({ kind: "not", condition: { name: "inr", value: 3 } });
+      const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { inr: 4 });
+      expect(nextDueDoses(input, { ...query, evaluateCondition })).toEqual([]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d", evaluateCondition }).totalUnits).toBe(0);
+    }
+  });
+
+  it("reports a missing group member while retaining its correctly bound dose", () => {
+    const source = "Take 5 mg at 08:00 and 10 mg at 20:00 daily; if INR > 3, hold the 5 mg dose and hold the 20 mg dose.";
+    const parsed = parsePublicSig(source);
+    expect(parsed.warnings.filter(value => value === warning)).toHaveLength(1);
+    for (const input of forms(parsed)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.find(member => member.amounts?.[0].quantity?.value === 5)?.predicate)
+        .toMatchObject({ kind: "not", condition: { name: "inr", value: 3 } });
+      expect(members.find(member => member.amounts?.[0].quantity?.value === 10)?.predicate).toBeUndefined();
+      const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { inr: 4 });
+      expect(nextDueDoses(input, { ...query, evaluateCondition }).filter(value => value.startsWith("2027-01-01"))).toEqual([at("20:00")]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d", evaluateCondition }).totalUnits).toBe(10);
+    }
+  });
+});
+
+describe("coordinated numeric withholding dose slots", () => {
+  const standing = "Take 5 mL at 08:00 and 10 mL at 20:00 daily for 2 days. ";
+  const query = { orderedAt: "2026-12-04T00:00:00Z", from: "2026-12-04T00:00:00Z",
+    timeZone: "UTC", limit: 8, durationValue: 2, durationUnit: "d" as const };
+  const expectedDue = ["2026-12-04T08:00:00+00:00", "2026-12-04T20:00:00+00:00",
+    "2026-12-05T08:00:00+00:00", "2026-12-05T20:00:00+00:00"];
+  const warning = "Unresolved medication-condition target: confirm which administration the instruction refers to.";
+  it("shares one authored amount across coordinated named times", () => {
+    const parsed = parsePublicSig("Take 5 mL at 08:00 and 20:00 daily for 2 days. " +
+      "If dizzy, do not take the 5 mL morning and evening doses.");
+    expect(parsed.warnings).not.toContain(warning);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      for (const dizzy of [false, true]) {
+        const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { dizzy });
+        expect(nextDueDoses(input, { ...query, evaluateCondition })).toEqual(dizzy ? [] : expectedDue);
+        expect(calculateTotalUnits({ dosage: input, ...query, evaluateCondition }))
+          .toMatchObject({ totalUnits: dizzy ? 0 : 20, unit: "mL" });
+      }
+    }
+  });
+  it.each([
+    ["the 5-mL morning dose and the 10-mL evening dose", true],
+    ["the 5 mL morning dose and the 10 mL evening dose", true],
+    ["the 10-mL evening dose and the 5-mL morning dose", true],
+    ["the 5-mL evening dose and the 10-mL morning dose", false],
+    ["the 5-mL morning dose, and do not take the 10-mL evening dose", true]
+  ] as const)("preserves paired amounts and times in %s", (target, matches) => {
+    const source = standing + "If dizzy, do not take " + target + ".";
+    const parsed = parsePublicSig(source);
+    if (matches) expect(parsed.warnings).not.toContain(warning);
+    else expect(parsed.warnings.filter(value => value === warning)).toHaveLength(1);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => ({
+        quantity: member.amounts?.[0].quantity,
+        clocks: member.schedule?.recurrence?.clocks,
+        guarded: Boolean(member.predicate)
+      }))).toMatchObject([
+        { quantity: { value: 5, unit: "mL" }, clocks: ["08:00:00"], guarded: matches },
+        { quantity: { value: 10, unit: "mL" }, clocks: ["20:00:00"], guarded: matches }
+      ]);
+      for (const dizzy of [false, true]) {
+        const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { dizzy });
+        expect(nextDueDoses(input, { ...query, evaluateCondition }))
+          .toEqual(dizzy && matches ? [] : expectedDue);
+        expect(calculateTotalUnits({ dosage: input, ...query, evaluateCondition }))
+          .toMatchObject({ totalUnits: dizzy && matches ? 0 : 30, unit: "mL" });
+      }
+    }
+    expect(parsed.input).toBe(source);
+  });
+});
