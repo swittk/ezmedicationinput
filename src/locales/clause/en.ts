@@ -24,7 +24,7 @@ import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimaryS
 import { resolveBodySitePhrase, realizeBodySiteRestriction } from "../../body-site-grammar";
 import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
-import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
+import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
 import { scheduleOf, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 
@@ -724,7 +724,10 @@ function renderSpatialSiteEnglish(
 }
 
 /** Complete authored wording stays intact; an omitted coded site remains visible. */
-function realizeGeneratedPrnReasonEnglish(reason: CanonicalPrnReasonExpr, localizedText: string | undefined): string | undefined {
+function realizeGeneratedPrnReasonEnglish(
+  reason: CanonicalPrnReasonExpr, localizedText: string | undefined,
+  renderedSiteText?: string, renderedSiteCoding?: FhirCoding
+): string | undefined {
   const coding = reason.coding;
   const system = coding?.system ?? SNOMED_SYSTEM;
   const findingSite = system === SNOMED_SYSTEM ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
@@ -753,7 +756,9 @@ function realizeGeneratedPrnReasonEnglish(reason: CanonicalPrnReasonExpr, locali
       if (target && lead) site = `${lead} ${target}`;
     }
   }
-  if (!site && findingSite) {
+  if (!site && findingSite && !(renderedSiteText && bodySiteWordingIncludesTarget(
+    renderedSiteText, { system: SNOMED_SYSTEM, code: findingSite.siteCode }, renderedSiteCoding
+  ))) {
     const target = getBodySiteText({ system: SNOMED_SYSTEM, code: findingSite.siteCode });
     if (target) site = `at ${target}`;
   }
@@ -984,8 +989,11 @@ function shouldSuppressRoutePhrase(
   }
 }
 
-function realizeTriggeredPrnReasonEnglish(reason: CanonicalPrnReasonExpr, localizedText: string | undefined): string | undefined {
-  const text = realizeGeneratedPrnReasonEnglish(reason, localizedText);
+function realizeTriggeredPrnReasonEnglish(
+  reason: CanonicalPrnReasonExpr, localizedText: string | undefined,
+  renderedSiteText?: string, renderedSiteCoding?: FhirCoding
+): string | undefined {
+  const text = realizeGeneratedPrnReasonEnglish(reason, localizedText, renderedSiteText, renderedSiteCoding);
   if (reason.triggerPhase === "onset")
     return text ? "at onset of " + text : "as needed (onset reason needs review)";
   return text ? "as needed for " + text : undefined;
@@ -1018,10 +1026,8 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   } else if (routeText) {
     parts.push(routeText);
   }
-  if (clause.site) {
-    const site = formatSite(clause, resolveRouteGrammar(clause), false, words);
-    if (site) parts.push(site);
-  }
+  const sitePart = clause.site ? formatSite(clause, resolveRouteGrammar(clause), false, words) : undefined;
+  if (sitePart) parts.push(sitePart);
   if (schedule.period === undefined && schedule.periodMax !== undefined && schedule.periodUnit) {
     parts.push(describeFrequency(schedule, words)!);
   } else if (hasDailyRecurrenceAcrossClocks(schedule)) {
@@ -1140,7 +1146,8 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
       ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
       : clause.prn.reason?.triggerPhase === "onset";
     const reason = getLocalizedCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons, locale, undefined,
-      hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish);
+      (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
+        item, text, sitePart, clause.site?.coding));
     if (reason) {
       parts.push(hasOnset ? reason : `PRN ${reason}`);
     } else {
@@ -1256,7 +1263,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
     : clause.prn?.reason?.triggerPhase === "onset";
   const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, locale, undefined,
-    hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish);
+    (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
+        item, text, sitePart, clause.site?.coding));
   const asNeededPart = clause.prn?.enabled
     ? hasOnset ? reason : reason ? `as needed for ${reason}` : "as needed"
     : undefined;

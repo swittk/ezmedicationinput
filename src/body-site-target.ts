@@ -292,25 +292,35 @@ export function bodySiteTextWithInheritedLaterality(
     ? composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers) : lateralized ?? text;
 }
 
-/** A complete label can retain a registered site alias without repeating its
- * coded target. Broader wording does not discharge independent laterality. */
-export function bodySiteWordingIncludesTarget(text: string, coding: FhirCoding): boolean {
+function codingCoversWordingTarget(
+  candidate: FhirCoding, targetCode: string,
+  targetIdentity: ReturnType<typeof bodySiteSelectionIdentity>
+): boolean {
+  if (!candidate.code || codingSystemWithSnomedDefault(candidate) !== SNOMED_SYSTEM) return false;
+  if (candidate.code === targetCode) return true;
+  const candidateIdentity = bodySiteSelectionIdentity({ coding: candidate });
+  if (targetIdentity && candidateIdentity &&
+      targetIdentity.lateralityCode === candidateIdentity.lateralityCode &&
+      (targetIdentity.siteCode === candidateIdentity.siteCode ||
+        refinesBodySite(candidateIdentity.siteCode, targetIdentity.siteCode))) return true;
+  return !targetIdentity && refinesBodySite(candidate.code, targetCode);
+}
+
+/** A complete label or an independently rendered selected site can retain its
+ * coded target without repeating it. Broader wording retains independent laterality. */
+export function bodySiteWordingIncludesTarget(
+  text: string, coding: FhirCoding, selectedCoding?: FhirCoding
+): boolean {
   if (!coding.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return false;
+  const targetIdentity = bodySiteSelectionIdentity({ coding });
+  if (selectedCoding && codingCoversWordingTarget(selectedCoding, coding.code, targetIdentity)) return true;
   const wording = " " + normalizeBodySiteKey(text) + " ";
   const codedText = getBodySiteText(coding);
   if (codedText && wording.includes(" " + normalizeBodySiteKey(codedText) + " ")) return true;
-  const targetIdentity = bodySiteSelectionIdentity({ coding });
   for (const alias in DEFAULT_BODY_SITE_SNOMED) {
     if (!wording.includes(" " + alias + " ")) continue;
-    const definition = DEFAULT_BODY_SITE_SNOMED[alias], candidate = definition.coding;
-    if (!candidate?.code || codingSystemWithSnomedDefault(candidate) !== SNOMED_SYSTEM) continue;
-    if (candidate.code === coding.code) return true;
-    const candidateIdentity = bodySiteSelectionIdentity({ coding: candidate });
-    if (targetIdentity && candidateIdentity &&
-        targetIdentity.lateralityCode === candidateIdentity.lateralityCode &&
-        (targetIdentity.siteCode === candidateIdentity.siteCode ||
-          refinesBodySite(candidateIdentity.siteCode, targetIdentity.siteCode))) return true;
-    if (!targetIdentity && refinesBodySite(candidate.code, coding.code)) return true;
+    const candidate = DEFAULT_BODY_SITE_SNOMED[alias].coding;
+    if (candidate && codingCoversWordingTarget(candidate, coding.code, targetIdentity)) return true;
   }
   return false;
 }

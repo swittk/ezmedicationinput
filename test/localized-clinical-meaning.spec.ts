@@ -403,6 +403,71 @@ describe("reviewf0fd complete clinical wording", () => {
   });
 
   it.each([
+    ["left knee", "82169009", "82169009", "below the left knee", "severe pain", "below"],
+    ["left knee", "82169009", "82169009", "to the left knee", "severe pain", undefined],
+    ["left heel", "723606006", "22335008", "to the left heel", "severe pain", undefined],
+    ["foot", "56459004", "22335008", "to the foot", "severe pain at left foot", undefined],
+    ["right foot", "7769000", "22335008", "to the right foot", "severe pain at left foot", undefined],
+    ["left foot", "22335008", "723606006", "to the left foot", "severe pain at left heel", undefined],
+    ["left arm", "368208006", "82169009", "to the left arm", "severe pain at left knee", undefined]
+  ] as const)("composes the rendered %s site with coded PRN anatomy %s (%s)", (siteText, siteCode, findingCode, sitePhrase, expectedReason, relationText) => {
+    const site = { concept: {
+      text: siteText, coding: [{ system: SNOMED, code: siteCode }],
+      ...(relationText ? { extension: [buildBodySiteSpatialRelationExtension({
+        relationText, targetText: siteText, targetCoding: { system: SNOMED, code: siteCode }
+      })!] } : {})
+    } };
+    const reason = { text: "severe pain", coding: [{ system: SNOMED, code: "22253000:363698007=" + findingCode }] };
+    const source = wire({
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      route: { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] },
+      site, asNeeded: true, asNeededFor: [reason]
+    }), before = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const style of ["short", "long"] as const) {
+        const text = normalized(input, "en", style);
+        expect(text).toContain(expectedReason);
+        expect(text.split(sitePhrase)).toHaveLength(2);
+        if (expectedReason === "severe pain") expect(text).not.toContain("severe pain at ");
+      }
+      const projected = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(projected.site).toEqual(site);
+      expect(projected.asNeededFor).toEqual([reason]);
+    }
+    expect(JSON.stringify(source)).toBe(before);
+  });
+
+  it("retains independently authored PRN and administration relations to the same anatomy", () => {
+    const coding = { system: SNOMED, code: "82169009" };
+    const site = { concept: { text: "left knee", coding: [coding],
+      extension: [buildBodySiteSpatialRelationExtension({
+        relationText: "above", targetText: "left knee", targetCoding: coding
+      })!] } };
+    const reason = { text: "severe pain",
+      coding: [{ system: SNOMED, code: "22253000:363698007=82169009" }],
+      extension: [buildBodySiteSpatialRelationExtension({
+        relationText: "below", targetText: "left knee", targetCoding: coding
+      })!]
+    };
+    const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      route: { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] },
+      site, asNeeded: true, asNeededFor: [reason]
+    }), before = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const style of ["short", "long"] as const) {
+        const text = normalized(input, "en", style);
+        expect(text).toContain("severe pain below the left knee");
+        expect(text.split("above the left knee")).toHaveLength(2);
+        expect(text.split("below the left knee")).toHaveLength(2);
+      }
+      const projected = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(projected.site).toEqual(site);
+      expect(projected.asNeededFor).toEqual([reason]);
+    }
+    expect(JSON.stringify(source)).toBe(before);
+  });
+
+  it.each([
     ["severe pain", "72696002", "severe pain at knee"],
     ["severe knee pain", "72696002", "severe knee pain"],
     ["pain in the knee", "72696002", "pain in the knee"],
