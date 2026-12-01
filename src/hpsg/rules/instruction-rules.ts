@@ -9,7 +9,8 @@ import { listMedicationInstructionConcepts, medicationInstructionConceptCodings,
 import {
   getAdviceRelationRealizations,
   resolveActionRelationSurface,
-  relationHasGrammarFeature
+  relationHasGrammarFeature,
+  relationHasSemanticClass
 } from "../../relation-terminology";
 import { composeLocalizedRecords } from "../../localization";
 import { joinLocalizedTokens } from "../../locale-realization";
@@ -473,15 +474,19 @@ function instructionStartIsLicensed(
   // number-word is analyzed separately as medication timing. Ordinary advice
   // without a quantity retains the existing coordinated-warning pathway.
   if (ownedByProcedure) return false;
-  const enclosedByProcedure = Boolean(token && frames.some((frame) => {
+  const enclosedByTypedArgument = Boolean(token && frames.some((frame) => {
     if (frame.span.start >= token.sourceStart || token.sourceEnd > frame.span.end) return false;
     if (frame.polarity === AdvicePolarity.Negate) return false;
-    return frameActionDefinition(frame, context.options)?.procedural === true;
+    const definition = frameActionDefinition(frame, context.options);
+    return definition?.procedural === true || definition && !definition.procedural &&
+      relationHasSemanticClass(resolveActionRelationSurface(lower), "locative") &&
+      frame.args.some(argument => argument.role === AdviceArgumentRole.Site);
   }));
   // A comma inside an already-composed procedural argument cannot make
   // that argument's homographic noun a second directive ("before food,
-  // drink, or other medicines" is not an instruction to drink).
-  if (enclosedByProcedure) return false;
+  // drink, or other medicines" is not an instruction to drink). A selected
+  // primary's locative Site likewise remains its typed complement.
+  if (enclosedByTypedArgument) return false;
   if (hasLeadingSeparator) return true;
   const previous = context.tokens[start - 1];
   const previousLower = previous ? normalizeTokenLower(previous) : "";
@@ -815,6 +820,7 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   if (!lead || context.state.consumed.has(lead.index)) return undefined;
   const relation = resolveActionRelationSurface(normalizeTokenLower(lead));
   if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
+  if (actionEventRelationAt(context, start)) return undefined;
   let activityStart = start + 1;
   const article = context.tokens[activityStart];
   if (article && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(article))) activityStart += 1;

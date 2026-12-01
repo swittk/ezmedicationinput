@@ -318,6 +318,11 @@ export function sourceRangeAttachmentClass(
     // administration explicitly supplies another site. Otherwise the existing
     // standalone/shared-site interpretation remains available.
     if (!enclosing.args.some(arg => arg.quantity)) {
+      // An explicit BEFORE/AFTER event link keeps the hygiene action local;
+      // its following medication event owns its own dose or anatomical site.
+      const link = context.tokens.findIndex(token => token.sourceStart >= enclosing!.span.end &&
+        !context.state.input.slice(enclosing!.span.end, token.sourceStart).trim());
+      if (link >= 0 && actionEventRelationAt(context, link)) return "procedure";
       for (const following of frames) {
         if (following.span.start < enclosing.span.end || following.polarity === AdvicePolarity.Negate ||
             !following.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) ||
@@ -375,6 +380,11 @@ export function actionEventRelationAt(context: HpsgClauseContext, index: number)
     !context.state.input.slice(frame.span.end, token.sourceStart).trim());
   const right = frames.find(frame => frame.span.start >= token.sourceEnd &&
     !context.state.input.slice(token.sourceEnd, frame.span.start).trim());
-  if (!left || !right || !right.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)) return undefined;
+  if (!left || !right) return undefined;
+  const ownsAmount = right.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
+  const definition = frameActionDefinition(right, context.options);
+  const ownsSite = definition && !definition.procedural &&
+    right.args.some(arg => arg.role === AdviceArgumentRole.Site);
+  if (!ownsAmount && !ownsSite) return undefined;
   return relation;
 }

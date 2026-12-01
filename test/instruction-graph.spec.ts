@@ -10787,3 +10787,126 @@ describe("dose-defining quantified rinse complement", () => {
     expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Substance)?.quantity).toMatchObject({ value: 200, unit: "mL" });
   });
 });
+
+
+describe("composition hygiene and administration ownership", () => {
+  it.each([
+    ["Wash hands after applying cream to left arm twice daily", "wash", "apply", undefined],
+    ["Wash hands after applying 1 FTU to left arm twice daily", "wash", "apply", { value: 1, unit: "FTU" }],
+    ["ล้างมือหลังทายาที่แขนซ้าย วันละ 2 ครั้ง", "wash", "apply", undefined],
+    ["ล้างมือ หลัง ทายาที่แขนซ้าย วันละ 2 ครั้ง", "wash", "apply", undefined],
+    ["ทายาที่แขนซ้าย วันละ 2 ครั้ง ล้างมือหลังทา", "wash", "apply", undefined],
+    ["Rinse mouth after inhaling 2 puffs twice daily", "rinse_mouth", "inhale", { value: 2, unit: "puff" }],
+    ["บ้วนปากหลังสูดยา 2 พัฟ วันละ 2 ครั้ง", "rinse_mouth", "inhale", { value: 2, unit: "puff" }],
+    ["บ้วนปาก หลัง สูดยา 2 พัฟ วันละ 2 ครั้ง", "rinse_mouth", "inhale", { value: 2, unit: "puff" }]
+  ] as const)("keeps each action's site, quantity and sequence: %s", (source, procedure, administration, dose) => {
+    const parsed = parsePublicSig(source);
+    const clauses = parsed.meta.canonical.clauses;
+    const methodCode = administration === "apply" ? "738991002" : "740666001";
+    const clause = clauses.find(candidate => candidate.method?.coding?.code === methodCode)!;
+    expect(clause).toBeDefined();
+    const graph = clause.instructionGraph!;
+    expect(graph.actions.map(action => action.predicate.lemma)).toContain(procedure);
+    const primary = graph.primaryOwnership?.administrationActionIndex;
+    if (primary !== undefined) expect(graph.actions[primary].predicate.lemma).toBe(administration);
+    expect(graph.primaryAdministrationSpan).toBeDefined();
+    expect(clause.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(clause.dose).toEqual(dose);
+    const adjunct = graph.actions.find(action => action.predicate.lemma === procedure)!;
+    expect(adjunct.args.some(arg => arg.role === AdviceArgumentRole.Amount)).toBe(false);
+    if (procedure === "wash") {
+      expect(adjunct.args.find(arg => arg.role === AdviceArgumentRole.Site)?.text).toMatch(/hands|มือ/u);
+      expect(clause.site?.text).toMatch(/left arm|แขนซ้าย/u);
+    }
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const before = JSON.stringify(input);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (procedure === "wash") {
+        expect(en).toMatch(/wash (?:the )?hands?/i);
+        expect(en).not.toMatch(/wash left arm/i);
+        expect(th).toContain("ล้างมือ");
+        expect(th).not.toContain("ล้างแขนซ้าย");
+        expect(en.toLowerCase().indexOf("apply")).toBeLessThan(en.toLowerCase().indexOf("wash"));
+        if (dose) expect(en).toMatch(/1 FTU/i);
+      } else {
+        expect(en).toMatch(/Inhale 2 puffs/);
+        expect(en.indexOf("Inhale")).toBeLessThan(en.toLowerCase().indexOf("rinse mouth"));
+        expect(th.indexOf("สูด")).toBeLessThan(th.indexOf("บ้วนปาก"));
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps a nested anatomical complement out of generic instruction fallback", () => {
+    const parsed = parsePublicSig("apply 1 FTU to lesion on back of left hand bid");
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause.dose).toMatchObject({ value: 1, unit: "FTU" });
+    expect(clause.site?.text).toContain("lesion");
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const display = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(display).toMatch(/1 FTU/i);
+      expect(display).toMatch(/lesion/i);
+      expect(display).toMatch(/back of (?:the )?left hand/i);
+      expect(display).not.toMatch(/take on/i);
+    }
+  });
+
+  it("keeps a standalone wash administration and a bare activity complement", () => {
+    const primary = parsePublicSig("Wash left arm twice daily").meta.canonical.clauses[0];
+    expect(primary.method?.coding?.code).toBe("785900008");
+    expect(primary.site?.text).toContain("left arm");
+    const actions = parseInstructionActions("Wash hands after application");
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
+    expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Site)?.text).toBe("hands");
+    expect(realizeInstructionAction(actions[0], "en")).toMatch(/Wash hands after application/i);
+  });
+});
+
+describe("composition independent preparation before reordered primary", () => {
+  it.each(["source", "then", "after"] as const)("retains %s preparation order through fresh graph interchange", ordering => {
+    const graph: CanonicalInstructionGraph = {
+      sourceText: "rinse mouth; shake inhaler; inhale 2 puffs", sourceLocale: "en",
+      primaryAdministrationSpan: { start: 28, end: 42 }, primaryOwnership: { administrationActionIndex: 2 },
+      actions: [
+        { force: AdviceForce.Instruction, predicate: { lemma: "rinse", display: "Rinse",
+          i18n: { en: "Rinse", th: "บ้วน" }, semanticClass: "hygiene", realizer: "site-relation" },
+          args: [{ role: AdviceArgumentRole.Site, text: "mouth", normalized: "mouth", conceptId: "mouth",
+            i18n: { en: "mouth", th: "ปาก" } }], span: { start: 0, end: 11 }, sourceText: "rinse mouth", sequenceIndex: 0 },
+        { force: AdviceForce.Instruction, predicate: { lemma: "shake", display: "Shake",
+          i18n: { en: "Shake", th: "เขย่า" }, semanticClass: "preparation" },
+          args: [{ role: AdviceArgumentRole.Object, text: "inhaler", normalized: "inhaler", conceptId: "inhaler",
+            i18n: { en: "inhaler", th: "เครื่องพ่นยา" } }], span: { start: 13, end: 26 }, sourceText: "shake inhaler", sequenceIndex: 1 },
+        { force: AdviceForce.Instruction, predicate: { lemma: "inhale", display: "Inhale",
+          i18n: { en: "Inhale", th: "สูด" }, semanticClass: "administration" },
+          args: [{ role: AdviceArgumentRole.Amount, text: "2 puffs", quantity: { value: 2, unit: "puff" } }],
+          span: { start: 28, end: 42 }, sourceText: "inhale 2 puffs", sequenceIndex: 2 }
+      ],
+      relations: [
+        { kind: AdviceRelation.After, fromActionIndex: 0, toActionIndex: 2, text: "after" },
+        ...(ordering === "source" ? [] : [{ kind: ordering === "then" ? AdviceRelation.Then : AdviceRelation.After,
+          fromActionIndex: 1, toActionIndex: 2, text: ordering }])
+      ]
+    };
+    const pre = realizeInstructionGraph(graph, "en", { position: "pre" });
+    expect(pre).toBe(ordering === "after" ? undefined : "Shake inhaler");
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 2, unit: "puff" } }],
+      route: { coding: [{ system: "http://snomed.info/sct", code: "447694001" }] },
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: "d" } },
+      extension: [buildInstructionGraphExtension(graph)!] };
+    for (const input of [row, toDosageDetails([row]), importCanonicalCourse(row)]) {
+      const before = JSON.stringify(input);
+      for (const locale of ["en", "th"]) {
+        const display = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const shake = display.toLowerCase().indexOf(locale === "en" ? "shake" : "เขย่า");
+        const inhale = display.toLowerCase().indexOf(locale === "en" ? "inhale" : "สูด");
+        const rinse = display.toLowerCase().indexOf(locale === "en" ? "rinse" : "บ้วน");
+        expect(shake).toBeGreaterThanOrEqual(0);
+        expect(rinse).toBeGreaterThan(inhale);
+        if (ordering === "after") expect(shake).toBeGreaterThan(inhale);
+        else expect(shake).toBeLessThan(inhale);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

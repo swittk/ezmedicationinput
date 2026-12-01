@@ -310,11 +310,25 @@ export function actionMatchAt(
         if (governingRelation) {
           const argument = parts[index + length];
           const unit = parts[index + length + 1];
-          const explicitAdministration = !definition.procedural && definition.acceptsAmount &&
+          let explicitAdministration = Boolean(!definition.procedural && definition.acceptsAmount &&
             argument && (argument.kind === "NUMBER" || argument.kind === "NUMBER_RANGE") &&
-            unit && normalizeUnit(key(unit), options);
-          // A bare activity remains a relational argument. A medication
-          // head with its own amount is an event daughter with local valence.
+            unit && normalizeUnit(key(unit), options));
+          // A doseless medication head can own an explicit anatomical target.
+          // Reuse the selected locative-site owner within this action's bounds;
+          // a bare activity still remains the governing frame's argument.
+          if (!explicitAdministration && !definition.procedural) {
+            for (let end = index + length + 1; end <= parts.length; end += 1) {
+              const tail = key(parts[end - 1]);
+              const relation = resolveActionRelationSurface(tail);
+              if (/^[,;.!?]$/u.test(tail) || ACTION_SEQUENCE_MARKERS.has(tail) ||
+                  resolveMedicationInstructionAction(tail, options) ||
+                  relation && !relationHasSemanticClass(relation, "locative")) break;
+              if (actionHasResolvedLocativeSiteBefore(parts, index, end, options)) {
+                explicitAdministration = true;
+                break;
+              }
+            }
+          }
           if (!explicitAdministration) continue;
         }
         const first = parts[index];
@@ -6993,8 +7007,8 @@ function realizeInstructionGraphInternal(
     let reachedPrimary = false;
     if (primaryGroup) temporalBeforePrimary = new Set();
     nodes.length = 0;
-    for (const group of groups) {
-      if (visited.has(group)) continue;
+    const emitGroup = (group: Group): void => {
+      if (visited.has(group)) return;
       visited.add(group);
       const pending = [{ group, next: 0 }];
       while (pending.length) {
@@ -7013,7 +7027,20 @@ function realizeInstructionGraphInternal(
         nodes.push(...current.group.nodes);
         pending.pop();
       }
+    };
+    if (primaryGroup) {
+      // A source-earlier independent preparation stays before the primary.
+      // Do not let an earlier AFTER daughter pull the primary ahead of it.
+      // Explicit paths from the primary still place their targets after it.
+      const primaryStart = graph.actions[primaryAction].span.start;
+      for (const group of groups) {
+        const start = group.actionIndex === undefined ? group.start : graph.actions[group.actionIndex].span.start;
+        if (group !== primaryGroup && start < primaryStart &&
+            (group.actionIndex === undefined || temporalOrder.compare(primaryAction, group.actionIndex) >= 0))
+          emitGroup(group);
+      }
     }
+    for (const group of groups) emitGroup(group);
   }
   let output = "";
   let previous: typeof nodes[number] | undefined;

@@ -1256,7 +1256,9 @@
       },
       "aliases": [
         "apply",
+        "applying",
         "ทา",
+        "ทายา",
         "stick",
         "stick patch"
       ],
@@ -1463,7 +1465,8 @@
       "aliases": [
         "inhale",
         "inhaling",
-        "สูด"
+        "สูด",
+        "สูดยา"
       ],
       "procedural": false,
       "externalCodings": [
