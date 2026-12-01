@@ -3328,9 +3328,10 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
   if (EVENT_TIMING_TOKENS[lower]) return !isNegatedEventComplement(context.tokens, index, context.state.consumed) &&
     !qualifiedEventAdviceAt(context, index);
   if (monthlyOrdinalWeekdaySign(context, index)) return true;
-  // A licensed IN + measured interval locates the omitted-unit dose.
+  // A licensed leading relative interval locates the administration.
   // The existing timing sign still excludes procedure-owned durations.
-  if (lower === AdviceRelation.In && precedingLeadingRelativeAdministrationInterval(context, index + 1)) return true;
+  if ((lower === AdviceRelation.In || lower === AdviceRelation.After) &&
+      precedingLeadingRelativeAdministrationInterval(context, index + 1)) return true;
   // Reuse the same typed duration constituent as the clause chart. Generic
   // administration advice must not consume its FOR + amount prefix and leave
   // only the unit behind, while procedure-owned durations stay procedural.

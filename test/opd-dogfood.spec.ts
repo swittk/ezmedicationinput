@@ -6578,3 +6578,29 @@ describe("review490 temporal meaning and eligibility", () => {
     expect(row).toEqual(before);
   });
 });
+
+
+describe("explicit phase-relative infusion delays", () => {
+  it.each(["after 1 week", "1 week later"])("retains the phase-relative delay and infusion runtime: %s", prefix => {
+    const source = "Infuse 100 mL over 30 minutes, then " + prefix + ", infuse 50 mL over 30 minutes";
+    const parsed = parsePublicSig(source);
+    expect(parsed.input).toBe(source);
+    for (const dosage of [parsed.fhirNext, JSON.parse(JSON.stringify(parsed.fhir))]) {
+      const saved = structuredClone(dosage);
+      const course = importCanonicalCourse(dosage);
+      expect(course.instruction).toBe(source);
+      const first = course.stages[0].administrations[0], second = course.stages[1].administrations[0];
+      expect(first.schedule?.recurrence).toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+      expect(second.delayMinutes).toBe(10080);
+      expect(second.schedule?.recurrence).toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+      expect(second.amounts?.[0]).toMatchObject({
+        quantity: { value: 50, unit: "mL" },
+        rateRatio: { numerator: { value: 50, unit: "mL" }, denominator: { value: 30, unit: "min" } }
+      });
+      expect(nextDueDoses(dosage, { timeZone: "UTC", orderedAt: "2027-01-01T00:00:00Z",
+        from: "2027-01-01T00:00:00Z", limit: 2 }))
+        .toEqual(["2027-01-01T00:00:00+00:00", "2027-01-08T00:30:00+00:00"]);
+      expect(dosage).toEqual(saved);
+    }
+  });
+});
