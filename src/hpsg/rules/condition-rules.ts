@@ -657,6 +657,9 @@ function withholdingDoseTarget(
       selector.site ??= target.site;
       selector.dose ??= target.dose;
     }
+    // Shared anatomy has been donated to missing members. It must not also
+    // prefilter independently named sites carried by the member selectors.
+    if (siteCount) delete target.site;
     target.members = selectors;
   }
   return target;

@@ -7821,3 +7821,36 @@ describe("separate locatives preserve owned withholding selectors", () => {
     }
   });
 });
+
+describe("single locative preserves independent withholding sites", () => {
+  it("does not prefilter an independently owned site with a shared single-site target", () => {
+    const source = "Instill 1 drop in both eyes at 08:00 daily for 2 days; " +
+      "instill 2 drops in both eyes at 20:00 daily for 2 days; " +
+      "omit the 1 drop left-eye morning dose and the 2 drop evening dose in the right eye on Fridays.";
+    const parsed = parsePublicSig(source);
+    const query = { orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC", limit: 12 };
+    const due = [
+      "2026-01-01T08:00:00+00:00", "2026-01-01T08:00:00+00:00",
+      "2026-01-01T20:00:00+00:00", "2026-01-01T20:00:00+00:00",
+      "2026-01-02T08:00:00+00:00", "2026-01-02T20:00:00+00:00"
+    ];
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(4);
+      expect(members.map(member => ({
+        eye: member.target?.coding?.[0].code,
+        amount: member.amounts?.[0]?.quantity?.value,
+        clocks: member.schedule?.recurrence?.clocks,
+        held: Boolean(member.excludedWeekdays?.includes(FhirDayOfWeek.Friday))
+      }))).toEqual(expect.arrayContaining([
+        { eye: "1290031003", amount: 1, clocks: ["08:00:00"], held: true },
+        { eye: "1290032005", amount: 1, clocks: ["08:00:00"], held: false },
+        { eye: "1290031003", amount: 2, clocks: ["20:00:00"], held: false },
+        { eye: "1290032005", amount: 2, clocks: ["20:00:00"], held: true }
+      ]));
+      expect(nextDueDoses(input, query)).toEqual(due);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 9, unit: "drop" });
+    }
+  });
+});
