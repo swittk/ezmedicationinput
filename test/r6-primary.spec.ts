@@ -37,7 +37,7 @@ import {
   setDosageAlternativeChoice, buildDosageAlternativeChoiceStructureDefinition, conditionToR6
 } from "../src/dosage-course";
 
-import { COURSE_CYCLE_COUNT_EXTENSION_URL } from "../src/dosage-course";
+import { COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, PARALLEL_COMPONENT_PHASE_ORIGIN_URL } from "../src/dosage-course";
 import { DOSAGE_RECONCILIATION_SOURCE_URL, getQuantityComparator, quantityForR5, quantityFromR5, simpleQuantityForR5, quantityAnnotationExtensions } from "../src/fhir-quantity-operator";
 import { getDoseQuantityUnit } from "../src/maps";
 import { getPrimitiveTranslation, mergeTranslationPrimitiveElement } from "../src/fhir-translations";
@@ -10079,5 +10079,84 @@ describe("scoped track cycle wire membership", () => {
       expect(importCanonicalCourse(next.fhirNext).trackCycles).toStrictEqual(course.trackCycles);
     }
     expect(course).toStrictEqual(before);
+  });
+});
+
+describe("scoped track cycle primitive count companions", () => {
+  it.each([3, undefined])("retains the known or unresolved finite count with value %s", count => {
+    const countMarker: FhirR6Extension = { url: "count", ...(count !== undefined ? { valueInteger: count } : {}),
+      _valueInteger: { id: "local-count", extension: [count === undefined
+        ? { url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }
+        : { url: "urn:clinic:count-note", valueString: "Keep finite count annotation" }] } };
+    const input: FhirR6DosageInstruction = {
+      modifierExtension: [{ url: COURSE_TRACK_CYCLE_EXTENSION_URL, extension: [
+        { url: "interval", valueQuantity: { value: 14, unit: "days", code: "d", system: "http://unitsofmeasure.org" } },
+        { url: "sourceMember", valueInteger: 0 }, countMarker
+      ] }],
+      step: [{ component: [{
+        modifierExtension: [{ url: PARALLEL_COMPONENT_PHASE_ORIGIN_URL, extension: [{ url: "sourceMember", valueInteger: 0 }] }],
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"],
+          boundsDuration: { value: 7, unit: "days", code: "d", system: "http://unitsofmeasure.org" } } }
+      }] }]
+    };
+    const before = structuredClone(input), native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    const query = { orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC", limit: 1 };
+    for (const view of [input, native, projected.fhir, projected.fhirNext, toFhirR5Dosages(input)]) {
+      const current = importCanonicalCourse(view), roundtrip = projectCanonicalCourse(current).fhirNext;
+      const cycle = roundtrip.modifierExtension?.find(marker => marker.url === COURSE_TRACK_CYCLE_EXTENSION_URL);
+      expect(cycle?.extension?.find(child => child.url === "count")).toStrictEqual(countMarker);
+      expect(current.trackCycles?.[0].count).toBe(count);
+      expect(current.trackCycles?.[0].countUnresolved).toBe(count === undefined ? true : undefined);
+      expect(current.cycleCount).toBeUndefined();
+      expect(current.cycleCountUnresolved).toBeUndefined();
+      if (count === undefined) {
+        expect(() => nextDueDoses(view, query)).toThrow(expect.objectContaining({ code: "course-cycle-count-unresolved" }));
+        expect(() => calculateTotalUnits({ dosage: view, ...query, durationValue: 35, durationUnit: FhirPeriodUnit.Day }))
+          .toThrow(expect.objectContaining({ code: "course-cycle-count-unresolved" }));
+        expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" })).toContain("Unresolved cycle timing");
+      } else {
+        expect(nextDueDoses(view, query)).toEqual(["2026-01-01T08:00:00+00:00"]);
+        expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" })).not.toContain("Unresolved cycle timing");
+      }
+    }
+    expect(input).toStrictEqual(before);
+  });
+});
+
+describe("scoped track cycles with an authored root repetition", () => {
+  it("retains both scopes while reporting unresolved nested repetition", () => {
+    const input: FhirR6DosageInstruction = {
+      repeatCycle: { value: 60, unit: "days", code: "d", system: "http://unitsofmeasure.org" },
+      modifierExtension: [
+        { url: COURSE_CYCLE_COUNT_EXTENSION_URL, valueInteger: 2 },
+        { url: COURSE_TRACK_CYCLE_EXTENSION_URL, extension: [
+          { url: "interval", valueQuantity: { value: 14, unit: "days", code: "d", system: "http://unitsofmeasure.org" } },
+          { url: "sourceMember", valueInteger: 0 }, { url: "count", valueInteger: 3 }
+        ] }
+      ],
+      step: [{ component: [{
+        modifierExtension: [{ url: PARALLEL_COMPONENT_PHASE_ORIGIN_URL, extension: [{ url: "sourceMember", valueInteger: 0 }] }],
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+          boundsDuration: { value: 7, unit: "days", code: "d", system: "http://unitsofmeasure.org" } } }
+      }] }]
+    };
+    const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    const query = { orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC", limit: 1 };
+    for (const view of [input, native, projected.fhir, projected.fhirNext, toFhirR5Dosages(input)]) {
+      const current = importCanonicalCourse(view), returned = projectCanonicalCourse(current).fhirNext;
+      expect(current.cycleInterval).toStrictEqual(input.repeatCycle);
+      expect(current.cycleCount).toBe(2);
+      expect(current.trackCycles).toMatchObject([{ members: [0], interval: { value: 14, code: "d" }, count: 3 }]);
+      expect(returned.repeatCycle).toStrictEqual(input.repeatCycle);
+      expect(returned.modifierExtension).toContainEqual(input.modifierExtension![0]);
+      expect(returned.modifierExtension).toContainEqual(input.modifierExtension![1]);
+      const text = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+      for (const phrase of ["60 days", "14 days", "2 cycles", "3 cycles"]) expect(text).toContain(phrase);
+      expect(() => nextDueDoses(view, query)).toThrow(expect.objectContaining({ code: "repeat-cycle-unresolved" }));
+      expect(() => calculateTotalUnits({ dosage: view, ...query, durationValue: 90, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(expect.objectContaining({ code: "repeat-cycle-unresolved" }));
+    }
   });
 });

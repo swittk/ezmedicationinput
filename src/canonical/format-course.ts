@@ -1070,7 +1070,9 @@ export function formatCanonicalCourse(
   const words = environment.words;
   const tracks = independentTrackCourses(oneOrCourse);
   if (tracks) {
-    const rendered = tracks.map(track => formatCanonicalCourse(track, style, options, compiled)).join(options?.separator ?? words.stageSeparator);
+    const trackText = tracks.map(track => formatCanonicalCourse(track, style, options, compiled)).join(options?.separator ?? words.stageSeparator);
+    const repetition = formatCourseRepetition(oneOrCourse, words);
+    const rendered = repetition ? trackText + " " + repetition : trackText;
     const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, words, "course", oneOrCourse.safety?.ifExceeded, customFormatter);
     const headerDirections = (!sourceReplayAllowed || authored?.displayText !== undefined) &&
       headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction) ? headerInstruction : undefined;

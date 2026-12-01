@@ -153,14 +153,19 @@ export function getCourseTrackCycles(
   for (const marker of owner.modifierExtension ?? []) {
     if (marker.url !== COURSE_TRACK_CYCLE_EXTENSION_URL) continue;
     let interval: CanonicalTrackCycle["interval"] | undefined, count: number | undefined;
+    let countUnresolved = false;
     const members: number[] = [];
     for (const child of marker.extension ?? []) {
       if (child.url === "interval") interval = quantityFromR5(child.valueQuantity);
-      else if (child.url === "count") count = child.valueInteger;
+      else if (child.url === "count") {
+        count = child.valueInteger;
+        countUnresolved = count === undefined && child._valueInteger !== undefined;
+      }
       else if (child.url === "sourceMember" && child.valueInteger !== undefined) members.push(child.valueInteger);
     }
     if (interval && members.length) (cycles ??= []).push({ members, interval,
-      ...(count !== undefined ? { count } : {}) });
+      ...(count !== undefined ? { count } : {}),
+      ...(countUnresolved ? { countUnresolved: true } : {}) });
   }
   return cycles;
 }
@@ -176,6 +181,12 @@ function trackCycleExtension(cycle: CanonicalTrackCycle, source?: FhirR6Extensio
   for (let index = 0; index < cycle.members.length; index++)
     children.push({ ...members[index], url: "sourceMember", valueInteger: cycle.members[index] });
   if (cycle.count !== undefined) children.push({ ...count, url: "count", valueInteger: cycle.count });
+  else if (cycle.countUnresolved) {
+    const { valueInteger: _value, ...metadata } = count ?? { url: "count" };
+    children.push({ ...metadata, _valueInteger: metadata._valueInteger ?? { extension: [{
+      url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+    }] } });
+  }
   return { ...source, url: COURSE_TRACK_CYCLE_EXTENSION_URL, extension: children };
 }
 

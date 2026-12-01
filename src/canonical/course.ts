@@ -279,8 +279,10 @@ export function stageRepeatsSharedAllowance(stage: Pick<CanonicalStage, "count">
 export interface CanonicalTrackCycle {
   members: number[];
   interval: CanonicalMeasure;
-  /** Total complete track cycles, including the first; absent means unbounded. */
+  /** Known total complete track cycles, including the first. */
   count?: number;
+  /** An authored finite count has primitive metadata but no known scalar. */
+  countUnresolved?: true;
 }
 
 export interface CanonicalCourse {
@@ -342,7 +344,8 @@ export function independentTrackCourses(course: CanonicalCourse): CanonicalCours
       let view = groups.get(cycle);
       if (!view) {
         view = { kind: "course", stages: [],
-          ...(cycle ? { cycleInterval: cycle.interval, cycleCount: cycle.count } : {}) };
+          ...(cycle ? { cycleInterval: cycle.interval, cycleCount: cycle.count,
+            cycleCountUnresolved: cycle.countUnresolved } : {}) };
         groups.set(cycle, view);
       }
       view.stages.push({ ...stage, administrations });

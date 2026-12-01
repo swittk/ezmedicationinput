@@ -7819,6 +7819,10 @@ function requireExecutableCourseContext(
     throw new MedicationQuantityCalculationError("course-cycle-count-unresolved",
       "The authored finite course count is unknown. Resolve that count before " + operation +
       "; the recurrence and original count annotation remain retained.");
+  if (course.trackCycles?.length && (course.cycleInterval || course.cycleCount !== undefined))
+    throw new MedicationQuantityCalculationError("repeat-cycle-unresolved",
+      "Whole-course and independent-track repetition are both retained. Resolve their nested " +
+      "repetition before " + operation + "; neither repetition scope can be discarded.");
   let anchor: Date | undefined;
   const checkBoundary = (boundary: CanonicalBoundary | undefined): void => {
     // Contextual NEXT still needs the actual preceding completion. All other
