@@ -16,7 +16,7 @@ import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition }
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
-import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
+import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
 const EMPTY_STOMACH_QUALIFIER_CODE = "717154004";
 
@@ -446,11 +446,20 @@ export function timingCodeMatchesRecurrence(
   const frequency = code === "QOD" ? 1 : daily ?? interval!.frequency ?? 1;
   const period = code === "QOD" ? 2 : interval?.period ?? 1;
   const unit = interval?.periodUnit ?? FhirPeriodUnit.Day;
-  return (schedule.frequency === undefined || schedule.frequency === frequency) &&
+  if ((schedule.frequency === undefined || schedule.frequency === frequency) &&
     (schedule.frequencyMax === undefined || schedule.frequency !== undefined && schedule.frequencyMax === frequency) &&
     (schedule.period === undefined || schedule.period === period) &&
     (schedule.periodMax === undefined || schedule.periodMax === period) &&
-    (schedule.periodUnit === undefined || schedule.periodUnit === unit);
+    (schedule.periodUnit === undefined || schedule.periodUnit === unit)) return true;
+  // A coded anchor retains its meaning when an exact authored cadence uses
+  // equivalent fixed units. Conflicting clocks/events were rejected above.
+  const anchored = interval ?? timingPreviewDescriptor(code);
+  const seconds = anchored?.periodUnit && FIXED_TIMING_PERIOD_SECONDS[anchored.periodUnit];
+  return Boolean(anchored?.when?.length && anchored.frequency !== undefined &&
+    anchored.period !== undefined && seconds &&
+    (schedule.frequencyMax === undefined || schedule.frequencyMax === schedule.frequency) &&
+    (schedule.periodMax === undefined || schedule.periodMax === schedule.period) &&
+    matchesDailyCodeCadence(anchored.frequency * 86400 / (anchored.period * seconds), schedule));
 }
 
 /** A code-only event supplies display meaning without changing authored timing. */

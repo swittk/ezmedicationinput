@@ -672,3 +672,34 @@ describe("retained authored clinical details", () => {
     expect(JSON.stringify(source)).toBe(before);
   });
 });
+
+
+describe("review73ba equivalent coded bedtime cadence", () => {
+  it.each([
+    { period: 24, unit: FhirPeriodUnit.Hour, frequency: 1, equalBounds: false },
+    { period: 1440, unit: FhirPeriodUnit.Minute, frequency: 1, equalBounds: false },
+    { period: 86400, unit: FhirPeriodUnit.Second, frequency: 1, equalBounds: false },
+    { period: 48, unit: FhirPeriodUnit.Hour, frequency: 2, equalBounds: false },
+    { period: 24, unit: FhirPeriodUnit.Hour, frequency: 1, equalBounds: true },
+    { period: 1, unit: FhirPeriodUnit.Day, frequency: 1, equalBounds: false }
+  ])("keeps bedtime with equivalent authored repeat %s", row => {
+    const timing = { code: { coding: [{ code: "QHS" }] }, repeat: { frequency: row.frequency, period: row.period, periodUnit: row.unit,
+      ...(row.equalBounds ? { frequencyMax: row.frequency, periodMax: row.period } : {}) } };
+    for (const input of views(wire({ ...oral, timing }))) {
+      expect(normalized(input)).toMatch(/bedtime/i);
+      expect(normalized(input, "th")).toContain("ก่อนนอน");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].timing).toEqual(timing);
+    }
+  });
+  it.each([
+    { frequency: 1, period: 12, periodUnit: FhirPeriodUnit.Hour },
+    { frequency: 1, period: 24, periodUnit: FhirPeriodUnit.Hour, timeOfDay: ["08:00:00"] },
+    { frequency: 1, period: 24, periodUnit: FhirPeriodUnit.Hour, when: [EventTiming.Morning] }
+  ])("keeps incompatible numeric, clock or event ownership %s", repeat => {
+    const timing = { code: { coding: [{ code: "QHS" }] }, repeat };
+    for (const input of views(wire({ ...oral, timing }))) {
+      expect(normalized(input)).not.toMatch(/bedtime/i);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].timing).toEqual(timing);
+    }
+  });
+});

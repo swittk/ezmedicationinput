@@ -308,10 +308,15 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
   completePrn(input, reasons, limit) {
     const english = englishPrnLead(input);
     const markerIndex = activeThaiPrnMarker(input, english);
-    if (markerIndex >= 0) return completeThaiPrn(input, markerIndex, reasons("th"), limit);
+    let thaiReasons: string[] | undefined;
+    if (markerIndex >= 0) {
+      thaiReasons = reasons("th");
+      const completed = completeThaiPrn(input, markerIndex, thaiReasons, limit);
+      if (completed?.length) return completed;
+    }
     if (!english) return undefined;
     const locale = english[2] ? THAI_SCRIPT.test(english[2]) ? "th" : "en" : undefined;
-    return completeEnglishPrn(english, reasons(locale), limit);
+    return completeEnglishPrn(english, locale === "th" && thaiReasons ? thaiReasons : reasons(locale), limit);
   },
   directPrnCompletion(input, reasons, limit) {
     const normalized = input.trim().replace(/\s+/gu, " ");

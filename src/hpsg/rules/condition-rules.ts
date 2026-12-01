@@ -185,12 +185,20 @@ export function matchCalendarExclusion(
         end: match.end - suffixStart
       }))
       : findMedicationDateListSpans(suffix, options);
-    for (const match of [...found].sort((a, b) => b.start - a.start)) {
-      if (match.unresolved || !match.events.length) return undefined;
-      for (const event of match.events) dates.push(event.isoDate);
-      residual = residual.slice(0, match.start) +
-        " ".repeat(match.end - match.start) + residual.slice(match.end);
-    }
+    const collect = (matches: MedicationDateListMatch[]): boolean => {
+      for (const match of matches) {
+        if (match.unresolved || !match.events.length) return false;
+        for (const event of match.events) dates.push(event.isoDate);
+        residual = residual.slice(0, match.start) +
+          " ".repeat(match.end - match.start) + residual.slice(match.end);
+      }
+      return true;
+    };
+    if (!collect(found)) return undefined;
+    // The recognized exclusion licenses yearless members even when weekdays
+    // interrupt the list. Ordinary SIG date scans keep their year requirement.
+    if (residual.trim() && !isOnlyWeekdays(residual, lexicon) &&
+      !collect(findMedicationDateListSpans(residual, options, true))) return undefined;
   }
   residual = residual.replace(/\b\d{4}-\d{2}-\d{2}\b/gu, (value: string) => {
     const date = new Date(value + "T00:00:00Z");

@@ -2693,3 +2693,12 @@ describe("review46a provider date relation context", () => {
     } finally { registerReviewedDatePack(original); }
   });
 });
+
+
+describe("review73ba exclusion-only date licensing", () => {
+  it("does not admit yearless numeric dates in an ordinary unlicensed scan", () => {
+    const options = { datePolicy: { dateOrder: "DMY" as const, referenceDate: "2026-10-01" } };
+    expect(findMedicationDateListSpans("Take 1 tablet daily 5/10", options)).toEqual([]);
+    expect(findMedicationDateListSpans("Take 1 tablet on 5/10", options)[0]?.events[0]?.isoDate).toBe("2026-10-05");
+  });
+});

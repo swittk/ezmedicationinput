@@ -850,7 +850,7 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
       ? suppliedName : CONDITION_MEASUREMENT_NAMES.get(coding.code);
     if (name !== undefined) break;
   }
-  name ??= value.code?.text ?? value.code?.coding?.find(coding => coding.display)?.display ?? label;
+  name ??= problem ?? value.code?.coding?.find(coding => coding.display)?.display;
   if (problem && value.valueBoolean !== undefined &&
       (!value.operation || value.operation === "eq" || value.operation === "ne")) {
     for (const coding of value.code?.coding ?? []) {

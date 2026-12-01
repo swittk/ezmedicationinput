@@ -1595,7 +1595,8 @@ export function scopeMedicationConditionTargets(
     // retain named-slot coverage. An outer action-frame group has no anchors.
     const targets = target.members && !target.when?.length && !target.timeOfDay?.length && !target.clockRanges?.length
       ? target.members : [target];
-    const calendarTarget = targets.some(member => member.excludedWeekdays?.length || member.excludedDates?.length);
+    const calendarTarget = Boolean(target.excludedWeekdays?.length || target.excludedDates?.length) ||
+      targets.some(member => member.excludedWeekdays?.length || member.excludedDates?.length);
     const predicate = calendarTarget ? undefined : clinical?.condition;
     const dayConstant = Boolean(predicate && clinical?.calendarDayCondition &&
       equalStructuredValues(clinical.calendarDayCondition, predicate));
@@ -1710,14 +1711,17 @@ export function scopeMedicationConditionTargets(
     for (const binding of bindings) {
       const excludedWeekdays = binding.target.excludedWeekdays;
       const excludedDates = binding.target.excludedDates;
+      const sharedWeekdays = binding.target === target ? undefined : target.excludedWeekdays;
+      const sharedDates = binding.target === target ? undefined : target.excludedDates;
       for (const index of binding.selected) {
         const recipient = states[index].primaryClause;
         const adjunct = recipient.clinicalAdjuncts ?? (recipient.clinicalAdjuncts = {});
         if (predicate) {
           composeMedicationCondition(adjunct, predicate, dayConstant);
         }
-        if (excludedWeekdays?.length) {
-          adjunct.excludedWeekdays = [...new Set([...(adjunct.excludedWeekdays ?? []), ...excludedWeekdays])];
+        if (excludedWeekdays?.length || sharedWeekdays?.length) {
+          adjunct.excludedWeekdays = [...new Set([...(adjunct.excludedWeekdays ?? []),
+            ...(excludedWeekdays ?? []), ...(sharedWeekdays ?? [])])];
           if (recipient.schedule) {
             const days = recipient.schedule.dayOfWeek ?? [FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday,
               FhirDayOfWeek.Wednesday, FhirDayOfWeek.Thursday, FhirDayOfWeek.Friday, FhirDayOfWeek.Saturday, FhirDayOfWeek.Sunday];
@@ -1725,7 +1729,9 @@ export function scopeMedicationConditionTargets(
             recipient.schedule.dayOfWeek = remaining.length ? remaining : days;
           }
         }
-        if (excludedDates?.length) adjunct.excludedDates = [...new Set([...(adjunct.excludedDates ?? []), ...excludedDates])];
+        if (excludedDates?.length || sharedDates?.length) adjunct.excludedDates = [...new Set([
+          ...(adjunct.excludedDates ?? []), ...(excludedDates ?? []), ...(sharedDates ?? [])
+        ])];
         if (index === donorIndex) continue;
         const evidence = (clinical.evidence ?? []).map(item =>
           shiftEvidenceToRecipient(item, segments[donorIndex].start, segments[index].start)

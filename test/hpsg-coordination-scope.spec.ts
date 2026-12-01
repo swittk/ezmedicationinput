@@ -20,7 +20,7 @@ import {
   parseClauseSign,
   parseClauseState, tokenize
 } from '../src/parser';
-import { applyCoordinatedCadenceScopes } from '../src/regimen/coordination-scope';
+import { applyCoordinatedCadenceScopes, scopeMedicationConditionTargets } from '../src/regimen/coordination-scope';
 import { createBoundaryPlan, takeBoundaryParsedState } from '../src/regimen/planner';
 import { unifySynsem } from "../src/hpsg/unification";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure } from "../src/hpsg/type-system";
@@ -7613,4 +7613,88 @@ describe("coordinated numeric withholding dose slots", () => {
     }
     expect(parsed.input).toBe(source);
   });
+});
+
+
+describe("review73ba mixed exclusion and member calendar scope", () => {
+  const forms = (source: string) => {
+    const parsed = parsePublicSig(source, { datePolicy: { dateOrder: "DMY", referenceDate: "2026-10-01" } });
+    return [importCanonicalCourse(parsed), JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  };
+  it.each([
+    ["5/10 and Sundays", ["2026-10-05"], 2],
+    ["Sundays and 5/10", ["2026-10-05"], 2],
+    ["5/10 and Sundays and 7/10", ["2026-10-05", "2026-10-07"], 1],
+    ["2026-10-05 and Sundays", ["2026-10-05"], 2],
+    ["5 October 2026 and Sundays", ["2026-10-05"], 2]
+  ] as const)("keeps all licensed mixed exclusion members: %s", (exclusion, dates, total) => {
+    const source = `Take 1 tablet daily at 08:00 except ${exclusion}`;
+    const query = { orderedAt: "2026-10-01T00:00:00Z", from: "2026-10-04T00:00:00Z", timeZone: "UTC", limit: 5 };
+    for (const dosage of forms(source)) {
+      const before = structuredClone(dosage);
+      const course = importCanonicalCourse(dosage);
+      const admin = course.stages[0].administrations[0];
+      expect(admin.excludedWeekdays).toContain("sun");
+      expect(admin.excludedDates).toEqual([...dates]);
+      const due = nextDueDoses(dosage, query).filter(date => date < "2026-10-08");
+      expect(due).toHaveLength(total);
+      expect(due.some(date => date.startsWith("2026-10-04") || dates.some(excluded => date.startsWith(excluded)))).toBe(false);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 4, durationUnit: "d" })).toMatchObject({ totalUnits: total, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each([
+    ["Fridays", "2026-12-04", "2026-12-05"]
+  ])("applies the shared %s exclusion to each named site", (exclusion, held, clear) => {
+    const source = `Instill 1 drop in both eyes at 08:00 and 20:00; omit the 1 drop doses in the left and right eyes on ${exclusion}`;
+    const query = { orderedAt: "2026-12-03T00:00:00Z", from: held + "T00:00:00Z", timeZone: "UTC", limit: 8 };
+    for (const dosage of forms(source)) {
+      const before = structuredClone(dosage), course = importCanonicalCourse(dosage);
+      expect(nextDueDoses(dosage, query).some(date => date.startsWith(held))).toBe(false);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: 0, unit: "drop" });
+      expect(calculateTotalUnits({ ...query, from: clear + "T00:00:00Z", dosage, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(4);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.length).toBeGreaterThan(0);
+      for (const admin of members) {
+        if (exclusion === "Fridays") expect(admin.excludedWeekdays).toContain("fri");
+        else expect(admin.excludedDates).toContain(held);
+      }
+      expect(course.instruction).toBe(source);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it("does not apply the parent restriction to a different medication amount", () => {
+    const source = "Instill 1 drop in the left eye and 2 drops in the right eye at 08:00 and 20:00; omit the 1 drop doses in the left and right eyes on Fridays";
+    const query = { orderedAt: "2026-12-03T00:00:00Z", from: "2026-12-04T00:00:00Z", timeZone: "UTC", limit: 8 };
+    for (const dosage of forms(source)) {
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(4);
+      expect(calculateTotalUnits({ ...query, dosage, from: "2026-12-05T00:00:00Z", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(6);
+    }
+  });
+  it("combines parent and member date/weekday restrictions at the typed binding owner", () => {
+    const states = [parseClauseState("Instill 1 drop in the left eye daily"), parseClauseState("Instill 1 drop in the right eye daily")];
+    const left = states[0].primaryClause, right = states[1].primaryClause;
+    right.clinicalAdjuncts = { conditionTarget: {
+      members: [
+        { site: left.site, excludedWeekdays: [FhirDayOfWeek.Monday], excludedDates: ["2026-12-07"] },
+        { site: right.site }
+      ],
+      excludedWeekdays: [FhirDayOfWeek.Friday], excludedDates: ["2026-12-04"]
+    } };
+    const start = states[0].input.length + 5;
+    const segments = [
+      { text: states[0].input, start: 0, end: states[0].input.length },
+      { text: states[1].input, start, end: start + states[1].input.length }
+    ];
+    const plan = { segments, relations: [{ from: 0, to: 1, kind: "coordination", connectorKind: "conjunction",
+      rule: "fixture.selected-administration-coordination", semanticLicense: "dose-continuation",
+      range: { start: segments[0].end + 1, end: start - 1 } }] } as BoundaryPlan;
+    scopeMedicationConditionTargets(states, plan, segments);
+    expect(left.clinicalAdjuncts?.excludedWeekdays).toEqual([FhirDayOfWeek.Monday, FhirDayOfWeek.Friday]);
+    expect(left.clinicalAdjuncts?.excludedDates).toEqual(["2026-12-07", "2026-12-04"]);
+    expect(right.clinicalAdjuncts?.excludedWeekdays).toEqual([FhirDayOfWeek.Friday]);
+    expect(right.clinicalAdjuncts?.excludedDates).toEqual(["2026-12-04"]);
+  });
+
 });

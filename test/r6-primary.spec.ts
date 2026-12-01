@@ -10160,3 +10160,35 @@ describe("scoped track cycles with an authored root repetition", () => {
     }
   });
 });
+
+
+describe("review73ba observation condition identity", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([
+    { label: "details text", details: { text: "Blood glucose" }, code: { text: "Observation threshold" }, name: "Blood glucose" },
+    { label: "details display", details: { coding: [{ system: "urn:clinic:observation", code: "glucose", display: "Blood glucose" }] }, code: { text: "Observation threshold" }, name: "Blood glucose" },
+    { label: "unknown LOINC", details: { text: "Blood glucose" }, code: { text: "Observation threshold", coding: [{ system: "http://loinc.org", code: "clinic-unregistered" }] }, name: "Blood glucose" },
+    { label: "known LOINC first", details: { text: "Home blood pressure" }, code: { text: "Observation threshold", coding: [{ system: "http://loinc.org", code: "8480-6" }] }, name: "sbp" },
+    { label: "code fallback", details: undefined, code: { text: "Blood glucose" }, name: "Blood glucose" }
+  ])("preserves $label through condition projection and execution", row => {
+    const threshold = row.name === "sbp" ? 160 : 70;
+    const condition = { code: row.code, ...(row.details ? { details: row.details } : {}),
+      operation: "ge" as const, valueQuantity: { value: threshold, unit: row.name === "sbp" ? "mmHg" : "mg/dL" } };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{ condition: [condition],
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+    }] }] };
+    const before = fresh(input), r5 = fresh(toFhirR5Dosages(input));
+    const query = { orderedAt: "2027-01-01T08:00:00Z", from: "2027-01-01T08:00:00Z", timeZone: "UTC", limit: 2 };
+    for (const value of [importCanonicalCourse(input), r5, fresh(toDosageDetails(r5))]) {
+      const predicate = importCanonicalCourse(value).stages[0].administrations[0].predicate!;
+      expect(predicate).toMatchObject({ kind: "measurement", name: row.name, value: threshold, operation: "ge" });
+      expect(evaluateMedicationCondition(predicate, { [row.name]: threshold + 10 })).toBe(true);
+      expect(evaluateMedicationCondition(predicate, { [row.name]: threshold - 10 })).toBe(false);
+      expect(nextDueDoses(value, { ...query, evaluateCondition: p => evaluateMedicationCondition(p, { [row.name]: threshold + 10 }) }))
+        .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(courseToR6(importCanonicalCourse(value)).step[0].component[0].condition).toEqual([condition]);
+    }
+    expect(input).toEqual(before);
+  });
+});

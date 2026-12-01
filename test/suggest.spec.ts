@@ -859,3 +859,22 @@ describe("lazy PRN vocabulary ownership", () => {
     } finally { registerSuggestLocaleAdapter({ ...original, locale: "qv" }); }
   });
 });
+
+
+describe("review73ba mixed-language PRN completion", () => {
+  it.each(["prn", "PRN", "as needed"])("completes a Thai symptom containing a marker after %s", lead => {
+    expect(suggestSig(`1 tab po ${lead} เมื่อยกล้าม`, { locale: "th", limit: 5 }))
+      .toContain(`1 tab po ${lead} เมื่อยกล้ามเนื้อ`);
+  });
+  it.each([
+    ["1 tab po prn เมื่อยกล้าม", "เมื่อยกล้ามเนื้อ", "1 tab po prn เมื่อยกล้ามเนื้อ"],
+    ["1 tab po prn เมื่อปว", "ปวดหัว", "1 tab po prn เมื่อปวดหัว"]
+  ])("uses one selected vocabulary and preserves successful Thai completion: %s", (input, reason, expected) => {
+    const calls: Array<string | undefined> = [];
+    const result = getSuggestLocaleAdapter("th").completePrn!(input, locale => {
+      calls.push(locale); return [reason];
+    }, 2);
+    expect(result).toEqual([expected]);
+    expect(calls).toEqual(["th"]);
+  });
+});
