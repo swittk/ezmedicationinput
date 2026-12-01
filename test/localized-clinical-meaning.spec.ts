@@ -2063,3 +2063,87 @@ describe("registered articles in located PRN anatomy", () => {
     expect(parsed.fhir[0].asNeededFor![0]).toMatchObject({ text, coding: [{ code: "22253000:363698007=82169009" }] });
   });
 });
+
+
+describe("registered articles in spatial and partitive anatomy", () => {
+  it.each([
+    ["pain behind the left ear", "behind", "89644007", "ปวดด้านหลังหูซ้าย"],
+    ["pain behind the left ear only", "behind", "89644007", "ปวดด้านหลังหูซ้ายเท่านั้น"],
+    ["pain below the left knee", "below", "82169009", "ปวดใต้เข่าซ้าย"],
+    ["pain at the back of the left knee", "back", "82169009", "ปวดด้านหลังเข่าซ้าย"]
+  ])("retains the full reason and coded spatial target in %s", (text, relation, siteCode, thai) => {
+    const parsed = parseSig("1 tab po q6h prn " + text, { locale: "en" });
+    const reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
+    expect(reason).toMatchObject({ text, coding: [{ code: "22253000:363698007=" + siteCode }] });
+    expect(parseBodySiteSpatialRelationExtension(reason)).toMatchObject({ relationText: relation, targetCoding: { code: siteCode },
+      sourceText: text.slice((text.startsWith("pain at ") ? "pain at " : "pain ").length) });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      for (const style of ["short", "long"] as const) {
+        const th = normalized(input, "th", style);
+        expect(th).toContain(thai); expect(th.split(thai)).toHaveLength(2);
+        expect(th).not.toContain(text);
+        expect(normalized(input, "en", style)).toContain(text);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("retains the second registered spatial target under an inherited symptom", () => {
+    const parsed = parseSig("1 tab po q6h prn pain behind left ear or behind the right ear", { locale: "en" });
+    const saved = JSON.stringify(parsed), reasons = parsed.fhir[0].asNeededFor!;
+    expect(reasons).toHaveLength(2);
+    expect(reasons[1].coding![0].code).toBe("22253000:363698007=25577004");
+    expect(parseBodySiteSpatialRelationExtension(reasons[1])).toMatchObject({
+      relationText: "behind", targetCoding: { code: "25577004" }
+    });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const th = normalized(input, "th");
+      expect(th).toContain("ปวดด้านหลังหูซ้าย"); expect(th).toContain("ปวดด้านหลังหูขวา");
+      expect(th.split("หูขวา")).toHaveLength(2);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["behind the left ear", "the back of the left knee"])(
+    "realizes a supplied spatial phrase %s across fresh wire views", location => {
+      const ear = location.startsWith("behind"), text = "pain " + (ear ? "" : "at ") + location;
+      const relation = { relationText: ear ? "behind" : "back", targetText: ear ? "left ear" : "left knee",
+        targetCoding: { system: SNOMED, code: ear ? "89644007" : "82169009" } };
+      const source = wire({ ...oral, asNeededFor: [{ text,
+        coding: [{ system: SNOMED, code: "22253000:363698007=" + relation.targetCoding.code }],
+        extension: [buildBodySiteSpatialRelationExtension(relation)!]
+      }] });
+      const saved = JSON.stringify(source), thai = ear ? "ปวดด้านหลังหูซ้าย" : "ปวดด้านหลังเข่าซ้าย";
+      for (const input of views(source)) {
+        expect(normalized(input, "th")).toContain(thai);
+        expect(normalized(input, "th").split(thai)).toHaveLength(2);
+        expect(normalized(input, "en")).toContain(text);
+      }
+      expect(JSON.stringify(source)).toBe(saved);
+    });
+
+  it("preserves exact configured whole and target matches before grammatical articles", () => {
+    const complete = resolveBodySitePhrase("behind the left ear", {
+      "behind the left ear": { text: "clinic selected location", coding: { system: "urn:clinic:anatomy", code: "whole" } }
+    })!;
+    expect(complete).toMatchObject({ displayText: "clinic selected location", coding: { code: "whole" } });
+    const selected = resolveBodySitePhrase("behind the clinic target", {
+      "the clinic target": { text: "selected target", coding: { system: SNOMED, code: "89644007" } },
+      "clinic target": { text: "other target", coding: { system: SNOMED, code: "25577004" } }
+    })!;
+    expect(selected.spatialRelation).toMatchObject({ targetCoding: { code: "89644007" } });
+  });
+
+  it.each(["behind the clinician-marked area", "behind the unfamiliar left ear", "back of the unfamiliar left knee"])(
+    "retains the complete unresolved target in %s", location => {
+      const site = resolveBodySitePhrase(location)!;
+      expect(site.spatialRelation?.targetCoding).toBeUndefined();
+      expect(site.spatialRelation?.sourceText).toBe(location);
+      expect(site.spatialRelation?.targetText).toContain("the ");
+      const text = "pain " + location;
+      const parsed = parseSig("1 tab po prn " + text, { locale: "en" });
+      expect(parsed.fhir[0].asNeededFor![0].text).toBe(text);
+      expect(parsed.fhir[0].asNeededFor![0].coding![0].code).toBe("22253000");
+    });
+});

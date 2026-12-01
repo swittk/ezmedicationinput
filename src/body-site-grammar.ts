@@ -20,6 +20,7 @@ import {
 import type { BodySiteLocativeRelation } from "./relation-terminology";
 import {
   BODY_SITE_ADJECTIVE_SUFFIXES,
+  EVENT_ARTICLE_TOKENS,
   BODY_SITE_SPATIAL_HEADS, BODY_SITE_PARTITIVE_HEAD_LEMMAS, BODY_SITE_ATTRIBUTIVE_LATERALITY,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_POSTPOSITIVE_MODIFIERS,
@@ -536,6 +537,18 @@ function normalizeSiteDisplayText(
   return trimmed;
 }
 
+/** Articles belong to a nominal constituent, including a spatial target.
+ * Callers retain exact whole matches and require recognized remainder meaning. */
+export function withoutBodySiteNominalArticles(text: string): string {
+  let nominal = text.trim();
+  for (;;) {
+    const boundary = nominal.indexOf(" ");
+    if (boundary < 0 || !EVENT_ARTICLE_TOKENS.has(normalizeBodySiteKey(nominal.slice(0, boundary)))) break;
+    nominal = nominal.slice(boundary + 1).trim();
+  }
+  return nominal;
+}
+
 function buildNominalFeatures(
   text: string,
   canonical: string,
@@ -546,6 +559,14 @@ function buildNominalFeatures(
   const firstWord = normalized.split(/\s+/)[0];
   const definition = coding ? undefined : lookupDefinitionForCanonical(canonical, customSiteMap) ??
     modifiedBodySiteDefinition(canonical, customSiteMap, false)?.definition;
+  if (!coding && !definition) {
+    const nominal = withoutBodySiteNominalArticles(text);
+    if (nominal !== text) {
+      const resolved = resolveBodySiteLexeme(nominal, customSiteMap);
+      if (resolved?.features.kind === "nominal" && (resolved.coding || resolved.definition))
+        return resolved.features;
+    }
+  }
   return {
     kind: "nominal",
     text,
@@ -1050,6 +1071,16 @@ export function resolveBodySiteLexeme(
     lookupBodySiteDefinition(customSiteMap, canonical) ??
     DEFAULT_BODY_SITE_SNOMED[canonical] ??
     coordinatedLateralityDefinition(lookupCanonical, customSiteMap);
+  if (!directDefinition) {
+    const nominal = withoutBodySiteNominalArticles(trimmed);
+    if (nominal !== trimmed) {
+      const resolved = resolveBodySiteLexeme(nominal, customSiteMap, context);
+      if (resolved?.coding || resolved?.definition || resolved?.spatialRelation?.targetCoding?.code) return {
+        ...resolved, lookupCanonical,
+        spatialRelation: resolved.spatialRelation ? { ...resolved.spatialRelation, sourceText: trimmed } : undefined
+      };
+    }
+  }
   // A registered whole constituent may itself be partitive. The modifier
   // reader owns terminal focus licensing after exact definition precedence.
   const terminal = directDefinition ? undefined

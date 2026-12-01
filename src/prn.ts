@@ -3,10 +3,10 @@ import { CanonicalPrnReasonExpr, type BodySiteSpatialRelation, type SymptomDefin
 import { baseLanguageTag, localizedValue } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localeRealizationProfile } from "./locale-realization";
-import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, PRN_REASON_SITE_CONNECTORS, EVENT_ARTICLE_TOKENS } from "./hpsg/lexical-classes";
+import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, PRN_REASON_SITE_CONNECTORS } from "./hpsg/lexical-classes";
 import { lexInput } from "./lexer/lex";
 import { DEFAULT_SYMPTOM_ENTRIES, normalizeSymptomKey, resolveSymptomDefinition } from "./symptom-terminology";
-import { resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
+import { resolveBodySitePhrase, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bodySiteWordingIncludesTarget } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
@@ -165,20 +165,10 @@ export function resolveLocatedPrnWording(
     }
     const resolved = resolveBodySitePhrase(value, undefined, { allowTerminalModifierInheritance: true });
     if (resolved && targetMatches(resolved)) return resolved;
-    let nominal = value;
-    for (;;) {
-      const boundary = nominal.indexOf(" ");
-      if (boundary < 0 || !EVENT_ARTICLE_TOKENS.has(nominal.slice(0, boundary))) break;
-      nominal = nominal.slice(boundary + 1).trim();
-    }
-    if (nominal !== value) {
-      const bare = resolveBodySitePhrase(nominal, undefined, { allowTerminalModifierInheritance: true });
-      if (bare && targetMatches(bare)) return bare;
-    }
     // A registered output label can prove supplied wire wording without
     // adding that label to the SIG input vocabulary.
     return knownTarget && targetMatches(knownTarget) && translatedTarget &&
-      normalizeSymptomKey(translatedTarget) === nominal ? knownTarget : undefined;
+      normalizeSymptomKey(translatedTarget) === withoutBodySiteNominalArticles(value) ? knownTarget : undefined;
   };
   const result = (head: string, site: ResolvedBodySitePhrase, spatial = site.spatialRelation): LocatedPrnWording => {
     const supplied = reason.spatialRelation;

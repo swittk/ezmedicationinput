@@ -26,7 +26,6 @@ import {
   ACTION_DIRECTIVE_PREFIXES,
   AS_NEEDED_LEAD_PHRASES,
   DURATION_LEAD_TOKENS,
-  EVENT_ARTICLE_TOKENS,
   INSTRUCTION_START_WORDS,
   MAXIMUM_COUNT_LEAD_TOKENS,
   PRN_BREAKING_COORDINATORS,
@@ -169,23 +168,6 @@ function isResolvedBodySite(site: ResolvedBodySitePhrase | undefined): boolean {
   return Boolean(site?.coding || site?.definition || site?.spatialRelation?.targetCoding?.code);
 }
 
-/** Nominal PRN complements use the same registered articles as other site
- * complements. Exact selected phrases and unresolved source wording stay first. */
-function resolvePrnBodySite(context: HpsgClauseContext, text: string): ResolvedBodySitePhrase | undefined {
-  const options = { bodySiteContext: context.options?.context?.bodySiteContext };
-  const selected = resolveBodySiteLexeme(text, context.options?.siteCodeMap, options);
-  if (isResolvedBodySite(selected)) return selected;
-  let nominal = text.trim();
-  for (;;) {
-    const boundary = nominal.indexOf(" ");
-    if (boundary < 0 || !EVENT_ARTICLE_TOKENS.has(normalizeSymptomKey(nominal.slice(0, boundary)))) break;
-    nominal = nominal.slice(boundary + 1).trim();
-  }
-  if (nominal === text) return selected;
-  const resolved = resolveBodySiteLexeme(nominal, context.options?.siteCodeMap, options);
-  return isResolvedBodySite(resolved) ? resolved : selected;
-}
-
 function canStartPrnReasonAtom(context: HpsgClauseContext, start: number): boolean {
   const first = context.tokens[start];
   if (!first || context.state.consumed.has(first.index)) {
@@ -212,7 +194,9 @@ function canStartPrnReasonAtom(context: HpsgClauseContext, start: number): boole
     }
   }
 
-  const resolvedSite = resolvePrnBodySite(context, first.original);
+  const resolvedSite = resolveBodySiteLexeme(first.original, context.options?.siteCodeMap, {
+    bodySiteContext: context.options?.context?.bodySiteContext
+  });
   return isResolvedBodySite(resolvedSite);
 }
 
@@ -259,7 +243,9 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
     const sourceText = joinTokenText(displayTokens).replace(/[{}]/g, "").trim();
     if (
       sourceText &&
-      isResolvedBodySite(resolvePrnBodySite(context, sourceText))
+      isResolvedBodySite(resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
+        bodySiteContext: context.options?.context?.bodySiteContext
+      }))
     ) {
       return true;
     }
@@ -313,7 +299,9 @@ function createPrnReasonRequest(
     effectiveRange = { start, end };
   }
   const site = siteText
-    ? resolvePrnBodySite(context, siteText)
+    ? resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
+      bodySiteContext: context.options?.context?.bodySiteContext
+    })
     : undefined;
   const spatialTargetCoding = site?.spatialRelation?.targetCoding;
   const canonical = normalizeSymptomKey(text);
@@ -402,7 +390,9 @@ function parseLocatedPrnAtom(
     const siteText = joinTokenText(tokens.slice(index));
     if (
       isLocatedReasonHead(context, normalizedHead) &&
-      resolvePrnBodySite(context, siteText)
+      resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
+        bodySiteContext: context.options?.context?.bodySiteContext
+      })
     ) {
       return createPrnReasonRequest(context, cleanDirectText, tokens, normalizedHead, siteText);
     }
@@ -414,7 +404,9 @@ function parseLocatedPrnAtom(
     const headText = joinTokenText(tokens.slice(index));
     const normalizedHead = normalizePredicativeReasonHead(context, headText, options);
     if (!isLocatedReasonHead(context, normalizedHead)) continue;
-    const site = resolvePrnBodySite(context, siteText);
+    const site = resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
+      bodySiteContext: context.options?.context?.bodySiteContext
+    });
     if (!site) continue;
     // A complete recognized site wins over an earlier opaque remainder such
     // as "left ear is" before the registered predicate "is painful".
@@ -430,7 +422,9 @@ function parseLocatedPrnAtom(
 
   if (
     previousLocatedHead &&
-    isResolvedBodySite(resolvePrnBodySite(context, cleanDirectText))
+    isResolvedBodySite(resolveBodySiteLexeme(cleanDirectText, context.options?.siteCodeMap, {
+      bodySiteContext: context.options?.context?.bodySiteContext
+    }))
   ) {
     const normalizedHead = normalizePredicativeReasonHead(context, previousLocatedHead.text, options);
     const text = `${normalizedHead} ${PRN_DEFAULT_SITE_CONNECTOR} ${cleanDirectText}`;
