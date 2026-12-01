@@ -3045,9 +3045,14 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const relativeInterval = relativeAdministrationIntervalSign(context, start, lower);
     if (relativeInterval?.synsem.head.schedule?.treatmentStartOffsetDays !== undefined) return [relativeInterval];
-    // Select the local method's runtime before it competes with the separate
-    // course-duration daughter. Inherited heads resolve at regimen composition.
-    if (resolveActionRelationSurface(lower, ["temporal"]) &&
+    // FOR can bound the recurring course or the selected administration.
+    // Keep its supported duration nominal until selected cadence and source
+    // order resolve that scope. Adjacent clinical quantities retain their
+    // existing, more specific runtime constituent.
+    const durationRelation = resolveActionRelationSurface(lower, ["temporal"]);
+    const courseDuration = durationRelation === AdviceRelation.For
+      ? durationNominalAt(context.tokens, start, context.limit) : undefined;
+    if (durationRelation && !courseDuration &&
         precedingMethodOwnsAdministrationDuration(context, start, lower)) {
       const elapsed = clinicalDurationAt(context, start + 1, true);
       const duration = elapsed ? undefined : durationNominalAt(context.tokens, start + 1, context.limit);
@@ -3073,7 +3078,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     // decided here for an administration and by the cycle construction for a
     // rest interval; neither consumer maintains its own duration interpreter.
     if (precedingLeadingRelativeAdministrationInterval(context, start)) return signs;
-    const duration = durationNominalAt(context.tokens, start, context.limit);
+    const duration = courseDuration ?? durationNominalAt(context.tokens, start, context.limit);
     if (duration) {
       const previous = context.tokens[start - 1];
       const bare = token.kind === LexKind.Number;

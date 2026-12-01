@@ -584,15 +584,15 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const manner = c.manner ? ` ${c.manner}` : "";
       const substance = renderEnglishAccompaniment(c);
       const elapsed = c.duration ? ` for ${c.duration}` : "";
+      const result = c.result ? ` until ${c.result}` : "";
       if (relationTarget) {
         const target = object && (!c.site || !suppressSite(c)) ? ` ${object}` : "";
         if (c.time) {
           const timePhrase = realizeTimeArgument(c);
-          return `${c.label}${target}${manner}${elapsed}${substance} ${timePhrase}${activity ? ` ${activity}` : ""}`;
+          return `${c.label}${target}${manner}${elapsed}${substance}${result} ${timePhrase}${activity ? ` ${activity}` : ""}`;
         }
-        return `${c.label}${target}${manner}${elapsed}${substance} ${activity}`;
+        return `${c.label}${target}${manner}${elapsed}${substance}${result} ${activity}`;
       }
-      const result = c.result ? ` until ${c.result}` : "";
       if (object) return `${c.label} ${object}${manner}${elapsed}${substance}${result}`;
       return `${c.label}${manner}${elapsed}${substance}${result}`;
     }
@@ -746,15 +746,15 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const manner = c.manner ?? "";
       const substance = renderThaiAccompaniment(c);
       const elapsed = c.duration ? `เป็นเวลา ${c.duration}` : "";
+      const result = c.result ? `ให้${c.result}` : "";
       if (relationTarget) {
         const target = object && (!c.site || !suppressSite(c)) ? object : "";
         if (c.time) {
           const timePhrase = realizeTimeArgument(c);
-          return `${c.label}${target}${manner}${elapsed}${substance}${timePhrase}${activity ?? ""}`;
+          return `${c.label}${target}${manner}${elapsed}${substance}${result}${timePhrase}${activity ?? ""}`;
         }
-        return `${c.label}${target}${manner}${elapsed}${substance}${activity}`;
+        return `${c.label}${target}${manner}${elapsed}${substance}${result}${activity}`;
       }
-      const result = c.result ? `ให้${c.result}` : "";
       if (object) return `${c.label}${object}${manner}${elapsed}${substance}${result}`;
       return `${c.label}${manner}${elapsed}${substance}${result}`;
     }

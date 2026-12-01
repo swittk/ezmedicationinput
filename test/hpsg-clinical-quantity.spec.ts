@@ -8555,3 +8555,71 @@ describe("weighted daily-total denominator classification", () => {
     }
   );
 });
+
+
+describe("infusion course and occurrence duration ownership", () => {
+  const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    ["Infuse 100 mL every 8 hours for 24 hours", 24, FhirPeriodUnit.Hour],
+    ["Infuse 100 mL every 8 hours for 2 days", 2, FhirPeriodUnit.Day]
+  ] as const)("retains the finite course after an authored recurrence: %s", (source, value, unit) => {
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.canonical.clauses[0].schedule).toMatchObject({ period: 8, periodUnit: "h",
+      duration: value, durationUnit: unit });
+    expect(parsed.meta.canonical.clauses[0].schedule?.administrationDuration).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.courseLength?.value).toBe(value);
+      expect(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe(unit);
+      const hours = value * (unit === FhirPeriodUnit.Day ? 24 : 1);
+      const expected = Array.from({ length: hours / 8 }, (_, index) =>
+        "2026-12-" + String(1 + Math.floor(index / 3)).padStart(2, "0") + "T" +
+        String(index % 3 * 8).padStart(2, "0") + ":00:00+00:00");
+      expect(nextDueDoses(input, { ...query, limit: 10 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: expected.length * 100, unit: "mL" });
+    }
+  });
+
+  it.each([
+    ["Infuse 100 mL for 30 minutes", false],
+    ["Infuse 100 mL for 30 minutes every 8 hours", true],
+    ["Infuse 100 mL every 8 hours over 30 minutes", true]
+  ] as const)("retains a single or separately scoped administration run: %s", (source, recurring) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence).toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min" });
+      expect(recurrence?.courseLength).toBeUndefined();
+      if (recurring) expect(recurrence).toMatchObject({ period: 8, periodUnit: "h" });
+      else expect(recurrence?.count).toBe(1);
+    }
+  });
+
+  it("keeps an explicit run and a following finite course independently", () => {
+    const parsed = parsePublicSig("Infuse 100 mL over 30 minutes every 8 hours for 24 hours");
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence).toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min",
+        period: 8, periodUnit: "h", courseLength: { value: 24 } });
+      expect(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe("h");
+      expect(nextDueDoses(input, { ...query, limit: 10 })).toEqual([
+        "2026-12-01T00:00:00+00:00", "2026-12-01T08:00:00+00:00", "2026-12-01T16:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 300, unit: "mL" });
+    }
+  });
+
+  it("retains a course range after cadence without creating a run range", () => {
+    const parsed = parsePublicSig("Infuse 100 mL every 8 hours for 24-48 hours");
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.courseLengthRange).toMatchObject({ low: { value: 24 }, high: { value: 48 } });
+      expect(recurrence?.courseLengthRange?.low?.code ?? recurrence?.courseLengthRange?.low?.unit).toBe("h");
+      expect(recurrence?.courseLengthRange?.high?.code ?? recurrence?.courseLengthRange?.high?.unit).toBe("h");
+      expect(recurrence?.occurrenceDuration).toBeUndefined();
+      expect(recurrence?.occurrenceDurationRange).toBeUndefined();
+    }
+  });
+});

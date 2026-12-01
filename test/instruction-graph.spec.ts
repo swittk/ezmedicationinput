@@ -10588,3 +10588,87 @@ describe("displayed quantity coverage in selected action objects", () => {
     expect(realizeInstructionAction(frame, "th")).toBe(th);
   });
 });
+
+
+describe("independent procedure criteria and explicit instruments", () => {
+  it.each([
+    ["none", undefined], ["time", undefined], ["activity", undefined],
+    ["time", AdviceRelation.Until], ["activity", AdviceRelation.Until]
+  ] as const)("retains rinse result with %s adjunct and %s result governor", (adjunct, resultRelation) => {
+    const frame: AdviceFrame = { force: AdviceForce.Sequence,
+      predicate: { lemma: "rinse", display: "Rinse", semanticClass: "cleanse",
+        realizer: "site-relation", i18n: { th: "ล้าง" } },
+      relation: adjunct === "none" ? undefined : AdviceRelation.After,
+      span: { start: 0, end: 0 }, sourceText: "", args: [
+        { role: AdviceArgumentRole.Site, text: "the wound", normalized: "wound",
+          i18n: { en: "the wound", th: "แผล" } },
+        { role: AdviceArgumentRole.Result, text: "clear", normalized: "clear", relation: resultRelation,
+          i18n: { en: "clear", th: "ใส" } },
+        ...(adjunct === "time" ? [{ role: AdviceArgumentRole.Time, text: "09:00", normalized: "09:00",
+          relation: AdviceRelation.After }] : adjunct === "activity" ? [{
+          role: AdviceArgumentRole.Activity, text: "use", normalized: "use", conceptId: "use",
+          relation: AdviceRelation.After, i18n: { en: "use", th: "ใช้ยา" }
+        }] : [])
+      ] };
+    expect(frame.args.some(arg => arg.role === AdviceArgumentRole.Result)).toBe(true);
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({
+      sourceText: "", sourceLocale: "en", actions: [frame]
+    })!] };
+    for (const input of [row, toDosageDetails([row]), importCanonicalCourse(row)]) {
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/until clear/g) ?? []).toHaveLength(1);
+      expect(th.match(resultRelation ? /จนกว่าใส/g : /ให้ใส/g) ?? []).toHaveLength(1);
+      if (adjunct === "time") {
+        expect(en).toContain("09:00");
+        expect(th).toContain("09:00");
+      }
+      if (adjunct === "activity") {
+        expect(en).toContain("after use");
+        expect(th).toContain("หลังใช้ยา");
+      }
+    }
+  });
+
+  it.each([
+    ["cover with occlusive dressing", true],
+    ["must cover with occlusive dressing", true],
+    ["may cover with occlusive dressing", false],
+    ["must not cover with occlusive dressing", false],
+    ["must cover with occlusive dressing if instructed", false]
+  ] as const)("keeps only unconditional required topical technique for %s", (tail, required) => {
+    const parsed = parsePublicSig("Apply ointment then " + tail);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const projection = projectCanonicalCourse(importCanonicalCourse(input));
+      const r5 = projection.fhir[0], r6 = projection.fhirNext.step![0].component[0];
+      for (const row of [r5, r6]) {
+        expect(row.route?.coding?.some(coding => coding.code === "OCDRESTA") ?? false).toBe(required);
+        expect(row.method?.coding?.some(coding => coding.code === "447056002") ?? false).toBe(required);
+      }
+    }
+  });
+
+  it.each([AdviceRelation.With, AdviceRelation.Without, undefined])(
+    "retains only an explicitly attached container accompaniment (%s)", relation => {
+    const frame: AdviceFrame = { force: AdviceForce.Sequence,
+      predicate: { lemma: "moisten", display: "Moisten", semanticClass: "prepare" },
+      span: { start: 0, end: 0 }, sourceText: "", args: [
+        { role: AdviceArgumentRole.Object, text: "gauze", normalized: "gauze",
+          i18n: { en: "gauze", th: "ผ้าก๊อซ" } },
+        { role: AdviceArgumentRole.Container, text: "spray bottle", normalized: "spray bottle",
+          relation, i18n: { en: "spray bottle", th: "ขวดสเปรย์" } }
+      ] };
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({
+      sourceText: "", sourceLocale: "en", actions: [frame]
+    })!] };
+    for (const input of [row, toDosageDetails([row]), importCanonicalCourse(row)]) {
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("gauze");
+      expect(th).toContain("ผ้าก๊อซ");
+      expect(en.includes("spray bottle")).toBe(relation !== undefined);
+      expect(th.includes("ขวดสเปรย์")).toBe(relation !== undefined);
+      if (relation) expect(en).toContain((relation === AdviceRelation.With ? "with " : "without ") + "spray bottle");
+    }
+  });
+});

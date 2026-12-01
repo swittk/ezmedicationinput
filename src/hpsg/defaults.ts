@@ -8,7 +8,8 @@ import {
 } from "../maps";
 import { ParserState } from "../parser-state";
 import { mergeI18nRecords } from "../fhir-translations";
-import { EventTiming, FhirPeriodUnit, MedicationContext, ParseOptions, RouteCode } from "../types";
+import { AdviceRelation, EventTiming, FhirPeriodUnit, MedicationContext, ParseOptions, RouteCode,
+  type CanonicalScheduleExpr } from "../types";
 import {
   enforceHouseholdUnitPolicy,
   isDiscreteUnit,
@@ -17,7 +18,8 @@ import {
 import { normalizeDosageForm } from "../context";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { clinicalDurationAt } from "./rule-context";
-import { hasRecurringAdministrationSchedule } from "./projection";
+import { hasRecurringAdministrationSchedule, hasRecurringSchedule } from "./projection";
+import { resolveActionRelationSurface } from "../relation-terminology";
 import { NEXT_DAY_ONSET_RULE } from "./lexical-classes";
 
 export interface HpsgDefaultConstraintDeps {
@@ -513,6 +515,25 @@ function applySmartMealExpansion(state: ParserState, options: ParseOptions | und
   replaceWhen(state, sortWhenCodes(uniqueWhen(normalizeMealRelations(when, options)), options));
 }
 
+/** Selected cadence before FOR owns a course limit, independently of the
+ * duration whose scope is being resolved. Reuse its typed evidence and the
+ * ordinary recurrence classifier rather than recognizing cadence text again. */
+function durationFollowsRecurrence(state: ParserState, start: number): boolean {
+  const schedule = state.primaryClause.schedule;
+  if (!schedule) return false;
+  const recurrence: CanonicalScheduleExpr = { ...schedule,
+    duration: undefined, durationMax: undefined, durationUnit: undefined };
+  if (!hasRecurringAdministrationSchedule(recurrence)) return false;
+  return state.primaryClause.evidence.some(item => {
+    if (!item.scheduleFields?.length || !item.spans.length || item.spans.some(span => span.end > start)) return false;
+    const contributed: CanonicalScheduleExpr = {};
+    item.scheduleFields.forEach(<Field extends keyof CanonicalScheduleExpr>(field: Field) => {
+      contributed[field] = recurrence[field];
+    });
+    return hasRecurringSchedule(contributed);
+  });
+}
+
 /** Resolve the duration under the selected local or inherited administration head. */
 export function applyAdministrationDurationSemantics(
   state: ParserState, options?: ParseOptions, inheritedMethod = false
@@ -568,7 +589,9 @@ export function applyAdministrationDurationSemantics(
     }
   }
   const ownedDuration = durationIntroducer !== undefined &&
-    licensesAdministrationDuration(definition, durationIntroducer, schedule.durationUnit);
+    licensesAdministrationDuration(definition, durationIntroducer, schedule.durationUnit) &&
+    !(resolveActionRelationSurface(durationIntroducer, ["temporal"]) === AdviceRelation.For &&
+      durationSpan && durationFollowsRecurrence(state, durationSpan.start));
   // An omitted administration head can be selected after the interval daughter.
   // Its introducer owns an interval only when no separate run time was authored.
   // An interval before the dose remains its phase-opening delay.

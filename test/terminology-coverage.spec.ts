@@ -1355,3 +1355,25 @@ describe("reviewb03 annotation-only quantity fallback", () => {
     expect(getDoseQuantityUnit(annotationQuantity, false)).toBe("inhalation");
   });
 });
+
+
+describe("singleton numerator groups retain infusion supply dimensions", () => {
+  it.each(["mL/h", "(mL)/h", "(mL{solution})/h", "((mL{solution}))/(h)", "({solution}.mL)/(h.{infusion})",
+    "(mL){solution}/h", "(mL).{solution}/h"])(
+    "calculates a whole container while preserving the authored rate %s", code => {
+    const rate = { value: 50, unit: "selected infusion rate", system: "http://unitsofmeasure.org", code,
+      extension: [{ url: "urn:clinic:rate-note", valueString: "Retain rate annotation" }] };
+    const row = { method: { text: "Infuse" }, doseAndRate: [{ rateQuantity: rate }],
+      timing: { repeat: { count: 1, duration: 2, durationUnit: FhirPeriodUnit.Hour } } } satisfies FhirDosage;
+    const r6: FhirR6DosageInstruction = { step: [{ component: [row] }] };
+    for (const dosage of [row, r6, importCanonicalCourse(row)]) {
+      expect(calculateTotalUnits({ dosage, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day,
+        context: { containerValue: 100, containerUnit: "mL" } }))
+        .toMatchObject({ totalUnits: 100, unit: "mL", totalContainers: 1 });
+      const projected = projectCanonicalCourse(importCanonicalCourse(dosage));
+      expect(projected.fhir[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
+      expect(projected.fhirNext.step![0].component[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
+    }
+  });
+});

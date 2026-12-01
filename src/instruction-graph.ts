@@ -4571,14 +4571,15 @@ export function instructionGraphAdministrationTechnique(
   const graph = clause.instructionGraph;
   if (!graph?.actions.length) return undefined;
   const actions = graph.actions;
-  const unqualified = (action: AdviceFrame, index: number) =>
-    action.polarity !== AdvicePolarity.Negate && action.modality === undefined &&
+  const unqualified = (action: AdviceFrame, index: number, allowMandatory = false) =>
+    action.polarity !== AdvicePolarity.Negate &&
+    (action.modality === undefined || allowMandatory && action.modality === AdviceModality.Must) &&
     !(action.relation && relationHasGrammarFeature(action.relation, "conditionScope")) &&
     !graph.relations?.some(relation => relation.fromActionIndex === undefined && relation.toActionIndex === index &&
       relationHasGrammarFeature(relation.kind, "conditionScope"));
   const occlusiveTopical = clause.route?.code === "6064005" &&
     clause.method?.coding?.code === "738991002" && actions.some((action, index) =>
-      action.predicate.lemma === "cover" && unqualified(action, index) &&
+      action.predicate.lemma === "cover" && unqualified(action, index, true) &&
       action.args.some(arg => arg.conceptId === "occlusive_dressing"));
   if (occlusiveTopical) return {
     route: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-RouteOfAdministration",
@@ -4750,7 +4751,8 @@ function defaultActionArguments(frame: AdviceFrame) {
     if (arg.role === AdviceArgumentRole.Substance && !arg.relation) unmarkedSubstances++;
     if ((arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object ||
         arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Substance ||
-        arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.MealState) &&
+        arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.MealState ||
+        arg.role === AdviceArgumentRole.Container) &&
         relationHasSemanticClass(arg.relation, "accompaniment")) {
       if (explicitAccompaniment) (additionalAccompaniments ??= []).push(arg);
       else explicitAccompaniment = arg;
@@ -4801,7 +4803,8 @@ function defaultActionAccompaniment(c: ActionRealizationContext, arg: AdviceArgu
     // The explicit relation owns a nominal accompaniment independently of
     // the medication object, including typed Object and Theme arguments.
     ((arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme ||
-      arg.role === AdviceArgumentRole.Site) && relationHasSemanticClass(relation, "accompaniment"));
+      arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Container) &&
+      relationHasSemanticClass(relation, "accompaniment"));
   if (!materialArgument || !relation ||
       !(relationHasSemanticClass(relation, "accompaniment") || relationHasSemanticClass(relation, "locative") ||
         arg.role === AdviceArgumentRole.MealState && relationHasSemanticClass(relation, "temporal")))

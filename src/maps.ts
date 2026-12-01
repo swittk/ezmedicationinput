@@ -2048,6 +2048,13 @@ export function stripUcumAnnotations(code: string): string {
           if (!units.length && operator === "/") units.push("1");
           units.push((units.length ? operator : "") + factor);
         }
+        // A rate's singleton numerator shares its bare dimension too. Keep
+        // standalone scalar groups and substantive products/quotients intact.
+        if (char === "/" && units.length === 1 && !units[0].includes(".") && !units[0].includes("/")) {
+          let numerator = units[0];
+          while (numerator.startsWith("(") && numerator.endsWith(")")) numerator = numerator.slice(1, -1);
+          units[0] = numerator;
+        }
         factor = "";
         factorStart = index + 1;
         if (index === code.length || char === ")") return units.join("");
