@@ -1065,6 +1065,8 @@ function parseMedicationGuardAt(
       }
       if (consequentIndex > 0 && tokens[consequentIndex - 1].sourceStart >= lead.end &&
           ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[consequentIndex - 1]))) consequentIndex--;
+      if (consequentIndex > 0 && tokens[consequentIndex - 1].sourceStart >= lead.end &&
+          ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[consequentIndex - 1]))) consequentIndex--;
       const consequentStart = tokens[consequentIndex].sourceStart;
       const context: GuardConstituentContext = { source, lexicon, range: { start: lead.start, end: consequentStart },
         ...(withholdingConsequent ? { withholdingConsequent } : {}) };

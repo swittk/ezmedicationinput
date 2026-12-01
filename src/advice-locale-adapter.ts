@@ -165,8 +165,10 @@ const NUMBER = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)`;
 const OPERATOR = conditionLexicon.operator;
 // The guard lead and its measurement daughter share one comparison grammar.
 // Otherwise a valid operator (e.g. "under") can be consumed as mere advice.
+// A PRN lead cannot borrow a comparison from a later registered guard.
+const GUARD_BOUNDARY = `(?:${conditionLexicon.guardLead}|${conditionLexicon.bareLead})`;
 const NUMERIC_IF_GUARD = new RegExp(
-  String.raw`(?:${conditionLexicon.bareLead})(?=[^,;]*?(?:${OPERATOR}|${conditionLexicon.changeLead})\s*${NUMBER})`, "iu"
+  String.raw`(?:${conditionLexicon.bareLead})(?=(?:(?!${GUARD_BOUNDARY})[^,;])*?(?:${OPERATOR}|${conditionLexicon.changeLead})\s*${NUMBER})`, "iu"
 );
 // Qualified day membership (e.g. a named treatment/work day) is a
 // context-dependent condition, not a recurrence or a symptom PRN phrase.

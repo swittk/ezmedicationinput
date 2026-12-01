@@ -5000,6 +5000,7 @@ function realizeAction(
   const defaultArguments = realizerKey === "default" || realizerKey === "relation-duration"
     ? defaultActionArguments(frame) : undefined;
   const objectArg = defaultArguments?.objectArg;
+  let objectText = objectArg ? translatedArgument(objectArg, locale) : undefined;
   if (objectArg) {
     const amountArg = defaultArguments?.amountArg ?? firstArguments[AdviceArgumentRole.Amount];
     const objectSource = normalizedInstructionSurface(objectArg.text);
@@ -5008,20 +5009,30 @@ function realizeAction(
       (" " + objectSource + " ").includes(" " + amountSource + " ") &&
       (!objectArg.span || !amountArg?.span ||
         objectArg.span.start <= amountArg.span.start && amountArg.span.end <= objectArg.span.end);
-    if (containsAmount) amount = undefined;
+    if (containsAmount) {
+      // Source overlap identifies one nominal; only its actual realization can
+      // prove that the typed amount is already visible to the reader.
+      const objectDisplay = normalizedInstructionSurface(objectText ?? "");
+      const amountDisplay = normalizedInstructionSurface(amount ?? "");
+      if (amountDisplay && (" " + objectDisplay + " ").includes(" " + amountDisplay + " ")) amount = undefined;
+      else if (amount && objectText && amountArg?.quantity?.unit) {
+        const objectUnit = normalizeUnit(objectText);
+        if (objectUnit && objectUnit === normalizeUnit(amountArg.quantity.unit)) objectText = undefined;
+      }
+    }
   }
   const themeArg = objectArg && (objectArg.role === AdviceArgumentRole.Theme || objectArg.role === AdviceArgumentRole.Object ||
       realizerKey === "relation-duration" && objectArg.role === AdviceArgumentRole.Substance)
     ? objectArg : realizerKey === "relation-duration" ? undefined
       : firstArguments[AdviceArgumentRole.Theme] ?? firstArguments[AdviceArgumentRole.Object];
   let theme = themeArg && !(realizerKey === "site-relation" && relationHasSemanticClass(themeArg.relation, "accompaniment"))
-    ? translatedArgument(themeArg, locale) : undefined;
-  if (theme && defaultArguments?.additionalObjects?.length)
-    theme = [theme, ...defaultArguments.additionalObjects.map(arg => translatedArgument(arg, locale))].join(" ");
+    ? themeArg === objectArg ? objectText : translatedArgument(themeArg, locale) : undefined;
+  if (defaultArguments?.additionalObjects?.length)
+    theme = [theme, ...defaultArguments.additionalObjects.map(arg => translatedArgument(arg, locale))].filter(Boolean).join(" ");
   const container = first(AdviceArgumentRole.Container);
   const destination = first(AdviceArgumentRole.Destination);
-  const site = objectArg?.role === AdviceArgumentRole.Site ? translatedArgument(objectArg, locale) : first(AdviceArgumentRole.Site);
-  const substance = objectArg?.role === AdviceArgumentRole.Substance ? translatedArgument(objectArg, locale) : first(AdviceArgumentRole.Substance);
+  const site = objectArg?.role === AdviceArgumentRole.Site ? objectText : first(AdviceArgumentRole.Site);
+  const substance = objectArg?.role === AdviceArgumentRole.Substance ? objectText : first(AdviceArgumentRole.Substance);
   const result = first(AdviceArgumentRole.Result);
   const activity = first(AdviceArgumentRole.Activity);
   const timeArg = firstArguments[AdviceArgumentRole.Time];

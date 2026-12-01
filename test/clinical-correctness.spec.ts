@@ -5800,6 +5800,8 @@ describe("independent wash phase ownership", () => {
       expect(course.stages).toHaveLength(2);
       expect(course.stages[0].administrations[0].method?.text?.toLowerCase()).toContain("wash");
       expect(course.stages[0].administrations[0].target?.coding?.[0]?.code).toBe("41695006");
+      expect(course.stages[1].administrations[0].target?.coding?.[0]?.code)
+        .toBe(site === "the scalp" ? "41695006" : "368208006");
       expect(course.stages[1].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "mL" });
       expect(nextDueDoses(input, { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
         timeZone: "UTC", limit: 8, eventClock: { HS: "22:00" }, frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } }))
@@ -5813,5 +5815,67 @@ describe("independent wash phase ownership", () => {
     expect(members[0].method?.text?.toLowerCase()).toContain("apply");
     expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
     expect(formatSig(parsed.meta.canonical.course, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("wash");
+  });
+});
+
+
+describe("registered guard boundaries and fractional endpoints", () => {
+  it.each(["ยกเว้นกรณี", "ยกเว้น กรณี", "ยกเว้นกรณีที่", "ยกเว้น กรณีที่"])("preserves the negated measurement selected by %s", marker => {
+    const parsed = parseBatch(`กิน 1 เม็ด ทุกวัน ${marker} SBP > 160`);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "measurement", name: "sbp", operation: "gt", value: 160 } });
+      expect(evaluateMedicationCondition(member.predicate!, { sbp: 160 })).toBe(true);
+      expect(evaluateMedicationCondition(member.predicate!, { sbp: 161 })).toBe(false);
+    }
+  });
+  it.each([
+    ["half and one", "tablet", "tab", 0.5, 1], ["quarter and half", "tablet", "tab", 0.25, 0.5],
+    ["one and two", "tablets", "tab", 1, 2], ["0.5 and 1", "tablet", "tab", 0.5, 1], ["half and one", "mL", "mL", 0.5, 1]
+  ] as const)("keeps both registered fractional endpoints in between %s %s", (endpoints, noun, unit, low, high) => {
+    const parsed = parseBatch(`Take between ${endpoints} ${noun} daily`);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(course.stages[0].administrations[0].target).toBeUndefined();
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0]?.doseRange).toMatchObject({ low: { value: low, unit }, high: { value: high, unit } });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    }
+  });
+  it.each([" then take", " then you take", " then you should take", ", then take"])("ends a fronted measurement before the registered consequent %s", consequent => {
+    const source = "If SBP > 160" + consequent + " 1 tablet", guard = parseMedicationGuard(source)!;
+    expect(guard.condition).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+    expect(guard.administrationStart).toBe(source.indexOf("take"));
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
+      expect(evaluateMedicationCondition(member.predicate!, { sbp: 160 })).toBe(false);
+      expect(evaluateMedicationCondition(member.predicate!, { sbp: 161 })).toBe(true);
+    }
+  });
+  it.each(["if needed", "if pain"])("keeps %s independent of the later measurement guard", prn => {
+    const parsed = parseBatch(`Take 1 tablet daily ${prn} only if BP is at least 100 mmHg`);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "measurement", name: "bp", operation: "ge", value: 100, unit: "mmHg" });
+      expect(evaluateMedicationCondition(member.predicate!, { bp: 100 })).toBe(true);
+      expect(evaluateMedicationCondition(member.predicate!, { bp: 99 })).toBe(false);
+      expect(projectCanonicalCourse(course).fhir[0].asNeeded).toBe(true);
+    }
+  });
+  it("keeps an earlier numeric guard that owns its own comparison", () => {
+    const source = "Take 1 tablet if glucose > 80; take 2 tablets only if BP > 100";
+    expect(parseMedicationGuard(source)?.condition).toMatchObject({ kind: "measurement", name: "glucose", operation: "gt", value: 80 });
+    const members = parseBatch(source).meta.canonical.course.stages.flatMap(stage => stage.administrations);
+    expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+    expect(members.map(member => member.predicate)).toMatchObject([
+      { kind: "measurement", name: "glucose", operation: "gt", value: 80 }, { kind: "measurement", name: "bp", operation: "gt", value: 100 }
+    ]);
   });
 });

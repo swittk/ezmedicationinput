@@ -10558,3 +10558,28 @@ describe("complete temporal choices and direct substance objects", () => {
     expect(thai).not.toContain("ทิ้งด้วยน้ำ");
   });
 });
+
+
+describe("displayed quantity coverage in selected action objects", () => {
+  it.each([
+    ["numeric quantity text", "2 tablets", { text: "2 tablets", i18n: { en: "tablet", th: "เม็ด" } }, "Chew 2 tablets", "เคี้ยว 2 เม็ด"],
+    ["word quantity text with a noun label", "two tablets", { text: "two tablets", i18n: { en: "tablet", th: "เม็ด" } }, "Chew 2 tablets", "เคี้ยว 2 เม็ด"],
+    ["object with its own typed quantity", "two tablets", { text: "two tablets", normalized: "tablet", quantity: { value: 2, unit: "tab" } }, "Chew 2 tablets", "เคี้ยว 2 เม็ด"],
+    ["independent medication noun", "two tablets", { text: "two tablets of calcium carbonate", i18n: { en: "calcium carbonate", th: "แคลเซียมคาร์บอเนต" } }, "Chew 2 tablets calcium carbonate", "เคี้ยว 2 เม็ดแคลเซียมคาร์บอเนต"]
+  ] as const)("shows the complete dose once for %s", (_label, amountText, object, en, th) => {
+    const source = "Chew " + object.text;
+    const frame: AdviceFrame = { force: AdviceForce.Instruction,
+      predicate: { lemma: "chew", display: "Chew", i18n: { th: "เคี้ยว" }, realizer: "relation-duration" },
+      sourceText: source, span: { start: 0, end: source.length }, args: [
+        { role: AdviceArgumentRole.Amount, text: amountText, quantity: { value: 2, unit: "tab" } }, { role: AdviceArgumentRole.Theme, ...object }
+      ] };
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({ sourceText: source, actions: [frame] })!] };
+    const course = importCanonicalCourse([row]), projected = projectCanonicalCourse(course);
+    for (const input of [[row], course, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(en + ".");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(th + ".");
+    }
+    expect(realizeInstructionAction(frame, "en")).toBe(en);
+    expect(realizeInstructionAction(frame, "th")).toBe(th);
+  });
+});

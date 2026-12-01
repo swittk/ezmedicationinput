@@ -811,13 +811,15 @@ export function doseRangeNumberAt(
     const lowIndex = pairedConnector ? start + 1 : start;
     const lowToken = tokens[lowIndex];
     const lowValue = lowToken?.kind === LexKind.Number ? lowToken.value
-      : lowToken && (wordValue ? wordValue(lowToken) : DOSE_NUMBER_WORDS.get(lowToken.canonical ?? lowToken.lower));
+      : lowToken && (wordValue ? wordValue(lowToken) : DOSE_NUMBER_WORDS.get(lowToken.canonical ?? lowToken.lower) ??
+          DOSE_FRACTION_WORDS.get(lowToken.canonical ?? lowToken.lower));
     if (lowIndex >= limit || lowValue === undefined) return undefined;
     const lowerMillion = allowMillion ? millionDoseNumberAt(tokens, lowIndex, limit, lowValue) : undefined;
     const connectorIndex = (lowerMillion?.numericIndex ?? lowIndex) + 1;
     const connector = tokens[connectorIndex], highToken = tokens[connectorIndex + 1];
     const highValue = highToken?.kind === LexKind.Number ? highToken.value
-      : highToken && (wordValue ? wordValue(highToken) : DOSE_NUMBER_WORDS.get(highToken.canonical ?? highToken.lower));
+      : highToken && (wordValue ? wordValue(highToken) : DOSE_NUMBER_WORDS.get(highToken.canonical ?? highToken.lower) ??
+          DOSE_FRACTION_WORDS.get(highToken.canonical ?? highToken.lower));
     if (connectorIndex + 1 >= limit || !connector || (pairedConnector
         ? (connector.canonical ?? connector.lower) !== pairedConnector
         : !RANGE_CONNECTORS.has(connector.canonical ?? connector.lower)) ||
