@@ -8437,8 +8437,10 @@ function sumCourseUnits(
   } else if (containerComparable && context?.containerValue && context.containerValue > 0) {
     const containerUnit = context.containerUnit;
     const packageUnit = context.packageUnit;
+    // Product amount uses compatible container dimensions; ingredient strength
+    // does not establish product density.
     const estimateValue = approximate?.value !== undefined && approximate.unit && containerUnit
-      ? convertValue(approximate.value, approximate.unit.trim(), containerUnit.trim(), strength) : null;
+      ? convertValue(approximate.value, approximate.unit.trim(), containerUnit.trim()) : null;
     const useEstimate = estimateValue !== null;
     const matchesPackage =
       commonUnit && packageUnit && normalizeQuantityCapUnit(commonUnit) === normalizeQuantityCapUnit(packageUnit);
@@ -9021,8 +9023,9 @@ function calculateTotalUnitsSingle(
     let effectiveContainerValue = containerValue;
     let containerComparable = true;
     const approximate = result.totalApproximateQuantity;
+    // Ingredient concentration belongs to the separate ingredient estimate.
     const containerEstimate = containerUnit && approximate?.unit && approximate.value !== undefined
-      ? convertValue(approximate.value, approximate.unit.trim(), containerUnit.trim(), strength) : null;
+      ? convertValue(approximate.value, approximate.unit.trim(), containerUnit.trim()) : null;
     if (containerUnit && containerEstimate !== null) {
       effectiveUnits = containerEstimate;
       result.totalContainerQuantity = {
