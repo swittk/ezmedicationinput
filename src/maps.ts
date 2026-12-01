@@ -2763,6 +2763,8 @@ export const KNOWN_TMT_DOSAGE_FORM_TO_SNOMED_ROUTE: Record<
   "solution for cardioplegia": SNOMEDCTRouteCodes["Intravenous route"],
   "endotracheopulmonary instillation, suspension": SNOMEDCTRouteCodes["Endotracheopulmonary use"],
   "ear drops, solution": SNOMEDCTRouteCodes["Otic route"],
+  "ear drops": SNOMEDCTRouteCodes["Otic route"],
+  "ear drop": SNOMEDCTRouteCodes["Otic route"],
   "eye drops, suspension": SNOMEDCTRouteCodes["Ocular route (qualifier value)"],
   "nasal drops, solution": SNOMEDCTRouteCodes["Nasal route"],
   "suspension and solution for spray": SNOMEDCTRouteCodes["Respiratory tract route (qualifier value)"],

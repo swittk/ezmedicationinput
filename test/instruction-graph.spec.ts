@@ -10988,6 +10988,12 @@ describe("composition sibling administration action ownership", () => {
 describe("compound medication products before anatomy", () => {
   it.each([
     ["Wait 5 minutes after instilling eye drops", "wait", "eye drops"],
+    ["Wait 5 minutes after instilling ear drops", "wait", "ear drops"],
+    ["Wait 5 minutes after instilling ear drop", "wait", "ear drop"],
+    ["Wash hands after applying skin cream", "wash", "skin cream"],
+    ["Wash hands after applying scalp lotion", "wash", "scalp lotion"],
+    ["Wash hands after applying skin ointment", "wash", "skin ointment"],
+    ["Wash hands after applying skin gel", "wash", "skin gel"],
     ["Wash hands after applying eye ointment", "wash", "eye ointment"],
     ["Wash hands after applying body lotion", "wash", "body lotion"],
     ["Wash hands after applying lip balm", "wash", "lip balm"]
@@ -11110,5 +11116,29 @@ describe("complete registered action objects", () => {
     expect(actions[0].args.some(argument => argument.role === AdviceArgumentRole.Amount)).toBe(false);
     expect(actions[1].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Amount,
       quantity: { value: 1, unit: "g" } }));
+  });
+});
+
+
+describe("registered product heads retain anatomical opposition", () => {
+  it.each([
+    ["Wash hands after applying to skin", "wash", "apply", "skin"],
+    ["Wait 5 minutes after instilling into left ear", "wait", "instill", "left ear"],
+    ["Wash hands after applying skin", "wash", "apply", "skin"]
+  ])("preserves a real anatomical administration target: %s", (source, procedure, action, site) => {
+    const actions = parseInstructionActions(source);
+    expect(actions.map(frame => frame.predicate.lemma)).toEqual([procedure, action]);
+    expect(actions[1].args.some(argument => argument.role === AdviceArgumentRole.Site &&
+      argument.text.includes(site))).toBe(true);
+  });
+
+  it("preserves a measured administration of an anatomically modified product", () => {
+    const source = "Wash hands after applying 1 g of skin cream";
+    const actions = parseInstructionActions(source);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["wash", "apply"]);
+    expect(actions[0].args.some(argument => argument.role === AdviceArgumentRole.Amount)).toBe(false);
+    expect(actions[1].args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "g" }
+    }));
   });
 });

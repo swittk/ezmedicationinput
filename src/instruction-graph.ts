@@ -2821,9 +2821,13 @@ function actionHasResolvedSiteBefore(
           compoundText += " " + key(parts[end]);
           nominal = resolveMedicationInstructionConcept(compoundText, options);
         }
-        const extended = parts[index] && `${siteText} ${key(parts[index])}`;
+        const next = parts[index] && key(parts[index]);
+        const extended = next && `${siteText} ${next}`;
+        // A registered product-form head can select the resolved anatomy as
+        // its modifier (skin cream); locative and measured targets stay separate.
         if (nominal && nominal.role !== AdviceArgumentRole.Site ||
-            productRouteHint(siteText) || extended && productRouteHint(extended)) continue;
+            productRouteHint(siteText) || extended && productRouteHint(extended) ||
+            next && productRouteHint(next)) continue;
       }
       return true;
     }
