@@ -216,7 +216,8 @@ describe("published package entrypoints", () => {
     );
     expect(result.currentText).toBe("หยอดวันละ 4 ครั้ง เช้า, เที่ยง, เย็น และ ก่อนนอน ที่ตาขวา.");
     expect(result.naturalText).toBe("หยอดตาขวา วันละ 4 ครั้ง เช้า, เที่ยง, เย็น และ ก่อนนอน.");
-    expect(result.roundTripText).toBe("ปัจจุบัน: หยอดวันละ 4 ครั้ง เช้า, เที่ยง, เย็น และ ก่อนนอน ที่ตาขวา; ข้อความเดิม: หยอดตาขวา วันละ 4 ครั้ง เช้า, เที่ยง, เย็น และ ก่อนนอน.");
+    // Agreed parser-owned R6 retains its source fields without a mismatch banner.
+    expect(result.roundTripText).toBe(result.currentText);
     expect(result.naturalRoundTripText).toBe(result.naturalText);
     expect(result.originalInstruction).toBe("หยอดตาขวาวันละ 4 ครั้ง เช้า กลางวัน เย็น ก่อนนอน");
     expect(result.originalComponentText).toBe("หยอดตาขวา วันละ 4 ครั้ง ตอนเช้า, ตอนเที่ยง, ตอนเย็น และ ก่อนนอน.");
