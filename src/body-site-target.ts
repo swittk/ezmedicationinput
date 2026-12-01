@@ -307,8 +307,9 @@ export function bodySiteWordingIncludesTarget(text: string, coding: FhirCoding):
     if (candidate.code === coding.code) return true;
     const candidateIdentity = bodySiteSelectionIdentity({ coding: candidate });
     if (targetIdentity && candidateIdentity &&
-        targetIdentity.siteCode === candidateIdentity.siteCode &&
-        targetIdentity.lateralityCode === candidateIdentity.lateralityCode) return true;
+        targetIdentity.lateralityCode === candidateIdentity.lateralityCode &&
+        (targetIdentity.siteCode === candidateIdentity.siteCode ||
+          refinesBodySite(candidateIdentity.siteCode, targetIdentity.siteCode))) return true;
     if (!targetIdentity && refinesBodySite(candidate.code, coding.code)) return true;
   }
   return false;

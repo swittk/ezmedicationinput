@@ -409,7 +409,15 @@ describe("reviewf0fd complete clinical wording", () => {
     ["severe pain", "82169009", "severe pain at left knee"],
     ["severe left knee pain", "82169009", "severe left knee pain"],
     ["severe left knee pain", "72696002", "severe left knee pain"],
-    ["severe left gluteal pain", "723979003", "severe left gluteal pain"]
+    ["severe left gluteal pain", "723979003", "severe left gluteal pain"],
+    ["severe left heel pain", "22335008", "severe left heel pain"],
+    ["severe right heel pain", "7769000", "severe right heel pain"],
+    ["severe left external auditory canal pain", "89644007", "severe left external auditory canal pain"],
+    ["severe right external auditory canal pain", "25577004", "severe right external auditory canal pain"],
+    ["severe heel pain", "22335008", "severe heel pain at left foot"],
+    ["severe right heel pain", "22335008", "severe right heel pain at left foot"],
+    ["severe left foot pain", "723606006", "severe left foot pain at left heel"],
+    ["severe left knee pain", "22335008", "severe left knee pain at left foot"]
   ])("preserves selected PRN wording and coded anatomy for %s (%s)", (label, siteCode, expected) => {
     for (const inDisplay of [false, true]) {
       const reason = {
@@ -422,6 +430,7 @@ describe("reviewf0fd complete clinical wording", () => {
           const text = normalized(input, "en", style);
           expect(text).toContain(expected);
           expect(text.split(expected)).toHaveLength(2);
+          expect(text.split(" at ")).toHaveLength(expected.includes(" at ") ? 2 : 1);
           if (label.includes("knee")) expect(text.split("knee")).toHaveLength(2);
           if (label.includes("gluteal")) expect(text).not.toContain("buttock");
         }
