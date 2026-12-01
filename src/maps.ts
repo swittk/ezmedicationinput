@@ -1055,6 +1055,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: {
         coding: { code: "731075006", display: "Entire sole of foot" },
         text: "both soles",
+        administrationTargetCount: 2,
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -1071,6 +1072,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: {
         coding: { code: "362804005", display: "Entire heel" },
         text: "both heels",
+        administrationTargetCount: 2,
         routeHint: RouteCode["Topical route"]
       }
     },

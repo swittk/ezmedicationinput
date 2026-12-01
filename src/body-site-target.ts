@@ -41,8 +41,13 @@ export function normalizeAdministrationTargetCount(value: number | undefined): n
 }
 
 /** Declared anatomical refinements, independent of their localized labels. */
-const BODY_SITE_REFINEMENTS: Readonly<Record<string, { broader: string; lateralized?: true; unqualified?: string; lateralityCode?: string }>> = {
-  "181178004": { broader: "117590005" }, // External auditory canal -> ear-related structure.
+const BODY_SITE_REFINEMENTS: Readonly<Record<string, {
+  broader: string; lateralized?: true; unqualified?: string; lateralityCode?: string;
+  /** Registered administration wording can share a selector while retaining distinct anatomy. */
+  selectionEquivalentToBroader?: true;
+}>> = {
+  // The stock otic terminology uses ear/inside ear for the canal administration region.
+  "181178004": { broader: "117590005", selectionEquivalentToBroader: true }, // External auditory canal -> ear-related structure.
   "368148009": { broader: "127949000", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left elbow -> elbow.
   "368149001": { broader: "127949000", lateralized: true, lateralityCode: SNOMED_CT_RIGHT_QUALIFIER_CODE }, // Right elbow -> elbow.
   "91775009": { broader: "16982005", lateralized: true, lateralityCode: SNOMED_CT_LEFT_QUALIFIER_CODE }, // Left shoulder -> shoulder.
@@ -103,10 +108,16 @@ function bodySiteSelectionIdentity(site: {
     : undefined;
 }
 
+function bodySiteSelectionBase(code: string): string {
+  const refinement = BODY_SITE_REFINEMENTS[code];
+  return refinement?.selectionEquivalentToBroader ? refinement.broader : code;
+}
+
 /** Anatomical selection is containment; it does not weaken exact site identity. */
 export function bodySiteSelectionIncludes(target: CanonicalSiteExpr, member: CanonicalSiteExpr): boolean {
   const targetIdentity = bodySiteSelectionIdentity(target), memberIdentity = bodySiteSelectionIdentity(member);
-  if (!targetIdentity || !memberIdentity || targetIdentity.siteCode !== memberIdentity.siteCode) return false;
+  if (!targetIdentity || !memberIdentity ||
+      bodySiteSelectionBase(targetIdentity.siteCode) !== bodySiteSelectionBase(memberIdentity.siteCode)) return false;
   if (targetIdentity.lateralityCode === memberIdentity.lateralityCode) {
     const omittedCount = targetIdentity.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE ? 2 : undefined;
     return normalizeAdministrationTargetCount(target.administrationTargetCount ?? omittedCount) ===

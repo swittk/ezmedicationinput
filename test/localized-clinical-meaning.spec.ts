@@ -12,7 +12,7 @@ import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
 import { getPrimitiveTranslation } from "../src/fhir-translations";
 import {
   TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL,
-  TIMING_ACTIVITY_WINDOW_EXTENSION_URL
+  TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL
 } from "../src/fhir";
 
 import { DOSAGE_EXCLUDED_DATES_R5_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL } from "../src/dosage-course";
@@ -670,6 +670,114 @@ describe("retained authored clinical details", () => {
         .toMatchObject({ totalUnits: 6, unit: "tab" });
     }
     expect(JSON.stringify(source)).toBe(before);
+  });
+});
+
+describe("independent imported wording and schedule restrictions", () => {
+  const translation = (lang: string, content: string) => ({
+    url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+      { url: "lang", valueCode: lang }, { url: "content", valueString: content }
+    ]
+  });
+  it.each([
+    { text: undefined, whole: undefined, display: "physical therapy", code: "therapy", expected: "กายภาพบำบัด" },
+    { text: "physical therapy", whole: undefined, display: "physical therapy", code: "therapy", expected: "กายภาพบำบัด" },
+    { text: "physical therapy of the left shoulder", whole: undefined, display: "physical therapy", code: "therapy", expected: "physical therapy of the left shoulder" },
+    { text: "physical therapy of the left shoulder", whole: "กายภาพบำบัดที่ไหล่ซ้าย", display: "physical therapy", code: "therapy", expected: "กายภาพบำบัดที่ไหล่ซ้าย" },
+    { text: "washing", whole: undefined, display: "washing", code: "washing", expected: "การล้างด้วยวิธีที่กำหนด" }
+  ])("retains the selected activity translation for $text / $code", fixture => {
+    const activity = { ...(fixture.text ? { text: fixture.text } : {}),
+      ...(fixture.whole ? { _text: { extension: [translation("th", fixture.whole)] } } : {}),
+      coding: [{ system: fixture.code === "washing" ? "urn:ezmedicationinput:CodeSystem:medication-instruction-concept" : "urn:clinic:activity",
+        code: fixture.code, display: fixture.display, _display: { extension: [
+          translation("th", fixture.code === "washing" ? "การล้างด้วยวิธีที่กำหนด" : "กายภาพบำบัด")
+        ] } }]
+    };
+    const extension = { url: TIMING_ACTIVITY_WINDOW_EXTENSION_URL, extension: [
+      { url: "relation", valueCode: "before" }, { url: "activity", valueCodeableConcept: activity },
+      { url: "offset", valueQuantity: { value: 30, unit: "min", code: "min" } }
+    ] };
+    const source = wire({ ...oral, timing: { repeat: { extension: [extension] } } }), saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const style of ["short", "long"] as const) expect(normalized(input, "th", style)).toContain(fixture.expected);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].timing?.repeat?.extension)
+        .toContainEqual(extension);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each(["weekly", "daily", "window-only"] as const)("keeps the %s clock restriction separate from cadence", cadence => {
+    const extension = { url: TIMING_CLOCK_WINDOW_EXTENSION_URL, extension: [
+      { url: "start", valueTime: "07:00:00" }, { url: "end", valueTime: "09:00:00" },
+      { url: "endInclusive", valueBoolean: false }
+    ] };
+    const repeat = { ...(cadence === "weekly" ? { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Week, dayOfWeek: ["mon" as const] }
+      : cadence === "daily" ? { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } : {}),
+      extension: [extension] };
+    const source = wire({ ...oral, timing: { repeat } }), saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const style of ["short", "long"] as const) {
+        const th = normalized(input, "th", style), en = normalized(input, "en", style);
+        expect(th).toContain("07:00"); expect(th).toContain("09:00");
+        expect(en).toContain("07:00"); expect(en).toContain("09:00");
+        if (cadence !== "daily") { expect(th).not.toContain("ทุกวัน"); expect(en).not.toContain("each day"); }
+      }
+      if (cadence === "daily") {
+        expect(normalized(input, "th")).toContain("วันละครั้ง");
+        expect(normalized(input, "en")).toContain("daily");
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].timing?.repeat).toEqual(repeat);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each([
+    { text: "sharp pain during walking", relation: "around", target: "left knee", expected: "sharp pain during walking around the left knee" },
+    { text: "sharp pain during walking around the left knee", relation: "around", target: "left knee", expected: "sharp pain during walking around the left knee" },
+    { text: "sharp pain around the left knee during walking", relation: "around", target: "left knee", expected: "sharp pain around the left knee during walking" },
+    { text: "sharp pain above the left knee during walking", relation: "around", target: "right knee", expected: "sharp pain above the left knee during walking around the right knee" },
+    { text: "sharp pain during walking", relation: undefined, target: undefined, expected: "sharp pain during walking" }
+  ])("keeps an independent PRN spatial detail beside $text", fixture => {
+    const spatial = fixture.relation ? buildBodySiteSpatialRelationExtension({
+      relationText: fixture.relation, targetText: fixture.target
+    })! : undefined;
+    const reason = { text: fixture.text, ...(spatial ? { extension: [spatial] } : {}) };
+    const source = wire({ ...oral, asNeeded: true, asNeededFor: [reason] }), saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const style of ["short", "long"] as const) {
+        const text = normalized(input, "en", style);
+        expect(text).toContain(fixture.expected);
+        if (fixture.target) expect(text.split("around the " + fixture.target)).toHaveLength(2);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].asNeededFor).toEqual([reason]);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each([
+    { text: "Oral inhalation, via spacer", code: undefined, unit: "puff", action: "Use" },
+    { text: "Oral inhalation,via spacer", code: undefined, unit: "puff", action: "Use" },
+    { text: "Oral inhalation; via spacer", code: undefined, unit: "puff", action: "Use" },
+    { text: "Oral inhalation: via spacer", code: undefined, unit: "puff", action: "Use" },
+    { text: "Oral inhalation (via spacer)", code: undefined, unit: "puff", action: "Use" },
+    { text: "Oral inhalation via spacer", code: undefined, unit: "puff", action: "Use" },
+    { text: "oral", code: undefined, unit: "tab", action: "Take" },
+    { text: undefined, code: RouteCode["Oral route"], unit: "tab", action: "Take" },
+    { text: undefined, code: RouteCode["Respiratory tract route (qualifier value)"], unit: "puff", action: "Use" }
+  ])("retains the route head for $text / $code", fixture => {
+    const route = { ...(fixture.text ? { text: fixture.text } : {}),
+      ...(fixture.code ? { coding: [{ system: SNOMED, code: fixture.code }] } : {}) };
+    const doseAndRate = [{ doseQuantity: { value: 1, unit: fixture.unit } }];
+    const source = wire({ doseAndRate, route }), saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      const text = normalized(input);
+      expect(text).toContain(fixture.action + " 1");
+      if (fixture.action === "Use") { expect(text).toContain("via inhalation"); expect(text).not.toContain("orally"); }
+      if (fixture.text?.includes("spacer")) expect(text).toContain(fixture.text);
+      const projected = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(projected.route).toEqual(route); expect(projected.doseAndRate).toEqual(doseAndRate);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
   });
 });
 

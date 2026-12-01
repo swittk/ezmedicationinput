@@ -120,7 +120,7 @@ export const THAI_COURSE: CourseLanguage = {
 export const THAI_CLAUSE_TIMING = {
   sharedAdministration: (body: string, total?: string) => `ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน${total ? " และ" + total + "รวมทั้งชุด" : ""}: ${body}`,
   clockWindow: (start: string, end: string, inclusive: boolean) =>
-    `เฉพาะช่วงเวลา ${start}–${end} ทุกวัน${inclusive ? "" : " (ไม่รวมเวลาสิ้นสุด)"}`,
+    `เฉพาะช่วงเวลา ${start}–${end}${inclusive ? "" : " (ไม่รวมเวลาสิ้นสุด)"}`,
   offset: (minutes: number) => (minutes < 0 ? "เร็วกว่าเวลาเดิมแต่ละครั้ง " : "ช้ากว่าเวลาเดิมแต่ละครั้ง ") + Math.abs(minutes) + " นาที",
   dayShift: (days: number) => days === 1 ? "ในวันถัดไป" : days === -1 ? "ในวันก่อนหน้า"
     : (days < 0 ? "ก่อนรอบต้นทาง " : "หลังรอบต้นทาง ") + Math.abs(days) + " วัน"

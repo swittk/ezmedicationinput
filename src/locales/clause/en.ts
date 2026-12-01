@@ -5,7 +5,7 @@ import { resolveSymptomDefinition } from "../../symptom-terminology";
 import { getBodySiteText } from "../../body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "../../snomed-postcoordination";
 import { SNOMED_SYSTEM } from "../../snomed";
-import { joinLocalizedList } from "../../utils/text";
+import { joinLocalizedList, normalizeLoosePhraseKey } from "../../utils/text";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, routeCodeFromDisplayText, retainedRouteDisplayText } from "../../locales/course/en";
 import type { CourseLanguage } from "../../localization";
 import { canonicalClauseHasAdministrationSemantics } from "../../ir";
@@ -738,8 +738,6 @@ function realizeGeneratedPrnReasonEnglish(
   if (!reason.spatialRelation && !findingSite && localizedText) return localizedText;
   const definition = (coding?.code ? findPrnReasonDefinitionByCoding(system, findingSite?.focusCode ?? coding.code) : undefined) ??
     (reason.text ? resolveSymptomDefinition(reason.text) : undefined);
-  if (!findingSite && reason.text && reason.text.toLowerCase() !== definition?.text?.toLowerCase() &&
-      reason.text.toLowerCase() !== definition?.coding?.display?.toLowerCase()) return localizedText;
   const display = definition?.text ?? definition?.coding?.display;
   // Selected wording may add severity without naming its coded anatomy.
   // Registered site identity, including laterality, establishes coverage.
@@ -766,9 +764,12 @@ function realizeGeneratedPrnReasonEnglish(
     const target = getBodySiteText({ system: SNOMED_SYSTEM, code: findingSite.siteCode });
     if (target) site = `at ${target}`;
   }
-  // A supplied concept display can already name the complete finding site.
-  if (!site || text.toLowerCase().endsWith(` ${site.toLowerCase()}`)) return text;
-  return site.toLowerCase().startsWith(`${text.toLowerCase()} `) ? site : `${text} ${site}`;
+  if (!site) return text;
+  // Preserve a complete supplied relation phrase wherever its qualifier occurs.
+  // Exact phrase coverage never equates independently authored relations/sites.
+  const textKey = normalizeLoosePhraseKey(text), siteKey = normalizeLoosePhraseKey(site);
+  if (siteKey && (" " + textKey + " ").includes(" " + siteKey + " ")) return text;
+  return siteKey.startsWith(textKey + " ") ? site : `${text} ${site}`;
 }
 
 function appendSiteRestrictionsEnglish(

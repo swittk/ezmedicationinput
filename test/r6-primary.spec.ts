@@ -5828,8 +5828,8 @@ describe("current structured preview qualifiers", () => {
     const before = JSON.stringify(input);
     const { returned, values } = views(input);
     const expected = locale === "en"
-      ? "Use 1 tablet once daily only between 08:00 and 12:00 each day only if SBP > 160. Otherwise hold."
-      : "ใช้ครั้งละ 1 เม็ด วันละครั้ง เฉพาะช่วงเวลา 08:00–12:00 ทุกวัน เฉพาะเมื่อ SBP > 160. Otherwise hold.";
+      ? "Use 1 tablet once daily only between 08:00 and 12:00 only if SBP > 160. Otherwise hold."
+      : "ใช้ครั้งละ 1 เม็ด วันละครั้ง เฉพาะช่วงเวลา 08:00–12:00 เฉพาะเมื่อ SBP > 160. Otherwise hold.";
     for (const value of values) {
       expect(formatSig(value, "long", { locale, realizationMode: "normalized" })).toBe(expected);
       let calls = 0;

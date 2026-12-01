@@ -115,7 +115,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
 export const ENGLISH_CLAUSE_TIMING = {
   sharedAdministration: (body: string, total?: string) => `Schedule sharing its limits${total ? " and a total of " + total : ""}: ${body}`,
   clockWindow: (start: string, end: string, inclusive: boolean) =>
-    `only between ${start} and ${end} each day${inclusive ? "" : " (end excluded)"}`,
+    `only between ${start} and ${end}${inclusive ? "" : " (end excluded)"}`,
   offset: (minutes: number) => Math.abs(minutes) + (minutes < 0 ? " minutes earlier each time" : " minutes later each time"),
   dayShift: (days: number) => days === 1 ? "the following day" : days === -1 ? "the previous day"
     : Math.abs(days) + (days < 0 ? " days earlier" : " days later")
@@ -138,8 +138,11 @@ export function routeCodeFromDisplayText(text: string | undefined, includeOtic: 
   if (registered && (includeOtic || registered !== RouteCode["Otic route"])) return registered;
   // Match the route head of a qualified label; anatomical modifiers cannot
   // replace it with another route. Longest registered heads retain specificity.
-  for (let end = normalized.lastIndexOf(" "); end > 0; end = normalized.lastIndexOf(" ", end - 1)) {
-    const head = normalized.slice(0, end);
+  const qualifier = normalized.search(/[,;:(]/u);
+  const routeHead = qualifier < 0 ? normalized : normalized.slice(0, qualifier).trim();
+  for (let end = qualifier < 0 ? routeHead.lastIndexOf(" ") : routeHead.length;
+       end > 0; end = routeHead.lastIndexOf(" ", end - 1)) {
+    const head = routeHead.slice(0, end);
     if (EXACT_ONLY_ROUTE_ABBREVIATIONS.has(head)) continue;
     const code = DEFAULT_ROUTE_SYNONYMS[head]?.code;
     if (code) return includeOtic || code !== RouteCode["Otic route"] ? code : undefined;

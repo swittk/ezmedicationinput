@@ -1,3 +1,4 @@
+import { getPrimitiveTranslation } from "./fhir-translations";
 import source from "./instruction-concept-terminology.json";
 import { cloneLocaleAliases, flattenLocaleAliases, localizedValue } from "./localization";
 import { cloneStructuredValue } from "./stable-structure";
@@ -252,6 +253,11 @@ export function localizedInstructionConceptText(
   const translated = localizedValue(value.i18n, locale);
   if (translated !== undefined) return translated;
   const text = value.text?.trim();
+  if (!text || text === value.coding?.display?.trim()) {
+    const codingTranslation = localizedValue(value.coding?.i18n, locale) ??
+      getPrimitiveTranslation(value.coding?._display, locale);
+    if (codingTranslation !== undefined) return codingTranslation;
+  }
   const authored = text ? resolveMedicationInstructionConcept(text) : undefined;
   const definition = value.coding?.code
     ? getMedicationInstructionConcept(value.coding.code, value.coding.system) : authored;

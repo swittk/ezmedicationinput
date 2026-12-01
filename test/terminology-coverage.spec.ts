@@ -1,3 +1,4 @@
+import { bodySiteSelectionIncludes, BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
 import { calculateTotalUnits, nextDueDoses, importCanonicalCourse, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages, parseSig as parsePublicSig, buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension, lookupBodySite, getBodySiteCode } from "../src/index";
 import { describe, expect, it } from "vitest";
 import { cloneBodySiteSpatialRelation } from "../src/body-site-spatial";
@@ -1374,6 +1375,89 @@ describe("singleton numerator groups retain infusion supply dimensions", () => {
       const projected = projectCanonicalCourse(importCanonicalCourse(dosage));
       expect(projected.fhir[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
       expect(projected.fhirNext.step![0].component[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
+    }
+  });
+});
+
+describe("registered anatomy selection and multiplicity", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([
+    { site: "both ears", target: "the left ear canal", heldCodes: ["89644007"], withheld: 2, allowed: 4 },
+    { site: "both ear canals", target: "the left ear", heldCodes: ["368588007"], withheld: 2, allowed: 4 },
+    { site: "both ears", target: "the right external auditory canal", heldCodes: ["25577004"], withheld: 2, allowed: 4 },
+    { site: "both ear canals", target: "the right ear", heldCodes: ["368566007"], withheld: 2, allowed: 4 },
+    { site: "the left ear", target: "the left ear canal", heldCodes: ["89644007"], withheld: 0, allowed: 2 },
+    { site: "the left ear", target: "the right ear canal", heldCodes: [], withheld: 2, allowed: 2 },
+    { site: "both ears", target: "the left nostril", heldCodes: [], withheld: 4, allowed: 4 },
+    { site: "both ears", target: "the left ear", heldCodes: ["89644007"], withheld: 2, allowed: 4 }
+  ])("selects $target within $site using declared anatomy", fixture => {
+    const source = "Instill 1 drop in " + fixture.site + " daily at 08:00 for 2 days. If itchy, do not instill in " + fixture.target + ".";
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 8 };
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.filter(member => member.predicate).map(member => member.target?.coding?.[0]?.code).sort())
+        .toEqual([...fixture.heldCodes].sort());
+      for (const member of members) expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toEqual(fixture.withheld ? [
+        "2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00"
+      ] : []);
+      for (const [enabled, total] of [[false, fixture.withheld], [true, fixture.allowed]] as const)
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day,
+          evaluateCondition: () => enabled })).toMatchObject({ totalUnits: total, unit: "drop" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps sibling anatomy, opposite sides and incompatible multiplicities distinct", () => {
+    const site = (code: string, administrationTargetCount?: number) => ({
+      coding: { system: SNOMED, code }, administrationTargetCount
+    });
+    const leftHeel = site("362804005:272741003=7771000"), leftSole = site("731075006:272741003=7771000");
+    expect(bodySiteSelectionIncludes(leftHeel, leftSole)).toBe(false);
+    expect(bodySiteSelectionIncludes(leftSole, leftHeel)).toBe(false);
+    expect(bodySiteSelectionIncludes(site("22335008"), leftHeel)).toBe(false);
+    expect(bodySiteSelectionIncludes(leftHeel, site("22335008"))).toBe(false);
+    expect(bodySiteSelectionIncludes(site("368588007"), site("25577004"))).toBe(false);
+    expect(bodySiteSelectionIncludes(site("34338003", 3), site("181178004", 2))).toBe(false);
+  });
+
+  it.each([
+    { text: "both heels", code: "362804005", explicit: undefined, count: 2, unit: "patch", total: 4 },
+    { text: "heels", code: "362804005", explicit: undefined, count: 2, unit: "patch", total: 4 },
+    { text: "both soles", code: "731075006", explicit: undefined, count: 2, unit: "patch", total: 4 },
+    { text: "soles", code: "731075006", explicit: undefined, count: 2, unit: "patch", total: 4 },
+    { text: undefined, code: "362804005", explicit: undefined, count: undefined, unit: "patch", total: 2 },
+    { text: "heel", code: "362804005", explicit: undefined, count: undefined, unit: "patch", total: 2 },
+    { text: "both heels", code: "362804005", explicit: 3, count: 3, unit: "patch", total: 6 },
+    { text: "both heels", code: "362804005", explicit: undefined, count: 2, unit: "g", total: 2 }
+  ])("retains target multiplicity for $text / $unit with explicit count $explicit", fixture => {
+    const note = { url: "urn:clinic:site-note", valueString: "Keep the selected anatomy" };
+    const site = { ...(fixture.text ? { text: fixture.text } : {}),
+      coding: [{ system: SNOMED, code: fixture.code }], extension: [note,
+        ...(fixture.explicit === undefined ? [] : [{
+          url: BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, valueInteger: fixture.explicit
+        }])]
+    };
+    const row: FhirDosage = { method: { text: "Apply" }, site,
+      doseAndRate: [{ doseQuantity: { value: 1, unit: fixture.unit } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } } };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{ ...row, site: { concept: site } }] }] };
+    for (const input of [fresh(row), fresh(r6), importCanonicalCourse(fresh(row))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.targetCount).toBe(fixture.count);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: fixture.unit });
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(fixture.total);
+      const projected = projectCanonicalCourse(course);
+      expect(projected.fhir[0].site?.coding).toEqual(site.coding);
+      expect(projected.fhir[0].site?.extension).toContainEqual(note);
+      expect(projected.fhirNext.step[0].component[0].doseAndRate).toEqual(row.doseAndRate);
+      expect(JSON.stringify(input)).toBe(before);
     }
   });
 });
