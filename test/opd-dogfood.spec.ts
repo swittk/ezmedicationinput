@@ -6378,7 +6378,7 @@ describe("review490 temporal meaning and eligibility", () => {
       (terminal ? "" : ", then from day 7 take 1 tablet daily");
     const parsed = parsePublicSig(source);
     const options = { ...query, eventClock: { MORN: "08:00", EVE: "20:00" },
-      frequencyFallbackTimes: { byFrequency: { 1: ["09:00"] } } };
+      frequencyDefaults: { byFrequency: { 1: ["09:00"] } } };
     for (const input of [parsed.fhirNext, JSON.parse(JSON.stringify(parsed.fhir))]) {
       const before = structuredClone(input);
       const native = importCanonicalCourse(input);
@@ -6496,7 +6496,7 @@ describe("review490 temporal meaning and eligibility", () => {
     } };
     if (excluded) setDosageExcludedDates(row, ["2027-01-01"]);
     const before = structuredClone(row);
-    expect(nextDueDoses(row, { ...query, config: { frequencyFallbackTimes: { byFrequency: { 1: ["09:00"] } } } }))
+    expect(nextDueDoses(row, { ...query, config: { frequencyDefaults: { byFrequency: { 1: ["09:00"] } } } }))
       .toEqual(expected);
     expect(row).toEqual(before);
   });
