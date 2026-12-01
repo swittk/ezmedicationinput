@@ -909,7 +909,7 @@ function parseMedicationGuardAt(
     : medicationGuardLeadLexeme(source.slice(searchFrom), withholdingConsequent, lexicon);
   if (!lead) return undefined;
   if (!scope && searchFrom) lead = { ...lead, start: lead.start + searchFrom, end: lead.end + searchFrom };
-  const tokens = existingTokens ?? annotateLexTokens(lexInput(source));
+  const tokens = existingTokens ?? annotateLexTokens(lexInput(source, options));
   const administrationAt = (index: number) => {
     if (index < 0 || index >= tokens.length) return undefined;
     const match = actionMatchAt(tokens, index, options), action = match?.definition;

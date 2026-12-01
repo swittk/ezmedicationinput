@@ -568,7 +568,7 @@ export function takeBoundaryParsedState(
  * @param experiment Optional diagnostic switches used by the comparison harness.
  */
 export function planBoundaries(input: string, options?: ParseOptions, experiment: PlannerOptions = {}): BoundaryPlan {
-  const tokens = annotateLexTokens(lexInput(input));
+  const tokens = annotateLexTokens(lexInput(input, options));
   const metrics = { lexicalPasses: 1, dateScans: 1, actionScans: 0, clauseProbes: 0,
     siteCoordinationProbes: 0, probeCacheHits: 0,
     probedTokens: 0, candidates: 0, claimedCandidates: 0 };

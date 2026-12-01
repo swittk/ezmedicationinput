@@ -74,8 +74,8 @@ const ROUTE_REFINEMENTS = new Map<RouteCode, ReadonlySet<RouteCode>>([
   ]
 ]);
 
-export function tokenize(input: string): Token[] {
-  return annotateLexTokens(lexInput(input));
+export function tokenize(input: string, options?: ParseOptions): Token[] {
+  return annotateLexTokens(lexInput(input, options));
 }
 
 export function buildCustomSiteHints(
@@ -501,7 +501,7 @@ function parseTypedClauseSign(
 
 /** Raw typed analysis for grammar/treebank tests; no canonical or FHIR projection. */
 export function parseClauseSign(input: string, options?: ParseOptions) {
-  const tokens = tokenize(input);
+  const tokens = tokenize(input, options);
   const state = new ParserState(input, tokens, buildCustomSiteHints(options?.siteCodeMap));
   return parseTypedClauseSign(state, tokens, options, false);
 }
@@ -511,7 +511,7 @@ export function parseClauseState(
   options?: ParseOptions,
   customSiteHints = buildCustomSiteHints(options?.siteCodeMap)
 ): ParserState {
-  const tokens = tokenize(input);
+  const tokens = tokenize(input, options);
   const state = new ParserState(input, tokens, customSiteHints);
 
   const sign = parseTypedClauseSign(state, tokens, options, true);

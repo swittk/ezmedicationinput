@@ -1,3 +1,6 @@
+import { lexInput } from "../src/lexer/lex";
+import { LexKind } from "../src/lexer/token-types";
+import { parseClauseSign, parseClauseState } from "../src/parser";
 import { medicationGuardLeadLexeme } from "../src/medication-condition";
 import { containsCalendarExclusionCue, matchCalendarExclusion } from "../src/hpsg/rules/condition-rules";
 import { planBoundaries } from "../src/regimen/planner";
@@ -1151,5 +1154,76 @@ describe("reviewb03 registered action wording", () => {
         expect(getPrimitiveTranslation(rows?.[0]._text, "qv")).toBe("PROVIDER CAUSE dizziness");
       }
     } finally { registerInstructionActionLocaleAdapter({ ...previous, locale: "qv" }); }
+  });
+});
+
+
+describe("selected lexer provider fallback", () => {
+  const source = "Take 1 tablet horlo 08:00/20:00";
+  const locale = "qf-Clinic";
+  const clocks = ["08:00:00", "20:00:00"];
+  const registerClockProvider = () => {
+    const english = getMedicationLexerLocalePack("en")!;
+    registerMedicationLexerLocalePack({ ...english, locale: "qf",
+      apply: (tokens, input) => english.apply(tokens.map(token =>
+        token.lower === "horlo" ? { ...token, canonical: "at" } : token), input)
+    });
+  };
+
+  it("uses an explicitly selected provider before compact clock folding without a detector", () => {
+    registerClockProvider();
+    expect(inferMedicationLocale(source)).toBe("en");
+    const tokens = lexInput(source, { locale });
+    expect(tokens.filter(token => token.kind === LexKind.TimeLike).map(token => token.original))
+      .toEqual(["08:00", "20:00"]);
+    expect(tokens.find(token => token.original === "horlo")?.canonical).toBe("at");
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+
+  it("keeps the selected clock list under one planner owner and lexical pass", () => {
+    registerClockProvider();
+    const plan = planBoundaries(source, { locale });
+    expect(plan.metrics.lexicalPasses).toBe(1);
+    expect(plan.segments).toHaveLength(1);
+    expect(plan.claims.filter(claim => claim.kind === "clock-list").map(claim => source.slice(claim.start, claim.end)))
+      .toEqual(["08:00/20:00"]);
+  });
+
+  it("threads selected recognition into raw HPSG and projected clause entry points", () => {
+    registerClockProvider();
+    expect(parseClauseSign(source, { locale })?.synsem.head.schedule?.timeOfDay).toEqual(clocks);
+    const clause = parseClauseState(source, { locale }).primaryClause;
+    expect(clause.dose).toMatchObject({ value: 1, unit: "tab" });
+    expect(clause.schedule?.timeOfDay).toEqual(clocks);
+  });
+
+  it("retains both administrations in the public parse and sibling wire projections", () => {
+    registerClockProvider();
+    const parsed = parseSig(source, { locale });
+    expect(parsed.fhir).toHaveLength(1);
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toEqual(clocks);
+    expect(parsed.fhirNext.step[0].component[0].timing?.repeat?.timeOfDay).toEqual(clocks);
+    expect(parsed.meta.canonical.course!.stages[0].administrations[0].schedule?.recurrence?.clocks).toEqual(clocks);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+  });
+
+  it.each(["en", locale])("preserves detected Thai recognition with explicit rendering locale %s", selected => {
+    registerClockProvider();
+    const thai = "รับประทาน 1 เม็ด เวลา 08.00/20.00";
+    expect(inferMedicationLocale(thai, selected)).toBe("th");
+    const parsed = parseSig(thai, { locale: selected });
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toEqual(clocks);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+  });
+
+  it("keeps default English recognition and a selected-provider medication fraction", () => {
+    registerClockProvider();
+    expect(parseSig("Take 1 tablet at 08:00/20:00").fhir[0].timing?.repeat?.timeOfDay).toEqual(clocks);
+    const parsed = parseSig("Take 1/2 tablet daily", { locale });
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 0.5, unit: "tab" });
+    expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toBeUndefined();
+    expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
   });
 });

@@ -1,3 +1,4 @@
+import type { ParseOptions } from "../types";
 import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
@@ -705,8 +706,9 @@ function mergeDottedDoseUnitContinuations(tokens: LexToken[], input: string): Le
   return tokens;
 }
 
-export function lexInput(input: string): LexToken[] {
-  const locale = inferMedicationLocale(input, "en");
+/** Detected source language takes precedence; the selected locale fills undetected input. */
+export function lexInput(input: string, options?: ParseOptions): LexToken[] {
+  const locale = inferMedicationLocale(input, options?.locale ?? "en");
   const surfaces = scanSurfaceTokens(input);
   const output: LexToken[] = [];
   let index = 0;
