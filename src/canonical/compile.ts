@@ -684,7 +684,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       if(limit.scope!=="period"||limit.amount?.value===undefined||limit.period?.value===undefined)continue;
       (limits??=[]).push({amount:limit.amount.value,unit:limit.amount.unit??limit.amount.code??"",
         amountComparator:limit.amount.comparator,period:limit.period.value,
-        periodUnit:(limit.period.code??limit.period.unit) as NonNullable<typeof schedule.periodUnit>,periodComparator:limit.period.comparator});
+        periodUnit:(getQuantityDurationUnit(limit.period)??limit.period.code??limit.period.unit) as NonNullable<typeof schedule.periodUnit>,periodComparator:limit.period.comparator});
     }
     schedule.maxDosePerPeriod=limits;
     if (administrationLimits) schedule.maxDosePerAdministration=administrationLimits;

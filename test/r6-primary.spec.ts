@@ -9983,3 +9983,63 @@ describe("fresh quantity identity and integer phase metadata", () => {
     }
   });
 });
+
+
+describe.each(["r5", "r6"] as const)("period-limit duration projection (%s)", version => {
+  const inputFor = (period: NonNullable<FhirR6DoseLimit["period"]>): FhirDosage[] | FhirR6DosageInstruction => {
+    const doseAndRate = [{ doseQuantity: { value: 1, unit: "tab" } }];
+    const timing = { repeat: { period: 6, periodUnit: FhirPeriodUnit.Hour, frequency: 1 } };
+    const amount = { value: 2, unit: "tab" };
+    return version === "r5"
+      ? [{ doseAndRate, timing, maxDosePerPeriod: [{ numerator: amount, denominator: period }] }]
+      : { step: [{ component: [{ doseAndRate, timing,
+          safety: { doseLimit: [{ scope: "period", valueQuantity: amount, period }] } }] }] };
+  };
+
+  it.each([
+    ["seconds", FhirPeriodUnit.Second], ["minutes", FhirPeriodUnit.Minute],
+    ["hours", FhirPeriodUnit.Hour], ["day", FhirPeriodUnit.Day],
+    ["weeks", FhirPeriodUnit.Week], ["months", FhirPeriodUnit.Month], ["years", FhirPeriodUnit.Year]
+  ] as const)("uses the duration identity for %s while retaining its authored period", (unit, code) => {
+    const period = { value: 2, unit, id: "authored-limit-period",
+      extension: [{ url: "urn:clinic:limit-period", valueString: "Retain this label" }] };
+    const input = inputFor(period);
+    const converted = Array.isArray(input) ? fromFhirDosage(input[0]) : fromFhir(input);
+    const clause = converted.meta.canonical.clauses[0];
+    expect(clause.schedule?.maxDosePerPeriod).toEqual([{ amount: 2, unit: "tab", period: 2, periodUnit: code }]);
+    expect(canonicalToFhir(clause).maxDosePerPeriod?.[0].denominator)
+      .toEqual({ value: 2, unit: code, code, system: "http://unitsofmeasure.org" });
+    expect(importCanonicalCourse(input).stages[0].administrations[0].limits?.[0].period).toEqual(period);
+    const row = Array.isArray(converted.fhir) ? converted.fhir[0] : converted.fhir;
+    expect(row.maxDosePerPeriod?.[0].denominator).toEqual(period);
+    const projected = (Array.isArray(input) ? toDosageDetails(input)
+      : projectCanonicalCourse(importCanonicalCourse(input)).fhirNext).step[0].component[0].safety!.doseLimit![0].period;
+    expect(projected).toEqual(version === "r5" ? { ...period, code, system: "http://unitsofmeasure.org" } : period);
+  });
+
+  it.each([
+    { period: { value: 3, unit: "clinic interval", system: "http://unitsofmeasure.org", code: "h" }, expected: "h" },
+    { period: { value: 3, unit: "clinic session" }, expected: "clinic session" },
+    { period: { value: 3, unit: "day", system: "urn:clinic:duration", code: "shift" }, expected: "shift" },
+    { period: { value: 3, unit: "day", code: "day-block" }, expected: "day-block" }
+  ])("retains explicit identity or the existing unknown fallback: $expected", ({ period, expected }) => {
+    const input = inputFor(period);
+    const converted = Array.isArray(input) ? fromFhirDosage(input[0]) : fromFhir(input);
+    expect(converted.meta.canonical.clauses[0].schedule?.maxDosePerPeriod?.[0])
+      .toMatchObject({ amount: 2, period: 3, periodUnit: expected });
+    const row = Array.isArray(converted.fhir) ? converted.fhir[0] : converted.fhir;
+    expect(row.maxDosePerPeriod?.[0].denominator).toEqual(period);
+    expect(importCanonicalCourse(input).stages[0].administrations[0].limits?.[0].period).toEqual(period);
+  });
+
+  it("retains the daily ceiling in direct scheduling and supply", () => {
+    const input = inputFor({ value: 1, unit: "day" });
+    const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+    expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+      "2026-01-05T00:00:00+00:00", "2026-01-05T06:00:00+00:00",
+      "2026-01-06T00:00:00+00:00", "2026-01-06T06:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 4, unit: "tab" });
+  });
+});
