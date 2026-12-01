@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, EventTiming, FhirPeriodUnit, RouteCode,
-  parseSig, formatSig, importCanonicalCourse, projectCanonicalCourse,
+  parseSig, formatSig, formatSigBatch, importCanonicalCourse, projectCanonicalCourse,
   calculateTotalUnits, nextDueDoses, buildInstructionGraphExtension, parseInstructionGraphExtension,
   realizeInstructionGraph, type CanonicalInstructionGraph, type FhirR6Dosage,
   type FhirR6DosageInstruction
@@ -1003,5 +1003,65 @@ describe("broader selected sites with independent spatial relations", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(source)).toBe(saved);
+  });
+});
+
+describe("composition F7 coordinated warnings and clause replay", () => {
+  it.each([
+    "Take 1 tablet daily; do not crush and do not chew",
+    "รับประทาน 1 เม็ด วันละครั้ง ห้ามเคี้ยวและห้ามบด",
+    "Take 1 tablet daily; do not crush or chew"
+  ])("retains coordinated prohibitions without an invented sequence: %s", source => {
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), en = normalized(input), th = normalized(input, "th");
+      expect(en).toMatch(/do not crush/i); expect(en).toMatch(/do not chew/i);
+      expect(en).not.toMatch(/then/i);
+      expect(th).toContain("ห้ามบด"); expect(th).toContain("ห้ามเคี้ยว");
+      expect(th).not.toContain("จากนั้น");
+      expect(input).toEqual(before);
+    }
+  });
+  it.each([
+    { locale: "th", source: "รับประทาน 1 เม็ด เช้า และ 1 เม็ด เย็น; ห้ามเคี้ยวและห้ามบด", morning: "เช้า", evening: "เย็น" },
+    { locale: "en", source: "1 tab PO morning and 1 tab PO evening; do not crush or chew", morning: "morning", evening: "evening" }
+  ])("keeps each $locale row's replay inside its own administration", ({ locale, source, morning, evening }) => {
+    const parsed = parseSig(source, { locale, realizationMode: "roundtrip" });
+    for (const rows of [parsed.fhir, fresh(parsed.fhir)]) {
+      const before = structuredClone(rows);
+      expect(rows).toHaveLength(2);
+      const first = formatSig(rows[0], "long", { locale, realizationMode: "roundtrip" });
+      const second = formatSig(rows[1], "long", { locale, realizationMode: "roundtrip" });
+      expect(first).toContain(morning); expect(first).not.toContain(evening);
+      expect(second).toContain(evening); expect(second).not.toContain(morning);
+      const joined = formatSigBatch(rows, "long", { locale, realizationMode: "roundtrip" });
+      expect(joined.split(morning)).toHaveLength(2);
+      expect(joined.split(evening)).toHaveLength(2);
+      expect(rows).toEqual(before);
+    }
+  });
+});
+
+
+describe("composition F7 replay and sequence controls", () => {
+  it.each([
+    "Take 1 tablet daily; do not crush, then do not chew",
+    "รับประทาน 1 เม็ด วันละครั้ง ห้ามเคี้ยว จากนั้นห้ามบด",
+  ])("preserves an explicitly authored warning sequence: %s", source => {
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(normalized(input)).toMatch(/then/i);
+      expect(normalized(input, "th")).toContain("จากนั้น");
+    }
+  });
+  it("preserves authored single-clause Thai roundtrip", () => {
+    const source = "รับประทาน 1 เม็ด เช้า; ห้ามเคี้ยวและห้ามบด";
+    const options = { locale: "th", realizationMode: "roundtrip" as const };
+    const parsed = parseSig(source, options);
+    expect(parsed.fhir).toHaveLength(1);
+    for (const rows of [parsed.fhir, fresh(parsed.fhir)]) {
+      expect(formatSig(rows[0], "long", options)).toBe(source);
+      expect(formatSigBatch(rows, "long", options)).toBe(source);
+    }
   });
 });

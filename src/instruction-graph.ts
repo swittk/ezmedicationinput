@@ -7085,18 +7085,19 @@ function realizeInstructionGraphInternal(
         const explicitRelation = previous.understood && ownerIndex !== undefined
           ? graph.relations?.find(relation => relation.fromActionIndex === previous!.actionIndex &&
               relation.toActionIndex === ownerIndex) : undefined;
-        if (previous.understood && node.understood && node.warning && !explicitRelation) {
+        // A plain conjunction can carry the default sequence edge without
+        // authoring an order between warnings or repeated action conditions.
+        const coordinated = explicitRelation?.text && (!node.understood || previous.warning && node.warning) &&
+          coordinationConnectorKind(normalizedInstructionSurface(explicitRelation.text)) === "conjunction" &&
+          !lexInput(explicitRelation.text).some(part => ACTION_SEQUENCE_MARKERS.has(key(part)));
+        if (previous.understood && node.understood && node.warning &&
+            (!explicitRelation || previous.warning && coordinated)) {
           const text = presentSentence
             ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "") : node.text;
           output += `. ${text}`;
         }
         else {
-          // A conjunction can carry the default sequence edge without authoring
-          // a temporal connective before the next action's repeated condition.
-          const coordinatedCondition = !node.understood && explicitRelation?.text &&
-            coordinationConnectorKind(normalizedInstructionSurface(explicitRelation.text)) === "conjunction" &&
-            !lexInput(explicitRelation.text).some(part => ACTION_SEQUENCE_MARKERS.has(key(part)));
-          const sequence = relationHasSemanticClass(explicitRelation?.kind, "sequence") && !coordinatedCondition;
+          const sequence = relationHasSemanticClass(explicitRelation?.kind, "sequence") && !coordinated;
           const sentence = !sequence && (previous.rowIndex !== undefined || node.rowIndex !== undefined);
           output += sequence ? localeAdapter.sequenceSeparator() : sentence ? ". " : "; ";
           const text = sentence && presentSentence

@@ -21,6 +21,7 @@ import {
   dayOfMonthUsesSingleMonth,
   richGraphAdministrationTail,
   instructionGraphMatchesDose,
+  hasExplicitAdministrationMethod,
   instructionGraphActionHasSequenceSuccessor,
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
@@ -2159,9 +2160,16 @@ function formatLongThai(
   deferredDirections?: { text?: string; current?: string }
 ): string {
   const schedule = scheduleOf(clause);
+  const roundTrip = options?.realizationMode === "roundtrip";
+  const primaryGraphAction = roundTrip ? instructionGraphRoundTripPrimaryAction(clause) : undefined;
   if (
-    !authoredPrimary && !schedule.clockWindow && options?.realizationMode === "roundtrip" &&
+    !authoredPrimary && !schedule.clockWindow && roundTrip &&
     clause.instructionGraph?.sourceLocale?.toLowerCase().startsWith("th") &&
+    // Row agreement alone cannot authorize a wider inherited graph. A primary
+    // HPSG head may own its source span without a repeated auxiliary action.
+    (!hasExplicitAdministrationMethod(clause) || primaryGraphAction ||
+      clause.instructionGraph.primaryAdministrationSpan ||
+      clause.instructionGraph.sourceText === clause.rawText) &&
     clause.instructionGraph.sourceText.trim() && !instructionGraphSourceConflictsWithDose(clause, options) &&
     (!clause.clinicalAdjuncts?.condition || clause.sourceProjectionVerified !== false)
   ) {
@@ -2317,9 +2325,7 @@ function formatLongThai(
     segments.push(sitePart);
   }
   const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
-  const richPrimaryGraphAction = options?.realizationMode === "roundtrip"
-    ? instructionGraphRoundTripPrimaryAction(clause) ?? instructionGraphRichPrimaryAction(clause)
-    : instructionGraphRichPrimaryAction(clause);
+  const richPrimaryGraphAction = primaryGraphAction ?? instructionGraphRichPrimaryAction(clause);
   const richPrimaryCoverage = richPrimaryGraphAction && clause.schedule?.when?.length === 1
     ? { singleScheduledEvent: false } : undefined;
   const richPrimaryGraphText = richPrimaryGraphAction
@@ -2350,7 +2356,6 @@ function formatLongThai(
   const richGraphAdministrationText = richPrimaryGraphText
     ? [richPrimaryGraphText, ...graphRegimenTail].filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
     : undefined;
-  const roundTrip = options?.realizationMode === "roundtrip";
   const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
     clause.instructionGraph?.relations?.length ? [] : undefined;
   const instructionPreview = realizeClauseInstructions(clause, "th", {
