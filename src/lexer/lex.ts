@@ -6,6 +6,7 @@ import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, IN
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { scanSurfaceTokens } from "./surface";
 import { applyLocaleLexicon } from "./locale";
+import { inferMedicationLocale } from "../locale-detection";
 
 const PER_SLASH_UNITS = new Set(lexicalVocabulary.compactLexicalFeatures.perSlashUnits);
 
@@ -334,10 +335,19 @@ function numericRangeTokens(
   return tokens;
 }
 
+/** Reuse the selected provider on the one adjacent lexical atom. Source offsets
+ * are local to this bounded input; only its recognized lexical facts are read. */
+function boundedLocaleToken(token: LexToken, input: string, locale: string): LexToken | undefined {
+  const source = input.slice(token.sourceStart, token.sourceEnd);
+  return applyLocaleLexicon([{ ...token, sourceStart: 0, sourceEnd: source.length,
+    sourceText: source }], source, locale)[0];
+}
+
 /** Existing clock heads and adjacent list atoms keep their operand before
  * irreversible numeric folding. Only the ambiguous local boundary is inspected. */
 function clockOperandBeforeNumericFold(
-  surface: SurfaceToken, preceding: readonly LexToken[], input: string, rangeEnd?: SurfaceToken, followingUnit?: SurfaceToken
+  surface: SurfaceToken, preceding: readonly LexToken[], input: string, locale: string,
+  rangeEnd?: SurfaceToken, followingUnit?: SurfaceToken
 ): LexToken | undefined {
   // An explicit compound unit belongs to the adjacent range endpoint. Keep
   // that existing quantity span before considering a clock-shaped number.
@@ -349,20 +359,24 @@ function clockOperandBeforeNumericFold(
   if (!previous) return undefined;
   const head = CLOCK_LEAD_TOKENS.has(previous.canonical ?? previous.lower) ||
     isClockListSeparator(previous.canonical ?? previous.lower) ? previous :
-    applyLocaleLexicon([previous], input)[0];
+    boundedLocaleToken(previous, input, locale);
   const key = head?.canonical ?? head?.lower;
+  if (key && CLOCK_LEAD_TOKENS.has(key)) return token;
   const previousClock = preceding[preceding.length - 2];
-  if (key && (CLOCK_LEAD_TOKENS.has(key) ||
-      isClockListSeparator(key) && previousClock && parseClockToken(previousClock)))
-    return token;
-  return undefined;
+  if (!key || !isClockListSeparator(key) || !previousClock) return undefined;
+  if (parseClockToken(previousClock)) return token;
+  const clockTail = boundedLocaleToken(previousClock, input, locale);
+  if (parseClockToken(clockTail)) return token;
+  const withMeridiem = parseClockToken(preceding[preceding.length - 3], clockTail);
+  return withMeridiem?.tokens.length === 2 ? token : undefined;
 }
 
 function tryNumericRangeToken(
   surfaces: SurfaceToken[],
   index: number,
   input: string,
-  preceding: readonly LexToken[]
+  preceding: readonly LexToken[],
+  locale: string
 ): { tokens: LexToken[]; nextIndex: number } | undefined {
   const start = surfaces[index];
   const hyphen = surfaces[index + 1];
@@ -388,7 +402,7 @@ function tryNumericRangeToken(
         lower: hyphen.lower.slice(rightOffset), start: hyphen.start + rightOffset };
       const dash = leftDash ? start.original.slice(-1) : hyphen.original[0];
       const clockSurface = leftDash ? { ...start, original: left, lower: left.toLowerCase(), end: start.end - 1 } : start;
-      const clock = clockOperandBeforeNumericFold(clockSurface, preceding, input, right, surfaces[index + 2]);
+      const clock = clockOperandBeforeNumericFold(clockSurface, preceding, input, locale, right, surfaces[index + 2]);
       if (clock && right.original) {
         const boundary = leftDash ? start : hyphen;
         const dashStart = leftDash ? start.end - 1 : hyphen.start;
@@ -403,7 +417,7 @@ function tryNumericRangeToken(
   }
   if (!isSurfaceText(start) || !hyphen || !/^[-–—]$/u.test(hyphen.original) ||
       !isSurfaceText(end) || !isNumericText(start.lower)) return undefined;
-  const clock = clockOperandBeforeNumericFold(start, preceding, input, end, surfaces[index + 3]);
+  const clock = clockOperandBeforeNumericFold(start, preceding, input, locale, end, surfaces[index + 3]);
   if (clock) return { tokens: [clock, buildToken(hyphen.original, [hyphen], input)], nextIndex: index + 2 };
   const tokens = numericRangeTokens(start.original, hyphen.original, end, [start, hyphen, end], input);
   return tokens ? { tokens, nextIndex: index + 3 } : undefined;
@@ -443,14 +457,15 @@ function tryNumericSlashToken(
   surfaces: SurfaceToken[],
   index: number,
   input: string,
-  preceding: readonly LexToken[]
+  preceding: readonly LexToken[],
+  locale: string
 ): { tokens: LexToken[]; nextIndex: number } | undefined {
   const left = surfaces[index];
   const slash = surfaces[index + 1];
   const right = surfaces[index + 2];
 
   if (isSurfaceText(left) && slash?.original.startsWith("/")) {
-    const clock = clockOperandBeforeNumericFold(left, preceding, input);
+    const clock = clockOperandBeforeNumericFold(left, preceding, input, locale);
     if (clock) return { tokens: [{ ...clock, kind: LexKind.TimeLike }], nextIndex: index + 1 };
   }
 
@@ -638,6 +653,7 @@ function mergeDottedDoseUnitContinuations(tokens: LexToken[], input: string): Le
 }
 
 export function lexInput(input: string): LexToken[] {
+  const locale = inferMedicationLocale(input, "en");
   const surfaces = scanSurfaceTokens(input);
   const output: LexToken[] = [];
   let index = 0;
@@ -659,7 +675,7 @@ export function lexInput(input: string): LexToken[] {
       continue;
     }
 
-    const numericRange = tryNumericRangeToken(surfaces, index, input, output);
+    const numericRange = tryNumericRangeToken(surfaces, index, input, output, locale);
     if (numericRange) {
       output.push(...numericRange.tokens);
       index = numericRange.nextIndex;
@@ -673,7 +689,7 @@ export function lexInput(input: string): LexToken[] {
       continue;
     }
 
-    const fraction = tryNumericSlashToken(surfaces, index, input, output);
+    const fraction = tryNumericSlashToken(surfaces, index, input, output, locale);
     if (fraction) {
       output.push(...fraction.tokens);
       index = fraction.nextIndex;
@@ -713,5 +729,5 @@ export function lexInput(input: string): LexToken[] {
     index += 1;
   }
 
-  return mergeDottedDoseUnitContinuations(applyLocaleLexicon(output, input), input);
+  return mergeDottedDoseUnitContinuations(applyLocaleLexicon(output, input, locale), input);
 }

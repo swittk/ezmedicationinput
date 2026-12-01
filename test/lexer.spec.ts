@@ -1,3 +1,5 @@
+import { getMedicationLexerLocalePack as getBoundedLexerPack, registerMedicationLexerLocalePack as registerBoundedLexerPack } from "../src/lexer/locale";
+import { parseSig as parseClockRegressionSig } from "../src/index";
 import { describe, expect, it } from "vitest";
 import { normalizeBodySiteKey } from "../src/maps";
 import { lexInput } from "../src/lexer/lex";
@@ -328,5 +330,48 @@ describe("review65 quantity-wire numeric boundary ownership", () => {
   it.each(["Take (.5 tablet)", "Take .5 tablet", "Take .5tablet"])
   ("retains the actual leading decimal in %s", source => {
     expect(lexInput(source).find(token => token.kind === LexKind.Number)?.value).toBe(0.5);
+  });
+});
+
+describe("review490 bounded clock recognition before numeric folding", () => {
+  it("keeps a staged quantity provider lookup bounded to adjacent source", () => {
+    const saved = getBoundedLexerPack("en")!;
+    const inputs: string[] = [];
+    registerBoundedLexerPack({ ...saved, apply: (tokens, input) => {
+      inputs.push(input);
+      return saved.apply(tokens, input);
+    } });
+    try {
+      const input = "Give 0.25 - 0.50 mL daily then give 0.50 - 0.75 mL daily";
+      const tokens = lexInput(input);
+      expect(inputs.filter(value => value === input)).toHaveLength(1);
+      expect(inputs.filter(value => value !== input).every(value => value.length < 8)).toBe(true);
+      expect(tokens.filter(token => token.kind === LexKind.NumberRange).map(token => [token.low, token.high]))
+        .toEqual([[0.25, 0.50], [0.50, 0.75]]);
+    } finally {
+      registerBoundedLexerPack(saved);
+    }
+  });
+
+  it.each(["8:00am, 12.00 /20.00", "8am, 12.00 /20.00", "8 AM, 12.00 /20.00"])(
+    "keeps all authored clock operands after %s", clockList => {
+      const source = "Take 1 tablet at " + clockList;
+      const tokens = lexInput(source);
+      expect(tokens.some(token => token.value === 0.6)).toBe(false);
+      for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+      const batch = parseClockRegressionSig(source);
+      expect(batch.fhir).toHaveLength(1);
+      expect(batch.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
+      expect(batch.fhir[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00", "12:00:00", "20:00:00"]);
+      expect(batch.fhirNext.step?.[0].component?.[0].timing?.repeat?.timeOfDay)
+        .toEqual(["08:00:00", "12:00:00", "20:00:00"]);
+    }
+  );
+
+  it("retains an ordinary fraction without clock-list context", () => {
+    const batch = parseClockRegressionSig("Take 1 /2 tablet daily");
+    expect(batch.fhir).toHaveLength(1);
+    expect(batch.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(0.5);
+    expect(batch.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
   });
 });

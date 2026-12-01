@@ -1,3 +1,4 @@
+import { parseSig as parseDispensingRegressionSig } from "../src/index";
 import { describe, expect, it } from "vitest";
 import { fromFhirDosage, formatSig, importCanonicalCourse } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
@@ -287,5 +288,23 @@ describe("registered route aliases retain lexical ownership", () => {
       }
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+});
+
+describe("review490 dispensing text and rectal route", () => {
+  it.each(["Supply 30 tablets", "Take 1 tablet daily for a 30-day supply"])(
+    "does not derive a rectal route from %s", source => {
+      const batch = parseDispensingRegressionSig(source);
+      for (const row of batch.fhir) expect(row.route?.coding?.some(coding => coding.code === "37161004")).not.toBe(true);
+      for (const step of batch.fhirNext.step ?? []) for (const component of step.component ?? [])
+        expect(component.route?.coding?.some(coding => coding.code === "37161004")).not.toBe(true);
+    }
+  );
+
+  it.each(["rectally", "PR", "supp"])("retains the established rectal form %s", route => {
+    const batch = parseDispensingRegressionSig("Insert 1 suppository " + route + " daily");
+    expect(batch.fhir[0].route?.coding?.[0].code).toBe("37161004");
+    expect(batch.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
+    expect(batch.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
   });
 });

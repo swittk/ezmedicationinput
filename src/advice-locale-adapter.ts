@@ -133,6 +133,7 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
 
   return {
     operators: OPERATOR_MEANINGS,
+    comparisonOperator: new RegExp(OPERATOR, "giu"),
     stateLeads: STATE_LEADS,
     measurementCopula: MEASUREMENT_COPULA,
     stateNoise: STATE_NOISE,

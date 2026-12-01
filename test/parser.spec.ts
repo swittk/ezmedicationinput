@@ -1,3 +1,4 @@
+import { evaluateMedicationCondition as evaluateInclusiveGuard, getDosageCondition as readInclusiveGuard } from "../src/index";
 import { tokenize } from "../src/parser";
 import { nextDayOnsetAt } from "../src/hpsg/rule-context";
 import { describe,expect,it } from "vitest";
@@ -9395,5 +9396,63 @@ describe("relative meal course-end ownership", () => {
       expect(administration.phaseEnd).toBeUndefined();
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
+  });
+});
+
+describe("review490 inclusive measurement operators", () => {
+  it.each([
+    ["Take 1 tablet only if SBP is greater than or equal to 140", "ge", [false, true, true]],
+    ["Take 1 tablet only if SBP is less than or equal to 140", "le", [true, true, false]],
+    ["Take 1 tablet only if SBP is greater than  or  equal to 140", "ge", [false, true, true]],
+    ["กิน 1 เม็ด เฉพาะเมื่อ SBP มากกว่าหรือเท่ากับ 140", "ge", [false, true, true]],
+    ["กิน 1 เม็ด เฉพาะเมื่อ SBP น้อยกว่า หรือ เท่ากับ 140", "le", [true, true, false]]
+  ] as const)("keeps the inclusive operator in %s", (source, operation, expected) => {
+    const batch = parsePublicSig(source);
+    const forms = [batch.fhir, toFhirR5Dosages(batch.fhirNext),
+      projectCanonicalCourse(importCanonicalCourse(batch.fhirNext)).fhir];
+    for (const rows of forms) {
+      expect(rows).toHaveLength(1);
+      const condition = readInclusiveGuard(rows[0]);
+      expect(condition).toMatchObject({ kind: "measurement", name: "sbp", operation, value: 140 });
+      if (!condition) throw new Error("authored guard missing");
+      expect([139, 140, 141].map(sbp => evaluateInclusiveGuard(condition, { sbp }))).toEqual(expected);
+    }
+  });
+
+  it.each(["greater than or equal to", ">"])("retains a genuine Boolean alternative after %s", comparator => {
+    const batch = parsePublicSig("Take 1 tablet only if SBP " + comparator + " 140 or DBP > 90");
+    const condition = readInclusiveGuard(batch.fhir[0]);
+    expect(condition).toMatchObject({ kind: "any", conditions: [
+      { kind: "measurement", name: "sbp", operation: comparator === ">" ? "gt" : "ge", value: 140 },
+      { kind: "measurement", name: "dbp", operation: "gt", value: 90 }
+    ] });
+    if (!condition) throw new Error("authored alternative missing");
+    expect(evaluateInclusiveGuard(condition, { sbp: 139, dbp: 90 })).toBe(false);
+    expect(evaluateInclusiveGuard(condition, { sbp: 141, dbp: 90 })).toBe(true);
+    expect(evaluateInclusiveGuard(condition, { sbp: 139, dbp: 91 })).toBe(true);
+  });
+});
+
+
+describe("review490 shared measurement head across an equality alternative", () => {
+  it.each([
+    "Take 1 tablet only if SBP > 140 or equal to 120",
+    "Take 1 tablet only if SBP greater than or equal to 140 or equal to 120",
+    "กิน 1 เม็ด เฉพาะเมื่อ SBP > 140 หรือ เท่ากับ 120",
+    "กิน 1 เม็ด เฉพาะเมื่อ SBP มากกว่าหรือเท่ากับ 140 หรือ เท่ากับ 120"
+  ])("keeps a genuine headless alternative in %s", source => {
+    const batch = parsePublicSig(source);
+    const forms = [batch.fhir, toFhirR5Dosages(batch.fhirNext),
+      projectCanonicalCourse(importCanonicalCourse(batch.fhirNext)).fhir];
+    for (const rows of forms) {
+      const condition = readInclusiveGuard(rows[0]);
+      expect(condition).toMatchObject({ kind: "any", conditions: [
+        { kind: "measurement", name: "sbp", value: 140 },
+        { kind: "measurement", name: "sbp", operation: "eq", value: 120 }
+      ] });
+      if (!condition) throw new Error("authored alternative missing");
+      expect([120, 130, 141].map(sbp => evaluateInclusiveGuard(condition, { sbp })))
+        .toEqual([true, false, true]);
+    }
   });
 });

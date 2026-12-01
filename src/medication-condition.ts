@@ -13,6 +13,8 @@ export interface MedicationConditionLexicalFeatures {
   operators: ReadonlyArray<{ operation: "ge" | "le" | "gt" | "lt"; pattern: RegExp }>;
   stateLeads: readonly RegExp[];
   connectors: RegExp;
+  /** Complete comparison lexemes whose internal connectors are not Boolean operators. */
+  comparisonOperator?: RegExp;
   measurementNameAliases?: Readonly<Record<string, string>>;
   boundaries: { frontedLead: RegExp; alternative: RegExp; noDoseConsequent: RegExp };
   measurementCopula: RegExp;
@@ -160,6 +162,15 @@ export function conditionSourceLexemes(source: string, start: number, end: numbe
   // keeps global/sticky cursor state out of the registered lexical facts.
   const disjunction = lexicon.disjunction.global || lexicon.disjunction.sticky
     ? new RegExp(lexicon.disjunction.source, lexicon.disjunction.flags) : lexicon.disjunction;
+  const operatorPattern = lexicon.comparisonOperator;
+  const comparisonSpans: Array<{ start: number; end: number }> = [];
+  if (operatorPattern) {
+    const operators = new RegExp(operatorPattern.source,
+      operatorPattern.flags.includes("g") ? operatorPattern.flags : operatorPattern.flags + "g");
+    for (let operator = operators.exec(text); operator && operator[0].length; operator = operators.exec(text)) {
+      comparisonSpans.push({ start: operator.index, end: operator.index + operator[0].length });
+    }
+  }
   let cursor = 0;
   const appendAtom = (from: number, to: number) => {
     while (from < to && /\s/u.test(text[from])) from++;
@@ -167,6 +178,9 @@ export function conditionSourceLexemes(source: string, start: number, end: numbe
     if (to > from) result.push({ start: start + from, end: start + to });
   };
   for (let match = connectors.exec(text); match; match = connectors.exec(text)) {
+    // A connective inside one registered comparison remains part of that lexeme.
+    if (comparisonSpans.some(span => match.index >= span.start &&
+        match.index + match[0].length <= span.end)) continue;
     appendAtom(cursor, match.index);
     if (disjunction !== lexicon.disjunction) disjunction.lastIndex = 0;
     result.push({ start: start + match.index, end: start + match.index + match[0].length,
