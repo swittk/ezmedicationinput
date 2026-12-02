@@ -2660,7 +2660,7 @@ function prefixedActionAt(
       // unknown wording; it cannot supply an invented action definition.
       if (retainUnknown && !unresolved && prefix.polarity === AdvicePolarity.Negate &&
           !prefix.complement && parts[actionIndex]?.kind === "WORD" &&
-          actionAtDirectiveBoundary(parts, index))
+          directivePrefixIsLicensed(parts, prefixStart, prefix))
         unresolved = { actionIndex, polarity: prefix.polarity, modality: prefix.modality, force: prefix.force };
       continue;
     }
@@ -3210,6 +3210,28 @@ function withinActionDirectiveScope(
   return true;
 }
 
+/** A selected local complement distinguishes an independent command from a
+ * bare/shared medication daughter; coordination consumes it after parsing. */
+function actionHasIndependentComplement(frame: AdviceFrame, definition?: ActionDefinition): boolean {
+  return Boolean(definition?.argumentParserConfig?.implicitComplement || frame.args.some(argument =>
+    (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Substance ||
+     argument.role === AdviceArgumentRole.Site || argument.role === AdviceArgumentRole.Theme ||
+     argument.role === AdviceArgumentRole.Container) &&
+    argument.conceptId !== "product" && argument.conceptId !== "medication-dose" &&
+    argument.conceptId !== "medication-administration"));
+}
+
+/** Extend only this parse's output-owned unresolved constituent. */
+function extendOpaqueDirective(
+  span: CanonicalSourceSpan, parts: Lexeme[], end: number, input: string, offset: number
+): void {
+  if (!end) return;
+  const range = trimActionRange(input, { start: span.start, end: offset + parts[end - 1].sourceEnd }, offset);
+  if (range.end <= span.end) return;
+  span.end = range.end;
+  span.text = input.slice(span.start - offset, span.end - offset);
+}
+
 /** Internal selected action/source result; public action parsing still returns frames. */
 export interface InstructionActionProgram {
   frames: AdviceFrame[];
@@ -3224,6 +3246,7 @@ export function parseInstructionActionProgram(
   const parts = lexInput(sourceText, options);
   const frames: AdviceFrame[] = [];
   let opaqueSpans: CanonicalSourceSpan[] | undefined;
+  let openOpaqueDirective: CanonicalSourceSpan | undefined;
   let pendingOpaque: { firstFrame: number; start: number; tailStart: number; unresolvedLink?: true } | undefined;
   // The current selected Without constituent can be realized as an Activity
   // under a prohibition or as subordinate prohibitions under a positive head.
@@ -3240,6 +3263,10 @@ export function parseInstructionActionProgram(
     let unownedWithout: number | undefined;
     let governedActivity = false;
     for (let index = cursor; index < parts.length; index += 1) {
+      if (openOpaqueDirective && (/^[;.!?]$/u.test(key(parts[index])) || ACTION_SEQUENCE_MARKERS.has(key(parts[index])))) {
+        extendOpaqueDirective(openOpaqueDirective, parts, index, sourceText, baseOffset);
+        openOpaqueDirective = undefined;
+      }
       const coordinatedPrefix = Boolean(left && key(parts[index - 1]) === "," &&
         (left.relation === AdviceRelation.Without || withoutComplementEnd === left.span.end ||
           left.polarity === AdvicePolarity.Negate || unownedWithout !== undefined) &&
@@ -3282,7 +3309,10 @@ export function parseInstructionActionProgram(
         break;
       }
     }
-    if (start < 0) break;
+    if (start < 0) {
+      if (openOpaqueDirective) extendOpaqueDirective(openOpaqueDirective, parts, parts.length, sourceText, baseOffset);
+      break;
+    }
 
     if (left && unownedWithout !== undefined && start > unownedWithout + 1 &&
         ACTION_COORDINATION_CONNECTORS.has(key(parts[start - 1])) &&
@@ -3328,6 +3358,7 @@ export function parseInstructionActionProgram(
         .exec(sourceText.slice(argumentSourceStart)) : undefined;
     const alternativeStart = alternative ? argumentSourceStart + alternative.index : undefined;
     let end = parts.length;
+    let opaqueRegimenBoundary = false;
     for (let index = argumentStart; index < parts.length; index += 1) {
       if (alternativeStart !== undefined && parts[index].sourceStart >= alternativeStart) {
         end = index;
@@ -3362,6 +3393,13 @@ export function parseInstructionActionProgram(
           end = index;
           break;
         }
+      }
+      if ((opaqueDirective || openOpaqueDirective) && key(parts[index - 1]) === "," &&
+          ACTION_DURATION_LEAD_TOKENS.has(currentKey) &&
+          durationArgumentAt(parts, index, parts.length, sourceText, baseOffset)) {
+        end = index;
+        opaqueRegimenBoundary = true;
+        break;
       }
       if (!opaqueDirective && actionTailIsRegimenModifier(
         parts, actionStart, index, startingMatch?.definition, sourceText, options, negative || scopedWithout
@@ -3420,7 +3458,7 @@ export function parseInstructionActionProgram(
         end = ACTION_COORDINATION_CONNECTORS.has(previousKey) ? index - 1 : index;
         break;
       }
-      const nextActionMatch = opaqueDirective ? undefined : actionMatchAt(parts, index, options);
+      const nextActionMatch = actionMatchAt(parts, index, options);
       if (
         nextActionMatch &&
         !actionCandidateIsDoseUnit(parts, index, options) &&
@@ -3478,9 +3516,30 @@ export function parseInstructionActionProgram(
       const range = trimActionRange(sourceText, {
         start: baseOffset + parts[start].sourceStart, end: baseOffset + parts[end - 1].sourceEnd
       }, baseOffset);
-      (opaqueSpans ??= []).push({ ...range, text: sourceText.slice(range.start - baseOffset, range.end - baseOffset) });
+      const span = { ...range, text: sourceText.slice(range.start - baseOffset, range.end - baseOffset) };
+      (opaqueSpans ??= []).push(span);
+      openOpaqueDirective = opaqueRegimenBoundary ? undefined : span;
     }
     if (frame) {
+      if (openOpaqueDirective) {
+        const local = withinActionDirectiveScope(parts, openOpaqueDirective.end, frame.span.start, baseOffset);
+        const coordination = local ? actionListCoordination(parts, cursor, start, argumentStart, options) : "unknown";
+        const independentlySelected = prefixed || coordination === "unknown" &&
+          (frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) ||
+            actionHasIndependentComplement(frame, startingMatch?.definition));
+        if (local && !independentlySelected) {
+          extendOpaqueDirective(openOpaqueDirective, parts, end, sourceText, baseOffset);
+          if (opaqueRegimenBoundary) openOpaqueDirective = undefined;
+          cursor = end;
+          if (cursor <= start) cursor = start + 1;
+          continue;
+        }
+        let boundary = start;
+        while (boundary > cursor && (key(parts[boundary - 1]) === "," ||
+            ACTION_COORDINATION_CONNECTORS.has(key(parts[boundary - 1])))) boundary--;
+        extendOpaqueDirective(openOpaqueDirective, parts, boundary, sourceText, baseOffset);
+        openOpaqueDirective = undefined;
+      }
       // Under a negated head, "without [gerund]" is a condition of the
       // prohibition, NOT a new positive command to perform that gerund.
       // A local coordination extends that same Activity complement.
@@ -3495,12 +3554,7 @@ export function parseInstructionActionProgram(
       // can copy a shared argument. A medication amount/nominal remains the
       // prohibited group's object; it does not prove an independent command.
       const independentComplement = continuesWithout && activityCoordination === "conjunction" &&
-        (startingMatch?.definition.argumentParserConfig?.implicitComplement || frame.args.some(argument =>
-          (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Substance ||
-           argument.role === AdviceArgumentRole.Site || argument.role === AdviceArgumentRole.Theme ||
-           argument.role === AdviceArgumentRole.Container) &&
-          argument.conceptId !== "product" && argument.conceptId !== "medication-dose" &&
-          argument.conceptId !== "medication-administration"));
+        actionHasIndependentComplement(frame, startingMatch?.definition);
       let activityForm = false;
       if (continuesWithout) for (const candidate of actionPhraseCandidates(parts, actionStart, argumentStart - actionStart)) {
         const surface = normalizeActionSurface(candidate);
@@ -3590,13 +3644,14 @@ export function parseInstructionActionProgram(
       // An unresolved direct-object tail supplies no connective or argument
       // proof for promoting the next bare action out of this prohibition.
       // Preserve the whole local warning instead of guessing its polarity.
-      if (!pendingOpaque && frame.polarity === AdvicePolarity.Negate &&
-          frame.args.some(unresolvedObjectArgument) && end < parts.length &&
-          !prefixedActionAt(parts, end, options) && actionMatchAt(parts, end, options) &&
-          withinActionDirectiveScope(parts, frame.span.end, baseOffset + parts[end].sourceStart, baseOffset)) {
+      const followingAction = ACTION_COORDINATION_CONNECTORS.has(key(parts[end])) ? end + 1 : end;
+      if (!pendingOpaque && (frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass === "avoidance") &&
+          frame.args.some(unresolvedObjectArgument) && followingAction < parts.length &&
+          !prefixedActionAt(parts, followingAction, options) && actionMatchAt(parts, followingAction, options) &&
+          withinActionDirectiveScope(parts, frame.span.end, baseOffset + parts[followingAction].sourceStart, baseOffset)) {
         const firstFrame = prefixed ? frames.length : sharedNegativeActionGroupStart(frames) ?? frames.length;
         pendingOpaque = { firstFrame, start: frames[firstFrame]?.span.start ?? frame.span.start,
-          tailStart: baseOffset + parts[end].sourceStart, unresolvedLink: true };
+          tailStart: baseOffset + parts[followingAction].sourceStart, unresolvedLink: true };
       }
       const preposed = preposedActionRelation(parts, cursor, start);
       if (preposed) {

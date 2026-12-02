@@ -14679,3 +14679,89 @@ describe("unowned clauses beside selected procedural valence", () => {
   });
 
 });
+
+
+describe("opaque prohibition scope beside independent constituents", () => {
+  const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    { source: "Take 1 tablet BID do not break or chew", warning: "do not break or chew" },
+    { source: "Take 1 tablet BID do not break or chew drink plenty of water", warning: "do not break or chew", advice: "drink" },
+    { source: "Take 1 tablet BID; do not break, chew, or crush", warning: "do not break, chew, or crush" },
+    { source: "Take 1 tablet BID; do not break nor chew", warning: "do not break nor chew" },
+    { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง ห้ามหักหรือเคี้ยว", warning: "ห้ามหักหรือเคี้ยว" },
+    { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง ห้ามแบ่งหรือบด", warning: "ห้ามแบ่งหรือบด" },
+    { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง อย่าหักหรือเคี้ยว", warning: "อย่าหักหรือเคี้ยว" },
+    { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง ไม่ควรหักหรือเคี้ยว", warning: "ไม่ควรหักหรือเคี้ยว" },
+    { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง ห้ามหักหรือเคี้ยว ดื่มน้ำตามมากๆ", warning: "ห้ามหักหรือเคี้ยว", advice: "drink" },
+    { source: "Do not break or chew, take 1 tablet BID", warning: "Do not break or chew" },
+    { source: "ห้ามหักหรือเคี้ยว รับประทาน 1 เม็ด วันละ 2 ครั้ง", warning: "ห้ามหักหรือเคี้ยว" },
+    { source: "Take 1 tablet BID; do not break or chew, wash hands", warning: "do not break or chew", advice: "wash" },
+    { source: "Take 1 tablet BID; do not break or chew, drink plenty of water", warning: "do not break or chew", advice: "drink" },
+    { source: "Take 1 tablet BID, do not break or chew, for 5 days", warning: "do not break or chew", days: 5 },
+    { source: "Do not break or chew; take 1 tablet BID", warning: "Do not break or chew" },
+    { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง; ห้ามหักหรือเคี้ยว", warning: "ห้ามหักหรือเคี้ยว" },
+    { source: "Take 1 tablet BID; do not crush nor chew and drink plenty of water", warning: "do not crush nor chew", advice: "drink" },
+    { source: "Do not break or chew 1 tablet; take 1 tablet BID", warning: "Do not break or chew 1 tablet" }
+  ])("preserves the full warning and separately selected medication or advice: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    const previews: Array<{ en: string; th: string }> = [];
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].choice).toBeUndefined();
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
+      const warningRows = projectCanonicalCourse(course).fhir[0].additionalInstruction?.filter(row =>
+        row.text?.replace(/[.!?]+$/u, "").toLowerCase() === fixture.warning.toLowerCase());
+      expect(warningRows).toHaveLength(1);
+      expect(warningRows?.[0].coding?.length ?? 0).toBe(0);
+      expect(graph.actions.some(action => ["break", "split", "chew", "crush"].includes(action.predicate.lemma))).toBe(false);
+      if (fixture.advice) {
+        const advice = graph.actions.find(action => action.predicate.lemma === fixture.advice);
+        expect(advice).toBeDefined();
+        expect(advice?.polarity).not.toBe(AdvicePolarity.Negate);
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      for (const text of [en, th]) expect(text.toLowerCase().split(fixture.warning.toLowerCase())).toHaveLength(2);
+      previews.push({ en, th });
+      const days = fixture.days ?? 2;
+      const dates = Array.from({ length: days }, (_, day) => ["08:00", "20:00"].map(clock =>
+        `2027-01-${String(day + 1).padStart(2, "0")}T${clock}:00+00:00`)).flat();
+      expect(nextDueDoses(input, { ...timing, limit: fixture.days ? 14 : 4 })).toEqual(dates);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: fixture.days ? 7 : 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: days * 2, unit: "tab" });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(previews[1]).toEqual(previews[0]);
+    expect(previews[2]).toEqual(previews[0]);
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("opaque warning and independently quantified successor", () => {
+  it("keeps a new dose outside a preceding administration's warning", () => {
+    const source = "Take 1 tablet BID; do not break or chew, take 2 tablets at 22:00 daily";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0]?.quantity.value)).toEqual([1, 2]);
+      expect(members.every(member => !member.choice)).toBe(true);
+      const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 6 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00", "2027-01-01T22:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00", "2027-01-02T22:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 8, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

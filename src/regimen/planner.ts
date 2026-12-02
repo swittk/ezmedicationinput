@@ -1,4 +1,4 @@
-import { parseInstructionActionProgram, type InstructionActionProgram } from "../instruction-action-parser";
+import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
 import { equalStructuredValues } from "../stable-structure";
 import { inferMedicationLocale } from "../locale-detection";
 import { lexInput } from '../lexer/lex';
@@ -31,7 +31,7 @@ import { ACTION_DISCOURSE_CONNECTORS, ACTION_COORDINATION_CONNECTORS, ACTION_SEQ
   TREATMENT_PERIOD_START_LEADS, RELATIVE_INTERVAL_TRAILING_RELATIONS,
   LATERAL_MODIFIER_WORDS, SITE_ANCHORS, SITE_MULTIPLICITY_WORDS,
   coordinationConnectorKind } from '../hpsg/lexical-classes';
-import { AdviceForce, AdvicePolarity, EventTiming, type ParseOptions, type AdviceFrame, type MedicationCondition } from '../types';
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, EventTiming, type ParseOptions, type AdviceFrame, type MedicationCondition } from '../types';
 import type { ParserState, Token } from '../parser-state';
 import { buildCustomSiteHints, parseClauseState, findUnparsedTokenGroups } from '../parser';
 import type { HpsgSigSegment } from '../hpsg/segmenter';
@@ -533,12 +533,25 @@ class EvidenceContext {
   proceduralBridge(range: Range, sharedNegativeOnly = false): boolean {
     if (!this.allActions) this.allActions = this.actionProgram(0, this.input.length);
     if (this.allActions.opaqueSpans?.some(span => span.start < range.start && range.end < span.end)) return true;
+    const opaqueLeft = !sharedNegativeOnly && this.allActions.opaqueSpans?.find(span =>
+      span.end <= range.end + 1 && Math.max(0, range.start - span.end) <= 2);
+    let precedingAmount = false;
     let left: AdviceFrame | undefined, right: AdviceFrame | undefined;
     for (const action of this.allActions.frames) {
+      if (opaqueLeft && action.span.end <= opaqueLeft.start && action.polarity !== AdvicePolarity.Negate &&
+          definitionCanRepresentPrimaryAdministration(frameActionDefinition(action, this.options)) &&
+          action.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity))
+        precedingAmount = true;
       if (action.span.start < range.start && action.span.end <= range.end + 1) {
         if (!left || action.span.end > left.span.end) left = action;
       } else if (action.span.start >= range.end && (!right || action.span.start < right.span.start)) right = action;
     }
+    // The selected opaque instruction has the same local display scope as a
+    // procedural left daughter. It cannot turn a subsequent independently
+    // quantified administration into advice about an earlier dose.
+    if (opaqueLeft && right && Math.max(0, right.span.start - range.end) <= 2 &&
+        (!precedingAmount || !right.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)))
+      return true;
     if (!left || Math.max(0, range.start - left.span.end) > 2) return false;
     const procedural = !sharedNegativeOnly && frameActionDefinition(left, this.options)?.procedural;
     if (right && Math.max(0, right.span.start - range.end) <= 2) return Boolean(procedural ||
