@@ -18,7 +18,7 @@ import { composeLocalizedRecords } from "../../localization";
 import { withMedicationSourceI18n } from "../../locale-detection";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionEventRelationAt, isConditionalAdviceFrame, proceduralInstructionProgram } from "../procedural-context";
+import { getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionEventRelationAt, isConditionalAdviceFrame, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -219,7 +219,24 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     const startToken = context.tokens[frameStart];
     if (!startToken || context.state.consumed.has(startToken.index)) return [];
     const signs = [];
-    const selectedFrames = getProceduralFrames(context);
+    const program = getProceduralActionProgram(context);
+    const opaque = program.opaqueSpans?.find(span => span.start === startToken.sourceStart);
+    if (opaque) {
+      const tokens = context.tokens.filter(token =>
+        opaque.start <= token.sourceStart && token.sourceEnd <= opaque.end);
+      if (tokens.some(token => context.state.consumed.has(token.index))) return [];
+      return [lexicalSign({
+        type: "instruction-sign", rule: "hpsg.lex.patientInstruction.procedure",
+        lexicalCategory: "instruction",
+        tokens: frameStart > start ? [...context.tokens.slice(start, frameStart), ...tokens] : tokens,
+        synsem: {
+          head: {}, valence: { instructions: [{ text: opaque.text, frames: [] }] },
+          cont: { clauseKind: "administration" }
+        },
+        score: 18 + tokens.length
+      })];
+    }
+    const selectedFrames = program.frames;
     for (let frameIndex = 0; frameIndex < selectedFrames.length; frameIndex++) {
       const frame = selectedFrames[frameIndex];
       if (frame.span.start !== startToken.sourceStart || !isProceduralInstructionFrame(context, frame)) continue;

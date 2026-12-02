@@ -1,5 +1,6 @@
+import { parseInstructionActionProgram, type InstructionActionProgram } from "../instruction-action-parser";
 import {
-  parseInstructionActions, isSupplementalHydrationInstruction, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
+  isSupplementalHydrationInstruction, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
 } from "../instruction-graph";
 import { AdviceArgumentRole, AdvicePolarity, EventTiming, type AdviceFrame } from "../types";
 import { EVENT_TIMING_TOKENS } from "../maps";
@@ -12,21 +13,27 @@ import { MEAL_TIMING_BY_RELATION, coordinationConnectorKind } from "./lexical-cl
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
 import { isScheduleLead } from "./rules/timing-rules";
 
-const PROCEDURAL_FRAME_CACHE = new WeakMap<object, AdviceFrame[]>();
+const PROCEDURAL_FRAME_CACHE = new WeakMap<object, InstructionActionProgram>();
 
 /**
  * Parse procedural semantics once per ParserState and share the result across
  * HPSG lexical constructions and graph finalization. Keeping this cache in
  * the HPSG context avoids independently parsing the same action program.
  */
+export function getProceduralActionProgram(
+  context: Pick<HpsgClauseContext, "state" | "options">
+): InstructionActionProgram {
+  const cached = PROCEDURAL_FRAME_CACHE.get(context.state);
+  if (cached) return cached;
+  const program = parseInstructionActionProgram(context.state.input, 0, context.options);
+  PROCEDURAL_FRAME_CACHE.set(context.state, program);
+  return program;
+}
+
 export function getProceduralFrames(
   context: Pick<HpsgClauseContext, "state" | "options">
 ): AdviceFrame[] {
-  const cached = PROCEDURAL_FRAME_CACHE.get(context.state);
-  if (cached) return cached;
-  const frames = parseInstructionActions(context.state.input, 0, context.options);
-  PROCEDURAL_FRAME_CACHE.set(context.state, frames);
-  return frames;
+  return getProceduralActionProgram(context).frames;
 }
 
 
@@ -317,7 +324,9 @@ export function sourceRangeAttachmentClass(
   start: number,
   end: number
 ): HpsgAttachmentClass {
-  const frames = getProceduralFrames(context);
+  const program = getProceduralActionProgram(context);
+  if (program.opaqueSpans?.some(span => span.start <= start && end <= span.end)) return "procedure";
+  const frames = program.frames;
   let enclosing: AdviceFrame | undefined;
   for (const frame of frames) {
     if (frame.span.start > start || end > frame.span.end) continue;

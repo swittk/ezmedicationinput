@@ -87,6 +87,7 @@ import {
   definitionCanRepresentPrimaryAdministration,
   key,
   parseInstructionActions,
+  parseInstructionActionProgram,
   SNOMED_SYSTEM,
   type ActionDefinition,
   trimSemanticText
@@ -895,7 +896,10 @@ function reconcileOpaqueWithSemanticCoverage(
   // must not be recovered again as opaque advice after graph finalization.
   if (clinicalRanges?.length) understood.push(...clinicalRanges);
   for (const instruction of instructions ?? []) {
-    for (const evidence of instruction.evidence ?? []) understood.push(...evidence.spans);
+    // Selected opaque advice owns source without claiming its contents were
+    // understood. Its evidence must not erase the graph's opaque boundary.
+    if (instruction.coding?.code || instruction.frames?.length)
+      for (const evidence of instruction.evidence ?? []) understood.push(...evidence.spans);
   }
   for (const opaque of opaqueSpans) {
     const fragments = uncoveredSourceRanges(opaque, understood);
@@ -1338,16 +1342,17 @@ export function buildInstructionGraph(
   proceduralFrames?: readonly AdviceFrame[]
 ): CanonicalInstructionGraph | undefined {
   // Finalization owns the fields it extends and reorders; HPSG retains its frames.
+  const parsedProgram = proceduralFrames ? undefined : parseInstructionActionProgram(input, 0, options);
   const fullInputFrames = proceduralFrames
     ? proceduralFrames.map(frame => ({ ...frame, args: frame.args.slice(), span: { ...frame.span } }))
-    : parseInstructionActions(input, 0, options);
+    : parsedProgram!.frames;
   for (const instruction of clause.additionalInstructions ?? []) {
     for (const frame of instruction.frames ?? []) {
       pushActionIfUnique(fullInputFrames, { ...frame, args: frame.args.slice(), span: { ...frame.span } }, false);
     }
   }
   const actions: AdviceFrame[] = [];
-  const opaqueSpans: CanonicalSourceSpan[] = [];
+  const opaqueSpans: CanonicalSourceSpan[] = parsedProgram?.opaqueSpans ?? [];
   const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(input, "en");
   reconcileComposedAdviceCoding(clause, fullInputFrames, input, sourceLocale);
   let primaryAdministrationSpan = canonicalPrimaryAdministrationSpan(clause, fullInputFrames);
@@ -2697,8 +2702,11 @@ function collectGraphInstructionOwnership(
       instruction, actionIndices, range, rowIndex, derivedQualifier, codingProved, completeRow, stockComposite, stockWording, stockFrames, localizedStock,
       // External qualifiers remain graph nodes; a row's frame evidence does
       // not license deletion of an IF/UNLESS relation or a temporal edge.
-      graphOwnsWording: derivedQualifier || Boolean(actionIndices.length && completeRow &&
-        (externalCondition || actionIndices.length > 1 || !instruction.coding?.code)),
+      graphOwnsWording: derivedQualifier || Boolean(!instruction.coding?.code && !instruction.frames?.length && range &&
+        !localizedValue(instruction.i18n, locale) && graph.opaqueSpans?.some(opaque =>
+          opaque.start <= range!.start && range!.end <= opaque.end)) ||
+        Boolean(actionIndices.length && completeRow &&
+          (externalCondition || actionIndices.length > 1 || !instruction.coding?.code)),
       alreadyRendered: rendered.indexOf(instruction) >= 0
     };
   });

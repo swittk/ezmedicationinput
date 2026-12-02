@@ -1,6 +1,7 @@
+import type { CanonicalSourceSpan } from "./types";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { courseContinuationDurationAt, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES } from "./hpsg/lexical-classes";
-import { composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
+import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt } from "./advice";
 import {
   bodySiteModifierNominalAt,
@@ -2971,13 +2972,15 @@ function actionTailIsRegimenModifier(
  * distinguish the list from object coordination. Strong boundaries start
  * an independent scope.
  */
+type ActionListCoordinationResult = "conjunction" | "disjunction" | "unknown" | { opaqueTailStart: number };
+
 function actionListCoordination(
   parts: Lexeme[],
   bridgeStart: number,
   actionStart: number,
   actionHeadEnd: number,
   options?: ParseOptions
-): "conjunction" | "disjunction" | "unknown" {
+): ActionListCoordinationResult {
   const bridge = parts.slice(bridgeStart, actionStart).map(key);
   if (bridge.some((token) =>
     token !== "," && !ACTION_COORDINATION_CONNECTORS.has(token)
@@ -3025,6 +3028,9 @@ function actionListCoordination(
     if (bareHead || directObject && afterComma || actionMatchAt(parts, daughter, options)) {
       return coordinationConnectorKind(token);
     }
+    // No clause comma or known action proves this last daughter. Let its
+    // selected nominal decide whether the whole warning must remain opaque.
+    if (directObject && !afterComma) return { opaqueTailStart: parts[daughter].sourceStart };
     directObject = afterComma = false;
   }
   return "unknown";
@@ -3053,13 +3059,21 @@ function withinActionDirectiveScope(
   return true;
 }
 
-export function parseInstructionActions(
+/** Internal selected action/source result; public action parsing still returns frames. */
+export interface InstructionActionProgram {
+  frames: AdviceFrame[];
+  opaqueSpans?: CanonicalSourceSpan[];
+}
+
+export function parseInstructionActionProgram(
   sourceText: string,
   baseOffset = 0,
   options?: ParseOptions
-): AdviceFrame[] {
+): InstructionActionProgram {
   const parts = lexInput(sourceText, options);
   const frames: AdviceFrame[] = [];
+  let opaqueSpans: CanonicalSourceSpan[] | undefined;
+  let pendingOpaque: { firstFrame: number; start: number; tailStart: number } | undefined;
   let cursor = 0;
   let sequenceIndex = 0;
 
@@ -3194,10 +3208,11 @@ export function parseInstructionActions(
       // A local coordination extends that same Activity complement.
       const previousActivity = left?.polarity === AdvicePolarity.Negate && !prefixed
         ? left.args[left.args.length - 1] : undefined;
-      const coordinatedWithout = previousActivity?.role === AdviceArgumentRole.Activity &&
+      const activityCoordination = previousActivity?.role === AdviceArgumentRole.Activity &&
         previousActivity.relation === AdviceRelation.Without && previousActivity.span?.end === left!.span.end &&
-        withinActionDirectiveScope(parts, left!.span.end, frame.span.start, baseOffset) &&
-        actionListCoordination(parts, cursor, start, argumentStart, options) !== "unknown";
+        withinActionDirectiveScope(parts, left!.span.end, frame.span.start, baseOffset)
+        ? actionListCoordination(parts, cursor, start, argumentStart, options) : "unknown";
+      const coordinatedWithout = activityCoordination === "conjunction" || activityCoordination === "disjunction";
       if (left && (scopedWithout || coordinatedWithout) &&
           left.polarity === AdvicePolarity.Negate && !prefixed) {
         const activityStart = coordinatedWithout ? previousActivity!.span!.start : frame.span.start;
@@ -3243,14 +3258,23 @@ export function parseInstructionActions(
       }
       if (left &&
           withinActionDirectiveScope(parts, left.span.end, frame.span.start, baseOffset) &&
-          (connector.length || left.polarity === AdvicePolarity.Negate)) {
-        const coordination = left.polarity === AdvicePolarity.Negate
+          (connector.length || left.polarity === AdvicePolarity.Negate ||
+            left.predicate.semanticClass === "avoidance")) {
+        const warning = left.polarity === AdvicePolarity.Negate || left.predicate.semanticClass === "avoidance";
+        const coordination = warning
           ? actionListCoordination(parts, cursor, start, argumentStart, options)
           : connector.length === 1
             ? coordinationConnectorKind(key(connector[0]))
             : "unknown";
+        if (typeof coordination !== "string" && !prefixed && !pendingOpaque) {
+          const firstFrame = sharedNegativeActionGroupStart(frames) ?? frames.length - 1;
+          pendingOpaque = {
+            firstFrame, start: frames[firstFrame].span.start,
+            tailStart: baseOffset + coordination.opaqueTailStart
+          };
+        }
         frame = composeCoordinatedActionDirective(
-          frames, frame, coordination,
+          frames, frame, typeof coordination === "string" ? coordination : "unknown",
           Boolean(prefixed) || startingMatch?.definition.semanticClass === "avoidance"
         );
       }
@@ -3265,6 +3289,27 @@ export function parseInstructionActions(
       if (!requiredPolarity || (frame.polarity ?? AdvicePolarity.Affirm) === requiredPolarity) {
         frames.push(frame);
         sequenceIndex += 1;
+        if (pendingOpaque && frame.span.end > pendingOpaque.tailStart) {
+          // The existing argument parser marks a complete registered nominal
+          // with its identity/localization. An untyped Object is its opaque
+          // fallback; a selected administration Amount remains independently owned.
+          const unresolvedObject = frame.args.some(arg => arg.role === AdviceArgumentRole.Object &&
+            !arg.conceptId && !arg.coding?.code && !arg.i18n && !arg.quantity);
+          const ownsAmount = frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
+          const tailText = trimSemanticText(sourceText.slice(pendingOpaque.tailStart - baseOffset, frame.span.end - baseOffset));
+          const nominalTail = unresolvedObject && !ownsAmount
+            ? internalArgument(tailText, tailText, options) ??
+              resolveAdviceNominalArgument(normalizeActionSurface(tailText), tailText) : undefined;
+          if (unresolvedObject && !ownsAmount && !nominalTail) {
+            (opaqueSpans ??= []).push({
+              start: pendingOpaque.start, end: frame.span.end,
+              text: sourceText.slice(pendingOpaque.start - baseOffset, frame.span.end - baseOffset)
+            });
+            frames.length = pendingOpaque.firstFrame;
+            sequenceIndex = frames.length;
+          }
+          pendingOpaque = undefined;
+        }
       }
     }
     cursor = end;
@@ -3272,7 +3317,15 @@ export function parseInstructionActions(
     if (cursor <= start) cursor = start + 1;
   }
 
-  return frames;
+  return { frames, opaqueSpans };
+}
+
+export function parseInstructionActions(
+  sourceText: string,
+  baseOffset = 0,
+  options?: ParseOptions
+): AdviceFrame[] {
+  return parseInstructionActionProgram(sourceText, baseOffset, options).frames;
 }
 
 export function definitionCanRepresentPrimaryAdministration(

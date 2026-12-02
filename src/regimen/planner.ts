@@ -1,3 +1,4 @@
+import { parseInstructionActionProgram, type InstructionActionProgram } from "../instruction-action-parser";
 import { equalStructuredValues } from "../stable-structure";
 import { inferMedicationLocale } from "../locale-detection";
 import { lexInput } from '../lexer/lex';
@@ -35,7 +36,7 @@ import type { ParserState, Token } from '../parser-state';
 import { buildCustomSiteHints, parseClauseState, findUnparsedTokenGroups } from '../parser';
 import type { HpsgSigSegment } from '../hpsg/segmenter';
 import type { BoundaryPlan, BoundarySite, CoordinationConnectorKind, PlannerOptions, PlannerMetrics, PlanningInput, Proposal, ProbeSummary, Range, StructuralClaim } from '../hpsg/signature';
-import { parseInstructionActions, frameActionDefinition, isMedicationAdministrationAdvice, instructionGraphPreparationOwnsDose } from '../instruction-graph';
+import { frameActionDefinition, isMedicationAdministrationAdvice, instructionGraphPreparationOwnsDose } from '../instruction-graph';
 import { getMedicationInstructionAction, resolveMedicationInstructionAction, isMedicationWithholdingHeadCandidate } from '../instruction-action-terminology';
 import { resolveActionRelationSurface } from '../relation-terminology';
 import { parseAdditionalInstructions } from '../advice';
@@ -416,8 +417,8 @@ class EvidenceContext {
   /** Reuse completed HPSG probes when their entire input is the final segment.
    * The caller may take a state only once, after boundary planning finishes. */
   private readonly parsedStates = new Map<string, ParserState>();
-  private readonly actionCache = new Map<string, AdviceFrame[]>();
-  private allActions?: AdviceFrame[];
+  private readonly actionCache = new Map<string, InstructionActionProgram>();
+  private allActions?: InstructionActionProgram;
   constructor(readonly input: string, readonly tokens: Token[], readonly options: ParseOptions | undefined,
     readonly metrics: PlannerMetrics, readonly cacheEnabled: boolean,
     private readonly customSiteHints?: Set<string>) {}
@@ -512,22 +513,27 @@ class EvidenceContext {
   }
 
   actions(start: number, end: number): AdviceFrame[] {
+    return this.actionProgram(start, end).frames;
+  }
+
+  private actionProgram(start: number, end: number): InstructionActionProgram {
     const key = `${start}:${end}`;
     const cached = this.cacheEnabled ? this.actionCache.get(key) : undefined;
     if (cached) return cached;
     this.metrics.actionScans++;
     const source = this.input.slice(start, end);
     const leadingWhitespace = /^\s*/u.exec(source)?.[0].length ?? 0;
-    const value = parseInstructionActions(source.trim(), start + leadingWhitespace, this.options);
+    const value = parseInstructionActionProgram(source.trim(), start + leadingWhitespace, this.options);
     if (this.cacheEnabled) this.actionCache.set(key, value);
     return value;
   }
 
   /** A procedural relation is established by action frames and terminology, not connector spelling. */
   proceduralBridge(range: Range): boolean {
-    if (!this.allActions) this.allActions = this.actions(0, this.input.length);
+    if (!this.allActions) this.allActions = this.actionProgram(0, this.input.length);
+    if (this.allActions.opaqueSpans?.some(span => span.start < range.start && range.end < span.end)) return true;
     let left: AdviceFrame | undefined, right: AdviceFrame | undefined;
-    for (const action of this.allActions) {
+    for (const action of this.allActions.frames) {
       if (action.span.start < range.start && action.span.end <= range.end + 1) {
         if (!left || action.span.end > left.span.end) left = action;
       } else if (action.span.start >= range.end && (!right || action.span.start < right.span.start)) right = action;
@@ -540,7 +546,7 @@ class EvidenceContext {
     if (!procedural) return false;
     const doseStart = this.tokens.findIndex(token => token.sourceStart >= range.end);
     return doseStart >= 0 && this.tokens[doseStart].sourceStart - range.end <= 2 &&
-      unownedDoseLexicalEnd(this, this.allActions, doseStart) !== undefined;
+      unownedDoseLexicalEnd(this, this.allActions.frames, doseStart) !== undefined;
   }
 
   instructionContinuation(index: number, end: number): boolean {

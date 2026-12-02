@@ -12171,7 +12171,7 @@ describe("late coded warning occurrence ownership", () => {
     { body: "Do not take with milk or drink alcohol", siblings: [milk] },
     { body: "Do not crush, chew, or drink alcohol", siblings: [crush, chew] },
     { body: "Do not crush, drink alcohol, or drive", siblings: [crush, drive] },
-    { body: "Must not crush, chew, or drink alcohol", siblings: [{ ...crush, en: "Must not crush" }, chew] },
+    { body: "Must not crush, chew, or drink alcohol", siblings: [{ ...crush, en: "Must not crush" }, { ...chew, en: "Must not chew" }] },
     { body: "Do not drive, crush, or drink alcohol", siblings: [drive, crush] },
     { body: "Do not crush, chew, or drink alcohol", siblings: [crush, chew], taper: true },
     { body: "Do not drink alcohol or take with milk", siblings: [milk] },
@@ -12654,5 +12654,68 @@ describe("complete coordinated directive temporal and modal scope", () => {
       expect(text).not.toContain("ไม่ควรรับประทานอาหาร");
       expect(JSON.stringify(input)).toBe(saved);
     } finally { registerAdviceLocaleAdapter(original); }
+  });
+});
+
+describe("opaque authored warning group ownership", () => {
+  it.each([
+    { source: "Take 1 tablet daily. Do not drive, drink alcohol or operate machinery.",
+      warning: "Do not drive, drink alcohol or operate machinery" },
+    { source: "Take 1 tablet daily. Do not crush, chew the tablet or break.",
+      warning: "Do not crush, chew the tablet or break" },
+    { source: "Take 1 tablet daily. Do not drive, crush, chew the tablet or break.",
+      warning: "Do not drive, crush, chew the tablet or break" },
+    { source: "Take 1 tablet daily. Do not crush chew the tablet or break.",
+      warning: "Do not crush chew the tablet or break" },
+    { source: "Take 1 tablet daily. Do not crush, chew water or milk.",
+      warning: "Do not crush, chew water or milk" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักร",
+      warning: "ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักร" }
+  ])("retains one unproved authored group without a positive daughter: $warning", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+    expect(resolvePublicAction("operate")).toBeUndefined();
+    expect(resolvePublicAction("break")).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const instructions = rows[0].additionalInstruction ?? [];
+      expect(instructions.map(item => item.text?.replace(/[.!?]+$/u, ""))).toEqual([fixture.warning]);
+      expect(instructions.flatMap(item => item.coding?.map(coding => coding.code) ?? [])).not.toContain("418991002");
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(actions.some(action => ["drink", "chew", "operate", "break"].includes(action.predicate.lemma))).toBe(false);
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview.split(fixture.warning)).toHaveLength(2);
+      }
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    "Do not crush, chew food or water.",
+    "Do not crush, chew with water or milk.",
+    "Do not crush; chew 2 tablets.",
+    "Do not crush, then chew 2 tablets.",
+    "Do not crush, should chew the tablet or break."
+  ])("preserves complete material or independently licensed positive daughters: %s", source => {
+    const actions = parseInstructionActions(source);
+    expect(actions.find(action => action.predicate.lemma === "crush")?.polarity).toBe(AdvicePolarity.Negate);
+    expect(actions.find(action => action.predicate.lemma === "chew")).toBeDefined();
+    expect(actions.find(action => action.predicate.lemma === "chew")?.polarity).not.toBe(AdvicePolarity.Negate);
   });
 });
