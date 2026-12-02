@@ -7305,3 +7305,81 @@ describe("selected instruction wording provider authority", () => {
     }
   });
 });
+
+describe("complete anatomical modifiers beside dose heads", () => {
+  it.each([
+    { source: "1 g open wound BID", site: "open wound", code: "59091005" },
+    { source: "1 g to open wound BID", site: "open wound", code: "59091005" },
+    { source: "Apply 1 g to open wound BID", site: "open wound", code: "59091005" },
+    { source: "1 g clean skin BID", site: "clean skin", code: "181469002" },
+    { source: "1 g to clean skin BID", site: "clean skin", code: "181469002" },
+    { source: "Apply 1 g to clean skin BID", site: "clean skin", code: "181469002" },
+    { source: "1 g dry skin BID", site: "dry skin", code: "181469002" },
+    { source: "1 g to dry skin BID", site: "dry skin", code: "181469002" },
+    { source: "Apply 1 g to clean, dry skin BID", site: "clean, dry skin", code: "181469002" },
+    { source: "1 g clean, dry skin BID", site: "clean, dry skin", code: "181469002" },
+    { source: "Apply 1 g to the clean, dry, intact skin BID", site: "clean, dry, intact skin", code: "181469002" },
+    { source: "Apply 1 g to clean, dry, intact skin BID", site: "clean, dry, intact skin", code: "181469002" },
+    { source: "1 g clean, dry, intact skin BID", site: "clean, dry, intact skin", code: "181469002" }
+  ])("retains complete anatomy without converting modifiers into commands: $source", fixture => {
+    const parsed = parseBatch(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].site?.text?.replace(/\s*,\s*/gu, ", ")).toBe(fixture.site);
+      expect(rows[0].site?.coding).toContainEqual(expect.objectContaining({
+        system: "http://snomed.info/sct", code: fixture.code
+      }));
+      expect(rows[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "g" });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      const component = projectCanonicalCourse(course).fhirNext.step[0].component[0];
+      const graph = parseInstructionGraphExtension(component.extension);
+      expect(graph?.actions.filter(action => ["open", "clean", "dry"].includes(action.predicate.lemma)) ?? []).toHaveLength(0);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(en.replace(/\s*,\s*/gu, ", ")).toContain(fixture.site);
+      expect(en).not.toMatch(/then (?:open|clean|dry)/u);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toMatch(/จากนั้น(?:เปิด|ทำความสะอาด|ทำให้แห้ง)/u);
+      expect(nextDueDoses(input, { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 4, frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] },
+          byFrequency: { "freq:2/d": ["08:00", "20:00"] } } })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC" }))
+        .toMatchObject({ totalUnits: 4, unit: "g" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    ["Open bottle and apply 1 g to left arm BID", "open"],
+    ["Dry hands then apply 1 g to left arm BID", "dry"],
+    ["Apply 1 g to left arm BID; then dry hands", "dry"]
+  ])("retains an independent anatomical or container action: %s", (source, predicate) => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect(row.site?.coding?.[0]?.code).toBe("368208006");
+      expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "g" });
+      const component = projectCanonicalCourse(course).fhirNext.step[0].component[0];
+      expect(parseInstructionGraphExtension(component.extension)?.actions.some(action => action.predicate.lemma === predicate)).toBe(true);
+    }
+  });
+
+  it("keeps the exact configured anatomy ahead of inherited stock identity", () => {
+    const parsed = parseBatch("1 g clean skin BID", { siteCodeMap: {
+      "clean skin": { text: "clean skin", coding: { system: "urn:test:anatomy", code: "clean-treatment-site", display: "Clean treatment site" } }
+    } });
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const site = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].site;
+      expect(site?.coding).toContainEqual(expect.objectContaining({ system: "urn:test:anatomy", code: "clean-treatment-site" }));
+      expect(site?.coding?.some(coding => coding.system === "http://snomed.info/sct")).toBe(false);
+    }
+  });
+});

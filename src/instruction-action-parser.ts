@@ -193,35 +193,52 @@ function actionPhraseCandidates(parts: Lexeme[], index: number, length: number):
   return candidates;
 }
 
-function actionCandidateIsAnchoredSiteModifier(
-  parts: Lexeme[],
-  index: number,
-  options?: ParseOptions
-): boolean {
-  if (!BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[index]))) return false;
+/** A complete registered anatomical nominal owns its modifiers after a
+ * locative or a written dose. Share the same source boundary with HPSG sites. */
+export function instructionSiteModifierEnd(
+  parts: Lexeme[], index: number, options?: ParseOptions, limit = parts.length
+): number | undefined {
+  if (!BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[index]))) return undefined;
   let modifierStart = index;
-  while (
-    modifierStart > 0 &&
-    BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[modifierStart - 1]))
-  ) modifierStart -= 1;
-  const anchorIndex = modifierStart - 1;
-  if (
-    anchorIndex < 0 ||
-    (!SITE_ANCHORS.has(key(parts[anchorIndex])) && !ROUTE_SITE_PREPOSITIONS.has(key(parts[anchorIndex])))
-  ) return false;
-  const maxEnd = Math.min(parts.length, index + 5);
-  for (let end = index + 2; end <= maxEnd; end += 1) {
-    const candidateText = parts
-      .slice(modifierStart, end)
-      .map((part) => part.original)
-      .join(" ");
-    const resolved = resolveBodySitePhrase(candidateText, options?.siteCodeMap, {
-      bodySiteContext: options?.context?.bodySiteContext,
-      allowTerminalModifierInheritance: true
-    });
-    if (resolved?.coding || resolved?.definition) return true;
+  while (modifierStart > 0) {
+    if (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[modifierStart - 1]))) modifierStart--;
+    else if (key(parts[modifierStart - 1]) === "," && modifierStart > 1 &&
+        BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[modifierStart - 2]))) modifierStart -= 2;
+    else break;
   }
-  return false;
+  let anchorIndex = modifierStart - 1;
+  while (anchorIndex >= 0 && EVENT_ARTICLE_TOKENS.has(key(parts[anchorIndex]))) anchorIndex--;
+  let anchored = anchorIndex >= 0 &&
+    (SITE_ANCHORS.has(key(parts[anchorIndex])) || ROUTE_SITE_PREPOSITIONS.has(key(parts[anchorIndex])));
+  if (!anchored) {
+    for (let start = anchorIndex; start >= 0; start--) {
+      const surface = key(parts[start]);
+      if (/^[,;.!?:]$/u.test(surface) || ACTION_SEQUENCE_MARKERS.has(surface) ||
+          coordinationConnectorKind(surface) !== "unknown") break;
+      if (explicitDoseLexicalEnd(parts, start, options, anchorIndex + 1) === anchorIndex + 1) {
+        anchored = true;
+        break;
+      }
+    }
+  }
+  if (!anchored) return undefined;
+  let nominalEnd: number | undefined, remainingWords = 5;
+  for (let end = index + 1; end <= limit && remainingWords > 0; end++) {
+    const part = parts[end - 1], surface = key(part);
+    if (surface === ",") {
+      if (!BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[end - 2])) ||
+          !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[end]))) break;
+    } else {
+      if (/^[;.!?:]$/u.test(surface)) break;
+      remainingWords--;
+    }
+    if (end <= index + 1) continue;
+    const resolved = resolveBodySitePhrase(parts.slice(modifierStart, end).map(part => part.original).join(" "),
+      options?.siteCodeMap, { bodySiteContext: options?.context?.bodySiteContext,
+        allowTerminalModifierInheritance: true });
+    if (resolved?.coding || resolved?.definition) nominalEnd = part.sourceEnd;
+  }
+  return nominalEnd;
 }
 
 function actionCandidateIsPerPeriodGrammar(parts: Lexeme[], index: number): boolean {
@@ -3083,7 +3100,7 @@ export function parseInstructionActions(
       if (
         actionMatchAt(parts, index, options) &&
         !actionCandidateIsDoseUnit(parts, index, options) &&
-        !actionCandidateIsAnchoredSiteModifier(parts, index, options)
+        instructionSiteModifierEnd(parts, index, options) === undefined
       ) {
         start = index;
         break;
@@ -3153,9 +3170,10 @@ export function parseInstructionActions(
       if (
         /^[,;:]$/u.test(currentKey) &&
         INSTRUCTION_START_WORDS.has(key(parts[index + 1])) &&
-        !(currentKey === "," && actionCandidateBelongsToCurrentFrame(
-          parts, index + 1, argumentStart, startingMatch?.definition, sourceText, options
-        ))
+        !(currentKey === "," && (instructionSiteModifierEnd(parts, index + 1, options) !== undefined ||
+          actionCandidateBelongsToCurrentFrame(
+            parts, index + 1, argumentStart, startingMatch?.definition, sourceText, options
+          )))
       ) {
         end = index;
         break;
@@ -3181,7 +3199,7 @@ export function parseInstructionActions(
       if (
         nextActionMatch &&
         !actionCandidateIsDoseUnit(parts, index, options) &&
-        !actionCandidateIsAnchoredSiteModifier(parts, index, options) &&
+        instructionSiteModifierEnd(parts, index, options) === undefined &&
         !actionCandidateBelongsToCurrentFrame(parts, index, argumentStart, startingMatch?.definition, sourceText, options)
       ) {
         const previousKey = key(parts.slice(index - 1, index)[0]);

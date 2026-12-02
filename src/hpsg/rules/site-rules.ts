@@ -1,4 +1,5 @@
 import { monthlyOrdinalWeekdayParts } from "./timing-rules";
+import { instructionSiteModifierEnd } from "../../instruction-action-parser";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
@@ -672,6 +673,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     }
     const phraseTokens: Token[] = [token];
     const displayTokens: Token[] = SITE_SELF_DISPLAY_ANCHORS.has(lower) ? [token] : [];
+    const selectedModifierEnd = instructionSiteModifierEnd(context.tokens, complementStart, context.options, context.limit);
     for (let cursor = start + 1; cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
@@ -692,14 +694,16 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         break;
       }
       if (coordinationStartsAction(context, cursor)) break;
-      const siteModifierCanBridgeBoundary = (
+      const selectedModifier = selectedModifierEnd !== undefined && candidate.sourceEnd <= selectedModifierEnd;
+      const siteModifierCanBridgeBoundary = selectedModifier || (
         SITE_SELF_DISPLAY_ANCHORS.has(candidateLower) ||
         EXTERNAL_SITE_LOCATIVE_PREFIXES.has(candidateLower) ||
         BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(candidateLower)
       ) && anchoredModifierLeadsToResolvableSite(context, cursor);
       if (
         (siteBoundary(candidate, context) || relationIntroducesNonSiteComplement(context, cursor)) &&
-        (isPunctuation(candidateLower) || !siteModifierCanBridgeBoundary)
+        (isPunctuation(candidateLower) || !siteModifierCanBridgeBoundary) &&
+        !(selectedModifier && candidateLower === ",")
       ) {
         const next = context.tokens[cursor + 1];
         const nextLower = next && !context.state.consumed.has(next.index)
@@ -730,7 +734,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       phraseTokens.push(candidate);
       if (
         !SITE_DISPLAY_FILLERS.has(candidateLower) ||
-        SITE_MULTIPLICITY_WORDS.has(candidateLower)
+        SITE_MULTIPLICITY_WORDS.has(candidateLower) || selectedModifier && candidateLower === ","
       ) {
         displayTokens.push(candidate);
       }
@@ -832,11 +836,12 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const firstLower = normalizeTokenLower(first);
     const firstIsBoundary = siteBoundary(first, context, true);
     let selectedSiteEnd: number | undefined;
-    // A selected Site owns its registered attributive modifier even when that
-    // word can independently head an action. Keep the complete nominal proof;
+    // An anchored or selected Site owns its attributive modifier even when
+    // that word can head an action. Keep the shared complete nominal proof;
     // a bare imperative or an opaque argument grants no new site vocabulary.
     if (firstIsBoundary && BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(firstLower)) {
-      for (const frame of getProceduralFrames(context)) {
+      selectedSiteEnd = instructionSiteModifierEnd(context.tokens, start, context.options, context.limit);
+      if (selectedSiteEnd === undefined) for (const frame of getProceduralFrames(context)) {
         if (frame.span.start >= first.sourceStart || first.sourceEnd > frame.span.end) continue;
         for (const argument of frame.args) {
           if (argument.role !== AdviceArgumentRole.Site) continue;
@@ -856,7 +861,15 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     ) {
       return [];
     }
-    const maxSpan = Math.min(5, context.limit - start);
+    let maxSpan = Math.min(5, context.limit - start);
+    if (selectedSiteEnd !== undefined) {
+      let words = 0;
+      for (let end = start; end < context.limit && context.tokens[end].sourceEnd <= selectedSiteEnd; end++) {
+        if (normalizeTokenLower(context.tokens[end]) !== ",") words++;
+        if (words > 5) break;
+        maxSpan = Math.max(maxSpan, end - start + 1);
+      }
+    }
     for (let span = maxSpan; span >= 1; span -= 1) {
       const tokens = tokensAvailable(context, start, span);
       if (!tokens) {
@@ -866,7 +879,7 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         const lower = normalizeTokenLower(token);
         return !lower || siteBoundary(token, context, true) && !(
           selectedSiteEnd !== undefined && token.sourceEnd <= selectedSiteEnd &&
-          BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(lower)
+          (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(lower) || lower === ",")
         );
       })) continue;
       const originalText = joinTokenText(tokens);
@@ -879,7 +892,8 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           : originalText
       ).replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
       const resolved = resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
-        bodySiteContext: context.options?.context?.bodySiteContext
+        bodySiteContext: context.options?.context?.bodySiteContext,
+        allowTerminalModifierInheritance: selectedSiteEnd !== undefined
       });
       if (!resolved?.coding && !resolved?.definition) {
         continue;

@@ -1,3 +1,4 @@
+import { instructionSiteModifierEnd } from "../../instruction-action-parser";
 import { isAccompanimentClauseBoundary, isNegatedEventListSeparator } from "../../event-timing-expression";
 import { frameActionDefinition, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
@@ -40,7 +41,6 @@ import {
   ACTION_SEQUENCE_MARKERS,
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
   ACTIVITY_DAY_ADJUNCTS,
-  BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   DOSE_NUMBER_WORDS,
   EVENT_ARTICLE_TOKENS,
   EVENT_PREPOSITIONS,
@@ -333,34 +333,14 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
 }
 
 function workflowStartIsAnchoredSiteModifier(
-  context: HpsgClauseContext,
-  start: number
+  context: HpsgClauseContext, start: number
 ): boolean {
-  const startToken = context.tokens[start];
-  if (!startToken || !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(startToken))) return false;
-  let modifierStart = start;
-  while (modifierStart > 0) {
-    const previousModifier = context.tokens[modifierStart - 1];
-    if (!previousModifier || !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(previousModifier))) break;
-    modifierStart -= 1;
+  const end = instructionSiteModifierEnd(context.tokens, start, context.options, context.limit);
+  if (end === undefined) return false;
+  for (let index = start; index < context.limit && context.tokens[index].sourceEnd <= end; index++) {
+    if (context.state.consumed.has(context.tokens[index].index)) return false;
   }
-  const anchor = context.tokens[modifierStart - 1];
-  if (!anchor || !SITE_ANCHORS.has(normalizeTokenLower(anchor))) return false;
-  const parts: string[] = [];
-  const maxEnd = Math.min(context.limit, start + 5);
-  for (let index = modifierStart; index < maxEnd; index += 1) {
-    const token = context.tokens[index];
-    if (!token || context.state.consumed.has(token.index)) break;
-    const lower = normalizeTokenLower(token);
-    if (index > start && (isScheduleLead(context, index) || LIST_SEPARATORS.has(lower))) break;
-    parts.push(token.original);
-    const resolved = resolveBodySiteLexeme(parts.join(" "), context.options?.siteCodeMap, {
-      bodySiteContext: context.options?.context?.bodySiteContext,
-      allowTerminalModifierInheritance: true
-    });
-    if (resolved?.coding || resolved?.definition) return true;
-  }
-  return false;
+  return true;
 }
 
 function semanticActivityWindowStartsAt(context: HpsgClauseContext, start: number): boolean {
@@ -519,6 +499,7 @@ function instructionStartIsLicensed(
 ): boolean {
   const token = tokensAvailable(context, start, 1)?.pop();
   const lower = token ? normalizeTokenLower(token) : "";
+  if (workflowStartIsAnchoredSiteModifier(context, start)) return false;
   const frames = getProceduralFrames(context);
   const ownedByProcedure = Boolean(token && frames.some((frame) =>
     frame.span.start === token.sourceStart && token.sourceEnd <= frame.span.end &&
