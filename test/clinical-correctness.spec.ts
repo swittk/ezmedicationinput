@@ -8593,3 +8593,32 @@ describe("punctuated selected regimen boundaries", () => {
     }
   });
 });
+
+
+describe("selected primary beside an unresolved relative secondary dose", () => {
+  it("retains the second selected dose through fresh wire without assigning a minimum-delay date", () => {
+    const source = "ทาน 2 เม็ด หลังจากนั้นทานอีก 1 เม็ดหลังครั้งแรกอย่างน้อย 1 สัปดาห์";
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.primaryAdministrationSpan).toEqual({ start: 0, end: 3 });
+      const second = graph.actions.find(action => action.span.start === source.indexOf("ทานอีก"));
+      expect(second?.predicate.lemma).toBe("take");
+      expect(second?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" }
+      }));
+      expect(second?.args).toContainEqual(expect.objectContaining({ conceptId: "after-first-administration" }));
+      expect(second?.sourceText).toBe("ทานอีก 1 เม็ดหลังครั้งแรกอย่างน้อย 1 สัปดาห์");
+      expect(projectCanonicalCourse(course).fhir[0].timing?.repeat?.boundsDuration).toBeUndefined();
+      expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 })).toEqual([]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("1 tablet");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

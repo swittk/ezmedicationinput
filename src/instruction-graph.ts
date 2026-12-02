@@ -209,13 +209,18 @@ function frameOverlapsPrimaryMethod(frame: AdviceFrame, clause: CanonicalSigClau
 function frameIsSecondaryAdministration(
   frame: AdviceFrame,
   clause: CanonicalSigClause,
-  options?: ParseOptions
+  options?: ParseOptions,
+  primaryAdministrationSpan?: TextRange
 ): boolean {
   if (frame.polarity === AdvicePolarity.Negate) return true;
   const definition = frameActionDefinition(frame, options);
   if (!definitionCanRepresentPrimaryAdministration(definition)) return false;
   if (!clause.method) return true;
-  return !frameOverlapsPrimaryMethod(frame, clause);
+  // Repeated method evidence can name another selected administration. The
+  // canonical primary's resolved source span owns only its own occurrence.
+  return primaryAdministrationSpan
+    ? !(frame.span.start < primaryAdministrationSpan.end && primaryAdministrationSpan.start < frame.span.end)
+    : !frameOverlapsPrimaryMethod(frame, clause);
 }
 
 /**
@@ -1510,7 +1515,7 @@ export function buildInstructionGraph(
     )) continue;
     if (
       frameIsProcedural(frame, options) ||
-      frameIsSecondaryAdministration(frame, clause, options) ||
+      frameIsSecondaryAdministration(frame, clause, options, primaryAdministrationSpan) ||
       frameIsPrimaryAdministrationWithExtraMeaning(frame, clause, options) ||
       ownsTemporalEdge(frame)
     ) {
