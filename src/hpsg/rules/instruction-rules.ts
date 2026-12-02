@@ -82,7 +82,7 @@ import { productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule();
 const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
-const DURATION_COMPLEMENT_RULE = countAndDurationRule();
+const SCHEDULE_COMPLEMENT_RULES = [countAndDurationRule(), compactIntervalRule()];
 const EVENT_COMPLEMENT_RULE = eventTimingPhraseRule();
 const CADENCE_COMPLEMENT_RULES = [
   timingLexicalRule(), cadenceFirstFrequencyRule(), countFrequencyRule(),
@@ -555,11 +555,11 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
       getProceduralActionProgram(context).frames.some(frame => frame.args.some(argument =>
         argument.role === AdviceArgumentRole.Amount && argument.quantity && argument.span &&
         argument.span.start <= token.sourceStart && token.sourceEnd <= argument.span.end))) return false;
-  // Compact course nominals have the same existing typed owner as headed
-  // durations. They must decline opaque-tail admission before chart selection.
-  if (DURATION_COMPLEMENT_RULE.match(context, start).some(sign =>
-      sign.synsem.head.schedule?.duration !== undefined &&
-      sign.synsem.head.schedule.attachmentClass !== "procedure")) return false;
+  // Complete count, duration and interval constituents retain their typed
+  // ownership before a generic instruction can compete for the same span.
+  if (SCHEDULE_COMPLEMENT_RULES.some(rule => rule.match(context, start).some(sign =>
+      sign.synsem.head.schedule &&
+      sign.synsem.head.schedule.attachmentClass !== "procedure"))) return false;
   // A complete registered event nominal keeps its article/qualifier with the
   // existing timing sign rather than exposing that word as independent advice.
   if (EVENT_COMPLEMENT_RULE.match(context, start).some(sign => sign.synsem.head.schedule)) return false;

@@ -9382,3 +9382,44 @@ describe("calendar month recurrence preserves its supplied clock policy", () => 
       .toEqual(dates.map(day => day + "T08:15:00+00:00"));
   });
 });
+
+
+describe("typed count and interval ownership across fresh projections", () => {
+  const origin = "2027-01-01T08:00:00Z";
+  const query = { orderedAt: origin, from: origin, timeZone: "UTC", limit: 20 };
+  it.each([
+    { source: "1 drop ou q15min x 8 doses", period: 15, periodUnit: "min", count: 8, countMax: undefined,
+      minutes: 15, administrations: 8, unitsPerAdministration: 2, unit: "drop", days: 1 },
+    { source: "1 tab po q0.5h x3 times", period: 30, periodUnit: "min", count: 3, countMax: undefined,
+      minutes: 30, administrations: 3, unitsPerAdministration: 1, unit: "tab", days: 1 },
+    { source: "1 tab q5min max 3 doses", period: 5, periodUnit: "min", count: undefined, countMax: 3,
+      minutes: 5, administrations: 3, unitsPerAdministration: 1, unit: "tab", days: 1 },
+    { source: "1 tab PO q48h at 08:00 x14d", period: 48, periodUnit: "h", count: undefined, countMax: undefined,
+      minutes: 48 * 60, administrations: 7, unitsPerAdministration: 1, unit: "tab", days: 14 }
+  ])("retains the authored allowance and cadence: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    const expected = Array.from({ length: fixture.administrations }, (_, index) =>
+      Date.parse(origin) + index * fixture.minutes * 60_000);
+    const later = new Date(expected[1]).toISOString();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const recurrence = members[0].schedule?.recurrence;
+      expect(recurrence).toMatchObject({ period: fixture.period, periodUnit: fixture.periodUnit });
+      expect(recurrence?.count).toBe(fixture.count);
+      expect(recurrence?.countMax).toBe(fixture.countMax);
+      expect(nextDueDoses(input, query).map(Date.parse)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: fixture.days, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.administrations * fixture.unitsPerAdministration, unit: fixture.unit });
+      expect(nextDueDoses(input, { ...query, from: later }).map(Date.parse)).toEqual(expected.slice(1));
+      expect(calculateTotalUnits({ dosage: input, ...query, from: later,
+        durationValue: fixture.days, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: (fixture.administrations - 1) * fixture.unitsPerAdministration, unit: fixture.unit });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
