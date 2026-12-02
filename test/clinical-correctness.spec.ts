@@ -6037,3 +6037,114 @@ describe("negated meal compound current conjunct", () => {
     }
   });
 });
+
+describe("typed alternate consequent condition scope", () => {
+  const primary = "Take 3 tablets at 12:00 only if SBP > 100; otherwise ";
+  const alternate = "take 1 tablet at 08:00 and take 2 tablets at 20:00";
+  function courses(source: string): CanonicalCourse[] {
+    const parsed = parseBatch(source);
+    expect(parsed.input).toBe(source);
+    return [parsed.meta.canonical.course!,
+      importCanonicalCourse(JSON.parse(JSON.stringify(parsed.fhir))),
+      importCanonicalCourse(JSON.parse(JSON.stringify(parsed.fhirNext)))];
+  }
+  function members(course: CanonicalCourse) {
+    const result: CanonicalCourse["stages"][number]["administrations"] = [];
+    for (const stage of course.stages) result.push(...stage.administrations);
+    return result;
+  }
+  function allowed(course: CanonicalCourse, observations: { sbp: number; hr?: number }) {
+    return members(course).map(member => member.predicate
+      ? evaluateMedicationCondition(member.predicate, observations) : true);
+  }
+
+  it.each([
+    alternate,
+    "take 1 tablet at 08:00 and 2 tablets at 20:00",
+    "1 tablet at 08:00 and 2 tablets at 20:00",
+  ])("binds every licensed alternate daughter with explicit or omitted heads: %s", tail => {
+    for (const course of courses(primary + tail)) {
+      const administrations = members(course);
+      expect(administrations.map(member => member.amounts[0].quantity?.value)).toEqual([3, 1, 2]);
+      expect(administrations.map(member => member.schedule?.recurrence?.clocks))
+        .toEqual([["12:00:00"], ["08:00:00"], ["20:00:00"]]);
+      expect(administrations[0].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 100 });
+      for (const member of administrations.slice(1)) expect(member.predicate)
+        .toMatchObject({ kind: "not", condition: { kind: "measurement", name: "sbp", operation: "gt", value: 100 } });
+      expect(allowed(course, { sbp: 90 })).toEqual([false, true, true]);
+      expect(allowed(course, { sbp: 110 })).toEqual([true, false, false]);
+    }
+  });
+
+  it("carries the branch predicate through every daughter without copying a local guard", () => {
+    const source = primary + "take 1 tablet at 08:00 only if HR > 60, and take 2 tablets at 20:00 and take 4 tablets at 22:00";
+    for (const course of courses(source)) {
+      expect(members(course).map(member => member.amounts[0].quantity?.value)).toEqual([3, 1, 2, 4]);
+      expect(allowed(course, { sbp: 90, hr: 50 })).toEqual([false, false, true, true]);
+      expect(allowed(course, { sbp: 90, hr: 70 })).toEqual([false, true, true, true]);
+      expect(allowed(course, { sbp: 110, hr: 70 })).toEqual([true, false, false, false]);
+    }
+  });
+
+  it("composes a daughter-local guard with the alternate complement", () => {
+    for (const course of courses(primary + alternate + " only if HR > 60")) {
+      expect(allowed(course, { sbp: 90, hr: 50 })).toEqual([false, true, false]);
+      expect(allowed(course, { sbp: 90, hr: 70 })).toEqual([false, true, true]);
+      expect(allowed(course, { sbp: 110, hr: 70 })).toEqual([true, false, false]);
+    }
+  });
+
+  it.each([
+    ". Take 4 tablets at 22:00",
+    "; then take 4 tablets at 22:00",
+    " for 1 day; then take 4 tablets at 22:00 daily"
+  ])("stops the alternate consequent at an independent or sequence boundary: %s", suffix => {
+    for (const course of courses(primary + alternate + suffix)) {
+      expect(members(course).map(member => member.amounts[0].quantity?.value)).toEqual([3, 1, 2, 4]);
+      expect(members(course)[3].predicate).toBeUndefined();
+      expect(allowed(course, { sbp: 90 })).toEqual([false, true, true, true]);
+      expect(allowed(course, { sbp: 110 })).toEqual([true, false, false, true]);
+    }
+  });
+
+  it("starts a new alternate predicate independently of the earlier branch", () => {
+    const source = primary + alternate +
+      ". Take 4 tablets at 22:00 only if HR > 60; otherwise take 5 tablets at 23:00 and take 6 tablets at 06:00";
+    for (const course of courses(source)) {
+      expect(members(course).map(member => member.amounts[0].quantity?.value)).toEqual([3, 1, 2, 4, 5, 6]);
+      expect(allowed(course, { sbp: 90, hr: 50 })).toEqual([false, true, true, false, true, true]);
+      expect(allowed(course, { sbp: 110, hr: 50 })).toEqual([true, false, false, false, true, true]);
+      expect(allowed(course, { sbp: 90, hr: 70 })).toEqual([false, true, true, true, false, false]);
+    }
+  });
+
+  it("does not propagate an ordinary postposed guard through a conjunction", () => {
+    for (const course of courses("Take 1 tablet at 08:00 only if SBP > 100, and take 2 tablets at 20:00")) {
+      expect(members(course)).toHaveLength(2);
+      expect(members(course)[1].predicate).toBeUndefined();
+      expect(allowed(course, { sbp: 90 })).toEqual([false, true]);
+      expect(allowed(course, { sbp: 110 })).toEqual([true, true]);
+    }
+  });
+
+  it("retains ordinary OR shared cadence without an OTHERWISE complement", () => {
+    for (const course of courses("Take 1 tablet or take 2 tablets at 20:00")) {
+      expect(members(course).map(member => member.amounts[0].quantity?.value)).toEqual([1, 2]);
+      expect(members(course).map(member => member.schedule?.recurrence?.clocks))
+        .toEqual([["20:00:00"], ["20:00:00"]]);
+      expect(members(course).every(member => !member.predicate)).toBe(true);
+    }
+  });
+
+  it("keeps a noon primary free of a clock donated backward across OTHERWISE", () => {
+    for (const course of courses("Take 3 tablets at noon only if SBP > 100; otherwise " + alternate)) {
+      const administrations = members(course);
+      expect(administrations[0].schedule?.recurrence?.anchors).toEqual([EventTiming.Noon]);
+      expect(administrations[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(administrations.slice(1).map(member => member.schedule?.recurrence?.clocks))
+        .toEqual([["08:00:00"], ["20:00:00"]]);
+      expect(allowed(course, { sbp: 90 })).toEqual([false, true, true]);
+      expect(allowed(course, { sbp: 110 })).toEqual([true, false, false]);
+    }
+  });
+});

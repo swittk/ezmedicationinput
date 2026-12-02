@@ -1999,6 +1999,9 @@ export function applyCoordinatedCadenceScopes(
   }
   // Allocate only when a shared fronted predicate actually traverses a relation.
   let frontedConditionOrigins: Map<number, CoordinatedClauseState> | undefined;
+  // An OTHERWISE predicate belongs to its licensed consequent, independently
+  // of any daughter-local predicate or whether a daughter repeats the method.
+  let alternateConditionOrigins: Map<number, BoundaryRelation> | undefined;
   const inheritedAdministrationSegments = new Set<number>();
   for (const relation of plan.relations) {
     if (relation.semanticLicense === 'dose-continuation' || relation.semanticLicense === 'event-timing-ellipsis') {
@@ -2025,20 +2028,45 @@ export function applyCoordinatedCadenceScopes(
       const clause = right.state.primaryClause;
       composeMedicationCondition(clause.clinicalAdjuncts ?? (clause.clinicalAdjuncts = {}),
         relation.complementCondition, Boolean(relation.complementDayConstant));
+      (alternateConditionOrigins ?? (alternateConditionOrigins = new Map())).set(relation.to, relation);
     }
+    // Ordinary OR can share a trailing adjunct. An explicit conditional
+    // alternative instead begins a separately scoped administration branch.
+    if (pass.direction === 'trailing' && relation.complementCondition) continue;
 
     const selected = selectHpsgCoordinationScopeConstruction(factsFor(
       relation, left, right, inheritedAdministrationSegments.has(relation.from)
     ));
-    if (!selected) continue;
-    if (pass.direction === 'leading') {
+    let frontedConditionShared = false;
+    if (selected && pass.direction === 'leading') {
       const origin = frontedConditionOrigins?.get(relation.from) ?? left;
       if (scopeFrontedMedicationCondition(origin, right, relation, source, selected.semantic.construction.id)) {
+        frontedConditionShared = true;
         (frontedConditionOrigins ?? (frontedConditionOrigins = new Map())).set(relation.to, origin);
         applications.push({ rule: selected.semantic.construction.id,
           from: states.indexOf(origin), to: states.indexOf(right), fields: ['condition'] });
       }
     }
+    if (pass.direction === 'leading' && !relation.complementCondition &&
+        relation.kind === 'coordination' && relation.connectorKind === 'conjunction' &&
+        relation.to === relation.from + 1 &&
+        (relation.semanticLicense === 'dose-continuation' || relation.semanticLicense === 'target-transition' ||
+         relation.semanticLicense === 'event-timing-ellipsis')) {
+      const origin = alternateConditionOrigins?.get(relation.from);
+      if (origin?.complementCondition) {
+        // A shared fronted predicate already contains this branch condition.
+        // Otherwise carry only the branch predicate, not the left local guard.
+        if (!frontedConditionShared) {
+          const clause = right.state.primaryClause;
+          composeMedicationCondition(clause.clinicalAdjuncts ?? (clause.clinicalAdjuncts = {}),
+            origin.complementCondition, Boolean(origin.complementDayConstant));
+          applications.push({ rule: relation.rule, from: states.indexOf(left),
+            to: states.indexOf(right), fields: ['condition'] });
+        }
+        alternateConditionOrigins!.set(relation.to, origin);
+      }
+    }
+    if (!selected) continue;
     const eventAndCourseEllipsis = selected.semantic.construction.operation ===
       'inherit-event-timing-and-share-trailing-course-duration';
     const eventEllipsis = selected.semantic.construction.operation === 'inherit-event-timing-administration' ||
