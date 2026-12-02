@@ -10466,3 +10466,23 @@ describe("governed procedural material before an independent medication site", (
     }
   });
 });
+
+
+describe("independent procedures after unknown governed locations", () => {
+  it.each(["; ", ", ", " และ"])("retains the explicit procedure boundary %s", separator => {
+    const source = "หยอด 1 หยด วันละ 2 ครั้ง หลังล้างด้วยน้ำสบู่ ที่โต๊ะ" + separator + "เตรียมยา";
+    const actions = parseInstructionActions(source);
+    expect(actions.filter(frame => frame.predicate.lemma === "prime")).toHaveLength(1);
+    expect(actions.find(frame => frame.predicate.lemma === "prime")?.sourceText).toBe("เตรียมยา");
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("prime");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("เตรียม");
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

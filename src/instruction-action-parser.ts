@@ -2909,10 +2909,21 @@ function actionCandidateBelongsToCurrentFrame(
 
   // A relation keeps its complete typed nominal complement even when a word
   // inside it can also head a command (e.g. "each use" or measured material).
+  let contiguousNominal = !actionDirectiveLicenseAt(parts, index);
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
     const token = key(parts[cursor]);
     if (/^[,;:.]$/u.test(token) || ACTION_SEQUENCE_MARKERS.has(token)) break;
     const relation = resolveActionRelationSurface(token);
+    // An unrecognized locative head keeps a contiguous source compound.
+    // Its internal action spelling cannot prove a new imperative. A resolved
+    // head, separate source word, connector or explicit directive can.
+    if (contiguousNominal && cursor + 1 < index && relationHasSemanticClass(relation, "locative")) {
+      const nominal = argumentFromParts(parts, cursor + 1, index, input, undefined, options);
+      if (nominal && unresolvedObjectArgument(nominal)) return true;
+    }
+    contiguousNominal = contiguousNominal && !relation &&
+      coordinationConnectorKind(token) === "unknown" &&
+      parts[cursor].sourceEnd === parts[cursor + 1].sourceStart;
     // An Until complement can contain a modal activity without introducing a
     // second directive. Conditional scopes still receive their action daughter
     // from the ordinary lexical matcher before the HPSG owner attaches it.
