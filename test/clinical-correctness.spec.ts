@@ -10766,3 +10766,61 @@ describe("Thai post-unit mixed medication amounts", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("complete fronted and ranged withholding calendars", () => {
+  const en = "Take 1 tablet morning and at bedtime for 7 days; ";
+  const th = "รับประทาน 1 เม็ด วันละ 2 ครั้ง เช้า และ ก่อนนอน เป็นเวลา 7 วัน ";
+  it.each([
+    { source: en + "on Monday and Wednesday, hold the bedtime dose", days: [0, 2], whole: false },
+    { source: en + "on Monday and Wednesday, hold medication", days: [0, 2], whole: true },
+    { source: en + "on Monday or Wednesday, hold the bedtime dose", days: [], whole: false },
+    { source: en + "on Monday or Wednesday, hold medication", days: [], whole: true },
+    { source: th + "วันจันทร์และวันพุธ งดยามื้อก่อนนอน", days: [0, 2], whole: false },
+    { source: th + "วันจันทร์หรือวันพุธ งดยามื้อก่อนนอน", days: [], whole: false },
+    { source: en + "hold the bedtime dose on Monday to Wednesday", days: [0, 1, 2], whole: false },
+    { source: en + "hold the bedtime dose Monday to Wednesday", days: [0, 1, 2], whole: false },
+    { source: en + "do not take the bedtime dose on Monday and Wednesday", days: [0, 2], whole: false },
+    { source: "Take 1 tablet at 08:00 and at 20:00 for 7 days; hold at 20:00 on Monday and Wednesday",
+      days: [0, 2], whole: false, clock: "20:00" }
+  ])("keeps the complete directive local to its administration target: $source", ({ source, days: excluded, whole, clock = "22:00" }) => {
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    const dates = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-10"];
+    const expected = dates.flatMap((day, index) => (excluded.includes(index) ? whole ? [] : ["08:00"] : ["08:00", clock])
+      .map(time => day + "T" + time + ":00+00:00"));
+    const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+      eventClock: { MORN: "08:00", HS: "22:00" } };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      expect(nextDueDoses(input, { ...query, limit: 20 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: expected.length, unit: "tab" });
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+  it.each([
+    { source: "Take 1 tablet at 08:00 and at 20:00 for 7 days; hold at 20:00 on Monday and Wednesday", action: /hold at[^.;]*/gi, occurrences: 2 },
+    { source: en + "do not take the bedtime dose on Monday and Wednesday", action: /do not take[^.;]*/gi, occurrences: 1 }
+  ])("keeps one complete calendar occurrence in selected frames and wording: $source", ({ source, action, occurrences: expectedOccurrences }) => {
+    const parsed = parseBatch(source);
+    const hold = parsed.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? [])
+      .find(frame => frame.predicate.semanticClass === "withhold-administration" || frame.polarity === AdvicePolarity.Negate);
+    const calendar = hold?.args.filter(argument => argument.role === AdviceArgumentRole.Time && /Monday|Wednesday/.test(argument.text ?? ""));
+    expect(calendar).toHaveLength(1);
+    expect(calendar?.[0].text).toBe("Monday and Wednesday");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const occurrences = text.match(action) ?? [];
+      expect(occurrences).toHaveLength(expectedOccurrences);
+      for (const row of projectCanonicalCourse(importCanonicalCourse(input)).fhir) {
+        expect(row.additionalInstruction).toHaveLength(1);
+        expect(formatSig([row], "long", { locale: "en", realizationMode: "normalized" }).match(action)).toHaveLength(1);
+      }
+      for (const occurrence of occurrences) {
+        expect(occurrence.match(/monday/gi)).toHaveLength(1);
+        expect(occurrence.match(/wednesday/gi)).toHaveLength(1);
+      }
+    }
+  });
+});

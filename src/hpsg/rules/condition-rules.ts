@@ -858,12 +858,13 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
   const isExclusion = CALENDAR_EXCLUSION_TOKENS.has(word) || calendarExclusionPattern(medicationConditionLexicalFeatures(context.options?.locale).calendar).test(lead.original);
   const negativeLead = NEGATIVE_ACTION_DIRECTIVE_LEADS.has(word);
   if (!isExclusion && !action?.argumentParserConfig?.medicationConditionEffect &&
-      !action?.primaryAdministrationHead && relation !== AdviceRelation.On && !negativeLead) return undefined;
+      !action?.primaryAdministrationHead && relation !== AdviceRelation.On && !negativeLead &&
+      !weekdayNominalAt({ tokens: context.tokens, state: context.state, limit: context.limit }, start)) return undefined;
   const weekdayAt = (index: number, limit = context.limit) => {
     const on = context.tokens[index] && resolveActionRelationSurface(normalizeTokenLower(context.tokens[index])) === AdviceRelation.On;
     const head = index + (on ? 1 : 0);
     const nominal = weekdayNominalAt({ tokens: context.tokens, state: context.state, limit }, head);
-    return nominal ? { tokens: context.tokens.slice(head, nominal.end), dayOfWeek: nominal.dayOfWeek } : undefined;
+    return nominal && !nominal.alternative ? { tokens: context.tokens.slice(head, nominal.end), dayOfWeek: nominal.dayOfWeek } : undefined;
   };
   for (const frame of getProceduralFrames(context)) {
     if (!withholdsMedicationAdministration(context, frame)) continue;
@@ -943,17 +944,20 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
     const range = { start: rangeStart, end: rangeEnd };
     const members = overlappingAvailableTokens(context, range.start, range.end);
     refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
-    const selectedFrame = calendarSpan ? {
+    const calendarDaughter: AdviceFrame["args"][number] | undefined = calendarSpan ? {
+      ...calendarArgument,
+      role: AdviceArgumentRole.Time,
+      relation: AdviceRelation.On,
+      text: context.state.input.slice(calendarSpan.start, calendarSpan.end),
+      span: calendarSpan
+    } : undefined;
+    if (calendarDaughter && excluded.length !== 1) {
+      delete calendarDaughter.normalized;
+      delete calendarDaughter.i18n;
+    }
+    const selectedFrame = calendarDaughter ? {
       ...frame,
-      args: [...frame.args.filter(argument => !calendarArguments.has(argument)), {
-        ...calendarArgument,
-        role: AdviceArgumentRole.Time,
-        relation: AdviceRelation.On,
-        text: context.state.input.slice(calendarSpan.start, calendarSpan.end),
-        normalized: excluded.length === 1 ? calendarArgument?.normalized : undefined,
-        i18n: excluded.length === 1 ? calendarArgument?.i18n : undefined,
-        span: calendarSpan
-      }],
+      args: [...frame.args.filter(argument => !calendarArguments.has(argument)), calendarDaughter],
       span: range,
       sourceText: context.state.input.slice(range.start, range.end)
     } : frame;

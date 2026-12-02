@@ -498,7 +498,7 @@ function timeArgumentFromParts(
     role: AdviceArgumentRole.Time,
     relation: AdviceRelation.On,
     text: trimSemanticText(sourceFor(parts, start, endExclusive, input)),
-    ...(weekday.dayOfWeek.length === 1 ? { normalized: weekday.dayOfWeek[0] } : {})
+    ...(weekday.dayOfWeek.length === 1 && !weekday.alternative ? { normalized: weekday.dayOfWeek[0] } : {})
   };
   let event: EventTiming | undefined;
   for (let index = first; index < canonicalParts.length; index += 1) {
@@ -745,6 +745,15 @@ function timeArgumentsFromParts(
   offset: number, relation: AdviceRelation | undefined, singleEnd = endExclusive, options?: ParseOptions,
   nominalComplement = false, complete = false
 ): AdviceArgument[] | undefined {
+  // A complete calendar is one selected nominal, including an unresolved
+  // choice. Keep its original connective instead of splitting weekday daughters.
+  const calendarBounds = semanticArgumentBounds(parts, start, endExclusive);
+  const calendar = weekdayNominalAt({ tokens: parts, options, limit: calendarBounds.endExclusive }, calendarBounds.start);
+  if (calendar?.end === calendarBounds.endExclusive) {
+    const time = timeArgumentFromParts(parts, calendarBounds.start, calendarBounds.endExclusive, input, true, options);
+    if (time) return [{ ...time, relation: relation ?? time.relation,
+      span: rangeFor(parts, calendarBounds.start, calendarBounds.endExclusive, offset) }];
+  }
   // Two coordinated governors can share one complete registered event.
   if (relationHasGrammarFeature(relation, "activityFallback") &&
       coordinationConnectorKind(key(parts[start])) === "conjunction") {
@@ -946,6 +955,8 @@ function relationIndex(parts: Lexeme[], start: number, endExclusive: number, opt
   for (let index = start; index < endExclusive; index += 1) {
     const amount = medicationAmountAt(quantityContext, index);
     if (amount) { index = amount.end - 1; continue; }
+    const calendar = weekdayNominalAt(quantityContext, index);
+    if (calendar) { index = calendar.end - 1; continue; }
     const lower = key(parts[index]);
     // AT in "at most 2 tablets" belongs to the amount, not the location.
     // Reuse the bounded quantity lexeme inside this existing relation walk.
@@ -3074,22 +3085,37 @@ interface PreposedActionRelation {
   relationIndex: number;
   targetStart: number;
   targetEnd: number;
+  calendar?: true;
 }
 
 function preposedActionRelation(
   parts: Lexeme[],
   cursor: number,
-  actionStart: number
+  actionStart: number,
+  withholding: boolean,
+  options?: ParseOptions
 ): PreposedActionRelation | undefined {
   if (cursor >= actionStart) return undefined;
   const relation = resolveActionRelationSurfaceByGrammarFeature(
     key(parts[cursor]),
     "preposedAction"
   );
-  if (!relation) return undefined;
-  const targetStart = cursor + 1;
-  if (targetStart >= actionStart) return undefined;
-  return { relation, relationIndex: cursor, targetStart, targetEnd: actionStart };
+  if (relation && cursor + 1 < actionStart)
+    return { relation, relationIndex: cursor, targetStart: cursor + 1, targetEnd: actionStart };
+  if (!withholding) return undefined;
+  const bounds = semanticArgumentBounds(parts, cursor, actionStart);
+  // The intervening unowned gap can contain the standing dose's course bound.
+  // Only a complete adjacent calendar nominal is a fronted action qualifier.
+  for (let index = bounds.start; index < bounds.endExclusive; index++) {
+    const on = resolveActionRelationSurface(key(parts[index])) === AdviceRelation.On;
+    const targetStart = index + (on ? 1 : 0);
+    const calendar = weekdayNominalAt({ tokens: parts, options, limit: bounds.endExclusive }, targetStart);
+    if (calendar?.end === bounds.endExclusive) return {
+      relation: AdviceRelation.On, relationIndex: index, targetStart,
+      targetEnd: bounds.endExclusive, calendar: true
+    };
+  }
+  return undefined;
 }
 
 function attachPreposedActionRelation(
@@ -3100,8 +3126,8 @@ function attachPreposedActionRelation(
   baseOffset: number,
   options?: ParseOptions
 ): void {
-  if (frame.relation !== undefined) return;
-  frame.relation = attachment.relation;
+  if (frame.relation !== undefined && !attachment.calendar) return;
+  frame.relation ??= attachment.relation;
   const times = timeArgumentsFromParts(parts, attachment.targetStart, attachment.targetEnd,
     sourceText, baseOffset, attachment.relation, attachment.targetEnd, options);
   const fallbackRole = relationHasGrammarFeature(attachment.relation, "activityFallback")
@@ -4072,7 +4098,8 @@ export function parseInstructionActionProgram(
         pendingOpaque = { firstFrame, start: frames[firstFrame]?.span.start ?? frame.span.start,
           tailStart: baseOffset + parts[followingAction].sourceStart, unresolvedLink: true };
       }
-      const preposed = preposedActionRelation(parts, cursor, start);
+      const preposed = preposedActionRelation(parts, cursor, start,
+        isMedicationWithholdingHeadCandidate(startingMatch?.definition, frame.polarity === AdvicePolarity.Negate), options);
       if (preposed) {
         attachPreposedActionRelation(frame, preposed, parts, sourceText, baseOffset, options);
       }

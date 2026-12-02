@@ -2682,7 +2682,7 @@ function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
  * An authored disjunction remains a choice, not a set of excluded days. */
 export function weekdayNominalAt(context: QuantityLexicalContext, start: number) {
   const days: FhirDayOfWeek[] = [];
-  let cursor = start, end = start, pendingMember = false;
+  let cursor = start, end = start, pendingMember = false, alternative = false;
   while (quantityTokenAvailable(context, cursor)) {
     const atom = weekdayRangeAt(context, cursor);
     if (!atom) {
@@ -2694,13 +2694,13 @@ export function weekdayNominalAt(context: QuantityLexicalContext, start: number)
     pendingMember = false;
     while (quantityTokenAvailable(context, cursor)) {
       const word = normalizeTokenLower(context.tokens[cursor]), connector = coordinationConnectorKind(word);
-      if (connector === "disjunction") return undefined;
-      if (!LIST_SEPARATORS.has(word) && connector !== "conjunction") break;
+      if (connector === "disjunction") alternative = true;
+      if (!LIST_SEPARATORS.has(word) && connector !== "conjunction" && connector !== "disjunction") break;
       cursor++;
-      if (connector === "conjunction") pendingMember = true;
+      if (connector === "conjunction" || connector === "disjunction") pendingMember = true;
     }
   }
-  return days.length && !pendingMember ? { end, dayOfWeek: days } : undefined;
+  return days.length && !pendingMember ? { end, dayOfWeek: days, alternative } : undefined;
 }
 
 export function dayRangeLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {

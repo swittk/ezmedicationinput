@@ -8060,7 +8060,6 @@ describe("selected withholding site temporal and whole-regimen targets", () => {
     ["08:00 and 20:00", "hold 08:00 and 20:00"],
     ["08:00 and 20:00", "omit 08:00 and 20:00"],
     ["08:00 and 20:00", "hold 08:00, 20:00"],
-    ["08:00 and 20:00", "hold 08:00 or 20:00"],
     ["08:00 and 20:00", "hold 08.00 and 20.00"],
     ["morning and evening", "hold morning and evening"],
     ["morning and evening", "hold morning and evening doses"]
@@ -8089,6 +8088,30 @@ describe("selected withholding site temporal and whole-regimen targets", () => {
       expect(thai).toContain("เว้นแต่ pulse < 60");
       expect(thai).not.toContain("กลั้น");
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("unless pulse < 60");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("retains an unresolved alternative clock target without withholding either slot", () => {
+    const source = "Take 1 tablet at 08:00 and 20:00 daily for 2 days. If pulse < 60, hold 08:00 or 20:00.";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.filter(member => member.amounts?.length).every(member => member.predicate === undefined)).toBe(true);
+      for (const pulse of [50, 80]) {
+        const query = { ...timing, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { pulse }) };
+        expect(nextDueDoses(input, { ...query, limit: 10 })).toEqual(dates(2, ["08:00", "20:00"]));
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 4, unit: "tab" });
+      }
+      const times = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .flatMap(action => action.args).filter(argument => argument.role === AdviceArgumentRole.Time);
+      expect(times).toContainEqual(expect.objectContaining({ text: "08:00 or 20:00" }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("If pulse < 60, hold at 08:00 or 20:00");
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
