@@ -1085,6 +1085,12 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     const prefix = evidence.probe(rightStart, end);
     if (prefix.hasHead || prefix.hasDose || !(prefix.prn || prefix.hasSchedule ||
         prefix.clause.schedule?.treatmentStartOffsetDays !== undefined || prefix.clause.schedule?.phaseStartReference)) return end;
+    // Only a selected relative onset governs a following adjustment. A complete
+    // event/course daughter before THEN keeps its own bound and cannot borrow
+    // the adjustment's dose merely to license the preceding coordination.
+    if (adjustmentBoundary && !prefix.relativeAdministrationInterval &&
+        prefix.clause.schedule?.treatmentStartOffsetDays === undefined &&
+        !prefix.clause.schedule?.phaseStartReference) return end;
     const administrationEnd = probeEnd(nextBoundary.rightIndex);
     const full = evidence.probe(rightStart, administrationEnd);
     return full.complete && full.hasDose &&

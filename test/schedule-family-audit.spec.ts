@@ -10641,3 +10641,31 @@ describe("review cf056 track origins and pooled quotas", () => {
     }
   });
 });
+
+
+describe("complete timing constituents preserve independent unresolved advice", () => {
+  it.each([
+    { timing: "every other night", recurrence: { period: 2, periodUnit: "d" } },
+    { timing: "every 3 hours from 07:00 to 19:00", recurrence: { period: 3, periodUnit: "h" } }
+  ])("keeps an incomplete maximum outside $timing", ({ timing, recurrence }) => {
+    const warning = "do not exceed the prescribed limit";
+    const source = "Take 1 tablet " + timing + "; " + warning;
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), native = importCanonicalCourse(input);
+      const members = native.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject(recurrence);
+      expect(members.flatMap(member => member.limits ?? [])).toHaveLength(0);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect(text.split(warning).length - 1).toBe(1);
+      }
+      expect(native.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

@@ -75,6 +75,7 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "ปรึกษา": "consult",
   "แพทย์": "doctor",
   "ประมาณ": "about",
+  "สูงสุด": "maximum",
   "อีก": "additional",
   "ปรับ": "adjust",
   "ตาม": "depending",

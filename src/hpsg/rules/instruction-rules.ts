@@ -51,6 +51,7 @@ import {
   INSTRUCTION_START_WORDS,
   LIST_SEPARATORS,
   MEAL_RELATION_BY_TOKEN,
+  RELATIVE_TIME_END_LEADS,
   SITE_ANCHORS,
   SITE_TRAILING_INSTRUCTION_WORDS,
   WORKFLOW_ACTION_RELATION_LEADS,
@@ -77,12 +78,13 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
-import { finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule();
 const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
 const SCHEDULE_COMPLEMENT_RULES = [countAndDurationRule(), compactIntervalRule()];
+const COURSE_END_COMPLEMENT_RULE = openEndedScheduleRule();
 const EVENT_COMPLEMENT_RULE = eventTimingPhraseRule();
 const CADENCE_COMPLEMENT_RULES = [
   timingLexicalRule(), cadenceFirstFrequencyRule(), countFrequencyRule(),
@@ -557,6 +559,9 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
   if (SCHEDULE_COMPLEMENT_RULES.some(rule => rule.match(context, start).some(sign =>
       sign.synsem.head.schedule &&
       sign.synsem.head.schedule.attachmentClass !== "procedure"))) return false;
+  // A declared non-calendar course end is still a complete typed directive.
+  // Its optional clock belongs to that end, not to a recurring administration.
+  if (RELATIVE_TIME_END_LEADS.has(lower) && COURSE_END_COMPLEMENT_RULE.match(context, start).length) return false;
   // A complete registered event nominal keeps its article/qualifier with the
   // existing timing sign rather than exposing that word as independent advice.
   if (EVENT_COMPLEMENT_RULE.match(context, start).some(sign => sign.synsem.head.schedule)) return false;

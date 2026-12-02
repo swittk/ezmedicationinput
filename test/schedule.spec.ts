@@ -9395,7 +9395,13 @@ describe("typed count and interval ownership across fresh projections", () => {
     { source: "1 tab q5min max 3 doses", period: 5, periodUnit: "min", count: undefined, countMax: 3,
       minutes: 5, administrations: 3, unitsPerAdministration: 1, unit: "tab", days: 1 },
     { source: "1 tab PO q48h at 08:00 x14d", period: 48, periodUnit: "h", count: undefined, countMax: undefined,
-      minutes: 48 * 60, administrations: 7, unitsPerAdministration: 1, unit: "tab", days: 14 }
+      minutes: 48 * 60, administrations: 7, unitsPerAdministration: 1, unit: "tab", days: 14 },
+    ...["สูงสุด", "ไม่เกิน"].flatMap(lead => [
+      { source: "รับประทาน 1 เม็ด ทุก 5 นาที " + lead + " 3 ครั้ง", period: 5, periodUnit: "min",
+        count: undefined, countMax: 3, minutes: 5, administrations: 3, unitsPerAdministration: 1, unit: "tab", days: 1 },
+      { source: "รับประทาน 1 เม็ด ทุก 15 นาที " + lead + " 8 ครั้ง", period: 15, periodUnit: "min",
+        count: undefined, countMax: 8, minutes: 15, administrations: 8, unitsPerAdministration: 1, unit: "tab", days: 1 }
+    ])
   ])("retains the authored allowance and cadence: $source", fixture => {
     const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
     const expected = Array.from({ length: fixture.administrations }, (_, index) =>
