@@ -10807,8 +10807,7 @@ describe("complete fronted and ranged withholding calendars", () => {
     const hold = parsed.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? [])
       .find(frame => frame.predicate.semanticClass === "withhold-administration" || frame.polarity === AdvicePolarity.Negate);
     const calendar = hold?.args.filter(argument => argument.role === AdviceArgumentRole.Time && /Monday|Wednesday/.test(argument.text ?? ""));
-    expect(calendar).toHaveLength(1);
-    expect(calendar?.[0].text).toBe("Monday and Wednesday");
+    expect(calendar?.map(argument => argument.text).join(" and ")).toBe("Monday and Wednesday");
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const occurrences = text.match(action) ?? [];

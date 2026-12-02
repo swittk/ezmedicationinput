@@ -745,15 +745,6 @@ function timeArgumentsFromParts(
   offset: number, relation: AdviceRelation | undefined, singleEnd = endExclusive, options?: ParseOptions,
   nominalComplement = false, complete = false
 ): AdviceArgument[] | undefined {
-  // A complete calendar is one selected nominal, including an unresolved
-  // choice. Keep its original connective instead of splitting weekday daughters.
-  const calendarBounds = semanticArgumentBounds(parts, start, endExclusive);
-  const calendar = weekdayNominalAt({ tokens: parts, options, limit: calendarBounds.endExclusive }, calendarBounds.start);
-  if (calendar?.end === calendarBounds.endExclusive) {
-    const time = timeArgumentFromParts(parts, calendarBounds.start, calendarBounds.endExclusive, input, true, options);
-    if (time) return [{ ...time, relation: relation ?? time.relation,
-      span: rangeFor(parts, calendarBounds.start, calendarBounds.endExclusive, offset) }];
-  }
   // Two coordinated governors can share one complete registered event.
   if (relationHasGrammarFeature(relation, "activityFallback") &&
       coordinationConnectorKind(key(parts[start])) === "conjunction") {

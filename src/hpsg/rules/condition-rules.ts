@@ -891,8 +891,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
     }
     let rangeStart = frame.span.start, rangeEnd = frame.span.end;
     let calendarSpan: { start: number; end: number } | undefined;
-    const calendarArguments = new Set<AdviceFrame["args"][number]>();
-    let calendarArgument: AdviceFrame["args"][number] | undefined;
+    let hasSelectedCalendar = false;
     let excluded: FhirDayOfWeek[] = [];
     for (const argument of frame.args) {
       if (argument.role !== AdviceArgumentRole.Time &&
@@ -912,8 +911,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
       calendarSpan = calendarSpan
         ? { start: Math.min(calendarSpan.start, span.start), end: Math.max(calendarSpan.end, span.end) }
         : span;
-      calendarArguments.add(argument);
-      calendarArgument = argument;
+      hasSelectedCalendar = true;
     }
     if (isExclusion && frame.span.start >= lead.sourceEnd &&
         !context.state.input.slice(lead.sourceEnd, frame.span.start).trim()) rangeStart = lead.sourceStart;
@@ -944,20 +942,17 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
     const range = { start: rangeStart, end: rangeEnd };
     const members = overlappingAvailableTokens(context, range.start, range.end);
     refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
-    const calendarDaughter: AdviceFrame["args"][number] | undefined = calendarSpan ? {
-      ...calendarArgument,
-      role: AdviceArgumentRole.Time,
-      relation: AdviceRelation.On,
-      text: context.state.input.slice(calendarSpan.start, calendarSpan.end),
-      span: calendarSpan
-    } : undefined;
-    if (calendarDaughter && excluded.length !== 1) {
-      delete calendarDaughter.normalized;
-      delete calendarDaughter.i18n;
-    }
-    const selectedFrame = calendarDaughter ? {
+    const selectedFrame = calendarSpan ? {
       ...frame,
-      args: [...frame.args.filter(argument => !calendarArguments.has(argument)), calendarDaughter],
+      // Existing selected daughters retain their individual weekday meanings,
+      // optional metadata and source spans. Only a newly attached calendar
+      // supplies another Time argument; the binder does not rewrite its valence.
+      args: hasSelectedCalendar ? frame.args : [...frame.args, {
+        role: AdviceArgumentRole.Time,
+        relation: AdviceRelation.On,
+        text: context.state.input.slice(calendarSpan.start, calendarSpan.end),
+        span: calendarSpan
+      }],
       span: range,
       sourceText: context.state.input.slice(range.start, range.end)
     } : frame;
