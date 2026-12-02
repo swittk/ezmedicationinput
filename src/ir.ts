@@ -315,6 +315,7 @@ export function shiftCanonicalSigClauses(
       shiftSpan(action.span);
       for (const arg of action.args) shiftSpan(arg.span);
     }
+    for (const connector of graph?.connectorSpans ?? []) shiftSpan(connector);
     for (const opaque of graph?.opaqueSpans ?? []) shiftSpan(opaque);
     for (const relation of graph?.relations ?? []) shiftSpan(relation.span);
 

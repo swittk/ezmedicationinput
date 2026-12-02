@@ -9356,3 +9356,21 @@ describe("selected exact amount before the first-dose anchor", () => {
     expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" })).toContain("at least 1 week");
   });
 });
+
+
+describe("retained connector provenance follows source placement", () => {
+  it.each([
+    "Take 1 tablet daily for 2 days then take 2 tablets daily. If pulse < 60, hold and call clinic.",
+    "Take 1 tablet daily for 2 days then take 2 tablets daily; swallow whole and drink water.",
+    "รับประทาน 1 เม็ด วันละครั้ง 2 วัน แล้วรับประทาน 2 เม็ด วันละครั้ง หากชีพจร < 60 งดยาและพบแพทย์"
+  ])("retains exact authored connector coordinates in a later clause: %s", async source => {
+    for (const parsed of [parseBatch(source), await parseBatchAsync(source)]) {
+      const before = JSON.stringify(parsed);
+      const clauses = parsed.meta.canonical.clauses.filter(clause => clause.raw.start > 0);
+      const connectors = clauses.flatMap(clause => clause.instructionGraph?.connectorSpans ?? []);
+      expect(connectors.length).toBeGreaterThan(0);
+      for (const span of connectors) expect(source.slice(span.start, span.end)).toBe(span.text);
+      expect(JSON.stringify(parsed)).toBe(before);
+    }
+  });
+});
