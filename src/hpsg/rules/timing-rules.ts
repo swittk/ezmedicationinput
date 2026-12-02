@@ -3238,11 +3238,17 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
             context, token.sourceStart, duration.tokens[duration.tokens.length - 1].sourceEnd
           )) return [duration];
     }
-    const maximumHead = MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lower)
-      ? maximumCountLeadAt(context, start, lower) : undefined;
-    const maximum = maximumHead ? maximumOccurrenceAt(context, start, maximumHead) : undefined;
-    if (maximum?.headStart === start) {
-      const { tokens: matched, count: countValue, period } = maximum;
+    // The existing FOR relation selects a complete bounded occurrence count,
+    // just as it selects an exact count below. Its marker cannot become PRN.
+    const maximumStart = durationRelation === AdviceRelation.For ? start + 1 : start;
+    const maximumLower = maximumStart === start ? lower : context.tokens[maximumStart] &&
+      normalizeTokenLower(context.tokens[maximumStart]);
+    const maximumHead = maximumLower && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(maximumLower)
+      ? maximumCountLeadAt(context, maximumStart, maximumLower) : undefined;
+    const maximum = maximumHead ? maximumOccurrenceAt(context, maximumStart, maximumHead) : undefined;
+    if (maximum?.headStart === maximumStart) {
+      const { tokens: maximumTokens, count: countValue, period } = maximum;
+      const matched = maximumStart === start ? maximumTokens : [token, ...maximumTokens];
       if (period && ("daypart" in period || "administration" in period || period.rolling &&
           period.periodUnit !== FhirPeriodUnit.Hour && period.periodUnit !== FhirPeriodUnit.Minute &&
           period.periodUnit !== FhirPeriodUnit.Second)) {

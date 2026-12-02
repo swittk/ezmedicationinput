@@ -8970,3 +8970,50 @@ describe("typed medication limits keep selected constituent ownership", () => {
     }
   });
 });
+
+
+describe("bounded occurrence counts keep their complete selected head", () => {
+  const views = (source: string) => {
+    const parsed = parsePublicSig(source);
+    return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  };
+
+  it.each(["for up to 3 doses", "for at most 3 doses", "up to 3 doses"])(
+    "retains the finite maximum and independent PRN reason: %s", count => {
+      const source = "Take 1 tablet " + count + " as needed for pain";
+      for (const input of views(source)) {
+        const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(row.timing?.repeat?.count).toBeUndefined();
+        expect(row.timing?.repeat?.countMax).toBe(3);
+        expect(row.asNeeded).toBe(true);
+        expect(row.asNeededFor?.[0].coding?.[0]).toMatchObject({ code: "22253000", display: "Pain" });
+        expect(course.instruction).toBe(source);
+        expect(calculateTotalUnits({ dosage: input, from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", durationValue: 7, durationUnit: "d" })).toMatchObject({ totalUnits: 3, unit: "tab" });
+      }
+    });
+
+  it("retains a selected period instead of making the count a lifetime maximum", () => {
+    const source = "Take 1 tablet for up to 3 doses per day as needed for pain";
+    for (const input of views(source)) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.schedule?.recurrence?.occurrenceCap).toEqual({ max: 3, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.countMax).toBeUndefined();
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(member.asNeeded).toBe(true);
+      expect(projectCanonicalCourse(course).fhir[0].asNeededFor?.[0].coding?.[0].code).toBe("22253000");
+    }
+  });
+
+  it("keeps the bounded count local to a real procedure", () => {
+    const source = "Take 1 tablet daily, wash hands for up to 3 times";
+    for (const input of views(source)) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.countMax).toBeUndefined();
+      expect(course.instruction).toBe(source);
+    }
+  });
+});
