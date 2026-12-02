@@ -583,6 +583,8 @@ export interface ParsedMedicationGuard {
   end: number;
   /** Administration head already selected by the guard's consequent construction. */
   administrationStart?: number;
+  /** Selected registered withholding consequent; it does not administer a choice dose. */
+  withholdingConsequent?: true;
   text: string;
   otherwiseHold: boolean;
   otherwise?: { start: number; end: number };
@@ -913,8 +915,19 @@ function parseMedicationGuardAt(
   const administrationAt = (index: number) => {
     if (index < 0 || index >= tokens.length) return undefined;
     const match = actionMatchAt(tokens, index, options), action = match?.definition;
-    return match && (action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod)
+    return match && (action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod ||
+      action?.argumentParserConfig?.medicationConditionEffect)
       ? match : undefined;
+  };
+  const completeConsequentAt = (index: number) => {
+    const match = administrationAt(index);
+    return match && (!match.definition.procedural || match.definition.argumentParserConfig?.medicationConditionEffect ||
+      contextualDoseLexicalEnd(tokens, index + match.length, options) !== undefined) ? match : undefined;
+  };
+  const guardBoundaryConnector = (token: Token | undefined): boolean => {
+    if (!token) return false;
+    const lower = normalizeTokenLower(token);
+    return coordinationConnectorKind(lower) !== "unknown" || ACTION_SEQUENCE_MARKERS.has(lower);
   };
   const consequentIndexAt = (index: number): number => {
     if (index >= 0 && index < tokens.length && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[index]))) index++;
@@ -958,7 +971,7 @@ function parseMedicationGuardAt(
         const markerStart = cursor + markerOffset + next.start, markerEnd = cursor + markerOffset + next.end;
         const connector = tokens[tokenIndex];
         const fronted = markerOffset === 0 && (!clause.slice(0, next.start).trim() ||
-          connector && coordinationConnectorKind(normalizeTokenLower(connector)) !== "unknown" &&
+          connector && guardBoundaryConnector(connector) &&
           connector.sourceEnd <= markerStart &&
           (tokenIndex + 1 >= tokens.length || tokens[tokenIndex + 1].sourceStart >= markerStart));
         markerOffset += next.end;
@@ -979,9 +992,8 @@ function parseMedicationGuardAt(
             // This candidate may become eligible at a subsequent marker.
             if (actionIndex >= tokens.length || tokens[actionIndex].sourceStart >= markerStart) break;
           }
-          const match = administrationAt(actionIndex);
-          if (match && (!match.definition.procedural ||
-              contextualDoseLexicalEnd(tokens, actionIndex + match.length, options) !== undefined)) {
+          const match = completeConsequentAt(actionIndex);
+          if (match) {
             independentStart = cursor === lead.end ? tokens[tokenIndex].sourceStart : cursor;
             break;
           }
@@ -990,9 +1002,8 @@ function parseMedicationGuardAt(
           let index = tokenIndex;
           while (index < tokens.length && tokens[index].sourceStart <= clauseEnd) index++;
           index = consequentIndexAt(index < tokens.length ? index : -1);
-          const match = administrationAt(index);
-          if (match && tokens[index].sourceStart < end && (!match.definition.procedural ||
-              contextualDoseLexicalEnd(tokens, index + match.length, options) !== undefined)) independentStart = cursor;
+          const match = completeConsequentAt(index);
+          if (match && tokens[index].sourceStart < end) independentStart = cursor;
         }
         if (independentStart !== undefined) break;
       }
@@ -1013,9 +1024,10 @@ function parseMedicationGuardAt(
   const prefix = source.slice(0, lead.start).trim();
   let scopedGuard: HpsgSign | undefined;
   let administrationStart: number | undefined;
+  let consequentWithholdsAdministration: true | undefined;
   const precedingIndex = tokens.indexOf(markerTokens[0]) - 1;
   const coordinatedFronted = precedingIndex >= 0 &&
-    coordinationConnectorKind(normalizeTokenLower(tokens[precedingIndex])) !== "unknown" &&
+    guardBoundaryConnector(tokens[precedingIndex]) &&
     (precedingIndex === 0 || /^[,;.!?]$/u.test(tokens[precedingIndex - 1].original));
   if (scope?.end === undefined && (!prefix || /[.;!?]$/u.test(prefix) || coordinatedFronted)) {
     const comma = tail.search(/[,;:]/u);
@@ -1028,15 +1040,18 @@ function parseMedicationGuardAt(
       const next = consequentIndexAt(tokens.findIndex(token => token.sourceStart >= end + 1));
       // A complete consequent after the delimiter licenses an antecedent
       // containing its own activity, including a quantified ability predicate.
-      const match = administrationAt(next);
-      delimitedConsequent = Boolean(match && (!match.definition.procedural ||
-        contextualDoseLexicalEnd(tokens, next + match.length, options) !== undefined));
+      const match = completeConsequentAt(next);
+      delimitedConsequent = Boolean(match);
       if (delimitedConsequent) {
         const context: GuardConstituentContext = { source, lexicon, range: { start: lead.start, end },
-          ...(withholdingConsequent ? { withholdingConsequent } : {}) };
+          ...(withholdingConsequent || match?.definition.argumentParserConfig?.medicationConditionEffect
+            ? { withholdingConsequent: true as const } : {}) };
         const predicate = guardPredicateConstituent(context, tokens, lead.end, end);
         scopedGuard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
-        if (scopedGuard) administrationStart = tokens[next].sourceStart;
+        if (scopedGuard) {
+          administrationStart = tokens[next].sourceStart;
+          consequentWithholdsAdministration = match?.definition.argumentParserConfig?.medicationConditionEffect ? true : undefined;
+        }
         const condition = scopedGuard?.synsem.cont.clinicalAdjunct?.condition;
         delimitedFallback = Boolean(condition && !predicate?.synsem.cont.guard?.licensesBareIf &&
           !guardHasMeasurement(condition));
@@ -1069,7 +1084,8 @@ function parseMedicationGuardAt(
           ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[consequentIndex - 1]))) consequentIndex--;
       const consequentStart = tokens[consequentIndex].sourceStart;
       const context: GuardConstituentContext = { source, lexicon, range: { start: lead.start, end: consequentStart },
-        ...(withholdingConsequent ? { withholdingConsequent } : {}) };
+        ...(withholdingConsequent || match.definition.argumentParserConfig?.medicationConditionEffect
+          ? { withholdingConsequent: true as const } : {}) };
       const predicate = guardPredicateConstituent(context, tokens, lead.end, consequentStart);
       const guard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
       const condition = guard?.synsem.cont.clinicalAdjunct?.condition;
@@ -1091,6 +1107,7 @@ function parseMedicationGuardAt(
       end = consequentStart;
       scopedGuard = guard;
       administrationStart = token.sourceStart;
+      consequentWithholdsAdministration = match.definition.argumentParserConfig?.medicationConditionEffect ? true : undefined;
       break;
     }
   } else if (scope?.end === undefined) {
@@ -1135,6 +1152,7 @@ function parseMedicationGuardAt(
   const condition = sign?.synsem.cont.clinicalAdjunct?.condition;
   return sign && condition ? { condition, start: lead.start, markerEnd: lead.end, end, text: source.slice(lead.start, end),
     ...(administrationStart !== undefined ? { administrationStart } : {}),
+    ...(consequentWithholdsAdministration ? { withholdingConsequent: true } : {}),
     otherwiseHold: Boolean(otherwise), ...(otherwise ? { otherwise } : {}),
     ...(alternative ? { alternative } : {}), sign } : { markerEnd: lead.end };
 }

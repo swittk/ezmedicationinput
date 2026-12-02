@@ -521,7 +521,7 @@ function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | un
 }
 
 function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
-  const authoredWeekday = selected && relation === AdviceRelation.On && localizedValue(selected.i18n, locale) === undefined
+  const authoredWeekday = selected && (relation === undefined || relation === AdviceRelation.On) && localizedValue(selected.i18n, locale) === undefined
     ? localizedWeekdayArgument(selected.text, "en") : undefined;
   if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
     return joinLocalizedTokens("en", [localizeAdviceRelation(AdviceRelation.On, "en", "temporal"), authoredWeekday + "s"]);
@@ -690,7 +690,7 @@ function renderThaiRelationDuration(c: InstructionActionRealizationInput): strin
 }
 
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
-  const authoredWeekday = selected && relation === AdviceRelation.On && localizedValue(selected.i18n, locale) === undefined
+  const authoredWeekday = selected && (relation === undefined || relation === AdviceRelation.On) && localizedValue(selected.i18n, locale) === undefined
     ? localizedWeekdayArgument(selected.text, "th") : undefined;
   if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
     return `ทุก${authoredWeekday}`;

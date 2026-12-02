@@ -701,10 +701,22 @@ function withholdingAdjunct(
   const condition = guard.condition.kind === "not" ? guard.condition.condition
     : { kind: "not" as const, condition: guard.condition };
   const dayInvariant = guard.sign.synsem.cont.clinicalAdjunct?.calendarDayCondition;
+  const target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> =
+    targets.length === 1 ? targets[0] : { members: targets };
+  if (guard.alternative) {
+    const alternative = guard.alternative;
+    const fallback = getProceduralFrames(context).find(frame => frame.span.start >= alternative.end);
+    const marker = context.tokens.findIndex(token =>
+      guard.start <= token.sourceStart && token.sourceStart < guard.markerEnd);
+    // A selected positive fallback owns its own guard alongside the
+    // withheld sibling's target predicate. A procedural ELSE does not.
+    if (fallback && marker >= 0 && targetHasClinicalCondition(context, marker, fallback, guard))
+      target.condition = condition;
+  }
   return {
     condition,
     ...(dayInvariant ? { calendarDayCondition: condition } : {}),
-    conditionTarget: targets.length === 1 ? targets[0] : { members: targets },
+    conditionTarget: target,
     localRanges: [range],
     evidence: [{
       rule: "hpsg.cx.medication-withholding-conditional",

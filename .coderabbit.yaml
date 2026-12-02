@@ -83,6 +83,10 @@ reviews:
     # Thai follow-up assertions remain in the complete local qualification;
     # reserve this review path for the changed production concept catalog.
     - "!test/thai-review-followup.spec.ts"
+    # Reserve review paths for the extracted production parser and ownership
+    # modules. These locale suites remain in the complete local qualification.
+    - "!test/locale-architecture.spec.ts"
+    - "!test/localized-clinical-meaning.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |

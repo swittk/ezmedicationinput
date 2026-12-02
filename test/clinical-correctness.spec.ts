@@ -1,3 +1,6 @@
+import { parseAdditionalInstructions } from "../src/advice";
+import { parseMedicationGuards } from "../src/hpsg/constructions";
+import { lexInput } from "../src/lexer/lex";
 import { administrationHasDatedSelectedStart } from "../src/canonical/course";
 import { canonicalToFhir, getTimingClocks } from "../src/fhir";
 import { DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL } from "../src/dosage-course";
@@ -5783,7 +5786,8 @@ describe("quantified medication target identity", () => {
       expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
         durationValue: 1, durationUnit: "d", timeZone: "UTC",
         evaluateCondition: condition => evaluateMedicationCondition(condition, { nauseated: true }) }).totalUnits).toBe(250);
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(beverage);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toMatch(new RegExp("if nauseated[^.]*do not drink[^.]*" + beverage, "iu"));
     }
   });
   it.each(["do not drink 250 mL", "do not drink 250 mL of medicine", "do not take 250 mL with coffee", "hold the 250 mL"])(
@@ -6033,6 +6037,9 @@ describe("negated meal compound current conjunct", () => {
       expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
       const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(preview).toMatch(/without.*light meal/iu);
+      for (const meal of ["breakfast", "light meal", "dinner"]) {
+        if (list.includes(meal)) expect(preview).toMatch(new RegExp("without[^.]*" + meal, "iu"));
+      }
       expect(preview).not.toMatch(/with (?:breakfast|a light meal|dinner)/iu);
     }
   });
@@ -6137,6 +6144,12 @@ describe("typed alternate consequent condition scope", () => {
       expect(members(course).map(member => member.schedule?.recurrence?.clocks))
         .toEqual([["20:00:00"], ["20:00:00"]]);
       expect(members(course).every(member => !member.predicate)).toBe(true);
+      const choices = members(course).map(member => member.choice);
+      expect(choices[0]?.groupId).toBeTruthy();
+      expect(choices[1]?.groupId).toBe(choices[0]!.groupId);
+      expect(choices[0]?.branchId).toBeTruthy();
+      expect(choices[1]?.branchId).toBeTruthy();
+      expect(choices[1]!.branchId).not.toBe(choices[0]!.branchId);
     }
   });
 
@@ -6289,6 +6302,164 @@ describe("S24 selected fronted primary constituent", () => {
         evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { sbp: 110 }) };
       expect(nextDueDoses(input, options)).toEqual([at("08:00"), at("14:00"), at("20:00")]);
       expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(3.5);
+    }
+  });
+});
+
+
+describe("scope-preserving instruction boundaries", () => {
+  it.each(["do not\nswallow", "do\nnot swallow", "do not\r\nswallow", "do not swallow"])(
+    "keeps the selected negative directive across whitespace: %s", source => {
+      const advice = parseAdditionalInstructions(source, { start: 0, end: source.length });
+      const frames = advice.flatMap(instruction => instruction.frames);
+      expect(frames).toHaveLength(1);
+      expect(frames[0]).toMatchObject({ polarity: AdvicePolarity.Negate, predicate: { lemma: "swallow" } });
+      expect(frames[0].span).toEqual({ start: 0, end: source.length });
+    });
+
+  it("keeps an independent action after a completed negative line", () => {
+    const source = "do not swallow\nrinse mouth";
+    const frames = parseAdditionalInstructions(source, { start: 0, end: source.length }).flatMap(item => item.frames);
+    expect(frames.map(frame => frame.predicate.lemma)).toEqual(["swallow", "rinse"]);
+    expect(frames[0].polarity).toBe(AdvicePolarity.Negate);
+    expect(frames[1].polarity).not.toBe(AdvicePolarity.Negate);
+  });
+
+  it("keeps the wrapped warning and measured dose across native and wire previews", () => {
+    const parsed = parseBatch("Swish 10 mL, do not\nswallow");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/do not\s+swallow/iu);
+    }
+  });
+
+  it.each(["Mondays", "on Mondays"])("retains a recurring selected weekday: %s", time => {
+    const parsed = parseBatch("Wash out hair " + time);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Mondays");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ทุกวันจันทร์");
+    }
+  });
+
+  it("keeps a singular selected weekday singular", () => {
+    const parsed = parseBatch("Wash out hair Monday");
+    expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" })).toContain("on Monday.");
+    expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("ทุกวันจันทร์");
+  });
+
+  it.each(["coffee or breakfast", "water and breakfast", "tea, breakfast", "coffee or tea or breakfast",
+    "black coffee or breakfast", "plain water and breakfast", "black coffee or hot tea or breakfast",
+    "black coffee, hot tea, or breakfast"])(
+    "keeps the full negative accompaniment list outside positive timing: %s", list => {
+      const parsed = parseBatch("Take 1 tablet daily without " + list);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(preview).toMatch(/without[^.]*breakfast/iu);
+        for (const noun of ["coffee", "water", "tea"]) if (list.includes(noun)) expect(preview).toContain(noun);
+      }
+    });
+
+  it.each([". Take", " then take"])("keeps a separate breakfast administration outside the negative accompaniment: %s", connector => {
+    const parsed = parseBatch("Take 1 tablet without black coffee" + connector + " 2 tablets at breakfast");
+    const members = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(2);
+    expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+    expect(members[1].schedule?.recurrence?.anchors).toEqual(["CM"]);
+  });
+
+
+  it.each(["", "Then "])("gives the independent fronted guard its own alternative after %s", prefix => {
+    const source = "If glucose > 180, take 2 units at breakfast. " + prefix +
+      "if glucose > 200, take 2 units at lunch; otherwise take 1 unit at lunch";
+    const guards = parseMedicationGuards(source, lexInput(source));
+    expect(guards.map(guard => guard.condition)).toMatchObject([
+      { kind: "measurement", name: "glucose", value: 180 },
+      { kind: "measurement", name: "glucose", value: 200 }
+    ]);
+    expect(guards[0].alternative).toBeUndefined();
+    expect(guards[1].alternative).toBeDefined();
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([2, 2, 1]);
+      expect(members.map(member => evaluateMedicationCondition(member.predicate!, { glucose: 190 })))
+        .toEqual([true, false, true]);
+      for (const [glucose, expectedTotal, expectedCount] of [[170, 1, 1], [190, 3, 2], [210, 4, 2]] as const) {
+        const choice = members[glucose > 200 ? 1 : 2].choice!;
+        const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          alternativeChoices: { [choice.groupId]: choice.branchId },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { glucose }) };
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(expectedTotal);
+        expect(nextDueDoses(input, { ...query, limit: 4 }).filter(at => at.startsWith("2027-01-01"))).toHaveLength(expectedCount);
+      }
+    }
+  });
+
+  it("keeps or-if inside one predicate without an independent consequent", () => {
+    const source = "If glucose > 180 or if pulse > 100, take 2 units at breakfast";
+    expect(parseMedicationGuards(source, lexInput(source))).toHaveLength(1);
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity?.value).toBe(2);
+      expect(evaluateMedicationCondition(members[0].predicate!, { glucose: 170, pulse: 90 })).toBe(false);
+      expect(evaluateMedicationCondition(members[0].predicate!, { glucose: 190, pulse: 90 })).toBe(true);
+      expect(evaluateMedicationCondition(members[0].predicate!, { glucose: 170, pulse: 110 })).toBe(true);
+    }
+  });
+
+  it("keeps a procedural alternative attached to its instruction owner", () => {
+    const parsed = parseBatch("Take 2 tablets in the morning. If pulse < 60, skip the evening dose; otherwise call the doctor");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity?.value).toBe(2);
+      expect(members[0].predicate).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("doctor");
+    }
+  });
+
+  it("gives a complete withholding consequent its own guarded alternative", () => {
+    const source = "If pulse > 100, take 2 tablets in the morning. " +
+      "If pulse < 60, skip the evening dose; otherwise take 1 tablet at bedtime";
+    const guards = parseMedicationGuards(source, lexInput(source));
+    expect(guards.map(guard => guard.condition)).toMatchObject([
+      { kind: "measurement", name: "pulse", operation: "gt", value: 100 },
+      { kind: "measurement", name: "pulse", operation: "lt", value: 60 }
+    ]);
+    expect(guards[0].alternative).toBeUndefined();
+    expect(guards[1].alternative).toBeDefined();
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      const bedtime = members.find(member => member.amounts?.[0]?.quantity?.value === 1)!;
+      expect(bedtime).toBeDefined();
+      expect(bedtime.predicate).toMatchObject({ kind: "not", condition: { kind: "measurement", name: "pulse", value: 60 } });
+      expect(evaluateMedicationCondition(bedtime.predicate!, { pulse: 80 })).toBe(true);
+      expect(evaluateMedicationCondition(bedtime.predicate!, { pulse: 50 })).toBe(false);
+      expect(members.filter(member => member.amounts?.length).map(member => member.amounts?.[0].quantity?.value))
+        .toEqual([2, 1]);
+      for (const [pulse, expectedTotal, expectedCount] of [[50, 0, 0], [80, 1, 1], [110, 3, 2]] as const) {
+        const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { pulse }) };
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(expectedTotal);
+        const due = nextDueDoses(input, { ...query, limit: 4 }).filter(dose => dose.startsWith("2027-01-01"));
+        expect(due).toHaveLength(expectedCount);
+      }
     }
   });
 });

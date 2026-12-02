@@ -1,8 +1,9 @@
 import { EVENT_TIMING_TOKENS } from "./maps";
 import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES, EVENT_ARTICLE_TOKENS,
-  DOSE_FRACTION_ARTICLES, LIST_SEPARATORS, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower } from "./hpsg/lexical-classes";
+  DOSE_FRACTION_ARTICLES, LIST_SEPARATORS, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd } from "./hpsg/lexical-classes";
 import { LexKind, type LexToken } from "./lexer/token-types";
 import { resolveAdviceRelationSurface } from "./relation-terminology";
+import { resolveMedicationInstructionAction } from "./instruction-action-terminology";
 import { resolveCompoundAdviceNominalAt, resolveCompoundAdviceNominalEndingAt } from "./advice";
 import { AdviceArgumentRole, AdviceRelation, EventTiming } from "./types";
 
@@ -85,8 +86,9 @@ export function isNegatedEventComplement(tokens: readonly LexToken[], index: num
       if (event && start + event.length > index || compoundMealStateCovers(tokens, start, index, consumed)) return true;
     } else if (coordinationConnectorKind(lower) !== "unknown" || LIST_SEPARATORS.has(lower)) {
       const event = eventTimingExpressionAt(tokens, start, consumed);
+      const opaqueNominal = start === index && tokens[start].kind === LexKind.Word && !event;
       if (!(event && start + event.length > index && MEAL_TIMING_BY_RELATION.get("with")?.has(event.timing)) &&
-          !compoundMealStateCovers(tokens, start, index, consumed)) continue;
+          !compoundMealStateCovers(tokens, start, index, consumed) && !opaqueNominal) continue;
       // Only a licensed accompaniment nominal inherits the relation;
       // independent timing such as Immediate remains a separate adjunct.
       // Each complete event daughter inherits the selected negative relation.
@@ -95,6 +97,21 @@ export function isNegatedEventComplement(tokens: readonly LexToken[], index: num
       const separator = tokens[end - 1];
       if (coordinationConnectorKind(lower) !== "unknown" && separator?.kind === LexKind.Separator &&
           LIST_SEPARATORS.has(normalizeTokenLower(separator))) end--;
+      // An opaque accompaniment may contain modifiers (for example black
+      // coffee). Follow only its adjacent nominal run, stopping at the same
+      // registered relation, action and sequence boundaries as other readers.
+      let opaqueStart = end;
+      while (opaqueStart > 0) {
+        const token = tokens[opaqueStart - 1];
+        if (token.kind !== LexKind.Word || consumed?.has(token.index)) break;
+        const word = normalizeTokenLower(token);
+        if (EVENT_TIMING_TOKENS[word] || resolveAdviceRelationSurface(word) ||
+            coordinationConnectorKind(word) !== "unknown" ||
+            sequenceConnectorEnd(tokens, opaqueStart - 1) !== undefined ||
+            resolveMedicationInstructionAction(word)) break;
+        opaqueStart--;
+      }
+      if (opaqueStart < end && isNegatedEventComplement(tokens, opaqueStart, consumed)) return true;
       const nominal = resolveCompoundAdviceNominalEndingAt(tokens, end);
       if (nominal?.argument.role === AdviceArgumentRole.MealState) {
         let available = true;

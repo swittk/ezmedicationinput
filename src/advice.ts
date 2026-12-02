@@ -25,7 +25,7 @@ import { getMedicationInstructionConcept, medicationInstructionConceptCodings, r
 import { composeLocalizedRecords, localizedValue } from "./localization";
 import { getAdviceLocaleAdapter, matchAdviceSiteCoordination } from "./advice-locale-adapter";
 import { joinLocalizedTokens } from "./locale-realization";
-import { ACTION_COORDINATION_CONNECTOR_I18N, INSTRUCTION_NOMINAL_ARTICLES } from "./hpsg/lexical-classes";
+import { ACTION_COORDINATION_CONNECTOR_I18N, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_NOMINAL_ARTICLES } from "./hpsg/lexical-classes";
 import {
   ACTION_SEQUENCE_MARKERS,
   localizeAdviceRelation,
@@ -1585,10 +1585,31 @@ function trimSegment(text: string, start: number, end: number): AdviceSegment | 
 function splitInstructionSegments(sourceText: string, baseRange: TextRange): AdviceSegment[] {
   const segments: AdviceSegment[] = [];
   let segmentStart = 0;
+  let lineTokens: LexToken[] | undefined;
+  let nextLineToken = 0;
   for (let index = 0; index < sourceText.length; index++) {
     const char = sourceText[index];
     if (char !== ";" && char !== "." && char !== "!" && char !== "?" && char !== "\n" && char !== "\r") {
       continue;
+    }
+    if (char === "\n" || char === "\r") {
+      // A line wrap inside a registered directive, or between that directive
+      // and its head, does not finish the instruction. Completed action lines
+      // retain the ordinary independent boundary and original source offsets.
+      lineTokens ??= lexInput(sourceText);
+      while (nextLineToken < lineTokens.length && lineTokens[nextLineToken].sourceEnd <= index) nextLineToken++;
+      let continuesDirective = false;
+      for (const prefix of ACTION_DIRECTIVE_PREFIXES) {
+        for (let start = Math.max(0, nextLineToken - prefix.parts.length); start < nextLineToken; start++) {
+          if (lineTokens[start].sourceStart < segmentStart || start + prefix.parts.length < nextLineToken) continue;
+          if (prefix.parts.every((part, offset) => {
+            const token = lineTokens![start + offset];
+            return token && (token.canonical ?? token.lower) === part;
+          })) { continuesDirective = true; break; }
+        }
+        if (continuesDirective) break;
+      }
+      if (continuesDirective) continue;
     }
     if (char === ".") {
       const previous = index > 0 ? sourceText[index - 1] : "";

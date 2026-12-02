@@ -1463,7 +1463,7 @@ function clearPartitionedConditionTarget(
 ): void {
   const clinical = state.primaryClause.clinicalAdjuncts;
   if (!clinical) return;
-  if (!target.excludedWeekdays?.length && !target.excludedDates?.length) {
+  if (!target.condition && !target.excludedWeekdays?.length && !target.excludedDates?.length) {
     delete clinical.condition;
     delete clinical.calendarDayCondition;
   }
@@ -1600,7 +1600,9 @@ export function scopeMedicationConditionTargets(
       ? target.members : [target];
     const calendarTarget = Boolean(target.excludedWeekdays?.length || target.excludedDates?.length) ||
       targets.some(member => member.excludedWeekdays?.length || member.excludedDates?.length);
-    const predicate = calendarTarget ? undefined : clinical?.condition;
+    const predicate = calendarTarget ? undefined : target.condition ?? clinical?.condition;
+    // Target ownership does not consume a separate guard on the carrier.
+    const consumesClinicalCondition = target.condition === undefined;
     const dayConstant = Boolean(predicate && clinical?.calendarDayCondition &&
       equalStructuredValues(clinical.calendarDayCondition, predicate));
     if (!predicate && !calendarTarget) continue;
@@ -1666,7 +1668,7 @@ export function scopeMedicationConditionTargets(
     if (!bindings.length && !unresolved) {
       // Unmatched quantified prohibitions stay with their own actions.
       // Independent administration exclusions are not owned by this target.
-      if (predicate) {
+      if (predicate && consumesClinicalCondition) {
         delete clinical.condition;
         delete clinical.calendarDayCondition;
       }
@@ -1683,8 +1685,10 @@ export function scopeMedicationConditionTargets(
       // editing, but do not claim an executable predicate on the wrong daughter.
       if (predicate) {
         target.condition = predicate;
-        delete clinical.condition;
-        delete clinical.calendarDayCondition;
+        if (consumesClinicalCondition) {
+          delete clinical.condition;
+          delete clinical.calendarDayCondition;
+        }
       }
       const graph = donor.primaryClause.instructionGraph;
       if (!graph?.coverage?.complete) {
@@ -1706,7 +1710,7 @@ export function scopeMedicationConditionTargets(
       }
       continue;
     }
-    if (predicate) {
+    if (predicate && consumesClinicalCondition) {
       delete clinical.condition;
       delete clinical.calendarDayCondition;
     }

@@ -596,9 +596,12 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     ? guardsForInput()
     : medicationGuardsWithMultipleDoseCandidates(sites, guardsForInput);
   if (clinicalGuards) for (const guard of clinicalGuards) {
-    if (guard.alternative) sites = withAlternativeBoundary(input, tokens, sites, guard.alternative, guard.condition,
-      Boolean(guard.sign.synsem.cont.clinicalAdjunct?.calendarDayCondition &&
-        equalStructuredValues(guard.sign.synsem.cont.clinicalAdjunct.calendarDayCondition, guard.condition)));
+    // A withholding instruction and its positive fallback form one
+    // administration constituent for the existing condition-target owner.
+    if (guard.alternative && !guard.withholdingConsequent)
+      sites = withAlternativeBoundary(input, tokens, sites, guard.alternative, guard.condition,
+        Boolean(guard.sign.synsem.cont.clinicalAdjunct?.calendarDayCondition &&
+          equalStructuredValues(guard.sign.synsem.cont.clinicalAdjunct.calendarDayCondition, guard.condition)));
   }
   const dateSpans = findMedicationDateListSpans(input, options);
   const customSiteHints = buildCustomSiteHints(options?.siteCodeMap);
@@ -925,7 +928,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       if (boundary.end <= frontedGuard.start &&
           (boundary.kind === 'hard' || boundary.kind === 'punctuation' &&
             (boundary.surface === ';' || boundary.surface === '.') ||
-            boundary.kind === 'coordination' && frontedGuard.administrationStart !== undefined &&
+            (boundary.kind === 'coordination' || boundary.kind === 'sequence') && frontedGuard.administrationStart !== undefined &&
               !input.slice(boundary.end, frontedGuard.start).trim())) clauseStart = boundary.end;
     }
     // A fronted conditional belongs to the following administration even if
@@ -1089,6 +1092,26 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           : tokens.find(token => token.sourceStart === leadingGuard.administrationStart);
         const conditionalHeadEnd = frontedAdministration?.index ?? frontedConditionalHeaders?.get(rightStart);
         const rightEnd = probeEnd(conditionalHeadEnd ?? followingCourse?.tokenEnd ?? site.rightIndex);
+        // A selected withholding branch with its own alternative is an
+        // independent instruction constituent. Keep it apart from an earlier
+        // dose; its whole clause retains the withholding target and fallback.
+        if (leadingGuard?.withholdingConsequent && leadingGuard.alternative) {
+          const alternative = leadingGuard.alternative;
+          const fallback = evidence.actions(0, input.length).find(frame => frame.span.start >= alternative.end);
+          const action = fallback && frameActionDefinition(fallback, options);
+          if (fallback && fallback.polarity !== AdvicePolarity.Negate &&
+              (action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod) &&
+              !isMedicationAdministrationAdvice(fallback, options)) {
+            const left = evidence.probe(start, site.start);
+            if (left.hasDose && (left.method || left.hasTargets) ||
+                left.hasSchedule && (left.method || left.hasDose || inheritedAdministration)) {
+              proposals.push({ action: 'split', rule: 'regimen.independent-withholding-branch',
+                priority: 730, relation: 'independent', evidence: [
+                  { feature: 'right.selected-withholding-consequent', value: true }
+                ] });
+            }
+          }
+        }
         // A separately dosed administration must have both dose and timing
         // evidence. Pure procedure/precaution continuations may mention
         // quantities ("re-prime with 2 sprays") without a repeat schedule;
