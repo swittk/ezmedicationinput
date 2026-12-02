@@ -354,10 +354,11 @@ export function clinicalDurationAt(
   let unitIndex = (qualified?.numericIndex ?? mixed?.numericIndex ??
     (articleFraction === undefined && denominator === undefined ? start : start + 1)) + 1;
   const value = qualified?.value ?? mixed?.value ?? exact;
+  if (value === undefined) return undefined;
   const rawUnit = qualified?.rawUnit ?? attached?.rawUnit;
   // The fraction selects its unit complement, including "of an hour".
   // Whole duration numbers retain their direct unit boundary.
-  if (!rawUnit && value !== undefined && value > 0 &&
+  if (!rawUnit && value > 0 &&
       (value < 1 || mixed !== undefined || denominator !== undefined || qualified &&
         DOSE_FRACTION_DENOMINATOR_WORDS.has(normalizeTokenLower(context.tokens[qualified.numericIndex])))) {
     while (quantityTokenAvailable(context, unitIndex) &&
@@ -366,7 +367,7 @@ export function clinicalDurationAt(
   const unitToken = context.tokens[unitIndex];
   const unitSurface = rawUnit ?? (unitToken && quantityTokenAvailable(context, unitIndex) ? normalizeTokenLower(unitToken) : undefined);
   const unit = unitSurface && clinicalDurationUnit(unitSurface);
-  if (value === undefined || !unit || !unitSurface) return undefined;
+  if (!unit || !unitSurface) return undefined;
   const end = unitIndex + (rawUnit ? 0 : 1);
   // A repeated unit closes the lower duration daughter before TO/AND.
   // Compatible elapsed units share this range without changing either

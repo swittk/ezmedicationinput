@@ -816,14 +816,15 @@ export function doseRangeNumberAt(
     if (lowIndex >= limit || lowValue === undefined) return undefined;
     const lowerMillion = allowMillion ? millionDoseNumberAt(tokens, lowIndex, limit, lowValue) : undefined;
     const connectorIndex = (lowerMillion?.numericIndex ?? lowIndex) + 1;
-    const connector = tokens[connectorIndex], highToken = tokens[connectorIndex + 1];
+    const connector = tokens[connectorIndex];
+    if (connectorIndex + 1 >= limit || !connector || (pairedConnector
+        ? (connector.canonical ?? connector.lower) !== pairedConnector
+        : !RANGE_CONNECTORS.has(connector.canonical ?? connector.lower))) return undefined;
+    const highToken = tokens[connectorIndex + 1];
     const highValue = highToken?.kind === LexKind.Number ? highToken.value
       : highToken && (wordValue ? wordValue(highToken) : DOSE_NUMBER_WORDS.get(highToken.canonical ?? highToken.lower) ??
           DOSE_FRACTION_WORDS.get(highToken.canonical ?? highToken.lower));
-    if (connectorIndex + 1 >= limit || !connector || (pairedConnector
-        ? (connector.canonical ?? connector.lower) !== pairedConnector
-        : !RANGE_CONNECTORS.has(connector.canonical ?? connector.lower)) ||
-        highValue === undefined) return undefined;
+    if (highValue === undefined) return undefined;
     low = lowerMillion?.value ?? lowValue;
     lowerHasMultiplier = lowerMillion !== undefined;
     high = highValue;

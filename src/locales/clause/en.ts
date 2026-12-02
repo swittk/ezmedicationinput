@@ -878,7 +878,8 @@ function formatSite(
   const count = clause.site?.administrationTargetCount;
   // Intrinsically bilateral anatomy already carries its registered two-target
   // meaning. A separate multiplicity still needs an explicit dose-scope qualifier.
-  const intrinsicCount = bodySiteCodingTargetCount(resolvedSite?.coding);
+  const intrinsicCount = count !== undefined && count > 1
+    ? bodySiteCodingTargetCount(resolvedSite?.coding) : undefined;
   const definitionCount = resolvedSite?.definition?.administrationTargetCount ?? intrinsicCount;
   const needsPerTargetQualifier = perTargetDose && !perTargetNoun && count !== undefined && count > 1 &&
     count !== intrinsicCount;
