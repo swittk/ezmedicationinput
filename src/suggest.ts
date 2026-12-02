@@ -132,6 +132,8 @@ for (const definition of DEFAULT_SUGGESTION_ACTIONS) {
   }
 }
 DEFAULT_SUGGESTION_ACTION_SURFACES.sort((left, right) => right.surface.length - left.surface.length);
+for (const entry of DEFAULT_SUGGESTION_ACTION_SURFACES)
+  entry.surface = normalizeSpacing(entry.surface).toLowerCase();
 let defaultSupportedBodySiteTextCache: string[] | undefined;
 function defaultSupportedBodySiteText(): string[] {
   if (!defaultSupportedBodySiteTextCache) {
@@ -1038,27 +1040,24 @@ function localeLexemeTailSuggestions(
 }
 
 function actionPrefixSuggestions(
-  input: string,
+  prefix: string,
+  locale: string,
+  adapter: SuggestLocaleAdapter,
   options: SuggestSigOptions | undefined,
   limit: number,
 ): string[] | undefined {
-  const normalized = normalizeSpacing(input);
-  if (!normalized) return undefined;
-  const locale = suggestionLocale(input, options);
-  const candidates: string[] = [];
-  const seen = new Set<string>();
+  const matches: string[] = [];
+  let seen: Set<string> | undefined;
   const push = (value: string | undefined) => {
     const clean = normalizeSpacing(value ?? "");
-    if (!clean || !getSuggestLocaleAdapter(locale).acceptsSurface(clean)) return;
     const key = clean.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      candidates.push(clean);
-    }
+    if (!key.startsWith(prefix) || seen?.has(key) || !adapter.acceptsSurface(clean)) return;
+    (seen ??= new Set()).add(key);
+    matches.push(clean);
   };
   for (const definition of DEFAULT_SUGGESTION_ACTIONS) {
     if (definition.argumentParser === "preposed-duration") continue;
-    push(getSuggestLocaleAdapter(locale).actionDisplay?.(definition.display, false));
+    push(adapter.actionDisplay?.(definition.display, false));
     for (const alias of localizedConfig(definition.localeAliases, locale) ?? []) push(alias);
     for (const alias of definition.aliases ?? []) push(alias);
   }
@@ -1069,47 +1068,42 @@ function actionPrefixSuggestions(
       const definition = customActions[surface];
       if (definition.argumentParser === "preposed-duration") continue;
       push(surface);
-      if (definition.display) push(getSuggestLocaleAdapter(locale).actionDisplay?.(definition.display, true));
+      if (definition.display) push(adapter.actionDisplay?.(definition.display, true));
       for (const alias of localizedConfig(definition.localeAliases, locale) ?? []) push(alias);
       for (const alias of definition.aliases ?? []) push(alias);
     }
   }
-  const lower = normalized.toLowerCase();
-  const matches = candidates.filter((candidate) => candidate.toLowerCase().startsWith(lower));
   return matches.length ? matches.slice(0, limit) : undefined;
 }
 
-function actionSurfaceMatchesInput(surface: string, normalizedInput: string, adapter: ReturnType<typeof getSuggestLocaleAdapter>): boolean {
-  const candidate = normalizeSpacing(surface).toLowerCase();
-  if (!candidate) return false;
-  return normalizedInput === candidate || normalizedInput.startsWith(`${candidate} `) ||
-    (normalizedInput.startsWith(candidate) && adapter.allowsAdjacentArgument?.(candidate, normalizedInput.slice(candidate.length)) === true);
+function actionSurfaceMatchesInput(candidate: string, normalizedInput: string, adapter: SuggestLocaleAdapter): boolean {
+  if (!candidate || !normalizedInput.startsWith(candidate)) return false;
+  const next = normalizedInput[candidate.length];
+  return next === undefined || next === " " ||
+    adapter.allowsAdjacentArgument?.(candidate, normalizedInput.slice(candidate.length)) === true;
 }
 
 function suggestionActionDefinitionForClause(
-  input: string,
+  normalizedInput: string,
   clause: ReturnType<typeof parseClauseState>["primaryClause"],
   options?: SuggestSigOptions,
 ) {
-  const normalized = normalizeSpacing(input).toLowerCase();
-  const locale = suggestionLocale(input, options), adapter = getSuggestLocaleAdapter(locale);
+  const normalized = normalizedInput.toLowerCase();
+  const locale = suggestionLocale(normalizedInput, options), adapter = getSuggestLocaleAdapter(locale);
 
   // Surface identity is stronger than Dosage.method coding: several distinct
   // actions can legitimately project the same administration method code.
   const customActions = options?.instructionActionMap;
   if (customActions) {
+    const matches = (value: string | undefined) => value !== undefined &&
+      actionSurfaceMatchesInput(normalizeSpacing(value).toLowerCase(), normalized, adapter);
     for (const surface in customActions) {
       if (!Object.prototype.hasOwnProperty.call(customActions, surface)) continue;
       const definition = customActions[surface];
-      const surfaces = [
-        surface,
-        definition.display,
-        localizedValue(definition.i18n, locale),
-        ...(localizedConfig(definition.localeAliases, locale) ?? []),
-        ...(definition.aliases ?? [])
-      ].filter((value): value is string => Boolean(value))
-        .sort((left, right) => right.length - left.length);
-      if (surfaces.some((candidate) => actionSurfaceMatchesInput(candidate, normalized, adapter))) return definition;
+      if (matches(surface) || matches(definition.display) ||
+          matches(localizedValue(definition.i18n, locale)) ||
+          localizedConfig(definition.localeAliases, locale)?.some(matches) ||
+          definition.aliases?.some(matches)) return definition;
     }
   }
 
@@ -1425,7 +1419,7 @@ export function suggestSig(input: string, options?: SuggestSigOptions): string[]
   if (localeTail?.length) {
     return enrichDirectSuggestions(localeTail, options, limit);
   }
-  const actions = actionPrefixSuggestions(input, options, limit);
+  const actions = actionPrefixSuggestions(prefix, locale, adapter, options, limit);
   if (actions?.length) {
     return enrichDirectSuggestions(actions, options, limit);
   }

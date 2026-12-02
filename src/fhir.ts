@@ -32,7 +32,6 @@ import {
   cloneExtensions,
   clonePrimitiveElement,
   getPrimitiveTranslations,
-  mergeI18nRecords,
   mergeTranslationPrimitiveElement
 } from "./fhir-translations";
 import { formatCanonicalClause } from "./format";
@@ -1195,14 +1194,8 @@ function codeableConceptTranslationI18n(
   display?: Record<string, string>;
 } {
   return {
-    text: mergeI18nRecords(
-      fallback,
-      getPrimitiveTranslations(concept?._text)
-    ),
-    display: mergeI18nRecords(
-      coding?.i18n,
-      getPrimitiveTranslations(coding?._display)
-    )
+    text: getPrimitiveTranslations(concept?._text, fallback),
+    display: getPrimitiveTranslations(coding?._display, coding?.i18n)
   };
 }
 
@@ -2272,7 +2265,7 @@ export function deserializeCanonicalContext(
       const ownedFrames = ownedGraph?.actions;
       const selected: CanonicalAdditionalInstructionExpr = {
         text,
-        i18n: codeableConceptTranslationI18n(instruction, coding).text,
+        i18n: getPrimitiveTranslations(instruction._text),
         coding: coding?.code
           ? {
             code: coding.code,

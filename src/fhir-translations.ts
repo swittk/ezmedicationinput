@@ -193,13 +193,14 @@ export function getPrimitiveTranslation(
 }
 
 export function getPrimitiveTranslations(
-  element: FhirR6PrimitiveElement | undefined
+  element: FhirR6PrimitiveElement | undefined,
+  fallback?: Record<string, string>
 ): Record<string, string> | undefined {
+  let translations = fallback && mergeI18nRecords(fallback);
   if (!element?.extension?.length) {
-    return undefined;
+    return translations;
   }
 
-  const translations: Record<string, string> = {};
   for (const extension of element.extension) {
     if (extension.url !== FHIR_TRANSLATION_EXTENSION_URL) {
       continue;
@@ -208,8 +209,8 @@ export function getPrimitiveTranslations(
     if (!locale || !content) {
       continue;
     }
-    translations[locale] = content;
+    (translations ??= {})[locale] = content;
   }
 
-  return Object.keys(translations).length ? translations : undefined;
+  return translations;
 }

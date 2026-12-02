@@ -93,9 +93,10 @@ function wireCoding(value: FhirCoding): FhirCoding {
 function readCoding(value: FhirCoding | undefined): FhirCoding | undefined {
   if (!value) return undefined;
   const translations = getPrimitiveTranslations(value._display);
-  return translations
-    ? { ...value, i18n: { ...(value.i18n ?? {}), ...translations } }
-    : value;
+  if (!translations) return value;
+  const coding = { ...value };
+  coding.i18n = { ...value.i18n, ...translations };
+  return coding;
 }
 
 function valueCoding(url: string, value: FhirCoding | undefined): FhirExtension | undefined {
@@ -664,17 +665,30 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     const amount=value?.valueDecimal,lower=low?.valueDecimal,upper=high?.valueDecimal,units=unit?.valueString;
     const valueMetadata=quantityFieldMetadata(value,"valueDecimal"),lowMetadata=quantityFieldMetadata(low,"valueDecimal"),
       highMetadata=quantityFieldMetadata(high,"valueDecimal"),unitMetadata=quantityFieldMetadata(unit,"valueString");
-    const fieldMetadata=valueMetadata||lowMetadata||highMetadata||unitMetadata ? {
-      ...(valueMetadata?{value:valueMetadata}:{}),...(lowMetadata?{low:lowMetadata}:{}),
-      ...(highMetadata?{high:highMetadata}:{}),...(unitMetadata?{unit:unitMetadata}:{})
-    } : undefined;
+    let fieldMetadata: NonNullable<AdviceArgument["quantity"]>["fieldMetadata"];
+    if (valueMetadata || lowMetadata || highMetadata || unitMetadata) {
+      fieldMetadata = {};
+      if (valueMetadata) fieldMetadata.value = valueMetadata;
+      if (lowMetadata) fieldMetadata.low = lowMetadata;
+      if (highMetadata) fieldMetadata.high = highMetadata;
+      if (unitMetadata) fieldMetadata.unit = unitMetadata;
+    }
     const current=comparatorExtensions?quantityFromWire({extension:comparatorExtensions}):undefined;
     const comparator=current?.comparator,comparatorElement=current?._comparator;
     comparatorExtensions=current?.extension;
-    if(amount!==undefined||lower!==undefined||upper!==undefined||units!==undefined||comparator!==undefined||comparatorElement||comparatorExtensions?.length||fieldMetadata)
-      result.quantity={value:amount,range:lower!==undefined||upper!==undefined?{low:lower,high:upper}:undefined,
-        unit:units,...(comparator?{comparator}:{}),...(comparatorElement?{comparatorElement}:{}),
-        ...(comparatorExtensions?{comparatorExtensions}:{}),...(fieldMetadata?{fieldMetadata}:{})};
+    if (amount !== undefined || lower !== undefined || upper !== undefined || units !== undefined ||
+        comparator !== undefined || comparatorElement || comparatorExtensions?.length || fieldMetadata) {
+      const parsed: NonNullable<AdviceArgument["quantity"]> = {
+        value: amount,
+        range: lower !== undefined || upper !== undefined ? { low: lower, high: upper } : undefined,
+        unit: units
+      };
+      if (comparator) parsed.comparator = comparator;
+      if (comparatorElement) parsed.comparatorElement = comparatorElement;
+      if (comparatorExtensions) parsed.comparatorExtensions = comparatorExtensions;
+      if (fieldMetadata) parsed.fieldMetadata = fieldMetadata;
+      result.quantity = parsed;
+    }
   }
   if(i18n)result.i18n=i18n;
   return result;
@@ -943,7 +957,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
 function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | undefined {
   let start: FhirExtension | undefined, end: FhirExtension | undefined, text: FhirExtension | undefined;
   let sourceExtensions: FhirExtension[] | undefined;
-  const tokens: number[] = [];
+  let tokens: number[] | undefined;
   for (const field of extension.extension ?? []) {
     let valueKey: string | undefined;
     switch (field.url) {
@@ -951,17 +965,19 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | u
       case "end": end ??= field; valueKey = "valueInteger"; break;
       case "text": text ??= field; valueKey = "valueString"; break;
       case "tokenIndex":
-        if (field.valueInteger !== undefined) tokens.push(field.valueInteger);
+        if (field.valueInteger !== undefined) (tokens ??= []).push(field.valueInteger);
         valueKey = "valueInteger";
         break;
     }
     if (!valueKey || hasFieldMetadata(field, valueKey)) (sourceExtensions ??= []).push(field);
   }
-  return start?.valueInteger !== undefined && end?.valueInteger !== undefined && text?.valueString !== undefined
-    ? { start: start.valueInteger, end: end.valueInteger, text: text.valueString,
-        ...(tokens.length ? { tokenIndices: tokens } : {}),
-        ...(extension.id !== undefined ? { sourceId: extension.id } : {}),
-        ...(sourceExtensions ? { sourceExtensions } : {}) } : undefined;
+  if (start?.valueInteger === undefined || end?.valueInteger === undefined || text?.valueString === undefined)
+    return undefined;
+  const span: CanonicalSourceSpan = { start: start.valueInteger, end: end.valueInteger, text: text.valueString };
+  if (tokens) span.tokenIndices = tokens;
+  if (extension.id !== undefined) span.sourceId = extension.id;
+  if (sourceExtensions) span.sourceExtensions = sourceExtensions;
+  return span;
 }
 function parseGraphCoverage(extension: FhirExtension): CanonicalInstructionCoverage | undefined {
   let known: FhirExtension | undefined, opaque: FhirExtension | undefined,
@@ -977,12 +993,17 @@ function parseGraphCoverage(extension: FhirExtension): CanonicalInstructionCover
     }
     if (!valueKey || hasFieldMetadata(field, valueKey)) (sourceExtensions ??= []).push(field);
   }
-  return known?.valueInteger !== undefined && opaque?.valueInteger !== undefined &&
-      ratio?.valueDecimal !== undefined && complete?.valueBoolean !== undefined
-    ? { understoodCharacters: known.valueInteger, opaqueCharacters: opaque.valueInteger,
-        ratio: ratio.valueDecimal, complete: complete.valueBoolean,
-        ...(extension.id !== undefined ? { sourceId: extension.id } : {}),
-        ...(sourceExtensions ? { sourceExtensions } : {}) } : undefined;
+  if (known?.valueInteger === undefined || opaque?.valueInteger === undefined ||
+      ratio?.valueDecimal === undefined || complete?.valueBoolean === undefined) return undefined;
+  const coverage: CanonicalInstructionCoverage = {
+    understoodCharacters: known.valueInteger,
+    opaqueCharacters: opaque.valueInteger,
+    ratio: ratio.valueDecimal,
+    complete: complete.valueBoolean
+  };
+  if (extension.id !== undefined) coverage.sourceId = extension.id;
+  if (sourceExtensions) coverage.sourceExtensions = sourceExtensions;
+  return coverage;
 }
 
 function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGraph["primaryOwnership"] {
@@ -1009,13 +1030,13 @@ function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGr
     default: (sourceExtensions ??= []).push(field); break;
   }
   if (resolved?.valueBoolean !== true) return undefined;
-  return {
-    ...(extension.id !== undefined ? { sourceId: extension.id } : {}),
-    ...(sourceExtensions ? { sourceExtensions } : {}),
-    ...(administration?.valueInteger !== undefined ? { administrationActionIndex: administration.valueInteger } : {}),
-    ...(doseAction?.valueInteger !== undefined && doseArgument?.valueInteger !== undefined
-      ? { dose: { actionIndex: doseAction.valueInteger, argumentIndex: doseArgument.valueInteger } } : {})
-  };
+  const ownership: NonNullable<CanonicalInstructionGraph["primaryOwnership"]> = {};
+  if (extension.id !== undefined) ownership.sourceId = extension.id;
+  if (sourceExtensions) ownership.sourceExtensions = sourceExtensions;
+  if (administration?.valueInteger !== undefined) ownership.administrationActionIndex = administration.valueInteger;
+  if (doseAction?.valueInteger !== undefined && doseArgument?.valueInteger !== undefined)
+    ownership.dose = { actionIndex: doseAction.valueInteger, argumentIndex: doseArgument.valueInteger };
+  return ownership;
 }
 
 /** One traversal per known graph/action/argument node. Repeated children retain
@@ -1028,7 +1049,10 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
   let graph:FhirExtension|undefined;
   for(const item of extensions??[])if(item.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL){graph=item as FhirExtension;break;}
   if(!graph)return undefined;
-  const actions:AdviceFrame[]=[],relations:CanonicalInstructionRelation[]=[],opaque:CanonicalSourceSpan[]=[],connectors:CanonicalSourceSpan[]=[];
+  const actions: AdviceFrame[] = [];
+  let relations: CanonicalInstructionRelation[] | undefined;
+  let opaque: CanonicalSourceSpan[] | undefined;
+  let connectors: CanonicalSourceSpan[] | undefined;
   let coverage:FhirExtension|undefined,start:FhirExtension|undefined,end:FhirExtension|undefined,
     ownership:FhirExtension|undefined,sourceProjection:FhirExtension|undefined,
     source:FhirExtension|undefined,locale:FhirExtension|undefined,sourceExtensions:FhirExtension[]|undefined;
@@ -1036,13 +1060,13 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
     case "action":{const action=parseActionExtension(field);if(action)actions.push(action);break;}
     case "graphRelation": {
       const relation = parseGraphRelation(field);
-      if (relation) relations.push(relation);
+      if (relation) (relations ??= []).push(relation);
       else (sourceExtensions ??= []).push(field);
       break;
     }
     case "opaque": case "connector": {
       const span = parseGraphSourceSpan(field);
-      if (span) (field.url === "opaque" ? opaque : connectors).push(span);
+      if (span) (field.url === "opaque" ? (opaque ??= []) : (connectors ??= [])).push(span);
       else (sourceExtensions ??= []).push(field);
       break;
     }
@@ -1081,20 +1105,26 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
       break;
     default:(sourceExtensions??=[]).push(field);
   }
-  if(!actions.length&&!opaque.length)return undefined;
+  if (!actions.length && !opaque) return undefined;
   const parsedCoverage = coverage ? parseGraphCoverage(coverage) : undefined;
   if (coverage && !parsedCoverage) (sourceExtensions ??= []).push(coverage);
   const parsedOwnership = ownership ? parsePrimaryOwnership(ownership) : undefined;
   if (ownership && !parsedOwnership) (sourceExtensions ??= []).push(ownership);
   sourceExtensions = retainIncompleteSpanFields(start, end, sourceExtensions);
-  const result:CanonicalInstructionGraph={actions,...(sourceExtensions ? {sourceExtensions} : {}),
-    ...(parsedOwnership ? {primaryOwnership:parsedOwnership} : {}),
-    ...(sourceProjection?.valueBoolean === false ? {sourceProjectionVerified:false as const} : {}),
-    primaryAdministrationSpan:start?.valueInteger!==undefined&&end?.valueInteger!==undefined
-    ?{start:start.valueInteger,end:end.valueInteger}:undefined,
-    relations:relations.length?relations:undefined,opaqueSpans:opaque.length?opaque:undefined,
-    connectorSpans:connectors.length?connectors:undefined,
-    coverage:parsedCoverage,sourceText:source?.valueString??"",sourceLocale:locale?.valueCode};
-  if(graph.id!==undefined)result.sourceId=graph.id;
+  const result: CanonicalInstructionGraph = {
+    actions,
+    primaryAdministrationSpan: start?.valueInteger !== undefined && end?.valueInteger !== undefined
+      ? { start: start.valueInteger, end: end.valueInteger } : undefined,
+    relations,
+    opaqueSpans: opaque,
+    connectorSpans: connectors,
+    coverage: parsedCoverage,
+    sourceText: source?.valueString ?? "",
+    sourceLocale: locale?.valueCode
+  };
+  if (sourceExtensions) result.sourceExtensions = sourceExtensions;
+  if (parsedOwnership) result.primaryOwnership = parsedOwnership;
+  if (sourceProjection?.valueBoolean === false) result.sourceProjectionVerified = false;
+  if (graph.id !== undefined) result.sourceId = graph.id;
   return result;
 }
