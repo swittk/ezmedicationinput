@@ -973,12 +973,21 @@ function actionArgumentRelation(
   return relationHasSemanticClass(advice, "accompaniment") ? advice : undefined;
 }
 
-function relationIndex(parts: Lexeme[], start: number, endExclusive: number, options?: ParseOptions, anatomicalAnchors = false): number {
+function relationIndex(parts: Lexeme[], start: number, endExclusive: number, options?: ParseOptions,
+  anatomicalAnchors = false, quantityDestinations = false): number {
   const quantityContext = { tokens: parts, options, limit: endExclusive };
   let doseSlotEnd: number | undefined;
   for (let index = start; index < endExclusive; index += 1) {
     const amount = medicationAmountAt(quantityContext, index);
-    if (amount) { index = amount.end - 1; continue; }
+    if (amount) {
+      // A selected destination valence owns a relation between two complete
+      // amounts. A relation inside one number/unit daughter remains a range.
+      const boundary = amount.rangeConnectorIndex;
+      if (quantityDestinations && boundary !== undefined &&
+          relationHasSemanticClass(actionArgumentRelation(key(parts[boundary])), "locative")) return boundary;
+      index = amount.end - 1;
+      continue;
+    }
     const calendar = weekdayNominalAt(quantityContext, index);
     if (calendar) { index = calendar.end - 1; continue; }
     const lower = key(parts[index]);
@@ -2503,7 +2512,8 @@ function buildActionFrame(
   const actionMatch = prefixed?.match ?? actionMatchAt(parts, actionIndex, options);
   if (!actionMatch) return undefined;
   const definition = actionMatch.definition;
-  const relIndex = relationIndex(parts, argumentStart, segmentEnd, options);
+  const relIndex = relationIndex(parts, argumentStart, segmentEnd, options, false,
+    definition.argumentParser === "amount-material-destination");
   const rawRelation = relIndex >= 0
     ? actionArgumentRelation(
         key(parts.slice(relIndex, relIndex + 1)[0]),

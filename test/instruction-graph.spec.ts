@@ -15400,3 +15400,42 @@ describe("registered compound method polarity", () => {
     }
   });
 });
+
+describe("selected preparation destinations bound complete quantity daughters", () => {
+  it.each([
+    { head: "1 to 2 mL", quantity: { range: { low: 1, high: 2 }, unit: "mL" } },
+    { head: "1 mL - 2 mL", quantity: { range: { low: 1, high: 2 }, unit: "mL" } },
+    { head: "between 1 mL and 2 mL", quantity: { range: { low: 1, high: 2 }, unit: "mL" } },
+    { head: "1 1/2 mL", quantity: { value: 1.5, unit: "mL" } },
+    { head: "1 mg", quantity: { value: 1, unit: "mg" } }
+  ])("retains the selected $head beside its independent target volume", ({ head, quantity }) => {
+    const source = "Dilute " + head + " to 10 mL";
+    const actions = parseInstructionActions(source);
+    expect(actions).toHaveLength(1);
+    const amount = actions[0].args.find(argument => argument.role === AdviceArgumentRole.Amount)!;
+    const destination = actions[0].args.find(argument => argument.role === AdviceArgumentRole.Destination)!;
+    expect(amount.quantity).toMatchObject(quantity);
+    expect(amount.text).toBe(head);
+    expect(destination).toMatchObject({ relation: AdviceRelation.To, quantity: { value: 10, unit: "mL" } });
+    expect(source.slice(amount.span!.start, amount.span!.end)).toBe(head);
+    expect(source.slice(destination.span!.start, destination.span!.end)).toBe("10 mL");
+    expect(realizeInstructionGraph({ sourceText: source, actions }, "en", { preferSourceText: false })).toContain("to 10 mL");
+  });
+
+  it("keeps TO as a range connector under an ordinary medication amount", () => {
+    const source = "Take 1 mg to 2 mg daily";
+    const frame = parseInstructionActions(source)[0];
+    expect(frame.args.find(argument => argument.role === AdviceArgumentRole.Amount)?.quantity)
+      .toMatchObject({ range: { low: 1, high: 2 }, unit: "mg" });
+    expect(frame.args.some(argument => argument.role === AdviceArgumentRole.Destination)).toBe(false);
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseRange).toMatchObject({
+        low: { value: 1, unit: "mg" }, high: { value: 2, unit: "mg" }
+      });
+      expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(course.instruction).toBe(source);
+    }
+  });
+});
