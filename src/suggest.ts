@@ -15,7 +15,7 @@ import {
   WORKFLOW_ACTION_RELATION_LEADS
 } from "./hpsg/lexical-classes";
 import { normalizeUnit } from "./unit-lexicon";
-import { findUnparsedTokenGroups, parseClauseState } from "./parser";
+import { parseClauseState } from "./parser";
 import {
   DAY_OF_WEEK_TOKENS,
   DEFAULT_BODY_SITE_SNOMED,
@@ -633,9 +633,11 @@ function parserAcceptsSuggestion(
   options?: SuggestSigOptions
 ): ReturnType<typeof parseClauseState> | undefined {
   const state = parseClauseState(candidate, options);
-  return !state.primaryClause.leftovers?.length && findUnparsedTokenGroups(state).length === 0
-    ? state
-    : undefined;
+  if (state.primaryClause.leftovers?.length) return undefined;
+  for (const token of state.tokens) {
+    if (!state.consumed.has(token.index)) return undefined;
+  }
+  return state;
 }
 
 
@@ -1187,12 +1189,12 @@ function semanticTrajectorySuggestions(
   input: string,
   options: SuggestSigOptions | undefined,
   limit: number,
-  parsedState?: ReturnType<typeof parseClauseState>,
+  completeState?: ReturnType<typeof parseClauseState>,
 ): string[] {
   const normalized = normalizeSpacing(input);
-  const state = parsedState ?? parseClauseState(normalized, options);
+  const state = completeState ?? parserAcceptsSuggestion(normalized, options);
+  if (!state) return [];
   const clause = state.primaryClause;
-  if (clause.leftovers?.length || findUnparsedTokenGroups(state).length) return [];
   const hasMethod = Boolean(clause.method?.text || clause.method?.coding?.code);
   const hasAdministrationAnchor = hasMethod || Boolean(clause.dose && clause.route?.code);
   if (!hasAdministrationAnchor) return [];
@@ -1208,6 +1210,7 @@ function semanticTrajectorySuggestions(
 
   const suggestions: string[] = [];
   const seen = new Set<string>();
+  const validateCandidates = hasCustomTrajectoryVocabulary(options);
   const push = (candidate: string | undefined) => {
     const clean = normalizeSpacing(candidate ?? "");
     if (!clean) return;
@@ -1216,7 +1219,7 @@ function semanticTrajectorySuggestions(
     // Default trajectories are assembled from parser-owned grammar/vocabulary and
     // stay on the cheap path. Caller-supplied vocabulary can change what is legal,
     // so validate those assembled candidates against the same configured parser.
-    if (hasCustomTrajectoryVocabulary(options) && !parserAcceptsSuggestion(clean, options)) return;
+    if (validateCandidates && !parserAcceptsSuggestion(clean, options)) return;
     seen.add(key);
     suggestions.push(clean);
   };
@@ -1274,19 +1277,15 @@ function semanticTrajectorySuggestions(
 
 function continueExactSemanticSuggestion(
   direct: string[],
-  input: string,
+  normalized: string,
+  prefix: string,
   options: SuggestSigOptions | undefined,
   limit: number,
 ): string[] {
-  const normalized = normalizeSpacing(input);
-  if (!direct.some((candidate) => normalizeSpacing(candidate).toLowerCase() === normalized.toLowerCase())) {
+  if (!direct.some((candidate) => normalizeSpacing(candidate).toLowerCase() === prefix)) {
     return direct.slice(0, limit);
   }
-  const state = parseClauseState(normalized, options);
-  if (state.primaryClause.leftovers?.length || findUnparsedTokenGroups(state).length) {
-    return direct.slice(0, limit);
-  }
-  const trajectories = semanticTrajectorySuggestions(normalized, options, limit, state);
+  const trajectories = semanticTrajectorySuggestions(normalized, options, limit);
   return trajectories.length > 1
     ? mergeSuggestionLists(direct, trajectories, limit)
     : direct.slice(0, limit);
@@ -1313,27 +1312,26 @@ function enrichDirectSuggestions(
 }
 
 function semanticFastPath(
-  input: string,
+  state: ReturnType<typeof parseClauseState>,
+  normalized: string,
+  locale: string,
+  adapter: SuggestLocaleAdapter,
   options: SuggestSigOptions | undefined,
   limit: number,
 ): string[] | undefined {
-  const state = parseClauseState(input, options);
   const clause = state.primaryClause;
-  if (clause.leftovers?.length || findUnparsedTokenGroups(state).length) return undefined;
   const hasMethod = Boolean(clause.method?.text || clause.method?.coding?.code);
   const richAdministration = Boolean(
     clause.dose && clause.route?.code && (clause.schedule || clause.prn?.enabled || clause.site)
   );
   if (!hasMethod && !richAdministration) return undefined;
-  const normalized = normalizeSpacing(input);
-  const locale = suggestionLocale(input, options);
 
   if (hasMethod && clause.dose?.value !== undefined && !clause.dose.unit) {
     const inferredUnit =
       (clause.route?.code ? DEFAULT_UNIT_BY_ROUTE[clause.route.code] : undefined) ??
       inferUnitFromContext(options?.context ?? undefined);
     if (inferredUnit) {
-      const unitSurface = getSuggestLocaleAdapter(locale).unitSurface(
+      const unitSurface = adapter.unitSurface(
         inferredUnit,
         (canonical, preferred) => localeLexemeByCanonical(locale, canonical, preferred)
       );
@@ -1365,20 +1363,18 @@ export function suggestSig(input: string, options?: SuggestSigOptions): string[]
   const adapter = getSuggestLocaleAdapter(locale);
   const directLocalePrn = directLocalePrnReasonSuggestions(input, options, limit, locale, adapter);
   if (directLocalePrn?.length) {
-    return continueExactSemanticSuggestion(directLocalePrn, input, options, limit);
+    return continueExactSemanticSuggestion(directLocalePrn, normalizedInput, prefix, options, limit);
   }
   const directTime = directLocaleTimeSuggestions(locale, input, limit);
   if (directTime?.length) {
-    return continueExactSemanticSuggestion(directTime, input, options, limit);
+    return continueExactSemanticSuggestion(directTime, normalizedInput, prefix, options, limit);
   }
-  const inputTokens = normalizedInput.split(" ");
-  const lastToken = inputTokens[inputTokens.length - 1];
-  if (lastToken && normalizeUnit(lastToken, options)) {
-    const state = parseClauseState(input, options);
-    if (!state.primaryClause.leftovers?.length && findUnparsedTokenGroups(state).length === 0) {
-      const trajectories = semanticTrajectorySuggestions(input, options, limit, state);
-      if (trajectories.length > 1) return trajectories;
-    }
+  const lastToken = normalizedInput.slice(normalizedInput.lastIndexOf(" ") + 1);
+  const endsInUnit = Boolean(normalizeUnit(lastToken, options));
+  const unitState = endsInUnit ? parserAcceptsSuggestion(input, options) : undefined;
+  if (unitState) {
+    const trajectories = semanticTrajectorySuggestions(input, options, limit, unitState);
+    if (trajectories.length > 1) return trajectories;
   }
   const directUnit = directUnitSuggestions(input, options, limit);
   if (directUnit?.length) {
@@ -1401,26 +1397,27 @@ export function suggestSig(input: string, options?: SuggestSigOptions): string[]
 
   const directSite = directBodySiteSuggestions(input, options, limit);
   if (directSite?.length) {
-    return continueExactSemanticSuggestion(directSite, input, options, limit);
+    return continueExactSemanticSuggestion(directSite, normalizedInput, prefix, options, limit);
   }
   const directRoute = directRouteSuggestions(input, options, limit);
   if (directRoute?.length) {
-    return continueExactSemanticSuggestion(directRoute, input, options, limit);
+    return continueExactSemanticSuggestion(directRoute, normalizedInput, prefix, options, limit);
   }
   const directCompactRelation = directCompactRelationSuggestions(input, options, limit);
   if (directCompactRelation?.length) {
-    return continueExactSemanticSuggestion(directCompactRelation, input, options, limit);
+    return continueExactSemanticSuggestion(directCompactRelation, normalizedInput, prefix, options, limit);
   }
   const directRelation = directRelationSuggestions(input, options, limit);
   if (directRelation?.length) {
-    return continueExactSemanticSuggestion(directRelation, input, options, limit);
+    return continueExactSemanticSuggestion(directRelation, normalizedInput, prefix, options, limit);
   }
   const directTiming = directTimingSuggestions(input, options, limit);
   if (directTiming?.length) {
-    return continueExactSemanticSuggestion(directTiming, input, options, limit);
+    return continueExactSemanticSuggestion(directTiming, normalizedInput, prefix, options, limit);
   }
 
-  const semantic = semanticFastPath(input, options, limit);
+  const completeState = endsInUnit ? unitState : parserAcceptsSuggestion(input, options);
+  const semantic = completeState && semanticFastPath(completeState, normalizedInput, locale, adapter, options, limit);
   if (semantic?.length) {
     return semantic;
   }
