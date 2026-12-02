@@ -10381,6 +10381,10 @@ describe("registered Thai active and rest course repetitions", () => {
     { source: "กินวันละ 1 เม็ด เป็นเวลา 21 วัน เว้น ยา 7 วัน แล้วทำซ้ำ", repeat: true },
     { source: "กินวันละ 1 เม็ด เป็นเวลา 21 วัน เว้นยา 7 วัน", repeat: false },
     { source: "กินวันละ 1 เม็ด เป็นเวลา 21 วัน เว้น ยา 7 วัน", repeat: false },
+    { source: "กินวันละ 1 เม็ด เป็นเวลา 21 วัน หยุดยา 7 วัน แล้วทำซ้ำ", repeat: true },
+    { source: "กินวันละ 1 เม็ด เป็นเวลา 21 วัน หยุด ยา 7 วัน แล้วทำซ้ำ", repeat: true },
+    { source: "กินวันละ 1 เม็ด เป็นเวลา 21 วัน หยุดยา 7 วัน", repeat: false },
+    { source: "กินวันละ 1 เม็ด เป็นเวลา 21 วัน หยุด ยา 7 วัน", repeat: false },
     { source: "Take 1 tablet daily for 21 days. Hold your breath for 7 seconds, then repeat.", repeat: false }
   ])("preserves the selected active course and explicit repeat cue: $source", ({ source, repeat }) => {
     const parsed = parseBatch(source), original = JSON.stringify(parsed);
