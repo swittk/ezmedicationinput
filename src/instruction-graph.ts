@@ -1435,8 +1435,9 @@ export function buildInstructionGraph(
             (argument.relation === AdviceRelation.Without ||
              relationHasGrammarFeature(argument.relation ?? candidate.relation, "activityFallback")))
           return argument.span.start <= fragment.span.start && fragment.span.end <= argument.span.end;
-        if ((argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.Material) ||
-            !argument.span || argument.span.start > fragment.span.start ||
+        const material = argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material ||
+          argument.role === AdviceArgumentRole.Destination && relationHasSemanticClass(argument.relation, "accompaniment");
+        if (!material || !argument.span || argument.span.start > fragment.span.start ||
             fragment.span.start >= argument.span.end) return false;
         const materialEnd = argument.span.end;
         let end = fragment.span.end;

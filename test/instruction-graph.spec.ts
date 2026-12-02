@@ -8577,11 +8577,21 @@ describe("complete preparation nominals beside fractional amounts", () => {
         expect(text.split(qualifier)).toHaveLength(2);
         expect(text).toContain(String(value));
         expect(text.match(new RegExp(String(value).replace(".", "\\.") + "(?![0-9])", "g"))).toHaveLength(1);
-        if (material.endsWith("8 am")) expect(text).toContain("08:00");
+        if (material.endsWith("8 am")) {
+          expect(action.args.find(arg => arg.role === AdviceArgumentRole.Time)?.normalized).toBe("08:00:00");
+          const displayClock = locale === "en" ? "8:00 am" : "08:00";
+          expect(text.split(displayClock)).toHaveLength(2);
+        }
       }
       const projected = projectCanonicalCourse(importCanonicalCourse(input));
       expect(projected.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value, unit: "tab" });
       expect(projected.fhirNext.step[0].component[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value, unit: "tab" });
+      if (material.endsWith("8 am")) {
+        expect(projected.fhir[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00"]);
+        expect(projected.fhirNext.step[0].component[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00"]);
+        expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", limit: 1 })).toEqual(["2027-01-01T08:00:00+00:00"]);
+      }
       // A retained procedural phrase is not an administration duration.
       expect(projected.fhir[0].timing?.repeat?.duration).toBeUndefined();
       expect(projected.fhirNext.step[0].component[0].timing?.repeat?.duration).toBeUndefined();
@@ -8679,7 +8689,16 @@ describe("measured nominal modifiers retain action ownership", () => {
           expect(text.split("warm water")).toHaveLength(2);
           expect(text).toContain(locale === "en" ? "10 mL" : "10 มิลลิลิตร");
           expect(text).not.toContain(locale === "en" ? "; then" : "จากนั้น");
-          if (material.endsWith("8 am")) expect(text).toContain("08:00:00");
+          if (material.endsWith("8 am")) {
+            const displayClock = locale === "en" ? "8:00 am" : "08:00";
+            expect(text.split(displayClock)).toHaveLength(2);
+          }
+        }
+        if (material.endsWith("8 am")) {
+          expect(projected.fhir[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00"]);
+          expect(projected.fhirNext.step[0].component[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00"]);
+          expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+            timeZone: "UTC", limit: 1 })).toEqual(["2027-01-01T08:00:00+00:00"]);
         }
         expect(current.instruction).toBe(source);
         expect(projected.fhirNext.renderedInstruction).toBe(source);
@@ -14853,5 +14872,29 @@ describe("independent clinical follow-up polarity oppositions", () => {
     const follow = actions.find(frame => frame.predicate.lemma === "clinic-message");
     expect(follow).toBeDefined(); expect(follow?.polarity).not.toBe(AdvicePolarity.Negate);
     expect(follow?.args[0].text).toBe("clinic");
+  });
+});
+
+describe("local preparation elapsed qualifier ownership", () => {
+  it.each(["30 seconds", "two hours"])("retains the complete procedural material qualifier: %s", elapsed => {
+    const source = "Dissolve half a tablet in water for " + elapsed;
+    const parsed = parsePublicSig(source);
+    const before = JSON.stringify(parsed);
+    const material = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0].args
+      .find(arg => arg.role === AdviceArgumentRole.Substance)!;
+    expect(material.text).toBe("water for " + elapsed);
+    expect(source.slice(material.span!.start, material.span!.end)).toBe(material.text);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(projected.fhir[0].timing?.repeat?.duration).toBeUndefined();
+      expect(projected.fhirNext.step[0].component[0].timing?.repeat?.duration).toBeUndefined();
+      expect(projected.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 0.5, unit: "tab" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.split("for " + elapsed)).toHaveLength(2);
+      }
+    }
+    expect(JSON.stringify(parsed)).toBe(before);
   });
 });

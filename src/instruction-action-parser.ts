@@ -121,6 +121,7 @@ import {
   AdvicePolarity,
   AdviceRelation,
   EventTiming,
+  FhirPeriodUnit,
   MedicationInstructionActionArgumentParser,
   MedicationInstructionActionDefinition,
   MedicationInstructionConceptDefinition,
@@ -1584,7 +1585,11 @@ const AMOUNT_MATERIAL_DESTINATION_ARGUMENT_PARSER: ActionArgumentParser = (c) =>
       const target = quantified?.quantity ? quantified : nominal;
       // Each local complement owns its relation, independently of noun role:
       // saline WITH water TO 100 mL retains both targets.
-      if (target) target.relation = targetRelation;
+      if (target) {
+        target.relation = targetRelation;
+        const bounds = semanticArgumentBounds(parts, targetIndex + 1, targetEnd);
+        target.span ??= rangeFor(parts, bounds.start, bounds.endExclusive, offset);
+      }
       pushArgument(args, target);
     }
     if (targetEnd >= segmentEnd) break;
@@ -3133,10 +3138,15 @@ function actionTailIsRegimenModifier(
   if (PRN_LEADS.has(token) || actionTailStartsPhrase(parts, index, AS_NEEDED_LEAD_PHRASES)) {
     return true;
   }
-  // A headed treatment duration after a dose-defining preparation is the
-  // existing course constituent, not part of its material noun.
+  // The existing duration daughter supplies its unit; this preparation
+  // construction retains local elapsed qualifiers and releases a calendar
+  // course bound. A short preparation is not a course merely for using FOR.
   if (!negatedAction && (governedComplement || definition?.semanticClass === "prepare" && definition.definesDose) &&
-      DURATION_LEAD_TOKENS.has(token) && durationNominalAt(parts, index)) return true;
+      DURATION_LEAD_TOKENS.has(token)) {
+    const duration = durationNominalAt(parts, index)?.synsem.head.schedule;
+    if (duration?.durationUnit && duration.durationUnit !== FhirPeriodUnit.Minute &&
+        duration.durationUnit !== FhirPeriodUnit.Hour) return true;
+  }
   if (!negatedAction && definition?.semanticClass === "prepare") {
     const offset = eventOffsetQuantityAt({ tokens: parts, options }, index);
     if (offset && relationHasGrammarFeature(resolveActionRelationSurface(key(parts[offset.next])), "timeComplement") &&
