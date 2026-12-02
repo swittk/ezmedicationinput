@@ -1464,14 +1464,14 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             // when a later phase makes the broad one-clause probe incomplete.
             const bounded = fronted ? evidence.probe(start, probeEnd(site.rightIndex)) : undefined;
             let full = bounded?.complete && bounded.hasHead ? bounded : evidence.probe(start, broadEnd);
-            if (prefix.prn && !full.complete) {
+            if (fronted && !full.complete) {
               // A registered procedural alternative can leave the broad chart
-              // incomplete. Its already complete PRN administration still owns
+              // incomplete. Its already complete administration still owns
               // this fronted comma; the later advice keeps its ordinary scope.
               const alternative = guardLexicon.boundaries.alternative.exec(input.slice(right.sourceStart, broadEnd));
               if (alternative) {
                 const administration = evidence.probe(start, right.sourceStart + alternative.index);
-                if (administration.complete && administration.hasDose && administration.prn) full = administration;
+                if (administration.complete && administration.hasDose) full = administration;
               }
             }
             if (full.complete && full.hasHead &&

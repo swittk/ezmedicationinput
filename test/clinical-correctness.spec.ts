@@ -9419,3 +9419,44 @@ describe("negated medication withholding and independent follow-up", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("fronted timing with an independently retained procedural alternative", () => {
+  it.each([
+    { source: "Before breakfast, take 1 tablet at 08:00 daily for 2 days otherwise, call clinic", anchor: "ACM", clock: true, advice: "call clinic" },
+    { source: "In the morning, take 1 tablet daily for 2 days otherwise, call clinic", anchor: "MORN", advice: "call clinic" },
+    { source: "After meals, take 1 tablet daily for 2 days otherwise, call clinic", anchor: "PC", advice: "call clinic" },
+    { source: "ก่อนอาหารเช้า, รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง นาน 2 วัน มิฉะนั้น, พบแพทย์", anchor: "ACM", clock: true, advice: "พบแพทย์" },
+    { source: "Before breakfast, take 1 tablet at 08:00 daily for 2 days; otherwise, call clinic", anchor: "ACM", clock: true, advice: "call clinic" },
+    { source: "Before breakfast, take 1 tablet at 08:00 daily for 2 days", anchor: "ACM", clock: true }
+  ])("keeps one complete administration and its authored timing: $source", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    let expectedEn: string | undefined, expectedTh: string | undefined, expectedDue: string[] | undefined;
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d",
+        anchors: [fixture.anchor], courseLength: { value: 2 } });
+      expect(members[0].choice).toBeUndefined(); expect(members[0].predicate).toBeUndefined();
+      const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      const due = nextDueDoses(input, { ...timing, limit: 4 });
+      expect(due.map(date => date.slice(0, 10))).toEqual(["2027-01-01", "2027-01-02"]);
+      if (fixture.clock) expect(due).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 4, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (fixture.advice) {
+        expect(en.toLocaleLowerCase("en").split(fixture.advice)).toHaveLength(2);
+        expect(th.split(fixture.advice)).toHaveLength(2);
+      }
+      if (expectedEn !== undefined) { expect(en).toBe(expectedEn); expect(th).toBe(expectedTh); expect(due).toEqual(expectedDue); }
+      else { expectedEn = en; expectedTh = th; expectedDue = due; }
+      expect(course.instruction).toBe(fixture.source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
