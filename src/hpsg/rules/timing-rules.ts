@@ -61,6 +61,7 @@ import {
   DURATION_LEAD_TOKENS,
   DURATION_ARGUMENT_LEAD_TOKENS,
   INSTRUCTION_DURATION_UNITS,
+  parseClockAt,
   COURSE_DURATION_UNITS,
   NEXT_DAY_MODIFIERS,
   NEXT_DAY_HEADS,
@@ -3299,26 +3300,13 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
           context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) {
         break;
       }
-      const parsed = parseClockToken(token, context.tokens[cursor + 1]);
+      const parsed = parseClockAt(context.tokens, cursor, context.limit, context.state.consumed);
       if (!parsed) {
         break;
       }
-      for (const parsedToken of parsed.tokens) {
-        consumed.push(parsedToken);
-      }
+      consumed.push(...parsed.tokens);
       timeOfDay.push(parsed.value);
       cursor += parsed.tokens.length;
-      // A declared clock-unit abbreviation owns its punctuation as part of
-      // this time constituent; the following course remains a separate NP.
-      for (const suffix of lexicalClasses.clockSuffixSequences) {
-        const members = context.tokens.slice(cursor, cursor + suffix.length);
-        if (members.length !== suffix.length || cursor + suffix.length > context.limit ||
-            !members.every((member, index) => !context.state.consumed.has(member.index) &&
-              (member.original.toLowerCase() === suffix[index] || normalizeTokenLower(member) === suffix[index]))) continue;
-        consumed.push(...members);
-        cursor += suffix.length;
-        break;
-      }
       const separator = context.tokens[cursor];
       if (!separator || context.state.consumed.has(separator.index)) {
         break;

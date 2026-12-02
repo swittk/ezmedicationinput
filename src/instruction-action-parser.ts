@@ -17,6 +17,7 @@ import { hasRouteMeaning } from "./lexer/meaning";
 import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd } from "./hpsg/rules/core-rules";
+import { durationNominalAt } from "./hpsg/rules/timing-rules";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import { resolveEventTimingExpression } from "./event-timing-expression";
 import {
@@ -44,6 +45,8 @@ import {
 import {
   ACTION_COORDINATION_CONNECTORS,
   coordinationConnectorKind,
+  parseClockAt,
+  DURATION_LEAD_TOKENS,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ACTION_DIRECTIVE_PREFIXES,
   ACTION_COORDINATED_DIRECTIVE_PREFIXES,
@@ -436,15 +439,18 @@ function clockArgumentFromParts(
 ): AdviceArgument | undefined {
   // The same bounded clock grammar supplies HPSG schedules and a complete
   // temporal action daughter. Do not turn a clock into an opaque Object.
+  const originalEnd = endExclusive;
   ({ start, endExclusive } = semanticArgumentBounds(parts, start, endExclusive));
-  if (start < endExclusive && endExclusive - start <= 2) {
-    const clock = parseClockToken(parts[start], start + 1 < endExclusive ? parts[start + 1] : undefined);
-    if (clock && clock.tokens.length === endExclusive - start) return {
-      role: AdviceArgumentRole.Time,
-      text: trimSemanticText(sourceFor(parts, start, endExclusive, input)),
-      normalized: clock.value
-    };
-  }
+  // Nominal trimming may already have removed the suffix's final punctuation.
+  // The same registered suffix still owns that immediately adjacent token.
+  const clock = parseClockAt(parts, start, Math.min(parts.length, originalEnd + 1));
+  const clockEnd = clock ? start + clock.tokens.length : start;
+  if (clock && (clockEnd === endExclusive ||
+      clockEnd === endExclusive + 1 && /^[.;!?]$/u.test(parts[endExclusive].original))) return {
+    role: AdviceArgumentRole.Time,
+    text: trimSemanticText(sourceFor(parts, start, originalEnd, input)),
+    normalized: clock.value
+  };
   return undefined;
 }
 
@@ -1305,6 +1311,25 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     objectEnd = start;
     break;
   }
+  let typedLocalTime: AdviceArgument | undefined;
+  for (let index = argumentStart; index < objectEnd; index += 1) {
+    const candidate = internalArgument(key(parts[index]), parts[index].sourceText ?? parts[index].original, options);
+    if (candidate?.role === AdviceArgumentRole.Time) {
+      // Complete registered nominals keep precedence over a contained Time atom.
+      const complete = internalArgument(parts.slice(argumentStart, objectEnd).map(key).join(" "),
+        sourceFor(parts, argumentStart, objectEnd, input), options);
+      if (complete) {
+        if (complete.role === AdviceArgumentRole.Time) {
+          typedLocalTime = { ...complete, span: rangeFor(parts, argumentStart, objectEnd, offset) };
+          objectEnd = argumentStart;
+        }
+        break;
+      }
+      typedLocalTime = { ...candidate, span: rangeFor(parts, index, index + 1, offset) };
+      objectEnd = index;
+      break;
+    }
+  }
   let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options);
   // Exact provider and typed nominals stay authoritative. The shared quantity
   // owner separates an otherwise opaque measured noun from its Amount once.
@@ -1331,15 +1356,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const amountOnly = object?.role === AdviceArgumentRole.Object && c.amount?.quantity &&
     object.text === c.amount.text;
   const args = parsedArgs(amountOnly ? undefined : object, finalManner);
-  let typedLocalTime: AdviceArgument | undefined;
-  for (let index = argumentStart; index < objectEnd; index += 1) {
-    const candidate = internalArgument(key(parts[index]), parts[index].sourceText ?? parts[index].original, options);
-    if (candidate?.role === AdviceArgumentRole.Time) {
-      typedLocalTime = candidate;
-      pushArgument(args, candidate);
-      break;
-    }
-  }
+  if (typedLocalTime) pushArgument(args, typedLocalTime);
   if (typedLocalTime && duration) pushArgument(args, duration);
   else if (relationHasGrammarFeature(relation, "includeDuration") && duration) pushArgument(args, duration);
   else if (relIndex >= 0 && !conditionalTail) {
@@ -3024,6 +3041,10 @@ function actionTailIsRegimenModifier(
   if (PRN_LEADS.has(token) || actionTailStartsPhrase(parts, index, AS_NEEDED_LEAD_PHRASES)) {
     return true;
   }
+  // A headed treatment duration after a dose-defining preparation is the
+  // existing course constituent, not part of its material noun.
+  if (!negatedAction && definition?.semanticClass === "prepare" && definition.definesDose &&
+      DURATION_LEAD_TOKENS.has(token) && durationNominalAt(parts, index)) return true;
   const previous = parts[index - 1];
   const previousValue = previous
     ? previous.kind === "NUMBER" || previous.kind === "NUMBER_RANGE" ||
@@ -3365,6 +3386,9 @@ export function parseInstructionActionProgram(
         break;
       }
       if (/^[;.!?]$/u.test(parts[index].lower)) {
+        // A registered clock suffix owns its punctuation, just as in HPSG.
+        if ([index - 2, index - 3].some(start => start >= argumentStart &&
+            start + (parseClockAt(parts, start, index + 1)?.tokens.length ?? 0) === index + 1)) continue;
         // A selected amount valence keeps its measured nominal across unit
         // punctuation. A new imperative has no such quantity connector.
         if (startingMatch?.definition.acceptsAmount && dottedDoseUnitAt(parts, index - 1) &&

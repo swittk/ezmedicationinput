@@ -9065,3 +9065,165 @@ describe("fronted constituents retain their administration boundaries", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("prepared dose temporal ownership", () => {
+  const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { QD: ["09:00"], BID: ["08:00", "20:00"] },
+      byFrequency: { "freq:1/d": ["09:00"], "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    ["Dissolve 1 tablet in water before meals BID", EventTiming["Before Meal"]],
+    ["Dissolve 1 tablet in water after meals BID", EventTiming["After Meal"]],
+    ["ละลาย 1 เม็ดในน้ำก่อนอาหาร วันละ 2 ครั้ง", EventTiming["Before Meal"]],
+    ["ละลาย 1 เม็ดในน้ำหลังอาหาร วันละ 2 ครั้ง", EventTiming["After Meal"]]
+  ])("retains the medication's whole meal relation: %s", (source, event) => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d", when: [event] });
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain(event === EventTiming["Before Meal"] ? "before food" : "after food");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    { source: "Dissolve 1 tablet in water at 8 am daily", clocks: ["08:00:00"], hours: ["08:00"] },
+    { source: "Dissolve 1 tablet in water at 8 am and 8 pm daily", clocks: ["08:00:00", "20:00:00"], hours: ["08:00", "20:00"] },
+    { source: "ละลาย 1 เม็ดในน้ำ เวลา 08:00 น. วันละ 1 ครั้ง", clocks: ["08:00:00"], hours: ["08:00"] }
+  ])("retains the selected clock rather than a frequency default: $source", fixture => {
+    const parsed = parseBatch(fixture.source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.timing?.repeat?.timeOfDay).toEqual(fixture.clocks);
+      const expected = ["2027-01-01", "2027-01-02"].flatMap(day => fixture.hours.map(hour => day + "T" + hour + ":00+00:00"));
+      expect(nextDueDoses(input, { ...timing, limit: expected.length })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: fixture.hours.length * 2, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("retains an explicit course duration without inventing its absent cadence", () => {
+    const parsed = parseBatch("Dissolve 1 tablet in water for 5 days");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: 5, code: "d" });
+      expect(row.timing?.repeat?.frequency).toBeUndefined();
+      expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: 5, durationUnit: FhirPeriodUnit.Day })).toThrow();
+    }
+  });
+
+  it.each([
+    "Dissolve 1 tablet in water and drink immediately BID",
+    "Dissolve 1 tablet in water and swallow immediately BID",
+    "Dissolve 1 tablet in water. Drink immediately BID",
+    "Dissolve 1 tablet in water; drink immediately BID",
+    "Dissolve 1 tablet in water BID. Drink immediately.",
+    "Dissolve 1 tablet in water BID; drink immediately",
+    "Dissolve 1 tablet in water, stir well, and drink immediately BID",
+    "ละลาย 1 เม็ดในน้ำ แล้วดื่มทันที วันละ 2 ครั้ง",
+    "ละลาย 1 เม็ดในน้ำ ดื่มทันที วันละ 2 ครั้ง",
+    "ละลาย 1 เม็ดในน้ำ วันละ 2 ครั้ง แล้วดื่มทันที",
+    "ละลาย 1 เม็ดในน้ำ วันละ 2 ครั้ง ดื่มทันที",
+    "ละลาย 1 เม็ดในน้ำ 100 มล. แล้วดื่มทันที วันละ 2 ครั้ง"
+  ])("keeps Immediate on the prepared use, without an extra STAT dose: %s", source => {
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.timing?.repeat?.when ?? []).not.toContain(EventTiming.Immediate);
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/\bimmediately\b/giu) ?? []).toHaveLength(1);
+      expect(th.match(/ทันที/gu) ?? []).toHaveLength(1);
+      expect(en).not.toContain("ทันที");
+      expect(th.toLowerCase()).not.toContain("immediately");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    "Mix 1 packet in water and drink immediately BID",
+    "ผสม 1 ซองในน้ำ แล้วดื่มทันที วันละ 2 ครั้ง",
+    "Dilute 5 mL in 100 mL water and drink immediately BID"
+  ])("retains non-dose preparation scope without fabricating a dose: %s", source => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect(course.stages[0].administrations[0].amounts).toBeUndefined();
+      expect(row.timing?.repeat?.when ?? []).not.toContain(EventTiming.Immediate);
+    }
+  });
+
+  it.each([
+    "Dissolve 1 tablet in water and drink 5 mL solution immediately BID",
+    "Dissolve 1 tablet in water and drink immediately at 10 am daily",
+    "Dissolve 1 tablet in water then wash hands then drink immediately BID",
+    "Dissolve 1 tablet in water daily for 2 days, then take 1 tablet immediately BID"
+  ])("keeps an independent or quantified use on its existing Immediate path: %s", source => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows.some(row => row.timing?.repeat?.when?.includes(EventTiming.Immediate))).toBe(true);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("preserves a complete selected provider nominal over its contained Time token", () => {
+    const frame = parseInstructionActions("Drink solution immediately", 0, { instructionConceptMap: {
+      "solution immediately": { code: "selected-solution", role: AdviceArgumentRole.Substance,
+        display: "Selected solution", coding: { system: "https://example.test/material", code: "SI" } }
+    } })[0];
+    expect(frame.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Substance,
+      text: "solution immediately", conceptId: "selected-solution",
+      coding: expect.objectContaining({ system: "https://example.test/material", code: "SI" }) }));
+    expect(frame.args.some(arg => arg.role === AdviceArgumentRole.Time)).toBe(false);
+  });
+
+  it("keeps a separately timed preparation distinct from its independently timed use", () => {
+    const parsed = parseBatch("Dissolve 1 tablet in water at 8 am then drink at 9 am daily");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect(row.timing?.repeat?.timeOfDay).toEqual(["09:00:00"]);
+      const preparation = course.stages[0].administrations[0].syntax?.instructionGraph?.actions
+        .find(frame => frame.predicate.lemma === "dissolve");
+      expect(preparation?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, normalized: "08:00:00"
+      }));
+    }
+  });
+
+  it.each(["Take 1 tablet immediately BID", "Drink 5 mL solution immediately BID"])(
+    "retains a true primary Immediate exactly once: %s", source => {
+      const parsed = parseBatch(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        expect(nextDueDoses(input, { ...timing, limit: 1 })).toEqual(["2027-01-01T00:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: source.startsWith("Drink") ? 25 : 5 });
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en.match(/\bimmediately\b/giu) ?? []).toHaveLength(1);
+        expect(th.match(/ทันที/gu) ?? []).toHaveLength(1);
+        expect(th.toLowerCase()).not.toContain("immediately");
+      }
+    });
+});

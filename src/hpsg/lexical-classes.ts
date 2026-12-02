@@ -1106,6 +1106,25 @@ export function parseClockToken<T extends LexToken>(
   };
 }
 
+/** The existing clock grammar together with its registered unit suffix. */
+export function parseClockAt<T extends LexToken>(
+  tokens: readonly T[], start: number, limit = tokens.length, consumed?: ReadonlySet<number>
+): { value: string; tokens: T[] } | undefined {
+  if (start >= limit) return undefined;
+  const clock = parseClockToken(tokens[start], start + 1 < limit ? tokens[start + 1] : undefined);
+  if (!clock) return undefined;
+  const cursor = start + clock.tokens.length;
+  for (const suffix of source.clockSuffixSequences) {
+    if (cursor + suffix.length > limit || !suffix.every((part, index) =>
+      !consumed?.has(tokens[cursor + index].index) &&
+      (tokens[cursor + index].original.toLowerCase() === part ||
+       normalizeTokenLower(tokens[cursor + index]) === part))) continue;
+    for (let index = cursor; index < cursor + suffix.length; index++) clock.tokens.push(tokens[index]);
+    break;
+  }
+  return clock;
+}
+
 export const BODY_SITE_SPATIAL_HEADS = setOf(source.bodySiteSpatialHeads);
 export const BODY_SITE_PARTITIVE_HEAD_LEMMAS: Readonly<Record<string, string>> = source.bodySitePartitiveHeadLemmas;
 export const BODY_SITE_ATTRIBUTIVE_LATERALITY = new Map<string, string>(objectEntries(source.bodySiteAttributiveLaterality));

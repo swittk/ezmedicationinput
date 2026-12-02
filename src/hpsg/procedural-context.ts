@@ -1,4 +1,4 @@
-import { parseInstructionActionProgram, type InstructionActionProgram } from "../instruction-action-parser";
+import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
 import {
   isSupplementalHydrationInstruction, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
 } from "../instruction-graph";
@@ -37,6 +37,30 @@ export function getProceduralFrames(
   return getProceduralActionProgram(context).frames;
 }
 
+
+/** A selected undosed use consumes the previously measured preparation.
+ * Cadence and punctuation between those selected actions do not create a
+ * second dose; an independent object, action, or opaque span still does. */
+export function isPreparedMedicationUse(context: HpsgClauseContext, frame: AdviceFrame): boolean {
+  if (!frame.args.length || frame.polarity === AdvicePolarity.Negate || frame.modality ||
+      frame.args.some(arg => arg.role !== AdviceArgumentRole.Time || !arg.span) ||
+      !frame.args.every(arg => context.tokens.some(token =>
+        arg.span!.start <= token.sourceStart && token.sourceEnd <= arg.span!.end &&
+        EVENT_TIMING_TOKENS[normalizeTokenLower(token)] === EventTiming.Immediate)) ||
+      !definitionCanRepresentPrimaryAdministration(frameActionDefinition(frame, context.options))) return false;
+  const program = getProceduralActionProgram(context);
+  let index = program.frames.indexOf(frame);
+  if (index < 0) return false;
+  while (--index >= 0) {
+    const prior = program.frames[index];
+    if (prior.span.end > frame.span.start || prior.polarity === AdvicePolarity.Negate || prior.modality ||
+        prior.predicate.semanticClass !== "prepare") return false;
+    if (!prior.args.some(arg => arg.quantity &&
+        (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Amount))) continue;
+    return !program.opaqueSpans?.some(span => prior.span.end <= span.start && span.end <= frame.span.start);
+  }
+  return false;
+}
 
 /** Exact nominal source ownership. A medication noun in some other argument
  * (e.g. an AFTER-taking activity) does not make the held object a drug dose. */
@@ -367,30 +391,22 @@ export function sourceRangeAttachmentClass(
   if (enclosing.polarity === AdvicePolarity.Negate || isConditionalAdviceFrame(context, enclosing) ||
       isFixedClockMealCounsel(context, enclosing, frames)) return "procedure";
   const definition = frameActionDefinition(enclosing, context.options);
-  // Immediate use of an already prepared dose is a local action qualifier,
-  // not an extra STAT administration. The cadence after that action remains
-  // outside its span; an independently quantified head keeps its own event.
-  if (definition && !definition.procedural &&
-      !enclosing.args.some(arg => arg.role === AdviceArgumentRole.Amount) &&
-      context.tokens.some(token => token.sourceStart <= start && end <= token.sourceEnd &&
-        EVENT_TIMING_TOKENS[normalizeTokenLower(token)] === EventTiming.Immediate)) {
-    let preparation: AdviceFrame | undefined;
-    for (const frame of frames) if (frame.span.end <= enclosing.span.start &&
-        (!preparation || frame.span.end > preparation.span.end)) preparation = frame;
-    if (preparation?.predicate.semanticClass === "prepare" &&
-        preparation.polarity !== AdvicePolarity.Negate && frameHasQuantifiedAmount(preparation) &&
-        frameActionDefinition(preparation, context.options)?.definesDose) {
-      let linked = false, complete = true;
-      for (const token of context.tokens) {
-        if (token.sourceStart < preparation.span.end || token.sourceEnd > enclosing.span.start) continue;
-        const surface = normalizeTokenLower(token);
-        if (ACTION_SEQUENCE_RELATION_SURFACES.has(surface) ||
-            coordinationConnectorKind(surface) === "conjunction") linked = true;
-        else if (surface !== ",") { complete = false; break; }
-      }
-      if (linked && complete) return "procedure";
-    }
-  }
+  // This is one selected use of the existing preparation, including its
+  // complete local Time argument, rather than a second STAT administration.
+  if (isPreparedMedicationUse(context, enclosing)) return "procedure";
+  // A trailing Time on a measured preparation belongs to the medication's
+  // ordinary event/clock composition. Its full argument stays in the frame.
+  if (definition?.semanticClass === "prepare" && !enclosing.modality &&
+      enclosing.args.some(arg => arg.quantity &&
+        (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Amount)) &&
+      enclosing.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span &&
+        start <= arg.span.start && end === arg.span.end &&
+        enclosing.args.every(other => !other.span || other.role === AdviceArgumentRole.Time ||
+          other.span.end <= arg.span!.start)) &&
+      !frames.some(other => other.span.start >= enclosing!.span.end &&
+        definitionCanRepresentPrimaryAdministration(frameActionDefinition(other, context.options)) &&
+        other.args.some(arg => arg.role === AdviceArgumentRole.Time) &&
+        !isPreparedMedicationUse(context, other))) return "administration";
   // A selected medication continuation keeps its registered Time daughter
   // available to ordinary HPSG event/clock composition. The complete course
   // valence already proves the target and Duration; a MealState is not Time.

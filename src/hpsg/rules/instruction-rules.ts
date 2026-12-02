@@ -18,7 +18,7 @@ import { composeLocalizedRecords } from "../../localization";
 import { withMedicationSourceI18n } from "../../locale-detection";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionEventRelationAt, isConditionalAdviceFrame, proceduralInstructionProgram } from "../procedural-context";
+import { getProceduralActionProgram, isPreparedMedicationUse, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionEventRelationAt, isConditionalAdviceFrame, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -163,7 +163,7 @@ function startsScheduledAdministration(context: HpsgClauseContext, index: number
 
 export function isProceduralInstructionFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {
   const definition = frameActionDefinition(frame, context.options);
-  const scopedDirective = frame.polarity === AdvicePolarity.Negate ||
+  const scopedDirective = isPreparedMedicationUse(context, frame) || frame.polarity === AdvicePolarity.Negate ||
     isConditionalAdviceFrame(context, frame) || definition?.safetyScopeTarget === true ||
     (definition?.procedural || isSupplementalHydrationInstruction(frame, true)) &&
       sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) === "procedure";
@@ -258,10 +258,10 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         : context.tokens.filter(token => directiveRange.start <= token.sourceStart && token.sourceEnd <= directiveRange.end);
       if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
       if (frameStart > start) tokens = [...context.tokens.slice(start, frameStart), ...tokens];
-      // Keep a selected course Time as an ordinary event/clock daughter.
+      // Keep a selected course or preparation Time as an ordinary event/clock daughter.
       // The instruction retains its complete authored frame/text, while its
       // head tokens no longer hide the independently scoped temporal sign.
-      if (frame.predicate.semanticClass === "course") for (const argument of frame.args) {
+      if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare") for (const argument of frame.args) {
         if (argument.role !== AdviceArgumentRole.Time || !argument.span || !argument.relation) continue;
         const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
         const relation = tokens[nominalStart - 1];
