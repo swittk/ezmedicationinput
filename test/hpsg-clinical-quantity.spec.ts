@@ -8880,3 +8880,93 @@ describe("complete divided-dose constituents retain cardinality and source", () 
     }
   });
 });
+
+
+describe("typed medication limits keep selected constituent ownership", () => {
+  const views = (source: string) => {
+    const parsed = parsePublicSig(source);
+    return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  };
+  const dueOptions = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
+
+  it.each([
+    ["4 mg/24h", "mg"], ["4 mg/24 h", "mg"], ["4 mg per 24 hours", "mg"], ["4 mL/24h", "mL"]
+  ])("preserves the complete quantity ceiling without an administered amount: %s", (quantity, unit) => {
+    const source = "Give max " + quantity + " as needed for pain";
+    for (const input of views(source)) {
+      const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate).toBeUndefined();
+      expect(rows[0].maxDosePerPeriod).toMatchObject([{
+        numerator: { value: 4, unit }, denominator: { value: 24, code: "h" }
+      }]);
+      expect(rows[0].asNeeded).toBe(true);
+      expect(rows[0].asNeededFor?.[0].coding?.[0]).toMatchObject({ code: "22253000", display: "Pain" });
+      expect(course.stages[0].administrations[0].limits).toMatchObject([
+        { scope: "period", amount: { value: 4, unit }, period: { value: 24, unit: "h" } }
+      ]);
+      expect(nextDueDoses(input, dueOptions)).toEqual([]);
+      expect(course.instruction).toBe(source);
+    }
+  });
+
+  it("keeps the same selected quantity ownership for a per-administration limit", () => {
+    const source = "Give max 4 mg/dose as needed for pain";
+    for (const input of views(source)) {
+      const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate).toBeUndefined();
+      expect(row.maxDosePerAdministration).toMatchObject({ value: 4, unit: "mg" });
+      expect(row.maxDosePerPeriod).toBeUndefined();
+      expect(course.stages[0].administrations[0].limits).toMatchObject([
+        { scope: "administration", amount: { value: 4, unit: "mg" } }
+      ]);
+      expect(nextDueDoses(input, dueOptions)).toEqual([]);
+      expect(course.instruction).toBe(source);
+    }
+  });
+
+  it("keeps an occurrence ceiling separate from a prescribed frequency", () => {
+    const source = "Give max 4 doses/day as needed for pain";
+    for (const input of views(source)) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.amounts?.length ?? 0).toBe(0);
+      expect(member.limits).toBeUndefined();
+      expect(member.schedule?.recurrence?.occurrenceCap).toEqual({ max: 4, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(nextDueDoses(input, dueOptions)).toEqual([]);
+      expect(course.instruction).toBe(source);
+    }
+  });
+
+  it.each(["Do not give max 4 mg/24h", "If rash develops, give max 4 mg/24h"])(
+    "does not release a scoped instruction as an unconditional medication cap: %s", source => {
+      for (const input of views(source)) {
+        const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+        expect(rows.every(row => !row.maxDosePerPeriod && !row.maxDosePerAdministration && !row.doseAndRate)).toBe(true);
+        expect(nextDueDoses(input, dueOptions)).toEqual([]);
+        expect(course.instruction).toBe(source);
+      }
+    });
+
+  it("retains a real procedural occurrence ceiling outside the medication schedule", () => {
+    const source = "Take 1 tablet daily, wash hands max 4 times/day";
+    for (const input of views(source)) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+      expect(member.limits).toBeUndefined();
+      expect(course.instruction).toBe(source);
+    }
+  });
+
+  it("retains the independent comparative infusion-rate owner", () => {
+    for (const input of views("Infuse IV at no more than 4 mg/h for 2 hours")) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.doseAndRate?.[0].rateQuantity).toMatchObject({ value: 4, unit: "mg/h" });
+      expect(getQuantityComparator(row.doseAndRate?.[0].rateQuantity)).toBe("<=");
+      expect(row.maxDosePerPeriod).toBeUndefined();
+      expect(row.timing?.repeat).toMatchObject({ count: 1, duration: 2, durationUnit: "h" });
+    }
+  });
+});

@@ -531,7 +531,7 @@ export function sourceRangeAttachmentClass(
   // a word inside the remaining noun cannot independently schedule the dose.
   // An unresolved temporal complement or a nominal overlapping the selected
   // medication Amount is not proof of an unmeasured procedural object. A typed
-  // HPSG quantity or site likewise takes precedence over this untyped nominal fallback.
+  // HPSG quantity, site or limit likewise takes precedence over this untyped nominal fallback.
   if (!selectedNominal && enclosing.args.some(arg => {
     if (arg.role !== AdviceArgumentRole.Object || arg.quantity ||
         relationHasGrammarFeature(arg.relation, "timeComplement") ||

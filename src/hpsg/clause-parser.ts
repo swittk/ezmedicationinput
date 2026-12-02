@@ -91,7 +91,9 @@ function withScopeRequirements(
           )) merged.push(requirement);
         }
         const attachmentClass = sourceRangeAttachmentClass(
-          context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site),
+          context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site ||
+            sign.synsem.head.schedule?.maxDosePerPeriod?.length ||
+            sign.synsem.head.schedule?.maxDosePerAdministration?.length || sign.synsem.head.schedule?.occurrenceCap),
           sign.synsem.head.schedule?.phaseStartReference === "treatment-day-start");
         if (sign.synsem.head.schedule && attachmentClass === "administration" && sign.tokens.length > 1) {
           const owned = context.clinicalCache.scheduleTokenIndices ??= new Set<number>();
