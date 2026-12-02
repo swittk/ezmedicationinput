@@ -800,7 +800,7 @@ export function symptomOnsetPrnRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
-function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
+function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.prn", (context, start) => {
     const lead = tokensAvailable(context, start, 1)?.[0];
     if (!lead) {
@@ -824,7 +824,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (contextualLead) {
       if (
         previousTokensEndNegatedDirectivePrefix(context, start) ||
-        conditionalAdviceOwnerAt(context, start)
+        requireConditionalOwner && conditionalAdviceOwnerAt(context, start)
       ) {
         return [];
       }
@@ -842,7 +842,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (
         previousTokensEndNegatedDirectivePrefix(context, start) ||
         conditionalLeadBelongsToSafetyActionBefore(context, start) ||
-        conditionalAdviceOwnerAt(context, start)
+        requireConditionalOwner && conditionalAdviceOwnerAt(context, start)
       ) {
         return [];
       }
@@ -995,6 +995,22 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
 }
 
 const PRN_LEXICAL_RULE = createPrnLexicalRule();
+const PRN_NOMINAL_RULE = createPrnLexicalRule(false);
+
+/** A complete PRN daughter before an independently typed maximum supplies
+ * its lexical ownership before the later conditional target is selected. */
+export function prnEndsBeforeMaximum(context: HpsgClauseContext, start: number, maximumStart: number): boolean {
+  const signs = context.clinicalCache.prnLookahead?.get(start) ?? PRN_NOMINAL_RULE.match(context, start);
+  const complete = signs.some(sign => {
+    const requests = sign.synsem.valence.prn?.lookupRequests;
+    return Boolean(requests?.length && requests.every(request =>
+      isKnownPrnReasonText(context, request.text) ||
+      request.headCanonical && request.locativeSiteCoding?.code && isKnownPrnReasonText(context, request.headCanonical)) &&
+      sign.tokens[sign.tokens.length - 1].sourceEnd <= maximumStart);
+  });
+  if (complete) (context.clinicalCache.prnLookahead ??= new Map()).set(start, signs);
+  return complete;
+}
 
 /** Share a PRN daughter requested before chart admission by scope ownership. */
 export function prnAt(context: HpsgClauseContext, start: number): HpsgSign[] {

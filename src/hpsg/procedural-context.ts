@@ -6,13 +6,14 @@ import { AdviceArgumentRole, AdvicePolarity, EventTiming, type AdviceFrame } fro
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import { ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
-import { medicationGuardForContext, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
+import { medicationGuardForContext, maximumCountLeadAt, maximumDosePerPeriodAt, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
 import { guardHasMeasurement, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
 import { dottedDoseUnitAt } from "../lexer/lex";
-import { MEAL_TIMING_BY_RELATION, coordinationConnectorKind } from "./lexical-classes";
+import { MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
-import { isScheduleLead } from "./rules/timing-rules";
+import { isScheduleLead, maximumOccurrenceAt, isIndependentMaximum } from "./rules/timing-rules";
+import { prnEndsBeforeMaximum } from "./rules/prn-rules";
 
 const PROCEDURAL_FRAME_CACHE = new WeakMap<object, InstructionActionProgram>();
 
@@ -89,6 +90,27 @@ export function instructionActionsAreSequenced(
     token.sourceEnd <= endSource && ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(token)));
 }
 
+/** An independent typed maximum closes the same conditional source scope
+ * as a hard clause boundary. Incomplete and predicate-owned counts do not. */
+export function hasConditionalAdviceBoundary(
+  context: HpsgClauseContext, start: number, end: number, predicateEnd = start, prnStart?: number
+): boolean {
+  for (let index = 0; index < context.limit; index++) {
+    const token = context.tokens[index];
+    if (token.sourceEnd > end) break;
+    if (token.sourceStart < start) continue;
+    if (/^[;.!?]$/u.test(token.original)) return true;
+    if (token.sourceStart < predicateEnd || !MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(token))) continue;
+    const head = maximumCountLeadAt(context, index);
+    const maximum = head && (maximumDosePerPeriodAt(context, index, head) ?? maximumOccurrenceAt(context, index, head));
+    if (!maximum || maximum.tokens[maximum.tokens.length - 1].sourceEnd > end) continue;
+    if (isIndependentMaximum(context, index, maximum)) return true;
+    if (prnStart !== undefined && isIndependentMaximum(context, index, maximum, "prn", end) &&
+        prnEndsBeforeMaximum(context, prnStart, token.sourceStart)) return true;
+  }
+  return false;
+}
+
 /** Compose the consecutive action daughters selected by one fronted condition. */
 export function proceduralInstructionProgram(
   context: HpsgClauseContext, firstTargetIndex: number, frames: AdviceFrame[], end = context.state.input.length
@@ -99,7 +121,7 @@ export function proceduralInstructionProgram(
     const next = frames[index];
     if (next.span.start >= end) break;
     const gap = context.state.input.slice(previous.span.end, next.span.start);
-    if (/[.!?;]/u.test(gap) ||
+    if (/[.!?;]/u.test(gap) || hasConditionalAdviceBoundary(context, previous.span.end, next.span.start) ||
         !instructionActionsAreSequenced(context, previous.span.end, next.span.start)) break;
     result.push(next);
     previous = next;
@@ -206,8 +228,7 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     const measuredFollowUp = frame && hasMeasuredFirstAdministrationReference(frame);
     const following = !frame || measuredFollowUp ? frames.find(candidate => candidate.span.start >= predicateEnd &&
       (!ownsGuardMarker || !guard.alternative || candidate.span.start < guard.alternative.start) &&
-      !context.tokens.some(boundary => boundary.sourceStart >= token.sourceEnd &&
-        boundary.sourceEnd <= candidate.span.start && /^[;.!?]$/u.test(boundary.original))) : undefined;
+      !hasConditionalAdviceBoundary(context, token.sourceEnd, candidate.span.start, predicateEnd, token.index)) : undefined;
     // A delimited consequent still owns a fronted condition, even when a
     // measured follow-up precedes the complete conditional instruction.
     if (measuredFollowUp && following &&
@@ -221,8 +242,7 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
         actionFrameHasEmbeddedModal(context.tokens, frame, context.options))) {
       const antecedent = frame;
       const following = frames.find(candidate => candidate.span.start >= antecedent.span.end &&
-        !context.tokens.some(boundary => boundary.sourceStart >= antecedent.span.start &&
-          boundary.sourceEnd <= candidate.span.start && /^[;.!?]$/u.test(boundary.original)));
+        !hasConditionalAdviceBoundary(context, antecedent.span.start, candidate.span.start, predicateEnd, token.index));
       if (following && instructionActionsAreSequenced(context, antecedent.span.start, following.span.start)) frame = following;
     }
     if (!frame) continue;

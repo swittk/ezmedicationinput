@@ -1352,3 +1352,65 @@ describe("selected measured follow-up qualifiers remain local", () => {
     }
   });
 });
+
+
+describe("complete maximum separates PRN from later advice", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    "Take 1 tablet q6h when in pain do not exceed 4 tablets per day avoid alcohol",
+    "Take 1 tablet q4h when in pain, maximum 4 tablets per day, avoid alcohol",
+    "รับประทาน 1 เม็ด ทุก 6 ชั่วโมง เมื่อปวด ไม่เกิน 4 เม็ดต่อวัน ห้ามดื่มแอลกอฮอล์",
+    "รับประทาน 1 เม็ด ทุก 6 ชั่วโมง เมื่อปวด, ไม่เกิน 4 เม็ดต่อวัน, ห้ามดื่มแอลกอฮอล์",
+    "รับประทาน 1 เม็ด ทุก 6 ชั่วโมง เมื่อปวด; ไม่เกิน 4 เม็ดต่อวัน; ห้ามดื่มแอลกอฮอล์",
+    "Take 1 tablet q6h prn pain do not exceed 4 tablets per day avoid alcohol",
+    "Take 1 tablet q6h when in pain max 4 tablets per day"
+  ])("retains the independently typed PRN and maximum: %s", source => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0], row = projectCanonicalCourse(course).fhir[0];
+      expect(member.asNeeded).toBe(true);
+      expect(member.predicate).toBeUndefined();
+      expect(row.asNeededFor?.[0]?.coding?.[0]?.code).toBe("22253000");
+      expect(row.maxDosePerPeriod).toMatchObject([{
+        numerator: { value: 4, unit: "tab" }, denominator: { value: 1, code: "d" }
+      }]);
+      // An authored PRN cadence still supplies eligible opportunities; it
+      // does not claim that each optional administration is actually taken.
+      const step = source.includes("q4h") ? 4 : 6;
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual(Array.from({ length: 4 }, (_, index) =>
+        `2027-01-01T${String(index * step).padStart(2, "0")}:00:00+00:00`));
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(4);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(/as needed for (?:in )?pain/u);
+      expect(en).toContain("max per period: 4 tab / 1 d");
+      if (!source.endsWith("per day")) expect(en.toLowerCase()).toContain("alcohol");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    "Take 1 tablet q6h max 4 tablets per day; avoid alcohol if nauseated",
+    "Take 1 tablet q6h max 4 tablets per day; when in pain, avoid alcohol",
+    "Take 1 tablet q6h max 4 tablets per day avoid alcohol"
+  ])("keeps an independently governed warning off the standing dose: %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.asNeeded).not.toBe(true);
+      expect(member.predicate).toBeUndefined();
+      expect(projectCanonicalCourse(course).fhir[0].maxDosePerPeriod).toMatchObject([{
+        numerator: { value: 4, unit: "tab" }, denominator: { value: 1, code: "d" }
+      }]);
+      expect(nextDueDoses(input, { ...query, limit: 4, evaluateCondition: () => false })).toEqual([
+        "2027-01-01T00:00:00+00:00", "2027-01-01T06:00:00+00:00",
+        "2027-01-01T12:00:00+00:00", "2027-01-01T18:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(4);
+    }
+  });
+});

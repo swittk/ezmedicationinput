@@ -497,7 +497,7 @@ function maximumTokensAvailable(context: QuantityLexicalContext, start: number, 
 /** A maximum head owns its leading separators and coordinated attachment. */
 export function maximumCountLeadAt(
   context: QuantityLexicalContext, start: number, firstLower?: string
-): { tokens: Token[]; headStart: number } | undefined {
+): { tokens: Token[]; headStart: number; comparative: boolean } | undefined {
   let headStart = start;
   while (context.tokens[headStart]) {
     const token = context.tokens[headStart], following = context.tokens[headStart + 1];
@@ -515,7 +515,10 @@ export function maximumCountLeadAt(
     const tokens = maximumTokensAvailable(context, headStart, parts.length);
     if (!tokens) continue;
     if (tokens.every((candidate, offset) => offset === 0 || normalizeTokenLower(candidate) === parts[offset])) {
-      return { tokens, headStart };
+      const comparative = (DOSE_COMPARATOR_PREFIXES.get(lower) ?? []).some(candidate =>
+        candidate.comparator === "<=" && candidate.words.length === tokens.length &&
+        candidate.words.every((word, index) => normalizeTokenLower(tokens[index]) === word));
+      return { tokens, headStart, comparative };
     }
   }
   return undefined;
@@ -644,10 +647,7 @@ export function maximumDosePerPeriodAt(
   rateDenominator: boolean;
 } | undefined {
   if (!maximumHead) return undefined;
-  const { tokens: lead, headStart } = maximumHead;
-  const comparative = (DOSE_COMPARATOR_PREFIXES.get(normalizeTokenLower(lead[0])) ?? []).some(candidate =>
-    candidate.comparator === "<=" && candidate.words.length === lead.length &&
-    candidate.words.every((word, index) => normalizeTokenLower(lead[index]) === word));
+  const { headStart, comparative } = maximumHead;
 
   let cursor = maximumCountValueIndex(context, maximumHead);
   const matched = context.tokens.slice(headStart, cursor);

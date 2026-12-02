@@ -791,7 +791,7 @@ function exactCountCardinalValue(token: Token | undefined): number | undefined {
 export function maximumOccurrenceAt(
   context: Parameters<typeof maximumCountLeadAt>[0], start: number,
   lead = maximumCountLeadAt(context, start)
-): { tokens: Token[]; headStart: number; count: number; occurrenceScope: "generic" | "medication";
+): { tokens: Token[]; headStart: number; count: number; occurrenceScope: "generic" | "medication"; comparative: boolean;
   period?: NonNullable<ReturnType<typeof maximumDosePeriodAt>> } | undefined {
   if (!lead) return undefined;
   const valueIndex = maximumCountValueIndex(context, lead);
@@ -808,7 +808,7 @@ export function maximumOccurrenceAt(
   const countTokens = explicitOccurrence ? [valueToken, occurrenceToken] : [valueToken];
   const period = compact?.period ?? maximumDosePeriodAt(context, valueIndex + countTokens.length);
   return { tokens: [...context.tokens.slice(lead.headStart, valueIndex), ...countTokens, ...(period?.tokens ?? [])],
-    headStart: lead.headStart, count,
+    headStart: lead.headStart, count, comparative: lead.comparative,
     occurrenceScope: fusedCount !== undefined && !explicitOccurrence ||
       explicitOccurrence && FREQUENCY_TIMES_WORDS.has(compact?.unitSurface ?? occurrenceSurface!)
       ? "generic" : "medication",
@@ -827,9 +827,9 @@ export type MaximumPredicateScope = "unresolved" | "condition" | "measurement" |
 export function isIndependentMaximum(
   context: Parameters<typeof maximumCountLeadAt>[0], start: number,
   maximum: NonNullable<ReturnType<typeof maximumOccurrenceAt> | ReturnType<typeof maximumDosePerPeriodAt>>,
-  predicateScope: MaximumPredicateScope = "unresolved"
+  predicateScope: MaximumPredicateScope = "unresolved", endSource?: number
 ): boolean {
-  if (MAXIMUM_COUNT_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[maximum.headStart])) ||
+  if (!maximum.comparative || MAXIMUM_COUNT_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[maximum.headStart])) ||
       context.tokens.slice(start, maximum.headStart).some(token =>
         INSTRUCTION_LEADING_SEPARATORS.has(token.original))) return true;
   // Generic occurrences can qualify a condition's episodes. A medication
@@ -839,8 +839,8 @@ export function isIndependentMaximum(
       predicateScope === "condition") return false;
   const nextIndex = maximum.headStart + maximum.tokens.length;
   const next = nextIndex < (context.limit ?? context.tokens.length) ? context.tokens[nextIndex] : undefined;
-  return !next || isPunctuation(normalizeTokenLower(next)) ||
-    coordinationConnectorKind(next.original) !== "unknown";
+  return !next || endSource !== undefined && next.sourceStart >= endSource ||
+    isPunctuation(normalizeTokenLower(next)) || coordinationConnectorKind(next.original) !== "unknown";
 }
 
 function frequencyRangeConnector(token: Token | undefined): boolean {
