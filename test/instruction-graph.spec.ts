@@ -11452,6 +11452,49 @@ describe("selected condition source authority", () => {
     expect(graph.relations).toContainEqual(expect.objectContaining({
       kind: AdviceRelation.Unless, toActionIndex: 0, text: ", unless dizzy,"
     }));
+    for (const retained of [graph, parseInstructionGraphExtension(JSON.parse(JSON.stringify(
+      [buildInstructionGraphExtension(graph)!])))!]) {
+      expect(retained.opaqueSpans).toBeUndefined();
+      expect(retained.coverage).toMatchObject({ complete: true, ratio: 1, opaqueCharacters: 0 });
+      const text = realizeInstructionGraph(retained, "en");
+      expect(text.match(/if pain/giu) ?? []).toHaveLength(1);
+      expect(text.match(/unless dizzy/giu) ?? []).toHaveLength(1);
+    }
+
+  });
+
+
+  it("retains only genuinely unknown residual text between selected condition spans", () => {
+    const sourceText = "if pain, amber signal, if dizzy, stop use";
+    const stop = frameAt(sourceText, "stop use", "stop");
+    const graph: CanonicalInstructionGraph = { sourceText, actions: [stop],
+      relations: [conditionAt(sourceText, "if pain", 0), conditionAt(sourceText, "if dizzy", 0)],
+      opaqueSpans: [{ text: sourceText.slice(0, stop.span.start), start: 0, end: stop.span.start }] };
+    refreshInstructionGraphDerivedState(graph);
+    const start = sourceText.indexOf("amber signal");
+    for (const retained of [graph, parseInstructionGraphExtension(JSON.parse(JSON.stringify(
+      [buildInstructionGraphExtension(graph)!])))!]) {
+      expect(retained.opaqueSpans).toEqual([{ text: "amber signal", start, end: start + "amber signal".length }]);
+      expect(retained.coverage).toMatchObject({ complete: false, opaqueCharacters: "amber signal".length });
+      const text = realizeInstructionGraph(retained, "en");
+      expect(text.match(/if pain/giu) ?? []).toHaveLength(1);
+      expect(text.match(/if dizzy/giu) ?? []).toHaveLength(1);
+      expect(text.match(/amber signal/giu) ?? []).toHaveLength(1);
+    }
+    const before = JSON.stringify(graph);
+    refreshInstructionGraphDerivedState(graph);
+    expect(JSON.stringify(graph)).toBe(before);
+  });
+
+  it.each([undefined, { start: 0, end: 0 }])("does not erase opaque source for an unlocated imported condition %s", span => {
+    const sourceText = "amber signal, stop use";
+    const stop = frameAt(sourceText, "stop use", "stop");
+    const opaque = { text: sourceText.slice(0, stop.span.start), start: 0, end: stop.span.start };
+    const graph: CanonicalInstructionGraph = { sourceText, actions: [stop], opaqueSpans: [opaque],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if pain", span }] };
+    refreshInstructionGraphDerivedState(graph);
+    expect(graph.opaqueSpans).toEqual([opaque]);
+    expect(graph.coverage?.complete).toBe(false);
   });
 
   it("retains the existing opaque fallback when no selected owner is available", () => {

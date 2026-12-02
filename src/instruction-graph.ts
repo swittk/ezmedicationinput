@@ -949,10 +949,29 @@ export function refreshInstructionGraphDerivedState(
     )) relations.push(relation);
   }
   graph.relations = relations.length ? relations : undefined;
-  const relationOwnedOpaque = (span: CanonicalSourceSpan): boolean => relations.some((relation) =>
-    Boolean(relation.span && relation.span.start <= span.start && span.end <= relation.span.end)
-  );
-  const remainingOpaqueSpans = opaqueSpans.filter((span) => !relationOwnedOpaque(span));
+  let remainingOpaqueSpans = opaqueSpans;
+  if (opaqueSpans.length) {
+    const owned: TextRange[] = [];
+    for (const relation of relations) {
+      if (availableInstructionSourceSpan(relation.span, graph.sourceText.length)) owned.push(relation.span);
+    }
+    if (owned.length) {
+      remainingOpaqueSpans = [];
+      for (const opaque of opaqueSpans) {
+        // Several selected/derived relations may jointly own one opaque span.
+        // Reuse source subtraction so only genuinely unknown fragments remain.
+        const fragments = uncoveredSourceRanges(opaque, owned);
+        if (fragments.length === 1 && fragments[0] === opaque) {
+          remainingOpaqueSpans.push(opaque);
+          continue;
+        }
+        for (const fragment of fragments) {
+          const residual = trimOpaqueSpan(graph.sourceText, fragment.start, fragment.end);
+          if (residual) pushOpaqueSpan(remainingOpaqueSpans, residual);
+        }
+      }
+    }
+  }
   graph.opaqueSpans = remainingOpaqueSpans.length ? remainingOpaqueSpans : undefined;
   graph.coverage = buildInstructionCoverage(graph.actions, relations, remainingOpaqueSpans);
 }
