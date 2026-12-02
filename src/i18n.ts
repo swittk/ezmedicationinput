@@ -1609,11 +1609,16 @@ function formatSiteThai(
   const baseTranslation = selectedLaterality
     ? THAI_SITE_DEFINITION_TRANSLATIONS[selectedLaterality.baseText] ?? THAI_SITE_TRANSLATIONS[selectedLaterality.baseText]
     : undefined;
-  // A stock translation of the unqualified anatomy leaves the typed side to
-  // this owner. Complete or opaque authored translations retain priority.
+  // A stock translation of the unqualified anatomy leaves typed nominal
+  // modifiers to this owner. Complete or opaque authored wording retains priority.
   const selectedSuffix = selectedLaterality?.localeSuffixes.th?.[0] ?? "";
-  const selectedTranslation = authoredTranslation && baseTranslation === authoredTranslation && selectedLaterality &&
-    !authoredTranslation.endsWith(selectedSuffix) ? authoredTranslation + selectedSuffix : authoredTranslation;
+  const nominalBaseTranslation = resolvedSite?.nominalModifiers?.length
+    ? THAI_SITE_DEFINITION_TRANSLATIONS[resolvedSite.resolutionCanonical] ??
+      THAI_SITE_TRANSLATIONS[resolvedSite.resolutionCanonical] : undefined;
+  const selectedTranslation = authoredTranslation && nominalBaseTranslation === authoredTranslation
+    ? applyBodySiteNominalModifiersThai(authoredTranslation, resolvedSite?.nominalModifiers)
+    : authoredTranslation && baseTranslation === authoredTranslation && selectedLaterality &&
+      !authoredTranslation.endsWith(selectedSuffix) ? authoredTranslation + selectedSuffix : authoredTranslation;
   const perTarget = perTargetSiteThai(clause);
   const translated = perTarget ?? structuralTranslation ??
     selectedTranslation ?? (text

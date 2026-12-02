@@ -712,6 +712,11 @@ export function instructionGraphPreparationOwnsDose(
   return Boolean(owner && owner.action.span.end <= primary.start);
 }
 
+function hasUnchangedDefaultDose(dose: CanonicalDoseExpr | undefined): boolean {
+  return Boolean(dose?.defaulted && dose.value === 1 && dose.unit === dose.defaultedUnit &&
+    !dose.range && !dose.comparator && dose.sourceDoseVerified !== false);
+}
+
 /** Whole-source replay and action realization have the same amount owner.
  * Unrelated later-stage Amounts are not evidence the canonical dose changed. */
 export function instructionGraphSourceConflictsWithDose(
@@ -726,8 +731,7 @@ export function instructionGraphSourceConflictsWithDose(
   if (dose.sourceDoseVerified === false) return true;
   // The single-dose default is precisely one discrete unit. Changing that
   // amount does not inherit permission to replay the old amountless wording.
-  if (dose.defaulted && dose.value === 1 && dose.unit === dose.defaultedUnit &&
-      !dose.range && !dose.comparator) return false;
+  if (hasUnchangedDefaultDose(dose)) return false;
   const owner = primaryDoseAmountOwner(graph, clause, options);
   if (!owner) {
     // HPSG primary-dose facts need not be repeated in auxiliary actions.
@@ -795,7 +799,8 @@ export function instructionGraphRoundTripPrimaryAction(
   const conflictingAmount = primaryAmountConflicts(amount, clause.dose,
     !clause.dose && clause.sourceProjectionVerified === false);
   return !conflictingAmount && (!clause.method || actionMatchesCanonicalMethod(action, clause)) &&
-    (hasLocalRelation || hasRichArgument) ? action : undefined;
+    (hasLocalRelation || hasRichArgument || !amount && hasUnchangedDefaultDose(clause.dose))
+      ? action : undefined;
 }
 
 export function instructionGraphPrimarySiteRelation(

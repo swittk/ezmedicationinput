@@ -3314,3 +3314,60 @@ describe("typed dose-led procedural ownership", () => {
     expect(JSON.stringify(parsed)).toBe(before);
   });
 });
+
+
+describe("selected Thai nominal modifier ownership", () => {
+  it.each([
+    ["thigh", "แต่ละต้นขา"], ["arm", "แต่ละแขน"],
+    ["shoulder", "แต่ละไหล่"], ["cheek", "แต่ละแก้ม"],
+    ["knee", "แต่ละเข่า"], ["buttock", "แต่ละสะโพก"]
+  ])("retains the per-site nominal for each %s in native and fresh wire input", (site, thai) => {
+    const parsed = parseSig("Apply 1 pump to each " + site + " daily");
+    const before = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const original = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        expect(normalized(input, "en", style)).toContain("each " + site);
+        const th = normalized(input, "th", style);
+        expect(th).toContain(thai);
+        expect(th.split("แต่ละ")).toHaveLength(2);
+      }
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(projected.fhir[0].site?.text).toBe("each " + site);
+      expect(projected.fhir[0].doseAndRate![0].doseQuantity).toMatchObject({ value: 1 });
+      expect(JSON.stringify(input)).toBe(original);
+    }
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+
+  it.each([
+    { site: "each thigh", code: "68367000", stock: "ต้นขา", wording: "ต้นขา", expected: "แต่ละต้นขา" },
+    { site: "each arm", code: "40983000", stock: "แขน", wording: "แขน", expected: "แต่ละแขน" },
+    { site: "each thigh", code: "68367000", stock: "ต้นขา", wording: "แต่ละต้นขา", expected: "แต่ละต้นขา" },
+    { site: "each arm", code: "40983000", stock: "แขน", wording: "บริเวณที่แพทย์ระบุ", expected: "บริเวณที่แพทย์ระบุ" }
+  ])("composes only the stock unqualified translation: $site / $wording", fixture => {
+    const concept = { text: fixture.site,
+      coding: [{ system: SNOMED, code: fixture.code,
+        _display: buildTranslationPrimitiveElement({ th: fixture.stock }) }],
+      _text: buildTranslationPrimitiveElement({ th: fixture.wording })
+    };
+    const doseAndRate = [{ doseQuantity: { value: 1, unit: "pump" } }];
+    const route = { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] };
+    const timing = { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } };
+    const r5 = { doseAndRate, route, timing, site: concept };
+    const r6 = wire({ doseAndRate, route, timing, site: { concept } });
+    for (const input of [r5, r6, importCanonicalCourse(r5), importCanonicalCourse(r6)]) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        expect(normalized(input, "en", style)).toContain(fixture.site);
+        const th = normalized(input, "th", style);
+        expect(th).toContain(fixture.expected);
+        expect(th.split("แต่ละ")).toHaveLength(fixture.expected.startsWith("แต่ละ") ? 2 : 1);
+      }
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(projected.fhir[0].site).toEqual(concept);
+      expect(projected.fhirNext.step[0].component[0].site).toEqual({ concept });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

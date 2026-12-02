@@ -4541,6 +4541,21 @@ describe("R5 source dose identity after live edits", () => {
     );
     expect(changedUnitText).not.toBe(source);
     expect(changedUnitText).toMatch(/(?<![\w.+-])(?:1|one)\s+drop\b/iu);
+    for (const invalidated of [
+      { ...clause, dose: { ...clause.dose!, sourceDoseVerified: false } },
+      { ...clause, sourceProjectionVerified: false },
+      { ...clause, instructionGraph: { ...clause.instructionGraph!, sourceProjectionVerified: false } }
+    ]) {
+      expect(instructionGraphSourceConflictsWithDose(invalidated)).toBe(true);
+      const invalidatedText = formatCanonicalClause(
+        invalidated, "long", resolveSigLocalization("en"), { realizationMode: "roundtrip" }
+      );
+      expect(invalidatedText).not.toBe(source);
+      expect(invalidatedText).toContain("Mix with water");
+      expect(invalidatedText).toMatch(/(?<![\w.+-])(?:1|one)\s+tablet\b/iu);
+    }
+    expect(clause.dose).toMatchObject({ value: 1, defaulted: true, defaultedUnit: "tab" });
+    expect(clause.instructionGraph?.sourceText).toBe(source);
   });
 });
 
