@@ -3519,3 +3519,59 @@ describe("dose-led events beside complete procedural sites", () => {
     expect(opaque.args.some(argument => argument.text.includes("marked crease") && argument.text.includes("1 pump"))).toBe(true);
   });
 });
+
+describe("qualified anatomy beside stock Thai primitive translations", () => {
+  it.each([
+    { site: "left upper arm", code: "40983000", stock: "แขน", expected: "ต้นแขนซ้าย" },
+    { site: "right upper arm", code: "40983000", stock: "แขน", expected: "ต้นแขนขวา" },
+    { site: "each upper arm", code: "40983000", stock: "แขน", expected: "แต่ละต้นแขน" },
+    { site: "both thighs", code: "68367000", stock: "ต้นขา", expected: "ต้นขาทั้งสองข้าง" },
+    { site: "each eye", code: "81745000", stock: "ตา", expected: "ตาทั้งสองข้าง" },
+    { site: "each eye", code: "81745001", stock: "ตา", expected: "ตาทั้งสองข้าง" },
+    { site: "each affected thigh", code: "68367000", stock: "ต้นขา", expected: "each affected thigh" }
+  ])("preserves all site modifiers for $site / $code", fixture => {
+    for (const wording of [fixture.stock, fixture.expected, "บริเวณที่แพทย์ระบุ"]) {
+      const concept = { text: fixture.site, coding: [{ system: SNOMED, code: fixture.code }],
+        _text: buildTranslationPrimitiveElement({ th: wording }) };
+      const doseAndRate = [{ doseQuantity: { value: 1, unit: fixture.site === "each eye" ? "drop" : "pump" } }];
+      const route = { coding: [{ system: SNOMED,
+        code: fixture.site === "each eye" ? RouteCode["Ophthalmic route"] : RouteCode["Topical route"] }] };
+      const timing = { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } };
+      const r5 = { doseAndRate, route, timing, site: concept };
+      const r6 = wire({ doseAndRate, route, timing, site: { concept } });
+      const expected = wording === fixture.stock ? fixture.expected : wording;
+      for (const input of [r5, r6, importCanonicalCourse(r5), importCanonicalCourse(r6)]) {
+        const before = JSON.stringify(input);
+        for (const style of ["short", "long"] as const) {
+          const th = normalized(input, "th", style);
+          expect(th).toContain(expected);
+          expect(th.split(expected)).toHaveLength(2);
+        }
+        const projected = projectCanonicalCourse(importCanonicalCourse(input));
+        expect(projected.fhir[0].site).toEqual(concept);
+        expect(projected.fhirNext.step[0].component[0].site).toEqual({ concept });
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  });
+
+  it.each([
+    { site: "left upper arm", system: "urn:clinic:anatomy", code: "40983000" },
+    { site: "clinician-marked patch", system: SNOMED, code: "40983000" },
+    { site: "left knee", system: SNOMED, code: "40983000" }
+  ])("does not replace selected wording without compatible complete anatomy: $site / $system", fixture => {
+    const concept = { text: fixture.site, coding: [{ system: fixture.system, code: fixture.code }],
+      _text: buildTranslationPrimitiveElement({ th: "แขน" }) };
+    const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "pump" } }],
+      route: { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] }, site: { concept } });
+    for (const input of views(source)) {
+      const before = JSON.stringify(input);
+      const th = normalized(input, "th");
+      expect(th).toContain("แขน");
+      expect(th).not.toContain("ต้นแขนซ้าย");
+      expect(th).not.toContain("เข่าซ้าย");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].site).toEqual(concept);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
