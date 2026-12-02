@@ -5,6 +5,7 @@ import { codingSystemWithSnomedDefault } from "./snomed";
 import {
   AdviceArgument,
   AdviceArgumentRole,
+  AdviceFrame,
   CanonicalMethodExpr,
   FhirCoding,
   FhirPeriodUnit,
@@ -36,13 +37,6 @@ export function medicationInstructionActionTypedWithholdingTarget(
 ): boolean | undefined {
   const effect = prohibitedAdministration ? "withhold" : definition.argumentParserConfig?.medicationConditionEffect;
   if (!effect) return false;
-  if (!args.length || args.every(argument =>
-      argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration ||
-      argument.role === AdviceArgumentRole.Site && Boolean(argument.coding?.code) &&
-        (prohibitedAdministration || definition.semanticClass === "withhold-administration"))) {
-    return effect === "withhold" && (!prohibitedAdministration ||
-      definition.semanticClass === "administration" || definition.primaryAdministrationHead === true);
-  }
   let medication = false;
   for (const argument of args) {
     if (argument.relation || argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme)
@@ -50,7 +44,32 @@ export function medicationInstructionActionTypedWithholdingTarget(
     if (argument.conceptId === "medication-dose" || argument.conceptId === "product") medication = true;
     else if (argument.conceptId) return false;
   }
-  return medication || undefined;
+  if (medication) return true;
+  // A selected medication Amount without an explicit food, beverage or other
+  // nominal is the administered dose. Keep this proof shared with negated
+  // administration coordination; unresolved nominals still need HPSG proof.
+  if (prohibitedAdministration && args.some(argument =>
+      argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
+      !args.some(argument => !argument.relation &&
+        (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
+          argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material))) return true;
+  return undefined;
+}
+
+/** Refine an output-owned selected frame only after its medication target is
+ * proved. Stock HOLD has a physical default; custom definitions keep their
+ * supplied meaning and wording. Conditional ellipsis is proved by HPSG. */
+export function refineMedicationInstructionWithholdingSense(
+  frame: AdviceFrame, definition: MedicationInstructionActionDefinition | undefined
+): void {
+  if (definition?.semanticClass !== "retain" ||
+      definition !== getMedicationInstructionAction(definition.code) ||
+      frame.predicate.semanticClass === "withhold-administration") return;
+  const sense = getMedicationInstructionAction("withhold-administration");
+  if (!sense) return;
+  frame.predicate.semanticClass = sense.semanticClass;
+  frame.predicate.i18n = sense.i18n ? { ...sense.i18n } : undefined;
+  frame.predicate.semanticComponents = medicationInstructionActionSemanticComponentsForArgs(sense, frame.args);
 }
 
 export interface MedicationInstructionActionCodeSystem {

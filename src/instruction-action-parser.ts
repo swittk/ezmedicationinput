@@ -96,6 +96,7 @@ import {
 import {
   isMedicationWithholdingHeadCandidate,
   medicationInstructionActionTypedWithholdingTarget,
+  refineMedicationInstructionWithholdingSense,
   getMedicationInstructionAction,
   cloneMedicationInstructionActionRealizerConfig,
   medicationInstructionActionSemanticComponentsForArgs,
@@ -2556,13 +2557,6 @@ function buildActionFrame(
     });
   }
 
-  // The selected typed target disambiguates the stock physical HOLD sense.
-  // Persist the clinical lexical sense here so all providers and fresh wire
-  // consumers receive the same meaning; caller-authored wording stays owned.
-  const clinicalSense = definition.semanticClass === "retain" &&
-      definition === getMedicationInstructionAction(definition.code) &&
-      medicationInstructionActionTypedWithholdingTarget(definition, args) === true
-    ? getMedicationInstructionAction("withhold-administration") : undefined;
   const codings = [
     ...medicationInstructionActionCodings(definition),
     ...medicationInstructionActionContextualCodings(definition, args)
@@ -2595,13 +2589,13 @@ function buildActionFrame(
     modality,
     predicate: {
       lemma: definition.code,
-      semanticClass: clinicalSense?.semanticClass ?? definition.semanticClass,
+      semanticClass: definition.semanticClass,
       display: definition.display,
-      i18n: (clinicalSense ?? definition).i18n ? { ...(clinicalSense ?? definition).i18n } : undefined,
+      i18n: definition.i18n ? { ...definition.i18n } : undefined,
       realizer: definition.realizer,
       realizerConfig: cloneMedicationInstructionActionRealizerConfig(definition.realizerConfig),
       codings,
-      semanticComponents: medicationInstructionActionSemanticComponentsForArgs(clinicalSense ?? definition, args)
+      semanticComponents: medicationInstructionActionSemanticComponentsForArgs(definition, args)
     },
     relation: frameRelation,
     args,
@@ -2609,6 +2603,8 @@ function buildActionFrame(
     sourceText: input.slice(span.start - offset, span.end - offset),
     sequenceIndex
   };
+  if (medicationInstructionActionTypedWithholdingTarget(definition, args) === true)
+    refineMedicationInstructionWithholdingSense(frame, definition);
   if (prefixed?.preposedTheme) {
     const bounds = prefixed.preposedTheme;
     const theme = argumentFromParts(parts, bounds.start, bounds.end, input, undefined, options);

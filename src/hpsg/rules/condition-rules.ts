@@ -13,7 +13,7 @@ import {
   MedicationDateListMatch,
   parseMedicationDateListAt
 } from "../../date-interpretation";
-import { resolveMedicationInstructionAction, medicationInstructionActionTypedWithholdingTarget } from "../../instruction-action-terminology";
+import { resolveMedicationInstructionAction, medicationInstructionActionTypedWithholdingTarget, refineMedicationInstructionWithholdingSense } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { guardHasMeasurement, parseMedicationGuard, scopeMedicationGuardSign, type ParsedMedicationGuard } from "../constructions";
 import {
@@ -387,14 +387,16 @@ function withholdsMedicationAdministration(
   const typedTarget = action && medicationInstructionActionTypedWithholdingTarget(
     action, frame.args, Boolean(prohibitedAdministration));
   if (typedTarget !== undefined) return typedTarget;
-  // A quantity belongs to its direct nominal. An explicit food or beverage
-  // object cannot become a medication target merely because it has a measure.
-  const hasDirectNominal = frame.args.some(argument => !argument.relation &&
-    (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
-      argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material));
+  // Only a selected conditional/calendar constituent licenses an omitted
+  // medication target. An unguarded physical HOLD duration keeps its sense.
+  if (!frame.args.length || frame.args.every(argument =>
+      argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration ||
+      argument.role === AdviceArgumentRole.Site && Boolean(argument.coding?.code) &&
+        (prohibitedAdministration || action?.semanticClass === "withhold-administration"))) {
+    return effect === "withhold" && (!prohibitedAdministration ||
+      action?.semanticClass === "administration" || action?.primaryAdministrationHead === true);
+  }
   return frame.args.some((argument) => {
-    if (prohibitedAdministration && argument.role === AdviceArgumentRole.Amount && argument.quantity)
-      return !hasDirectNominal;
     // Registered avoidance uses a Theme argument, whereas HOLD uses Object.
     // A medication/product noun is a legitimate explicit medication target;
     // unrelated food, breath, container and activity objects remain distinct.
@@ -501,11 +503,11 @@ function withholdingDoseTarget(
     if (start < 0) continue;
     let end = start;
     while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
-    // An action's typed amount licenses quantity ownership in its nominal.
-    // Without that license, a dotted clock keeps its existing temporal meaning.
-    // Resolve each amount once with the action quantity owner; its source span
-    // stays with the same selector as its clock/site qualifiers.
-    let amount = target.dose && span.allowsSite
+    // The selected medication-target proof licenses an explicit quantity in
+    // this nominal. The shared quantity reader requires its written unit, so
+    // a dotted clock remains temporal. Retain the amount with its own slot's
+    // clock/site qualifiers even when HOLD has no independent Amount valence.
+    let amount = span.allowsSite
       ? parseQuantityArgument(context.tokens, start, end, context.state.input, 0, context.options)
       : undefined;
     for (let index = start; index < end; index++) {
@@ -658,7 +660,7 @@ function withholdingAdjunct(
   let applicable: ParsedMedicationGuard | undefined;
   let guardSelected = false;
   const targets: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>[] = [];
-  const targetRanges: Array<AdviceFrame["span"]> = [];
+  const selectedFrames: AdviceFrame[] = [];
   for (const frame of scope.frames) {
     if (!withholdsMedicationAdministration(context, frame)) continue;
     if (!guardSelected) {
@@ -669,7 +671,7 @@ function withholdingAdjunct(
     // An explicit ELSE branch does not invert the earlier permission guard.
     if (applicable?.alternative && applicable.alternative.end <= frame.span.start) continue;
     targets.push(withholdingDoseTarget(context, frame));
-    targetRanges.push(frame.span);
+    selectedFrames.push(frame);
   }
   if (!targets.length) return undefined;
   // All selected targets share this already closed conditional daughter.
@@ -678,7 +680,9 @@ function withholdingAdjunct(
     : parseMedicationGuard(context.state.input, context.tokens, true, context.options,
       { relation: scope.relation, start: range.start, markerEnd, end: range.end });
   if (!guard) return undefined;
-  if (targetRanges.length > 1) scope.targetRanges = targetRanges;
+  for (const frame of selectedFrames)
+    refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
+  if (selectedFrames.length > 1) scope.targetRanges = selectedFrames.map(frame => frame.span);
   const condition = guard.condition.kind === "not" ? guard.condition.condition
     : { kind: "not" as const, condition: guard.condition };
   const dayInvariant = guard.sign.synsem.cont.clinicalAdjunct?.calendarDayCondition;
@@ -877,6 +881,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
           ? predicate.condition : { kind: "not", condition: predicate };
         const range = { start: frame.span.start, end: frame.span.end };
         const members = overlappingAvailableTokens(context, range.start, range.end);
+        refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
         return clinicalAdjunctSign("hpsg.cx.medication-withholding-activity-day", context, members, {
           condition, calendarDayCondition: condition, conditionTarget: withholdingDoseTarget(context, frame), localRanges: [range],
           evidence: [{ rule: "hpsg.cx.medication-withholding-activity-day", kind: "condition", ranges: [range] }]
@@ -935,6 +940,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
         !target.clockRanges?.length && !target.quantifier && !target.members?.length) continue;
     const range = { start: rangeStart, end: rangeEnd };
     const members = overlappingAvailableTokens(context, range.start, range.end);
+    refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
     const selectedFrame = calendarSpan ? {
       ...frame,
       args: [...frame.args.filter(argument => argument !== calendarArgument), {

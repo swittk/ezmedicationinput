@@ -9227,3 +9227,84 @@ describe("prepared dose temporal ownership", () => {
       }
     });
 });
+
+
+describe("selected withholding sense follows complete medication target proof", () => {
+  it.each([
+    "Inhale 2 puffs BID; hold for 10 seconds.",
+    "สูดพ่น 2 กด วันละ 2 ครั้ง กลั้น 10 วินาที",
+    "Swish 15 mL and hold for 30 seconds then spit BID.",
+    "Inhale 2 puffs BID. Hold for 10 seconds, then exhale.",
+    "Instill 1 drop OD BID; close eyes and hold for 1 minute.",
+    "Inhale 2 puffs BID; hold your breath for 10 seconds.",
+    "สูดพ่น 2 กด วันละ 2 ครั้ง กลั้นหายใจ 10 วินาที"
+  ])("keeps an unguarded physical duration action: %s", source => {
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const holds = course.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .filter(action => action.predicate.lemma === "hold");
+      expect(holds.length).toBeGreaterThan(0);
+      expect(holds.every(action => action.predicate.semanticClass === "retain")).toBe(true);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("งดการให้ยา");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { source: "Take 1 tablet at 08:00 and 20:00 daily for 2 days. If pulse < 60, hold 20:00 and call clinic.", held: 2, normal: 4 },
+    { source: "Take 1 tablet at 08:00 daily for 2 days. If pulse < 60, hold 1 tablet and call clinic.", held: 0, normal: 2 },
+    { source: "Take 1 tablet at 08:00 daily for 2 days. If pulse < 60, hold and call clinic.", held: 0, normal: 2 },
+    { source: "Take 1 tablet at 08:00 daily for 2 days. If pulse < 60, hold medication and call clinic.", held: 0, normal: 2 }
+  ])("carries the selected conditional target into clinical wording: $source", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const hold = course.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .find(action => action.predicate.lemma === "hold");
+      expect(hold?.predicate.semanticClass).toBe("withhold-administration");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("งดการให้ยา");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("call clinic");
+      for (const [pulse, count] of [[50, fixture.held], [70, fixture.normal]]) {
+        const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { pulse }) };
+        const due = nextDueDoses(input, { ...timing, limit: 8 });
+        expect(due).toHaveLength(count);
+        if (pulse === 50 && count) expect(due.every(date => date.includes("T08:00:00"))).toBe(true);
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: count, unit: "tab" });
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { target: "20:00", total: 13, monday: ["2027-01-04T08:00:00+00:00"] },
+    { target: "1 tablet", total: 12, monday: [] }
+  ])("carries a selected calendar target into clinical wording: $target", fixture => {
+    const source = "Take 1 tablet at 08:00 and 20:00 daily for 7 days. Hold " + fixture.target + " on Monday.";
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const hold = course.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .find(action => action.predicate.lemma === "hold");
+      expect(hold?.predicate.semanticClass).toBe("withhold-administration");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("งดการให้ยา");
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+      const due = nextDueDoses(input, { ...timing, limit: 20 });
+      expect(due).toHaveLength(fixture.total);
+      expect(due.filter(date => date.startsWith("2027-01-04"))).toEqual(fixture.monday);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.total, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
