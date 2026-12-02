@@ -14066,3 +14066,68 @@ describe("complete governed preparation source ownership", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("bare and explicitly negative Without daughters", () => {
+  it.each([
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่บดและเคี้ยว" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่บดและไม่เคี้ยว" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่บดหรือไม่เคี้ยว" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่บดและเคี้ยว 1 เม็ด" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่บดและเคี้ยวยา" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่บดและเคี้ยวและดื่มน้ำตาม", drink: true },
+    { source: "Take 1 tablet daily; swallow whole without crushing and chewing" },
+    { source: "Take 1 tablet daily; swallow whole without crushing and not chewing" }
+  ])("keeps the selected bare and shared-object activities negative: $source", ({ source, drink }) => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(actions.find(action => action.predicate.lemma === "crush")?.polarity).toBe(AdvicePolarity.Negate);
+      expect(actions.find(action => action.predicate.lemma === "chew")?.polarity).toBe(AdvicePolarity.Negate);
+      if (drink) {
+        expect(actions.find(action => action.predicate.lemma === "drink")).toBeDefined();
+        expect(actions.find(action => action.predicate.lemma === "drink")?.polarity).not.toBe(AdvicePolarity.Negate);
+      }
+      const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).not.toMatch(/(?:^|[.;]\s*)chew(?:[ .;]|$)/i);
+      expect(th).not.toContain("เคี้ยวยา วันละครั้ง");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    { form: "swish", implicit: true, independent: true },
+    { form: "swish", implicit: false, independent: false },
+    { form: "swishing", implicit: true, independent: false }
+  ])("uses registered implicit complements without changing nonfinite forms: $form/$implicit", ({ form, implicit, independent }) => {
+    const actions = parseInstructionActions(`Do not take without chewing and ${form}`, 0, {
+      instructionActionMap: { swish: { code: "swish", semanticClass: "rinse", display: "Swish", procedural: true,
+        aliases: ["swish", "swishing"], activityAliases: ["swish", "swishing"], dualUseActivityAliases: ["swish"],
+        argumentParserConfig: { implicitComplement: implicit } } }
+    });
+    expect(actions).toHaveLength(independent ? 2 : 1);
+    if (independent) expect(actions[1].polarity).not.toBe(AdvicePolarity.Negate);
+    else expect(actions[0].args.find(argument => argument.role === AdviceArgumentRole.Activity)?.text)
+      .toBe(`chewing and ${form}`);
+  });
+
+  it("retains bare coordinated activities inside a negative governor", () => {
+    const actions = parseInstructionActions("ห้ามกลืนโดยไม่บดและเคี้ยว");
+    expect(actions).toHaveLength(1);
+    expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+    expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Activity)).toMatchObject({
+      relation: AdviceRelation.Without, text: "บดและเคี้ยว"
+    });
+  });
+});

@@ -2270,6 +2270,8 @@
     "you"
   ],
   "actionDirectivePrefixes": [
+    { "parts": ["not"], "polarity": "negate", "requiresCoordination": true },
+    { "parts": ["ไม่"], "polarity": "negate", "requiresCoordination": true },
     {
       "parts": [
         "ระวัง",

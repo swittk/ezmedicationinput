@@ -2486,6 +2486,7 @@
       ],
       "activityAliases": ["eating", "ทานอาหาร", "กินอาหาร", "รับประทานอาหาร"],
       "dualUseActivityAliases": ["ทานอาหาร", "กินอาหาร", "รับประทานอาหาร"],
+      "argumentParserConfig": { "implicitComplement": true },
       "procedural": true,
       "safetyScopeTarget": true
     },

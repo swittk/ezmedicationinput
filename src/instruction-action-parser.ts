@@ -45,6 +45,7 @@ import {
   coordinationConnectorKind,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ACTION_DIRECTIVE_PREFIXES,
+  ACTION_COORDINATED_DIRECTIVE_PREFIXES,
   ACTION_DIRECTIVE_SUBJECTS,
   ACTION_SEQUENCE_MARKERS,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
@@ -2571,7 +2572,9 @@ function prefixedActionAt(
   options?: ParseOptions
 ): PrefixedActionMatch | undefined {
   const prefixStart = ACTION_DIRECTIVE_SUBJECTS.has(key(parts[index])) ? index + 1 : index;
-  for (const prefix of ACTION_DIRECTIVE_PREFIXES) {
+  const prefixes = ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))
+    ? ACTION_COORDINATED_DIRECTIVE_PREFIXES : ACTION_DIRECTIVE_PREFIXES;
+  for (const prefix of prefixes) {
     if (!directivePrefixMatches(parts, prefixStart, prefix)) continue;
     const complementStart = prefixStart + prefix.parts.length;
     const actionIndex = prefix.complement === "contact-clause"
@@ -3263,12 +3266,22 @@ export function parseInstructionActionProgram(
         withinActionDirectiveScope(parts, left.span.end, frame.span.start, baseOffset)
         ? actionListCoordination(parts, cursor, start, argumentStart, options) : "unknown";
       const continuesWithout = activityCoordination === "conjunction" || activityCoordination === "disjunction";
+      // These arguments were selected locally, before coordinated construction
+      // can copy a shared argument. A medication amount/nominal remains the
+      // prohibited group's object; it does not prove an independent command.
+      const independentComplement = continuesWithout && activityCoordination === "conjunction" &&
+        (startingMatch?.definition.argumentParserConfig?.implicitComplement || frame.args.some(argument =>
+          (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Substance ||
+           argument.role === AdviceArgumentRole.Site || argument.role === AdviceArgumentRole.Theme ||
+           argument.role === AdviceArgumentRole.Container) &&
+          argument.conceptId !== "product" && argument.conceptId !== "medication-dose" &&
+          argument.conceptId !== "medication-administration"));
       let activityForm = false;
       if (continuesWithout) for (const candidate of actionPhraseCandidates(parts, actionStart, argumentStart - actionStart)) {
         const surface = normalizeActionSurface(candidate);
-        // A dual-use form after AND is an independent finite directive. OR
-        // retains the selected Without alternative; explicit directives were gated above.
-        if (activityCoordination !== "disjunction" &&
+        // A bare dual-use form can still be a subordinate activity. Only its
+        // own complete complement licenses independence after conjunction.
+        if (independentComplement &&
             (startingMatch?.definition.dualUseActivityAliases?.indexOf(surface) ?? -1) >= 0) continue;
         if ((startingMatch?.definition.activityAliases?.indexOf(surface) ?? -1) >= 0) {
           activityForm = true;

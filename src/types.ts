@@ -1567,7 +1567,7 @@ export interface MedicationInstructionActionDefinition {
   aliases?: string[];
   /** Already registered action forms licensed as a subordinate Activity after coordination. */
   activityAliases?: string[];
-  /** Activity forms that also license finite directives; implicit continuation requires disjunction. */
+  /** Activity forms that also license finite directives when a local complement completes them. */
   dualUseActivityAliases?: string[];
   /** Ambiguous aliases licensed only at a directive boundary or after an explicit directive. */
   directiveOnlyAliases?: string[];
@@ -1598,6 +1598,8 @@ export interface MedicationInstructionActionDefinition {
     secondaryConcepts?: string[];
     implicitMatchedConcept?: string;
     implicitMatchedRole?: AdviceArgumentRole;
+    /** The registered predicate already includes its own nominal complement. */
+    implicitComplement?: boolean;
   };
   realizerConfig?: MedicationInstructionActionRealizerConfig;
   /** Typed manner concepts tied to this administration method. An edited

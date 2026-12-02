@@ -574,14 +574,18 @@ export const INSTRUCTION_START_WORDS = new Set([
 ]);
 export const POSITIVE_DIRECTIVE_MARKERS = setOf(source.positiveDirectiveMarkers);
 export const ACTION_DIRECTIVE_SUBJECTS = setOf(source.actionDirectiveSubjects);
-export const ACTION_DIRECTIVE_PREFIXES = source.actionDirectivePrefixes.map((prefix) => ({
+const actionDirectivePrefixes = source.actionDirectivePrefixes.map((prefix) => ({
   parts: prefix.parts as readonly string[],
   polarity: prefix.polarity as AdvicePolarity | undefined,
   modality: prefix.modality as AdviceModality | undefined,
   force: prefix.force as AdviceForce | undefined,
   requiresDirectiveBoundary: prefix.requiresDirectiveBoundary === true,
+  requiresCoordination: prefix.requiresCoordination === true,
   complement: prefix.complement as "contact-clause" | undefined
 }));
+export const ACTION_DIRECTIVE_PREFIXES = actionDirectivePrefixes.filter(prefix => !prefix.requiresCoordination);
+/** Additional negative prefixes are licensed only after an existing coordination connector. */
+export const ACTION_COORDINATED_DIRECTIVE_PREFIXES = actionDirectivePrefixes;
 export const NEGATIVE_ACTION_DIRECTIVE_LEADS = new Set(ACTION_DIRECTIVE_PREFIXES
   .filter(prefix => prefix.polarity === AdvicePolarity.Negate).map(prefix => prefix.parts[0]));
 export const ACTION_COORDINATION_CONNECTORS = setOf([
