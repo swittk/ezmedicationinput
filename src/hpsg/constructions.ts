@@ -589,7 +589,7 @@ export interface ParsedMedicationGuard {
   otherwiseHold: boolean;
   otherwise?: { start: number; end: number };
   alternative?: { start: number; end: number };
-  /** A positive typed dose begins an alternative with its administration verb elided. */
+  /** Selected positive alternative dose, with an explicit or omitted administration head. */
   alternativeDoseStart?: number;
   /** Authoritative typed derivation reused by the main clause chart. */
   sign: HpsgSign;
@@ -947,6 +947,12 @@ function parseMedicationGuardAt(
   const alternateCue = lexicon.boundaries.alternative.exec(tail);
   let alternative = alternateCue ? { start: lead.end + alternateCue.index,
     end: lead.end + alternateCue.index + alternateCue[0].length } : undefined;
+  let alternativeIndex = alternative ? tokens.findIndex(token => token.sourceStart >= alternative!.end) : -1;
+  // The cue owns its optional delimiter; it cannot stand between ELSE and
+  // the already typed administration or quantity daughter.
+  if (alternative && alternativeIndex >= 0 && tokens[alternativeIndex].original === ",") {
+    alternative.end = tokens[alternativeIndex++].sourceEnd;
+  }
   const noDose = lexicon.boundaries.noDoseConsequent.exec(tail);
   // A withholding cue belongs to this branch only when it is the first
   // alternative. A later independent instruction cannot replace an earlier ELSE.
@@ -1031,7 +1037,9 @@ function parseMedicationGuardAt(
   const coordinatedFronted = precedingIndex >= 0 &&
     guardBoundaryConnector(tokens[precedingIndex]) &&
     (precedingIndex === 0 || /^[,;.!?]$/u.test(tokens[precedingIndex - 1].original));
-  if (scope?.end === undefined && (!prefix || /[.;!?]$/u.test(prefix) || coordinatedFronted)) {
+  const fronted = !prefix || /[.;!?]$/u.test(prefix) || coordinatedFronted;
+  const unscopedEnd = end;
+  if (scope?.end === undefined) {
     const comma = tail.search(/[,;:]/u);
     end = Math.min(end, lead.end + (comma >= 0 ? comma : tail.length));
     // Registered administration heads and their directive prefixes delimit the
@@ -1112,8 +1120,9 @@ function parseMedicationGuardAt(
       consequentWithholdsAdministration = match.definition.argumentParserConfig?.medicationConditionEffect ? true : undefined;
       break;
     }
-  } else if (scope?.end === undefined) {
-    end = Math.min(end, lead.end + medicationGuardClauseBoundary(tail));
+  }
+  if (scope?.end === undefined && !scopedGuard && !fronted) {
+    end = Math.min(unscopedEnd, lead.end + medicationGuardClauseBoundary(tail));
     const boundaryIndex = tokens.findIndex(token => token.sourceStart >= end);
     const lexicalContext = { tokens, options, limit: boundaryIndex < 0 ? tokens.length : boundaryIndex };
     for (let index = 0; index < lexicalContext.limit; index++) {
@@ -1154,12 +1163,12 @@ function parseMedicationGuardAt(
   const condition = sign?.synsem.cont.clinicalAdjunct?.condition;
   // The same quantity owner used by explicit consequents licenses a bare-dose
   // alternative. Scope and advice consumers reuse this fact, not a reparsed tail.
-  const alternativeEnd = consequentWithholdsAdministration || withholdingConsequent ? alternative?.end : undefined;
-  const alternativeIndex = alternativeEnd !== undefined
-    ? tokens.findIndex(token => token.sourceStart >= alternativeEnd) : -1;
-  const alternativeDoseStart = alternativeIndex >= 0 &&
-    contextualDoseLexicalEnd(tokens, alternativeIndex, options) !== undefined
-    ? tokens[alternativeIndex].sourceStart : undefined;
+  const alternativeHead = alternative && alternativeIndex >= 0 ? administrationAt(alternativeIndex) : undefined;
+  const doseIndex = alternativeHead && !alternativeHead.definition.argumentParserConfig?.medicationConditionEffect
+    ? alternativeIndex + alternativeHead.length : alternativeIndex;
+  const alternativeDoseStart = alternative && doseIndex >= 0 &&
+    contextualDoseLexicalEnd(tokens, doseIndex, options) !== undefined
+    ? tokens[doseIndex].sourceStart : undefined;
   return sign && condition ? { condition, start: lead.start, markerEnd: lead.end, end, text: source.slice(lead.start, end),
     ...(administrationStart !== undefined ? { administrationStart } : {}),
     ...(consequentWithholdsAdministration ? { withholdingConsequent: true } : {}),

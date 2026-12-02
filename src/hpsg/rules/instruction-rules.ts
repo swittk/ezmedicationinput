@@ -14,7 +14,7 @@ import {
 } from "../../relation-terminology";
 import { composeLocalizedRecords } from "../../localization";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionEventRelationAt, isConditionalAdviceFrame } from "../procedural-context";
+import { getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionEventRelationAt, isConditionalAdviceFrame, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -1099,6 +1099,19 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       !getProceduralFrames(context).some(frame => frame.span.start === firstBodyToken?.sourceStart);
     const guard = medicationGuardForContext(context);
     const alternativeDoseStart = guard?.alternativeDoseStart;
+    const noDoseAlternative = guard?.otherwise && firstBodyToken &&
+      guard.otherwise.start <= firstBodyToken.sourceStart && firstBodyToken.sourceEnd <= guard.otherwise.end
+      ? guard.otherwise : undefined;
+    let noDoseAlternativeEnd = noDoseAlternative?.end;
+    if (noDoseAlternative) {
+      const frames = getProceduralFrames(context);
+      const first = frames.findIndex(frame => frame.span.start >= noDoseAlternative.start &&
+        frame.span.end <= noDoseAlternative.end);
+      if (first >= 0) for (const frame of proceduralInstructionProgram(context, first, frames)) {
+        if (sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) !== "procedure") break;
+        noDoseAlternativeEnd = frame.span.end;
+      }
+    }
     // A selected bare-dose alternative leaves no free instruction at its
     // marker. Its condition and dose are already separate typed daughters.
     if (alternativeDoseStart !== undefined && guard?.alternative && firstBodyToken &&
@@ -1117,9 +1130,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // The selected guard owns an elided positive alternative. Its typed
       // dose must stay available to the quantity rule, not free advice.
       if (token.sourceStart === alternativeDoseStart) break;
+      if (noDoseAlternativeEnd !== undefined && token.sourceStart >= noDoseAlternativeEnd) break;
       // Selected procedural daughters keep their complete arguments. Only
       // genuinely unowned text reaches the free-advice parser below.
-      if (sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure") break;
+      if (sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure" &&
+          !(noDoseAlternativeEnd !== undefined && token.sourceEnd <= noDoseAlternativeEnd)) break;
       // A separator may precede a rate whose own chart position is later.
       // Resolve that typed owner once before admitting its tokens as advice.
       if (cursor > start) clinicalQuantityAt(context, cursor);

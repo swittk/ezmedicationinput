@@ -595,20 +595,60 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   const clinicalGuards = hasGuardBoundaryCandidate
     ? guardsForInput()
     : medicationGuardsWithMultipleDoseCandidates(sites, guardsForInput);
-  if (clinicalGuards) for (const guard of clinicalGuards) {
-    // A withholding instruction and its positive fallback form one
-    // administration constituent for the existing condition-target owner.
-    if (guard.alternative && !guard.withholdingConsequent)
-      sites = withAlternativeBoundary(input, tokens, sites, guard.alternative, guard.condition,
-        Boolean(guard.sign.synsem.cont.clinicalAdjunct?.calendarDayCondition &&
-          equalStructuredValues(guard.sign.synsem.cont.clinicalAdjunct.calendarDayCondition, guard.condition)));
-  }
-  const dateSpans = findMedicationDateListSpans(input, options);
   const customSiteHints = buildCustomSiteHints(options?.siteCodeMap);
   const evidence = new EvidenceContext(
     input, tokens, options, metrics, experiment.cache !== false, customSiteHints
   );
+  let withholdingBranches: Map<number, NonNullable<typeof clinicalGuards>[number]> | undefined;
+  let withholdingAlternatives: Range[] | undefined;
+  if (clinicalGuards) for (const guard of clinicalGuards) {
+    if (!guard.alternative) continue;
+    const alternative = guard.alternative;
+    const actions = evidence.actions(0, input.length);
+    const frame = guard.administrationStart !== undefined
+      ? actions.find(action => action.span.start <= guard.administrationStart! && guard.administrationStart! < action.span.end)
+      : actions.find(action => action.span.end <= guard.start && !input.slice(action.span.end, guard.start).trim());
+    const definition = frame && frameActionDefinition(frame, options);
+    let withholding = false;
+    if (frame && (definition?.argumentParserConfig?.medicationConditionEffect ||
+        frame.polarity === AdvicePolarity.Negate && definition?.primaryAdministrationHead)) {
+      const branchStart = guard.administrationStart !== undefined ? guard.start : frame.span.start;
+      const branchEnd = sites.find(site => site.start >= alternative.end &&
+        (site.kind === 'hard' || site.kind === 'punctuation' && /^[.;!?]$/u.test(site.surface)))?.start ?? input.length;
+      // The selected HPSG target owns this distinction: a physical HOLD object
+      // cannot become a clinical dose selector merely because its action can.
+      const selected = evidence.probe(branchStart, branchEnd);
+      const adjunct = selected.clause.clinicalAdjuncts;
+      withholding = Boolean(adjunct?.conditionTarget && adjunct.localRanges?.some(range =>
+        range.start <= guard.start - branchStart && guard.start - branchStart < range.end));
+      if (withholding) {
+        (withholdingAlternatives ??= []).push(alternative);
+        const fallback = actions.find(action => action.span.start >= alternative.end);
+        const action = fallback && frameActionDefinition(fallback, options);
+        if (guard.alternativeDoseStart !== undefined ||
+            fallback && fallback.polarity !== AdvicePolarity.Negate &&
+            (action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod) &&
+            !isMedicationAdministrationAdvice(fallback, options)) {
+          (withholdingBranches ??= new Map()).set(branchStart, guard);
+          if (branchStart > 0 && !sites.some(site => tokens[site.rightIndex]?.sourceStart === branchStart)) {
+            const tokenIndex = tokens.findIndex(token => token.sourceStart === branchStart);
+            if (tokenIndex >= 0) sites.push({ start: branchStart, end: branchStart,
+              tokenIndex, lastTokenIndex: tokenIndex, rightIndex: tokenIndex, kind: 'adjacent-dose', surface: '' });
+          }
+        }
+      }
+    }
+    if (!withholding) sites = withAlternativeBoundary(input, tokens, sites, alternative, guard.condition,
+      Boolean(guard.sign.synsem.cont.clinicalAdjunct?.calendarDayCondition &&
+        equalStructuredValues(guard.sign.synsem.cont.clinicalAdjunct.calendarDayCondition, guard.condition)));
+  }
+  if (withholdingBranches) sites.sort((left, right) => left.start - right.start || left.end - right.end);
+  const dateSpans = findMedicationDateListSpans(input, options);
   const claims = recognizeStructures({ input, options, tokens, dateSpans });
+  if (withholdingAlternatives) for (const range of withholdingAlternatives) claims.push({
+    id: `withholding-alternative:${range.start}:${range.end}`, kind: 'fronted-conditional-clause', ...range,
+    producer: 'hpsg.conditional-attachment', resolved: true, policy: 'no-external-split'
+  });
   // A selected relation-scoped event list owns its internal commas and
   // conjunctions. Probe only seams whose immediate daughters are already
   // annotated event terms, then retain the exact HPSG evidence span.
@@ -1046,7 +1086,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       doseScanIndex++;
     }
     const hadPriorDoseCandidate = seenDoseCandidate;
-    const adjacentHead = candidateSite.start >= start
+    const adjacentHead = candidateSite.start >= start && !withholdingBranches?.has(candidateSite.start)
       ? adjacentAdministrationHead(candidateSite, hadPriorDoseCandidate)
       : undefined;
     if (candidateSite.kind === 'adjacent-dose') seenDoseCandidate = true;
@@ -1072,7 +1112,17 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       });
     }
     const owner = owners.owner(site.start);
-    if (owner) {
+    const withholdingBranch = withholdingBranches?.get(tokens[site.rightIndex]?.sourceStart ?? site.start);
+    if (withholdingBranch && (site.kind === 'punctuation' || site.kind === 'adjacent-dose')) {
+      const left = evidence.probe(start, site.start);
+      if (left.hasDose && (left.method || left.hasTargets) ||
+          left.hasSchedule && (left.method || left.hasDose || inheritedAdministration)) {
+        proposals.push({ action: 'split', rule: 'regimen.independent-withholding-branch',
+          priority: 730, relation: 'independent', semanticLicense: 'withholding-target', evidence: [
+            { feature: 'right.selected-withholding-consequent', value: true }
+          ] });
+      }
+    } else if (owner) {
       metrics.claimedCandidates++;
       proposals.push({ action: 'keep', rule: 'structure.no-external-split', priority: 1000, evidence: [
         { feature: 'owner.id', value: owner.id, range: { start: owner.start, end: owner.end } },
@@ -1092,27 +1142,6 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           : tokens.find(token => token.sourceStart === leadingGuard.administrationStart);
         const conditionalHeadEnd = frontedAdministration?.index ?? frontedConditionalHeaders?.get(rightStart);
         const rightEnd = probeEnd(conditionalHeadEnd ?? followingCourse?.tokenEnd ?? site.rightIndex);
-        // A selected withholding branch with its own alternative is an
-        // independent instruction constituent. Keep it apart from an earlier
-        // dose; its whole clause retains the withholding target and fallback.
-        if (leadingGuard?.withholdingConsequent && leadingGuard.alternative) {
-          const alternative = leadingGuard.alternative;
-          const fallback = evidence.actions(0, input.length).find(frame => frame.span.start >= alternative.end);
-          const action = fallback && frameActionDefinition(fallback, options);
-          if (leadingGuard.alternativeDoseStart !== undefined ||
-              fallback && fallback.polarity !== AdvicePolarity.Negate &&
-              (action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod) &&
-              !isMedicationAdministrationAdvice(fallback, options)) {
-            const left = evidence.probe(start, site.start);
-            if (left.hasDose && (left.method || left.hasTargets) ||
-                left.hasSchedule && (left.method || left.hasDose || inheritedAdministration)) {
-              proposals.push({ action: 'split', rule: 'regimen.independent-withholding-branch',
-                priority: 730, relation: 'independent', semanticLicense: 'withholding-target', evidence: [
-                  { feature: 'right.selected-withholding-consequent', value: true }
-                ] });
-            }
-          }
-        }
         // A separately dosed administration must have both dose and timing
         // evidence. Pure procedure/precaution continuations may mention
         // quantities ("re-prime with 2 sprays") without a repeat schedule;

@@ -39,12 +39,13 @@ export function instructionActionsAreSequenced(
 
 /** Compose the consecutive action daughters selected by one fronted condition. */
 export function proceduralInstructionProgram(
-  context: HpsgClauseContext, firstTargetIndex: number, frames: AdviceFrame[]
+  context: HpsgClauseContext, firstTargetIndex: number, frames: AdviceFrame[], end = context.state.input.length
 ): AdviceFrame[] {
   const result = [frames[firstTargetIndex]];
   let previous = frames[firstTargetIndex];
   for (let index = firstTargetIndex + 1; index < frames.length; index += 1) {
     const next = frames[index];
+    if (next.span.start >= end) break;
     const gap = context.state.input.slice(previous.span.end, next.span.start);
     if (/[.!?;]/u.test(gap) ||
         !instructionActionsAreSequenced(context, previous.span.end, next.span.start)) break;
@@ -131,6 +132,7 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     const ownsGuardMarker = guard && guard.start <= token.sourceStart && token.sourceStart < guard.markerEnd;
     const predicateEnd = ownsGuardMarker ? guard.end : token.sourceEnd;
     frame ??= frames.find(candidate => candidate.span.start >= predicateEnd &&
+      (!ownsGuardMarker || !guard.alternative || candidate.span.start < guard.alternative.start) &&
       !context.tokens.some(boundary => boundary.sourceStart >= token.sourceEnd &&
         boundary.sourceEnd <= candidate.span.start && /^[;.!?]$/u.test(boundary.original)));
     // A finite effect or embedded modal activity describes the antecedent.
@@ -192,7 +194,8 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
       if (hasFrontedDose) continue;
     }
     if (procedural || undosedAction) {
-      owners.set(token.index, postfix ? [frame] : proceduralInstructionProgram(context, frames.indexOf(frame), frames));
+      owners.set(token.index, postfix ? [frame] : proceduralInstructionProgram(context, frames.indexOf(frame), frames,
+        ownsGuardMarker ? guard.alternative?.start : undefined));
     }
   }
   return owners;

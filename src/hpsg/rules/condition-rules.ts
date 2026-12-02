@@ -693,7 +693,8 @@ function withholdingAdjunct(
   }
   if (!targets.length) return undefined;
   // All selected targets share this already closed conditional daughter.
-  const guard = applicable && range.end >= applicable.end ? applicable
+  const guard = applicable && (range.end >= applicable.end ||
+      !context.state.input.slice(range.end, applicable.end).trim()) ? applicable
     : parseMedicationGuard(context.state.input, context.tokens, true, context.options,
       { relation: scope.relation, start: range.start, markerEnd, end: range.end });
   if (!guard) return undefined;
@@ -1151,7 +1152,8 @@ function postfixConditionEnd(
   const first = context.tokens[start];
   if (!first) return 0;
   const predicateEnd = guard?.start === first.sourceStart ? guard.end : first.sourceStart;
-  let end = context.state.input.length;
+  let end = guard && guard.start <= first.sourceStart && first.sourceStart < guard.markerEnd
+    ? guard.alternative?.start ?? context.state.input.length : context.state.input.length;
   // A postfix predicate ends before the next coordinated action clause.
   // The selected action and existing connector tokens own this boundary;
   // an activity inside an already admitted predicate remains inside it.
@@ -1163,7 +1165,7 @@ function postfixConditionEnd(
     while (boundary > start + 1 && (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
         coordinationConnectorKind(normalizeTokenLower(context.tokens[boundary - 1])) !== "unknown")) boundary--;
     if (boundary < actionStart) {
-      end = context.tokens[boundary].sourceStart;
+      end = Math.min(end, context.tokens[boundary].sourceStart);
       break;
     }
   }
@@ -1237,6 +1239,7 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     let nextIndex = -1;
     for (let index = 0; !postfixOwner && index < frames.length; index++) {
       const frame = frames[index];
+      if (guard?.alternative && frame.span.start >= guard.alternative.start) break;
       if (frame.span.start < lead.sourceEnd || selectedOwner && frame.span.start < selectedOwner.span.start) continue;
       // An activity inside the admitted predicate is not its consequent.
       if (guard && guard.start <= frame.span.start && frame.span.start < guard.end) continue;
@@ -1255,7 +1258,7 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
     }
     if (nextIndex >= 0) {
-      const program = prefixProgram(context, nextIndex, frames);
+      const program = prefixProgram(context, nextIndex, frames, guard?.alternative?.start);
       const targetStart = program[0].span.start;
       const targetEnd = program[program.length - 1].span.end;
       const tokens = conditionTokens(context, lead.sourceStart, targetStart);

@@ -1,3 +1,4 @@
+import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { courseContinuationDurationAt, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES } from "./hpsg/lexical-classes";
 import { composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt } from "./advice";
@@ -3060,8 +3061,17 @@ export function parseInstructionActions(
     const actionStart = prefixed?.actionIndex ?? start;
     const startingMatch = prefixed?.match ?? actionMatchAt(parts, actionStart, options);
     const argumentStart = actionStart + (startingMatch?.length ?? 1);
+    const argumentSourceStart = parts[argumentStart]?.sourceStart ?? sourceText.length;
+    const alternative = startingMatch?.definition.argumentParserConfig?.medicationConditionEffect
+      ? medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText)).boundaries.alternative
+        .exec(sourceText.slice(argumentSourceStart)) : undefined;
+    const alternativeStart = alternative ? argumentSourceStart + alternative.index : undefined;
     let end = parts.length;
     for (let index = argumentStart; index < parts.length; index += 1) {
+      if (alternativeStart !== undefined && parts[index].sourceStart >= alternativeStart) {
+        end = index;
+        break;
+      }
       if (/^[;.!?]$/u.test(parts[index].lower)) {
         // A selected amount valence keeps its measured nominal across unit
         // punctuation. A new imperative has no such quantity connector.
