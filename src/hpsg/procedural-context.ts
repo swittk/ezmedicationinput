@@ -382,6 +382,9 @@ export function sourceRangeAttachmentClass(
             !ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(token)) &&
             coordinationConnectorKind(normalizeTokenLower(token)) !== "conjunction")) continue;
         const followingDefinition = frameActionDefinition(following, context.options);
+        // The registered application valence can share a preparatory site when
+        // its own recipient is omitted; a distinct explicit target remains local.
+        if (site && !followingSite && followingDefinition?.applicationVerb) continue;
         if (followingDefinition && !followingDefinition.procedural) return "procedure";
       }
       // A dose-led daughter has no action frame. Admit only its existing typed

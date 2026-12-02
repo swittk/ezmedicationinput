@@ -5824,6 +5824,25 @@ describe("independent wash phase ownership", () => {
         .toEqual(expected);
     }
   });
+  it.each([
+    ["Clean wound then apply 1 g daily", "wound"],
+    ["Wash affected area then apply 1 g daily", "affected area"]
+  ] as const)("shares the preparatory site with an application that omits its recipient: %s", (source, site) => {
+    const parsed = parseBatch(source), before = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(members[0].target?.text).toBe(site);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+        .toContain("apply 1 g once daily to the " + site);
+      expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC" }))
+        .toMatchObject({ totalUnits: 2, unit: "g" });
+    }
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
   it("retains an immediately sequenced wash as preparation for a different site", () => {
     const parsed = parseBatch("Wash hands then apply 1 g to the left arm daily");
     const members = parsed.meta.canonical.course.stages.flatMap(stage => stage.administrations);
