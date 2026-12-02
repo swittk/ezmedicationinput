@@ -77,7 +77,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, lexicalSign } from "../signature";
-import { getProceduralFrames, sourceRangeAttachmentClass } from "../procedural-context";
+import { actionArgumentSpan, getProceduralFrames, sourceRangeAttachmentClass } from "../procedural-context";
 import { productRouteHint } from "./product-route";
 import {
   startsMaximumCountLead,
@@ -830,10 +830,29 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
+    const firstIsBoundary = siteBoundary(first, context, true);
+    let selectedSiteEnd: number | undefined;
+    // A selected Site owns its registered attributive modifier even when that
+    // word can independently head an action. Keep the complete nominal proof;
+    // a bare imperative or an opaque argument grants no new site vocabulary.
+    if (firstIsBoundary && BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(firstLower)) {
+      for (const frame of getProceduralFrames(context)) {
+        if (frame.span.start >= first.sourceStart || first.sourceEnd > frame.span.end) continue;
+        for (const argument of frame.args) {
+          if (argument.role !== AdviceArgumentRole.Site) continue;
+          const span = actionArgumentSpan(context.state.input, frame, argument);
+          if (span && span.start <= first.sourceStart && first.sourceEnd <= span.end) {
+            selectedSiteEnd = span.end;
+            break;
+          }
+        }
+        if (selectedSiteEnd !== undefined) break;
+      }
+    }
     if (
       (SITE_ANCHORS.has(firstLower) || SITE_SELF_DISPLAY_ANCHORS.has(firstLower)) ||
       isPunctuation(firstLower) ||
-      siteBoundary(first, context, true)
+      firstIsBoundary && selectedSiteEnd === undefined
     ) {
       return [];
     }
@@ -843,9 +862,13 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!tokens) {
         continue;
       }
-      if (tokens.some(token => !normalizeTokenLower(token) || siteBoundary(token, context, true))) {
-        continue;
-      }
+      if (tokens.some(token => {
+        const lower = normalizeTokenLower(token);
+        return !lower || siteBoundary(token, context, true) && !(
+          selectedSiteEnd !== undefined && token.sourceEnd <= selectedSiteEnd &&
+          BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(lower)
+        );
+      })) continue;
       const originalText = joinTokenText(tokens);
       const isProbe = originalText.includes("{") || originalText.includes("}");
       const rawRange = rangeFromTokens(tokens);

@@ -6815,3 +6815,57 @@ describe("negated administration and delimited withholding alternatives", () => 
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("selected anatomical nominal action boundaries", () => {
+  it.each([
+    "Clean open wound then apply 1 g daily",
+    "Clean the open wound then apply 1 g daily",
+    "Apply 1 g to the open wound daily",
+    "ล้างแผลเปิดแล้วทา 1 กรัม วันละครั้ง"
+  ])("keeps the complete registered nominal without recovering a command: %s", source => {
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].target).toMatchObject({ text: "open wound",
+        coding: [expect.objectContaining({ system: "http://snomed.info/sct", code: "59091005" })] });
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+      const component = projectCanonicalCourse(course).fhirNext.step[0].component[0];
+      const graph = parseInstructionGraphExtension(component.extension);
+      expect(graph?.actions.some(action => action.predicate.lemma === "open") ?? false).toBe(false);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("to the open wound");
+      expect(en).not.toContain("then open;");
+      expect(th).toContain("แผลเปิด");
+      expect(th).not.toContain("จากนั้นเปิด");
+      expect(nextDueDoses(input, { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 2, frequencyDefaults: { byCode: { QD: ["08:00"] },
+          byFrequency: { "freq:1/d": ["08:00"] } } })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC" }))
+        .toMatchObject({ totalUnits: 2, unit: "g" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps a separately authored opening command", () => {
+    const parsed = parseBatch("Clean wound then open the bottle and apply 1 g daily");
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.target?.text).toBe("wound");
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+      const component = projectCanonicalCourse(course).fhirNext.step[0].component[0];
+      expect(parseInstructionGraphExtension(component.extension)?.actions.some(action =>
+        action.predicate.lemma === "open")).toBe(true);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+        .toContain("then open");
+    }
+  });
+});

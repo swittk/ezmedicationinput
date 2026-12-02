@@ -29,6 +29,16 @@ export function getProceduralFrames(
 }
 
 
+/** Exact nominal source ownership. A medication noun in some other argument
+ * (e.g. an AFTER-taking activity) does not make the held object a drug dose. */
+export function actionArgumentSpan(
+  input: string, frame: AdviceFrame, argument: AdviceFrame["args"][number]
+): { start: number; end: number } | undefined {
+  const start = argument.span?.start ?? input.indexOf(argument.text, frame.span.start);
+  const end = argument.span?.end ?? start + argument.text.length;
+  return start >= frame.span.start && end <= frame.span.end ? { start, end } : undefined;
+}
+
 /** Existing action-sequence relation shared by condition closure and lexical ownership. */
 export function instructionActionsAreSequenced(
   context: HpsgClauseContext, startSource: number, endSource: number
