@@ -39,6 +39,15 @@ describe("surface tokenization", () => {
 });
 
 describe("lex normalization", () => {
+  it("preserves exact source boundaries across both mixed range endpoints", () => {
+    const source = "Take 1 1/2–2 1/2tab daily";
+    const [, low, dash, high, unit] = lexInput(source);
+    expect(low).toMatchObject({ value: 1.5, sourceText: "1 1/2", sourceStart: 5, sourceEnd: 10 });
+    expect(dash).toMatchObject({ sourceText: "–", sourceStart: 10, sourceEnd: 11 });
+    expect(high).toMatchObject({ value: 2.5, sourceText: "2 1/2", sourceStart: 11, sourceEnd: 16 });
+    expect(unit).toMatchObject({ sourceText: "tab", sourceStart: 16, sourceEnd: 19 });
+  });
+
   it("keeps the Thai post-unit half in the unit's source span and the cadence separate", () => {
     const source = "กิน๑เม็ดครึ่งวันละครั้ง";
     const [, amount, unit, cadence] = lexInput(source, { locale: "th" });

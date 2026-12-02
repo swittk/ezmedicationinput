@@ -821,8 +821,10 @@ export function doseRangeNumberAt(
       : lowToken && (wordValue ? wordValue(lowToken) : DOSE_NUMBER_WORDS.get(lowToken.canonical ?? lowToken.lower) ??
           DOSE_FRACTION_WORDS.get(lowToken.canonical ?? lowToken.lower));
     if (lowIndex >= limit || lowValue === undefined) return undefined;
-    const lowerMillion = allowMillion ? millionDoseNumberAt(tokens, lowIndex, limit, lowValue) : undefined;
-    const connectorIndex = (lowerMillion?.numericIndex ?? lowIndex) + 1;
+    const lowerNumber = additiveDoseNumberAt(tokens, lowIndex, limit, lowValue, allowMillion) ??
+      fractionalDoseNumberAt(tokens, lowIndex, limit, lowValue, allowMillion) ??
+      (allowMillion ? millionDoseNumberAt(tokens, lowIndex, limit, lowValue) : undefined);
+    const connectorIndex = (lowerNumber?.numericIndex ?? lowIndex) + 1;
     const connector = tokens[connectorIndex];
     if (connectorIndex + 1 >= limit || !connector || (pairedConnector
         ? (connector.canonical ?? connector.lower) !== pairedConnector
@@ -832,18 +834,25 @@ export function doseRangeNumberAt(
       : highToken && (wordValue ? wordValue(highToken) : DOSE_NUMBER_WORDS.get(highToken.canonical ?? highToken.lower) ??
           DOSE_FRACTION_WORDS.get(highToken.canonical ?? highToken.lower));
     if (highValue === undefined) return undefined;
-    low = lowerMillion?.value ?? lowValue;
-    lowerHasMultiplier = lowerMillion !== undefined;
-    high = highValue;
-    numericIndex = connectorIndex + 1;
+    const highIndex = connectorIndex + 1;
+    // The same complete fractional daughter owns either endpoint. Leave the
+    // final multiplier for the shared-range scope below.
+    const upperNumber = additiveDoseNumberAt(tokens, highIndex, limit, highValue, false) ??
+      fractionalDoseNumberAt(tokens, highIndex, limit, highValue, false);
+    low = lowerNumber?.value ?? lowValue;
+    const lowerEnd = lowerNumber && tokens[lowerNumber.numericIndex];
+    lowerHasMultiplier = Boolean(allowMillion && lowerEnd &&
+      MILLION_DOSE_MULTIPLIER_TOKENS.has(lowerEnd.canonical ?? lowerEnd.lower));
+    high = upperNumber?.value ?? highValue;
+    numericIndex = upperNumber?.numericIndex ?? highIndex;
   }
-  const multiplier = numericIndex + 1 < limit ? tokens[numericIndex + 1] : undefined;
-  if (allowMillion && multiplier && MILLION_DOSE_MULTIPLIER_TOKENS.has(multiplier.canonical ?? multiplier.lower)) {
+  const multiplier = allowMillion ? millionDoseNumberAt(tokens, numericIndex, limit, high) : undefined;
+  if (multiplier) {
     // Share the multiplier only while preserving ordered bounds. A larger
     // authored lower endpoint already has its full magnitude.
     if (!lowerHasMultiplier && low <= high) low *= 1_000_000;
-    high *= 1_000_000;
-    numericIndex += 1;
+    high = multiplier.value;
+    numericIndex = multiplier.numericIndex;
   }
   if (high < low) return undefined;
   return { range: { low, high }, numericIndex };

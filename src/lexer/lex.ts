@@ -3,8 +3,9 @@ import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
-  parseClockToken, attachedNumberUnitAt, COMPOUND_DOSE_UNITS } from "../hpsg/lexical-classes";
-import { directDoseUnitAfter, normalizeClinicalDoseUnit } from "../hpsg/quantity-lexicon";
+  parseClockToken, attachedNumberUnitAt, COMPOUND_DOSE_UNITS, DOSE_NUMBER_WORDS,
+  INSTRUCTION_NOMINAL_ARTICLES, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS } from "../hpsg/lexical-classes";
+import { directDoseUnitAfter, doseNumberValue, normalizeClinicalDoseUnit } from "../hpsg/quantity-lexicon";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { scanSurfaceTokens } from "./surface";
 import { applyLocaleLexicon } from "./locale";
@@ -153,13 +154,17 @@ function buildFractionTokens(
   const tokens: LexToken[] = [];
   const prefix = leftMatch[1];
   const suffix = rightMatch[2];
-  const valueText = (numerator / denominator).toString();
+  const value = numerator / denominator;
+  const valueText = value.toString();
 
   pushIfPresent(
     tokens,
     buildFractionPartToken(prefix, left, input, left.start, left.start + prefix.length)
   );
-  tokens.push(buildToken(valueText, [left, slash, right], input, undefined, undefined, true));
+  const fraction = buildToken(valueText, [left, slash, right], input,
+    left.start + prefix.length, right.end - suffix.length, true);
+  if (value > 0 && value < 1) fraction.fractionNumeral = true;
+  tokens.push(fraction);
   pushIfPresent(
     tokens,
     buildFractionPartToken(
@@ -505,6 +510,50 @@ function hasAdjacentDoseUnit(
   return Boolean(directDoseUnitAfter({ tokens: applyLocaleLexicon(tokens, source, locale), options }, 0));
 }
 
+/** Expose the fraction, dash and endpoint within one compact mixed-number
+ * range. The shared range construction owns those daughters once lexed. */
+function compactMixedRangeParts(
+  surface: SurfaceToken, numerator: string, tail: string, preceding: readonly LexToken[],
+  surfaces: SurfaceToken[], index: number, input: string, locale: string, options?: ParseOptions
+): { tokens: LexToken[]; nextIndex: number } | undefined {
+  const whole = preceding[preceding.length - 1];
+  if (!whole || !/^\d+$/u.test(numerator) || !numeralsSeparatedBySpace(whole, surface.start, input)) return undefined;
+  const wholeValue = doseNumberValue(whole);
+  if (wholeValue === undefined || !Number.isInteger(wholeValue) || wholeValue <= 0) return undefined;
+  const match = /^(\d+)([-–—])(.+)$/u.exec(tail);
+  if (!match) return undefined;
+  const value = Number(numerator) / Number(match[1]);
+  if (!(value > 0 && value < 1)) return undefined;
+  const endpoint = splitNumericRangeEndpoint(match[3]);
+  if (!isNumericText(endpoint[0])) return undefined;
+  let nextIndex = index + 1;
+  let upperFraction: LexToken[] | undefined;
+  if (endpoint.length > 1) {
+    if (!normalizeClinicalDoseUnit(endpoint[1], options)) return undefined;
+  } else if (!hasAdjacentDoseUnit(surfaces, nextIndex, input, locale, options)) {
+    const adjacent = surfaces[nextIndex];
+    const upper = Number(endpoint[0]);
+    if (!Number.isInteger(upper) || upper <= 0 || !isSurfaceText(adjacent) ||
+        !adjacent.original.includes("/") || surface.end >= adjacent.start ||
+        !/^\s+$/u.test(input.slice(surface.end, adjacent.start))) return undefined;
+    upperFraction = [];
+    pushTextToken(upperFraction, adjacent, input);
+    if (!upperFraction[0]?.fractionNumeral ||
+        !(upperFraction.length === 1 ? hasAdjacentDoseUnit(surfaces, nextIndex + 1, input, locale, options) :
+          directDoseUnitAfter({ tokens: upperFraction, options }, 1))) return undefined;
+    nextIndex += 1;
+  }
+
+  const dashStart = surface.start + numerator.length + 1 + match[1].length;
+  const fraction = buildToken(String(value), [surface], input, surface.start, dashStart, true);
+  fraction.fractionNumeral = true;
+  const tokens = [fraction, buildToken(match[2], [surface], input, dashStart, dashStart + 1, true)];
+  pushSplitParts(tokens, { ...surface, original: match[3], lower: match[3].toLowerCase(), start: dashStart + 1 },
+    endpoint, input);
+  if (upperFraction) tokens.push(...upperFraction);
+  return { tokens, nextIndex };
+}
+
 function tryNumericSlashToken(
   surfaces: SurfaceToken[],
   index: number,
@@ -519,6 +568,10 @@ function tryNumericSlashToken(
 
   if (isSurfaceText(left) && left.original.includes("/")) {
     const parts = left.original.split("/");
+    if (parts.length === 2 && parts[1] && /[-–—]/u.test(parts[1])) {
+      const range = compactMixedRangeParts(left, parts[0], parts[1], preceding, surfaces, index, input, locale, options);
+      if (range) return range;
+    }
     const tokens: LexToken[] = [];
     let start = left.start;
     let explicitClockCount = 0;
@@ -738,14 +791,61 @@ export function dottedDoseUnitAt(tokens: readonly LexToken[], index: number): st
   return qualified?.numericIndex === index - 1 && !qualified.rawUnit ? canonical : undefined;
 }
 
-/** A unit abbreviation may continue into a licensed duration or Time phrase,
+function numeralsSeparatedBySpace(previous: LexToken, start: number, input: string): boolean {
+  return previous.sourceEnd < start && /^\s+$/u.test(input.slice(previous.sourceEnd, start));
+}
+
+/** The scalar or its range may supply the single written medication unit.
+ * Inspect only the adjacent connector and the other numeric endpoint. */
+function mixedDoseUnitFollows(
+  tokens: readonly LexToken[], index: number, head: LexToken | undefined, input: string, options?: ParseOptions
+): boolean {
+  const context = { tokens, options };
+  if (directDoseUnitAfter(context, index)) return true;
+  const connector = tokens[index];
+  if (!connector) return false;
+  const key = connector.canonical ?? connector.lower;
+  const paired = head && RANGE_HEAD_CONNECTORS.get(head.canonical ?? head.lower);
+  if (paired ? key !== paired : !RANGE_CONNECTORS.has(key)) return false;
+  const high = tokens[index + 1];
+  const highValue = doseNumberValue(high);
+  if (highValue === undefined) return false;
+  const fraction = tokens[index + 2];
+  const highIsMixed = fraction?.fractionNumeral && Number.isInteger(highValue) && highValue > 0 &&
+    numeralsSeparatedBySpace(high, fraction.sourceStart, input);
+  return Boolean(directDoseUnitAfter(context, index + (highIsMixed ? 3 : 2)));
+}
+
+/** Complete local numeric constituents and dotted unit continuations.
+ * A unit abbreviation may continue into a licensed duration or Time phrase,
  * but its period remains a sentence boundary before independent advice. Locale
  * normalization has supplied the canonical unit/relation/numeric daughters. */
-function mergeDottedDoseUnitContinuations(tokens: LexToken[], input: string): LexToken[] {
-  if (input.indexOf(".") < 0) return tokens;
+function completeNumericLexemes(tokens: LexToken[], input: string, options?: ParseOptions): LexToken[] {
+  if (!/[./]/u.test(input)) return tokens;
   let output = 0;
   for (let cursor = 0; cursor < tokens.length; cursor += 1) {
     let token = tokens[cursor];
+    if (token.fractionNumeral && token.value !== undefined && output > 0) {
+      const whole = tokens[output - 1];
+      if (numeralsSeparatedBySpace(whole, token.sourceStart, input)) {
+        const word = whole.canonical ?? whole.lower;
+        const qualified = whole.kind === LexKind.Word
+          ? doseComparatorNumberAt(tokens, output - 1, output, word) : undefined;
+        const cardinal = whole.kind === LexKind.Number ? whole.value
+          : qualified?.value ?? (!INSTRUCTION_NOMINAL_ARTICLES.has(word) ? DOSE_NUMBER_WORDS.get(word) : undefined);
+        if (cardinal !== undefined && Number.isInteger(cardinal) && cardinal > 0 &&
+            !qualified?.rawUnit && mixedDoseUnitFollows(tokens, cursor + 1, tokens[output - 2], input, options)) {
+          const original = input.slice(whole.sourceStart, token.sourceEnd);
+          const value = cardinal + token.value;
+          tokens[output - 1] = { ...whole, original, lower: original.toLowerCase(),
+            canonical: (qualified?.comparator ?? "") + value,
+            kind: qualified ? LexKind.Word : LexKind.Number, value: qualified ? undefined : value,
+            sourceEnd: token.sourceEnd, sourceText: original,
+            surfaceIndices: [...new Set(whole.surfaceIndices.concat(token.surfaceIndices))], derived: true };
+          continue;
+        }
+      }
+    }
     const dot = tokens[cursor + 1];
     if (dot?.lower === "." && token.sourceEnd === dot.sourceStart) {
       const canonical = dottedDoseUnitAt(tokens, cursor);
@@ -864,5 +964,5 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
     index += 1;
   }
 
-  return mergeDottedDoseUnitContinuations(applyLocaleLexicon(output, input, locale), input);
+  return completeNumericLexemes(applyLocaleLexicon(output, input, locale), input, options);
 }

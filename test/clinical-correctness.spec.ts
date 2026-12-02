@@ -10827,13 +10827,37 @@ describe("registered Thai post-unit fraction constituents", () => {
 
 describe("complete medication ranges with repeated units", () => {
   it.each([
+    ["Take 1 1/2 tablets daily", 1.5, undefined],
+    ["Take ≤1 3/4 tablets daily", 1.75, "<="],
+    ["Take a 1/2 tablet daily", 0.5, undefined]
+  ] as const)("retains one complete scalar fraction before the range construction: %s", (source, value, comparator) => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value, unit: "tab" });
+      expect(course.stages[0].administrations[0].amounts?.[0].quantity?.comparator).toBe(comparator);
+      expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+    }
+  });
+
+  it.each([
     { source: "Take 1 tablet to 2 tablets daily", low: 1, high: 2, unit: "tab" },
     { source: "Take 1.5 tabs through 2 tablets daily", low: 1.5, high: 2, unit: "tab" },
     { source: "Take half a tablet to one tablet daily", low: 0.5, high: 1, unit: "tab" },
     { source: "Take between 1 tablet and 2 tablets daily", low: 1, high: 2, unit: "tab" },
     { source: "Take 1 mL to 2 milliliters daily", low: 1, high: 2, unit: "mL" },
     { source: "กิน 1.5 เม็ดถึง 2 เม็ดวันละครั้ง", low: 1.5, high: 2, unit: "tab" },
-    { source: "กิน 1 ช้อนชาครึ่งถึง 2 ช้อนชา วันละครั้ง", low: 1.5, high: 2, unit: "tsp" }
+    { source: "กิน 1 ช้อนชาครึ่งถึง 2 ช้อนชา วันละครั้ง", low: 1.5, high: 2, unit: "tsp" },
+    { source: "Take 1 1/2 to 2 tablets daily", low: 1.5, high: 2, unit: "tab" },
+    { source: "Take 1 to 1 1/2 tablets daily", low: 1, high: 1.5, unit: "tab" },
+    { source: "Take 1 1/2–2 1/2 tablets daily", low: 1.5, high: 2.5, unit: "tab" },
+    { source: "Take 1 1/2 tablets to 2 1/2 tablets daily", low: 1.5, high: 2.5, unit: "tab" },
+    { source: "Take one and a half to two tablets daily", low: 1.5, high: 2, unit: "tab" },
+    { source: "Take one to one and a half tablets daily", low: 1, high: 1.5, unit: "tab" },
+    { source: "Take half a tablet to one and a half tablets daily", low: 0.5, high: 1.5, unit: "tab" },
+    { source: "Take between one and a half and two tablets daily", low: 1.5, high: 2, unit: "tab" },
+    { source: "กิน 1 ถึง 1 เม็ดครึ่ง วันละครั้ง", low: 1, high: 1.5, unit: "tab" }
   ])("shares one complete range across medication and selected Amount readers: $source", ({ source, low, high, unit }) => {
     const parsed = parseBatch(source), original = JSON.stringify(parsed);
     const selected = parseInstructionActions(source)[0]?.args.find(argument => argument.role === AdviceArgumentRole.Amount);

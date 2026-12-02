@@ -35,6 +35,8 @@ export interface LexToken {
   index: number;
   kind: LexKind;
   value?: number;
+  /** A numeric slash lexeme can supply the proper fractional part of a mixed amount. */
+  fractionNumeral?: true;
   low?: number;
   high?: number;
   sourceStart: number;
