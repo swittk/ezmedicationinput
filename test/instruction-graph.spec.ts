@@ -15182,3 +15182,40 @@ describe("qualified avoidance nominals retain their temporal complements", () =>
     }
   });
 });
+
+
+describe("selected relation ownership before coordinated warning actions", () => {
+  it.each([true, false])("retains a complete governed nominal without certifying an ungoverned tail (%s)", governed => {
+    const source = "Take 1 tablet daily; do not take " +
+      (governed ? "with " : "") + "unlisted adjunct or eat for 30 minutes";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input);
+      const administrations = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(administrations).toHaveLength(1);
+      expect(administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const graph = administrations[0].syntax?.instructionGraph;
+      const warnings = graph?.actions.filter(action => action.polarity === AdvicePolarity.Negate) ?? [];
+      if (governed) {
+        expect(warnings).toHaveLength(2);
+        expect(warnings[0].args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Object, text: "unlisted adjunct", relation: AdviceRelation.With
+        }));
+        expect(warnings[1].args.some(argument => argument.text === "unlisted adjunct")).toBe(false);
+        for (const action of warnings) expect(action.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Duration, relation: AdviceRelation.For,
+          quantity: { value: 30, unit: "min" }
+        }));
+      } else {
+        expect(warnings).toHaveLength(0);
+        expect(graph?.opaqueSpans).toContainEqual(expect.objectContaining({
+          text: "do not take unlisted adjunct or eat for 30 minutes"
+        }));
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("unlisted adjunct");
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+});

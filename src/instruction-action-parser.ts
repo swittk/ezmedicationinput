@@ -4088,10 +4088,12 @@ export function parseInstructionActionProgram(
       }
       // An unresolved direct-object tail supplies no connective or argument
       // proof for promoting the next bare action out of this prohibition.
-      // Preserve the whole local warning instead of guessing its polarity.
+      // A selected relation already owns its complete nominal complement.
+      // Preserve an ungoverned warning tail instead of guessing its polarity.
       const followingAction = ACTION_COORDINATION_CONNECTORS.has(key(parts[end])) ? end + 1 : end;
       if (!pendingOpaque && (frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass === "avoidance") &&
-          frame.args.some(unresolvedObjectArgument) && followingAction < parts.length &&
+          frame.args.some(argument => !argument.relation && unresolvedObjectArgument(argument)) &&
+          followingAction < parts.length &&
           !prefixedActionAt(parts, followingAction, options) && actionMatchAt(parts, followingAction, options) &&
           withinActionDirectiveScope(parts, frame.span.end, baseOffset + parts[followingAction].sourceStart, baseOffset)) {
         const firstFrame = prefixed ? frames.length : sharedNegativeActionGroupStart(frames) ?? frames.length;
