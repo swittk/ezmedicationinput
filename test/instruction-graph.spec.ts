@@ -14587,7 +14587,11 @@ describe("unowned clauses beside selected procedural valence", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
-  it.each(["avoid contact with eyes", "avoid contact with eyes and mucous membranes"])(
+  it.each([
+    "avoid contact with eyes", "avoid contact with eyes and mucous membranes",
+    "avoid direct contact with eyes", "avoid prolonged contact with skin",
+    "avoid eye contact", "avoid skin contact", "avoid eye contact."
+  ])(
     "does not select a communication command from an unresolved avoidance nominal: %s", warning => {
       const source = "Apply 1 g cream BID; " + warning, parsed = parsePublicSig(source);
       for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
@@ -14608,7 +14612,10 @@ describe("unowned clauses beside selected procedural valence", () => {
       }
     });
 
-  it.each(["contact your doctor", "do not contact your doctor"])(
+  it.each([
+    "contact your doctor", "do not contact your doctor",
+    "avoid skin contact and contact your doctor", "avoid skin and contact your doctor"
+  ])(
     "retains the ordinary registered command and its selected recipient: %s", direction => {
       const source = "Apply 1 g cream BID; " + direction, parsed = parsePublicSig(source);
       for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
@@ -14644,6 +14651,25 @@ describe("unowned clauses beside selected procedural valence", () => {
       role: AdviceArgumentRole.Container, conceptId: "clinic-vial", i18n: expect.objectContaining({ th: "ขวดยาของคลินิก" })
     }));
     expect(frames[0].args).toContainEqual(expect.objectContaining({ relation: AdviceRelation.Before, text: "use" }));
+  });
+
+  it("keeps a complete physical instruction after an opaque avoidance nominal", () => {
+    const source = "Apply 1 g cream BID; avoid eye contact and wash hands", parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages[0].administrations[0].syntax?.instructionGraph?.actions ?? [];
+      const wash = actions.filter(action => action.predicate.lemma === "wash");
+      expect(wash).toHaveLength(1);
+      expect(wash[0].polarity).not.toBe(AdvicePolarity.Negate);
+      expect(wash[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Site, text: "hands" }));
+      expect(actions.some(action => action.predicate.lemma === "call")).toBe(false);
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect(preview).toContain("avoid eye contact");
+        expect(preview.split("avoid eye contact")).toHaveLength(2);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 
   it("keeps an existing complete object nominal under avoidance", () => {

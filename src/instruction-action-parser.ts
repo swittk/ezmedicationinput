@@ -25,6 +25,7 @@ import {
   medicationAmountAt,
   compoundDoseUnitAt,
   parseClockToken,
+  isPunctuation,
   plainClinicalNumberAt
 } from "./hpsg/rule-context";
 import { resolveSymptomDefinition } from "./symptom-terminology";
@@ -2667,14 +2668,23 @@ function actionCandidateIsNominalComplement(
   parts: Lexeme[],
   index: number,
   governor: ActionDefinition | undefined,
-  options?: ParseOptions
+  options?: ParseOptions,
+  argumentStart = index
 ): boolean {
   if (governor?.semanticClass !== "avoidance" || governor.argumentParser !== "object-duration") return false;
+  // A later nominal head can follow a modifier or a preceding noun. An
+  // explicit coordinator still introduces its own possible directive.
+  const previous = parts[index - 1];
+  if (index > argumentStart && (previous?.kind !== "WORD" ||
+      ACTION_COORDINATION_CONNECTORS.has(key(previous)) || ACTION_SEQUENCE_MARKERS.has(key(previous)))) return false;
   const candidate = actionMatchAt(parts, index, options);
-  return candidate?.definition.argumentParser === "object-duration" &&
-    relationHasGrammarFeature(
-      resolveActionRelationSurface(key(parts[index + candidate.length])), "accompanimentComplement"
-    );
+  if (candidate?.definition.argumentParser !== "object-duration") return false;
+  const next = parts[index + candidate.length];
+  // This candidate has no direct object of its own. Keep both a relational
+  // noun and a terminal compound head under the selected nominal governor.
+  return !next || isPunctuation(key(next)) ||
+    ACTION_COORDINATION_CONNECTORS.has(key(next)) || ACTION_SEQUENCE_MARKERS.has(key(next)) ||
+    relationHasGrammarFeature(resolveActionRelationSurface(key(next)), "accompanimentComplement");
 }
 
 function prefixedActionAt(parts: Lexeme[], index: number, options?: ParseOptions,
@@ -2770,7 +2780,6 @@ function actionCandidateBelongsToCurrentFrame(
   input: string,
   options?: ParseOptions
 ): boolean {
-  if (index === argumentStart && actionCandidateIsNominalComplement(parts, index, current, options)) return true;
   const candidateSurface = key(parts[index]);
   const candidateDefinition = resolveMedicationInstructionAction(candidateSurface, options);
   const candidateCode = candidateDefinition?.code ?? candidateSurface;
@@ -3410,6 +3419,7 @@ export function parseInstructionActionProgram(
     let end = parts.length;
     let opaqueRegimenBoundary = false;
     let localWithoutGovernor = false;
+    let nominalComplementOwned = false;
     for (let index = argumentStart; index < parts.length; index += 1) {
       if (alternativeStart !== undefined && parts[index].sourceStart >= alternativeStart) {
         end = index;
@@ -3515,8 +3525,11 @@ export function parseInstructionActionProgram(
         break;
       }
       const nextActionMatch = actionMatchAt(parts, index, options);
+      const nominalCandidate = nextActionMatch &&
+        actionCandidateIsNominalComplement(parts, index, startingMatch?.definition, options, argumentStart);
+      if (nominalCandidate) nominalComplementOwned = true;
       if (
-        nextActionMatch &&
+        nextActionMatch && !nominalCandidate &&
         !actionCandidateIsDoseUnit(parts, index, options) &&
         !actionCandidateIsAnchoredSiteModifier(parts, index, options) &&
         !actionCandidateBelongsToCurrentFrame(parts, index, argumentStart, startingMatch?.definition, sourceText, options)
@@ -3560,8 +3573,7 @@ export function parseInstructionActionProgram(
       continue;
     }
 
-    const nominalComplement = !prefixed &&
-      actionCandidateIsNominalComplement(parts, argumentStart, startingMatch?.definition, options)
+    const nominalComplement = !prefixed && nominalComplementOwned
       ? argumentFromParts(parts, argumentStart, end, sourceText, AdviceArgumentRole.Object, options) : undefined;
     // Complete registered nominals keep their selected meaning. An unknown
     // relational nominal cannot certify either a command or a split object.
@@ -3574,7 +3586,9 @@ export function parseInstructionActionProgram(
       }, baseOffset);
       const span = { ...range, text: sourceText.slice(range.start - baseOffset, range.end - baseOffset) };
       (opaqueSpans ??= []).push(span);
-      openOpaqueDirective = opaqueRegimenBoundary ? undefined : span;
+      // The complete selected nominal has ended. Only an unproved directive
+      // prefix can continue owning a following coordinated action.
+      openOpaqueDirective = opaqueDirective && !opaqueRegimenBoundary ? span : undefined;
     }
     if (frame) {
       if (openOpaqueDirective) {
