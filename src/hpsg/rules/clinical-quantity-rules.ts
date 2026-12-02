@@ -838,7 +838,15 @@ function matchClinicalQuantity(context: HpsgClauseContext, start: number): HpsgS
   if (context.clinicalCache.quantityTokenIndices?.has(token.index) ||
       context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) return [];
   const division = dividedDoseCountSign(context, start);
-  if (division) return [division];
+  if (division) {
+    // Cardinality owns the whole division constituent, including a medial
+    // DIVIDED modifier that cannot independently become opaque advice.
+    const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+    for (const token of division.tokens) owned.add(token.index);
+    const signs = [division];
+    (context.clinicalCache.quantityLookahead ??= new Map()).set(start, signs);
+    return signs;
+  }
   let phraseStart = start;
   let quantityToken = token;
   const lower = token.kind === LexKind.Number ? "" : normalizeTokenLower(token);

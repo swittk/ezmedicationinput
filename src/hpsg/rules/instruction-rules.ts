@@ -537,6 +537,12 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
       !hasPrecedingMedicationAmount(context, start) || isScheduleLead(context, start) ||
       startsTypedAdministrationComplement(context, start) || bareSiteHasSign(context, start) ||
       siteRelativeHasSign(context, start)) return false;
+  // A selected quantity keeps its complete qualifier, and a typed division
+  // complement keeps its cardinality. Neither is an unowned advice body.
+  if (clinicalQuantityAt(context, start).length ||
+      getProceduralActionProgram(context).frames.some(frame => frame.args.some(argument =>
+        argument.role === AdviceArgumentRole.Amount && argument.quantity && argument.span &&
+        argument.span.start <= token.sourceStart && token.sourceEnd <= argument.span.end))) return false;
   // Compact course nominals have the same existing typed owner as headed
   // durations. They must decline opaque-tail admission before chart selection.
   if (DURATION_COMPLEMENT_RULE.match(context, start).some(sign =>

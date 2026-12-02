@@ -85,7 +85,8 @@ function withScopeRequirements(
             candidate.targetEnd === requirement.targetEnd
           )) merged.push(requirement);
         }
-        const attachmentClass = sourceRangeAttachmentClass(context, sourceStart, sourceEnd);
+        const attachmentClass = sourceRangeAttachmentClass(
+          context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose));
         const synsem = {
           ...sign.synsem,
           head: {
