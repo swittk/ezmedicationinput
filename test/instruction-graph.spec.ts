@@ -13542,3 +13542,32 @@ describe("unowned source relation recovery admission", () => {
     expect(realizeInstructionGraph(graph, "en").toLowerCase()).toContain("if dizzy");
   });
 });
+
+
+describe("selected instruction-row source completeness", () => {
+  it.each([
+    "Wash hands and dry hands",
+    "Take 1 tablet daily; wash hands and dry hands"
+  ])("renders each selected action once across native and fresh parsed wire: %s", source => {
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? []));
+      expect(actions.filter(action => action.predicate.lemma === "wash")).toHaveLength(1);
+      expect(actions.filter(action => action.predicate.lemma === "dry")).toHaveLength(1);
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(english.match(/\bwash\b/giu)).toHaveLength(1);
+      expect(english.match(/\bdry\b/giu)).toHaveLength(1);
+      expect(english).not.toMatch(/\band[.;]/iu);
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai.match(/ล้าง(?:บริเวณ)?มือ/gu)).toHaveLength(1);
+      expect(thai.split("ทำให้แห้ง")).toHaveLength(2);
+      expect(thai).not.toMatch(/\b(?:wash|dry|and)\b/iu);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

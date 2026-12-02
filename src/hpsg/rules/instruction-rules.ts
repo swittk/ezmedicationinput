@@ -310,6 +310,13 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         if (directiveInstructions.some(instruction => instruction.frames && instruction.frames.indexOf(sibling) >= 0)) continue;
         directiveInstructions.push({ text: realizeInstructionAction(sibling, "en"), frames: [sibling] });
       }
+      // This constituent selected the complete directive, including shared
+      // polarity and arguments. Retain that proof for native and wire consumers.
+      for (const instruction of directiveInstructions) {
+        if (!instruction.coding?.code && instruction.frames?.length)
+          instruction.evidence = [{ rule: "hpsg.lex.patientInstruction.procedure", lexicalCategory: "instruction",
+            spans: instruction.frames.map(selected => ({ ...selected.span, text: selected.sourceText })) }];
+      }
       let sign: HpsgSign = lexicalSign({
         type: "instruction-sign",
         rule: "hpsg.lex.patientInstruction.procedure",
@@ -1067,11 +1074,13 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // a nominal-reference advice frame can still supply its meal counsel.
     const headedTimingComplement = Boolean(firstBodyAction && !firstBodyAction.procedural &&
       isMedicationAdministrationMethod(firstBodyLower, context.options) && isScheduleLead(context, cursor + 1));
-    const adviceFrame = firstBodyToken && getProceduralFrames(context).find(frame =>
-      frame.span.start === firstBodyToken.sourceStart &&
-      (frameActionDefinition(frame, context.options)?.adviceClauseHead ||
-        !headedTimingComplement && consumed.length > 0 && isMedicationAdministrationAdvice(frame, context.options) &&
-        hasPrecedingMedicationAmount({ tokens: context.tokens, limit: start, options: context.options }, start)));
+    const selectedFrame = firstBodyToken && getProceduralFrames(context).find(frame =>
+      frame.span.start === firstBodyToken.sourceStart);
+    const adviceFrame = selectedFrame &&
+      (frameActionDefinition(selectedFrame, context.options)?.adviceClauseHead ||
+        !headedTimingComplement && consumed.length > 0 && isMedicationAdministrationAdvice(selectedFrame, context.options) &&
+        hasPrecedingMedicationAmount({ tokens: context.tokens, limit: start, options: context.options }, start))
+      ? selectedFrame : undefined;
     if (adviceFrame) {
       if (isProceduralInstructionFrame(context, adviceFrame)) return [];
       const frame = adviceFrame;
@@ -1140,6 +1149,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!token || context.state.consumed.has(token.index)) {
         break;
       }
+      // The selected action already owns a complete argument boundary.
+      // Leave a following coordinator to its ordinary chart daughter.
+      if (selectedFrame && token.sourceStart >= selectedFrame.span.end) break;
       if (isInstructionSeparator(context, cursor) && bodyTokens.length &&
           !(noDoseAlternative && token.sourceEnd <= noDoseAlternative.end)) {
         break;
@@ -1207,9 +1219,13 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const predicate = isMedicationAdministrationMethod(previousLower, context.options)
       ? previousLower
       : "apply";
-    const adviceInstructions = completeInstructions ?? parseInstructionCandidates(text, range);
+    const selectedInstruction: CanonicalAdditionalInstructionExpr | undefined = selectedFrame && range.start === selectedFrame.span.start &&
+      range.end === selectedFrame.span.end
+      ? { text: realizeInstructionAction(selectedFrame, "en") || text, frames: [selectedFrame] } : undefined;
+    const adviceInstructions = completeInstructions ?? (selectedInstruction
+      ? [selectedInstruction] : parseInstructionCandidates(text, range));
     const hasCodedAdvice = adviceInstructions.some((instruction) => Boolean(instruction.coding?.code));
-    const typedInstruction = hasCodedAdvice
+    const typedInstruction = hasCodedAdvice || selectedInstruction
       ? undefined
       : parseTypedConceptInstruction(text, range, predicate, context);
     const instructions = typedInstruction ? [typedInstruction] : adviceInstructions;

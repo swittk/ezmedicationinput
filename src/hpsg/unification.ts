@@ -840,6 +840,7 @@ function scopedInstruction(
   // The selected condition owns these action daughters regardless of their
   // surface normalization. Keep unrelated or unframed instructions separate.
   let hasOwnedInstruction = false;
+  let evidence: HpsgInstructionFeature["evidence"];
   const targetInstructions = (target.valence.instructions ?? []).filter(instruction => {
     const owned = instruction.frames?.length && instruction.frames.every(frame =>
       condition.frames.some(selected =>
@@ -848,12 +849,16 @@ function scopedInstruction(
         selected.span.start <= frame.span.start && frame.span.end <= selected.span.end
       )
     );
-    if (owned) hasOwnedInstruction = true;
+    if (owned) {
+      hasOwnedInstruction = true;
+      if (instruction.evidence?.length)
+        evidence = evidence ? evidence.concat(instruction.evidence) : instruction.evidence;
+    }
     return !owned;
   });
   if (!condition.safety && !hasOwnedInstruction) return target.valence.instructions;
   return mergeInstructions(
-    [{ text: condition.fullText, frames: condition.frames }],
+    [{ text: condition.fullText, frames: condition.frames, evidence }],
     targetInstructions
   );
 }

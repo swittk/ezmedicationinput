@@ -1585,6 +1585,30 @@ export function buildInstructionGraph(
   const hpsgConditionRelations = conditionRelationsFromHpsgScopes(clause, input, actions);
   graph.relations = hpsgConditionRelations.length ? hpsgConditionRelations : undefined;
   refreshInstructionGraphDerivedState(graph, selectedOpaqueSpans);
+  // Source-selected rows may include structural daughters between their frames.
+  // Carry the proved occurrence through the existing row coverage codec, rather
+  // than asking each locale or imported view to recognize those words again.
+  let source: string | undefined;
+  let connectors: TextRange[] | undefined;
+  for (const instruction of clause.additionalInstructions ?? []) {
+    if (instruction.coding?.code || !instruction.frames?.length ||
+        instructionHasCompleteFrameEvidence(instruction)) continue;
+    const indices = instruction.frames.map(frame =>
+      graph.actions.findIndex(action => selectedAdviceFrameMatchesGraph(frame, action)));
+    if (indices.some(index => index < 0)) continue;
+    const range = instructionSourceRange(graph, instruction.text, source ??= input.toLocaleLowerCase("en"));
+    if (!range) continue;
+    const owned = indices.map(index => graph.actions[index].span);
+    for (const relation of graph.relations ?? []) {
+      if (relation.span && indices.indexOf(relation.toActionIndex) >= 0 &&
+          (relation.fromActionIndex === undefined || indices.indexOf(relation.fromActionIndex) >= 0))
+        owned.push(relation.span);
+    }
+    if (uncoveredSourceRanges(range, owned).some(part =>
+        trimOpaqueSpan(input, part.start, part.end, connectors ??= selectedConnectorRanges(input, clause.evidence)))) continue;
+    instruction.evidence = [{ rule: "instruction-graph.selected-source", lexicalCategory: "instruction",
+      spans: instruction.frames.map(frame => ({ ...frame.span, text: frame.sourceText })) }];
+  }
   // Selected advice already owns its complete typed action occurrence. A
   // separate patient-text projection is still needed for an unowned action
   // or a related program; supplied patient instructions remain unchanged.
