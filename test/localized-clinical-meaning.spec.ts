@@ -2544,6 +2544,31 @@ describe("Thai independent finding-site and administration-target scope", () => 
     expect(JSON.stringify(source)).toBe(saved);
   });
 
+  it("does not claim an untranslated spatial relation through opaque translation-only site wording", () => {
+    const opaque = "บริเวณที่แพทย์ทำเครื่องหมาย";
+    const spatial = buildBodySiteSpatialRelationExtension({
+      relationText: "along the edge of", targetText: "left knee",
+      targetCoding: { system: SNOMED, code: "82169009" },
+      sourceText: "along the edge of the left knee"
+    })!;
+    const site = { concept: { _text: buildTranslationPrimitiveElement({ th: opaque }), extension: [spatial] } };
+    const reason = { text: "pain", coding: [{ system: SNOMED, code: "22253000:363698007=82169009" }],
+      extension: [spatial] };
+    const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }], site, asNeededFor: [reason] });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const style of ["short", "long"] as const) {
+        const text = normalized(input, "th", style);
+        expect(text).toContain("ปวดที่เข่าซ้าย");
+        expect(text.split(opaque)).toHaveLength(2);
+      }
+      const retained = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(retained.site).toEqual(site);
+      expect(retained.asNeededFor).toEqual([reason]);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
   it("retains complete provider reason wording and an independently authored spatial relation once", () => {
     const spatial = buildBodySiteSpatialRelationExtension({ relationText: "below", targetText: "left knee",
       targetCoding: { system: SNOMED, code: "82169009" } })!;

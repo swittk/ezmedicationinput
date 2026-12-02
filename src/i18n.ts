@@ -1619,7 +1619,8 @@ function formatSiteThai(
   // express that identity. Selected coding cannot prove opaque provider text.
   if (wording) {
     if (perTarget) wording.spatialRelation = undefined;
-    else if (!text && clause.site?.spatialRelation) wording.spatialRelation = clause.site.spatialRelation;
+    else if (!text && structuralTranslation && clause.site?.spatialRelation)
+      wording.spatialRelation = clause.site.spatialRelation;
     const registeredTranslation = resolvedSite?.coding?.code
       ? THAI_SITE_CODE_TRANSLATIONS[resolvedSite.coding.code] : undefined;
     const resolvedWording = translated === text || translated === registeredTranslation
