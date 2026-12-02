@@ -2618,6 +2618,22 @@ function directivePrefixMatches(parts: Lexeme[], index: number, prefix: (typeof 
 
 type ActionDirectiveSelection = Omit<PrefixedActionMatch, "match"> & { match?: ActionMatch };
 
+/** A nominal governor does not turn an objectless relational complement
+ * into a separate imperative merely because its noun also names an action. */
+function actionCandidateIsNominalComplement(
+  parts: Lexeme[],
+  index: number,
+  governor: ActionDefinition | undefined,
+  options?: ParseOptions
+): boolean {
+  if (governor?.semanticClass !== "avoidance" || governor.argumentParser !== "object-duration") return false;
+  const candidate = actionMatchAt(parts, index, options);
+  return candidate?.definition.argumentParser === "object-duration" &&
+    relationHasGrammarFeature(
+      resolveActionRelationSurface(key(parts[index + candidate.length])), "accompanimentComplement"
+    );
+}
+
 function prefixedActionAt(parts: Lexeme[], index: number, options?: ParseOptions,
   retainUnknown?: false, coordinated?: boolean): PrefixedActionMatch | undefined;
 function prefixedActionAt(parts: Lexeme[], index: number, options: ParseOptions | undefined,
@@ -2648,6 +2664,9 @@ function prefixedActionAt(
         unresolved = { actionIndex, polarity: prefix.polarity, modality: prefix.modality, force: prefix.force };
       continue;
     }
+    const nominalGovernor = actionMatchAt(parts, prefixStart, options);
+    if (nominalGovernor?.length === prefix.parts.length &&
+        actionCandidateIsNominalComplement(parts, actionIndex, nominalGovernor.definition, options)) continue;
     if (prefix.complement === "contact-clause") {
       // The locale lexicon supplies one complete nominal constituent. Do not
       // search across unknown prose or a separate action for a contact head.
@@ -2708,6 +2727,7 @@ function actionCandidateBelongsToCurrentFrame(
   input: string,
   options?: ParseOptions
 ): boolean {
+  if (index === argumentStart && actionCandidateIsNominalComplement(parts, index, current, options)) return true;
   const candidateSurface = key(parts[index]);
   const candidateDefinition = resolveMedicationInstructionAction(candidateSurface, options);
   const candidateCode = candidateDefinition?.code ?? candidateSurface;
@@ -3331,6 +3351,18 @@ export function parseInstructionActionProgram(
         end = index;
         break;
       }
+      if (currentKey === "," && startingMatch?.definition.argumentParser === "container-activity") {
+        const relation = relationIndex(parts, index + 1, parts.length, options);
+        const nominal = argumentFromParts(parts, index + 1, relation >= 0 ? relation : parts.length,
+          sourceText, AdviceArgumentRole.Container, options);
+        // A comma cannot turn a new opaque clause into a selected container.
+        // Complete registered nominal and relational daughters retain priority.
+        if (nominal?.role === AdviceArgumentRole.Container && !nominal.conceptId &&
+            !nominal.coding?.code && !nominal.codings?.length && !nominal.i18n) {
+          end = index;
+          break;
+        }
+      }
       if (!opaqueDirective && actionTailIsRegimenModifier(
         parts, actionStart, index, startingMatch?.definition, sourceText, options, negative || scopedWithout
       )) {
@@ -3434,9 +3466,15 @@ export function parseInstructionActionProgram(
       continue;
     }
 
-    let frame = opaqueDirective ? undefined
+    const nominalComplement = !prefixed &&
+      actionCandidateIsNominalComplement(parts, argumentStart, startingMatch?.definition, options)
+      ? argumentFromParts(parts, argumentStart, end, sourceText, AdviceArgumentRole.Object, options) : undefined;
+    // Complete registered nominals keep their selected meaning. An unknown
+    // relational nominal cannot certify either a command or a split object.
+    const opaqueNominal = nominalComplement && unresolvedObjectArgument(nominalComplement);
+    let frame = opaqueDirective || opaqueNominal ? undefined
       : buildActionFrame(parts, start, end, sourceText, baseOffset, sequenceIndex, options, prefixed);
-    if (opaqueDirective) {
+    if (opaqueDirective || opaqueNominal) {
       const range = trimActionRange(sourceText, {
         start: baseOffset + parts[start].sourceStart, end: baseOffset + parts[end - 1].sourceEnd
       }, baseOffset);

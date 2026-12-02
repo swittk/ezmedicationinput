@@ -3628,6 +3628,8 @@ describe("opaque nominal wording cannot donate a dosing event", () => {
     const parsed = parseSig(source), saved = JSON.stringify(parsed);
     const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
       frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+    const administration = parseSig(source.slice(0, source.indexOf(";")));
+    const expectedDue = nextDueDoses(administration.meta.canonical.course!, { ...timing, limit: 2 });
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
@@ -3640,9 +3642,7 @@ describe("opaque nominal wording cannot donate a dosing event", () => {
         expect.soft(preview).not.toContain("in the evening");
         expect.soft(preview).not.toContain("ตอนเย็น");
       }
-      expect.soft(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
-        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
-      ]);
+      expect.soft(nextDueDoses(input, { ...timing, limit: 2 })).toEqual(expectedDue);
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 2, unit: "tab" });
       expect(course.instruction).toBe(source);

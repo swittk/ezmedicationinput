@@ -14619,4 +14619,63 @@ describe("unowned clauses beside selected procedural valence", () => {
         expect(calls?.[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object, text: "your doctor" }));
       }
     });
+
+  it("retains a registered relation after a preparation comma", () => {
+    const frames = parseInstructionActions("Shake the bottle, before use");
+    expect(frames).toHaveLength(1);
+    expect(frames[0].predicate.lemma).toBe("shake");
+    expect(frames[0].args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Container, text: "the bottle"
+    }));
+    expect(frames[0].args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Activity, relation: AdviceRelation.Before, text: "use"
+    }));
+  });
+
+  it("retains a complete registered container after a preparation comma", () => {
+    const options: import("../src/types").ParseOptions = { instructionConceptMap: {
+      "clinic vial": { code: "clinic-vial", role: AdviceArgumentRole.Container,
+        display: "clinic vial", i18n: { th: "ขวดยาของคลินิก" } }
+    } };
+    const frames = parseInstructionActions("Shake well, clinic vial before use", 0, options);
+    expect(frames).toHaveLength(1);
+    expect(frames[0].predicate.lemma).toBe("shake");
+    expect(frames[0].args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Container, conceptId: "clinic-vial", i18n: expect.objectContaining({ th: "ขวดยาของคลินิก" })
+    }));
+    expect(frames[0].args).toContainEqual(expect.objectContaining({ relation: AdviceRelation.Before, text: "use" }));
+  });
+
+  it("keeps an existing complete object nominal under avoidance", () => {
+    const frames = parseInstructionActions("Avoid contact lenses");
+    expect(frames.map(frame => frame.predicate.lemma)).toEqual(["avoid"]);
+    expect(frames[0].args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Object, coding: expect.objectContaining({ code: "57368009" })
+    }));
+  });
+
+  it("preserves a caller-selected complete action and its wording", () => {
+    const options: import("../src/types").ParseOptions = { instructionActionMap: {
+      "contact with eyes": { code: "clinic-contact", display: "Clinic contact precaution",
+        i18n: { th: "ข้อควรระวังของคลินิก" }, semanticClass: "procedure", procedural: true,
+        argumentParser: "default", realizer: "default",
+        coding: { system: "http://example.org/clinic", code: "contact-precaution" } }
+    } };
+    const source = "Apply 1 g cream BID; avoid contact with eyes";
+    const parsed = parsePublicSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const frame = course.stages[0].administrations[0].syntax?.instructionGraph?.actions.find(action =>
+        action.predicate.lemma === "clinic-contact");
+      expect(frame).toMatchObject({ polarity: AdvicePolarity.Negate, sourceText: "avoid contact with eyes", predicate: {
+        display: "Clinic contact precaution", i18n: { th: "ข้อควรระวังของคลินิก" },
+        codings: expect.arrayContaining([expect.objectContaining({ system: "http://example.org/clinic", code: "contact-precaution" })])
+      } });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Avoid contact with eyes");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ข้อควรระวังของคลินิก");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
 });

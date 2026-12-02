@@ -1133,6 +1133,12 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // unrelated activity's duration as medication timing.
     const unresolvedCourseBody = firstBodyAction?.semanticClass === "course" &&
       !getProceduralFrames(context).some(frame => frame.span.start === firstBodyToken?.sourceStart);
+    // A detached instruction with an unknown head retains its whole wording.
+    // A recognizable suffix inside its nominal cannot donate dosing time.
+    // Typed administration/timing leads were excluded above; selected actions
+    // and quantities still keep their existing boundaries below.
+    const unresolvedSeparatedBody = consumed.length > 0 && !firstBodyAction &&
+      !selectedFrame && !bodyRelation && !isScheduleLead(context, cursor);
     const guard = medicationGuardForContext(context);
     const alternativeDoseStart = guard?.alternativeDoseStart;
     const noDoseAlternative = guard?.otherwise && firstBodyToken &&
@@ -1195,7 +1201,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // a separate cadence or clock still ends this opaque nominal.
       const temporalBoundMember = boundedTemporalNominal &&
         (cursor < boundedTemporalNominal.next || Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
-      if (!unresolvedCourseBody && !temporalBoundMember && isScheduleLead(context, cursor)) {
+      if (!unresolvedCourseBody && !unresolvedSeparatedBody && !temporalBoundMember && isScheduleLead(context, cursor)) {
         if (!bodyTokens.length) return [];
         break;
       }
