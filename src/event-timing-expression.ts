@@ -63,22 +63,20 @@ function compoundMealStateCovers(
   return true;
 }
 
-/** Opaque accompaniment nouns stop at the same registered lexical boundaries
- * in either direction, including the leading part of a directive. */
-function isOpaqueAccompanimentWord(
+/** Registered independent clauses end an accompaniment nominal. Reuse this
+ * boundary in the nominal reader and the free-advice body owner. */
+export function isAccompanimentClauseBoundary(
   tokens: readonly LexToken[], index: number, consumed?: ReadonlySet<number>
 ): boolean {
   const token = tokens[index];
   if (!token || token.kind !== LexKind.Word || consumed?.has(token.index)) return false;
   const word = normalizeTokenLower(token);
-  if (EVENT_TIMING_TOKENS[word] || resolveAdviceRelationSurface(word) ||
-      PRN_LEADS.has(word) || PRN_STANDALONE_REASON_LEADS.has(word) || MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(word) ||
-      CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(word) ||
-      isAdviceConditionCue(word) ||
-      coordinationConnectorKind(word) !== "unknown" ||
+  if (PRN_LEADS.has(word) || PRN_STANDALONE_REASON_LEADS.has(word) ||
+      MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(word) ||
+      CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(word) || isAdviceConditionCue(word) ||
       sequenceConnectorEnd(tokens, index) !== undefined ||
       resolveMedicationInstructionAction(word) ||
-      ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.parts[0] === word)) return false;
+      ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.parts[0] === word)) return true;
   // Complete registered PRN phrases and multiword actions are lexical
   // boundaries. Bound the vocabulary lookup; never parse the trailing clause.
   const end = Math.min(tokens.length, index + medicationInstructionActionSpanLimit(word));
@@ -87,9 +85,22 @@ function isOpaqueAccompanimentWord(
     const part = tokens[next];
     if (part.kind !== LexKind.Word || consumed?.has(part.index)) break;
     surface += " " + normalizeTokenLower(part);
-    if (AS_NEEDED_LEAD_PHRASES.has(surface) || resolveMedicationInstructionAction(surface)) return false;
+    if (AS_NEEDED_LEAD_PHRASES.has(surface) || resolveMedicationInstructionAction(surface)) return true;
   }
-  return true;
+  return false;
+}
+
+/** Opaque accompaniment nouns stop at the same registered lexical boundaries
+ * in either direction, including the leading part of a directive. */
+function isOpaqueAccompanimentWord(
+  tokens: readonly LexToken[], index: number, consumed?: ReadonlySet<number>
+): boolean {
+  const token = tokens[index];
+  if (!token || token.kind !== LexKind.Word || consumed?.has(token.index)) return false;
+  const word = normalizeTokenLower(token);
+  return !EVENT_TIMING_TOKENS[word] && !resolveAdviceRelationSurface(word) &&
+    coordinationConnectorKind(word) === "unknown" &&
+    !isAccompanimentClauseBoundary(tokens, index, consumed);
 }
 
 /** A negative accompaniment owns its event noun as advice, not a positive

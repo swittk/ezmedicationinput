@@ -3066,6 +3066,13 @@ export function parseInstructionActions(
     if (start < 0) break;
 
     const prefixed = prefixedActionAt(parts, start, options);
+    const left = frames[frames.length - 1];
+    const connector = parts.slice(cursor, start);
+    const complementLead = connector[connector.length - 1];
+    const complementRelation = complementLead
+      ? resolveAdviceRelationSurface(key(complementLead)) : undefined;
+    const scopedWithout = Boolean(left && !prefixed && complementRelation === AdviceRelation.Without &&
+      withinActionDirectiveScope(parts, left.span.end, baseOffset + complementLead.sourceStart, baseOffset));
     const actionStart = prefixed?.actionIndex ?? start;
     const startingMatch = prefixed?.match ?? actionMatchAt(parts, actionStart, options);
     const argumentStart = actionStart + (startingMatch?.length ?? 1);
@@ -3090,7 +3097,7 @@ export function parseInstructionActions(
       }
       const currentKey = key(parts.slice(index, index + 1)[0]);
       if (actionTailIsRegimenModifier(
-        parts, actionStart, index, startingMatch?.definition, sourceText, options, negative
+        parts, actionStart, index, startingMatch?.definition, sourceText, options, negative || scopedWithout
       )) {
         end = index;
         break;
@@ -3159,15 +3166,10 @@ export function parseInstructionActions(
 
     let frame = buildActionFrame(parts, start, end, sourceText, baseOffset, sequenceIndex, options);
     if (frame) {
-      const left = frames[frames.length - 1];
-      const connector = parts.slice(cursor, start);
-      const complementRelation = connector.length === 1
-        ? resolveAdviceRelationSurface(key(connector[0]))
-        : undefined;
       // Under a negated head, "without [gerund]" is a condition of the
       // prohibition, NOT a new positive command to perform that gerund.
       // Keep it as a typed activity complement on the governing action.
-      if (left && complementRelation === AdviceRelation.Without &&
+      if (left && scopedWithout &&
           left.polarity === AdvicePolarity.Negate && !prefixed) {
         const activity: AdviceArgument = {
           role: AdviceArgumentRole.Activity,
@@ -3188,12 +3190,12 @@ export function parseInstructionActions(
         if (cursor <= start) cursor = start + 1;
         continue;
       }
-      if (left && complementRelation === AdviceRelation.Without &&
+      if (left && scopedWithout &&
           left.polarity !== AdvicePolarity.Negate && !prefixed) {
         // A positive action with a negated gerund complement supplies
         // explicit polarity to the subordinate action; the medication dose
         // and manner remain owned by the positive administration.
-        const lead = connector[0];
+        const lead = complementLead;
         frame = {
           ...frame,
           force: AdviceForce.Warning,

@@ -1,4 +1,4 @@
-import { isNegatedEventListSeparator } from "../../event-timing-expression";
+import { isAccompanimentClauseBoundary, isNegatedEventListSeparator } from "../../event-timing-expression";
 import { frameActionDefinition, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
@@ -9,6 +9,7 @@ import { listMedicationInstructionConcepts, medicationInstructionConceptCodings,
 import {
   getAdviceRelationRealizations,
   resolveActionRelationSurface,
+  resolveAdviceRelationSurface,
   relationHasGrammarFeature,
   relationHasSemanticClass
 } from "../../relation-terminology";
@@ -1054,6 +1055,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // consisting of the marker alone (e.g. ". On" before Sundays). Leave
     // the complete temporal/conditional construction to its lexical owner.
     const bodyRelation = resolveActionRelationSurface(firstBodyLower);
+    const negativeAccompaniment = resolveAdviceRelationSurface(firstBodyLower) === AdviceRelation.Without;
     if (bodyRelation && relationHasGrammarFeature(bodyRelation, "timeComplement") &&
         isScheduleLead(context, cursor + 1)) return [];
     if (CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(firstBodyLower)) return [];
@@ -1138,6 +1140,10 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (isInstructionSeparator(context, cursor) && bodyTokens.length) {
         break;
       }
+      // A complete negative accompaniment cannot absorb a following PRN or
+      // independent directive merely because the author omitted punctuation.
+      if (negativeAccompaniment && bodyTokens.length > 1 &&
+          isAccompanimentClauseBoundary(context.tokens, cursor, context.state.consumed)) break;
       // The selected guard owns an elided positive alternative. Its typed
       // dose must stay available to the quantity rule, not free advice.
       if (token.sourceStart === alternativeDoseStart) break;

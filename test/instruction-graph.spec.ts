@@ -12080,3 +12080,83 @@ describe("shared warning polarity before an unregistered tail", () => {
       .toBe(AdvicePolarity.Negate);
   });
 });
+
+
+describe("negative accompaniment clause boundaries", () => {
+  it.each([
+    ...["for nausea", "if nauseous", "when nauseous", "whenever nauseous"].map(lead =>
+      ({ base: "Take 1 tablet daily", accompaniment: "without food", lead, reason: "nausea" })),
+    { base: "Take 1 tablet daily", accompaniment: "without milk", lead: "for pain", reason: "pain" },
+    { base: "Take 1 tablet daily", accompaniment: "without milk or dairy", lead: "for pain", reason: "pain" },
+    { base: "รับประทาน 1 เม็ด วันละครั้ง", accompaniment: "โดยไม่พร้อมอาหาร", lead: "เมื่อมีอาการคลื่นไส้", reason: "nausea" },
+    { base: "รับประทาน 1 เม็ด วันละครั้ง", accompaniment: "ไม่พร้อมอาหาร", lead: "หากปวด", reason: "pain" },
+    { base: "รับประทาน 1 เม็ด วันละครั้ง", accompaniment: "โดยไม่มีอาหาร", lead: "สำหรับอาการปวด", reason: "อาการปวด" }
+  ])("keeps a no-comma registered PRN clause after $accompaniment $lead", fixture => {
+    for (const accompaniment of ["", fixture.accompaniment + " "]) {
+      const source = fixture.base + " " + accompaniment + fixture.lead;
+      const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].asNeeded).toBe(true);
+        expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+        const rows = projectCanonicalCourse(course).fhir;
+        expect(rows[0].timing?.repeat?.when ?? []).not.toContain(EventTiming.Meal);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).toContain("as needed for " + fixture.reason);
+        if (accompaniment) expect(en).toMatch(/without /iu);
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  });
+});
+
+describe("negative activity complement ownership", () => {
+  it.each([
+    { source: "Take 1 tablet daily without eating food", lemma: "eat-food", phrase: "do not eat food" },
+    { source: "Take 1 tablet daily without chewing", lemma: "chew" },
+    { source: "Swallow 1 tablet daily without chewing", lemma: "chew" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง โดยไม่เคี้ยว", lemma: "chew" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง โดยไม่ทานอาหาร", lemma: "eat-food", phrase: "do not eat food" }
+  ])("retains the subordinate prohibition after the administration cadence: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(actions.find(action => action.predicate.lemma === fixture.lemma))
+        .toMatchObject({ polarity: AdvicePolarity.Negate });
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(rows[0].timing?.repeat?.when ?? []).not.toContain(EventTiming.Meal);
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(rows.flatMap(row => row.additionalInstruction?.flatMap(item => item.coding?.map(c => c.code) ?? []) ?? []))
+        .not.toContain("418991002");
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(new RegExp(fixture.phrase ?? "do not " + fixture.lemma, "iu"));
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ห้าม");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps a negative governing head's without activity as its own complement", () => {
+    const actions = parseInstructionActions("Do not swallow 1 tablet daily without chewing");
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({ polarity: AdvicePolarity.Negate, predicate: { lemma: "swallow" } });
+    expect(actions[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Activity, normalized: "chew" }));
+  });
+});
