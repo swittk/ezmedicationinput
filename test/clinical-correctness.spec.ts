@@ -9526,3 +9526,51 @@ describe("timed measured fluid keeps one selected display owner", () => {
     }
   });
 });
+
+describe("selected withholding target survives independent clinical follow-up", () => {
+  it.each([
+    { source: "Take 1 tablet at 08:00 daily for 2 days. If pulse < 60, do not take this medication and call clinic.", name: "pulse", action: "call", blocked: [], open: ["08:00"] },
+    { source: "Take 1 tablet morning and bedtime for 2 days. If pulse < 60, do not take at bedtime and call clinic.", name: "pulse", action: "call", blocked: ["08:00"], open: ["08:00", "22:00"] },
+    { source: "Take 1 tablet morning and evening for 2 days. If pulse < 60, do not take the evening dose and call clinic.", name: "pulse", action: "call", blocked: ["08:00"], open: ["08:00", "20:00"] },
+    { source: "Take 1 tablet at 08:00 daily for 2 days. If pulse < 60, do not take and seek medical attention.", name: "pulse", action: "consult", blocked: [], open: ["08:00"] },
+    { source: "Take 1 tablet at 08:00 daily for 2 days. If pulse < 60, do not take and consult your doctor.", name: "pulse", action: "consult", blocked: [], open: ["08:00"] },
+    { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง เช้า และ เย็น นาน 2 วัน. หากชีพจร < 60 ห้ามรับประทานยามื้อเย็นและแจ้งแพทย์", name: "ชีพจร", action: "notify", blocked: ["08:00"], open: ["08:00", "20:00"] },
+    { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง เช้า และ ก่อนนอน นาน 2 วัน. หากชีพจร < 60 ห้ามรับประทานยาก่อนนอนและแจ้งแพทย์", name: "ชีพจร", action: "notify", blocked: ["08:00"], open: ["08:00", "22:00"] },
+    { source: "รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง นาน 2 วัน. หากชีพจร < 60 ห้ามรับประทานยาและปรึกษาแพทย์", name: "ชีพจร", action: "consult", blocked: [], open: ["08:00"] },
+    { source: "Take 1 tablet at 08:00 daily for 2 days. If pulse < 60, do not take this medication.", name: "pulse", blocked: [], open: ["08:00"] },
+    { source: "Take 1 tablet at 08:00 daily for 2 days. If pulse < 60, do not take and do not call clinic.", name: "pulse", action: "call", negative: true, blocked: [], open: ["08:00"] }
+  ])("preserves the inverse dose guard and authored follow-up polarity: $source", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.every(member => member.amounts?.[0]?.quantity?.value === 1)).toBe(true);
+      if (fixture.action) {
+        const followup = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+          .filter(action => action.predicate.lemma === fixture.action);
+        expect(followup.length).toBeGreaterThan(0);
+        expect(followup.every(action => fixture.negative ? action.polarity === AdvicePolarity.Negate
+          : action.polarity !== AdvicePolarity.Negate)).toBe(true);
+      }
+      for (const value of [50, 80]) {
+        const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          eventClock: { MORN: "08:00", EVE: "20:00", HS: "22:00" },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { [fixture.name]: value }) };
+        const clocks = value === 50 ? fixture.blocked : fixture.open;
+        const expected = ["2027-01-01", "2027-01-02"].flatMap(day => clocks.map(clock => day + "T" + clock + ":00+00:00"));
+        expect(nextDueDoses(input, { ...timing, limit: 8 })).toEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: expected.length, unit: "tab" });
+      }
+      if (!fixture.negative) {
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .not.toMatch(/do not (?:call|notify|consult)/iu);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .not.toMatch(/ห้าม(?:ติดต่อ|แจ้ง|ปรึกษา)/u);
+      }
+      expect(course.instruction).toBe(fixture.source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

@@ -3706,12 +3706,18 @@ export function parseInstructionActionProgram(
             tailStart: baseOffset + coordination.opaqueTailStart
           };
         }
+        const clinicalFollowUp = frame.predicate.semanticClass === "medical_advice" ||
+          frame.predicate.semanticClass === "communicate" && actionHasIndependentComplement(frame, startingMatch?.definition);
         const withholdingDefinition = left.polarity === AdvicePolarity.Negate && coordination === "conjunction" &&
-            frame.predicate.semanticClass === "communicate" && actionHasIndependentComplement(frame, startingMatch?.definition)
-          ? getMedicationInstructionAction(left.predicate.lemma, options) : undefined;
+            clinicalFollowUp ? getMedicationInstructionAction(left.predicate.lemma, options) : undefined;
         const independentFollowUp = withholdingDefinition &&
-          (medicationInstructionActionTypedWithholdingTarget(withholdingDefinition, left.args, true) === true ||
-            withholdingDefinition.semanticClass === "administration" && left.args.length === 0);
+          isMedicationWithholdingHeadCandidate(withholdingDefinition, true) &&
+          medicationInstructionActionTypedWithholdingTarget(withholdingDefinition, left.args, true) !== false;
+        // A complete clinical follow-up closes this selected administration
+        // prohibition. Keep its full nominal for HPSG's target proof, including
+        // unresolved qualifiers; adding advice cannot erase an otherwise valid
+        // withholding frame and reverse its guard. Other opaque tails stay owned.
+        if (independentFollowUp && pendingOpaque?.unresolvedLink) pendingOpaque = undefined;
         frame = composeCoordinatedActionDirective(
           frames, frame, typeof coordination === "string" ? coordination : "unknown",
           Boolean(prefixed) || startingMatch?.definition.semanticClass === "avoidance" || Boolean(independentFollowUp)
