@@ -15219,3 +15219,78 @@ describe("selected relation ownership before coordinated warning actions", () =>
     }
   });
 });
+
+
+describe("selected primary nominal and opaque instruction authority", () => {
+  it.each(["applicator", "inhaler", "syringe"])("retains the selected %s object through native and current FHIR", nominal => {
+    const source = "Use the " + nominal;
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input);
+      const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph;
+      const action = graph?.actions.find(frame => frame.predicate.lemma === "use");
+      expect(action?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Object, conceptId: nominal,
+        codings: expect.arrayContaining([expect.objectContaining({ system: "http://snomed.info/sct" })])
+      }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+        .toContain(nominal);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it.each([
+    { source: "Mix 1 tablet at 08:00", definesDose: false },
+    { source: "Dissolve 1 tablet at 08:00", definesDose: true }
+  ])("keeps preparation Time local unless the action owns the medication dose: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input);
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      if (fixture.definesDose) {
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(row.timing?.repeat?.timeOfDay).toEqual(["08:00:00"]);
+      } else {
+        expect(row.doseAndRate).toBeUndefined();
+        expect(row.timing?.repeat?.timeOfDay).toBeUndefined();
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .not.toContain("Use the medication");
+      }
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it("keeps an ordinary represented medication amount at its canonical owner", () => {
+    const parsed = parsePublicSig("Take 1 tablet daily");
+    expect(parsed.meta.canonical.clauses[0].instructionGraph?.actions ?? []).toHaveLength(0);
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+  });
+
+  it.each(["after a clinic procedure", "before an unlisted activity", "with a clinic adjunct"])(
+    "keeps an authored opaque graph fragment from becoming a new Use command: %s", tail => {
+      const source = "Apply " + tail;
+      const graph: CanonicalInstructionGraph = {
+        sourceText: source, sourceLocale: "en", actions: [],
+        primaryAdministrationSpan: { start: 0, end: 5 },
+        opaqueSpans: [{ start: 6, end: source.length, text: tail }]
+      };
+      const row: FhirDosage = {
+        method: { coding: [{ system: "http://snomed.info/sct", code: "738991002", display: "Apply" }] },
+        additionalInstruction: [{ text: tail }],
+        extension: [buildInstructionGraphExtension(graph)!]
+      };
+      for (const input of [[row], toDosageDetails([row]), importCanonicalCourse([row])]) {
+        const saved = JSON.stringify(input);
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+        expect(text).toContain(tail);
+        expect(text).not.toContain("use " + tail);
+        expect(JSON.stringify(input)).toBe(saved);
+      }
+      const legacy: FhirDosage = { method: row.method, patientInstruction: tail };
+      expect(formatSig([legacy], "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+        .toContain("use " + tail);
+    }
+  );
+});

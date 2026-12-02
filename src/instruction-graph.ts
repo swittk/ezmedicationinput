@@ -714,6 +714,9 @@ function actionAddsStructuredMeaning(frame: AdviceFrame): boolean {
 function actionAddsPrimaryObjectMeaning(frame: AdviceFrame, options?: ParseOptions): boolean {
   return frame.args.some((arg) => {
     if (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme) return false;
+    // The selected nominal's identity is not represented by the method alone.
+    // The existing canonical coverage owner still removes represented arguments.
+    if (arg.conceptId || arg.coding?.code || arg.codings?.length) return true;
     if (!getInstructionActionLocaleAdapter(inferMedicationLocale(arg.text)).hasContrastiveNominal?.(arg.text)) return false;
     const normalized = normalizeActionSurface(arg.normalized ?? arg.text);
     const words = normalized.split(/\s+/).filter(Boolean);

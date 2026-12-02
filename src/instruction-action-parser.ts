@@ -2039,8 +2039,11 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     // or vehicle concept. Keep an uncoded material noun fully source-backed;
     // a recognized instrument/object retains its own role, not a fabricated
     // Substance identity. The renderer receives this explicit valence too.
+    const times = relIndex >= argumentStart && relationHasGrammarFeature(c.relation, "timeComplement")
+      ? timeArgumentsFromParts(parts, relIndex + 1, materialEnd, input, offset,
+          c.relation, materialEnd, options) : undefined;
     if (relIndex >= argumentStart && relIndex + 1 < materialEnd &&
-        (relationHasGrammarFeature(c.relation, "accompanimentComplement") ||
+        (times || relationHasGrammarFeature(c.relation, "accompanimentComplement") ||
           relationHasSemanticClass(c.relation, "accompaniment") ||
           relationHasSemanticClass(c.relation, "locative"))) {
       const args: AdviceArgument[] = [];
@@ -2053,12 +2056,16 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           typed?.conceptId ? typed.role : AdviceArgumentRole.Theme, options
         ));
       }
-      const nominal = argumentFromParts(parts, relIndex + 1, materialEnd, input, undefined, options);
-      const role = nominal?.conceptId ? nominal.role : AdviceArgumentRole.Material;
-      const companion = quantifiedEntityArgument(
-        parts, relIndex + 1, materialEnd, input, offset, role, options);
-      if (companion) companion.relation = c.relation;
-      pushArgument(args, companion);
+      // The shared Time owner has precedence over an untyped material fallback.
+      if (times) for (const time of times) pushArgument(args, time);
+      else {
+        const nominal = argumentFromParts(parts, relIndex + 1, materialEnd, input, undefined, options);
+        const role = nominal?.conceptId ? nominal.role : AdviceArgumentRole.Material;
+        const companion = quantifiedEntityArgument(
+          parts, relIndex + 1, materialEnd, input, offset, role, options);
+        if (companion) companion.relation = c.relation;
+        pushArgument(args, companion);
+      }
       return selectedTemporalTail || selectedNominalTail
         ? finishMixArguments(c, args, c.relationTargetEnd, tailEnd, tailRelation,
             selectedTemporalTail, selectedNominalTail)

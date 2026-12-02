@@ -331,13 +331,15 @@ function pluralize(unit: string, value: number): string {
   }
 }
 
-function formatPatientInstructionSentence(text: string | undefined): string | undefined {
+function formatPatientInstructionSentence(text: string | undefined, allowImplicitUse = true): string | undefined {
   const trimmed = text?.trim();
   if (!trimmed) {
     return undefined;
   }
   const normalized = trimmed.toLowerCase();
-  const instruction = /^(after|before|with)\b/.test(normalized) && !/[,;]/.test(trimmed)
+  // A graph already owns each selected action or complete opaque fragment.
+  // Only the legacy unstructured patient-text path may supply an implicit verb.
+  const instruction = allowImplicitUse && /^(after|before|with)\b/.test(normalized) && !/[,;]/.test(trimmed)
     ? `Use ${trimmed}`
     : trimmed;
   const sentence = /^[.!?]$/.test(instruction.slice(-1)) ? instruction : `${instruction}.`;
@@ -1422,8 +1424,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const postFlowsFromAdministration = instructionPreview.postFlowsFromAdministration &&
     !instructionGraphPostAdministrationDiscourseConnector(clause.instructionGraph!);
   const patientInstruction = postFlowsFromAdministration
-    ? undefined : formatPatientInstructionSentence(graphInstruction);
-  const fallbackPatientInstruction = formatPatientInstructionSentence(instructionPreview.patient);
+    ? undefined : formatPatientInstructionSentence(graphInstruction, !clause.instructionGraph);
+  const fallbackPatientInstruction = formatPatientInstructionSentence(instructionPreview.patient, !clause.instructionGraph);
   const trailingInstructionText = [patientInstruction, fallbackPatientInstruction]
     .filter(Boolean).join(" ").trim() || undefined;
   const hasExplicitMethod = hasExplicitAdministrationMethod(clause);
@@ -1436,8 +1438,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     return clause.instructionGraph.sourceText.trim();
   }
   if (!hasCanonicalAdministration) {
-    const parts = [formatPatientInstructionSentence(preGraphInstruction),
-      formatPatientInstructionSentence(graphInstruction), fallbackPatientInstruction]
+    const parts = [formatPatientInstructionSentence(preGraphInstruction, !clause.instructionGraph),
+      formatPatientInstructionSentence(graphInstruction, !clause.instructionGraph), fallbackPatientInstruction]
       .filter((value): value is string => Boolean(value));
     if (deferredDirections?.current || authoredPrimary || condition || hasCalendarQualifiers) {
       const primary = composeNativePrimaryDirections(
@@ -1449,7 +1451,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const leadingInstructionText = preFlowsIntoAdministration
     ? undefined
     : preGraphInstruction
-      ? formatPatientInstructionSentence(preGraphInstruction)
+      ? formatPatientInstructionSentence(preGraphInstruction, !clause.instructionGraph)
       : undefined;
   const graphCanStandAlone = instructionGraphCanStandAlone(
     clause, timingText ?? administrationTimingNote, graphRepresentsDose, richPrimaryGraphAction,

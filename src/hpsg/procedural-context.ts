@@ -455,9 +455,9 @@ export function sourceRangeAttachmentClass(
           !isImmediateTime(context, arg))) return "administration";
     return "procedure";
   }
-  // A trailing Time on a measured preparation belongs to the medication's
-  // ordinary event/clock composition. Its full argument stays in the frame.
-  if (definition?.semanticClass === "prepare" && !enclosing.modality &&
+  // A trailing Time on a preparation that defines the medication dose belongs
+  // to its ordinary event/clock composition. Other preparations keep local Time.
+  if (definition?.semanticClass === "prepare" && definition.definesDose && !enclosing.modality &&
       enclosing.args.some(arg => arg.quantity &&
         (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Amount)) &&
       enclosing.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span &&
