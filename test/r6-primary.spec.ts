@@ -10739,3 +10739,74 @@ describe("divided treatment-day cadence wire annotations", () => {
     expect(JSON.stringify([row, r6])).toBe(before);
   });
 });
+
+describe("S29 imported treatment-day cadence display", () => {
+  const marker: FhirExtension = { url: TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL, valueBoolean: true };
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    { label: "missing period unit", repeat: { frequency: 2, period: 2 },
+      en: "Use 1 tablet.", th: "ใช้ครั้งละ 1 เม็ด." },
+    { label: "frequency range", repeat: { frequency: 2, frequencyMax: 3, period: 2, periodUnit: FhirPeriodUnit.Day },
+      en: "Use 1 tablet 2 to 3 times every 2 days.", th: "ใช้ครั้งละ 1 เม็ด 2 ถึง 3 ครั้ง ทุก 2 วัน." },
+    { label: "period range", repeat: { frequency: 2, period: 2, periodMax: 3, periodUnit: FhirPeriodUnit.Day },
+      en: "Use 1 tablet twice every 2 to 3 days.", th: "ใช้ครั้งละ 1 เม็ด 2 ครั้ง ทุก 2 ถึง 3 วัน." },
+    { label: "both ranges", repeat: { frequency: 2, frequencyMax: 3, period: 2, periodMax: 3, periodUnit: FhirPeriodUnit.Day },
+      en: "Use 1 tablet 2 to 3 times every 2 to 3 days.", th: "ใช้ครั้งละ 1 เม็ด 2 ถึง 3 ครั้ง ทุก 2 ถึง 3 วัน." },
+    { label: "elapsed hours", repeat: { frequency: 2, period: 48, periodUnit: FhirPeriodUnit.Hour },
+      en: "Use 1 tablet twice every 48 hours.", th: "ใช้ครั้งละ 1 เม็ด 2 ครั้ง ทุก 48 ชั่วโมง." },
+    { label: "fractional days", repeat: { frequency: 2, period: 2.5, periodUnit: FhirPeriodUnit.Day },
+      en: "Use 1 tablet twice every 2.5 days.", th: "ใช้ครั้งละ 1 เม็ด 2 ครั้ง ทุก 2.5 วัน." }
+  ])("preserves $label without claiming exact treatment-day grouping", ({ repeat, en, th }) => {
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { ...repeat, extension: [marker] } } };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{ doseAndRate: row.doseAndRate, timing: row.timing }] }] };
+    for (const source of [row, r6]) {
+      const native = importCanonicalCourse(source);
+      expect(native.stages[0].administrations[0].schedule?.recurrence?.frequencyWithinDay).toBe(true);
+      for (const input of [source, native]) {
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(en);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(th);
+      }
+      const projected = projectCanonicalCourse(native);
+      for (const component of [projected.fhir[0], projected.fhirNext.step[0].component[0]]) {
+        const returned = component.timing?.repeat;
+        for (const key of ["frequency", "frequencyMax", "period", "periodMax", "periodUnit"] as const)
+          expect(returned?.[key]).toBe(row.timing!.repeat![key]);
+        expect(returned?.extension).toContainEqual(marker);
+      }
+      // Next-due already selects maximum frequency/minimum period for ranges;
+      // exact numeric supply retains the unresolved authored grouping below.
+      if (repeat.frequencyMax !== undefined || repeat.periodMax !== undefined) {
+        expect(nextDueDoses(native, { ...query, limit: 4 })).toEqual(repeat.frequencyMax === 3 ? [
+          "2026-01-05T08:00:00+00:00", "2026-01-05T14:00:00+00:00",
+          "2026-01-05T20:00:00+00:00", "2026-01-07T08:00:00+00:00"
+        ] : ["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00",
+          "2026-01-07T08:00:00+00:00", "2026-01-07T20:00:00+00:00"]);
+      } else {
+        expect(() => nextDueDoses(native, { ...query, limit: 4 })).toThrow(
+          "Divided treatment-day frequency requires an exact whole civil-day interval and administration count.");
+      }
+      expect(() => calculateTotalUnits({ dosage: native, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow("Divided treatment-day frequency requires an exact whole civil-day interval and administration count.");
+    }
+  });
+  it.each([false, true])("retains exact grouping with equal maxima=%s", maxima => {
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { repeat: {
+      frequency: 2, period: 2, periodUnit: FhirPeriodUnit.Day,
+      ...(maxima ? { frequencyMax: 2, periodMax: 2 } : {}), extension: [marker]
+    } } };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{ doseAndRate: row.doseAndRate, timing: row.timing }] }] };
+    for (const source of [row, r6]) {
+      expect(formatSig(source, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Use 1 tablet twice on each treatment day, every 2 days.");
+      expect(formatSig(source, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("ใช้ครั้งละ 1 เม็ด วันละ 2 ครั้งในวันที่ใช้ยา ทุก 2 วัน.");
+      expect(nextDueDoses(source, { ...query, limit: 4 })).toEqual([
+        "2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00",
+        "2026-01-07T08:00:00+00:00", "2026-01-07T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: source, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+    }
+  });
+});

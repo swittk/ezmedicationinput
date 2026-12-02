@@ -130,7 +130,12 @@ export function frequencyDisplay(
   let rangeEnd: number | undefined;
   let codePeriod: FrequencyDisplay["codePeriod"];
 
-  if (schedule?.frequencyWithinDay && frequency !== undefined && period !== undefined) {
+  // Treatment-day wording has the same exact civil-day scope as execution.
+  // Other supplied bounds and units retain their ordinary display meaning.
+  if (schedule?.frequencyWithinDay && periodUnit === FhirPeriodUnit.Day &&
+      frequency !== undefined && Number.isInteger(frequency) && frequency > 0 &&
+      period !== undefined && Number.isInteger(period) && period > 1 && !rangedPeriod &&
+      (frequencyMax === undefined || frequencyMax === frequency)) {
     mode = "treatment-day-count";
   } else if (period === undefined && periodMax !== undefined && periodUnit) {
     mode = "period-maximum";
