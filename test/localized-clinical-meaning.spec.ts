@@ -3619,3 +3619,44 @@ describe("resolved coordinated anatomy translation plumbing", () => {
       }
     });
 });
+
+describe("opaque nominal wording cannot donate a dosing event", () => {
+  it.each([
+    "รับประทาน 1 เม็ด วันละ 1 ครั้ง; เก็บในตู้เย็น",
+    "รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง; เก็บในตู้เย็น"
+  ])("keeps the complete detached unknown clause: %s", source => {
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect.soft(members[0].schedule?.recurrence?.anchors).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        const preview = normalized(input, locale);
+        expect.soft(preview).toContain("เก็บในตู้เย็น");
+        expect.soft(preview.split("เก็บในตู้เย็น")).toHaveLength(2);
+        expect.soft(preview).not.toContain("in the evening");
+        expect.soft(preview).not.toContain("ตอนเย็น");
+      }
+      expect.soft(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps a separately authored registered evening schedule", () => {
+    const parsed = parseSig("รับประทาน 1 เม็ด วันละ 1 ครั้ง; ตอนเย็น");
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].schedule?.recurrence?.anchors).toEqual([EventTiming.Evening]);
+      expect(normalized(input, "th")).toContain("ตอนเย็น");
+    }
+  });
+});

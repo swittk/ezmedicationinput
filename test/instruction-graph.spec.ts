@@ -14549,3 +14549,74 @@ describe("governed Activity source boundaries", () => {
     expect(parseInstructionActionProgram(source).opaqueSpans ?? []).toEqual([]);
   });
 });
+
+describe("unowned clauses beside selected procedural valence", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    ["shake well, store in refrigerator", "shake well"],
+    ["shake the bottle, store in refrigerator", "shake the bottle"],
+    ["shake well before use, store in refrigerator", "shake well before use"],
+    ["shake well; store in refrigerator", "shake well"]
+  ])("keeps an unknown following clause outside the selected preparation: %s", (direction, selected) => {
+    const source = "Take 5 mL BID; " + direction, parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const shakes = members[0].syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "shake");
+      expect.soft(shakes).toHaveLength(1);
+      expect.soft(shakes?.[0].sourceText?.toLowerCase()).toBe(selected);
+      expect.soft(shakes?.[0].args.some(arg => /store|refrigerator/iu.test(arg.text))).toBe(false);
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect.soft(preview).toContain("store in refrigerator");
+        expect.soft(preview.split("store in refrigerator")).toHaveLength(2);
+        expect.soft(preview).not.toContain("shake store");
+        expect.soft(preview).not.toContain("เขย่าstore");
+      }
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 20, unit: "mL" });
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"
+      ]);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["avoid contact with eyes", "avoid contact with eyes and mucous membranes"])(
+    "does not select a communication command from an unresolved avoidance nominal: %s", warning => {
+      const source = "Apply 1 g cream BID; " + warning, parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const actions = course.stages.flatMap(stage => stage.administrations).flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+        expect.soft(actions.some(action => action.predicate.lemma === "call")).toBe(false);
+        expect.soft(actions.some(action => action.predicate.codings?.some(coding => coding.code === "420942008"))).toBe(false);
+        for (const locale of ["en", "th"]) {
+          const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+          expect.soft(preview).toContain(warning);
+          expect.soft(preview.split(warning)).toHaveLength(2);
+          expect.soft(preview).not.toContain("ห้ามติดต่อ");
+        }
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 4, unit: "g" });
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+
+  it.each(["contact your doctor", "do not contact your doctor"])(
+    "retains the ordinary registered command and its selected recipient: %s", direction => {
+      const source = "Apply 1 g cream BID; " + direction, parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const course = importCanonicalCourse(input);
+        const calls = course.stages[0].administrations[0].syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "call");
+        expect(calls).toHaveLength(1);
+        expect(calls?.[0].polarity).toBe(direction.startsWith("do not") ? AdvicePolarity.Negate : undefined);
+        expect(calls?.[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object, text: "your doctor" }));
+      }
+    });
+});
