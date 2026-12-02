@@ -9374,3 +9374,48 @@ describe("retained connector provenance follows source placement", () => {
     }
   });
 });
+
+describe("negated medication withholding and independent follow-up", () => {
+  it.each([
+    ...["do not take", "do not take dose", "do not take medication", "do not take 1 tablet",
+      "do not administer", "do not administer dose"].map(head => ({
+        source: `Take 1 tablet at 08:00 daily for 2 days. If pulse < 60, ${head} and call clinic.`, name: "pulse", call: true })),
+    ...["ห้ามรับประทาน", "ห้ามรับประทานยา", "ห้ามกินยา", "ห้ามรับประทาน "].map(head => ({
+      source: `รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง นาน 2 วัน. หากชีพจร < 60 ${head}และพบแพทย์`, name: "ชีพจร", call: false }))
+  ])("preserves the selected withholding condition and affirmative follow-up: $source", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    const previews: Array<{ en: string; th: string }> = [];
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].predicate).toMatchObject({ kind: "not",
+        condition: { kind: "measurement", name: fixture.name, operation: "lt", value: 60 } });
+      const graph = members[0].syntax!.instructionGraph!;
+      if (fixture.call) {
+        const call = graph.actions.find(action => action.predicate.lemma === "call");
+        expect(call).toBeDefined(); expect(call?.polarity).not.toBe(AdvicePolarity.Negate);
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).not.toMatch(/do not call clinic/iu); expect(th).not.toContain("ห้ามติดต่อclinic");
+      if (!fixture.call) for (const text of [en, th]) {
+        expect(text.split("พบแพทย์")).toHaveLength(2); expect(text).not.toContain("ห้ามพบแพทย์");
+      }
+      previews.push({ en, th });
+      for (const value of [50, 80]) {
+        const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { [fixture.name]: value }) };
+        expect(nextDueDoses(input, { ...timing, limit: 3 })).toEqual(value === 80
+          ? ["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"] : []);
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: value === 80 ? 2 : 0, unit: "tab" });
+      }
+      expect(course.instruction).toBe(fixture.source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(previews[1]).toEqual(previews[0]); expect(previews[2]).toEqual(previews[0]);
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

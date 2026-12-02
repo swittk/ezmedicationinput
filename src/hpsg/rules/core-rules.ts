@@ -128,14 +128,15 @@ function looksLikeCoordinatedNoun(context: HpsgClauseContext, start: number, ver
   );
 }
 
-function methodTokenBelongsToNegatedDirective(
+function methodTokenBelongsToScopedInstruction(
   context: HpsgClauseContext,
   item: Token
 ): boolean {
   return getProceduralFrames(context).some((frame) =>
-    frame.polarity === AdvicePolarity.Negate &&
-    frame.span.start <= item.sourceStart &&
-    item.sourceEnd <= frame.span.end
+    frame.span.start <= item.sourceStart && item.sourceEnd <= frame.span.end &&
+    (frame.polarity === AdvicePolarity.Negate || frame.args.some(argument =>
+      argument.role === AdviceArgumentRole.Activity && argument.relation === AdviceRelation.Without &&
+      argument.span && argument.span.start <= item.sourceStart && item.sourceEnd <= argument.span.end))
   );
 }
 
@@ -300,7 +301,7 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const verb = normalizeTokenLower(token);
-    if (methodTokenBelongsToNegatedDirective(context, token)) return [];
+    if (methodTokenBelongsToScopedInstruction(context, token)) return [];
     if (looksLikeLocaleMethodAuxiliary(context, start, verb) || looksLikeCoordinatedNoun(context, start, verb)) {
       return [];
     }

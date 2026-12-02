@@ -1418,7 +1418,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       // The governor owns this unresolved complement; it is not an invented
       // imperative or a recognized activity. Keep its complete source bound.
       argument.relation = relation;
-      argument.span = rangeFor(parts, relIndex + 1, relationTargetEnd, offset);
+      argument.span = trimActionRange(input, rangeFor(parts, relIndex + 1, relationTargetEnd, offset), offset);
     }
     if (argument?.role === AdviceArgumentRole.Object && relationHasSemanticClass(relation, "locative")) {
       argument.relation = relation;
@@ -3365,7 +3365,7 @@ export function parseInstructionActionProgram(
     }
 
     if (left && unownedWithout !== undefined && start > unownedWithout + 1 &&
-        ACTION_COORDINATION_CONNECTORS.has(key(parts[start - 1])) &&
+        (ACTION_COORDINATION_CONNECTORS.has(key(parts[start - 1])) || key(parts[start - 1]) === ",") &&
         withinActionDirectiveScope(parts, left.span.end, baseOffset + parts[start].sourceStart, baseOffset)) {
       // Regimen timing may close the head before this governor. Resolve only
       // its still-unowned nominal through the same argument owner, then let
@@ -3409,6 +3409,7 @@ export function parseInstructionActionProgram(
     const alternativeStart = alternative ? argumentSourceStart + alternative.index : undefined;
     let end = parts.length;
     let opaqueRegimenBoundary = false;
+    let localWithoutGovernor = false;
     for (let index = argumentStart; index < parts.length; index += 1) {
       if (alternativeStart !== undefined && parts[index].sourceStart >= alternativeStart) {
         end = index;
@@ -3426,12 +3427,14 @@ export function parseInstructionActionProgram(
         break;
       }
       const currentKey = key(parts.slice(index, index + 1)[0]);
+      if (resolveAdviceRelationSurface(currentKey) === AdviceRelation.Without) localWithoutGovernor = true;
       // A bare object/duration head is already a complete selected action.
       // Its following connector cannot begin an Object merely because the
       // coordinated advice has an unregistered head.
       if (index === argumentStart && ACTION_COORDINATION_CONNECTORS.has(currentKey) &&
           (startingMatch?.definition.argumentParser === "object-duration" ||
-           startingMatch?.definition.argumentParser === "bare-duration")) {
+           startingMatch?.definition.argumentParser === "bare-duration" ||
+           isMedicationWithholdingHeadCandidate(startingMatch?.definition, negative))) {
         end = index;
         break;
       }
@@ -3504,7 +3507,7 @@ export function parseInstructionActionProgram(
         break;
       }
       const nextPrefixed = prefixedActionAt(parts, index, options, false,
-        key(parts[index - 1]) === "," && (negative || scopedWithout || activeWithout));
+        key(parts[index - 1]) === "," && (negative || scopedWithout || activeWithout || localWithoutGovernor));
       if (nextPrefixed && !actionCandidateBelongsToCurrentFrame(parts, nextPrefixed.actionIndex,
           argumentStart, startingMatch?.definition, sourceText, options)) {
         const previousKey = key(parts[index - 1]);
@@ -3599,7 +3602,7 @@ export function parseInstructionActionProgram(
       const scopedPrefix = prefixed?.requiresCoordination;
       const activityCoordination = left && (!prefixed || scopedPrefix) && activeWithout &&
         withinActionDirectiveScope(parts, left.span.end, frame.span.start, baseOffset)
-        ? scopedPrefix && key(parts[start - 1]) === "," ? "conjunction"
+        ? key(parts[start - 1]) === "," ? "conjunction"
           : actionListCoordination(parts, cursor, start, argumentStart, options)
         : "unknown";
       const continuesWithout = activityCoordination === "conjunction" || activityCoordination === "disjunction";
@@ -3689,9 +3692,15 @@ export function parseInstructionActionProgram(
             tailStart: baseOffset + coordination.opaqueTailStart
           };
         }
+        const withholdingDefinition = left.polarity === AdvicePolarity.Negate && coordination === "conjunction" &&
+            frame.predicate.semanticClass === "communicate" && actionHasIndependentComplement(frame, startingMatch?.definition)
+          ? getMedicationInstructionAction(left.predicate.lemma, options) : undefined;
+        const independentFollowUp = withholdingDefinition &&
+          (medicationInstructionActionTypedWithholdingTarget(withholdingDefinition, left.args, true) === true ||
+            withholdingDefinition.semanticClass === "administration" && left.args.length === 0);
         frame = composeCoordinatedActionDirective(
           frames, frame, typeof coordination === "string" ? coordination : "unknown",
-          Boolean(prefixed) || startingMatch?.definition.semanticClass === "avoidance"
+          Boolean(prefixed) || startingMatch?.definition.semanticClass === "avoidance" || Boolean(independentFollowUp)
         );
       }
       // An unresolved direct-object tail supplies no connective or argument
@@ -3748,13 +3757,17 @@ export function parseInstructionActionProgram(
             // group instead retains that whole already-bounded constituent;
             // its unresolved qualifier cannot attach to the standing dose.
             const opaqueRange = trimActionRange(sourceText, {
-              start: pendingOpaque.start, end: baseOffset + parts[end - 1].sourceEnd
+              start: pendingOpaque.start,
+              end: independentAfterWithout && left ? left.span.end : baseOffset + parts[end - 1].sourceEnd
             }, baseOffset);
             (opaqueSpans ??= []).push({
               start: opaqueRange.start, end: opaqueRange.end,
               text: sourceText.slice(opaqueRange.start - baseOffset, opaqueRange.end - baseOffset)
             });
             frames.length = pendingOpaque.firstFrame;
+            // The selected finite command closes the unresolved subordinate
+            // group; its own positive meaning is not part of that retained tail.
+            if (independentAfterWithout) frames.push(frame);
             sequenceIndex = frames.length;
           }
           pendingOpaque = undefined;

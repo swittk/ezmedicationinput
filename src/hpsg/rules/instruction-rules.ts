@@ -1077,6 +1077,30 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // consisting of the marker alone (e.g. ". On" before Sundays). Leave
     // the complete temporal/conditional construction to its lexical owner.
     const negativeAccompaniment = resolveAdviceRelationSurface(firstBodyLower) === AdviceRelation.Without;
+    if (negativeAccompaniment && firstBodyToken) for (const frame of getProceduralFrames(context)) {
+      const activity = frame.args.find(argument => argument.role === AdviceArgumentRole.Activity &&
+        argument.relation === AdviceRelation.Without && argument.span &&
+        firstBodyToken.sourceEnd <= argument.span.start &&
+        !context.state.input.slice(firstBodyToken.sourceEnd, argument.span.start).trim());
+      if (!activity?.span) continue;
+      // The selected Activity owns its internal coordination, including unknown
+      // daughters. Do not recover their words as independent commands or advice.
+      let end = cursor;
+      while (end < context.limit && context.tokens[end].sourceEnd <= activity.span.end) end++;
+      const tokens = tokensAvailable(context, cursor, end - cursor);
+      if (!tokens?.length) return [];
+      return [lexicalSign({
+        type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+        tokens: [...consumed, ...tokens],
+        synsem: {
+          head: {}, valence: { instructions: [{
+            text: realizeInstructionAction(frame, "en") || frame.sourceText, frames: [frame],
+            evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+              spans: [{ ...frame.span, text: frame.sourceText }] }]
+          }] }, cont: { clauseKind: "administration" }
+        }, score: 18 + tokens.length
+      })];
+    }
     if (bodyRelation && relationHasGrammarFeature(bodyRelation, "timeComplement") &&
         isScheduleLead(context, cursor + 1)) return [];
     if (CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(firstBodyLower)) return [];

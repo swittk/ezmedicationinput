@@ -14765,3 +14765,67 @@ describe("opaque warning and independently quantified successor", () => {
     }
   });
 });
+
+
+describe("selected Without comma and unknown activity daughters", () => {
+  it.each([
+    { source: "Take 1 tablet daily without breaking, crushing, or chewing", tail: "breaking, crushing, or chewing" },
+    { source: "Take 1 tablet daily without breaking, crushing, or chewing and drink water", tail: "breaking, crushing, or chewing", drink: true },
+    { source: "Take 1 tablet daily; swallow whole without breaking, not chewing and drink water", tail: "breaking, not chewing", drink: true },
+    { source: "Take 1 tablet daily; swallow whole without crushing, chewing, or breaking and drink water", tail: "breaking", drink: true },
+    { source: "Take 1 tablet daily; swallow whole without breaking or crushing", tail: "breaking or crushing" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่หัก, ไม่เคี้ยว", tail: "หัก, ไม่เคี้ยว" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่หัก, ไม่เคี้ยวและดื่มน้ำตาม", tail: "หัก, ไม่เคี้ยว", drink: true },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง โดยไม่หัก, ไม่บด หรือไม่เคี้ยว", tail: "หัก, ไม่บด หรือไม่เคี้ยว" }
+  ])("retains all subordinate activity wording without an affirmative daughter: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.actions.filter(action => ["crush", "chew"].includes(action.predicate.lemma))
+        .every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
+      expect(graph.actions.some(action => ["break", "split"].includes(action.predicate.lemma))).toBe(false);
+      if (fixture.drink) {
+        const drink = graph.actions.find(action => action.predicate.lemma === "drink");
+        expect(drink).toBeDefined(); expect(drink?.polarity).not.toBe(AdvicePolarity.Negate);
+      }
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview.split(fixture.tail)).toHaveLength(2);
+        expect(preview).not.toMatch(/then (?:crush|chew)|จากนั้น(?:บด|เคี้ยว)/iu);
+      }
+      const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(fixture.source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("independent clinical follow-up polarity oppositions", () => {
+  it.each([
+    ["Do not take medication and drink alcohol", "drink"],
+    ["Do not take or call clinic", "call"],
+    ["Do not take and do not call clinic", "call"],
+    ["Do not drive and call clinic", "call"]
+  ])("retains the ordinary authored negative coordination: %s", (source, head) => {
+    const action = parseInstructionActions(source).find(frame => frame.predicate.lemma === head);
+    expect(action).toBeDefined(); expect(action?.polarity).toBe(AdvicePolarity.Negate);
+  });
+  it("uses a caller-declared communicate valence without a stock action-name test", () => {
+    const options: ParseOptions = { instructionActionMap: { inform: { code: "clinic-message",
+      semanticClass: "communicate", display: "Inform", argumentParser: "object-duration" } } };
+    const actions = parseInstructionActions("Do not take medication and inform clinic", 0, options);
+    expect(actions.find(frame => frame.predicate.lemma === "take")?.polarity).toBe(AdvicePolarity.Negate);
+    const follow = actions.find(frame => frame.predicate.lemma === "clinic-message");
+    expect(follow).toBeDefined(); expect(follow?.polarity).not.toBe(AdvicePolarity.Negate);
+    expect(follow?.args[0].text).toBe("clinic");
+  });
+});

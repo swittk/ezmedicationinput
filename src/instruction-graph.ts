@@ -269,6 +269,8 @@ function frameIsPrimaryAdministrationWithExtraMeaning(
   if (!definitionCanRepresentPrimaryAdministration(definition) ||
       !frameOverlapsPrimaryMethod(frame, clause)) return false;
   if (frame.modality !== undefined || actionAddsPrimaryObjectMeaning(frame, options)) return true;
+  if (frame.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
+      argument.relation === AdviceRelation.Without)) return true;
   if (!frame.args.some((arg) => arg.role === AdviceArgumentRole.Manner)) return false;
   const owner = codedAdviceOwningManner(frame, clause);
   if (!owner) return true;
