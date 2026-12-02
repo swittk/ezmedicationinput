@@ -846,12 +846,13 @@ describe("detached Continue complement ownership", () => {
   });
 
   it.each([
-    "Continue taking medication for 5 days.",
-    "Continue taking medicine for 5 days.",
-    "Continue for 5 days after breakfast."
-  ])("retains a complete medication course and its selected companion: %s", instruction => {
+    ["Continue taking medication for 5 days.", "09:00:00"],
+    ["Continue taking medicine for 5 days.", "09:00:00"],
+    ["Continue for 5 days after breakfast.", "08:30:00"]
+  ])("retains a complete medication course and its selected companion: %s", (instruction, clock) => {
     const source = "Take 2 tablets daily. " + instruction;
     const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const expected = [10, 11, 12, 13, 14].map(day => `2027-02-${day}T${clock}+00:00`);
     for (const input of [parsed.meta.canonical.course!,
       JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -865,7 +866,7 @@ describe("detached Continue complement ownership", () => {
         expect(en).toContain("after breakfast");
         expect(th).toContain("หลังอาหารเช้า");
       }
-      expect(nextDueDoses(input, query)).toEqual(dates.slice(0, 5));
+      expect(nextDueDoses(input, query)).toEqual(expected);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 8, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 10, unit: "tab" });
       expect(course.instruction).toBe(source);
