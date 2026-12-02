@@ -181,7 +181,10 @@ export function hasPrecedingMedicationAmount(context: QuantityLexicalContext, be
     if (ACTION_SEQUENCE_MARKERS.has(lower) || HARD_SEGMENT_BOUNDARY_TOKENS.has(lower) ||
         coordinationConnectorKind(lower) === "disjunction" ||
         isMedicationAdministrationMethod(lower, context.options)) return false;
-    if (medicationAmountAt(context, index)) return true;
+    // A quantity extending through this position still owns the word; it
+    // cannot license a new constituent inside its own qualifier or nominal.
+    const amount = medicationAmountAt(context, index);
+    if (amount) return amount.end <= before;
   }
   return false;
 }

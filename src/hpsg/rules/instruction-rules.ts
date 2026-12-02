@@ -549,12 +549,8 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
       !hasPrecedingMedicationAmount(context, start) || isScheduleLead(context, start) ||
       startsTypedAdministrationComplement(context, start) || bareSiteHasSign(context, start) ||
       siteRelativeHasSign(context, start)) return false;
-  // A selected quantity keeps its complete qualifier, and a typed division
-  // complement keeps its cardinality. Neither is an unowned advice body.
-  if (clinicalQuantityAt(context, start).length ||
-      getProceduralActionProgram(context).frames.some(frame => frame.args.some(argument =>
-        argument.role === AdviceArgumentRole.Amount && argument.quantity && argument.span &&
-        argument.span.start <= token.sourceStart && token.sourceEnd <= argument.span.end))) return false;
+  // A typed division complement keeps its cardinality before free advice.
+  if (clinicalQuantityAt(context, start).length) return false;
   // Complete count, duration and interval constituents retain their typed
   // ownership before a generic instruction can compete for the same span.
   if (SCHEDULE_COMPLEMENT_RULES.some(rule => rule.match(context, start).some(sign =>
