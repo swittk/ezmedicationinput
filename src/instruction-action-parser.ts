@@ -3256,7 +3256,7 @@ function actionTailIsRegimenModifier(
         (relation === AdviceRelation.Before || relation === AdviceRelation.After)) &&
         relationHasGrammarFeature(relation, "timeComplement") &&
         (eventTimingExpressionAt(parts, offset.next + 1) ||
-         offset.ranged && semanticActivityWindowAt({ tokens: parts, options }, offset.next, true))) return true;
+         semanticActivityWindowAt({ tokens: parts, options }, offset.next, true))) return true;
   }
   const previous = parts[index - 1];
   const previousValue = previous

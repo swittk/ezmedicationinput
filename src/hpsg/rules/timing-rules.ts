@@ -129,7 +129,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, lexicalSign } from "../signature";
-import { actionArgumentSpan, getProceduralFrames, sourceRangeAttachmentClass, isConditionalAdviceFrame } from "../procedural-context";
+import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, isConditionalAdviceFrame } from "../procedural-context";
 import { listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -2065,7 +2065,7 @@ function authoredEventOffset(context: HpsgClauseContext, tokens: Token[],
 export function semanticActivityWindowAt(
   context: QuantityLexicalContext,
   start: number,
-  includeRegisteredRange = false
+  includeRegisteredActivity = false
 ) {
   for (const definition of ADMINISTRATION_WINDOW_INSTRUCTIONS) {
     if (!definition.relation || !definition.activity) continue;
@@ -2074,9 +2074,9 @@ export function semanticActivityWindowAt(
     if (!tokens.every((token, index) => normalizeTokenLower(token) === definition.parts[index])) continue;
     return { definition, tokens };
   }
-  // Generic registered Activity nouns are admitted here only for an opaque
-  // ranged offset. Scalar executable windows retain their declared templates.
-  if (!includeRegisteredRange || !quantityTokenAvailable(context, start)) return undefined;
+  // Generic registered Activity nouns retain authored offsets through the
+  // same lexical owner. Executable windows still require a declared template.
+  if (!includeRegisteredActivity || !quantityTokenAvailable(context, start)) return undefined;
   const relation = resolveActionRelationSurface(normalizeTokenLower(context.tokens[start]));
   if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
   let activityStart = start + 1;
@@ -2088,15 +2088,39 @@ export function semanticActivityWindowAt(
   return tokens ? { definition: undefined, tokens } : undefined;
 }
 
+/** The selected action program already retains an unknown governed complement.
+ * Its preceding temporal quantity belongs to that same unresolved offset. */
+function opaqueEventOffsetTokens(
+  context: HpsgClauseContext, start: number, relationIndex: number
+): Token[] | undefined {
+  const relationToken = context.tokens[relationIndex];
+  const relation = relationToken && resolveActionRelationSurface(normalizeTokenLower(relationToken));
+  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
+  const previous = context.tokens[start - 1];
+  if (previous && DURATION_LEAD_TOKENS.has(normalizeTokenLower(previous))) return undefined;
+  const opaque = getProceduralActionProgram(context).opaqueSpans?.find(span =>
+    span.start === relationToken.sourceStart && span.end > relationToken.sourceEnd);
+  if (!opaque || sourceRangeAttachmentClass(context,
+      context.tokens[start].sourceStart, relationToken.sourceStart) === "procedure") return undefined;
+  let end = relationIndex + 1;
+  while (end < context.limit && context.tokens[end].sourceEnd <= opaque.end) end++;
+  if (context.tokens[end - 1].sourceEnd !== opaque.end) return undefined;
+  return tokensAvailable(context, start, end - start);
+}
+
 export function quantityFirstActivityTimingRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.activityTiming.quantityFirst", (context, start) => {
     const quantity = eventOffsetQuantityAt(context, start);
     if (!quantity) return [];
-    const window = semanticActivityWindowAt(context, quantity.next, quantity.ranged === true);
-    if (!window) return [];
+    const window = semanticActivityWindowAt(context, quantity.next, true);
+    if (!window) {
+      const opaque = opaqueEventOffsetTokens(context, start, quantity.next);
+      return opaque ? [authoredEventOffset(context, opaque, "hpsg.lex.instruction.eventOffset.opaque")] : [];
+    }
     const tokens = [...context.tokens.slice(start, quantity.next), ...window.tokens];
-    if (quantity.ranged) return [authoredEventOffset(context, tokens)];
-    const activityKey = window.definition?.activity;
+    if (quantity.ranged || !window.definition) return [authoredEventOffset(context, tokens,
+      quantity.ranged ? "hpsg.lex.instruction.eventOffsetRange" : "hpsg.lex.instruction.eventOffset.activity")];
+    const activityKey = window.definition.activity;
     const relation = window.definition?.relation;
     if (!activityKey || !relation) return [];
     const activity = resolveMedicationInstructionConcept(activityKey, context.options);
@@ -3164,7 +3188,8 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
       const intervalOwned = bare && previous &&
         (EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(previous)) ||
          RANGE_CONNECTORS.has(normalizeTokenLower(previous)));
-      const activityOwned = bare && semanticActivityWindowAt(context, duration.span.end);
+      const activityOwned = bare && (semanticActivityWindowAt(context, duration.span.end, true) ||
+        opaqueEventOffsetTokens(context, start, duration.span.end));
       // A bounded temporal nominal is not a course merely because its event
       // complement is unregistered. Its source remains available as advice.
       const boundedNominalOwned = bare && previous &&
@@ -3440,7 +3465,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
     const unitToken = context.tokens[index + 1];
     const unit = unitToken ? mapIntervalUnit(normalizeTokenLower(unitToken)) : undefined;
     if (unit) {
-      const window = semanticActivityWindowAt(context, index + 2);
+      const window = semanticActivityWindowAt(context, index + 2, true);
       if (window) return true;
       const relationToken = context.tokens[index + 2];
       const relation = relationToken ? mealRelationFromToken(normalizeTokenLower(relationToken)) : undefined;
