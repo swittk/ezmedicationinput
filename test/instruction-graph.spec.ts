@@ -13654,3 +13654,84 @@ describe("selected procedural result governors", () => {
     expect(realizeInstructionAction(action, "en")).not.toContain("until");
   });
 });
+
+
+describe("Without coordination with finite and subordinate action forms", () => {
+  it.each([
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่เคี้ยวและดื่มน้ำตามมากๆ", action: "drink", negative: "chew" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่เคี้ยวและดื่มน้ำ 1 แก้ว", action: "drink", negative: "chew" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่เคี้ยวและดื่มน้ำตาม", action: "drink", negative: "chew" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่เคี้ยวและรับประทานอาหาร", action: "eat-food", negative: "chew" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง ห้ามกลืนโดยไม่เคี้ยวและดื่มน้ำตาม", action: "drink", negative: "swallow" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่บดหรือเคี้ยวและดื่มน้ำตาม", action: "drink", negative: "chew" },
+    { source: "Take 1 tablet daily; swallow whole without chewing and drink plenty of water", action: "drink", negative: "chew" }
+  ])("retains the independently commanded action after the conjunction: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      const independent = actions.find(action => action.predicate.lemma === fixture.action);
+      expect(independent).toBeDefined();
+      expect(independent?.polarity).not.toBe(AdvicePolarity.Negate);
+      expect(actions.find(action => action.predicate.lemma === fixture.negative)?.polarity).toBe(AdvicePolarity.Negate);
+      expect(actions.flatMap(action => action.args).filter(arg => arg.relation === AdviceRelation.Without)
+        .every(arg => !arg.span || !independent || arg.span.end <= independent.span.start)).toBe(true);
+      expect(members.find(member => member.amounts?.length)?.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).not.toMatch(/do not (?:drink|eat food)/i);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toMatch(/ห้าม(?:ดื่ม|รับประทานอาหาร)/);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่บดหรือเคี้ยว", names: ["crush", "chew"] },
+    { source: "Take 1 tablet daily; swallow whole without chewing or crushing", names: ["chew", "crush"] }
+  ])("keeps the disjunctive subordinate activities under Without: $source", ({ source, names }) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const actions = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations.flatMap(member => member.syntax?.instructionGraph?.actions ?? []));
+      for (const name of names) expect(actions.find(action => action.predicate.lemma === name)?.polarity).toBe(AdvicePolarity.Negate);
+    }
+  });
+
+  it("preserves an independently explicit negative directive after the conjunction", () => {
+    const actions = parseInstructionActions("กลืนทั้งเม็ดโดยไม่เคี้ยวและห้ามดื่มน้ำตาม");
+    expect(actions.find(action => action.predicate.lemma === "chew")?.polarity).toBe(AdvicePolarity.Negate);
+    expect(actions.find(action => action.predicate.lemma === "drink")?.polarity).toBe(AdvicePolarity.Negate);
+  });
+
+  it("keeps a complete registered nonfinite form with its own argument subordinate", () => {
+    const actions = parseInstructionActions("Do not take without chewing and drinking 100 mL of water");
+    expect(actions).toHaveLength(1);
+    expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Activity)).toMatchObject({
+      relation: AdviceRelation.Without, text: "chewing and drinking 100 mL of water"
+    });
+  });
+
+  it.each([
+    { connector: "and", form: "swish", subordinate: false },
+    { connector: "or", form: "swish", subordinate: true },
+    { connector: "and", form: "swishing", subordinate: true }
+  ])("uses caller form registration with $connector $form", ({ connector, form, subordinate }) => {
+    const options = { instructionActionMap: { swish: { code: "swish", semanticClass: "rinse", display: "Swish",
+      aliases: ["swish", "swishing"], activityAliases: ["SWISH", "SWISHING"], dualUseActivityAliases: ["SWISH"], procedural: true } } };
+    const actions = parseInstructionActions(`Do not take without chewing ${connector} ${form} water`, 0, options);
+    if (subordinate) {
+      expect(actions).toHaveLength(1);
+      expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Activity)?.text).toBe(`chewing ${connector} ${form} water`);
+    } else {
+      expect(actions).toHaveLength(2);
+      expect(actions[1].predicate.lemma).toBe("swish");
+      expect(actions[1].polarity).not.toBe(AdvicePolarity.Negate);
+      expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Activity)?.text).toBe("chewing");
+    }
+  });
+
+});

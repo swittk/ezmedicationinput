@@ -426,6 +426,7 @@
         "ล้างด้วย"
       ],
       "activityAliases": ["rinsing", "ล้างออก", "ล้างด้วย"],
+      "dualUseActivityAliases": ["ล้างออก", "ล้างด้วย"],
       "procedural": true,
       "externalCodings": [
         {
@@ -823,6 +824,7 @@
         "บด"
       ],
       "activityAliases": ["crushing", "บด"],
+      "dualUseActivityAliases": ["บด"],
       "procedural": true,
       "externalCodings": [
         {
@@ -847,6 +849,7 @@
         "เคี้ยว"
       ],
       "activityAliases": ["chewing", "เคี้ยว"],
+      "dualUseActivityAliases": ["เคี้ยว"],
       "procedural": true,
       "externalCodings": [
         {
@@ -884,6 +887,7 @@
         "กลืน"
       ],
       "activityAliases": ["swallowing", "กลืน"],
+      "dualUseActivityAliases": ["กลืน"],
       "procedural": true,
       "externalCodings": [
         {
@@ -1121,6 +1125,7 @@
         "สลับ"
       ],
       "activityAliases": ["rotating", "สลับ"],
+      "dualUseActivityAliases": ["สลับ"],
       "procedural": true,
       "argumentParser": "object-time",
       "realizer": "default"
@@ -1338,6 +1343,7 @@
         "ทานยา"
       ],
       "activityAliases": ["taking", "รับประทาน", "รับประทานยา", "กิน", "กินยา", "ทาน", "ทานยา"],
+      "dualUseActivityAliases": ["รับประทาน", "รับประทานยา", "กิน", "กินยา", "ทาน", "ทานยา"],
       "procedural": false,
       "acceptsAmount": true,
       "definesDose": true,
@@ -1381,6 +1387,7 @@
         "drinking"
       ],
       "activityAliases": ["drinking", "ดื่ม"],
+      "dualUseActivityAliases": ["ดื่ม"],
       "procedural": false,
       "acceptsAmount": true,
       "definesDose": true,
@@ -1415,6 +1422,7 @@
         "หยอดยา"
       ],
       "activityAliases": ["instilling", "หยอด", "หยอดยา"],
+      "dualUseActivityAliases": ["หยอด", "หยอดยา"],
       "procedural": false,
       "externalCodings": [
         {
@@ -1453,6 +1461,7 @@
         "พ่นยา"
       ],
       "activityAliases": ["spraying", "พ่น", "พ่นยา"],
+      "dualUseActivityAliases": ["พ่น", "พ่นยา"],
       "procedural": false,
       "externalCodings": [
         {
@@ -1486,6 +1495,7 @@
         "สูดยา"
       ],
       "activityAliases": ["inhaling", "สูด", "สูดยา"],
+      "dualUseActivityAliases": ["สูด", "สูดยา"],
       "procedural": false,
       "externalCodings": [
         {
@@ -1525,6 +1535,7 @@
         "ฉีดยา"
       ],
       "activityAliases": ["injecting", "ฉีด", "ฉีดยา"],
+      "dualUseActivityAliases": ["ฉีด", "ฉีดยา"],
       "procedural": false,
       "externalCodings": [
         {
@@ -1563,6 +1574,7 @@
         "สอดยา"
       ],
       "activityAliases": ["inserting", "สอด", "สอดยา"],
+      "dualUseActivityAliases": ["สอด", "สอดยา"],
       "procedural": false,
       "externalCodings": [
         {
@@ -2233,6 +2245,7 @@
         "ติดไว้"
       ],
       "activityAliases": ["wearing", "ติดไว้"],
+      "dualUseActivityAliases": ["ติดไว้"],
       "procedural": true,
       "acceptsAmount": true,
       "definesDose": false
@@ -2472,6 +2485,7 @@
         "รับประทานอาหาร"
       ],
       "activityAliases": ["eating", "ทานอาหาร", "กินอาหาร", "รับประทานอาหาร"],
+      "dualUseActivityAliases": ["ทานอาหาร", "กินอาหาร", "รับประทานอาหาร"],
       "procedural": true,
       "safetyScopeTarget": true
     },

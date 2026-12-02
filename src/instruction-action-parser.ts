@@ -3244,6 +3244,10 @@ export function parseInstructionActionProgram(
       let activityForm = false;
       if (continuesWithout) for (const candidate of actionPhraseCandidates(parts, actionStart, argumentStart - actionStart)) {
         const surface = normalizeActionSurface(candidate);
+        // A dual-use form after AND is an independent finite directive. OR
+        // retains the selected Without alternative; explicit directives were gated above.
+        if (activityCoordination !== "disjunction" &&
+            (startingMatch?.definition.dualUseActivityAliases?.indexOf(surface) ?? -1) >= 0) continue;
         if ((startingMatch?.definition.activityAliases?.indexOf(surface) ?? -1) >= 0) {
           activityForm = true;
           break;
