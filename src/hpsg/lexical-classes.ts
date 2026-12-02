@@ -1,6 +1,8 @@
 import { LexKind, type LexToken } from "../lexer/token-types";
-import { AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirPrimitiveElement } from "../types";
+import { AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirPrimitiveElement, type ParseOptions } from "../types";
 import { baseLanguageTag } from "../localization";
+import { EVENT_TIMING_TOKENS } from "../maps";
+import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
 import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
@@ -406,6 +408,14 @@ export const DOSE_TARGET_EVENT_MEMBERS = new Map<EventTiming, readonly EventTimi
   Object.keys(source.doseTargetEventMembers).map(key => [key as EventTiming,
     (source.doseTargetEventMembers as Record<string, EventTiming[]>)[key]])
 );
+/** Complete dose-slot nominals retain their event as a modifier of the dose. */
+export function isMedicationDoseSlotNominal(words: readonly string[], options?: ParseOptions): boolean {
+  return words.some(word => DOSE_TARGET_SLOT_HEADS.has(word)) &&
+    words.some(word => DOSE_TARGET_EVENT_MEMBERS.has(EVENT_TIMING_TOKENS[word])) &&
+    words.every(word => DOSE_TARGET_SLOT_HEADS.has(word) ||
+      DOSE_TARGET_EVENT_MEMBERS.has(EVENT_TIMING_TOKENS[word]) || DOSE_TARGET_QUANTIFIERS.has(word) ||
+      resolveMedicationInstructionConcept(word, options)?.code === "product");
+}
 export const CALENDAR_EXCLUSION_TOKENS = setOf(source.calendarExclusionTokens);
 export const CALENDAR_EXCLUSION_DAY_HEADS = setOf(source.calendarExclusionDayHeads);
 export const CALENDAR_UNIVERSAL_DAY_QUANTIFIERS = setOf(source.calendarUniversalDayQuantifiers);

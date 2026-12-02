@@ -59,6 +59,7 @@ import {
   DOSE_NUMBER_WORDS,
   DOSE_UNIT_CONNECTORS,
   DOSE_TARGET_EVENT_MEMBERS,
+  isMedicationDoseSlotNominal,
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
   SUPPLEMENTAL_DOSE_MODIFIERS,
   compactDurationParts,
@@ -1344,7 +1345,9 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const candidate = internalArgument(key(parts[index]), parts[index].sourceText ?? parts[index].original, options);
     if (candidate?.role === AdviceArgumentRole.Time) {
       // Complete registered nominals keep precedence over a contained Time atom.
-      const complete = internalArgument(parts.slice(argumentStart, objectEnd).map(key).join(" "),
+      const nominalWords = parts.slice(argumentStart, objectEnd).map(key);
+      if (isMedicationDoseSlotNominal(nominalWords, options)) break;
+      const complete = internalArgument(nominalWords.join(" "),
         sourceFor(parts, argumentStart, objectEnd, input), options);
       if (complete) {
         if (complete.role === AdviceArgumentRole.Time) {

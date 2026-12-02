@@ -23,7 +23,7 @@ import {
 } from "../../relation-terminology";
 import { actionArgumentSpan, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, conditionalAdviceProgramAt, isConditionalAdviceFrame, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
-import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_NOMINAL_MODIFIERS } from "../lexical-classes";
+import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, isMedicationDoseSlotNominal, DOSE_TARGET_NOMINAL_MODIFIERS } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum } from "./timing-rules";
@@ -441,11 +441,7 @@ function withholdsMedicationAdministration(
     // an actual compatible administration daughter before it is executable.
     // Every object token must belong to that constituent: an explicit food
     // noun outside the slot head keeps its ordinary avoidance interpretation.
-    return words.some((word) => DOSE_TARGET_SLOT_HEADS.has(word)) &&
-      words.some((word) => DOSE_TARGET_EVENT_MEMBERS.has(EVENT_TIMING_TOKENS[word])) &&
-      words.every((word) => DOSE_TARGET_SLOT_HEADS.has(word) ||
-        DOSE_TARGET_EVENT_MEMBERS.has(EVENT_TIMING_TOKENS[word]) || DOSE_TARGET_QUANTIFIERS.has(word) ||
-        resolveMedicationInstructionConcept(word, context.options)?.code === "product");
+    return isMedicationDoseSlotNominal(words, context.options);
   });
 }
 
