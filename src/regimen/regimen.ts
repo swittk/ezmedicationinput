@@ -277,11 +277,10 @@ function appendPredecessorScheduleEvidence(
   }
 }
 
-function hasRecurringSchedule(schedule: CanonicalSigClause['schedule']): boolean {
-  return Boolean(schedule && (
-    schedule.dayOfWeek?.length ||
-    schedule.frequency !== undefined ||
-    schedule.period !== undefined ||
+/** Core recurrence is shared with HPSG. Phase inheritance additionally admits
+ * code-only cadence and eligible anchors, but not Immediate or a single dated point. */
+function hasPhaseRecurrence(schedule: CanonicalSigClause['schedule']): boolean {
+  return hasIndependentRecurrence(schedule, false) || Boolean(schedule && (
     schedule.timingCode ||
     schedule.when?.some(event => event !== SequenceEventTiming.Immediate) ||
     schedule.timeOfDay?.length
@@ -386,11 +385,9 @@ export function scopeSequentialPhaseSemantics(
     // and R5 projection; an empty repeat cannot decide this at execution time.
     if (schedule?.administrationOffsetMinutes !== undefined && !clause.prn?.enabled &&
         schedule.count === undefined && schedule.countMax === undefined && !schedule.sharedCount &&
-        !hasRecurringSchedule(schedule) && schedule.frequencyMax === undefined &&
-        schedule.periodMax === undefined && schedule.periodUnit === undefined &&
-        !schedule.dayOfMonth?.length && schedule.weekdayOrdinal === undefined &&
+        !hasPhaseRecurrence(schedule) && schedule.periodUnit === undefined &&
         !schedule.activityTiming?.length && !schedule.clockWindow && !schedule.eventWindow &&
-        !schedule.calendarEvents?.length && !schedule.cycleDayConstraint && !schedule.occurrenceCap &&
+        !schedule.calendarEvents?.length && !schedule.occurrenceCap &&
         schedule.duration === undefined && schedule.durationMax === undefined && schedule.durationUnit === undefined) {
       schedule.count = 1;
       clause.evidence.push({ rule: "hpsg.regimen.delayed-administration-point", spans: [],
@@ -806,9 +803,9 @@ export function scopeSequentialPhaseSemantics(
       );
       const onsetOnlyContinuation = edge.relation.semanticLicense === "dose-continuation" &&
         (schedule?.treatmentStartOffsetDays !== undefined || Boolean(schedule?.phaseStartReference)) &&
-        !clause.prn?.enabled && prior.length === 1 && schedule && !hasRecurringSchedule(schedule) &&
+        !clause.prn?.enabled && prior.length === 1 && schedule && !hasPhaseRecurrence(schedule) &&
         (shared?.count !== 1 || cadenceKeys.some(key => cadence[key] !== undefined)) &&
-        (hasRecurringSchedule(shared) || Boolean(shared?.activityTiming?.length));
+        (hasPhaseRecurrence(shared) || Boolean(shared?.activityTiming?.length));
       if (schedule && (schedule.timingReference === "previous" || onsetOnlyContinuation) && sharedAnchors && sharedCadence && shared) {
         // A timing anaphor or licensed onset-only dose continuation inherits
         // recurrence, not the preceding phase's duration, count or dates.
@@ -851,7 +848,7 @@ export function scopeSequentialPhaseSemantics(
           fields.push('timingReference');
         } else fields.push('recurrence');
       }
-      if (!schedule || schedule.calendarEvents?.length || !hasRecurringSchedule(schedule)) {
+      if (!schedule || schedule.calendarEvents?.length || !hasPhaseRecurrence(schedule)) {
         if (fields.length) {
           clause.evidence.push({
             rule: 'hpsg.cx.regimen.shared-administration-method',
