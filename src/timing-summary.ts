@@ -110,6 +110,19 @@ export const FIXED_TIMING_PERIOD_SECONDS: Readonly<Record<string, number>> = {
   s: 1, min: 60, h: 3600, d: 86400, wk: 604800,
 };
 
+/** Exact grouping on treatment days within a whole civil-day interval.
+ * Preview and execution retain their own behavior outside this shared scope. */
+export function isExactTreatmentDayCadence(
+  repeat: { frequency?: number; frequencyMax?: number; period?: number; periodMax?: number; periodUnit?: string }
+): boolean {
+  const { frequency, frequencyMax, period, periodMax, periodUnit } = repeat;
+  return periodUnit === FhirPeriodUnit.Day &&
+    frequency !== undefined && Number.isInteger(frequency) && frequency > 0 &&
+    period !== undefined && Number.isInteger(period) && period > 1 &&
+    (frequencyMax === undefined || frequencyMax === frequency) &&
+    (periodMax === undefined || periodMax === period);
+}
+
 /** One exact cadence comparison for execution and clinical preview. */
 export function matchesDailyCodeCadence(
   daily: number, repeat: { frequency?: number; period?: number; periodUnit?: string }

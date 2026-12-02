@@ -91,6 +91,7 @@ import {
   FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS,
   matchesDailyCodeCadence,
   dailyCodeFitsRecurrenceRange,
+  isExactTreatmentDayCadence,
   isSpecificMealTimingEvent,
   FHIR_GTS_TIMING_SYSTEM as GTS_TIMING_SYSTEM,
   FHIR_GTS_TIMING_CODES as GTS_TIMING_CODES,
@@ -1450,10 +1451,7 @@ function executionRecurrence(timing: CanonicalTiming | undefined, config: NextDu
     // the same clinic clock. The authored recurrence keeps its original unit.
     repeat = { ...repeat, frequency: 1, period: 1, periodUnit: DurationUnit.Day };
   if (repeat?.frequencyWithinDay) {
-    if (!positiveInteger(repeat.frequency) || repeat.periodUnit !== DurationUnit.Day ||
-        !positiveInteger(repeat.period) || repeat.period! <= 1 ||
-        repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
-        repeat.periodMax !== undefined && repeat.periodMax !== repeat.period)
+    if (!isExactTreatmentDayCadence(repeat))
       throw new MedicationQuantityCalculationError("timing-required",
         "Divided treatment-day frequency requires an exact whole civil-day interval and administration count.");
     if (!repeat.clocks?.length && !repeat.anchors?.length && !timing?.explicitEvents?.length) {

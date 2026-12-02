@@ -16,7 +16,7 @@ import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition }
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
-import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
+import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
 const EMPTY_STOMACH_QUALIFIER_CODE = "717154004";
 
@@ -132,10 +132,7 @@ export function frequencyDisplay(
 
   // Treatment-day wording has the same exact civil-day scope as execution.
   // Other supplied bounds and units retain their ordinary display meaning.
-  if (schedule?.frequencyWithinDay && periodUnit === FhirPeriodUnit.Day &&
-      frequency !== undefined && Number.isInteger(frequency) && frequency > 0 &&
-      period !== undefined && Number.isInteger(period) && period > 1 && !rangedPeriod &&
-      (frequencyMax === undefined || frequencyMax === frequency)) {
+  if (schedule?.frequencyWithinDay && isExactTreatmentDayCadence(schedule)) {
     mode = "treatment-day-count";
   } else if (period === undefined && periodMax !== undefined && periodUnit) {
     mode = "period-maximum";
