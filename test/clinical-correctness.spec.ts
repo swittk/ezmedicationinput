@@ -8811,3 +8811,76 @@ describe("prepared medication cadence after a complete medium", () => {
     }
   );
 });
+
+
+describe("unresolved prohibited groups retain their source scope", () => {
+  const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    { warning: "do not break or chew 1 tablet", unit: "tablet", canonicalUnit: "tab" },
+    { warning: "do not break or chew", unit: "tablet", canonicalUnit: "tab" },
+    { warning: "do not crush nor chew 1 tablet", unit: "tablet", canonicalUnit: "tab" },
+    { warning: "do not crush nor chew", unit: "tablet", canonicalUnit: "tab" },
+    { warning: "do not open nor chew 1 capsule", unit: "capsule", canonicalUnit: "cap" },
+    { warning: "must not break or chew 1 tablet if dizzy", unit: "tablet", canonicalUnit: "tab" }
+  ])("keeps the unsupported head/link opaque without an affirmative daughter: $warning", ({ warning, unit, canonicalUnit }) => {
+    const source = "Take 1 " + unit + " BID; " + warning + "; wash hands";
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    expect(createBoundaryPlan(source).relations.some(relation => relation.kind === "alternative")).toBe(false);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: canonicalUnit });
+      expect(members[0].asNeeded).toBeUndefined();
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.opaqueSpans?.map(span => span.text)).toContain(warning);
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
+      expect(graph.actions[0].polarity).not.toBe(AdvicePolarity.Negate);
+      const rows = projectCanonicalCourse(course).fhir[0].additionalInstruction ?? [];
+      const opaque = rows.filter(row => row.text?.replace(/[.!?]+$/u, "").toLowerCase() === warning);
+      expect(opaque).toHaveLength(1); expect(opaque[0].coding?.length ?? 0).toBe(0);
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview.toLowerCase().split(warning)).toHaveLength(2);
+        expect(preview).not.toContain("Chew the medication");
+        expect(preview).not.toContain("Suck or chew before swallowing");
+      }
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: canonicalUnit });
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps an explicitly independent subsequent administration outside the unknown prohibition", () => {
+    const source = "Take 1 tablet BID; do not break or chew 1 tablet. Take 2 tablets at 12:00 daily";
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations).map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 8, unit: "tab" });
+    }
+  });
+
+  it("uses caller-registered head meaning instead of an opaque fallback", () => {
+    const source = "Take 1 tablet BID; do not break or chew 1 tablet";
+    const options: ParseOptions = { instructionActionMap: { break: {
+      code: "clinic-break", semanticClass: "manipulate", display: "Break", aliases: ["break"], procedural: true
+    } } };
+    const parsed = parseBatch(source, options);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.opaqueSpans ?? []).toHaveLength(0);
+      expect(graph.actions.map(action => [action.predicate.lemma, action.polarity])).toEqual([
+        ["clinic-break", AdvicePolarity.Negate], ["chew", AdvicePolarity.Negate]
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: 4, unit: "tab" });
+    }
+  });
+});

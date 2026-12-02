@@ -1246,7 +1246,7 @@ interface ParsedActionArguments { args: AdviceArgument[]; semanticEnd?: number; 
 type ActionArgumentParser = (context: ActionArgumentParseContext) => ParsedActionArguments;
 function unresolvedObjectArgument(argument: AdviceArgument): boolean {
   return argument.role === AdviceArgumentRole.Object && !argument.conceptId &&
-    !argument.coding?.code && !argument.i18n && !argument.quantity;
+    !argument.coding?.code && !argument.codings?.length && !argument.i18n && !argument.quantity;
 }
 function parsedArgs(...values: Array<AdviceArgument | undefined>): AdviceArgument[] {
   const args: AdviceArgument[] = [];
@@ -2595,11 +2595,18 @@ function directivePrefixMatches(parts: Lexeme[], index: number, prefix: (typeof 
   return prefix.parts.every((part, offset) => key(parts[index + offset]) === part);
 }
 
+type ActionDirectiveSelection = Omit<PrefixedActionMatch, "match"> & { match?: ActionMatch };
+
+function prefixedActionAt(parts: Lexeme[], index: number, options?: ParseOptions): PrefixedActionMatch | undefined;
+function prefixedActionAt(parts: Lexeme[], index: number, options: ParseOptions | undefined,
+  retainUnknown: true): ActionDirectiveSelection | undefined;
 function prefixedActionAt(
   parts: Lexeme[],
   index: number,
-  options?: ParseOptions
-): PrefixedActionMatch | undefined {
+  options?: ParseOptions,
+  retainUnknown = false
+): ActionDirectiveSelection | undefined {
+  let unresolved: ActionDirectiveSelection | undefined;
   const prefixStart = ACTION_DIRECTIVE_SUBJECTS.has(key(parts[index])) ? index + 1 : index;
   const prefixes = ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))
     ? ACTION_COORDINATED_DIRECTIVE_PREFIXES : ACTION_DIRECTIVE_PREFIXES;
@@ -2609,7 +2616,15 @@ function prefixedActionAt(
     const actionIndex = prefix.complement === "contact-clause"
       ? complementStart + 1 : complementStart;
     const match = actionMatchAt(parts, actionIndex, options);
-    if (!match) continue;
+    if (!match) {
+      // A complete negative directive prefix at its own boundary can retain
+      // unknown wording; it cannot supply an invented action definition.
+      if (retainUnknown && !unresolved && prefix.polarity === AdvicePolarity.Negate &&
+          !prefix.complement && parts[actionIndex]?.kind === "WORD" &&
+          actionAtDirectiveBoundary(parts, index))
+        unresolved = { actionIndex, polarity: prefix.polarity, modality: prefix.modality, force: prefix.force };
+      continue;
+    }
     if (prefix.complement === "contact-clause") {
       // The locale lexicon supplies one complete nominal constituent. Do not
       // search across unknown prose or a separate action for a contact head.
@@ -2626,7 +2641,7 @@ function prefixedActionAt(
         ? { preposedTheme: { start: complementStart, end: actionIndex } } : {})
     };
   }
-  return undefined;
+  return unresolved;
 }
 
 /** Preserve the lexical daughter while the conditional owner selects whether
@@ -3152,7 +3167,7 @@ export function parseInstructionActionProgram(
   const parts = lexInput(sourceText, options);
   const frames: AdviceFrame[] = [];
   let opaqueSpans: CanonicalSourceSpan[] | undefined;
-  let pendingOpaque: { firstFrame: number; start: number; tailStart: number } | undefined;
+  let pendingOpaque: { firstFrame: number; start: number; tailStart: number; unresolvedLink?: true } | undefined;
   // The current selected Without constituent can be realized as an Activity
   // under a prohibition or as subordinate prohibitions under a positive head.
   let withoutComplementEnd: number | undefined;
@@ -3163,10 +3178,12 @@ export function parseInstructionActionProgram(
     let start = -1;
     let negative = false;
     let governedProcedure: ActionMatch | undefined;
+    let selectedPrefix: ActionDirectiveSelection | undefined;
     for (let index = cursor; index < parts.length; index += 1) {
-      const prefixed = prefixedActionAt(parts, index, options);
+      const prefixed = prefixedActionAt(parts, index, options, true);
       if (prefixed) {
         start = index;
+        selectedPrefix = prefixed;
         negative = prefixed.polarity === AdvicePolarity.Negate;
         break;
       }
@@ -3181,7 +3198,8 @@ export function parseInstructionActionProgram(
     }
     if (start < 0) break;
 
-    const prefixed = prefixedActionAt(parts, start, options);
+    const prefixed = selectedPrefix;
+    const opaqueDirective = Boolean(prefixed && !prefixed.match);
     const left = frames[frames.length - 1];
     const connector = parts.slice(cursor, start);
     const complementLead = connector[connector.length - 1];
@@ -3212,7 +3230,7 @@ export function parseInstructionActionProgram(
         break;
       }
       const currentKey = key(parts.slice(index, index + 1)[0]);
-      if (actionTailIsRegimenModifier(
+      if (!opaqueDirective && actionTailIsRegimenModifier(
         parts, actionStart, index, startingMatch?.definition, sourceText, options, negative || scopedWithout
       )) {
         end = index;
@@ -3268,7 +3286,7 @@ export function parseInstructionActionProgram(
         end = ACTION_COORDINATION_CONNECTORS.has(previousKey) ? index - 1 : index;
         break;
       }
-      const nextActionMatch = actionMatchAt(parts, index, options);
+      const nextActionMatch = opaqueDirective ? undefined : actionMatchAt(parts, index, options);
       if (
         nextActionMatch &&
         !actionCandidateIsDoseUnit(parts, index, options) &&
@@ -3301,7 +3319,14 @@ export function parseInstructionActionProgram(
       continue;
     }
 
-    let frame = buildActionFrame(parts, start, end, sourceText, baseOffset, sequenceIndex, options);
+    let frame = opaqueDirective ? undefined
+      : buildActionFrame(parts, start, end, sourceText, baseOffset, sequenceIndex, options);
+    if (opaqueDirective) {
+      const range = trimActionRange(sourceText, {
+        start: baseOffset + parts[start].sourceStart, end: baseOffset + parts[end - 1].sourceEnd
+      }, baseOffset);
+      (opaqueSpans ??= []).push({ ...range, text: sourceText.slice(range.start - baseOffset, range.end - baseOffset) });
+    }
     if (frame) {
       // Under a negated head, "without [gerund]" is a condition of the
       // prohibition, NOT a new positive command to perform that gerund.
@@ -3411,6 +3436,17 @@ export function parseInstructionActionProgram(
           Boolean(prefixed) || startingMatch?.definition.semanticClass === "avoidance"
         );
       }
+      // An unresolved direct-object tail supplies no connective or argument
+      // proof for promoting the next bare action out of this prohibition.
+      // Preserve the whole local warning instead of guessing its polarity.
+      if (!pendingOpaque && frame.polarity === AdvicePolarity.Negate &&
+          frame.args.some(unresolvedObjectArgument) && end < parts.length &&
+          !prefixedActionAt(parts, end, options) && actionMatchAt(parts, end, options) &&
+          withinActionDirectiveScope(parts, frame.span.end, baseOffset + parts[end].sourceStart, baseOffset)) {
+        const firstFrame = prefixed ? frames.length : sharedNegativeActionGroupStart(frames) ?? frames.length;
+        pendingOpaque = { firstFrame, start: frames[firstFrame]?.span.start ?? frame.span.start,
+          tailStart: baseOffset + parts[end].sourceStart, unresolvedLink: true };
+      }
       const preposed = preposedActionRelation(parts, cursor, start);
       if (preposed) {
         attachPreposedActionRelation(frame, preposed, parts, sourceText, baseOffset, options);
@@ -3448,7 +3484,7 @@ export function parseInstructionActionProgram(
           const nominalTail = unresolvedObject && !ownsAmount
             ? internalArgument(tailText, tailText, options) ??
               resolveAdviceNominalArgument(normalizeActionSurface(tailText), tailText) : undefined;
-          if (unresolvedObject && !ownsAmount && !nominalTail) {
+          if (pendingOpaque.unresolvedLink || unresolvedObject && !ownsAmount && !nominalTail) {
             // A typed action stops before its conditional daughter. The opaque
             // group instead retains that whole already-bounded constituent;
             // its unresolved qualifier cannot attach to the standing dose.
