@@ -769,7 +769,7 @@ export function hasSymptomOnsetPrnAt(context: HpsgClauseContext, start: number):
 export function symptomOnsetPrnRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.prn.symptomOnset", (context, start) => {
     const match = symptomOnsetMatch(context, start);
-    if (!match) return [];
+    if (!match || conditionalAdviceOwnerAt(context, start)) return [];
     const atoms = parsePrnReasonAtoms(context, match.reasonTokens, { predicative: true });
     const primary = atoms[0];
     if (!primary) return [];

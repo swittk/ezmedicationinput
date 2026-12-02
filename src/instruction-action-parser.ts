@@ -1327,6 +1327,7 @@ interface ActionArgumentParseContext {
   accompaniment?: AdviceArgument;
   amount?: AdviceArgument;
   duration?: AdviceArgument;
+  firstAdministrationTime?: AdviceArgument;
   separableParticleIndex?: number;
 }
 interface ParsedActionArguments {
@@ -1353,7 +1354,10 @@ function canonicalTokenRange(parts: readonly Lexeme[], start: number, end: numbe
 }
 
 
-function doseHeadCoversPrefix(c: ActionArgumentParseContext, endExclusive: number): boolean {
+function doseHeadCoversPrefix(
+  c: Pick<ActionArgumentParseContext, "parts" | "argumentStart" | "offset" | "amount">,
+  endExclusive: number
+): boolean {
   const span = c.amount?.span;
   const { parts, argumentStart, offset } = c;
   if (!span || endExclusive <= argumentStart || span.end !== offset + parts[endExclusive - 1].sourceEnd)
@@ -1364,11 +1368,16 @@ function doseHeadCoversPrefix(c: ActionArgumentParseContext, endExclusive: numbe
 
 /** Bind the selected measurement to its adjacent, registered Time anchor.
  * Any following complement starts outside that Time's source span. */
-function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArguments | undefined {
+function measuredFirstDoseArgument(
+  c: Pick<ActionArgumentParseContext, "parts" | "argumentStart" | "segmentEnd" | "input" |
+    "offset" | "options" | "duration" | "amount">
+): AdviceArgument | undefined {
   const { parts, argumentStart, segmentEnd, input, offset, options, duration } = c;
   if (!duration?.span || !duration.quantity || duration.relation || !c.amount?.span) return undefined;
   const durationStart = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
-  if (durationStart === undefined || durationStart <= argumentStart) return undefined;
+  if (durationStart === undefined || durationStart <= argumentStart ||
+      relationHasGrammarFeature(actionArgumentRelation(key(parts[durationStart])), "includeDuration") ||
+      relationHasGrammarFeature(actionArgumentRelation(key(parts[durationStart])), "durationComplement")) return undefined;
   const endsBeforeAnchor = doseHeadCoversPrefix(c, durationStart);
   const anchorStart = endsBeforeAnchor
     ? partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset)
@@ -1385,17 +1394,47 @@ function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArgum
     const start = endsBeforeAnchor ? durationStart : anchorStart;
     const end = endsBeforeAnchor ? anchorEnd : partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset);
     if (end === undefined) return undefined;
-    const tail = semanticArgumentBounds(parts, end, segmentEnd);
-    const tailRelation = tail.start < tail.endExclusive ? actionArgumentRelation(key(parts[tail.start])) : undefined;
-    if (tail.start < tail.endExclusive &&
-        !relationHasGrammarFeature(tailRelation, "timeComplement") &&
-        !relationHasGrammarFeature(tailRelation, "accompanimentComplement")) return undefined;
     const time = argumentFromConceptDefinition(anchor, sourceFor(parts, start, end, input));
     time.span = rangeFor(parts, start, end, offset);
     time.quantity = duration.quantity;
-    return { args: [time], ownsFrameRelation: true, tailRelationIndex: tailRelation ? tail.start : -1 };
+    return time;
   }
   return undefined;
+}
+
+/** Reuse the same bounded quantity/Time proof while selecting the action end.
+ * The completed daughter is handed to the argument owner below. */
+function measuredFirstDoseArgumentFromParts(
+  parts: Lexeme[], argumentStart: number, segmentEnd: number, input: string,
+  offset: number, options?: ParseOptions
+): AdviceArgument | undefined {
+  const duration = parseAnyDurationArgument(parts, argumentStart, segmentEnd, input, offset);
+  if (!duration) return undefined;
+  const amount = parseQuantityArgument(parts, argumentStart, segmentEnd, input, offset, options);
+  return measuredFirstDoseArgument({ parts, argumentStart, segmentEnd, input, offset, options, duration, amount });
+}
+
+function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArguments | undefined {
+  const { parts, segmentEnd, input, offset, options } = c;
+  const time = c.firstAdministrationTime ?? measuredFirstDoseArgument(c);
+  const end = time?.span && partIndexAfterAbsoluteSourceEnd(parts, time.span.end, offset);
+  if (!time || end === undefined) return undefined;
+  const tail = semanticArgumentBounds(parts, end, segmentEnd);
+  const tailRelation = tail.start < tail.endExclusive ? actionArgumentRelation(key(parts[tail.start])) : undefined;
+  const args = [time];
+  const duration = parseAnyDurationArgument(parts, tail.start, tail.endExclusive, input, offset);
+  if (duration?.span) {
+    const start = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
+    const relation = start === undefined ? undefined : actionArgumentRelation(key(parts[start]));
+    if (relationHasGrammarFeature(relation, "includeDuration") ||
+        relationHasGrammarFeature(relation, "durationComplement")) duration.relation = relation;
+    pushArgument(args, duration);
+  }
+  if (tail.start < tail.endExclusive && !tailRelation && !duration) {
+    const opaque = argumentFromParts(parts, tail.start, tail.endExclusive, input, AdviceArgumentRole.Object, options);
+    if (opaque) pushArgument(args, { ...opaque, span: rangeFor(parts, tail.start, tail.endExclusive, offset) });
+  }
+  return { args, ownsFrameRelation: true, tailRelationIndex: tailRelation ? tail.start : -1 };
 }
 
 const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
@@ -2413,7 +2452,8 @@ function buildActionFrame(
   offset: number,
   sequenceIndex: number,
   options?: ParseOptions,
-  prefixed?: ActionDirectiveSelection
+  prefixed?: ActionDirectiveSelection,
+  firstAdministrationTime?: AdviceArgument
 ): AdviceFrame | undefined {
   let actionIndex = segmentStart;
   const polarity = prefixed?.polarity;
@@ -2562,6 +2602,8 @@ function buildActionFrame(
     segmentEnd: semanticEnd,
     input, offset, options,
     relation, relIndex, relationTargetEnd, conditionalTail, relationTimes, accompaniment, amount, duration,
+    firstAdministrationTime: firstAdministrationTime?.span && semanticEnd > argumentStart &&
+      firstAdministrationTime.span.end <= offset + parts[semanticEnd - 1].sourceEnd ? firstAdministrationTime : undefined,
     separableParticleIndex: actionMatch.separableParticleIndex
   });
   const args = parsed.args;
@@ -3222,13 +3264,15 @@ function actionHasResolvedSiteBefore(
 function actionTailIsRegimenModifier(
   parts: Lexeme[],
   actionStart: number,
+  argumentStart: number,
   index: number,
   definition: ActionDefinition | undefined,
   input: string,
   options?: ParseOptions,
   negatedAction = false,
   governedComplement = false,
-  regimenTail = false
+  regimenTail = false,
+  firstAdministrationTime?: AdviceArgument
 ): boolean {
   const token = key(parts[index]);
   if (!token) return false;
@@ -3298,6 +3342,7 @@ function actionTailIsRegimenModifier(
   // course bound. A short preparation is not a course merely for using FOR.
   if (!negatedAction && (governedComplement || definition?.semanticClass === "prepare" && definition.definesDose ||
       definitionCanRepresentPrimaryAdministration(definition)) && DURATION_LEAD_TOKENS.has(token)) {
+    if (firstAdministrationTime) return false;
     const duration = durationNominalAt(parts, index)?.synsem.head.schedule;
     if (duration?.durationUnit && duration.durationUnit !== FhirPeriodUnit.Minute &&
         duration.durationUnit !== FhirPeriodUnit.Hour) return true;
@@ -3305,6 +3350,9 @@ function actionTailIsRegimenModifier(
   if (!negatedAction && (definition?.semanticClass === "prepare" ||
       definitionCanRepresentPrimaryAdministration(definition))) {
     const offset = eventOffsetQuantityAt({ tokens: parts, options }, index);
+    // A preceding registered first-dose anchor already owns this measurement.
+    // A later clock/event cannot reuse it as its own offset (anchor-first order).
+    if (offset && measuredFirstDoseArgumentFromParts(parts, argumentStart, offset.next, input, 0, options)) return false;
     const relation = offset && resolveActionRelationSurface(key(parts[offset.next]));
     // Keep a complete measured event and its trailing Immediate daughter
     // together under the default valence. A separate interval is still released
@@ -3733,6 +3781,7 @@ export function parseInstructionActionProgram(
     let opaqueRegimenBoundary = false;
     let localWithoutGovernor = false;
     let nominalComplementOwned = false;
+    let firstAdministrationTime: AdviceArgument | undefined;
     for (let index = argumentStart; index < parts.length; index += 1) {
       if (alternativeStart !== undefined && parts[index].sourceStart >= alternativeStart) {
         end = index;
@@ -3773,6 +3822,21 @@ export function parseInstructionActionProgram(
           break;
         }
       }
+      // The selected first-dose Time owns later qualifiers on this action.
+      // Resolve it only at the existing temporal/course boundary candidates.
+      if (!firstAdministrationTime && !negative && !scopedWithout &&
+          definitionCanRepresentPrimaryAdministration(startingMatch?.definition) &&
+          (!startingMatch?.definition.argumentParser || startingMatch.definition.argumentParser === "default")) {
+        if (relationHasGrammarFeature(resolveActionRelationSurface(currentKey), "activityFallback"))
+          firstAdministrationTime = measuredFirstDoseArgumentFromParts(parts, argumentStart,
+            Math.min(parts.length, index + medicationInstructionConceptSpanLimit(currentKey, options)),
+            sourceText, baseOffset, options);
+        else if (DURATION_LEAD_TOKENS.has(currentKey))
+          firstAdministrationTime = measuredFirstDoseArgumentFromParts(parts, argumentStart, index,
+            sourceText, baseOffset, options);
+      }
+      if (firstAdministrationTime?.span && baseOffset + parts[index].sourceStart >= firstAdministrationTime.span.start &&
+          baseOffset + parts[index].sourceEnd <= firstAdministrationTime.span.end) continue;
       // The same governed constituent is selected whether it precedes or
       // follows a medication cadence. Its internal WITH/IN stays local.
       if (!negative && !scopedWithout && definitionCanRepresentPrimaryAdministration(startingMatch?.definition) &&
@@ -3808,9 +3872,9 @@ export function parseInstructionActionProgram(
         activityFormKind === "nonfinite");
       if (opaqueTail && explicitDoseLexicalEnd(parts, index, options) !== undefined ||
           (!opaqueDirective || opaqueTail) && actionTailIsRegimenModifier(
-            parts, actionStart, index, startingMatch?.definition, sourceText, options,
+            parts, actionStart, argumentStart, index, startingMatch?.definition, sourceText, options,
             negative || scopedWithout || activeWithout, Boolean(governedProcedure || governedActivity),
-            Boolean(opaqueTail || subordinateTail))) {
+            Boolean(opaqueTail || subordinateTail), firstAdministrationTime)) {
         end = index;
         opaqueRegimenBoundary = Boolean(opaqueDirective || openOpaqueDirective);
         break;
@@ -3960,7 +4024,7 @@ export function parseInstructionActionProgram(
     // relational nominal cannot certify either a command or a split object.
     const opaqueNominal = nominalComplement && unresolvedObjectArgument(nominalComplement);
     let frame = opaqueDirective || opaqueNominal ? undefined
-      : buildActionFrame(parts, start, end, sourceText, baseOffset, sequenceIndex, options, prefixed);
+      : buildActionFrame(parts, start, end, sourceText, baseOffset, sequenceIndex, options, prefixed, firstAdministrationTime);
     if (opaqueDirective || opaqueNominal) {
       const range = trimActionRange(sourceText, {
         start: baseOffset + parts[start].sourceStart, end: baseOffset + parts[end - 1].sourceEnd

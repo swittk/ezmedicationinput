@@ -157,6 +157,13 @@ function undosedProcedureAfterMedication(
     hasAdministrationBefore(context, frames, Math.min(conditionStart, frame.span.start)));
 }
 
+/** The existing relative first-dose Time keeps this measured follow-up local
+ * to its instruction rather than creating a second executable administration. */
+function hasMeasuredFirstAdministrationReference(frame: AdviceFrame): boolean {
+  return frame.args.some(argument => argument.role === AdviceArgumentRole.Time &&
+    argument.conceptId === "after-first-administration" && Boolean(argument.quantity));
+}
+
 const CONDITIONAL_ADVICE_CACHE = new WeakMap<object, Map<number, AdviceFrame[]>>();
 
 /** One source ownership map shared by PRN, timing and conditional-advice
@@ -175,28 +182,39 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     const relation = resolveActionRelationSurface(token.canonical ?? token.lower);
     if (!relationHasGrammarFeature(relation, "conditionalTail")) continue;
     frames ??= getProceduralFrames(context);
+    const guard = medicationGuardForContext(context);
+    const ownsGuardMarker = guard && guard.start <= token.sourceStart && token.sourceStart < guard.markerEnd;
+    const predicateEnd = ownsGuardMarker ? guard.end : token.sourceEnd;
     let frame: AdviceFrame | undefined;
     let postfix = false;
     for (const candidate of frames) {
-      if (candidate.span.end > token.sourceStart ||
-          context.state.input.slice(candidate.span.end, token.sourceStart).trim()) continue;
+      if (candidate.span.end > token.sourceStart) continue;
+      const measuredFollowUp = hasMeasuredFirstAdministrationReference(candidate);
+      const gap = context.state.input.slice(candidate.span.end, token.sourceStart);
+      if (measuredFollowUp ? !/^[\s,]*$/u.test(gap) : gap.trim()) continue;
       const definition = frameActionDefinition(candidate, context.options);
       if (candidate.polarity !== AdvicePolarity.Negate &&
           !definition?.adviceClauseHead &&
           !(definition?.procedural && !definition.primaryAdministrationHead) &&
+          !measuredFollowUp &&
           !undosedProcedureAfterMedication(context, frames, candidate, token.sourceStart)) continue;
       if (!frame || candidate.span.end > frame.span.end) {
         frame = candidate;
         postfix = true;
       }
     }
-    const guard = medicationGuardForContext(context);
-    const ownsGuardMarker = guard && guard.start <= token.sourceStart && token.sourceStart < guard.markerEnd;
-    const predicateEnd = ownsGuardMarker ? guard.end : token.sourceEnd;
-    frame ??= frames.find(candidate => candidate.span.start >= predicateEnd &&
+    const measuredFollowUp = frame && hasMeasuredFirstAdministrationReference(frame);
+    const following = !frame || measuredFollowUp ? frames.find(candidate => candidate.span.start >= predicateEnd &&
       (!ownsGuardMarker || !guard.alternative || candidate.span.start < guard.alternative.start) &&
       !context.tokens.some(boundary => boundary.sourceStart >= token.sourceEnd &&
-        boundary.sourceEnd <= candidate.span.start && /^[;.!?]$/u.test(boundary.original)));
+        boundary.sourceEnd <= candidate.span.start && /^[;.!?]$/u.test(boundary.original))) : undefined;
+    // A delimited consequent still owns a fronted condition, even when a
+    // measured follow-up precedes the complete conditional instruction.
+    if (measuredFollowUp && following &&
+        instructionActionsAreSequenced(context, predicateEnd, following.span.start)) {
+      frame = following;
+      postfix = false;
+    } else frame ??= following;
     // A finite effect or embedded modal activity describes the antecedent.
     // Its separate delimited directive owns the advice and temporal daughters.
     if (!postfix && frame && (frame.predicate.semanticClass === "effect" && !frame.modality ||
@@ -213,7 +231,8 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     // advice about an already selected medication administration.
     const procedural = frame.polarity === AdvicePolarity.Negate || definition?.adviceClauseHead ||
       definition?.procedural && !definition.primaryAdministrationHead ||
-      undosedProcedureAfterMedication(context, frames, frame, token.sourceStart);
+      undosedProcedureAfterMedication(context, frames, frame, token.sourceStart) ||
+      hasMeasuredFirstAdministrationReference(frame);
     // A registered rate administration owns its duration even when the action
     // graph has no scalar Amount daughter. The rate quantity is selected by HPSG.
     const undosedAction = definition && !definition.administrationDurationIntroducers?.length &&
@@ -285,7 +304,8 @@ export function conditionalAdviceOwnerAt(context: HpsgClauseContext, index: numb
 /** Whether this existing action daughter is governed as conditional advice. */
 export function isConditionalAdviceFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {
   if (frame.polarity !== AdvicePolarity.Negate &&
-      frame.args.some(argument => argument.role === AdviceArgumentRole.Amount)) return false;
+      frame.args.some(argument => argument.role === AdviceArgumentRole.Amount) &&
+      !hasMeasuredFirstAdministrationReference(frame)) return false;
   // A selected procedure's Site is its target, not a newly quantified
   // administration. Keep the conditional owner already selected above.
   if (frame.args.some(argument => argument.role === AdviceArgumentRole.Site) &&
@@ -401,8 +421,7 @@ export function sourceRangeAttachmentClass(
       isFixedClockMealCounsel(context, enclosing, frames)) return "procedure";
   // An independently measured first-dose offset keeps its local adjuncts
   // with the follow-up action, outside the standing administration's schedule.
-  if (enclosing.args.some(argument => argument.role === AdviceArgumentRole.Time &&
-      argument.conceptId === "after-first-administration" && argument.quantity)) return "procedure";
+  if (hasMeasuredFirstAdministrationReference(enclosing)) return "procedure";
   const definition = frameActionDefinition(enclosing, context.options);
   // This is one selected use of the existing preparation, including its
   // complete local Time argument, rather than a second STAT administration.

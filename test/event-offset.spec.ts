@@ -1257,3 +1257,98 @@ describe("registered Activity articles retain complete temporal ownership", () =
     }
   });
 });
+
+
+describe("selected measured follow-up qualifiers remain local", () => {
+  const anchor = "7 days after the first dose";
+  const prefix = "Take 2 tablets once, then take 1 tablet " + anchor;
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    { source: prefix + "." },
+    { source: prefix + " as directed.", opaqueQualifier: true },
+    { source: prefix + ", as directed." },
+    { source: prefix + " if nausea persists.", condition: "if nausea persists" },
+    { source: prefix + ", if advised by the clinic.", condition: "if advised by the clinic" },
+    { source: prefix + " with water if nauseated.", condition: "if nauseated" },
+    { source: prefix + " when pain starts.", condition: "when pain starts" },
+    { source: prefix + " if SBP > 160.", condition: "if SBP > 160" },
+    { source: prefix + " if nausea persists, call the clinic.", condition: "if nausea persists", fronted: true },
+    { source: "รับประทาน 2 เม็ด ครั้งเดียว แล้วรับประทาน 1 เม็ด หลังครั้งแรก 7 วัน ถ้ายังคลื่นไส้", condition: "ถ้ายังคลื่นไส้" },
+    { source: prefix + " for 3 days.", duration: true },
+    { source: prefix + " with water for 3 days.", duration: true },
+    { source: prefix + " for 3 days only if nausea persists.", duration: true,
+      condition: "if nausea persists", authoredCondition: "only if nausea persists" },
+    { source: "รับประทาน 2 เม็ด ครั้งเดียว แล้วรับประทาน 1 เม็ด หลังครั้งแรก 7 วัน นาน 3 วัน", duration: true }
+  ])("preserves the initial dose and selected follow-up: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const initial = members[0];
+      expect(initial.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(initial.asNeeded).not.toBe(true);
+      expect(initial.predicate).toBeUndefined();
+      expect(initial.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(initial.schedule?.recurrence?.frequency).toBeUndefined();
+      const graph = initial.syntax?.instructionGraph;
+      const followUp = graph?.actions.find(action => action.args.some(arg =>
+        arg.role === AdviceArgumentRole.Time && arg.conceptId === "after-first-administration" && arg.quantity));
+      expect(followUp?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "after-first-administration",
+          quantity: { value: 7, unit: "d" } })
+      ]));
+      if (fixture.duration) expect(followUp?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: { value: 3, unit: "d" }
+      }));
+      if (fixture.condition) {
+        const relation = graph?.relations?.find(item => item.text?.includes(fixture.condition!));
+        expect(relation).toBeDefined();
+        expect(graph?.actions[relation!.toActionIndex!]?.predicate.lemma).toBe(fixture.fronted ? "call" : "take");
+      }
+      for (const value of [false, true]) {
+        expect(nextDueDoses(input, { ...query, limit: 4, evaluateCondition: () => value }))
+          .toEqual(["2027-01-01T00:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d",
+          evaluateCondition: () => value }).totalUnits).toBe(2);
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(/^Take 2 tablets orally once[;.]/u);
+      expect(en).toContain("1 tablet");
+      expect(en.match(/7 days after the first (?:dose|administration)/gu)).toHaveLength(1);
+      if (fixture.duration) expect(en.match(/3 days/gu)).toHaveLength(1);
+      if (fixture.authoredCondition) expect(en).toContain(fixture.authoredCondition);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (fixture.opaqueQualifier) {
+        // Unknown wording remains complete source, including the selected Time.
+        expect(th).toContain("Take 1 tablet 7 days after the first dose as directed");
+        expect(en.match(/as directed/gu)).toHaveLength(1);
+      } else expect(th).toContain("หลังครั้งแรก");
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("retains a direct numeric guard on the initial administration", () => {
+    const parsed = parsePublicSig("Take 2 tablets once if pulse < 60.");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].predicate).toBeDefined();
+      expect(nextDueDoses(input, { ...query, limit: 3, evaluateCondition: () => false })).toEqual([]);
+      expect(nextDueDoses(input, { ...query, limit: 3, evaluateCondition: () => true }))
+        .toEqual(["2027-01-01T00:00:00+00:00"]);
+    }
+  });
+
+  it("retains onset PRN on the directly governed initial administration", () => {
+    const parsed = parsePublicSig("Take 2 tablets once when pain starts.");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].asNeeded).toBe(true);
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([]);
+    }
+  });
+});
