@@ -982,6 +982,7 @@ function parseMedicationGuardAt(
   let end = scope?.end ?? source.length, tail = source.slice(lead.end, end);
   let alternative: TextRange | undefined, otherwise: TextRange | undefined;
   let alternativeDoseStart: number | undefined;
+  let alternativePredicate: { end: number; sign: HpsgSign } | undefined;
   let cueOffset = 0;
   // A registered alternative selects a following branch, not a terminal
   // predicate adverb followed by independent coordination or punctuation.
@@ -1006,7 +1007,22 @@ function parseMedicationGuardAt(
       // led alternative; its selected dose fact is reused by all consumers.
       const closesPredicate = /^\s+[^\s,;:][\s\S]*[:,]\s*$/u.test(cue[0]) &&
         noDose?.index !== 0 && doseStart === undefined;
-      if (!closesPredicate) {
+      let licensedBranch = !closesPredicate;
+      if (closesPredicate) {
+        const context: GuardConstituentContext = { source, lexicon,
+          range: { start: lead.start, end: candidate.start },
+          ...(withholdingConsequent ? { withholdingConsequent } : {}) };
+        const predicate = guardPredicateConstituent(context, tokens, lead.end, candidate.start);
+        const selected = predicate?.synsem.cont.guard;
+        // A complete observation licenses an advice-only ELSE. An opaque
+        // terminal adverb remains part of its predicate, regardless of the next action.
+        if (predicate && selected?.expression && (selected.licensesBareIf ||
+            guardHasMeasurement(guardPredicateValue(selected.expression)))) {
+          alternativePredicate = { end: candidate.start, sign: predicate };
+          licensedBranch = true;
+        }
+      }
+      if (licensedBranch) {
         alternative = candidate;
         alternativeDoseStart = doseStart;
         if (noDose?.index === 0) otherwise = {
@@ -1078,6 +1094,7 @@ function parseMedicationGuardAt(
         end = independentStart;
         alternative = undefined;
         alternativeDoseStart = undefined;
+        alternativePredicate = undefined;
         otherwise = undefined;
         break;
       }
@@ -1218,7 +1235,8 @@ function parseMedicationGuardAt(
   }
   const context: GuardConstituentContext = { source, lexicon, range: { start: lead.start, end },
     ...(withholdingConsequent ? { withholdingConsequent } : {}) };
-  const predicate = scopedGuard ? undefined : guardPredicateConstituent(context, tokens, lead.end, end);
+  const predicate = scopedGuard ? undefined : alternativePredicate?.end === end
+    ? alternativePredicate.sign : guardPredicateConstituent(context, tokens, lead.end, end);
   const sign = scopedGuard ?? (predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate));
   const condition = sign?.synsem.cont.clinicalAdjunct?.condition;
   return sign && condition ? { condition, start: lead.start, markerEnd: lead.end, end, text: source.slice(lead.start, end),

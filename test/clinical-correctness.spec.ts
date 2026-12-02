@@ -8331,3 +8331,64 @@ describe("registered coordinated anatomical qualifier ownership", () => {
     expect(graph?.actions.some(action => action.predicate.lemma === "dry")).toBe(true);
   });
 });
+
+describe("typed predicate before non-dose alternative", () => {
+  it.each([" otherwise, call clinic", " otherwise: call clinic", " else, call clinic", "; otherwise, call clinic"])(
+    "retains a selected measurement before advice: %s", tail => {
+      const source = "Take 1 tablet at 08:00 daily for 2 days if pulse < 60" + tail;
+      const guard = parseMedicationGuard(source);
+      expect(guard?.condition).toMatchObject({ kind: "measurement", name: "pulse", operation: "lt", value: 60 });
+      expect(guard?.alternative).toBeDefined();
+      expect(guard?.otherwiseHold).toBe(false);
+      const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "pulse", operation: "lt", value: 60 });
+        for (const pulse of [50, 80]) {
+          const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+            evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+              evaluateMedicationCondition(condition, { pulse }) };
+          expect(nextDueDoses(input, { ...options, limit: 3 })).toEqual(pulse === 50 ? [
+            "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+          ] : []);
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+            .toMatchObject({ totalUnits: pulse === 50 ? 2 : 0, unit: "tab" });
+        }
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("call clinic");
+        expect(course.instruction).toBe(source);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  );
+  it.each(["มิฉะนั้น: งดยา", "มิฉะนั้น, หยุดยา"])("retains the registered Thai no-dose alternative: %s", tail => {
+    const source = "รับประทาน 1 เม็ด เฉพาะเมื่อปวด " + tail;
+    const guard = parseMedicationGuard(source);
+    expect(guard?.condition).toBeDefined();
+    expect(guard?.otherwiseHold).toBe(true);
+    expect(guard?.otherwise).toBeDefined();
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toEqual(guard!.condition);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(course.instruction).toBe(source);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+  it.each(["directed", "instructed"])("preserves an ordinary terminal condition adverb after %s", verb => {
+    const source = "Take 1 tablet daily unless " + verb + " otherwise, call clinic";
+    const guard = parseMedicationGuard(source);
+    expect(guard?.text).toBe("unless " + verb + " otherwise");
+    expect(guard?.alternative).toBeUndefined();
+    expect(guard?.otherwiseHold).toBe(false);
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))])
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+        .toContain("unless " + verb + " otherwise");
+  });
+});
