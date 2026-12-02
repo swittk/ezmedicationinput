@@ -1,4 +1,4 @@
-import { bareSiteHasSign, siteModifierHasSign } from "./site-rules";
+import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead, isNegatedEventListSeparator } from "../../event-timing-expression";
 import { frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
@@ -77,12 +77,13 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
-import { finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, countAndDurationRule } from "./timing-rules";
+import { finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, countAndDurationRule, eventTimingPhraseRule } from "./timing-rules";
 import { productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule();
 const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
 const DURATION_COMPLEMENT_RULE = countAndDurationRule();
+const EVENT_COMPLEMENT_RULE = eventTimingPhraseRule();
 
 const INSTRUCTION_PREDICATES = ["take", "apply", "use"] as const;
 const ADMINISTRATION_WINDOWS_BY_FIRST = new Map<string, typeof ADMINISTRATION_WINDOW_INSTRUCTIONS>();
@@ -534,12 +535,16 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
       sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure" ||
       isAccompanimentClauseBoundary(context.tokens, start, context.state.consumed) ||
       !hasPrecedingMedicationAmount(context, start) || isScheduleLead(context, start) ||
-      startsTypedAdministrationComplement(context, start) || bareSiteHasSign(context, start)) return false;
+      startsTypedAdministrationComplement(context, start) || bareSiteHasSign(context, start) ||
+      siteRelativeHasSign(context, start)) return false;
   // Compact course nominals have the same existing typed owner as headed
   // durations. They must decline opaque-tail admission before chart selection.
   if (DURATION_COMPLEMENT_RULE.match(context, start).some(sign =>
       sign.synsem.head.schedule?.duration !== undefined &&
       sign.synsem.head.schedule.attachmentClass !== "procedure")) return false;
+  // A complete registered event nominal keeps its article/qualifier with the
+  // existing timing sign rather than exposing that word as independent advice.
+  if (EVENT_COMPLEMENT_RULE.match(context, start).some(sign => sign.synsem.head.schedule)) return false;
   if (routeComplementHasSign(context, start)) return false;
   // An unfinished source-final provider lexeme is not a complete advice body.
   // Exact spellings keep their authority, and explicit detached instructions

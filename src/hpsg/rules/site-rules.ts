@@ -525,6 +525,13 @@ function sitePredicateSign(
   });
 }
 
+/** Opaque-source admission defers to the same relative-site daughters as the chart. */
+export function siteRelativeHasSign(context: HpsgClauseContext, start: number): boolean {
+  const token = tokensAvailable(context, start, 1)?.[0];
+  return Boolean(token && (siteRelativeMarkerSign(token, normalizeTokenLower(token)) ||
+    sitePredicateSign(context, start)));
+}
+
 const NON_SITE_ANCHORED_PARTS = Array.from(
   NON_SITE_ANCHORED_PHRASES, (surface) => surface.split(" ")
 );
