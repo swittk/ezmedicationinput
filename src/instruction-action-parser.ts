@@ -1359,6 +1359,12 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         relationHasGrammarFeature(relation, "timeComplement") ||
         (argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result) &&
           relationHasSemanticClass(relation, "temporal"))) argument.relation = relation;
+    if (argument && relation === AdviceRelation.Without && unresolvedObjectArgument(argument)) {
+      // The governor owns this unresolved complement; it is not an invented
+      // imperative or a recognized activity. Keep its complete source bound.
+      argument.relation = relation;
+      argument.span = rangeFor(parts, relIndex + 1, relationTargetEnd, offset);
+    }
     if (argument?.role === AdviceArgumentRole.Object && relationHasSemanticClass(relation, "locative")) {
       argument.relation = relation;
       argument.span = rangeFor(parts, relIndex + 1, relationTargetEnd, offset);
@@ -2187,10 +2193,10 @@ function buildActionFrame(
   input: string,
   offset: number,
   sequenceIndex: number,
-  options?: ParseOptions
+  options?: ParseOptions,
+  prefixed?: ActionDirectiveSelection
 ): AdviceFrame | undefined {
   let actionIndex = segmentStart;
-  const prefixed = prefixedActionAt(parts, segmentStart, options);
   const polarity = prefixed?.polarity;
   const modality = prefixed?.modality;
   if (prefixed) actionIndex = prefixed.actionIndex;
@@ -2589,6 +2595,7 @@ interface PrefixedActionMatch {
   modality?: AdviceModality;
   force?: AdviceForce;
   preposedTheme?: { start: number; end: number };
+  requiresCoordination?: true;
 }
 
 function directivePrefixMatches(parts: Lexeme[], index: number, prefix: (typeof ACTION_DIRECTIVE_PREFIXES)[number]): boolean {
@@ -2597,18 +2604,20 @@ function directivePrefixMatches(parts: Lexeme[], index: number, prefix: (typeof 
 
 type ActionDirectiveSelection = Omit<PrefixedActionMatch, "match"> & { match?: ActionMatch };
 
-function prefixedActionAt(parts: Lexeme[], index: number, options?: ParseOptions): PrefixedActionMatch | undefined;
+function prefixedActionAt(parts: Lexeme[], index: number, options?: ParseOptions,
+  retainUnknown?: false, coordinated?: boolean): PrefixedActionMatch | undefined;
 function prefixedActionAt(parts: Lexeme[], index: number, options: ParseOptions | undefined,
-  retainUnknown: true): ActionDirectiveSelection | undefined;
+  retainUnknown: true, coordinated?: boolean): ActionDirectiveSelection | undefined;
 function prefixedActionAt(
   parts: Lexeme[],
   index: number,
   options?: ParseOptions,
-  retainUnknown = false
+  retainUnknown = false,
+  coordinated = false
 ): ActionDirectiveSelection | undefined {
   let unresolved: ActionDirectiveSelection | undefined;
   const prefixStart = ACTION_DIRECTIVE_SUBJECTS.has(key(parts[index])) ? index + 1 : index;
-  const prefixes = ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))
+  const prefixes = coordinated || ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))
     ? ACTION_COORDINATED_DIRECTIVE_PREFIXES : ACTION_DIRECTIVE_PREFIXES;
   for (const prefix of prefixes) {
     if (!directivePrefixMatches(parts, prefixStart, prefix)) continue;
@@ -2637,6 +2646,7 @@ function prefixedActionAt(
       polarity: prefix.polarity,
       modality: prefix.modality,
       force: prefix.force,
+      ...(prefix.requiresCoordination ? { requiresCoordination: true } : {}),
       ...(prefix.complement === "contact-clause"
         ? { preposedTheme: { start: complementStart, end: actionIndex } } : {})
     };
@@ -3179,9 +3189,15 @@ export function parseInstructionActionProgram(
     let negative = false;
     let governedProcedure: ActionMatch | undefined;
     let selectedPrefix: ActionDirectiveSelection | undefined;
+    let left = frames[frames.length - 1];
+    let unownedWithout: number | undefined;
     for (let index = cursor; index < parts.length; index += 1) {
-      const prefixed = prefixedActionAt(parts, index, options, true);
-      if (prefixed) {
+      const coordinatedPrefix = Boolean(left && key(parts[index - 1]) === "," &&
+        (left.relation === AdviceRelation.Without || withoutComplementEnd === left.span.end ||
+          left.polarity === AdvicePolarity.Negate || unownedWithout !== undefined) &&
+        withinActionDirectiveScope(parts, left.span.end, baseOffset + parts[index].sourceStart, baseOffset));
+      const prefixed = prefixedActionAt(parts, index, options, true, coordinatedPrefix);
+      if (prefixed?.match) {
         start = index;
         selectedPrefix = prefixed;
         negative = prefixed.polarity === AdvicePolarity.Negate;
@@ -3195,12 +3211,49 @@ export function parseInstructionActionProgram(
             resolveActionRelationSurface(key(parts[index - 1])), "activityFallback")) governedProcedure = match;
         break;
       }
+      if (prefixed) {
+        // A registered standalone head owns its nominal before an unresolved
+        // directive-prefix fallback (e.g. an avoidance head with an object).
+        start = index;
+        selectedPrefix = prefixed;
+        negative = prefixed.polarity === AdvicePolarity.Negate;
+        break;
+      }
+      if (left && resolveAdviceRelationSurface(key(parts[index])) === AdviceRelation.Without &&
+          withinActionDirectiveScope(parts, left.span.end, baseOffset + parts[index].sourceStart, baseOffset))
+        unownedWithout = index;
     }
     if (start < 0) break;
 
+    if (left && unownedWithout !== undefined && start > unownedWithout + 1 &&
+        ACTION_COORDINATION_CONNECTORS.has(key(parts[start - 1])) &&
+        withinActionDirectiveScope(parts, left.span.end, baseOffset + parts[start].sourceStart, baseOffset)) {
+      // Regimen timing may close the head before this governor. Resolve only
+      // its still-unowned nominal through the same argument owner, then let
+      // the existing Activity coordination decide whether a daughter belongs.
+      const argument = argumentFromParts(parts, unownedWithout + 1, start - 1, sourceText, undefined, options);
+      if (argument && unresolvedObjectArgument(argument)) {
+        argument.relation = AdviceRelation.Without;
+        argument.span = trimActionRange(sourceText,
+          rangeFor(parts, unownedWithout + 1, start - 1, baseOffset), baseOffset);
+        left = { ...left, relation: left.relation ?? AdviceRelation.Without,
+          args: [...left.args, argument], span: { ...left.span, end: argument.span.end },
+          sourceText: sourceText.slice(left.span.start - baseOffset, argument.span.end - baseOffset) };
+        frames[frames.length - 1] = left;
+        cursor = start - 1;
+      }
+    }
+    const lastArgument = left?.args[left.args.length - 1];
+    const previousWithout = lastArgument?.relation === AdviceRelation.Without &&
+        (lastArgument.role === AdviceArgumentRole.Activity || unresolvedObjectArgument(lastArgument))
+      ? lastArgument : left?.relation === AdviceRelation.Without
+        ? left.args.find(arg => arg.relation === AdviceRelation.Without &&
+          (arg.role === AdviceArgumentRole.Activity || unresolvedObjectArgument(arg)))
+        : undefined;
+    const hasWithoutComplement = Boolean(previousWithout && previousWithout.span?.end === left?.span.end);
+    const activeWithout = Boolean(left && (hasWithoutComplement || withoutComplementEnd === left.span.end));
     const prefixed = selectedPrefix;
     const opaqueDirective = Boolean(prefixed && !prefixed.match);
-    const left = frames[frames.length - 1];
     const connector = parts.slice(cursor, start);
     const complementLead = connector[connector.length - 1];
     const complementRelation = complementLead
@@ -3279,7 +3332,8 @@ export function parseInstructionActionProgram(
         end = index;
         break;
       }
-      const nextPrefixed = prefixedActionAt(parts, index, options);
+      const nextPrefixed = prefixedActionAt(parts, index, options, false,
+        key(parts[index - 1]) === "," && (negative || scopedWithout || activeWithout));
       if (nextPrefixed && !actionCandidateBelongsToCurrentFrame(parts, nextPrefixed.actionIndex,
           argumentStart, startingMatch?.definition, sourceText, options)) {
         const previousKey = key(parts[index - 1]);
@@ -3320,7 +3374,7 @@ export function parseInstructionActionProgram(
     }
 
     let frame = opaqueDirective ? undefined
-      : buildActionFrame(parts, start, end, sourceText, baseOffset, sequenceIndex, options);
+      : buildActionFrame(parts, start, end, sourceText, baseOffset, sequenceIndex, options, prefixed);
     if (opaqueDirective) {
       const range = trimActionRange(sourceText, {
         start: baseOffset + parts[start].sourceStart, end: baseOffset + parts[end - 1].sourceEnd
@@ -3331,14 +3385,12 @@ export function parseInstructionActionProgram(
       // Under a negated head, "without [gerund]" is a condition of the
       // prohibition, NOT a new positive command to perform that gerund.
       // A local coordination extends that same Activity complement.
-      const previousActivity = left?.polarity === AdvicePolarity.Negate && !prefixed
-        ? left.args[left.args.length - 1] : undefined;
-      const previousWithoutActivity = previousActivity?.role === AdviceArgumentRole.Activity &&
-        previousActivity.relation === AdviceRelation.Without && previousActivity.span?.end === left!.span.end;
-      const activityCoordination = left && !prefixed &&
-        (previousWithoutActivity || withoutComplementEnd === left.span.end) &&
+      const scopedPrefix = prefixed?.requiresCoordination;
+      const activityCoordination = left && (!prefixed || scopedPrefix) && activeWithout &&
         withinActionDirectiveScope(parts, left.span.end, frame.span.start, baseOffset)
-        ? actionListCoordination(parts, cursor, start, argumentStart, options) : "unknown";
+        ? scopedPrefix && key(parts[start - 1]) === "," ? "conjunction"
+          : actionListCoordination(parts, cursor, start, argumentStart, options)
+        : "unknown";
       const continuesWithout = activityCoordination === "conjunction" || activityCoordination === "disjunction";
       // These arguments were selected locally, before coordinated construction
       // can copy a shared argument. A medication amount/nominal remains the
@@ -3369,10 +3421,10 @@ export function parseInstructionActionProgram(
         }
       }
       const independentAfterWithout = continuesWithout && !activityForm;
-      const coordinatedWithout = previousWithoutActivity && continuesWithout && activityForm;
-      if (left && (scopedWithout || coordinatedWithout) &&
-          left.polarity === AdvicePolarity.Negate && !prefixed) {
-        const activityStart = coordinatedWithout ? previousActivity!.span!.start : frame.span.start;
+      const coordinatedWithout = hasWithoutComplement && continuesWithout && activityForm;
+      if (left && (scopedWithout && left.polarity === AdvicePolarity.Negate || coordinatedWithout) &&
+          (!prefixed || scopedPrefix)) {
+        const activityStart = coordinatedWithout ? previousWithout!.span!.start : frame.span.start;
         const activityText = sourceText.slice(activityStart - baseOffset, frame.span.end - baseOffset);
         const activity: AdviceArgument = {
           role: AdviceArgumentRole.Activity,
@@ -3387,7 +3439,7 @@ export function parseInstructionActionProgram(
           ...left,
           relation: left.relation ?? AdviceRelation.Without,
           args: coordinatedWithout
-            ? left.args.map(arg => arg === previousActivity ? activity : arg)
+            ? left.args.map(arg => arg === previousWithout ? activity : arg)
             : [...left.args, activity],
           span: { ...left.span, end: frame.span.end },
           sourceText: sourceText.slice(left.span.start - baseOffset, frame.span.end - baseOffset)

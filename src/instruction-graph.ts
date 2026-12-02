@@ -1425,7 +1425,8 @@ export function buildInstructionGraph(
       if (candidate.span.start > fragment.span.start || fragment.span.end > candidate.span.end) continue;
       if (candidate.predicate.lemma !== fragment.predicate.lemma && !candidate.args.some(argument => {
         if (argument.role === AdviceArgumentRole.Activity && argument.span &&
-            relationHasGrammarFeature(argument.relation ?? candidate.relation, "activityFallback"))
+            (argument.relation === AdviceRelation.Without ||
+             relationHasGrammarFeature(argument.relation ?? candidate.relation, "activityFallback")))
           return argument.span.start <= fragment.span.start && fragment.span.end <= argument.span.end;
         if ((argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.Material) ||
             !argument.span || argument.span.start > fragment.span.start ||

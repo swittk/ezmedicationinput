@@ -14396,3 +14396,91 @@ describe("repeated qualitative administration refinement", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+
+describe("selected Without prefixes and opaque complements", () => {
+  it.each([
+    "Take 1 tablet daily; swallow whole without crushing and not chewing and drink water",
+    "Take 1 tablet daily; swallow whole without crushing or not chewing and drink water",
+    "Take 1 tablet daily; swallow whole without crushing, not chewing and drink water",
+    "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่บดและไม่เคี้ยวและดื่มน้ำตาม",
+    "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่บดหรือไม่เคี้ยวและดื่มน้ำตาม",
+    "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่บด, ไม่เคี้ยวและดื่มน้ำตาม"
+  ])("keeps a scoped explicit negative daughter before an independent command: %s", source => {
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      for (const name of ["crush", "chew"]) expect(actions.find(action => action.predicate.lemma === name)?.polarity).toBe(AdvicePolarity.Negate);
+      const drink = actions.find(action => action.predicate.lemma === "drink");
+      expect(drink).toBeDefined();
+      expect(drink?.polarity).not.toBe(AdvicePolarity.Negate);
+      const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).not.toMatch(/do not drink/iu);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("ห้ามดื่ม");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { source: "Take 1 tablet daily; swallow whole without breaking or crushing", tail: "breaking or crushing" },
+    { source: "Take 1 tablet daily; swallow whole without splitting or crushing", tail: "splitting or crushing" },
+    { source: "Take 1 tablet daily; swallow whole without breaking and chewing", tail: "breaking and chewing" },
+    { source: "Swallow 1 tablet daily without splitting or crushing", tail: "splitting or crushing" },
+    { source: "Take 1 tablet daily; do not swallow without breaking or crushing", tail: "breaking or crushing", negative: true },
+    { source: "Take 1 tablet daily; swallow whole without breaking or crushing and wash hands", tail: "breaking or crushing", wash: true }
+  ])("retains the complete unknown governed complement without inventing a command: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      const swallow = actions.find(action => action.predicate.lemma === "swallow");
+      expect(swallow).toBeDefined();
+      expect(swallow?.polarity === AdvicePolarity.Negate).toBe(Boolean(fixture.negative));
+      expect(actions.some(action => ["break", "split", "crush", "chew"].includes(action.predicate.lemma))).toBe(false);
+      const complement = swallow?.args.find(arg => arg.role === AdviceArgumentRole.Activity && arg.relation === AdviceRelation.Without);
+      expect(complement).toMatchObject({ text: fixture.tail, normalized: fixture.tail });
+      expect(complement?.coding).toBeUndefined();
+      expect(complement?.conceptId).toBeUndefined();
+      if (fixture.wash) {
+        expect(actions.find(action => action.predicate.lemma === "wash")).toBeDefined();
+        expect(actions.find(action => action.predicate.lemma === "wash")?.polarity).not.toBe(AdvicePolarity.Negate);
+      }
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview, preview).toContain(fixture.tail);
+      }
+      const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    "Swallow 1 tablet without breaking or crushing; take 2 tablets at 20:00",
+    "Swallow 1 tablet without breaking or crushing and take 2 tablets at 20:00"
+  ])("keeps an independently quantified command outside the opaque complement: %s", source => {
+    const actions = parseInstructionActions(source);
+    const swallow = actions.find(action => action.predicate.lemma === "swallow");
+    expect(swallow?.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(1);
+    expect(swallow?.args.find(arg => arg.role === AdviceArgumentRole.Activity)?.text).toBe("breaking or crushing");
+    const take = actions.find(action => action.predicate.lemma === "take");
+    expect(take?.polarity).not.toBe(AdvicePolarity.Negate);
+    expect(take?.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(2);
+  });
+});
