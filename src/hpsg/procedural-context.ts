@@ -81,6 +81,12 @@ export function unownedDoseLexicalEnd(
     ? undefined : end;
 }
 
+/** Only the selected Amount role is an administration amount. Quantified
+ * Duration, Material and Substance arguments keep their own semantic owners. */
+function frameHasQuantifiedAmount(frame: AdviceFrame): boolean {
+  return frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity);
+}
+
 /** Quantified heads and their supported dose-led counterpart prove the
  * preceding medication. A linked trailing procedure may also follow a
  * cadence-only phase; neither proof borrows a selected procedure's arguments. */
@@ -89,7 +95,7 @@ function hasAdministrationBefore(
 ): boolean {
   if (frames.some(previous => {
     if (previous.span.end > before || previous.polarity === AdvicePolarity.Negate ||
-        !previous.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)) return false;
+        !frameHasQuantifiedAmount(previous)) return false;
     const definition = frameActionDefinition(previous, context.options);
     return definition && (!definition.procedural || definition.primaryAdministrationHead);
   })) return true;
@@ -107,7 +113,7 @@ function undosedProcedureAfterMedication(
   context: HpsgClauseContext, frames: AdviceFrame[], frame: AdviceFrame, conditionStart: number
 ): boolean {
   return Boolean(frameActionDefinition(frame, context.options)?.procedural &&
-    !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
+    !frameHasQuantifiedAmount(frame) &&
     hasAdministrationBefore(context, frames, Math.min(conditionStart, frame.span.start)));
 }
 
@@ -390,7 +396,7 @@ export function sourceRangeAttachmentClass(
     // An undosed preparation keeps its own site when a following quantified
     // administration owns the medication. Explicit shared targets and the
     // existing standalone/qualitative shared-site interpretation remain.
-    if (!enclosing.args.some(arg => arg.quantity)) {
+    if (!frameHasQuantifiedAmount(enclosing)) {
       // A linked undosed successor is also local to the already selected
       // administration; its hygiene verb must not become an omitted dose head.
       const headIndex = context.tokens.findIndex(token => token.sourceStart >= enclosing!.span.start);
@@ -414,12 +420,12 @@ export function sourceRangeAttachmentClass(
             token.sourceEnd <= following.span.start && !/^[,;.!?:]$/u.test(token.original) &&
             !ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(token)) &&
             coordinationConnectorKind(normalizeTokenLower(token)) !== "conjunction")) continue;
-        if (followingDefinition?.semanticClass === "cleanse" && !following.args.some(arg => arg.quantity)) {
+        if (followingDefinition?.semanticClass === "cleanse" && !frameHasQuantifiedAmount(following)) {
           preparationEnd = following.span.end;
           continue;
         }
         if (!followingDefinition?.applicationVerb &&
-            !following.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)) continue;
+            !frameHasQuantifiedAmount(following)) continue;
         const site = enclosing.args.find(arg => arg.role === AdviceArgumentRole.Site);
         const followingSite = following.args.find(arg => arg.role === AdviceArgumentRole.Site);
         if (site && followingSite && (site.coding?.code && site.coding.code === followingSite.coding?.code &&
@@ -434,7 +440,7 @@ export function sourceRangeAttachmentClass(
       }
       // A dose-led daughter has no action frame. Admit only its existing typed
       // quantity after the same local connectors; cadence or other text stops it.
-      let followingIndex = context.tokens.findIndex(token => token.sourceStart >= enclosing!.span.end);
+      let followingIndex = context.tokens.findIndex(token => token.sourceStart >= preparationEnd);
       while (followingIndex >= 0 && followingIndex < context.limit) {
         const token = context.tokens[followingIndex];
         if (!/^[,;.!?:]$/u.test(token.original) &&
@@ -488,7 +494,7 @@ export function actionEventRelationAt(context: HpsgClauseContext, index: number)
   // eligibility as an action-framed medication event.
   if (!right) return unownedDoseLexicalEnd(context, frames, index + 1) !== undefined
     ? relation : undefined;
-  const ownsAmount = right.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
+  const ownsAmount = frameHasQuantifiedAmount(right);
   const definition = frameActionDefinition(right, context.options);
   const ownsSite = definition && !definition.procedural &&
     right.args.some(arg => arg.role === AdviceArgumentRole.Site);
