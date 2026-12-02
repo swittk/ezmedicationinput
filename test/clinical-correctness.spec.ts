@@ -7076,3 +7076,60 @@ describe("independent administrations between shared warning scopes", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("registered Thai medication withholding heads", () => {
+  const cases = [
+    "ถ้าชีพจร < 60 งดยา มิฉะนั้น 1 เม็ด วันละ 2 ครั้ง",
+    "ถ้าชีพจร < 60 งดยา มิฉะนั้นกิน 1 เม็ด วันละ 2 ครั้ง",
+    "งดยาถ้าชีพจร < 60 มิฉะนั้น 1 เม็ด วันละ 2 ครั้ง",
+    "งดยาถ้าชีพจร < 60 มิฉะนั้นกิน 1 เม็ด วันละ 2 ครั้ง",
+    "ถ้าชีพจร < 60 ห้ามกิน มิฉะนั้น 1 เม็ด วันละ 2 ครั้ง",
+    "ถ้าชีพจร < 60 งดให้ยา มิฉะนั้น 1 เม็ด วันละ 2 ครั้ง"
+  ];
+  it.each(cases)("retains withholding rather than PRN and evaluates the authored measure: %s", source => {
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    const views = [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))];
+    const observe = <T,>(read: () => T): T | { error: string } => {
+      try { return read(); } catch (error) { return { error: String(error) }; }
+    };
+    const observed = views.map(input => [50, 80].map(pulse => {
+      const options = {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { "ชีพจร": pulse })
+      };
+      return {
+        due: observe(() => nextDueDoses(input, { ...options, limit: 12 })
+          .filter(at => Date.parse(at) < Date.parse("2027-01-03T00:00:00Z")).length),
+        total: observe(() => calculateTotalUnits({ dosage: input, ...options,
+          durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+      };
+    }));
+    expect(observed).toEqual(views.map(() => [{ due: 0, total: 0 }, { due: 4, total: 4 }]));
+    for (const input of views) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1]);
+      expect(members[0].predicate).toMatchObject({
+        kind: "not", condition: { kind: "measurement", name: "ชีพจร", operation: "lt", value: 60 }
+      });
+      expect(members[0].choice).toBeUndefined();
+      const projected = projectCanonicalCourse(course);
+      expect(projected.fhir).toHaveLength(1);
+      const row = projected.fhir[0];
+      expect(row.asNeeded).not.toBe(true);
+      expect(row.asNeededFor).toBeUndefined();
+      expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("unless ชีพจร < 60");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("เว้นแต่ ชีพจร < 60");
+      expect(course.instruction).toBe(source);
+      expect(projected.fhirNext.renderedInstruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
