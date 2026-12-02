@@ -17784,3 +17784,10 @@ The first cf056 correction selection moved from 11 failures and 12 passes to 23 
 Positive empty-stomach coding requires its registered administration predicate and on-relation; avoidance and negation keep their authored instruction. Tail parsing retains original whitespace for source coordinates while the display segment remains normalized. A trailing route cannot license a multiword maximum as administered flow. The same registered maximum reader owns that exclusion; an independently preceding IV rate head retains its established qualified-flow behavior.
 
 Actual corrected-fixture baseline had 8 failures and 7 passes. The final bounded owner selection has 51 passes and exact unchanged-project strict passes. A broader intermediate run exposed six existing preceding-rate regressions; the exclusion was narrowed to trailing-route ownership, and all six original assertions pass unchanged in the final selection. Initial new-test API/default-polarity mistakes and every intermediate failure remain in evidence. The separate source-auditor S18 compound-current-conjunct finding has been reproduced and is being corrected before integrated qualification.
+
+
+### PR14 — complete both sides of a negative meal list
+
+The existing registered compound-advice catalog now supplies first-word and last-word resolution of the same nominal definitions. Negative accompaniment uses that shared identity for the current conjunct as well as its predecessor, including article-led and comma-coordinated compounds. Consumed tokens and independent timing boundaries cannot donate the negative relation.
+
+The source-only S18 witnesses were reproduced as five failures with three prior controls passing. All eight then passed; the bounded owner selection has 129 passes, including consumed-compound and independent-event oppositions, and exact project strict passes. Native and fresh parser R5/R6 keep one tablet administration with no positive meal anchor. This completes the supported negative compound-list family at its semantic owners without new phrase aliases or renderer repairs.

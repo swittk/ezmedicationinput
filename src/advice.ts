@@ -430,7 +430,9 @@ const EMBEDDED_AVOIDANCE_TRIGGER_CONCEPT_IDS = new Set(
 const LEXEMES_BY_SURFACE: Record<string, AdviceLexemeEntry[]> = Object.create(null);
 const CONCEPTS_BY_SURFACE: Record<string, AdviceConceptEntry[]> = Object.create(null);
 const CONCEPT_KEYS_BY_ID: Record<string, string[]> = Object.create(null);
-const COMPOUND_CONCEPTS_BY_LAST_WORD: Record<string, Array<{ parts: string[]; surface: string }>> = Object.create(null);
+type CompoundAdviceNominal = { parts: string[]; surface: string };
+const COMPOUND_CONCEPTS_BY_LAST_WORD: Record<string, CompoundAdviceNominal[]> = Object.create(null);
+const COMPOUND_CONCEPTS_BY_FIRST_WORD: Record<string, CompoundAdviceNominal[]> = Object.create(null);
 const LEXEME_LIST: AdviceLexemeEntry[] = [];
 const CONCEPT_LIST: AdviceConceptEntry[] = [];
 let MAX_LEXEME_WORDS = 1;
@@ -527,12 +529,13 @@ for (const entry of ADVICE_TERMINOLOGY.concepts) {
   }
   if (wordCount > 1) {
     const parts = surfaceKey.split(" ");
-    const last = parts[parts.length - 1];
-    (COMPOUND_CONCEPTS_BY_LAST_WORD[last] ??= []).push({ parts, surface: surfaceKey });
+    const nominal = { parts, surface: surfaceKey };
+    (COMPOUND_CONCEPTS_BY_LAST_WORD[parts[parts.length - 1]] ??= []).push(nominal);
+    (COMPOUND_CONCEPTS_BY_FIRST_WORD[parts[0]] ??= []).push(nominal);
   }
 }
-for (const last of Object.keys(COMPOUND_CONCEPTS_BY_LAST_WORD)) {
-  COMPOUND_CONCEPTS_BY_LAST_WORD[last].sort((left, right) => right.parts.length - left.parts.length);
+for (const index of [COMPOUND_CONCEPTS_BY_LAST_WORD, COMPOUND_CONCEPTS_BY_FIRST_WORD]) {
+  for (const word of Object.keys(index)) index[word].sort((left, right) => right.parts.length - left.parts.length);
 }
 
 function collapseWhitespace(value: string): string {
@@ -1430,6 +1433,27 @@ export function resolveCompoundAdviceNominalEndingAt(
     if (index !== candidate.parts.length) continue;
     const argument = resolveAdviceNominalArgument(candidate.surface);
     if (argument) return { start, argument };
+  }
+  return undefined;
+}
+
+
+/** The same declared compound owner resolves a complete following conjunct. */
+export function resolveCompoundAdviceNominalAt(
+  tokens: readonly Pick<LexToken, "canonical" | "lower">[], start: number
+): { end: number; argument: AdviceArgument } | undefined {
+  const first = tokens[start];
+  const candidates = first && COMPOUND_CONCEPTS_BY_FIRST_WORD[first.canonical ?? first.lower];
+  if (!candidates) return undefined;
+  for (const candidate of candidates) {
+    const end = start + candidate.parts.length;
+    if (end > tokens.length) continue;
+    let index = 0;
+    while (index < candidate.parts.length &&
+      (tokens[start + index].canonical ?? tokens[start + index].lower) === candidate.parts[index]) index++;
+    if (index !== candidate.parts.length) continue;
+    const argument = resolveAdviceNominalArgument(candidate.surface);
+    if (argument) return { end, argument };
   }
   return undefined;
 }

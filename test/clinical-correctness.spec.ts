@@ -6014,3 +6014,26 @@ describe("negated registered meal compounds", () => {
     }
   });
 });
+
+
+describe("negated meal compound current conjunct", () => {
+  it.each([
+    "breakfast or a light meal",
+    "breakfast and a light meal",
+    "breakfast, light meal",
+    "breakfast, a light meal, or dinner",
+    "a light meal or breakfast or a light meal"
+  ])("preserves WITHOUT over %s", list => {
+    const parsed = parseBatch("Take 1 tablet daily without " + list);
+    for (const input of [parsed.meta.canonical.course,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toMatch(/without.*light meal/iu);
+      expect(preview).not.toMatch(/with (?:breakfast|a light meal|dinner)/iu);
+    }
+  });
+});

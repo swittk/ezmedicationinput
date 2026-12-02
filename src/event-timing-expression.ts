@@ -3,7 +3,7 @@ import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES, EVENT_ARTICLE_TOKENS
   DOSE_FRACTION_ARTICLES, LIST_SEPARATORS, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower } from "./hpsg/lexical-classes";
 import { LexKind, type LexToken } from "./lexer/token-types";
 import { resolveAdviceRelationSurface } from "./relation-terminology";
-import { resolveCompoundAdviceNominalEndingAt } from "./advice";
+import { resolveCompoundAdviceNominalAt, resolveCompoundAdviceNominalEndingAt } from "./advice";
 import { AdviceArgumentRole, AdviceRelation, EventTiming } from "./types";
 
 export interface EventTimingExpression {
@@ -46,11 +46,26 @@ function eventTimingExpressionAt(tokens: readonly LexToken[], start: number, con
   return resolveEventTimingExpression(parts);
 }
 
+/** A complete registered meal-state constituent can occupy either list side. */
+function compoundMealStateCovers(
+  tokens: readonly LexToken[], start: number, index: number, consumed?: ReadonlySet<number>
+): boolean {
+  const nominalStart = INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(tokens[start])) ? start + 1 : start;
+  const nominal = resolveCompoundAdviceNominalAt(tokens, nominalStart);
+  if (nominal?.argument.role !== AdviceArgumentRole.MealState || nominal.end <= index) return false;
+  for (let cursor = start; cursor < nominal.end; cursor++) {
+    if (consumed?.has(tokens[cursor].index)) return false;
+  }
+  return true;
+}
+
 /** A negative accompaniment owns its event noun as advice, not a positive
  * administration anchor. The chart and instruction boundary reader share this
  * constituent ownership so list punctuation cannot split off an event daughter. */
 export function isNegatedEventComplement(tokens: readonly LexToken[], index: number, consumed?: ReadonlySet<number>): boolean {
-  const firstPossible = Math.max(0, index - MAX_EVENT_TIMING_EXPRESSION_PARTS + 1);
+  const endingCompound = resolveCompoundAdviceNominalEndingAt(tokens, index + 1);
+  const firstPossible = Math.max(0, Math.min(index - MAX_EVENT_TIMING_EXPRESSION_PARTS + 1,
+    endingCompound?.argument.role === AdviceArgumentRole.MealState ? endingCompound.start : index));
   for (let start = index; start >= firstPossible; start--) {
     let relationIndex = start - 1;
     let relation = tokens[relationIndex];
@@ -67,11 +82,11 @@ export function isNegatedEventComplement(tokens: readonly LexToken[], index: num
       // The declared event nominal remains one daughter under WITHOUT;
       // its final generic noun cannot independently schedule an administration.
       const event = eventTimingExpressionAt(tokens, start, consumed);
-      if (event && start + event.length > index) return true;
+      if (event && start + event.length > index || compoundMealStateCovers(tokens, start, index, consumed)) return true;
     } else if (coordinationConnectorKind(lower) !== "unknown" || LIST_SEPARATORS.has(lower)) {
       const event = eventTimingExpressionAt(tokens, start, consumed);
-      if (!event || start + event.length <= index ||
-          !MEAL_TIMING_BY_RELATION.get("with")?.has(event.timing)) continue;
+      if (!(event && start + event.length > index && MEAL_TIMING_BY_RELATION.get("with")?.has(event.timing)) &&
+          !compoundMealStateCovers(tokens, start, index, consumed)) continue;
       // Only a licensed accompaniment nominal inherits the relation;
       // independent timing such as Immediate remains a separate adjunct.
       // Each complete event daughter inherits the selected negative relation.

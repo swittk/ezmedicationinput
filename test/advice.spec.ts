@@ -1,3 +1,4 @@
+import { isNegatedEventComplement } from "../src/event-timing-expression";
 import { parseInstructionTokenSegments } from "../src/clause-tail-grammar";
 import { lexInput } from "../src/lexer/lex";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
@@ -2566,5 +2567,23 @@ describe("coordinated instruction source coordinates", () => {
     }
     expect(frames[1].sourceText).toBe("chew");
     expect(frames[1].span).toEqual({ start: source.lastIndexOf("chew"), end: source.length });
+  });
+});
+
+
+describe("negated meal compound ownership boundaries", () => {
+  it.each(["light", "meal", "breakfast"])("does not inherit through consumed %s", consumed => {
+    const tokens = lexInput("without breakfast or a light meal");
+    const last = tokens.findIndex(token => token.original === "meal");
+    const consumedToken = tokens.find(token => token.original === consumed)!;
+    expect(isNegatedEventComplement(tokens, last)).toBe(true);
+    expect(isNegatedEventComplement(tokens, last, new Set([consumedToken.index]))).toBe(false);
+  });
+  it.each([
+    ["without breakfast; a light meal", "meal"],
+    ["without breakfast or immediately", "immediately"]
+  ])("keeps an independent event boundary in %s", (source, word) => {
+    const tokens = lexInput(source);
+    expect(isNegatedEventComplement(tokens, tokens.findIndex(token => token.original === word))).toBe(false);
   });
 });
