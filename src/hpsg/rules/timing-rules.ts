@@ -1511,7 +1511,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         })
       ];
     }
-    const weeklyWeekday = lower.match(/^weekly-(mon|tue|wed|thu|fri|sat|sun)$/u);
+    const weeklyWeekday = weeklyWeekdayFromSurface(lower);
     if (weeklyWeekday) {
       return [
         lexicalSign({
@@ -1524,7 +1524,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
                 frequency: 1,
                 period: 1,
                 periodUnit: FhirPeriodUnit.Week,
-                dayOfWeek: [weeklyWeekday[1] as FhirDayOfWeek]
+                dayOfWeek: [weeklyWeekday]
               }
             },
             valence: {},
@@ -2484,6 +2484,10 @@ const DAY_ORDER = [
   "sun"
 ] as const;
 
+function weeklyWeekdayFromSurface(surface: string): FhirDayOfWeek | undefined {
+  return surface.match(/^weekly-(mon|tue|wed|thu|fri|sat|sun)$/u)?.[1] as FhirDayOfWeek | undefined;
+}
+
 function dayFromSurface(surface: string): FhirDayOfWeek | undefined {
   const normalized = surface.toLowerCase().replace(/[.]/g, "");
   const day = DAY_OF_WEEK_TOKENS[normalized];
@@ -2609,98 +2613,83 @@ export function monthlyDayOfMonthLexicalRule(): HpsgLexicalRule<HpsgClauseContex
   });
 }
 
+/** Existing weekday lexical atoms, shared by schedule signs and complete
+ * calendar nominals. No action or execution policy is selected here. */
+function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
+  if (!quantityTokenAvailable(context, start)) return undefined;
+  const first = context.tokens[start], firstLower = normalizeTokenLower(first);
+  const abbreviation = (lexicalClasses.clinicalWeekdayAbbreviations as Record<string, FhirDayOfWeek[]>)[firstLower];
+  if (abbreviation) return { end: start + 1, dayOfWeek: abbreviation,
+    rule: "hpsg.lex.schedule.clinicalWeekdayAbbreviation", score: 13 };
+  const next = quantityTokenAvailable(context, start + 1) ? context.tokens[start + 1] : undefined;
+  const nextDay = next && dayFromSurface(normalizeTokenLower(next));
+  if (EVERY_INTERVAL_TOKENS.has(firstLower) && nextDay) return {
+    end: start + 2, dayOfWeek: [nextDay], rule: "hpsg.lex.schedule.distributiveWeekday", score: 16
+  };
+  const hyphenParts = firstLower.split("-");
+  const listParts = hyphenParts.length > 2
+    ? hyphenParts : splitByLexicalSeparators(firstLower, COMPACT_LIST_SEPARATORS);
+  if (listParts.length > 1) {
+    const days = listParts.map(dayFromSurface);
+    if (days.every(Boolean)) return { end: start + 1, dayOfWeek: days as FhirDayOfWeek[],
+      rule: "hpsg.lex.schedule.dayList.compact", score: 13 };
+  }
+  const compactRange = firstLower.match(/^(.+)-(.+)$/);
+  if (compactRange) {
+    const firstDay = dayFromSurface(compactRange[1]), lastDay = dayFromSurface(compactRange[2]);
+    if (firstDay && lastDay) return { end: start + 1, dayOfWeek: expandDayRange(firstDay, lastDay),
+      rule: "hpsg.lex.schedule.dayRange.compact", score: 20 };
+  }
+  const firstDay = dayFromSurface(firstLower);
+  const second = quantityTokenAvailable(context, start + 2) ? context.tokens[start + 2] : undefined;
+  const secondDay = second && dayFromSurface(normalizeTokenLower(second));
+  if (firstDay && secondDay && next && DAY_RANGE_CONNECTORS.has(normalizeTokenLower(next))) return {
+    end: start + 3, dayOfWeek: expandDayRange(firstDay, secondDay),
+    rule: "hpsg.lex.schedule.dayRange.spelled", score: 20
+  };
+  const weekly = weeklyWeekdayFromSurface(firstLower);
+  const days = firstDay ? [firstDay] : weekly ? [weekly] : getDayOfWeekMeaning(first);
+  return days?.length ? { end: start + 1, dayOfWeek: days, rule: undefined, score: 0 } : undefined;
+}
+
+/** Conjunction and juxtaposition compose already registered weekday atoms.
+ * An authored disjunction remains a choice, not a set of excluded days. */
+export function weekdayNominalAt(context: QuantityLexicalContext, start: number) {
+  const days: FhirDayOfWeek[] = [];
+  let cursor = start, end = start, pendingMember = false;
+  while (quantityTokenAvailable(context, cursor)) {
+    const atom = weekdayRangeAt(context, cursor);
+    if (!atom) {
+      if (pendingMember) return undefined;
+      break;
+    }
+    for (const day of atom.dayOfWeek) if (days.indexOf(day) < 0) days.push(day);
+    end = cursor = atom.end;
+    pendingMember = false;
+    while (quantityTokenAvailable(context, cursor)) {
+      const word = normalizeTokenLower(context.tokens[cursor]), connector = coordinationConnectorKind(word);
+      if (connector === "disjunction") return undefined;
+      if (!LIST_SEPARATORS.has(word) && connector !== "conjunction") break;
+      cursor++;
+      if (connector === "conjunction") pendingMember = true;
+    }
+  }
+  return days.length && !pendingMember ? { end, dayOfWeek: days } : undefined;
+}
+
 export function dayRangeLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.dayRange", (context, start) => {
-    const first = tokensAvailable(context, start, 1)?.[0];
-    if (!first) {
-      return [];
-    }
-    const firstLower = normalizeTokenLower(first);
-    const abbreviation = (lexicalClasses.clinicalWeekdayAbbreviations as Record<string, FhirDayOfWeek[]>)[firstLower];
-    if (abbreviation) return [lexicalSign({
-      type: "schedule-sign", rule: "hpsg.lex.schedule.clinicalWeekdayAbbreviation",
-      tokens: [first],
-      synsem: { head: { schedule: { dayOfWeek: [...abbreviation] } }, valence: {}, cont: { clauseKind: "administration" } },
-      score: 13
+    const selected = weekdayRangeAt(context, start);
+    if (!selected?.rule) return [];
+    return [lexicalSign({
+      type: "schedule-sign", rule: selected.rule,
+      tokens: context.tokens.slice(start, selected.end),
+      synsem: {
+        head: { schedule: { dayOfWeek: [...selected.dayOfWeek] } }, valence: {},
+        cont: selected.rule === "hpsg.lex.schedule.distributiveWeekday" ? {} : { clauseKind: "administration" }
+      },
+      score: selected.score
     })];
-    const next = context.tokens[start + 1];
-    if (EVERY_INTERVAL_TOKENS.has(firstLower) && next && dayFromSurface(normalizeTokenLower(next))) {
-      return [lexicalSign({
-        type: "schedule-sign", rule: "hpsg.lex.schedule.distributiveWeekday",
-        tokens: [first, next],
-        synsem: { head: { schedule: { dayOfWeek: [dayFromSurface(normalizeTokenLower(next))!] } }, valence: {}, cont: {} },
-        score: 16
-      })];
-    }
-    const hyphenParts = firstLower.split("-");
-    // Two endpoints designate a range; three or more named weekdays are
-    // an enumeration (Mon-Wed-Fri), just like a slash-separated day list.
-    const slashParts = hyphenParts.length > 2
-      ? hyphenParts : splitByLexicalSeparators(firstLower, COMPACT_LIST_SEPARATORS);
-    if (slashParts.length > 1) {
-      const days = slashParts.map(dayFromSurface);
-      if (days.every(Boolean)) {
-        return [
-          lexicalSign({
-            type: "schedule-sign",
-            rule: "hpsg.lex.schedule.dayList.compact",
-            tokens: [first],
-            synsem: {
-              head: { schedule: { dayOfWeek: days as FhirDayOfWeek[] } },
-              valence: {},
-              cont: { clauseKind: "administration" }
-            },
-            score: 13
-          })
-        ];
-      }
-    }
-    const compactRange = firstLower.match(/^(.+)-(.+)$/);
-    if (compactRange) {
-      const startDay = dayFromSurface(compactRange[1]);
-      const endDay = dayFromSurface(compactRange[2]);
-      if (startDay && endDay) {
-        return [
-          lexicalSign({
-            type: "schedule-sign",
-            rule: "hpsg.lex.schedule.dayRange.compact",
-            tokens: [first],
-            synsem: {
-              head: { schedule: { dayOfWeek: expandDayRange(startDay, endDay) } },
-              valence: {},
-              cont: { clauseKind: "administration" }
-            },
-            score: 20
-          })
-        ];
-      }
-    }
-
-    const firstDay = dayFromSurface(firstLower);
-    const connector = context.tokens[start + 1];
-    const second = context.tokens[start + 2];
-    const connectorLower = connector && !context.state.consumed.has(connector.index)
-      ? normalizeTokenLower(connector)
-      : undefined;
-    const secondDay = second && !context.state.consumed.has(second.index)
-      ? dayFromSurface(normalizeTokenLower(second))
-      : undefined;
-    if (firstDay && secondDay && connectorLower && DAY_RANGE_CONNECTORS.has(connectorLower)) {
-      return [
-        lexicalSign({
-          type: "schedule-sign",
-          rule: "hpsg.lex.schedule.dayRange.spelled",
-          tokens: [first, connector, second],
-          synsem: {
-            head: { schedule: { dayOfWeek: expandDayRange(firstDay, secondDay) } },
-            valence: {},
-            cont: { clauseKind: "administration" }
-          },
-          score: 20
-        })
-      ];
-    }
-    return [];
   });
 }
 
@@ -3484,7 +3473,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
     FREQUENCY_NUMBER_WORDS[lower] !== undefined ||
     mapFrequencyAdverb(lower) ||
     mapIntervalUnit(lower) ||
-    (lexicalClasses.clinicalWeekdayAbbreviations as Record<string, FhirDayOfWeek[]>)[lower] ||
+    weekdayRangeAt(context, index) ||
     getDayOfWeekMeaning(token) ||
     parseClockToken(token, context.tokens[index + 1])
   ) {

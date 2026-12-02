@@ -26,7 +26,7 @@ import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
-import { countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum } from "./timing-rules";
+import { weekdayNominalAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum } from "./timing-rules";
 import { LexKind } from "../../lexer/token-types";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
 import { normalizeUnit } from "../../unit-lexicon";
@@ -375,6 +375,15 @@ function withholdsMedicationAdministration(
     (action.primaryAdministrationHead || action.definesDose && action.administrationMethod);
   const effect = prohibitedAdministration ? "withhold" : action?.argumentParserConfig?.medicationConditionEffect;
   if (frame.polarity === AdvicePolarity.Negate && !prohibitedAdministration || !effect) return false;
+  // A choice of medication targets/calendars cannot license withholding every
+  // alternative. Conditional predicate disjunctions are separate daughters.
+  if (frame.args.some(argument => {
+    if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme &&
+        argument.role !== AdviceArgumentRole.Time && argument.role !== AdviceArgumentRole.Site) return false;
+    const span = actionArgumentSpan(context.state.input, frame, argument);
+    return span && context.tokens.some(token => token.sourceStart >= span.start && token.sourceEnd <= span.end &&
+      coordinationConnectorKind(normalizeTokenLower(token)) === "disjunction");
+  })) return false;
   // An explicit supplemental target belongs to a different dose. Its modifier
   // may be retained on the nominal while the typed Amount has a narrower span.
   for (const argument of frame.args) {
@@ -853,25 +862,8 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
   const weekdayAt = (index: number, limit = context.limit) => {
     const on = context.tokens[index] && resolveActionRelationSurface(normalizeTokenLower(context.tokens[index])) === AdviceRelation.On;
     const head = index + (on ? 1 : 0);
-    const dayOfWeek: FhirDayOfWeek[] = [];
-    let cursor = head, end = head;
-    while (cursor < limit) {
-      const sign = [...dayRangeLexicalRule().match(context, cursor), ...timingLexicalRule().match(context, cursor)]
-        .find(candidate => candidate.synsem.head.schedule?.dayOfWeek?.length);
-      if (!sign || sign.tokens[sign.tokens.length - 1].index >= limit) break;
-      for (const day of sign.synsem.head.schedule!.dayOfWeek!) {
-        if (dayOfWeek.indexOf(day) < 0) dayOfWeek.push(day);
-      }
-      end = sign.tokens[sign.tokens.length - 1].index + 1;
-      cursor = end;
-      while (cursor < limit && !context.state.consumed.has(context.tokens[cursor].index)) {
-        const connector = normalizeTokenLower(context.tokens[cursor]);
-        if (!LIST_SEPARATORS.has(connector) && coordinationConnectorKind(connector) === "unknown") break;
-        cursor++;
-      }
-      if (cursor === end) break;
-    }
-    return dayOfWeek.length ? { tokens: context.tokens.slice(head, end), dayOfWeek } : undefined;
+    const nominal = weekdayNominalAt({ tokens: context.tokens, state: context.state, limit }, head);
+    return nominal ? { tokens: context.tokens.slice(head, nominal.end), dayOfWeek: nominal.dayOfWeek } : undefined;
   };
   for (const frame of getProceduralFrames(context)) {
     if (!withholdsMedicationAdministration(context, frame)) continue;
@@ -898,6 +890,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
     }
     let rangeStart = frame.span.start, rangeEnd = frame.span.end;
     let calendarSpan: { start: number; end: number } | undefined;
+    const calendarArguments = new Set<AdviceFrame["args"][number]>();
     let calendarArgument: AdviceFrame["args"][number] | undefined;
     let excluded: FhirDayOfWeek[] = [];
     for (const argument of frame.args) {
@@ -918,6 +911,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
       calendarSpan = calendarSpan
         ? { start: Math.min(calendarSpan.start, span.start), end: Math.max(calendarSpan.end, span.end) }
         : span;
+      calendarArguments.add(argument);
       calendarArgument = argument;
     }
     if (isExclusion && frame.span.start >= lead.sourceEnd &&
@@ -951,11 +945,13 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
     refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
     const selectedFrame = calendarSpan ? {
       ...frame,
-      args: [...frame.args.filter(argument => argument !== calendarArgument), {
+      args: [...frame.args.filter(argument => !calendarArguments.has(argument)), {
         ...calendarArgument,
         role: AdviceArgumentRole.Time,
         relation: AdviceRelation.On,
         text: context.state.input.slice(calendarSpan.start, calendarSpan.end),
+        normalized: excluded.length === 1 ? calendarArgument?.normalized : undefined,
+        i18n: excluded.length === 1 ? calendarArgument?.i18n : undefined,
         span: calendarSpan
       }],
       span: range,

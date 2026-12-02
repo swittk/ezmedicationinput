@@ -18,8 +18,8 @@ import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, relatedEventTimingExpression, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
-import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
+import { durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS } from "./event-timing-expression";
 import {
   maximumDosePerPeriodAt,
@@ -493,12 +493,12 @@ function timeArgumentFromParts(
     (resolveMedicationInstructionConcept(canonicalParts.join(" "), options) ??
       (first ? resolveMedicationInstructionConcept(canonicalParts.slice(first).join(" "), options) : undefined));
   if (declared?.role === AdviceArgumentRole.MealState) return undefined;
-  const weekday = canonicalParts.length - first === 1
-    ? DAY_OF_WEEK_TOKENS[canonicalParts[first].replace(/[.]/g, "")] : undefined;
-  if (weekday) return {
+  const weekday = weekdayNominalAt({ tokens: parts, options, limit: endExclusive }, start + first);
+  if (weekday?.end === endExclusive) return {
     role: AdviceArgumentRole.Time,
+    relation: AdviceRelation.On,
     text: trimSemanticText(sourceFor(parts, start, endExclusive, input)),
-    normalized: weekday
+    ...(weekday.dayOfWeek.length === 1 ? { normalized: weekday.dayOfWeek[0] } : {})
   };
   let event: EventTiming | undefined;
   for (let index = first; index < canonicalParts.length; index += 1) {
@@ -1697,24 +1697,29 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let localTime = relIndex >= argumentStart && relIndex + 1 < segmentEnd &&
     (!duration || durationIndex !== undefined && durationIndex >= c.relationTargetEnd) && !c.conditionalTail &&
     relationHasGrammarFeature(c.relation, "timeComplement")
-      ? argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, AdviceArgumentRole.Time, options)
+      ? timeArgumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, true, options, true) ??
+        argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, AdviceArgumentRole.Time, options)
       : undefined;
+  if (localTime?.role === AdviceArgumentRole.Time &&
+      weekdayNominalAt({ tokens: parts, options, limit: c.relationTargetEnd }, relIndex + 1)?.end === c.relationTargetEnd) {
+    localTime.span = rangeFor(parts, relIndex + 1, c.relationTargetEnd, offset);
+  }
   // The typed local daughter owns its governor even when its registered role
   // is Activity or Result; the preceding nominal does not inherit that relation.
   if (localTime) localTime.relation = c.relation;
   let localTimes: AdviceArgument[] | undefined;
   if (!localTime && c.definition.argumentParserConfig?.medicationConditionEffect) {
-    const nominalEnd = medicationDoseSlotNominalEnd(parts.slice(argumentStart, objectEnd).map(key), options);
-    if (nominalEnd !== undefined) {
-      const timeStart = argumentStart + nominalEnd;
-      const times = timeArgumentsFromParts(parts, timeStart, objectEnd, input, offset,
+    const nominalEnd = medicationDoseSlotNominalEnd(parts.slice(argumentStart, objectEnd).map(key), options, false);
+    const timeStart = argumentStart + (nominalEnd ?? 0);
+    const whole = timeArgumentFromParts(parts, timeStart, objectEnd, input, true, options, true);
+    const times = whole ? [{ ...whole, span: rangeFor(parts, timeStart, objectEnd, offset) }]
+      : timeArgumentsFromParts(parts, timeStart, objectEnd, input, offset,
         undefined, objectEnd, options, true, true);
-      // The complete selected dose noun precedes one or more calendar daughters.
-      // A final weekday must not leave an earlier coordinated weekday in Object.
-      if (times?.length && times.every(argument => argument.role === AdviceArgumentRole.Time)) {
-        localTimes = times;
-        objectEnd = timeStart;
-      }
+    // A complete dose noun or the existing omitted-medication target precedes
+    // its calendar daughters. Physical objects cannot pass this temporal proof.
+    if (times?.length && times.every(argument => argument.role === AdviceArgumentRole.Time)) {
+      localTimes = times;
+      objectEnd = timeStart;
     }
   }
   if (duration && relationHasGrammarFeature(c.relation, "includeDuration")) duration.relation ??= c.relation;

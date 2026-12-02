@@ -43,16 +43,18 @@ export function resolveEventTimingExpression(
 
 
 /** A dose head owns its complete registered event modifiers. Return the
- * selected nominal end so an adjacent calendar daughter can keep its own role. */
+ * selected nominal end so an adjacent calendar daughter can keep its own role.
+ * Withholding valence can also select the whole-medication noun without an event. */
 export function medicationDoseSlotNominalEnd(
-  words: readonly string[], options?: ParseOptions
+  words: readonly string[], options?: ParseOptions, requireEvent = true
 ): number | undefined {
   let head = false, event = false, pendingMember = false;
   let completeEnd: number | undefined;
   for (let index = 0; index < words.length;) {
     const word = words[index];
     const concept = resolveMedicationInstructionConcept(word, options);
-    if (DOSE_TARGET_SLOT_HEADS.has(word) || concept?.code === "medication-dose") {
+    if (DOSE_TARGET_SLOT_HEADS.has(word) || concept?.code === "medication-dose" ||
+        !requireEvent && concept?.code === "product") {
       head = true;
       index++;
     } else if (DOSE_TARGET_NOMINAL_MODIFIERS.has(word) || DOSE_TARGET_QUANTIFIERS.has(word) ||
@@ -75,7 +77,7 @@ export function medicationDoseSlotNominalEnd(
         index++;
       } else break;
     }
-    if (head && event && !pendingMember) completeEnd = index;
+    if (head && (!requireEvent || event) && !pendingMember) completeEnd = index;
   }
   return completeEnd;
 }

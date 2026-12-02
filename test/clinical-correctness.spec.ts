@@ -10640,3 +10640,65 @@ describe("prepared use retains complete temporal qualifiers", () => {
     }
   });
 });
+
+
+describe("withholding weekday phrase completeness", () => {
+  const en = "Take 1 tablet morning and at bedtime for 7 days; ";
+  const th = "รับประทาน 1 เม็ด วันละ 2 ครั้ง เช้า และ ก่อนนอน เป็นเวลา 7 วัน ";
+  it.each([
+    { source: th + "งดยามื้อก่อนนอนวันจันทร์ วันพุธ และวันศุกร์", days: [0, 2, 4], whole: false },
+    { source: th + "งดยามื้อก่อนนอนวันจันทร์, วันพุธ และวันศุกร์", days: [0, 2, 4], whole: false },
+    { source: th + "งดยามื้อก่อนนอนทุกวันจันทร์และวันพุธ", days: [0, 2], whole: false },
+    { source: en + "withhold the bedtime dose every Monday and Wednesday", days: [0, 2], whole: false },
+    { source: th + "งดยาวันจันทร์และวันพุธ", days: [0, 2], whole: true },
+    { source: en + "hold medication Monday and Wednesday", days: [0, 2], whole: true },
+    { source: th + "งดยาในวันจันทร์และวันพุธ", days: [0, 2], whole: true },
+    { source: en + "hold medication on Monday and Wednesday", days: [0, 2], whole: true },
+    { source: en + "withhold the bedtime dose on Monday or Wednesday", days: [], whole: false },
+    { source: th + "งดยามื้อก่อนนอนวันจันทร์หรือวันพุธ", days: [], whole: false },
+    { source: en + "hold your breath on Monday and Wednesday", days: [], whole: false },
+    ...["", "at "].flatMap(prefix => ["and", "or"].map(connector => ({
+      source: "Take 1 tablet at 08:00 and at 20:00 for 7 days; hold " + prefix + "08:00 " + connector + " 20:00 on Monday",
+      days: connector === "and" ? [0] : [], whole: true, clock: "20:00"
+    })))
+  ])("preserves complete authored calendar and choice scope: $source", ({ source, days: excluded, whole, clock = "22:00" }) => {
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    const days = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-10"];
+    const expected = days.flatMap((day, index) => (excluded.includes(index) ? whole ? [] : ["08:00"] : ["08:00", clock])
+      .map(time => day + "T" + time + ":00+00:00"));
+    const options = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+      eventClock: { MORN: "08:00", HS: "22:00" } };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      expect(nextDueDoses(input, { ...options, limit: 20 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: expected.length, unit: "tab" });
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("withholding weekday phrase completeness in selected realization", () => {
+  it("keeps one complete calendar daughter and renders every weekday once", () => {
+    const parsed = parseBatch("Take 1 tablet morning and at bedtime for 7 days; withhold the bedtime dose on Monday and Wednesday");
+    const hold = parsed.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? [])
+      .find(action => action.predicate.semanticClass === "withhold-administration");
+    const calendar = hold?.args.filter(argument => argument.role === AdviceArgumentRole.Time);
+    expect(calendar).toHaveLength(1);
+    expect(calendar?.[0].text).toBe("Monday and Wednesday");
+    for (const input of [parsed.fhir, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const text = formatSig(input, "long", { locale: "en" }).toLowerCase();
+      // Each projected administration carries this authored action once.
+      // The excluded-weekday summary is a separate scheduling phrase.
+      const actions = text.match(/withhold[^.;]*/g) ?? [];
+      expect(actions).toHaveLength(parsed.fhir.length);
+      for (const action of actions) {
+        expect(action.match(/monday/g)).toHaveLength(1);
+        expect(action.match(/wednesday/g)).toHaveLength(1);
+      }
+    }
+  });
+});
