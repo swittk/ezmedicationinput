@@ -30,9 +30,15 @@ export const FHIR_GTS_TIMING_CODES = new Set([
   "BED", "WK", "MO"
 ]);
 
+type TimingCodingIdentity = { system?: string; _system?: unknown; code?: string };
+/** An absent namespace allows shorthand; an explicitly unknown namespace does not. */
+export function hasStandardTimingSystem(coding: TimingCodingIdentity | undefined): boolean {
+  return Boolean(coding && (coding.system === FHIR_GTS_TIMING_SYSTEM ||
+    coding.system === undefined && coding._system === undefined));
+}
 /** Supported standard identity for coding selection and wire projection. */
-export function isStandardTimingCoding(coding: { system?: string; code?: string } | undefined): boolean {
-  return Boolean(coding?.code && (!coding.system || coding.system === FHIR_GTS_TIMING_SYSTEM) &&
+export function isStandardTimingCoding(coding: TimingCodingIdentity | undefined): boolean {
+  return Boolean(coding?.code && hasStandardTimingSystem(coding) &&
     FHIR_GTS_TIMING_CODES.has(coding.code.toUpperCase()));
 }
 
@@ -44,8 +50,8 @@ export function isCompactIntervalTimingCode(code: string): boolean {
 
 /** Existing clinical preview abbreviations include shorthand such as QHS
  * that is not emitted as a standard FHIR code. Foreign systems stay opaque. */
-export function isPreviewTimingCoding(coding: { system?: string; code?: string } | undefined): boolean {
-  return Boolean(coding?.code && (!coding.system || coding.system === FHIR_GTS_TIMING_SYSTEM ||
+export function isPreviewTimingCoding(coding: TimingCodingIdentity | undefined): boolean {
+  return Boolean(coding?.code && (hasStandardTimingSystem(coding) ||
       coding.system === SIG_TIMING_SHORTHAND_SYSTEM) &&
     (FHIR_GTS_TIMING_CODES.has(coding.code.toUpperCase()) || TIMING_ABBREVIATIONS[coding.code.toLowerCase()] ||
       isCompactIntervalTimingCode(coding.code)));

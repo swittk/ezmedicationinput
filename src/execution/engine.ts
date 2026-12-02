@@ -1,5 +1,5 @@
 import { preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor,
-  isStandardTimingCoding as isRegisteredTimingCoding, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
+  isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
  * happens in adapters/canonical-course. Calendar, count, phase and supply
  * calculations operate on native clinical facts, never FHIR storage markers. */
@@ -1322,7 +1322,7 @@ type TimingCoding = NonNullable<NonNullable<CanonicalTiming["code"]>["coding"]>[
 /** A supplied coding system owns code identity. Systemless abbreviations keep
  * the established shorthand policy; local codes remain institution-map keys. */
 function isStandardTimingCoding(coding: TimingCoding | undefined): boolean {
-  return !!coding && (!coding.system || coding.system === GTS_TIMING_SYSTEM);
+  return hasStandardTimingSystem(coding);
 }
 /** Daily codes select institution clocks. Hourly cadence is used only for
  * consistency checks, never to turn elapsed intervals into daily clocks. */
@@ -2139,7 +2139,7 @@ function maximumUnscheduledCapCount(
           const start = Math.max(+begin, +opening);
           const stop = Math.min(+stopAt, +closing + (clockWindow?.endInclusive ? 1 : 0));
           if (start < stop) {
-            if (!cap || quantityCaps.length || allocations || rollingOccurrence) {
+            if (!cap || quantityCaps.length || allocations || rollingOccurrence || quota) {
               const previous = intervals[intervals.length - 1];
               if (activeWindows && previous && previous.quota === quota?.id && previous.end >= start)
                 previous.end = Math.max(previous.end, stop);
@@ -2158,7 +2158,7 @@ function maximumUnscheduledCapCount(
       day = next;
     }
   }
-  if (!cap || quantityCaps.length || allocations || rollingOccurrence) {
+  if (!cap || quantityCaps.length || allocations || rollingOccurrence || quotaLimits) {
     const packed = allocations ?? [];
     const count = maximumCapacityWithRollingLimits(
       intervals, cap, quantityCaps, options.priorDoseTimes, timeZone, packed, range, weightedPrior, remaining, quotaLimits
@@ -7845,7 +7845,8 @@ export class MedicationQuantityCalculationError extends Error {
 function requireExecutableCourseContext(
   course: CanonicalCourse,
   operation: "scheduling" | "calculating",
-  options: Pick<NextDueDoseOptions, "from" | "orderedAt" | "timeZone" | "config">
+  options: Pick<NextDueDoseOptions, "from" | "orderedAt" | "timeZone" | "config">,
+  cycleIndex?: number
 ): void {
   if (course.cycleCountUnresolved)
     throw new MedicationQuantityCalculationError("course-cycle-count-unresolved",
@@ -7855,6 +7856,10 @@ function requireExecutableCourseContext(
     throw new MedicationQuantityCalculationError("repeat-cycle-unresolved",
       "Whole-course and independent-track repetition are both retained. Resolve their nested " +
       "repetition before " + operation + "; neither repetition scope can be discarded.");
+  if (cycleIndex === undefined && course.cycleCount !== undefined && course.cycleCount > 1 && !course.cycleInterval)
+    throw new MedicationQuantityCalculationError("repeat-cycle-unresolved",
+      "The authored course count requires a repeat interval before " + operation +
+      "; the finite count and course remain retained.");
   let anchor: Date | undefined;
   const checkBoundary = (boundary: CanonicalBoundary | undefined): void => {
     // Contextual NEXT still needs the actual preceding completion. All other
@@ -9691,7 +9696,7 @@ function calculateCourseTotalUnits(
   // Finite phase completion and supply must see the same quantity dimensions.
   // This execution copy changes neither cadence nor source/phase provenance.
   course = weightResolvedSupplyCourse(course, options.patientWeightKg, options.context);
-  requireExecutableCourseContext(course, "calculating", options);
+  requireExecutableCourseContext(course, "calculating", options, cycleIndex);
   const zone = requireCourseSupplyTimeZone(options);
   const queryStart = coerceDate(options.from, "from");
   const queryEnd = calculationHorizon(options, zone);

@@ -976,9 +976,13 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
           (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[next])) ||
             coordinationConnectorKind(normalizeTokenLower(context.tokens[next])) !== "unknown")) next++;
       const member = context.tokens[next];
-      return !member || member.index >= context.limit ||
-        !hasDayOfWeekMeaning(member) &&
-        !context.dateSpans.some(span => span.start === member.sourceStart);
+      if (!member || member.index >= context.limit) return true;
+      if (hasDayOfWeekMeaning(member) ||
+          context.dateSpans.some(span => span.start === member.sourceStart)) return false;
+      // The exclusion already licenses yearless dates. Its punctuation boundary
+      // must use the same date reader as the payload, without widening SIG scans.
+      const date = parseMedicationDateListAt(context.state.input, member.sourceStart, context.options, true);
+      return !date || date.unresolved || !date.events.length;
     });
     const clauseEnd = clauseBoundary?.sourceStart ?? context.state.input.length;
     const durationBoundary = trailingCourseDurationBoundary(

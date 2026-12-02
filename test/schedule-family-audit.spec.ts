@@ -10411,3 +10411,96 @@ describe("review73ba calendar frequency clock windows", () => {
     }
   });
 });
+
+
+describe("review cf056 temporal ownership", () => {
+  const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 8 };
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  const variants = (input: FhirR6DosageInstruction) => [fresh(input), importCanonicalCourse(fresh(input)), fresh(toFhirR5Dosages(fresh(input)))];
+  it.each([[1, false], [2, false], [2, true]] as const)("retains course count %s with interval=%s", (count, interval) => {
+    const raw: FhirR6DosageInstruction = { ...(interval ? { repeatCycle: { value: 2, unit: "d", code: "d", system: "http://unitsofmeasure.org" } } : {}), modifierExtension: [{ url: COURSE_CYCLE_COUNT_EXTENSION_URL, valueInteger: count }],
+      step: [{ component: [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { count: 1, timeOfDay: ["08:00:00"] } } }] }] };
+    for (const dosage of variants(raw)) {
+      expect(importCanonicalCourse(dosage).cycleCount).toBe(count);
+      if (count === 2 && !interval) {
+        expect(() => nextDueDoses(dosage, query)).toThrowError(/repeat|interval/i);
+        expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day })).toThrowError(/repeat|interval/i);
+      } else {
+        expect(nextDueDoses(dosage, query)).toEqual(interval ? ["2026-12-01T08:00:00+00:00", "2026-12-03T08:00:00+00:00"] : ["2026-12-01T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(count);
+      }
+    }
+  });
+  it.each(["Fri.", "Fri"])("keeps the licensed date after %s in an exclusion", weekday => {
+    const parsed = parseSig("Take 1 tablet daily except " + weekday + " and 25/12", {
+      datePolicy: { referenceDate: "2027-12-01", dateOrder: "DMY", calendars: ["gregory"] }
+    });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.items.map(item => item.fhir)), fresh(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.excludedWeekdays).toEqual(["fri"]);
+      expect(member.excludedDates).toEqual(["2027-12-25"]);
+      const dates = { ...query, from: "2027-12-23T00:00:00Z", orderedAt: "2027-12-23T00:00:00Z", limit: 3 };
+      expect(nextDueDoses(input, dates).map(at => at.slice(0, 10))).toEqual(["2027-12-23", "2027-12-26", "2027-12-27"]);
+      expect(calculateTotalUnits({ dosage: input, ...dates, durationValue: 3, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
+    }
+  });
+  it.each(["Infuse 500 mL IV over 2 hours, then 250 mL IV over 30 to 45 minutes",
+    "Infuse 500 mL over 2 hours, then 250 mL over 30 to 45 minutes"])("keeps the inherited occurrence duration: %s", source => {
+    const parsed = parseSig(source), schedule = parsed.meta.canonical.clauses[1].schedule!;
+    expect(schedule).toMatchObject({ administrationDuration: 30, administrationDurationMax: 45, administrationDurationUnit: "min" });
+    expect(schedule.duration).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.items.map(item => item.fhir)), fresh(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations).find(a => a.amounts?.[0].quantity?.value === 250)!;
+      expect(member.schedule?.recurrence?.occurrenceDurationRange).toMatchObject({ low: { value: 30 }, high: { value: 45 } });
+      expect(member.schedule?.recurrence?.courseLengthRange).toBeUndefined();
+    }
+  });
+});
+
+
+describe("review cf056 timing system identity", () => {
+  const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 8 };
+  it.each(["unknown", "systemless", "standard"])("distinguishes %s timing identity", kind => {
+    const coding = { code: "BID", ...(kind === "unknown" ? { _system: { extension: [{
+      url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] } }
+      : kind === "standard" ? { system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation" } : {}) };
+    const raw: FhirR6DosageInstruction = { step: [{ component: [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { code: { coding: [coding] } } }] }] };
+    for (const dosage of [raw, importCanonicalCourse(raw), JSON.parse(JSON.stringify(toFhirR5Dosages(raw)))]) {
+      expect(importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.code?.coding).toEqual([coding]);
+      if (kind === "unknown") {
+        expect(nextDueDoses(dosage, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day })).toThrow();
+        expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).not.toContain("twice");
+      } else {
+        expect(nextDueDoses(dosage, { ...query, limit: 2 })).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-01T20:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      }
+    }
+  });
+});
+
+
+describe("review cf056 track origins and pooled quotas", () => {
+  const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 8 };
+  const boundary = (value: number) => ({ contextCode: { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] },
+    offsetDuration: { value, unit: "d", code: "d", system: "http://unitsofmeasure.org" } });
+  const variants = (input: FhirR6DosageInstruction) => [input, importCanonicalCourse(input), JSON.parse(JSON.stringify(toFhirR5Dosages(input)))];
+  it.each([[false, "none", 4], [true, "none", 2], [true, "count", 1], [true, "history", 1]] as const)("keeps a pooled finite PRN allowance across stage cuts, finite=%s prior=%s", (finite, prior, expected) => {
+    const member = { asNeeded: true, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      modifierExtension: [{ url: PARALLEL_COMPONENT_PHASE_ORIGIN_URL, extension: [
+        { url: "sourceMember", valueInteger: 0 }, { url: "origin", valueQuantity: { value: 0, unit: "d" } }
+      ] }], timing: { repeat: { ...(finite ? { countMax: 2 } : {}), extension: [{ url: TIMING_OCCURRENCE_CAP_EXTENSION_URL, extension: [
+        { url: "max", valueInteger: 1 }, { url: "period", valueQuantity: { value: 1, unit: "d" } }
+      ] }] } } };
+    const input: FhirR6DosageInstruction = { step: [
+      { start: boundary(0), end: boundary(2), component: [member] }, { start: boundary(2), end: boundary(4), component: [member] }
+    ] };
+    for (const dosage of variants(input)) {
+      const history = prior === "none" ? query : { ...query, from: "2026-12-02T00:00:00Z",
+        ...(prior === "count" ? { priorCount: 1 } : { priorDoseTimes: ["2026-12-01T12:00:00Z"] }) };
+      expect(calculateTotalUnits({ dosage, ...history, durationValue: 4, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: expected, quantityKind: "maximum" });
+      expect(nextDueDoses(dosage, history)).toEqual([]);
+    }
+  });
+});
