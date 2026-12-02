@@ -1005,20 +1005,28 @@ function parseMedicationGuardAt(
       // A terminal predicate cue may include its closing delimiter. A complete
       // no-dose or quantified branch still licenses the registered whitespace-
       // led alternative; its selected dose fact is reused by all consumers.
-      const closesPredicate = /^\s+[^\s,;:][\s\S]*[:,]\s*$/u.test(cue[0]) &&
+      const closesPredicate = /^\s+[^\s,;:][\s\S]*,\s*$/u.test(cue[0]) &&
         noDose?.index !== 0 && doseStart === undefined;
       let licensedBranch = !closesPredicate;
       if (closesPredicate) {
+        let predicateEnd = candidate.start;
+        const delimiter = source.slice(lead.end, predicateEnd).search(/[,;:]/u);
+        if (delimiter >= 0) {
+          const delimiterEnd = lead.end + delimiter;
+          const next = consequentIndexAt(tokens.findIndex(token => token.sourceStart >= delimiterEnd + 1));
+          if (completeConsequentAt(next) && tokens[next].sourceStart < candidate.start) predicateEnd = delimiterEnd;
+        }
         const context: GuardConstituentContext = { source, lexicon,
-          range: { start: lead.start, end: candidate.start },
+          range: { start: lead.start, end: predicateEnd },
           ...(withholdingConsequent ? { withholdingConsequent } : {}) };
-        const predicate = guardPredicateConstituent(context, tokens, lead.end, candidate.start);
+        const predicate = guardPredicateConstituent(context, tokens, lead.end, predicateEnd);
         const selected = predicate?.synsem.cont.guard;
-        // A complete observation licenses an advice-only ELSE. An opaque
-        // terminal adverb remains part of its predicate, regardless of the next action.
-        if (predicate && selected?.expression && (selected.licensesBareIf ||
+        // The selected consequent is outside its fronted predicate. An explicit
+        // ONLY IF licenses a state; a bare IF still needs an observation.
+        // An opaque terminal adverb remains part of an ordinary predicate.
+        if (predicate && selected?.expression && (lead.marker === "only-if" || selected.licensesBareIf ||
             guardHasMeasurement(guardPredicateValue(selected.expression)))) {
-          alternativePredicate = { end: candidate.start, sign: predicate };
+          alternativePredicate = { end: predicateEnd, sign: predicate };
           licensedBranch = true;
         }
       }
@@ -1133,7 +1141,8 @@ function parseMedicationGuardAt(
         const context: GuardConstituentContext = { source, lexicon, range: { start: lead.start, end },
           ...(withholdingConsequent || match?.definition.argumentParserConfig?.medicationConditionEffect
             ? { withholdingConsequent: true as const } : {}) };
-        const predicate = guardPredicateConstituent(context, tokens, lead.end, end);
+        const predicate = alternativePredicate?.end === end ? alternativePredicate.sign
+          : guardPredicateConstituent(context, tokens, lead.end, end);
         scopedGuard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
         if (scopedGuard) {
           administrationStart = tokens[next].sourceStart;

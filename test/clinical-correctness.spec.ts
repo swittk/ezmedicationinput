@@ -8622,3 +8622,108 @@ describe("selected primary beside an unresolved relative secondary dose", () => 
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("fronted and state guards with advice alternatives", () => {
+  it.each([
+    ...[" otherwise, call clinic", " otherwise: call clinic", " else, call clinic", " otherwise call clinic"].map(tail =>
+      ({ source: "If pulse < 60, take 1 tablet at 08:00 daily for 2 days" + tail, name: "pulse", advice: "call clinic" })),
+    ...["มิฉะนั้น: พบแพทย์", "มิฉะนั้น, พบแพทย์"].map(tail =>
+      ({ source: "ถ้าชีพจร < 60, รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง นาน 2 วัน " + tail, name: "ชีพจร", advice: "พบแพทย์" }))
+  ])("keeps the fronted predicate with its sole administration: $source", fixture => {
+    const guard = parseMedicationGuard(fixture.source);
+    expect(guard?.condition).toMatchObject({ kind: "measurement", name: fixture.name, operation: "lt", value: 60 });
+    expect(guard?.administrationStart).toBeDefined();
+    expect(guard?.alternative).toBeDefined();
+    const parsed = parseBatch(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: fixture.name, operation: "lt", value: 60 });
+      for (const value of [50, 80]) {
+        const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { [fixture.name]: value }) };
+        expect(nextDueDoses(input, { ...options, limit: 3 })).toEqual(value === 50 ? [
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ] : []);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: value === 50 ? 2 : 0, unit: "tab" });
+      }
+      for (const locale of ["en", "th"])
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase()).toContain(fixture.advice);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["fasting", "symptoms persist", "pain persists"].flatMap(state =>
+    [" otherwise, call clinic", " otherwise: call clinic"].map(tail => ({ state, tail }))))(
+    "keeps an explicit state separate from its alternative: $state$tail", fixture => {
+      const source = "Take 1 tablet at 08:00 daily for 2 days only if " + fixture.state + fixture.tail;
+      const guard = parseMedicationGuard(source);
+      expect(guard?.condition).toMatchObject({ kind: "state", name: fixture.state, expected: true });
+      expect(guard?.alternative).toBeDefined();
+      const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].predicate).toMatchObject({ kind: "state", name: fixture.state, expected: true });
+        for (const active of [true, false]) {
+          const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+            evaluateCondition: () => active };
+          expect(nextDueDoses(input, { ...options, limit: 3 })).toEqual(active ? [
+            "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+          ] : []);
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+            .toMatchObject({ totalUnits: active ? 2 : 0, unit: "tab" });
+        }
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+        expect(en).toContain("call clinic");
+        expect(en).not.toContain("then call clinic");
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  );
+});
+
+describe("complete coordinated no-dose advice alternatives", () => {
+  it.each([
+    ...["มิฉะนั้น งดยา และพบแพทย์", "มิฉะนั้น: งดยา และพบแพทย์", "มิฉะนั้น, งดยา และพบแพทย์"].map(tail =>
+      ({ source: "รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง นาน 2 วัน เฉพาะเมื่อชีพจร < 60 " + tail,
+        name: "ชีพจร", advice: "พบแพทย์" })),
+    ...["otherwise, hold and call clinic", "otherwise: hold and call clinic"].map(tail =>
+      ({ source: "Take 1 tablet at 08:00 daily for 2 days if pulse < 60 " + tail,
+        name: "pulse", advice: "call clinic" }))
+  ])("retains the complete coordinated advice after withholding: $source", fixture => {
+    const guard = parseMedicationGuard(fixture.source);
+    expect(guard?.otherwiseHold).toBe(true);
+    const parsed = parseBatch(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: fixture.name, operation: "lt", value: 60 });
+      for (const locale of ["en", "th"])
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase()).toContain(fixture.advice);
+      for (const value of [50, 80]) {
+        const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { [fixture.name]: value }) };
+        expect(nextDueDoses(input, { ...options, limit: 3 })).toEqual(value === 50 ? [
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ] : []);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: value === 50 ? 2 : 0, unit: "tab" });
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

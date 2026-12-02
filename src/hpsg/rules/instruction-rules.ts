@@ -1138,8 +1138,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     let noDoseAlternativeEnd = noDoseAlternative?.end;
     if (noDoseAlternative) {
       const frames = getProceduralFrames(context);
+      // The recognized withholding head can own an authored continuation in
+      // its complete selected frame. Its head, not that whole frame, is inside
+      // the lexical no-dose phrase.
       const first = frames.findIndex(frame => frame.span.start >= noDoseAlternative.start &&
-        frame.span.end <= noDoseAlternative.end);
+        frame.span.start < noDoseAlternative.end);
       if (first >= 0) for (const frame of proceduralInstructionProgram(context, first, frames)) {
         if (sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) !== "procedure") break;
         noDoseAlternativeEnd = frame.span.end;
@@ -1161,7 +1164,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // Leave a following coordinator to its ordinary chart daughter.
       if (selectedFrame && token.sourceStart >= selectedFrame.span.end) break;
       if (isInstructionSeparator(context, cursor) && bodyTokens.length &&
-          !(noDoseAlternative && token.sourceEnd <= noDoseAlternative.end)) {
+          !(noDoseAlternativeEnd !== undefined && token.sourceEnd <= noDoseAlternativeEnd)) {
         break;
       }
       // A complete negative accompaniment cannot absorb a following PRN or

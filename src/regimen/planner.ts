@@ -974,7 +974,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     });
   }
   let frontedConditionalHeaders: Map<number, number> | undefined;
-  const frontedGuards = clinicalGuards ?? (guardLexicon.boundaries.frontedLead.test(input) ? guardsForInput() : undefined);
+  const frontedGuards = clinicalGuards ?? (guardLexicon.boundaries.frontedLead.test(input) ||
+    medicationGuardLeadLexeme(input, false, guardLexicon)?.start === 0 ? guardsForInput() : undefined);
   if (frontedGuards) for (const frontedGuard of frontedGuards) {
     if (frontedGuard.end >= input.length) continue;
     let clauseStart = 0;
