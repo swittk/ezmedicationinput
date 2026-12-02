@@ -2172,9 +2172,8 @@ function realizeAction(
     // A temporal Result is an adjunct even when its governor also owns the
     // frame. Physical formation Results remain with their selected valence.
     const temporalResult = arg.role === AdviceArgumentRole.Result &&
-      relationHasSemanticClass(arg.relation ?? frame.relation, "temporal");
-    const temporalRelation = arg.relation ?? (additionalTime ? inheritedTimeRelation
-      : temporalResult ? frame.relation : undefined);
+      relationHasSemanticClass(arg.relation, "temporal");
+    const temporalRelation = arg.relation ?? (additionalTime ? inheritedTimeRelation : undefined);
     const additionalPointTime = additionalTime && !temporalRelation;
     if (additionalPointTime || (independentTemporal || additionalTime || additionalActivity || temporalResult || (arg.role === AdviceArgumentRole.Result || arg.role === AdviceArgumentRole.Time ||
         arg.role === AdviceArgumentRole.Activity) && arg.relation !== frame.relation) &&
