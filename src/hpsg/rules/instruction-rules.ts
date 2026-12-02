@@ -1,4 +1,4 @@
-import { instructionSiteModifierEnd } from "../../instruction-action-parser";
+import { siteModifierHasSign } from "./site-rules";
 import { isAccompanimentClauseBoundary, isNegatedEventListSeparator } from "../../event-timing-expression";
 import { frameActionDefinition, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
@@ -332,17 +332,6 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
   });
 }
 
-function workflowStartIsAnchoredSiteModifier(
-  context: HpsgClauseContext, start: number
-): boolean {
-  const end = instructionSiteModifierEnd(context.tokens, start, context.options, context.limit);
-  if (end === undefined) return false;
-  for (let index = start; index < context.limit && context.tokens[index].sourceEnd <= end; index++) {
-    if (context.state.consumed.has(context.tokens[index].index)) return false;
-  }
-  return true;
-}
-
 function semanticActivityWindowStartsAt(context: HpsgClauseContext, start: number): boolean {
   return ADMINISTRATION_WINDOW_INSTRUCTIONS.some((definition) => {
     if (definition.offsetOnly || !definition.relation || !definition.activity) return false;
@@ -375,7 +364,7 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (actionEventRelationAt(context, cursor)) return [];
     if (sourceRangeOverlapsContextDate(context, first.sourceStart, first.sourceEnd)) return [];
     if (semanticActivityWindowStartsAt(context, cursor)) return [];
-    if (workflowStartIsAnchoredSiteModifier(context, cursor)) return [];
+    if (siteModifierHasSign(context, cursor)) return [];
     const firstFrame = getProceduralFrames(context).find((frame) =>
       frame.span.start <= first.sourceStart && first.sourceEnd <= frame.span.end
     );
@@ -499,7 +488,7 @@ function instructionStartIsLicensed(
 ): boolean {
   const token = tokensAvailable(context, start, 1)?.pop();
   const lower = token ? normalizeTokenLower(token) : "";
-  if (workflowStartIsAnchoredSiteModifier(context, start)) return false;
+  if (siteModifierHasSign(context, start)) return false;
   const frames = getProceduralFrames(context);
   const ownedByProcedure = Boolean(token && frames.some((frame) =>
     frame.span.start === token.sourceStart && token.sourceEnd <= frame.span.end &&

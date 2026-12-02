@@ -1,5 +1,5 @@
 import { monthlyOrdinalWeekdayParts } from "./timing-rules";
-import { instructionSiteModifierEnd } from "../../instruction-action-parser";
+import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
@@ -12,7 +12,7 @@ import { getDayOfWeekMeaning, getPrimarySiteMeaningCandidate, getRouteMeaning, h
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type BodySiteDefinition } from "../../types";
-import { resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { bodySiteModifierNominalAt, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import {
@@ -55,6 +55,7 @@ import {
   PRN_LEADS,
   PRN_STANDALONE_REASON_LEADS,
   SITE_ANCHORS,
+  ROUTE_SITE_PREPOSITIONS,
   SITE_DISPLAY_FILLERS,
   SITE_MULTIPLICITY_WORDS,
   SITE_RELATIVE_MARKERS,
@@ -673,7 +674,12 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     }
     const phraseTokens: Token[] = [token];
     const displayTokens: Token[] = SITE_SELF_DISPLAY_ANCHORS.has(lower) ? [token] : [];
-    const selectedModifierEnd = instructionSiteModifierEnd(context.tokens, complementStart, context.options, context.limit);
+    const modifierNominal = context.tokens[complementStart] &&
+        BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(context.tokens[complementStart]))
+      ? bodySiteModifierNominalAt(context.tokens, complementStart, context.options?.siteCodeMap, {
+          bodySiteContext: context.options?.context?.bodySiteContext, allowTerminalModifierInheritance: true
+        }, context.limit) : undefined;
+    const selectedModifierEnd = modifierNominal && context.tokens[modifierNominal.end - 1].sourceEnd;
     for (let cursor = start + 1; cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
@@ -826,8 +832,46 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
   });
 }
 
+/** A nominal may fill a site slot after a locative or an admitted dose.
+ * Use the quantity owner's typed sign, including its local-argument exclusions. */
+function modifierNominalHasSiteGovernor(context: HpsgClauseContext, start: number): boolean {
+  let before = start - 1;
+  while (before >= 0 && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[before]))) before--;
+  if (before >= 0 && !context.state.consumed.has(context.tokens[before].index) &&
+      (SITE_ANCHORS.has(normalizeTokenLower(context.tokens[before])) ||
+        ROUTE_SITE_PREPOSITIONS.has(normalizeTokenLower(context.tokens[before])))) return true;
+  for (let cursor = before; cursor >= 0; cursor--) {
+    const surface = normalizeTokenLower(context.tokens[cursor]);
+    if (/^[,;.!?:]$/u.test(context.tokens[cursor].original) || ACTION_SEQUENCE_MARKERS.has(surface) ||
+        coordinationConnectorKind(surface) !== "unknown") break;
+    if (explicitDoseLexicalEnd(context.tokens, cursor, context.options, before + 1) !== before + 1) continue;
+    const ownsDose = (sign: HpsgSign) => Boolean(sign.synsem.head.dose && sign.span.end === before + 1);
+    if (context.clinicalCache.quantityLookahead?.get(cursor)?.some(ownsDose) ||
+        doseLexicalRule().match(context, cursor).some(ownsDose)) return true;
+  }
+  return false;
+}
+
+/** Instruction fallback defers to the same typed site sign used by the chart.
+ * This bounded lexical lookahead does not enter chart selection or reparse actions. */
+export function siteModifierHasSign(context: HpsgClauseContext, start: number): boolean {
+  const token = context.tokens[start];
+  if (!token || !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(token))) return false;
+  const matches = context.clinicalCache.siteLookahead ??= new Map<number, HpsgSign[]>();
+  let signs = matches.get(start);
+  if (!signs) {
+    signs = matchBareSite(context, start);
+    matches.set(start, signs);
+  }
+  return signs.some(sign => Boolean(sign.synsem.valence.site));
+}
+
 export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.site.bare", (context, start) => {
+  return lexicalRule("hpsg.lex.site.bare", (context, start) =>
+    context.clinicalCache.siteLookahead?.get(start) ?? matchBareSite(context, start));
+}
+
+function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
     const signs: HpsgSign[] = [];
     const first = tokensAvailable(context, start, 1)?.[0];
     if (!first) {
@@ -835,13 +879,15 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const firstLower = normalizeTokenLower(first);
     const firstIsBoundary = siteBoundary(first, context, true);
+    const modifierNominal = firstIsBoundary && BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(firstLower)
+      ? bodySiteModifierNominalAt(context.tokens, start, context.options?.siteCodeMap, {
+          bodySiteContext: context.options?.context?.bodySiteContext, allowTerminalModifierInheritance: true
+        }, context.limit) : undefined;
     let selectedSiteEnd: number | undefined;
-    // An anchored or selected Site owns its attributive modifier even when
-    // that word can head an action. Keep the shared complete nominal proof;
-    // a bare imperative or an opaque argument grants no new site vocabulary.
+    // The selected Site argument owns its span before lexical fallback. A
+    // complete bare nominal additionally needs this site's typed governor.
     if (firstIsBoundary && BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(firstLower)) {
-      selectedSiteEnd = instructionSiteModifierEnd(context.tokens, start, context.options, context.limit);
-      if (selectedSiteEnd === undefined) for (const frame of getProceduralFrames(context)) {
+      for (const frame of getProceduralFrames(context)) {
         if (frame.span.start >= first.sourceStart || first.sourceEnd > frame.span.end) continue;
         for (const argument of frame.args) {
           if (argument.role !== AdviceArgumentRole.Site) continue;
@@ -852,6 +898,10 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           }
         }
         if (selectedSiteEnd !== undefined) break;
+      }
+      if (selectedSiteEnd === undefined && modifierNominal &&
+          modifierNominalHasSiteGovernor(context, modifierNominal.start)) {
+        selectedSiteEnd = context.tokens[modifierNominal.end - 1].sourceEnd;
       }
     }
     if (
@@ -891,10 +941,12 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           ? context.state.input.slice(trimmedRange.start, trimmedRange.end)
           : originalText
       ).replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
-      const resolved = resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
-        bodySiteContext: context.options?.context?.bodySiteContext,
-        allowTerminalModifierInheritance: selectedSiteEnd !== undefined
-      });
+      const resolved = modifierNominal?.start === start && modifierNominal.end === start + span
+        ? modifierNominal.site
+        : resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
+            bodySiteContext: context.options?.context?.bodySiteContext,
+            allowTerminalModifierInheritance: selectedSiteEnd !== undefined
+          });
       if (!resolved?.coding && !resolved?.definition) {
         continue;
       }
@@ -950,5 +1002,4 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       break;
     }
     return signs;
-  });
 }

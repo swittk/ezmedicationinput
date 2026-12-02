@@ -1,5 +1,6 @@
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-action-locale-adapter";
 import { localizedValue } from "./localization";
+import type { Token } from "./parser-state";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { matchAdviceSiteCoordination } from "./advice-locale-adapter";
 import { registeredBilateralBodySiteDefinition } from "./body-site-target";
@@ -36,7 +37,8 @@ import {
   SITE_RESTRICTION_PREDICATES,
   SITE_RESTRICTION_PREDICATES_BY_LEMMA,
   SITE_RESTRICTION_PREDICATE_INTRODUCERS,
-  coordinationConnectorKind
+  coordinationConnectorKind,
+  normalizeTokenLower
 } from "./hpsg/lexical-classes";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
@@ -124,6 +126,42 @@ export interface ResolvedBodySitePhrase {
 export interface BodySitePhraseContext {
   bodySiteContext?: string;
   allowTerminalModifierInheritance?: boolean;
+}
+
+/** Complete registered nominal evidence only. A caller must still license its
+ * grammatical role; this lookup does not attach a site or suppress an action. */
+export function bodySiteModifierNominalAt(
+  parts: readonly Token[], index: number, customSiteMap?: Record<string, BodySiteDefinition>,
+  context?: BodySitePhraseContext, limit = parts.length
+): { start: number; end: number; site: ResolvedBodySitePhrase } | undefined {
+  if (!parts[index] || !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[index]))) return undefined;
+  let start = index;
+  while (start > 0) {
+    if (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[start - 1]))) start--;
+    else if (parts[start - 1].original === "," && start > 1 &&
+        BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[start - 2]))) start -= 2;
+    else break;
+  }
+  let nominalEnd: number | undefined, site: ResolvedBodySitePhrase | undefined, remainingWords = 5;
+  for (let end = index + 1; end <= limit && remainingWords > 0; end++) {
+    const part = parts[end - 1];
+    if (part.original === ",") {
+      if (!parts[end - 2] || !parts[end] ||
+          !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[end - 2])) ||
+          !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[end]))) break;
+    } else {
+      if (/^[;.!?:]$/u.test(part.original)) break;
+      remainingWords--;
+    }
+    if (end <= index + 1) continue;
+    const resolved = resolveBodySiteLexeme(parts.slice(start, end).map(part => part.original).join(" "),
+      customSiteMap, context);
+    if (resolved?.coding || resolved?.definition) {
+      nominalEnd = end;
+      site = resolved;
+    }
+  }
+  return nominalEnd !== undefined && site ? { start, end: nominalEnd, site } : undefined;
 }
 
 const BODY_SITE_ALIAS_INDEXES = new WeakMap<

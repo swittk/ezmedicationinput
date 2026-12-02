@@ -3,6 +3,7 @@ import { courseContinuationDurationAt, doseComparatorNumberAt, DOSE_COMPARATOR_P
 import { composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt } from "./advice";
 import {
+  bodySiteModifierNominalAt,
   formBodySiteRestriction,
   realizeBodySiteRestriction,
   resolveBodySitePhrase,
@@ -193,52 +194,27 @@ function actionPhraseCandidates(parts: Lexeme[], index: number, length: number):
   return candidates;
 }
 
-/** A complete registered anatomical nominal owns its modifiers after a
- * locative or a written dose. Share the same source boundary with HPSG sites. */
-export function instructionSiteModifierEnd(
-  parts: Lexeme[], index: number, options?: ParseOptions, limit = parts.length
-): number | undefined {
-  if (!BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[index]))) return undefined;
-  let modifierStart = index;
-  while (modifierStart > 0) {
-    if (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[modifierStart - 1]))) modifierStart--;
-    else if (key(parts[modifierStart - 1]) === "," && modifierStart > 1 &&
-        BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[modifierStart - 2]))) modifierStart -= 2;
-    else break;
-  }
-  let anchorIndex = modifierStart - 1;
+/** Early candidate evidence keeps a complete nominal intact for typed site
+ * selection. HPSG owns its site sign and final clinical attachment. */
+function actionCandidateIsAnchoredSiteModifier(
+  parts: Lexeme[], index: number, options?: ParseOptions
+): boolean {
+  if (index === 0 || !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[index]))) return false;
+  const nominal = bodySiteModifierNominalAt(parts, index, options?.siteCodeMap, {
+    bodySiteContext: options?.context?.bodySiteContext, allowTerminalModifierInheritance: true
+  });
+  if (!nominal) return false;
+  let anchorIndex = nominal.start - 1;
   while (anchorIndex >= 0 && EVENT_ARTICLE_TOKENS.has(key(parts[anchorIndex]))) anchorIndex--;
-  let anchored = anchorIndex >= 0 &&
-    (SITE_ANCHORS.has(key(parts[anchorIndex])) || ROUTE_SITE_PREPOSITIONS.has(key(parts[anchorIndex])));
-  if (!anchored) {
-    for (let start = anchorIndex; start >= 0; start--) {
-      const surface = key(parts[start]);
-      if (/^[,;.!?:]$/u.test(surface) || ACTION_SEQUENCE_MARKERS.has(surface) ||
-          coordinationConnectorKind(surface) !== "unknown") break;
-      if (explicitDoseLexicalEnd(parts, start, options, anchorIndex + 1) === anchorIndex + 1) {
-        anchored = true;
-        break;
-      }
-    }
+  if (anchorIndex >= 0 &&
+      (SITE_ANCHORS.has(key(parts[anchorIndex])) || ROUTE_SITE_PREPOSITIONS.has(key(parts[anchorIndex])))) return true;
+  for (let start = anchorIndex; start >= 0; start--) {
+    const surface = key(parts[start]);
+    if (/^[,;.!?:]$/u.test(surface) || ACTION_SEQUENCE_MARKERS.has(surface) ||
+        coordinationConnectorKind(surface) !== "unknown") break;
+    if (explicitDoseLexicalEnd(parts, start, options, anchorIndex + 1) === anchorIndex + 1) return true;
   }
-  if (!anchored) return undefined;
-  let nominalEnd: number | undefined, remainingWords = 5;
-  for (let end = index + 1; end <= limit && remainingWords > 0; end++) {
-    const part = parts[end - 1], surface = key(part);
-    if (surface === ",") {
-      if (!BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[end - 2])) ||
-          !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[end]))) break;
-    } else {
-      if (/^[;.!?:]$/u.test(surface)) break;
-      remainingWords--;
-    }
-    if (end <= index + 1) continue;
-    const resolved = resolveBodySitePhrase(parts.slice(modifierStart, end).map(part => part.original).join(" "),
-      options?.siteCodeMap, { bodySiteContext: options?.context?.bodySiteContext,
-        allowTerminalModifierInheritance: true });
-    if (resolved?.coding || resolved?.definition) nominalEnd = part.sourceEnd;
-  }
-  return nominalEnd;
+  return false;
 }
 
 function actionCandidateIsPerPeriodGrammar(parts: Lexeme[], index: number): boolean {
@@ -3100,7 +3076,7 @@ export function parseInstructionActions(
       if (
         actionMatchAt(parts, index, options) &&
         !actionCandidateIsDoseUnit(parts, index, options) &&
-        instructionSiteModifierEnd(parts, index, options) === undefined
+        !actionCandidateIsAnchoredSiteModifier(parts, index, options)
       ) {
         start = index;
         break;
@@ -3170,7 +3146,7 @@ export function parseInstructionActions(
       if (
         /^[,;:]$/u.test(currentKey) &&
         INSTRUCTION_START_WORDS.has(key(parts[index + 1])) &&
-        !(currentKey === "," && (instructionSiteModifierEnd(parts, index + 1, options) !== undefined ||
+        !(currentKey === "," && (actionCandidateIsAnchoredSiteModifier(parts, index + 1, options) ||
           actionCandidateBelongsToCurrentFrame(
             parts, index + 1, argumentStart, startingMatch?.definition, sourceText, options
           )))
@@ -3199,7 +3175,7 @@ export function parseInstructionActions(
       if (
         nextActionMatch &&
         !actionCandidateIsDoseUnit(parts, index, options) &&
-        instructionSiteModifierEnd(parts, index, options) === undefined &&
+        !actionCandidateIsAnchoredSiteModifier(parts, index, options) &&
         !actionCandidateBelongsToCurrentFrame(parts, index, argumentStart, startingMatch?.definition, sourceText, options)
       ) {
         const previousKey = key(parts.slice(index - 1, index)[0]);

@@ -81,6 +81,8 @@ export interface HpsgClauseContext {
     prnLookahead?: Map<number, HpsgSign[]>;
     /** Route ownership is shared by chart admission and adjacent lexical consumers. */
     routeLookahead?: Map<number, HpsgSign[]>;
+    /** Typed nominal signs requested before generic instruction fallback. */
+    siteLookahead?: Map<number, HpsgSign[]>;
     medicationGuardScanned?: true;
     medicationGuard?: ParsedMedicationGuard;
     /** Tokens owned by a complete medication range, dimensional quantity or cumulative limit.
