@@ -992,7 +992,10 @@ function parseMedicationGuardAt(
     const candidate = { start: lead.end + cueStart, end: lead.end + cueStart + cue[0].length };
     const index = consequentIndexAt(tokens.findIndex(token => token.sourceStart >= candidate.end));
     const branch = index >= 0 ? tokens[index] : undefined;
-    if (branch && branch.sourceStart < end && !/^[,.;!?]$/u.test(branch.original) &&
+    // A whitespace-led cue ending at the clause delimiter still belongs to
+    // the preceding predicate. An alternative's delimiter precedes its cue.
+    const closesPredicate = /^\s+[^\s,;:][\s\S]*[:,]\s*$/u.test(cue[0]);
+    if (!closesPredicate && branch && branch.sourceStart < end && !/^[,.;!?]$/u.test(branch.original) &&
         coordinationConnectorKind(normalizeTokenLower(branch)) === "unknown") {
       alternative = candidate;
       alternativeIndex = index;

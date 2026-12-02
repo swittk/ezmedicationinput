@@ -1137,7 +1137,8 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!token || context.state.consumed.has(token.index)) {
         break;
       }
-      if (isInstructionSeparator(context, cursor) && bodyTokens.length) {
+      if (isInstructionSeparator(context, cursor) && bodyTokens.length &&
+          !(noDoseAlternative && token.sourceEnd <= noDoseAlternative.end)) {
         break;
       }
       // A complete negative accompaniment cannot absorb a following PRN or

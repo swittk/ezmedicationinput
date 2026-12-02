@@ -7778,3 +7778,107 @@ describe("selected finite treatment-pause duration order", () => {
       expect(parsed.meta.canonical.clauses.some(clause => clause.schedule?.treatmentStartOffsetDays === 14)).toBe(false);
     });
 });
+
+
+describe("registered guard alternative clause boundaries", () => {
+  it.each([
+    { source: "Take 1 tablet daily unless instructed otherwise, take with food", predicate: "instructed otherwise" },
+    { source: "Take 1 tablet daily unless directed otherwise, take with food", predicate: "directed otherwise" },
+    { source: "Take 1 tablet daily; avoid alcohol unless instructed otherwise, do not drive", predicate: "instructed otherwise" },
+    { source: "Take 1 tablet daily; do not drive unless advised otherwise, avoid alcohol", predicate: "advised otherwise" }
+  ])("retains the complete terminal condition before an independent comma clause: $source", ({ source, predicate }) => {
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.toLowerCase()).toContain("unless " + predicate);
+      expect(en).not.toMatch(/(?:^|[.;])\s*otherwise\b/iu);
+      expect(th).toContain(predicate);
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    const guard = parseMedicationGuard(source);
+    expect(guard?.text).toBe("unless " + predicate);
+    expect(guard?.alternative).toBeUndefined();
+    expect(guard?.otherwiseHold).toBe(false);
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    "; otherwise hold",
+    "; otherwise, hold",
+    ", otherwise, hold",
+    "; otherwise: hold",
+    "; otherwise,hold",
+    "; else : hold",
+    "; else, hold",
+    "; otherwise, do not take",
+    "; else: skip"
+  ])("keeps a punctuated no-dose alternative distinct from a physical action: %s", tail => {
+    const source = "Take 1 tablet at 08:00 daily for 2 days if pulse < 60" + tail;
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "pulse", operation: "lt", value: 60 });
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      // These are actual public execution calls, separate from graph wording.
+      for (const pulse of [50, 80]) {
+        const options = {
+          from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { pulse })
+        };
+        expect(nextDueDoses(input, { ...options, limit: 3 })).toEqual(pulse === 50 ? [
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ] : []);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: pulse === 50 ? 2 : 0, unit: "tab" });
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).not.toMatch(/\b(?:otherwise|else)\s*\.(?:\s|$)/iu);
+      expect(en).not.toMatch(/(?:^|[.;])\s*hold\b/iu);
+      expect(th).not.toContain("กลั้น");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parseMedicationGuard(source)?.otherwiseHold).toBe(true);
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps a later explicit alternative after a rejected terminal cue", () => {
+    const source = "Take 1 tablet daily if fever unless instructed otherwise; otherwise, hold";
+    const guard = parseMedicationGuard(source);
+    expect(guard?.text).toContain("instructed otherwise");
+    expect(guard?.otherwiseHold).toBe(true);
+    expect(guard!.alternative!.start).toBeGreaterThan(source.indexOf("otherwise"));
+    expect(source.slice(guard!.alternative!.start, guard!.alternative!.end)).toBe("; otherwise,");
+  });
+
+  it("uses the selected provider cue's boundary provenance without naming its vocabulary", () => {
+    const original = getAdviceLocaleAdapter("en");
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: {
+        ...original.medicationConditions!,
+        boundaries: {
+          ...original.medicationConditions!.boundaries,
+          alternative: /(?:[,;]\s*|\s+)\balternatively\b(?:\s*[:,])?/iu,
+          noDoseConsequent: /(?:[,;]\s*|\s+)\balternatively\b\s*[:,]?\s+hold\b/iu
+        }
+      } });
+      const terminal = parseMedicationGuard("Take 1 tablet daily unless instructed alternatively, take with food");
+      expect(terminal?.text).toBe("unless instructed alternatively");
+      expect(terminal?.alternative).toBeUndefined();
+      const branch = parseMedicationGuard("Take 1 tablet daily if pulse < 60; alternatively, hold");
+      expect(branch?.otherwiseHold).toBe(true);
+      expect(branch?.condition).toMatchObject({ kind: "measurement", name: "pulse", operation: "lt", value: 60 });
+    } finally {
+      registerAdviceLocaleAdapter(original);
+    }
+  });
+});
