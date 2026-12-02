@@ -402,7 +402,6 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
       countMax: r.countMax,
       frequency: r.frequency ?? annotations?.frequency,
       frequencyMax: r.frequencyMax,
-      ...(annotations?.frequencyWithinDay ? { frequencyWithinDay: true as const } : {}),
       period: r.period,
       periodMax: r.periodMax,
       // Wire literals and enum members have the same bounded period codes.
@@ -433,6 +432,7 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
       endOffset: measureFromWire(native.endOffset ?? bridged?.endOffset),
       provenance: t.repeat ? record(t.repeat) : undefined,
     };
+    if (annotations?.frequencyWithinDay) out.recurrence.frequencyWithinDay = true;
     if (annotations?.sharedCount) out.recurrence.sharedCount = annotations.sharedCount;
   }
   return out;
