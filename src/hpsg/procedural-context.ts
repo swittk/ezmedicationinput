@@ -404,12 +404,13 @@ export function sourceRangeAttachmentClass(
   // This is one selected use of the existing preparation, including its
   // complete local Time argument, rather than a second STAT administration.
   if (isPreparedMedicationUse(context, enclosing)) {
-    // Only the prepared use's Immediate is local. A separately selected clock
-    // remains the administration's time, without introducing a second dose.
+    // Only Immediate is local to the prepared use. Each separately selected
+    // Time remains an administration event, including coordinated clocks and
+    // event daughters that precede or follow the local Immediate argument.
     if (enclosing.args.some(arg => arg.span && !isImmediateTime(context, arg) &&
-        start <= arg.span.start && end === arg.span.end &&
-        enclosing!.args.every(other => other === arg || !other.span || other.span.end <= start)))
-      return "administration";
+        start <= arg.span.start && end === arg.span.end) &&
+        enclosing.args.every(arg => !arg.span || arg.span.end <= start || arg.span.start >= end ||
+          !isImmediateTime(context, arg))) return "administration";
     return "procedure";
   }
   // A trailing Time on a measured preparation belongs to the medication's

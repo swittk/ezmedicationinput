@@ -10228,3 +10228,125 @@ describe("complete registered dose-slot nominals", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("prepared use keeps independent timing and governed material", () => {
+  const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    eventClock: { ACM: "08:00" },
+    frequencyDefaults: { byCode: { QD: ["09:00"], BID: ["08:00", "20:00"] },
+      byFrequency: { "freq:1/d": ["09:00"], "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    { source: "Dissolve 1 tablet in water and drink immediately before breakfast daily",
+      when: EventTiming["Before Breakfast"], frequency: 1, clocks: ["08:00"] },
+    { source: "Dissolve 1 tablet in water and drink immediately before meals daily",
+      when: EventTiming["Before Meal"], frequency: 1, clocks: ["09:00"], eventClock: { AC: "09:00" } },
+    { source: "Dissolve 1 tablet in water and drink immediately after meals BID",
+      when: EventTiming["After Meal"], frequency: 2, clocks: ["08:00", "20:00"],
+      eventClock: { CM: "08:00", CV: "20:00" } },
+    { source: "Dissolve 1 tablet in water and drink immediately at 08:00 and 20:00",
+      frequency: 2, clocks: ["08:00", "20:00"] },
+    { source: "Dissolve 1 tablet in water and drink at 10 am immediately daily",
+      frequency: 1, clocks: ["10:00"] },
+    { source: "Dissolve 1 tablet in water and drink immediately at 10 am daily",
+      frequency: 1, clocks: ["10:00"] },
+    { source: "ละลาย 1 เม็ดในน้ำ แล้วดื่มทันทีก่อนอาหารเช้า วันละครั้ง",
+      when: EventTiming["Before Breakfast"], frequency: 1, clocks: ["08:00"] },
+    { source: "ละลาย 1 เม็ดในน้ำ แล้วดื่มทันที เวลา 08:00 และ 20:00",
+      frequency: 2, clocks: ["08:00", "20:00"] }
+  ])("keeps one prepared dose with local Immediate and authored cadence: $source", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    const timing = { ...query, eventClock: fixture.eventClock ?? query.eventClock };
+    const expected = ["2027-01-01", "2027-01-02"].flatMap(day =>
+      fixture.clocks.map(clock => day + "T" + clock + ":00+00:00"));
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.timing?.repeat?.when ?? []).not.toContain(EventTiming.Immediate);
+      expect(row.timing?.repeat?.offset).toBeUndefined();
+      if (fixture.when) expect(row.timing?.repeat?.when).toContain(fixture.when);
+      else expect(row.timing?.repeat?.timeOfDay).toEqual(fixture.clocks.map(clock => clock + ":00"));
+      expect(nextDueDoses(input, { ...timing, limit: expected.length })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: fixture.frequency * 2, unit: "tab" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/\bimmediately\b/giu) ?? []).toHaveLength(1);
+      expect(th.match(/ทันที/gu) ?? []).toHaveLength(1);
+      expect(th).not.toMatch(/ก่อนทันที|หลังทันที/u);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("retains an actually authored Immediate event qualifier without a preparation", () => {
+    const source = "Take 1 tablet immediately before breakfast daily";
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.timing?.repeat).toMatchObject({ when: [EventTiming["Before Breakfast"]], offset: 0 });
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    { source: "Apply 1 drop after washing with soap to right eye BID", site: "right eye", preparation: "washing with soap" },
+    { source: "Apply 1 drop after washing with water to left eye BID", site: "left eye", preparation: "washing with water" },
+    { source: "Apply 1 drop after cleaning with saline in left eye BID", site: "left eye", preparation: "cleaning with saline" }
+  ])("keeps the governed material separate from the medication target: $source", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.route?.coding).toContainEqual(expect.objectContaining({ code: "54485002" }));
+      expect(row.site?.text?.toLowerCase()).toContain(fixture.site);
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4, unit: "drop" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.toLowerCase().split(fixture.preparation)).toHaveLength(2);
+      expect(en).not.toMatch(/take with|orally/iu);
+      expect(th).not.toMatch(/รับประทาน\s*พร้อม/u);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("preserves an uncoded selected target after a governed material complement", () => {
+    const source = "Apply 1 pump after washing with soap to both shoulders only daily";
+    const parsed = parseBatch(source, { siteCodeMap: {
+      shoulders: { text: "shoulders", i18n: { th: "ไหล่ทั้งสองข้าง" } }
+    } });
+    const original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.site?.text).toContain("shoulders");
+      expect(row.site?.coding).toBeUndefined();
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "pump" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.toLowerCase().split("washing with soap")).toHaveLength(2);
+      expect(en).not.toMatch(/take with|orally/iu);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ไหล่ทั้งสองข้าง");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

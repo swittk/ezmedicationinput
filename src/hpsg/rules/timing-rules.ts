@@ -2097,7 +2097,8 @@ function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSig
   const relationToken = context.tokens[start + 1];
   if (!immediate || !relationToken || context.state.consumed.has(immediate.index) ||
       context.state.consumed.has(relationToken.index) ||
-      EVENT_TIMING_TOKENS[normalizeTokenLower(immediate)] !== EventTiming.Immediate) {
+      EVENT_TIMING_TOKENS[normalizeTokenLower(immediate)] !== EventTiming.Immediate ||
+      sourceRangeAttachmentClass(context, immediate.sourceStart, immediate.sourceEnd) === "procedure") {
     return undefined;
   }
   const relation = mealRelationFromToken(normalizeTokenLower(relationToken));
@@ -2222,7 +2223,8 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
     const offsetStart = coordinated?.next ?? start + 1 + resolvedEvent.length;
     const immediate = context.tokens[offsetStart];
     if (immediate && !context.state.consumed.has(immediate.index) &&
-        EVENT_TIMING_TOKENS[normalizeTokenLower(immediate)] === EventTiming.Immediate) {
+        EVENT_TIMING_TOKENS[normalizeTokenLower(immediate)] === EventTiming.Immediate &&
+        sourceRangeAttachmentClass(context, immediate.sourceStart, immediate.sourceEnd) !== "procedure") {
       const tokens = [relationToken, ...eventTokens, immediate];
       return [lexicalSign({
         type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.immediate",

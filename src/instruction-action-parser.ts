@@ -784,6 +784,19 @@ function timeArgumentsFromParts(
   const member = members[0];
   if (!member) return undefined;
   const bounds = semanticArgumentBounds(parts, member.start, Math.min(member.end, singleEnd));
+  // A clock and the existing Immediate adverb remain separate Time daughters
+  // in either order. The clock's governor cannot qualify the local Immediate.
+  const clock = parseClockAt(parts, bounds.start, bounds.endExclusive);
+  const clockEnd = bounds.start + (clock?.tokens.length ?? 0);
+  const immediate = clock && eventTimingExpressionAt(parts, clockEnd);
+  if (immediate?.timing === EventTiming.Immediate && clockEnd + immediate.length === bounds.endExclusive) {
+    const clockArgument = clockArgumentFromParts(parts, bounds.start, clockEnd, input)!;
+    const local = timeArgumentFromParts(parts, clockEnd, bounds.endExclusive, input, true, options, true)!;
+    return [
+      { ...clockArgument, relation, span: rangeFor(parts, bounds.start, clockEnd, offset) },
+      { ...local, span: rangeFor(parts, clockEnd, bounds.endExclusive, offset) }
+    ];
+  }
   const single = timeArgumentFromParts(parts, bounds.start, bounds.endExclusive,
     input, complete, options, nominalComplement) ??
     (relationHasGrammarFeature(relation, "activityFallback")
@@ -2550,7 +2563,7 @@ function buildActionFrame(
   if (nextTimes) {
     const bounds = semanticArgumentBounds(parts, temporalIndex + 1, temporalEnd);
     const first = parts[bounds.start], last = parts[bounds.endExclusive - 1];
-    for (const time of nextTimes) pushArgument(args, { ...time, relation: time.relation ?? temporalRelation,
+    for (const time of nextTimes) pushArgument(args, { ...time,
       span: time.span ?? (first && last ? { start: offset + first.sourceStart, end: offset + last.sourceEnd } : undefined)
     });
   } else if (courseCompanion?.conceptId &&
@@ -2623,7 +2636,10 @@ function buildActionFrame(
     relationTimes.some(arg => arg.relation !== relationTimes[0].relation);
   // Each later temporal daughter retains its own governor. It cannot replace
   // the relation already selected for the head's first complement.
-  const frameRelation = coordinatedActivities || parsed.ownsFrameRelation || parsed.tailRelationIndex === relIndex ? undefined
+  const independentlyGovernedTimes = args.length > 1 && args.every(arg => arg.role === AdviceArgumentRole.Time) &&
+    args.some(arg => arg.relation) && args.some(arg => !arg.relation);
+  const frameRelation = coordinatedActivities || independentlyGovernedTimes ||
+    parsed.ownsFrameRelation || parsed.tailRelationIndex === relIndex ? undefined
     : relation ?? secondaryActivityRelation;
   if (definition.argumentParser === "preposed-duration" &&
       !args.some((arg) => arg.role === AdviceArgumentRole.Duration)) {
@@ -3283,6 +3299,10 @@ function actionTailIsRegimenModifier(
       const clock = parseClockToken(parts[cursor + 1], cursor + 2 < index ? parts[cursor + 2] : undefined);
       if (clock && clock.tokens.length === index - cursor - 1) return true;
     }
+    if (!negatedAction && relationHasGrammarFeature(relation, "timeComplement")) {
+      const times = timeArgumentsFromParts(parts, cursor + 1, index, input, 0, relation, index, options, false, true);
+      if (times?.length && times.every(argument => argument.role === AdviceArgumentRole.Time)) return true;
+    }
     // These valences already select a complete medium/destination nominal,
     // including source-backed names and qualitative amounts. Its following
     // recognized cadence is not part of that nominal merely for lacking a code.
@@ -3641,7 +3661,10 @@ export function parseInstructionActionProgram(
           // It cannot become an unregistered procedural activity boundary.
           const knownTime = resolveMedicationInstructionConcept(
             canonicalTokenRange(parts, index, complementEnd), options)?.role === AdviceArgumentRole.Time;
-          if (!knownActivity && !knownTime &&
+          const materialComplement = following >= 0 &&
+            relationHasGrammarFeature(actionArgumentRelation(key(parts[following])), "accompanimentComplement") &&
+            !eventTimingExpressionAt(parts, following + 1);
+          if (!knownTime && (!knownActivity || materialComplement) &&
               parseQuantityArgument(parts, argumentStart, index, sourceText, baseOffset, options)?.quantity) {
             end = index;
             break;
