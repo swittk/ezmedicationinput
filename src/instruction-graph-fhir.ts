@@ -1,5 +1,5 @@
 import { equalStructuredValues } from "./stable-structure";
-import { DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, QUANTITY_OPERATOR_SOURCE_URL, quantityCodingForWire, quantityFromWire, quantityPrimitiveForR5, simpleQuantityForR5 } from "./fhir-quantity-operator";
+import { DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, QUANTITY_OPERATOR_SOURCE_URL, quantityCodingForWire, quantityFromWire, quantityAnnotationExtensions, quantityPrimitiveForR5, simpleQuantityForR5 } from "./fhir-quantity-operator";
 import {
   AdviceArgument,
   AdviceArgumentRole,
@@ -127,7 +127,7 @@ function addFieldSources(parts: FhirExtension[], sources: FhirExtension[] | unde
   if (!sources?.length) return;
   const activeFields = parts.length;
   let codingIndex = 0;
-  for (const source of sources ?? []) {
+  for (const source of quantityAnnotationExtensions(sources, "r5")) {
     // Uninterpreted repeated components retain their own occurrence; they do
     // not annotate the first independently understood component.
     if (source.url === "component" || source.url === "predicateComponent") { parts.push(source); continue; }
@@ -334,7 +334,7 @@ export function buildActionExtension(frame: AdviceFrame): FhirExtension {
   for (const argument of frame.args) nested.push(buildArgumentExtension(argument));
   add(nested, sourceRelation);
   let fieldSources: FhirExtension[] | undefined;
-  if (frame.sourceExtensions) for (const field of frame.sourceExtensions) {
+  if (frame.sourceExtensions) for (const field of quantityAnnotationExtensions(frame.sourceExtensions, "r5")) {
     if (field.url === "sourceText") {
       const { valueString: _sourceText, ...annotations } = field;
       nested[sourceTextIndex] = { ...annotations, ...(frame.sourceText ? { valueString: frame.sourceText } : {}) };
@@ -404,7 +404,7 @@ export function buildInstructionGraphExtension(
     add(ownership, valueInteger("doseActionIndex", graph.primaryOwnership.dose?.actionIndex));
     add(ownership, valueInteger("doseArgumentIndex", graph.primaryOwnership.dose?.argumentIndex));
     const activeFields = ownership.length;
-    for (const field of graph.primaryOwnership.sourceExtensions ?? []) {
+    for (const field of quantityAnnotationExtensions(graph.primaryOwnership.sourceExtensions ?? [], "r5")) {
       let index = -1;
       for (let i = 0; i < activeFields; i++) if (ownership[i].url === field.url) { index = i; break; }
       if (index >= 0) ownership[index] = { ...field, ...ownership[index] };
@@ -467,7 +467,7 @@ export function buildInstructionGraphExtension(
       extension: opaqueNested });
   }
   let fieldSources: FhirExtension[] | undefined;
-  if (graph.sourceExtensions) for (const field of graph.sourceExtensions) {
+  if (graph.sourceExtensions) for (const field of quantityAnnotationExtensions(graph.sourceExtensions, "r5")) {
     if (field.url === "sourceText") {
       const { valueString: _sourceText, ...annotations } = field;
       const current = { ...annotations, ...(graph.sourceText ? { valueString: graph.sourceText } : {}) };

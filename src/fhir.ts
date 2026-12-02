@@ -1,7 +1,8 @@
 import { resolveCourseLanguage } from "./i18n";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
-import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
+import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding, matchesMedicationInstructionMethodDisplay } from "./instruction-action-terminology";
+import { codingSystemWithSnomedDefault } from "./snomed";
 import {
   setDosageCondition, setDosageExcludedDates, setDosageExcludedWeekdays, attachQualifiedR5Details,
   getDosageCondition, getDosageCalendarDayCondition, getDosageExcludedDates, getDosageExcludedWeekdays,
@@ -94,7 +95,7 @@ import {
 import { objectValues } from "./utils/object";
 import { arrayIncludes } from "./utils/array";
 import { equalStructuredValues } from "./stable-structure";
-import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
+import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
 
 /** Known modifier: an independent cadence is restricted by unresolved cycle days. */
 export const CYCLE_DAY_ELIGIBILITY_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility";
@@ -1205,8 +1206,9 @@ function codeableConceptTranslationI18n(
 /** Convert one coded reason without deciding whether its caller enables PRN. */
 function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): CanonicalPrnReasonExpr {
   const coding = selectFirstCodingWithCode(concept);
-  const defaultDef = coding?.code
-    ? findPrnReasonDefinitionByCoding(coding.system ?? SNOMED_SYSTEM, coding.code)
+  const system = codingSystemWithSnomedDefault(coding);
+  const defaultDef = coding?.code && system !== undefined
+    ? findPrnReasonDefinitionByCoding(system, coding.code)
     : undefined;
   const authoredDefinition = concept.text ? resolveSymptomDefinition(concept.text) : undefined;
   // A focus label is only a fallback for the same complete registered text.
@@ -1225,6 +1227,7 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
         code: coding.code,
         display: coding.display,
         system: coding.system,
+        _system: quantityPrimitiveForR5(coding._system),
         extension: cloneExtensions(coding.extension),
         _display: clonePrimitiveElement(coding._display),
         i18n: i18n.display
@@ -1674,7 +1677,8 @@ export function serializeCanonicalContext(
               : clonePrimitiveElement(reason.coding._display);
           concept.coding = [
             {
-              system: reason.coding.system ?? SNOMED_SYSTEM,
+              system: codingSystemWithSnomedDefault(reason.coding),
+              ...(reason.coding._system ? { _system: reason.coding._system } : {}),
               code: reason.coding.code,
               display: reason.coding.display,
               ...(displayElement ? { _display: displayElement } : {}),
@@ -2114,11 +2118,11 @@ export function toFhir(state: ParserState): FhirDosage {
 /** Recover local FHIR Timing.code.text only when it is a recognizable
  * abbreviation, not arbitrary prose. Coding identities always take priority.
  */
-const TIMING_ABBREVIATION_TEXT = /^(?:C|BID|TID|QID|QD|QOD|AM|PM|QAM|QPM|QHS|BLD|BED|WK|MO|Q\d+(?:MIN|H|HR|D|WK|W|MO|Y))$/iu;
+const TIMING_ABBREVIATION_TEXT = /^(?:C|BID|TID|QID|QD|QOD|AM|PM|QAM|QPM|QHS|BLD|BED|WK|MO)$/iu;
 function timingCodeFromFhir(dosage: FhirDosage, coding: FhirCoding | undefined): string | undefined {
   if (coding) return isPreviewTimingCoding(coding) ? timingCodeMeaning(coding) : undefined;
   const raw = dosage.timing?.code?.text?.trim();
-  return raw && TIMING_ABBREVIATION_TEXT.test(raw) ? raw.toUpperCase() : undefined;
+  return raw && (TIMING_ABBREVIATION_TEXT.test(raw) || isCompactIntervalTimingCode(raw)) ? raw.toUpperCase() : undefined;
 }
 
 function timingTextFromFhir(dosage: FhirDosage, coding: FhirCoding | undefined): string | undefined {
@@ -2203,6 +2207,7 @@ export function deserializeCanonicalContext(
     }, options);
     const authoredText = dosage.method?.text;
     const compatibleText = authoredText && (!action || action.display === authoredText ||
+      matchesMedicationInstructionMethodDisplay(action, methodCoding, authoredText) ||
       resolveMedicationInstructionActionForMethod({ text: authoredText }, options)?.code === action.code);
     const methodText = compatibleText ? authoredText : action?.display ?? authoredText ?? methodCoding?.display ??
       dosage.method?.coding?.find(coding => coding.display)?.display;

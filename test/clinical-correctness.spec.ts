@@ -1607,7 +1607,9 @@ describe("HPSG count cardinal semantics", () => {
         expect(JSON.stringify(input)).toContain(countPhrase);
         // The whole active instruction must contain only the authored dose;
         // unresolved occurrence-count wording may follow as retained directions.
-        expect(formatSig(input, "long", { locale: "en" }).split(". ", 1)[0]).toBe(activeInstruction);
+        const preview = formatSig(input, "long", { locale: "en" });
+        expect(preview.split(". ", 1)[0]).toBe(activeInstruction);
+        expect(preview).toContain(countPhrase);
         expect(JSON.stringify(input)).toBe(before);
       });
 
@@ -4853,8 +4855,12 @@ describe("whole-course R5 sequence restoration", () => {
       const before = structuredClone(input), projected = projectCanonicalCourse(importCanonicalCourse(input));
       expect(projected.fhir.map(row => row.sequence)).toEqual(active);
       // An independent strict consumer groups only the active sequence fields.
-      const plain = projected.fhir.map(row => ({ sequence: row.sequence, doseAndRate: row.doseAndRate }));
-      expect(importCanonicalCourse(plain).stages.map(stage => stage.administrations.map(a => a.amounts![0].quantity!.value))).toEqual(groups);
+      const strict = toFhirR5Dosages(projected.fhirNext);
+      expect(strict.map(row => row.sequence)).toEqual(active);
+      for (const rows of [projected.fhir, strict]) {
+        const plain = rows.map(row => ({ sequence: row.sequence, doseAndRate: row.doseAndRate }));
+        expect(importCanonicalCourse(plain).stages.map(stage => stage.administrations.map(a => a.amounts![0].quantity!.value))).toEqual(groups);
+      }
       for (const row of projected.fhir) {
         const original = rows.find(value => value.id === row.id)!;
         expect(row.text).toBe(original.text);

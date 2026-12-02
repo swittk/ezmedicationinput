@@ -6,7 +6,7 @@ import { resolveSymptomDefinition } from "../../symptom-terminology";
 import { inferMedicationLocale } from "../../locale-detection";
 import { getBodySiteText } from "../../body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "../../snomed-postcoordination";
-import { SNOMED_SYSTEM } from "../../snomed";
+import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../../snomed";
 import { joinLocalizedList, normalizeLoosePhraseKey } from "../../utils/text";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, routeCodeFromDisplayText, retainedRouteDisplayText } from "../../locales/course/en";
 import type { CourseLanguage } from "../../localization";
@@ -747,10 +747,10 @@ function realizeGeneratedPrnReasonEnglish(
   locale = "en", continuingSite?: RenderedBodySite
 ): string | undefined {
   const coding = reason.coding;
-  const system = coding?.system ?? SNOMED_SYSTEM;
+  const system = codingSystemWithSnomedDefault(coding);
   const findingSite = system === SNOMED_SYSTEM ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
   if (!reason.spatialRelation && !findingSite && localizedText) return localizedText;
-  const definition = (coding?.code ? findPrnReasonDefinitionByCoding(system, findingSite?.focusCode ?? coding.code) : undefined) ??
+  const definition = (coding?.code && system !== undefined ? findPrnReasonDefinitionByCoding(system, findingSite?.focusCode ?? coding.code) : undefined) ??
     (reason.text ? resolveSymptomDefinition(reason.text) : undefined);
   const display = definition?.text ?? definition?.coding?.display;
   const wording = resolveLocatedPrnWording(reason, localizedText);

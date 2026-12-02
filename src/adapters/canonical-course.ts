@@ -1468,7 +1468,10 @@ function unitKeyPart(value: string | undefined): string {
 }
 function maximumUnitKey(quantity: CanonicalMeasure): string | undefined {
   return quantity.system && quantity.code
-    ? "c" + unitKeyPart(quantity.system) + unitKeyPart(quantityUnitIdentityCode(quantity))
+    ? "c" + unitKeyPart(quantity.system) + unitKeyPart(quantityUnitIdentityCode(quantity)) +
+      // UCUM unity may carry a registered presentation; keep its grouping
+      // consistent with the shared quantity comparison owner.
+      (quantity.system === "http://unitsofmeasure.org" ? unitKeyPart(getQuantityComparisonUnit(quantity)) : "")
     : quantity.unit !== undefined || !quantity.system && !quantity.code
       ? "u" + unitKeyPart(quantity.system) + unitKeyPart(quantity.code) + unitKeyPart(quantity.unit)
       : undefined;

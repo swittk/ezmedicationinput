@@ -10515,3 +10515,195 @@ describe("fresh graph amount primitive quantity annotations", () => {
     expect(JSON.stringify(marker)).toBe(before);
   });
 });
+
+
+describe("fresh FHIR boundary identities and retained annotations", () => {
+  const ucum = "http://unitsofmeasure.org";
+  const snomed = "http://snomed.info/sct";
+  const unknown = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };
+
+  for (const scope of ["administration", "lifetime"] as const) it.each([undefined, "tablet", "drop"])(
+    "keeps the " + scope + " unity ceiling distinct for presentation %s", unit => {
+    const quantities = [
+      { value: 4, system: ucum, code: "1" },
+      { value: 6, unit: "tablet", system: ucum, code: "1" },
+      { value: 8, unit: "drop", system: ucum, code: "1" }
+    ];
+    for (const limits of [quantities, [...quantities].reverse()]) {
+      const input: FhirR6DosageInstruction = { step: [{ component: [{
+        doseAndRate: [{ doseQuantity: { value: 2, system: ucum, code: "1", ...(unit ? { unit } : {}) } }],
+        safety: { doseLimit: limits.map(valueQuantity => ({ scope, valueQuantity })) }
+      }] }] };
+      const before = JSON.stringify(input);
+      const expected = quantities.find(quantity => quantity.unit === unit);
+      for (const rows of [toFhirR5Dosages(input), projectCanonicalCourse(importCanonicalCourse(input)).fhir]) {
+        expect(scope === "administration" ? rows[0].maxDosePerAdministration : rows[0].maxDosePerLifetime).toEqual(expected);
+        expect(toDosageDetails(rows).step[0].component[0].safety?.doseLimit).toEqual(input.step[0].component[0].safety?.doseLimit);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each(["unknown", "omitted", "eq", "ne"] as const)(
+    "preserves a Boolean condition with %s operation meaning", operation => {
+    const condition: NonNullable<FhirR6Dosage["condition"]>[number] = {
+      code: { coding: [{ system: "http://hl7.org/fhir/CodeSystem/dosage-condition-code", code: "problem-presents" }] },
+      details: { text: "nausea" }, valueBoolean: true,
+      ...(operation === "unknown" ? { _operation: unknown } :
+        operation === "omitted" ? {} : { operation, _operation: { id: "authored-operation" } })
+    };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      condition: [condition], doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    }] }] };
+    const before = JSON.stringify(input);
+    for (const source of [input, toFhirR5Dosages(input)]) {
+      const native = importCanonicalCourse(source), member = native.stages[0].administrations[0];
+      if (operation === "unknown") {
+        expect(member.predicate).toEqual({ kind: "text", text: "nausea" });
+        expect(evaluateMedicationCondition(member.predicate!, { nausea: true })).toBeUndefined();
+      } else {
+        expect(member.predicate).toMatchObject({ kind: "state", name: "nausea", expected: operation !== "ne" });
+        expect(evaluateMedicationCondition(member.predicate!, { nausea: true })).toBe(operation !== "ne");
+      }
+      expect(member.amounts[0].quantity).toEqual({ value: 1, unit: "tab" });
+      expect(projectCanonicalCourse(native).fhirNext.step[0].component[0].condition).toEqual([condition]);
+    }
+    expect(JSON.stringify(input)).toBe(before);
+  });
+
+  it.each(["Rinse or wash", "Wash", "Inject", undefined])(
+    "retains compatible registered method label and translations for %s", text => {
+    const primitive = mergeTranslationPrimitiveElement(undefined, { th: "ล้างตามคำแนะนำ" });
+    const method = { ...(text ? { text } : {}), _text: primitive,
+      coding: [{ system: snomed, code: "785900008", display: "Rinse or wash" }] };
+    const row: FhirDosage = { method, doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }] };
+    const before = JSON.stringify(row), clause = canonicalFromFhir(row);
+    expect(clause.method?.text).toBe(text === "Rinse or wash" ? text : "Wash");
+    expect(clause.method?._text).toEqual(text === "Inject" ? undefined : primitive);
+    expect(toDosageDetails([row]).step[0].component[0].method).toEqual(method);
+    const rendered = formatSig(row, "long", { locale: "th", realizationMode: "normalized",
+      i18n: { formatLong(context) {
+        return getPrimitiveTranslation(context.clause.method?._text, "th") ?? "No compatible translation";
+      } } });
+    expect(rendered).toBe(text === "Inject" ? "No compatible translation" : "ล้างตามคำแนะนำ");
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it("respects a configured method display without accepting a conflicting supplied display", () => {
+    const options = { instructionActionMap: { cleanse: {
+      code: "clinic-cleanse", semanticClass: "cleanse" as const, display: "Cleanse",
+      administrationMethod: { system: "urn:clinic:method", code: "irrigate", display: "Flush or cleanse" }
+    } } };
+    for (const text of ["Flush or cleanse", "Inject"]) {
+      const primitive = mergeTranslationPrimitiveElement(undefined, { th: "ทำความสะอาดตามแผน" });
+      const row: FhirDosage = { method: { text, _text: primitive,
+        coding: [{ system: "urn:clinic:method", code: "irrigate", display: text }] },
+        doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }] };
+      const clause = canonicalFromFhir(row, options);
+      expect(clause.method?.text).toBe(text === "Inject" ? "Cleanse" : text);
+      expect(clause.method?._text).toEqual(text === "Inject" ? undefined : primitive);
+    }
+  });
+
+  it.each([
+    ["Q1.5H", "every 90 minutes", "ทุก 90 นาที"],
+    ["Q36-48H", "every 36 to 48 hours", "ทุก 36 ถึง 48 ชั่วโมง"],
+    ["Q6H", "every 6 hours", "ทุก 6 ชั่วโมง"]
+  ] as const)("keeps the complete text-only %s cadence in public import previews", (text, english, thai) => {
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { code: { text } } };
+    const before = JSON.stringify(row);
+    for (const input of [row, importCanonicalCourse(row), toDosageDetails([row])]) {
+      for (const [locale, cadence] of [["en", english], ["th", thai]]) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).split(cadence)).toHaveLength(2);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].timing).toEqual(row.timing);
+    }
+    expect(fromFhirDosage(row, { locale: "en", realizationMode: "normalized" }).longText.split(english)).toHaveLength(2);
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it("keeps structured recurrence authoritative beside compact or opaque timing text", () => {
+    for (const text of ["Q1.5H", "after the clinic review"]) {
+      const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { code: { text }, repeat: { frequency: 1, period: 6, periodUnit: FhirPeriodUnit.Hour } } };
+      const rendered = formatSig(row, "long", { locale: "en", realizationMode: "normalized" });
+      expect(rendered.split("every 6 hours")).toHaveLength(2);
+      expect(rendered).not.toContain("90 minutes");
+      if (text === "after the clinic review") expect(rendered).toContain(text);
+      expect(projectCanonicalCourse(importCanonicalCourse(row)).fhir[0].timing).toEqual(row.timing);
+    }
+  });
+
+  for (const approximate of [false, true]) it.each(["argument", "action", "graph"] as const)(
+    "converts retained %s Quantity child annotations at the public graph codec, approximate=" + approximate, owner => {
+    const annotation: FhirR6Extension = { url: "urn:clinic:measurement",
+      valueQuantity: { value: 2, ...(approximate ? { comparator: "~" as const } : {}),
+        system: ucum, code: "mg", _value: { id: "authored-measure" } } };
+    const argument: FhirR6Extension = { url: "argument", extension: [
+      { url: "role", valueCode: "material" }, { url: "text", valueString: "water" },
+      ...(owner === "argument" ? [annotation] : [])
+    ] };
+    const action: FhirR6Extension = { url: "action", extension: [
+      { url: "predicateLemma", valueString: "rinse" }, { url: "predicateDisplay", valueString: "Rinse" },
+      { url: "spanStart", valueInteger: 0 }, { url: "spanEnd", valueInteger: 5 },
+      { url: "sourceText", valueString: "Rinse" }, { url: "force", valueCode: AdviceForce.Instruction },
+      argument, ...(owner === "action" ? [annotation] : [])
+    ] };
+    const input: FhirR6Extension = { url: MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL,
+      extension: [action, ...(owner === "graph" ? [annotation] : [])] };
+    const before = JSON.stringify(input), decoded = parseInstructionGraphExtension([input])!;
+    const output = buildInstructionGraphExtension(decoded)!;
+    const actionOutput = output.extension!.find(child => child.url === "action")!;
+    const children = owner === "graph" ? output.extension! : owner === "action" ? actionOutput.extension! :
+      actionOutput.extension!.find(child => child.url === "argument")!.extension!;
+    const retained = children.find(child => child.url === annotation.url)!;
+    expect(retained.valueQuantity?.comparator).toBeUndefined();
+    expect(getEmaQuantityComparator(retained.valueQuantity)).toBe(approximate ? "~" : undefined);
+    expect(quantityAnnotationExtensions([retained], "r6")[0]).toEqual(annotation);
+    if (!approximate) expect(retained).toBe(annotation);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+
+  it("retains authored PRN wording when its Coding namespace is unknown", () => {
+    const reason = { text: "nausea after travel", _text: mergeTranslationPrimitiveElement(undefined, { th: "คลื่นไส้หลังเดินทาง" }),
+      coding: [{ code: "22253000", _system: unknown }] };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      asNeeded: true, asNeededFor: [reason], doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    }] }] };
+    for (const source of [input, importCanonicalCourse(input), toFhirR5Dosages(input)]) {
+      expect(formatSig(source, "long", { locale: "en", realizationMode: "normalized" })).toContain(reason.text);
+      expect(formatSig(source, "long", { locale: "th", realizationMode: "normalized" })).toContain("คลื่นไส้หลังเดินทาง");
+      expect(projectCanonicalCourse(importCanonicalCourse(source)).fhirNext.step[0].component[0].asNeededFor).toEqual([reason]);
+    }
+  });
+
+  it.each(["unknown", "explicit", "legacy"] as const)(
+    "retains the %s PRN namespace without inventing its condition", namespace => {
+    const coding = { code: "22253000", ...(namespace === "explicit" ? { system: snomed } :
+      namespace === "unknown" ? { _system: unknown } : {}) };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      asNeeded: true, asNeededFor: [{ coding: [coding] }],
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    }] }] };
+    const before = JSON.stringify(input), native = importCanonicalCourse(input);
+    for (const source of [input, native, toFhirR5Dosages(input)]) {
+      for (const locale of ["en", "th"]) {
+        const rendered = formatSig(source, "long", { locale, realizationMode: "normalized" });
+        if (locale === "en") expect(rendered).toContain("as needed");
+        else if (namespace === "unknown") expect(rendered).toContain("เมื่อจำเป็น");
+        if (namespace === "unknown") expect(rendered).not.toMatch(/pain|ปวด/iu);
+        else expect(rendered).toContain(locale === "en" ? "pain" : "ปวด");
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(source)).fhirNext.step[0].component[0].asNeededFor)
+        .toEqual([{ coding: [coding] }]);
+    }
+    const clause = canonicalFromFhir(toFhirR5Dosages(input)[0]);
+    expect(clause.prn?.reason?.coding?._system).toEqual(namespace === "unknown" ? unknown : undefined);
+    if (namespace === "unknown") {
+      expect(clause.prn?.reason?.i18n).toBeUndefined();
+      expect(canonicalToFhir(clause).asNeededFor?.[0].coding?.[0]._system).toEqual(unknown);
+      expect(canonicalToFhir(clause).asNeededFor?.[0].coding?.[0].system).toBeUndefined();
+    }
+    expect(JSON.stringify(input)).toBe(before);
+  });
+});

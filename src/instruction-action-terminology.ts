@@ -540,6 +540,18 @@ export function selectMedicationInstructionMethodCoding<TCoding extends FhirR6Co
   return recognized ?? fallback ?? displayFallback;
 }
 
+/** An exact registered method label is compatible only with its supplied identity. */
+export function matchesMedicationInstructionMethodDisplay(
+  definition: MedicationInstructionActionDefinition, coding: FhirR6Coding | undefined, text: string
+): boolean {
+  if (!coding?.code) return false;
+  const surface = normalizeActionSurface(text);
+  const matches = (candidate: FhirCoding | undefined) => Boolean(candidate?.display &&
+    sameMethodCoding(candidate, coding) && normalizeActionSurface(candidate.display) === surface);
+  return matches(definition.administrationMethod) || matches(definition.coding) ||
+    Boolean(definition.externalCodings?.some(matches));
+}
+
 /** Keep compatible authored verbs (Drink and Swallow share a method), while
  * a recognized edited code replaces an incompatible retained verb. */
 export function resolveMedicationInstructionActionForMethod(
@@ -561,7 +573,8 @@ export function resolveMedicationInstructionActionForMethod(
     const surface = normalizeActionSurface(method.text);
     // An exact configured display is a coded label, not a qualified phrase or
     // a new parser alias. Keep its selected identity for locale realization.
-    if (surface === normalizeActionSurface(coded.display)) return coded;
+    if (surface === normalizeActionSurface(coded.display) ||
+        matchesMedicationInstructionMethodDisplay(coded, coding, method.text)) return coded;
     let end = surface.indexOf(" ");
     // Joined scripts use the registered locale boundary policy and the same
     // declared aliases. No language literals or second action vocabulary.

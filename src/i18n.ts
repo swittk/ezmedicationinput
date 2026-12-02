@@ -3,7 +3,7 @@ import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, for
 import { bodySiteCodingTargetCount, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
-import { SNOMED_SYSTEM } from "./snomed";
+import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { joinLocalizedList } from "./utils/text";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
 import type { CourseLanguage } from "./localization";
@@ -1933,7 +1933,8 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, sharedSite?: Tha
   const translated = reasonTranslation || reason.coding?.i18n?.th?.trim();
   let text = sourceIsThai ? sourceText : translated ?? sourceText;
   const coding = reason.coding;
-  const findingSite = (coding?.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM
+  const system = codingSystemWithSnomedDefault(coding);
+  const findingSite = system === SNOMED_SYSTEM
     ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
   const wording = resolveLocatedPrnWording(reason, text);
   let composedWording = false;
@@ -1950,11 +1951,8 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, sharedSite?: Tha
   if (wording?.coversSpatialRelation) return text;
   const authoredQualifier = sourceText && !resolveSymptomDefinition(sourceText) &&
     !wording?.symptom;
-  if (coding?.code && !composedWording) {
-    const definition = findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(
-      coding.system ?? "http://snomed.info/sct",
-      coding.code
-    );
+  if (coding?.code && system !== undefined && !composedWording) {
+    const definition = findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(system, coding.code);
     if (sourceIsThai) {
       const normalizeSurface = (value: string | undefined) =>
         value?.trim().toLowerCase().replace(/\s+/g, " ");

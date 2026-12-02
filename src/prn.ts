@@ -12,7 +12,7 @@ import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { getBodySiteRelationRealization, getRelationLocaleLexemeAliases, normalizeBodySiteRelation } from "./relation-terminology";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
-import { SNOMED_SYSTEM } from "./snomed";
+import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 
 
 export function getCanonicalPrnReasonText(reason: CanonicalPrnReasonExpr | undefined): string | undefined {
@@ -122,13 +122,13 @@ export function resolveLocatedPrnWording(
 ): LocatedPrnWording | undefined {
   if (!text) return undefined;
   const coding = reason.coding;
-  const finding = (coding?.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM
+  const finding = codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
     ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
   const targetCoding = finding ? { system: SNOMED_SYSTEM, code: finding.siteCode }
     : reason.spatialRelation?.targetCoding;
-  if (!targetCoding?.code || (targetCoding.system ?? SNOMED_SYSTEM) !== SNOMED_SYSTEM) return undefined;
+  if (!targetCoding?.code || codingSystemWithSnomedDefault(targetCoding) !== SNOMED_SYSTEM) return undefined;
   const focusCode = finding?.focusCode ?? coding?.code;
-  const focusSystem = coding?.system ?? SNOMED_SYSTEM;
+  const focusSystem = codingSystemWithSnomedDefault(coding);
   const locale = inferMedicationLocale(text, "en");
   const adapter = getInstructionActionLocaleAdapter(locale);
   const separator = localeRealizationProfile(locale).tokenSeparator;
