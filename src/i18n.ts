@@ -1591,12 +1591,17 @@ function formatSiteThai(
   const resolvedSite = text ? resolveBodySitePhrase(text, undefined, {
     allowTerminalModifierInheritance: true
   }) : undefined;
+  const count = clause.site?.administrationTargetCount;
+  // The spatial renderer already proves when the complete visible site is
+  // the spatial relation itself, rather than an independent primary nominal.
+  const renderedMeaning: ThaiRenderedSiteMeaning | undefined = wording ??
+    (count !== undefined && count > 1 && clause.site?.spatialRelation ? {} : undefined);
   const structuralTranslation =
     clause.site?.spatialRelation ||
     resolvedSite?.features.qualifier ||
     resolvedSite?.nominalModifiers?.some(word => BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word))
       ? (text
-        ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, wording)
+        ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
         : translateSpatialSiteThai(undefined, clause.site?.spatialRelation))
       : undefined;
   const authoredTranslation = clause.site?.i18n?.th ?? clause.site?.coding?.i18n?.th;
@@ -1611,7 +1616,7 @@ function formatSiteThai(
   const perTarget = perTargetSiteThai(clause);
   const translated = perTarget ?? structuralTranslation ??
     selectedTranslation ?? (text
-      ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, wording)
+      ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
       : translateSpatialSiteThai(undefined, clause.site?.spatialRelation)) ?? codingCode;
   if (!translated) {
     return undefined;
@@ -1628,12 +1633,12 @@ function formatSiteThai(
       ? resolvedSite : resolveBodySitePhrase(translated);
     wording.coding = resolvedWording?.features.kind === "locative" ? undefined : resolvedWording?.coding;
   }
-  const count = clause.site?.administrationTargetCount;
-  // Without a primary site, multiplicity belongs to the realized spatial
-  // target. An independently authored primary site keeps its own count scope.
-  const spatialTarget = count !== undefined && count > 1 && !text && clause.site?.spatialRelation
+  // An omitted primary site or one realized wholly as the spatial relation
+  // uses the target's multiplicity. Independent primary wording keeps its scope.
+  const spatialTarget = count !== undefined && count > 1 && clause.site?.spatialRelation &&
+      (!text || !perTarget && renderedMeaning?.spatialRelation)
     ? resolveBodySiteSpatialTargetText(clause.site.spatialRelation) : undefined;
-  const countedSite = resolvedSite ?? (spatialTarget ? resolveBodySitePhrase(spatialTarget) : undefined);
+  const countedSite = spatialTarget ? resolveBodySitePhrase(spatialTarget) : resolvedSite;
   const intrinsicCount = count !== undefined && count > 1
     ? bodySiteCodingTargetCount(countedSite?.coding) : undefined;
   const definitionCount = countedSite?.definition?.administrationTargetCount ?? intrinsicCount;

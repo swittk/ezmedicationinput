@@ -3085,3 +3085,62 @@ describe("selected procedural ownership before fallback", () => {
     expect(shared.longText).toBe("Wash affected area; then apply a thin layer twice daily to the affected area.");
   });
 });
+
+describe("S36 complete spatial wording count scope", () => {
+  const fixtures = [
+    { target: "both eyes", relation: "around", unit: "drop", code: "40638003",
+      thai: "รอบตาทั้งสองข้าง", count: 2, perTarget: false },
+    { target: "both knees", relation: "around", unit: "pump", code: undefined,
+      thai: "รอบเข่าทั้งสองข้าง", count: 2, perTarget: false },
+    { target: "both heels", relation: "around", unit: "pump", code: undefined,
+      thai: "รอบส้นเท้าทั้งสองข้าง", count: 2, perTarget: true },
+    { target: "both heels", relation: "around", unit: "g", code: undefined,
+      thai: "รอบส้นเท้าทั้งสองข้าง", count: 2, perTarget: false },
+    { target: "both knees", relation: "behind", unit: "pump", code: undefined,
+      thai: "ด้านหลังเข่าทั้งสองข้าง", count: 2, perTarget: false },
+    { target: "both eyes", relation: "around", unit: "drop", code: "40638003",
+      thai: "รอบตาทั้งสองข้าง", count: 3, perTarget: true }
+  ];
+  it.each(fixtures)("uses the actual spatial target for $relation $target, $unit, count $count", fixture => {
+    const text = fixture.relation + " " + fixture.target;
+    const relation = { relationText: fixture.relation, targetText: fixture.target,
+      ...(fixture.code ? { targetCoding: { system: SNOMED, code: fixture.code } } : {}) };
+    const concept = { text, extension: [
+      { url: "urn:ezmedicationinput:body-site-administration-target-count", valueInteger: fixture.count },
+      buildBodySiteSpatialRelationExtension(relation)!
+    ] };
+    const doseAndRate = [{ doseQuantity: { value: 1, unit: fixture.unit } }];
+    const route = { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] };
+    const timing = { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } };
+    const r5 = { doseAndRate, route, timing, site: concept };
+    const r6 = wire({ doseAndRate, route, timing, site: { concept } });
+    for (const input of [r5, r6, importCanonicalCourse(r5), importCanonicalCourse(r6)]) {
+      for (const style of ["short", "long"] as const) {
+        const en = normalized(input, "en", style), th = normalized(input, "th", style);
+        expect(en).toContain(text);
+        expect(th).toContain(fixture.thai);
+        expect(en.includes("per administration target")).toBe(fixture.perTarget);
+        expect(th.includes("แต่ละจุด")).toBe(fixture.perTarget);
+        expect(en.includes("across " + fixture.count + " sites")).toBe(fixture.count !== 2);
+        expect(th.includes("รวม " + fixture.count + " จุด")).toBe(fixture.count !== 2);
+      }
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(projected.fhir[0].site).toEqual(concept);
+      expect(projected.fhirNext.step[0].component[0].site).toEqual({ concept });
+    }
+  });
+  it.each(fixtures.slice(0, 4))("preserves parsed spatial source wording: $target, $unit", fixture => {
+    const source = "Apply 1 " + fixture.unit + " " + fixture.relation + " " + fixture.target + " daily";
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses[0].site?.spatialRelation)
+      .toMatchObject({ relationText: fixture.relation, targetText: fixture.target });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      for (const style of ["short", "long"] as const) {
+        expect(normalized(input, "en", style)).toContain(fixture.relation + " " + fixture.target);
+        const th = normalized(input, "th", style);
+        expect(th).toContain(fixture.thai);
+        expect(th).not.toContain("รวม 2 จุด");
+      }
+    }
+  });
+});
