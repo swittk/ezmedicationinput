@@ -2,7 +2,7 @@ import { buildAdditionalInstructionFramesFromCoding, matchComposedAdviceCodings,
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
 import { deserializeCanonicalContext, parserStateFromFhir, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, TIMING_EVENT_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL } from "../src/fhir";
 import { courseFromR6 } from "../src/adapters/canonical-course";
-import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type CanonicalInstructionGraph, type CanonicalAdditionalInstructionExpr, type FhirExtension, type MedicationCondition, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
+import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type CanonicalSigClause, type CanonicalInstructionGraph, type CanonicalAdditionalInstructionExpr, type FhirExtension, type MedicationCondition, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
 import { describe, expect, it } from "vitest";
 import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/index";
@@ -6235,9 +6235,9 @@ describe("independent primary graph rendering owners", () => {
     ["Rinse mouth", "with water", "before breakfast", "water", AdviceRelation.With, AdviceRelation.Before,
       undefined, "Rinse mouth with water before breakfast.", "บ้วนปากด้วยน้ำก่อนอาหารเช้า."],
     ["Rinse the mouth", "with water", "before breakfast", "water", AdviceRelation.With, AdviceRelation.Before,
-      undefined, "Rinse the mouth with water before breakfast.", "ล้างmouthด้วยน้ำก่อนอาหารเช้า."],
+      undefined, "Rinse the mouth with water before breakfast.", "ล้างปากด้วยน้ำก่อนอาหารเช้า."],
     ["Rinse the mouth", "without mouthwash", "before breakfast", "mouthwash", AdviceRelation.Without, AdviceRelation.Before,
-      undefined, "Rinse the mouth without mouthwash before breakfast.", "ล้างmouthโดยไม่ใช้mouthwashก่อนอาหารเช้า."],
+      undefined, "Rinse the mouth without mouthwash before breakfast.", "ล้างปากโดยไม่ใช้mouthwashก่อนอาหารเช้า."],
     ["Gargle", "with 10 mL water", "after breakfast", "water", AdviceRelation.With, AdviceRelation.After,
       10, "Gargle with 10 mL water after breakfast.", "กลั้วคอด้วย10 มิลลิลิตรน้ำหลังอาหารเช้า."],
     ["Rinse mouth", "without mouthwash", "before breakfast", "mouthwash", AdviceRelation.Without, AdviceRelation.Before,
@@ -6324,7 +6324,8 @@ describe("independent primary graph rendering owners", () => {
     for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext])
       for (const locale of ["en", "th"]) {
         const before = JSON.stringify(input), text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain(source.startsWith("Wash") ? locale === "en" ? "face" : "ใบหน้า" : "mouth");
+        expect(text).toContain(source.startsWith("Wash") ? locale === "en" ? "face" : "ใบหน้า" :
+          locale === "en" ? "mouth" : "ปาก");
         expect(text.match(/(?:^|[^0-9:])0?8:00(?::00)?(?:\s*am\b|(?![0-9:]|\s*[ap]m\b))/giu)).toHaveLength(1);
         if (siteOn) expect(text).toMatch(locale === "en" ? /on (?:the )?face/u : /บนใบหน้า/u);
         else expect(text).not.toMatch(locale === "en" ? /(?:Wash|Rinse) on /u : /ล้าง(?:บน|บริเวณ)/u);
@@ -6350,7 +6351,7 @@ describe("independent primary graph rendering owners", () => {
         const before = JSON.stringify(input);
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         if (locale === "en") expect(text).toMatch(/^Rinse (?:the )?mouth(?:[ .])/u);
-        else expect(text).toContain("mouth");
+        else expect(text).toContain("ปาก");
         expect(text).not.toMatch(locale === "en" ? /Rinse on /u : /ล้าง(?:บน|บริเวณ)/u);
         if (times[0] === "08:00:00") {
           expect(text.match(/(?:^|[^0-9:])0?8:00(?::00)?(?:\s*am\b|(?![0-9:]|\s*[ap]m\b))/giu)).toHaveLength(1);
@@ -6421,7 +6422,7 @@ describe("independent primary graph rendering owners", () => {
           const complete = locale === "en"
             ? /^Do not rinse (?:the )?mouth with (?:mouthwash|water) at 08:00(?::00)?\.$/u
             : material === "mouthwash" ? /^ห้ามบ้วนปากด้วยmouthwash เวลา 08:00(?::00)?\.$/u
-              : /^ห้ามล้างmouthด้วยน้ำ เวลา 08:00(?::00)?\.$/u;
+              : /^ห้ามล้างปากด้วยน้ำ เวลา 08:00(?::00)?\.$/u;
           expect(text).toMatch(complete);
         } else expect(text.match(locale === "en" ? /10 mL/gu : /10 มิลลิลิตร/gu)).toHaveLength(1);
         expect(JSON.stringify(input)).toBe(before);
@@ -11246,5 +11247,121 @@ describe("selected activity ownership with medication action aliases", () => {
     ["Wash hands before applying to skin behind an unrecognized landmark apply 1 g to skin", ["wash", "apply", "apply"]]
   ] as const)("keeps independently licensed administration boundaries: %s", (source, heads) => {
     expect(parseInstructionActions(source).map(action => action.predicate.lemma)).toEqual(heads);
+  });
+});
+
+
+describe("occlusive technique material and recipient ownership", () => {
+  it.each([
+    ["Apply ointment then cover without an occlusive dressing", false, undefined],
+    ["Apply ointment to the left knee then cover the right knee with an occlusive dressing", false, "right"],
+    ["Apply ointment to the left knee then cover the left knee with an occlusive dressing", true, "left"],
+    ["Apply ointment to the left knee then cover with an occlusive dressing", true, undefined]
+  ] as const)("keeps the actual Cover relation and recipient: %s", (source, technique, recipient) => {
+    const parsed = parsePublicSig(source);
+    // Exercise native and JSON-fresh parser-produced wire representations.
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const projection = projectCanonicalCourse(importCanonicalCourse(input));
+      for (const row of [projection.fhir[0], projection.fhirNext.step![0].component[0]]) {
+        expect(row.route?.coding?.some(coding => coding.code === "OCDRESTA") ?? false).toBe(technique);
+        expect(row.method?.coding?.some(coding => coding.code === "447056002") ?? false).toBe(technique);
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (recipient) {
+        expect(en.toLowerCase()).toContain("cover the " + recipient + " knee with an occlusive dressing");
+        expect(th).toContain("ปิดคลุมเข่า" + (recipient === "right" ? "ขวา" : "ซ้าย") + "ด้วยแผ่นปิดแบบทึบ");
+      } else if (!technique) {
+        expect(en).toContain("without an occlusive dressing");
+        expect(th).toContain("โดยไม่ใช้แผ่นปิดแบบทึบ");
+      }
+    }
+  });
+
+  const selected = (site: CanonicalSigClause["site"], recipient: AdviceArgument): CanonicalSigClause => ({
+    ...parsePublicSig("Apply ointment").meta.canonical.clauses[0],
+    method: { coding: { code: "738991002", system: "http://snomed.info/sct" } }, site,
+    instructionGraph: { sourceText: "", actions: [{
+      force: AdviceForce.Sequence, predicate: { lemma: "cover", realizer: "object-amount-material" },
+      span: { start: 0, end: 0 }, sourceText: "", relation: AdviceRelation.With,
+      args: [recipient, { role: AdviceArgumentRole.Material, text: "occlusive dressing",
+        conceptId: "occlusive_dressing", i18n: { en: "an occlusive dressing", th: "แผ่นปิดแบบทึบ" } }]
+    }] }
+  });
+  const knee = { text: "left knee", coding: { system: "http://snomed.info/sct", code: "82169009" } };
+  const kneeRecipient: AdviceArgument = { role: AdviceArgumentRole.Site, text: "the left knee",
+    coding: { system: "http://snomed.info/sct", code: "82169009" } };
+
+  it.each([
+    ["same selected anatomy", knee, kneeRecipient, true],
+    ["legacy omitted namespace", knee, { ...kneeRecipient, coding: { code: "82169009" } }, true],
+    ["different namespace", knee, { ...kneeRecipient,
+      coding: { system: "urn:caller:anatomy", code: "82169009" } }, false],
+    ["unknown namespace", knee, { ...kneeRecipient,
+      coding: { code: "82169009", _system: { id: "unknown-system" } } }, false],
+    ["no administration recipient", undefined, kneeRecipient, false],
+    ["different finer anatomy", { text: "upper left eyelid", coding: { code: "8966001" } },
+      { role: AdviceArgumentRole.Site, text: "lower left eyelid", coding: { code: "8966001" } }, false],
+    ["same finer anatomy", { text: "upper left eyelid", coding: { code: "8966001" } },
+      { role: AdviceArgumentRole.Site, text: "upper left eyelid", coding: { code: "8966001" } }, true]
+  ] as const)("requires complete recipient agreement for %s", (_name, site, recipient, expected) => {
+    expect(Boolean(instructionGraphAdministrationTechnique(selected(site, recipient)))).toBe(expected);
+  });
+
+  it("does not promote an unrelated method namespace", () => {
+    const clause = selected(knee, kneeRecipient);
+    clause.method!.coding!.system = "urn:caller:method";
+    expect(instructionGraphAdministrationTechnique(clause)).toBeUndefined();
+  });
+
+  it.each([
+    [AdviceRelation.Before, AdviceRelation.With, false],
+    [AdviceRelation.Without, AdviceRelation.With, true],
+    [AdviceRelation.With, AdviceRelation.Without, false],
+    [AdviceRelation.Without, undefined, false]
+  ] as const)("uses Material %s/%s attachment independently of the frame", (frameRelation, relation, expected) => {
+    const clause = selected(knee, kneeRecipient);
+    const action = clause.instructionGraph!.actions[0];
+    action.relation = frameRelation;
+    action.args[1].relation = relation;
+    expect(Boolean(instructionGraphAdministrationTechnique(clause))).toBe(expected);
+  });
+
+  it("retains a fresh typed Cover Site together with its amount and material in both locales", () => {
+    const frame = selected(knee, kneeRecipient).instructionGraph!.actions[0];
+    frame.args.push({ role: AdviceArgumentRole.Amount, text: "2 layers",
+      quantity: { value: 2, unit: "layers" }, i18n: { en: "2 layers", th: "2 ชั้น" } });
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({
+      sourceText: "", sourceLocale: "en", actions: [frame]
+    })!] };
+    const before = JSON.stringify(row);
+    for (const input of [row, toDosageDetails([row]), importCanonicalCourse(row)]) {
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.toLowerCase()).toContain("cover the left knee 2 layers with an occlusive dressing");
+      // An unregistered authored unit remains intact in the other locale.
+      expect(th).toContain("ปิดคลุมเข่าซ้าย 2 layersด้วยแผ่นปิดแบบทึบ");
+    }
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it("retains the complete authored spatial Site ahead of its broader normalized label", () => {
+    const frame = selected(knee, { role: AdviceArgumentRole.Site, text: "behind the left ear",
+      normalized: "left ear", coding: { system: "http://snomed.info/sct", code: "89644007" } })
+      .instructionGraph!.actions[0];
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension({
+      sourceText: "", sourceLocale: "en", actions: [frame]
+    })!] };
+    for (const input of [row, toDosageDetails([row]), importCanonicalCourse(row)]) {
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("ปิดคลุมด้านหลังหูซ้ายด้วยแผ่นปิดแบบทึบ");
+    }
+  });
+
+  it("keeps a selected Site translation ahead of registered anatomical wording", () => {
+    const frame = selected(knee, { ...kneeRecipient, i18n: { th: "บริเวณเข่าซ้ายตามที่ระบุ" } })
+      .instructionGraph!.actions[0];
+    expect(realizeInstructionAction(frame, "th")).toContain("ปิดคลุมบริเวณเข่าซ้ายตามที่ระบุด้วยแผ่นปิดแบบทึบ");
   });
 });

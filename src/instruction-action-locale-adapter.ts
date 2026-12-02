@@ -264,9 +264,14 @@ function thaiAccompanimentRelation(relation: AdviceRelation, locale: string): st
       : localizeAdviceRelation(relation, locale, "complement") ?? relation;
 }
 
+/** The selected material owns its attachment independently of other complements. */
+export function instructionFrameMaterialRelation(frame: AdviceFrame, material?: AdviceArgument): AdviceRelation {
+  return (material ?? frame.args.find(arg => arg.role === AdviceArgumentRole.Material))?.relation ??
+    (relationHasSemanticClass(frame.relation, "accompaniment") ? frame.relation! : AdviceRelation.With);
+}
+
 function materialRelation(c: InstructionActionRealizationInput): AdviceRelation {
-  return c.frame.args.find(arg => arg.role === AdviceArgumentRole.Material)?.relation ??
-    (relationHasSemanticClass(c.frame.relation, "accompaniment") ? c.frame.relation! : AdviceRelation.With);
+  return instructionFrameMaterialRelation(c.frame);
 }
 
 function renderThaiAccompaniment(c: InstructionActionRealizationInput): string {
@@ -600,7 +605,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       return `${c.label}${manner}${elapsed}${substance}${result}`;
     }
     case "object-amount-material": {
-      const object = c.theme ?? c.container;
+      const object = siteRelationObject(c);
       const relation = c.material ? materialRelation(c) : undefined;
       const lead = relation && (localizeAdviceRelation(relation, c.locale, "complement") ?? relation);
       return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${lead} ${c.material}` : ""}`;
@@ -762,7 +767,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return `${c.label}${manner}${elapsed}${substance}${result}`;
     }
     case "object-amount-material": {
-      const object = c.theme ?? c.container;
+      const object = siteRelationObject(c);
       const lead = c.material ? thaiAccompanimentRelation(materialRelation(c), c.locale) : undefined;
       return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? `${lead}${thaiAsciiSeparated(c.material)}` : ""}`;
     }

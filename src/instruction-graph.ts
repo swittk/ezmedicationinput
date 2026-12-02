@@ -12,6 +12,11 @@ import {
   isStockAdditionalInstructionWording
 } from "./advice";
 import { stripBodySiteSourceLead } from "./body-site-context-terminology";
+import { resolveBodySitePhrase } from "./body-site-grammar";
+import { getBodySiteText } from "./body-site-lookup";
+import { normalizeAdministrationTargetCount } from "./body-site-target";
+import { sameBodySiteSpatialRelation } from "./body-site-spatial";
+import { codingSystemWithSnomedDefault } from "./snomed";
 import { lexInput } from "./lexer/lex";
 import { normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
@@ -22,6 +27,7 @@ import {
   getInstructionActionLocaleAdapter,
   instructionArgumentNeedsAuthoredDirections,
   instructionSiteRelation,
+  instructionFrameMaterialRelation,
   instructionActionDefinitionForRealization,
   realizeTimeArgument,
   localizedWeekdayArgument,
@@ -1488,6 +1494,27 @@ function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
   } };
 }
 
+/** An explicit procedure recipient must agree with the administration's
+ * complete anatomy; a shared broad code cannot erase a finer authored target. */
+function techniqueRecipientMatches(arg: AdviceArgument, site: CanonicalSigClause["site"]): boolean {
+  if (!site || arg.relation && !relationHasSemanticClass(arg.relation, "locative")) return false;
+  if (arg.coding?.code && site.coding?.code) {
+    const system = codingSystemWithSnomedDefault(arg.coding);
+    if (!system || system !== codingSystemWithSnomedDefault(site.coding) ||
+        arg.coding.code !== site.coding.code) return false;
+  }
+  const recipientText = arg.text || arg.normalized || (arg.coding && getBodySiteText(arg.coding));
+  const targetText = site.text || (site.coding && getBodySiteText(site.coding));
+  const recipient = recipientText && resolveBodySitePhrase(recipientText);
+  const target = targetText && resolveBodySitePhrase(targetText);
+  if (!recipient || !target || recipient.canonical !== target.canonical) return false;
+  return normalizeAdministrationTargetCount(arg.administrationTargetCount ??
+      recipient.definition?.administrationTargetCount) ===
+    normalizeAdministrationTargetCount(site.administrationTargetCount ?? target.definition?.administrationTargetCount) &&
+    sameBodySiteSpatialRelation(recipient.spatialRelation, site.spatialRelation ?? target.spatialRelation) &&
+    equalStructuredValues(recipient.restrictions ?? [], site.restrictions ?? target.restrictions ?? []);
+}
+
 /** Select complete administration techniques from the already-composed clause
  * and action program. Interchange only projects these selected codings. */
 export function instructionGraphAdministrationTechnique(
@@ -1503,9 +1530,12 @@ export function instructionGraphAdministrationTechnique(
     !graph.relations?.some(relation => relation.fromActionIndex === undefined && relation.toActionIndex === index &&
       relationHasGrammarFeature(relation.kind, "conditionScope"));
   const occlusiveTopical = clause.route?.code === "6064005" &&
-    clause.method?.coding?.code === "738991002" && actions.some((action, index) =>
+    clause.method?.coding?.code === "738991002" &&
+    codingSystemWithSnomedDefault(clause.method.coding) === SNOMED_SYSTEM && actions.some((action, index) =>
       action.predicate.lemma === "cover" && unqualified(action, index, true) &&
-      action.args.some(arg => arg.conceptId === "occlusive_dressing"));
+      action.args.some(arg => arg.role === AdviceArgumentRole.Material && arg.conceptId === "occlusive_dressing" &&
+        instructionFrameMaterialRelation(action, arg) === AdviceRelation.With) &&
+      action.args.every(arg => arg.role !== AdviceArgumentRole.Site || techniqueRecipientMatches(arg, clause.site)));
   if (occlusiveTopical) return {
     route: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-RouteOfAdministration",
       code: "OCDRESTA", display: "Occlusive dressing technique" }] },
@@ -1614,6 +1644,14 @@ function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = 
   }
   const direct = localizedValue(arg.i18n, locale);
   if (direct) return direct;
+  if (arg.role === AdviceArgumentRole.Site) {
+    // The provider must see the complete authored anatomy, including a finer
+    // spatial target that a retained normalized label or code may not express.
+    const translated = getInstructionActionLocaleAdapter(locale).bodySiteTranslation?.(
+      arg.text || arg.normalized || "",
+      codingSystemWithSnomedDefault(arg.coding) === SNOMED_SYSTEM ? arg.coding?.code : undefined);
+    if (translated) return translated;
+  }
   // Directional governors keep their relation while the locale owns the weekday label.
   if (arg.role === AdviceArgumentRole.Time && arg.normalized && timeRelation &&
       !relationHasGrammarFeature(timeRelation, "directTimeRealization")) {
