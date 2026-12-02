@@ -582,6 +582,10 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
 
 function routeComplementHasSign(context: HpsgClauseContext, start: number): boolean {
   const routes = context.clinicalCache.routeLookahead ??= new Map<number, HpsgSign[]>();
+  // A complete registered route owns its internal words as well as its head.
+  // Reuse the existing lexical proof before admitting a suffix as free advice.
+  for (const signs of routes.values())
+    if (signs.some(sign => sign.span.start <= start && start < sign.span.end)) return true;
   let routeSigns = routes.get(start);
   if (!routeSigns) {
     routeSigns = ROUTE_COMPLEMENT_RULE.match(context, start);
