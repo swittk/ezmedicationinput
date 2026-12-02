@@ -2388,6 +2388,12 @@ describe("clinical Thai directive polarity", () => {
       english: "Should not lie down", supply: 56
     },
     {
+      source: "1 tab PO BID x7d; ไม่ควรจะนอนราบหลังรับประทานยา",
+      fragment: "ไม่ควรจะนอนราบ", lemma: "lie-down", modality: "should",
+      authoredWarning: "ไม่ควรจะนอนราบหลังรับประทานยา",
+      english: "Should not lie down", supply: 14
+    },
+    {
       source: "1 tab PO BID x7d; อย่านอนราบทันทีหลังกินยา",
       fragment: "อย่านอนราบ", lemma: "lie-down", modality: undefined,
       english: "Do not lie down", supply: 14

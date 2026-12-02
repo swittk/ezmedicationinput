@@ -14,6 +14,8 @@ import {
   relationHasSemanticClass
 } from "../../relation-terminology";
 import { composeLocalizedRecords } from "../../localization";
+import { withMedicationSourceI18n } from "../../locale-detection";
+import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
 import { getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionEventRelationAt, isConditionalAdviceFrame, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
@@ -273,7 +275,16 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         // directives retain the complete source wording of all selected daughters.
         if (!instruction.coding?.code) {
           const initial = instruction.text?.charAt(0) ?? text.charAt(0);
-          instruction.text = frame.modality && directiveFrames.length === 1 ? realizeInstructionAction(frame, "en")
+          const sourceI18n = frame.modality && directiveFrames.length === 1 &&
+            frame.polaritySource !== "shared" && sourceTextCoversFrameMeaning(frame)
+            ? withMedicationSourceI18n(text, undefined) : undefined;
+          // A complete source label selected by its language provider keeps
+          // that wording. Generated modal normalization still owns default
+          // labels and frames whose source omits inherited meaning.
+          if (sourceI18n) {
+            instruction.text = text;
+            instruction.i18n = { ...sourceI18n, ...instruction.i18n };
+          } else instruction.text = frame.modality && directiveFrames.length === 1 ? realizeInstructionAction(frame, "en")
             : initial.toLowerCase() === text.charAt(0).toLowerCase()
               ? initial + text.slice(1) : text;
         }
