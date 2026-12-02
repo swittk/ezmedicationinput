@@ -11769,3 +11769,75 @@ describe("negative accompaniment registered clause boundaries", () => {
     }
   });
 });
+
+describe("negative accompaniment calendar and provider boundaries", () => {
+  const query = { orderedAt: "2027-01-03T00:00:00Z", from: "2027-01-03T00:00:00Z", timeZone: "UTC" };
+  const weekdays = ["mon", "tue", "wed", "thu", "fri"];
+  const weekDates = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08"];
+
+  it.each([
+    ["except on Sundays", [...weekdays, "sat"], [...weekDates, "2027-01-09"]],
+    ["except Sundays", [...weekdays, "sat"], [...weekDates, "2027-01-09"]],
+    ["excluding Sundays", [...weekdays, "sat"], [...weekDates, "2027-01-09"]],
+    ["except weekends", weekdays, weekDates]
+  ] as const)("keeps the authored excluded days after a negative accompaniment: %s", (tail, days, dates) => {
+    for (const accompaniment of ["", " without food"]) {
+      const source = "Take 1 tablet daily" + accompaniment + ", " + tail;
+      const parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const rows = projectCanonicalCourse(course).fhir;
+        expect(rows).toHaveLength(1);
+        expect(rows[0].timing?.repeat?.dayOfWeek).toEqual(days);
+        expect(nextDueDoses(input, { ...query, limit: dates.length + 1 }).map(date => date.slice(0, 10)))
+          .toEqual([...dates, "2027-01-11"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: dates.length, unit: "tab" });
+        if (accompaniment) expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toMatch(/Take without food[.;]/u);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  });
+
+  it("uses registered provider condition and calendar cues without selecting a stock language", () => {
+    const locale = "xx", original = getAdviceLocaleAdapter(locale);
+    const tokenCue = /\bsi\b/giu, cue = /\bsalvo\b/giu;
+    try {
+      registerAdviceLocaleAdapter({ ...original, locale, medicationConditions: {
+        ...original.medicationConditions!, tokenCue,
+        calendar: { ...original.medicationConditions!.calendar, cue }
+      } });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        for (const tail of ["si dizzy stop use", "salvo Sundays"]) {
+          const tokens = lexInput("without food, " + tail, { locale });
+          expect(isNegatedEventListSeparator(tokens, tokens.findIndex(token => token.original === ","))).toBe(false);
+        }
+      }
+      const parsed = parsePublicSig("Take 1 tablet daily without food, salvo Sundays", { locale });
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].timing?.repeat?.dayOfWeek)
+          .toEqual([...weekdays, "sat"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 6, unit: "tab" });
+      }
+      expect([tokenCue.lastIndex, cue.lastIndex]).toEqual([0, 0]);
+    } finally { registerAdviceLocaleAdapter({ ...original, locale }); }
+  });
+
+  it.each(["black coffee", "thin liquids", "hot tea", "dairy products"])(
+    "preserves opaque noun wording rather than claiming a condition: %s", tail => {
+      const tokens = lexInput("without food, " + tail);
+      expect(isNegatedEventListSeparator(tokens, tokens.findIndex(token => token.original === ","))).toBe(true);
+      const parsed = parsePublicSig("Take 1 tablet daily without food, " + tail);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toContain("without food, " + tail);
+      }
+    }
+  );
+});

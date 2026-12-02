@@ -138,6 +138,16 @@ export function matchAdviceSiteCoordination(text: string, locale: string): Retur
   return undefined;
 }
 
+/** Clause admission consumes registered lexical cues independently of the
+ * language selected for rendering; registration owns matcher cursor semantics. */
+export function isAdviceConditionCue(text: string): boolean {
+  for (const adapter of ADAPTERS.values()) {
+    const features = adapter.medicationConditions;
+    if (features?.tokenCue.test(text) || features?.calendar.startCue?.test(text)) return true;
+  }
+  return false;
+}
+
 function capitalizeSentence(value: string): string {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
 }

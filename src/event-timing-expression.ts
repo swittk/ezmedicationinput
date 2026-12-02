@@ -1,4 +1,4 @@
-import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
+import { isAdviceConditionCue } from "./advice-locale-adapter";
 import { EVENT_TIMING_TOKENS } from "./maps";
 import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES, EVENT_ARTICLE_TOKENS,
   ACTION_DIRECTIVE_PREFIXES, AS_NEEDED_LEAD_PHRASES, CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
@@ -74,7 +74,7 @@ function isOpaqueAccompanimentWord(
   if (EVENT_TIMING_TOKENS[word] || resolveAdviceRelationSurface(word) ||
       PRN_LEADS.has(word) || MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(word) ||
       CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(word) ||
-      getAdviceLocaleAdapter("en").medicationConditions?.tokenCue.test(word) ||
+      isAdviceConditionCue(word) ||
       coordinationConnectorKind(word) !== "unknown" ||
       sequenceConnectorEnd(tokens, index) !== undefined ||
       resolveMedicationInstructionAction(word) ||
