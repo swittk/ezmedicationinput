@@ -1,6 +1,6 @@
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish } from "./locales/clause/en";
-import { bodySiteCodingTargetCount, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
+import { bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
@@ -1639,14 +1639,12 @@ function formatSiteThai(
       (!text || !perTarget && renderedMeaning?.spatialRelation)
     ? resolveBodySiteSpatialTargetText(clause.site.spatialRelation) : undefined;
   const countedSite = spatialTarget ? resolveBodySitePhrase(spatialTarget) : resolvedSite;
-  const intrinsicCount = count !== undefined && count > 1
-    ? bodySiteCodingTargetCount(countedSite?.coding) : undefined;
-  const definitionCount = countedSite?.definition?.administrationTargetCount ?? intrinsicCount;
-  const needsPerTargetQualifier = count !== undefined && count > 1 && count !== intrinsicCount &&
-    !perTarget && doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit);
-  const scoped = count !== undefined && count > 1 && count !== definitionCount
-    ? translated + " (" + (needsPerTargetQualifier ? "แต่ละจุด; " : "") + words.applicationSites(count) + ")"
-    : needsPerTargetQualifier ? translated + " (แต่ละจุด)" : translated;
+  const scope = count !== undefined && count > 1
+    ? bodySiteTargetScope(count, countedSite,
+      clause.dose?.unitIdentity ?? clause.dose?.unit, Boolean(perTarget)) : undefined;
+  const scoped = scope?.count !== undefined
+    ? translated + " (" + (scope.perTarget ? "แต่ละจุด; " : "") + words.applicationSites(scope.count) + ")"
+    : scope?.perTarget ? translated + " (แต่ละจุด)" : translated;
   const translatedSite = appendSiteRestrictionsThai(clause, scoped);
   if (clause.route?.code === RouteCode["Nasal route"]) {
     return `เข้า${translatedSite}`;

@@ -24,7 +24,7 @@ import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../l
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { bodySiteCodingTargetCount, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "../../body-site-target";
+import { bodySiteTargetScope, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
@@ -828,13 +828,11 @@ function bodySiteTargetScopeSuffix(
 ): string {
   const count = clause.site?.administrationTargetCount;
   if (count === undefined || count <= 1) return "";
-  const intrinsicCount = bodySiteCodingTargetCount(resolvedSite?.coding);
-  const definitionCount = resolvedSite?.definition?.administrationTargetCount ?? intrinsicCount;
-  const needsPerTargetQualifier = !perTargetNoun && count !== intrinsicCount &&
-    doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit);
-  if (count !== definitionCount)
-    return " (" + (needsPerTargetQualifier ? "per administration target; " : "") + words.applicationSites(count) + ")";
-  return needsPerTargetQualifier ? " (per administration target)" : "";
+  const scope = bodySiteTargetScope(count, resolvedSite,
+    clause.dose?.unitIdentity ?? clause.dose?.unit, perTargetNoun);
+  if (scope?.count !== undefined)
+    return " (" + (scope.perTarget ? "per administration target; " : "") + words.applicationSites(scope.count) + ")";
+  return scope?.perTarget ? " (per administration target)" : "";
 }
 
 function formatSite(

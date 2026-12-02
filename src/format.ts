@@ -1,5 +1,5 @@
 import { WORD_FREQUENCIES } from "./maps";
-import { getDoseUnitKind, getQuantityDurationUnit } from "./unit-lexicon";
+import { getQuantityDurationUnit } from "./unit-lexicon";
 
 import type { CourseLanguage } from "./localization";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
@@ -234,11 +234,7 @@ export function standaloneOccurrenceCount(
   return count;
 }
 
-/** Discrete doses distribute across paired targets; metric amounts are totals. */
-export function doseUnitUsesTargetScope(unit: string | undefined): boolean {
-  const kind = getDoseUnitKind(unit);
-  return kind !== undefined && kind !== "metric" && kind !== "biologic_unit";
-}
+export { doseUnitUsesTargetScope } from "./body-site-target";
 
 /** Whether the recurrence supports describing selected days as occurring each month. */
 export function dayOfMonthUsesSingleMonth(schedule: CanonicalScheduleExpr | undefined): boolean {

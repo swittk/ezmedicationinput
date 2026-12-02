@@ -1,6 +1,7 @@
+import { getDoseUnitKind } from "./unit-lexicon";
 import { adviceLocaleAdapterRevision } from "./advice-locale-adapter";
 import { instructionActionLocaleAdapterRevision } from "./instruction-action-locale-adapter";
-import { composeBodySiteNominalModifiers, resolveBodySitePhrase } from "./body-site-grammar";
+import { composeBodySiteNominalModifiers, resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE, SNOMED_CT_LEFT_QUALIFIER_CODE, SNOMED_CT_RIGHT_QUALIFIER_CODE } from "./snomed";
@@ -114,6 +115,29 @@ function bodySiteSelectionIdentity(site: {
 export function bodySiteCodingTargetCount(coding: Pick<FhirCoding, "system" | "code"> | undefined): number | undefined {
   return bodySiteSelectionIdentity({ coding })?.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE
     ? 2 : undefined;
+}
+
+/** Discrete doses distribute across paired targets; metric amounts are totals. */
+export function doseUnitUsesTargetScope(unit: string | undefined): boolean {
+  const kind = getDoseUnitKind(unit);
+  return kind !== undefined && kind !== "metric" && kind !== "biologic_unit";
+}
+
+/** Count qualifiers for the location actually selected by a renderer. The
+ * caller supplies its resolved visible site and existing per-target wording;
+ * independently supplied coding does not replace that wording's identity. */
+export function bodySiteTargetScope(
+  count: number | undefined,
+  resolvedSite: Pick<ResolvedBodySitePhrase, "coding" | "definition"> | undefined,
+  unit: string | undefined,
+  perTargetWording: boolean
+): { count?: number; perTarget: boolean } | undefined {
+  if (count === undefined || count <= 1) return undefined;
+  const intrinsicCount = bodySiteCodingTargetCount(resolvedSite?.coding);
+  const definitionCount = resolvedSite?.definition?.administrationTargetCount ?? intrinsicCount;
+  const perTarget = !perTargetWording && count !== intrinsicCount && doseUnitUsesTargetScope(unit);
+  const explicitCount = count !== definitionCount ? count : undefined;
+  return explicitCount !== undefined || perTarget ? { count: explicitCount, perTarget } : undefined;
 }
 
 function bodySiteSelectionBase(code: string): string {
