@@ -1067,7 +1067,7 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
   for (let index = 0; index < outputSegments.length; index += 1) {
     const segment = outputSegments[index];
     const state = outputStates[index];
-    const groups = findUnparsedTokenGroups(state);
+    const groups = findUnparsedTokenGroups(state, true);
     const recognizedIssues: LintIssue[] = groups.map((group) => {
       const shiftedRange = shiftRange(group.range, segment.start);
       const text = shiftedRange

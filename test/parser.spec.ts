@@ -1411,7 +1411,7 @@ describe("parseSig core scenarios", () => {
     expect(instructionFields).toEqual({ text: "Use caution in storms", coding: undefined });
     expect(instructionExtensions).toHaveLength(1);
     expect(instructionExtensions![0].url).toBe("urn:ezmedicationinput:StructureDefinition:medication-instruction-graph");
-    expect(instructionExtensions![0].extension?.map(child => child.url)).toEqual(["action"]);
+    expect(instructionExtensions![0].extension?.map(child => child.url)).toEqual(["action", "coverage"]);
     const instructionGraph = parseInstructionGraphExtension(instructionExtensions);
     expect(instructionGraph?.actions).toEqual([{
       force: "sequence", relation: AdviceRelation.In,
@@ -1421,13 +1421,17 @@ describe("parseSig core scenarios", () => {
       },
       args: [
         { role: AdviceArgumentRole.Object, text: "caution", normalized: "caution", codings: [] },
-        { role: AdviceArgumentRole.Object, text: "storms", normalized: "storms", codings: [] }
+        { role: AdviceArgumentRole.Object, text: "storms", normalized: "storms", codings: [],
+          relation: AdviceRelation.In, span: { start: 31, end: 37 },
+          sourceRelationCoding: { system: "http://snomed.info/sct", code: "18720000", display: "In" } }
       ],
       span: { start: 16, end: 37 }, sourceText: "use caution in storms", sequenceIndex: 0,
       sourceRelationCoding: { system: "http://snomed.info/sct", code: "18720000", display: "In" }
     }]);
     expect(instructionGraph?.relations).toBeUndefined();
-    expect(instructionGraph?.coverage).toBeUndefined();
+    expect(instructionGraph?.coverage).toEqual({
+      understoodCharacters: 21, opaqueCharacters: 0, ratio: 1, complete: true
+    });
     expect(parseInstructionGraphExtension(result.fhir.extension)?.actions).toEqual(instructionGraph!.actions);
     expect(result.meta.normalized.additionalInstructions).toEqual([
       { text: "Use caution in storms", coding: undefined }

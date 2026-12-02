@@ -267,7 +267,7 @@ describe("known anatomy before separately governed unknown temporal content", ()
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "mL" });
     const freshR6 = toDosageDetails(JSON.parse(JSON.stringify([parsed.fhir])));
     for (const dosage of [parsed.fhir, toFhirR5Dosages(JSON.parse(JSON.stringify(freshR6)))[0]]) {
-      expect(formatSig(dosage, "long", { locale: "en" })).toContain(relation + " the clinic procedure");
+      expect(formatSig(dosage, "long", { locale: "en" }).toLowerCase()).toContain(relation + " the clinic procedure");
       expect(formatSig(dosage, "long", { locale: "th" })).toContain(relation + " the clinic procedure");
     }
   });

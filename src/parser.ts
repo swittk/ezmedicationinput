@@ -444,7 +444,8 @@ function finalizeClause(
 }
 
 export function findUnparsedTokenGroups(
-  state: ParserState
+  state: ParserState,
+  includeOpaque = false
 ): Array<{ tokens: Token[]; range?: TextRange }> {
   const groups: Array<{ tokens: Token[]; range?: TextRange }> = [];
   let current: Token[] = [];
@@ -458,8 +459,15 @@ export function findUnparsedTokenGroups(
     });
     current = [];
   };
+  // Retained opaque instructions have source ownership without understood
+  // meaning. Lint includes their ordered spans in this existing token walk.
+  const opaque = includeOpaque ? state.primaryClause.instructionGraph?.opaqueSpans : undefined;
+  let opaqueIndex = 0;
   for (const token of state.tokens) {
-    if (state.consumed.has(token.index)) {
+    let span = opaque?.[opaqueIndex];
+    while (span && span.end <= token.sourceStart) span = opaque?.[++opaqueIndex];
+    const unresolved = span && span.start <= token.sourceStart && token.sourceEnd <= span.end;
+    if (state.consumed.has(token.index) && !unresolved) {
       flush();
       continue;
     }

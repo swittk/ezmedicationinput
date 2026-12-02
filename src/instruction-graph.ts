@@ -1983,7 +1983,10 @@ function defaultActionAccompaniment(c: ActionRealizationContext, arg: AdviceArgu
     // the medication object, including typed Object and Theme arguments.
     ((arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme ||
       arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Container) &&
-      relationHasSemanticClass(relation, "accompaniment"));
+      relationHasSemanticClass(relation, "accompaniment")) ||
+    // A selected locative nominal keeps its governor without becoming a Site.
+    ((arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
+      relationHasSemanticClass(relation, "locative"));
   if (!materialArgument || !relation ||
       !(relationHasSemanticClass(relation, "accompaniment") || relationHasSemanticClass(relation, "locative") ||
         arg.role === AdviceArgumentRole.MealState && relationHasSemanticClass(relation, "temporal")))
