@@ -198,12 +198,11 @@ function anchoredModifierLeadsToResolvableSite(
 
 function relationIntroducesNonSiteComplement(
   context: HpsgClauseContext,
-  index: number
+  index: number,
+  relations: ReturnType<typeof resolveActionRelationSurfaceCandidates>
 ): boolean {
   const token = context.tokens[index];
-  if (!token) return false;
-  const relations = resolveActionRelationSurfaceCandidates(normalizeTokenLower(token));
-  if (!relations.length) return false;
+  if (!token || !relations.length) return false;
   // A licensed clock complement owns its relation before site collection.
   if (relations.some(relation => relationHasGrammarFeature(relation, "timeComplement"))) {
     const clock = parseClockToken(context.tokens[index + 1], context.tokens[index + 2]);
@@ -690,12 +689,24 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
           bodySiteContext: context.options?.context?.bodySiteContext, allowTerminalModifierInheritance: true
         }, context.limit) : undefined;
     const selectedModifierEnd = modifierNominal && context.tokens[modifierNominal.end - 1].sourceEnd;
+    let temporalBoundary: { phraseLength: number; displayLength: number } | undefined;
     for (let cursor = start + 1; cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
       }
       const candidateLower = normalizeTokenLower(candidate);
+      const relationCandidates = resolveActionRelationSurfaceCandidates(candidateLower);
+      if (!temporalBoundary && displayTokens.length &&
+          relationCandidates.some(relation =>
+            relationHasGrammarFeature(relation, "activityFallback"))) {
+        const prefix = resolveBodySiteLexeme(joinTokenText(displayTokens), context.options?.siteCodeMap, {
+          bodySiteContext: context.options?.context?.bodySiteContext
+        });
+        if (prefix?.coding || prefix?.definition || prefix?.spatialRelation?.targetCoding) {
+          temporalBoundary = { phraseLength: phraseTokens.length, displayLength: displayTokens.length };
+        }
+      }
       if (BODY_SITE_POSTPOSITIVE_MODIFIERS.has(candidateLower) && isMedicationGuardMarker(context, cursor)) break;
       if (
         temporalRelationStarts(context, cursor) ||
@@ -717,7 +728,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         isBodySiteNominalModifier(candidateLower)
       ) && anchoredModifierLeadsToResolvableSite(context, cursor);
       if (
-        (siteBoundary(candidate, context) || relationIntroducesNonSiteComplement(context, cursor)) &&
+        (siteBoundary(candidate, context) || relationIntroducesNonSiteComplement(context, cursor, relationCandidates)) &&
         (isPunctuation(candidateLower) || !siteModifierCanBridgeBoundary) &&
         !(selectedModifier && candidateLower === ",")
       ) {
@@ -759,20 +770,32 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     if (!displayTokens.length) {
       return signs;
     }
-    const rawSourceText = joinTokenText(displayTokens);
-    const isProbe = rawSourceText.includes("{") || rawSourceText.includes("}");
-    const sourceText = rawSourceText
-      .replace(/[{}]/g, "")
-      .replace(/[.,;:!?]+$/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
+    const resolveCollectedSite = () => {
+      const rawSourceText = joinTokenText(displayTokens);
+      const sourceText = rawSourceText.replace(/[{}]/g, "").replace(/[.,;:!?]+$/g, "")
+        .replace(/\s+/g, " ").trim();
+      return {
+        isProbe: rawSourceText.includes("{") || rawSourceText.includes("}"),
+        sourceText,
+        resolved: resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
+          bodySiteContext: context.options?.context?.bodySiteContext,
+          allowTerminalModifierInheritance: true
+        })
+      };
+    };
+    let { sourceText, isProbe, resolved } = resolveCollectedSite();
+    // Complete registered anatomy keeps priority. Otherwise a known anatomical
+    // constituent ends before an independently governed temporal Activity;
+    // its unknown complement remains source owned by the instruction pathway.
+    if (temporalBoundary && !resolved?.coding && !resolved?.definition &&
+        !resolved?.spatialRelation?.targetCoding) {
+      phraseTokens.length = temporalBoundary.phraseLength;
+      displayTokens.length = temporalBoundary.displayLength;
+      ({ sourceText, isProbe, resolved } = resolveCollectedSite());
+    }
     if (NON_SITE_ANCHORED_PHRASES.has(normalizeBodySiteKey(sourceText))) {
       return signs;
     }
-    const resolved = resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
-      bodySiteContext: context.options?.context?.bodySiteContext,
-      allowTerminalModifierInheritance: true
-    });
     const abbreviationCandidate = displayTokens.length === 1
       ? getPrimarySiteMeaningCandidate(displayTokens[0])
       : undefined;
@@ -878,7 +901,13 @@ export function bareSiteHasSign(context: HpsgClauseContext, start: number): bool
     signs = matchBareSite(context, start);
     matches.set(start, signs);
   }
-  return signs.some(sign => Boolean(sign.synsem.valence.site));
+  if (signs.some(sign => Boolean(sign.synsem.valence.site))) return true;
+  // The containing nominal owns its registered article even though the bare
+  // site's source span deliberately starts at the anatomy. Keep an exact
+  // configured article-bearing sign first, and reuse that same cached sign.
+  const token = tokensAvailable(context, start, 1)?.[0];
+  return Boolean(token && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(token)) &&
+    bareSiteHasSign(context, start + 1));
 }
 
 export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {

@@ -249,3 +249,50 @@ describe("body-site preposition grammar", () => {
     expect(parsed.meta.leftoverText).toBeUndefined();
   });
 });
+
+
+describe("known anatomy before separately governed unknown temporal content", () => {
+  it.each(["before", "after"])("retains the known target and complete %s tail without inventing timing", relation => {
+    const source = "Apply 1 mL around anus " + relation + " the clinic procedure BID";
+    const parsed = parseSig(source);
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause.site?.spatialRelation).toMatchObject({
+      relationText: "around", targetText: "anus",
+      targetCoding: { system: SNOMED, code: "181262009" }
+    });
+    expect(clause.site?.text).not.toContain("procedure");
+    expect(clause.additionalInstructions?.some(row => row.text === relation + " the clinic procedure")).toBe(true);
+    expect(clause.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(clause.schedule?.when).toBeUndefined();
+    expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "mL" });
+    const freshR6 = toDosageDetails(JSON.parse(JSON.stringify([parsed.fhir])));
+    for (const dosage of [parsed.fhir, toFhirR5Dosages(JSON.parse(JSON.stringify(freshR6)))[0]]) {
+      expect(formatSig(dosage, "long", { locale: "en" })).toContain(relation + " the clinic procedure");
+      expect(formatSig(dosage, "long", { locale: "th" })).toContain(relation + " the clinic procedure");
+    }
+  });
+
+  it("keeps an exact configured whole target before splitting a temporal-looking nominal", () => {
+    const parsed = parseSig("Apply 1 mL around anus after clinic procedure BID", {
+      siteCodeMap: {
+        "anus after clinic procedure": {
+          text: "anus after clinic procedure",
+          coding: { system: "urn:test:site", code: "complete-selected-target" }
+        }
+      }
+    });
+    const site = parsed.meta.canonical.clauses[0].site;
+    expect(site?.spatialRelation?.targetCoding).toMatchObject({
+      system: "urn:test:site", code: "complete-selected-target"
+    });
+    expect(site?.spatialRelation?.targetText).toBe("anus after clinic procedure");
+    expect(parsed.meta.canonical.clauses[0].additionalInstructions).toBeUndefined();
+  });
+
+  it("does not trim an opaque target merely because it contains a temporal-looking word", () => {
+    const parsed = parseSig("Apply 1 mL around marked zone after clinic procedure BID");
+    expect(parsed.meta.canonical.clauses[0].site?.spatialRelation?.targetText)
+      .toBe("marked zone after clinic procedure");
+    expect(parsed.meta.canonical.clauses[0].site?.spatialRelation?.targetCoding).toBeUndefined();
+  });
+});
