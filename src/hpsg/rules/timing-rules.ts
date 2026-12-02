@@ -126,7 +126,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, lexicalSign } from "../signature";
-import { getProceduralFrames, sourceRangeAttachmentClass } from "../procedural-context";
+import { getProceduralFrames, sourceRangeAttachmentClass, isConditionalAdviceFrame } from "../procedural-context";
 import { listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -3694,6 +3694,7 @@ export function finiteTreatmentPauseAt(
   const definition = frameActionDefinition(frame, context.options);
   if (definition?.semanticClass !== "stop" &&
       definition?.argumentParserConfig?.medicationConditionEffect !== "withhold") return undefined;
+  if (isConditionalAdviceFrame(context, frame)) return undefined;
   const selected = frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Duration
     ? frame.args[0] : undefined;
   let duration: HpsgSign | undefined;

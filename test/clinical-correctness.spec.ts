@@ -7988,3 +7988,27 @@ describe("range and coordinated anatomical modifier ownership", () => {
     }
   );
 });
+
+
+describe("conditional finite pause ownership", () => {
+  it.each([
+    "1 tab PO at 08:00 x7d, then stop for 7 days if dizzy, then 1 tab PO at 08:00 x7d",
+    "1 tab PO at 08:00 x7d; if dizzy, stop for 7 days; then 1 tab PO at 08:00 x7d",
+    "รับประทาน 1 เม็ด วันละครั้ง 7 วัน; ถ้าเวียนศีรษะให้หยุดยา 7 วัน; แล้วรับประทาน 1 เม็ด วันละครั้ง 7 วัน"
+  ])("does not promote a selected conditional Stop to an unconditional phase gap: %s", source => {
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses.some(clause => clause.clinicalAdjuncts?.treatmentPause)).toBe(false);
+    expect(parsed.meta.canonical.clauses.some(clause => clause.schedule?.treatmentStartOffsetDays === 14)).toBe(false);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 1]);
+      expect(members.every(member => !member.asNeeded)).toBe(true);
+      expect(members.some(member => member.syntax?.instructionGraph?.relations?.some(relation =>
+        relation.kind === "if" && member.syntax?.instructionGraph?.actions[relation.toActionIndex]?.predicate.semanticClass === "stop"))).toBe(true);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
