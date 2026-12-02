@@ -1,7 +1,7 @@
 import type { CanonicalSourceSpan } from "./types";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
-import { courseContinuationDurationAt, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES } from "./hpsg/lexical-classes";
+import { courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { classifyArgument, resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
@@ -18,11 +18,13 @@ import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { durationNominalAt, eventOffsetQuantityAt, relatedEventTimingExpression, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, relatedEventTimingExpression, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS } from "./event-timing-expression";
 import {
   maximumDosePerPeriodAt,
+  maximumCountLeadAt,
+  clinicalDurationAt,
   activityEventNominalAt,
   medicationAmountAt,
   compoundDoseUnitAt,
@@ -3306,7 +3308,7 @@ function actionTailIsRegimenModifier(
       /^[,;:]$/u.test(previous.original.trim())) &&
       maximumDosePerPeriodAt({ tokens: parts, options }, index)) return true;
   const timing = !localAmountUnit && Boolean(
-    TIMING_ABBREVIATIONS[token] ||
+    TIMING_ABBREVIATIONS[token] || compactFrequencyParts(token) ||
     WORD_FREQUENCIES[token] ||
     EVENT_TIMING_TOKENS[token] ||
     EVERY_INTERVAL_TOKENS.has(token) ||
@@ -3510,7 +3512,8 @@ function isUnregisteredGovernedActivity(
   return parts[index]?.kind === "WORD" &&
     !ACTION_COORDINATION_CONNECTORS.has(key(parts[index])) && !actionArgumentRelation(key(parts[index])) &&
     relationHasGrammarFeature(resolveActionRelationSurface(key(parts[index - 1])), "activityFallback") &&
-    !eventTimingExpressionAt(parts, index) && explicitDoseLexicalEnd(parts, index, options) === undefined;
+    !eventTimingExpressionAt(parts, index) && !clinicalDurationAt({ tokens: parts, options }, index, true) &&
+    explicitDoseLexicalEnd(parts, index, options) === undefined;
 }
 
 function actionActivityForm(
@@ -3556,6 +3559,19 @@ export function parseInstructionActionProgram(
     let unownedWithout: number | undefined;
     let governedActivity = false;
     for (let index = cursor; index < parts.length; index += 1) {
+      // A complete typed maximum owns its negative lexical lead and amount.
+      // It cannot become an unknown prohibition merely because its head is
+      // not a procedural action; incomplete maxima retain ordinary fallback.
+      if (MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[index]))) {
+        const context = { tokens: parts, options };
+        const head = maximumCountLeadAt(context, index);
+        const maximum = head && (maximumDosePerPeriodAt(context, index, head) ??
+          maximumOccurrenceAt(context, index, head));
+        if (maximum?.headStart === index) {
+          index += maximum.tokens.length - 1;
+          continue;
+        }
+      }
       if (openOpaqueDirective && (/^[;.!?]$/u.test(key(parts[index])) || ACTION_SEQUENCE_MARKERS.has(key(parts[index])))) {
         extendOpaqueDirective(openOpaqueDirective, parts, index, sourceText, baseOffset);
         openOpaqueDirective = undefined;

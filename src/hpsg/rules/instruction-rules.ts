@@ -537,6 +537,7 @@ function isInstructionSeparator(context: HpsgClauseContext, index: number): bool
  * clinical nominal, route and schedule owners retain first refusal. */
 function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: number): boolean {
   const token = context.tokens[start], previous = context.tokens[start - 1];
+  if (token && context.clinicalCache.scheduleTokenIndices?.has(token.index)) return false;
   if (!token || token.kind !== LexKind.Word || token.canonical || token.annotations || !previous ||
       previous.sourceEnd === token.sourceStart &&
         coordinationConnectorKind(normalizeTokenLower(previous)) !== "conjunction") return false;
