@@ -12,7 +12,9 @@ import {
   findAdditionalInstructionDefinitionByCoding,
   matchComposedAdviceCodings,
   parseAdditionalInstructions,
-  realizeAdviceFramesText
+  realizeAdviceFramesText,
+  resolveCompoundAdviceNominalAt,
+  resolveCompoundAdviceNominalEndingAt
 } from "../src/advice";
 import { parseInstructionActions, instructionGraphAdviceAssociation, realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
 import { importCanonicalCourse, projectCanonicalCourse } from "../src/index";
@@ -2656,5 +2658,112 @@ describe("quantified relation source retention", () => {
     expect(instructions[0].frames).toHaveLength(1);
     expect(instructions[0].frames[0]).toMatchObject({ relation: AdviceRelation.After,
       args: [{ role: AdviceArgumentRole.MealState, conceptId: "light_meal" }] });
+  });
+});
+
+describe("registered Thai empty-stomach wording", () => {
+  it("shares exact compound identity across one canonical token and two source tokens", () => {
+    const original = lexInput("empty stomach"), localized = lexInput("ขณะท้องว่าง", { locale: "th" });
+    expect(localized).toHaveLength(1);
+    expect(localized[0].canonical).toBe("empty stomach");
+    for (const tokens of [original, localized]) {
+      expect(resolveCompoundAdviceNominalAt(tokens, 0)).toMatchObject({
+        end: tokens.length, argument: { role: AdviceArgumentRole.MealState, conceptId: "empty_stomach" }
+      });
+      expect(resolveCompoundAdviceNominalEndingAt(tokens, tokens.length)).toMatchObject({
+        start: 0, argument: { role: AdviceArgumentRole.MealState, conceptId: "empty_stomach" }
+      });
+    }
+    for (const canonical of ["clinic empty stomach", "stomach"]) {
+      const unselected = [{ ...localized[0], canonical }];
+      expect(resolveCompoundAdviceNominalAt(unselected, 0)).toBeUndefined();
+      expect(resolveCompoundAdviceNominalEndingAt(unselected, 1)).toBeUndefined();
+    }
+  });
+  const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+  it.each([
+    "รับประทาน 1 เม็ด ขณะท้องว่าง วันละครั้ง",
+    "รับประทาน 1 เม็ด ท้องว่าง วันละครั้ง",
+    "ละลาย 1 เม็ดในน้ำ แล้วดื่มทันทีขณะท้องว่าง วันละครั้ง",
+    "ละลาย 1 เม็ดในน้ำ แล้วดื่มทันที ขณะท้องว่าง วันละครั้ง",
+    "ละลาย 1 เม็ดในน้ำ แล้วดื่มขณะท้องว่างทันที วันละครั้ง"
+  ])("keeps the registered meal state and independent cadence: %s", source => {
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    expect(parseInstructionActions(source).flatMap(frame => frame.args))
+      .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.MealState, conceptId: "empty_stomach" }));
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+      expect(projectCanonicalCourse(course).fhir[0].site).toBeUndefined();
+      expect(nextDueDoses(input, { ...timing, limit: 2 }))
+        .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("empty stomach");
+      expect(en).not.toContain("abdomen");
+      expect(th).toContain("ท้องว่าง");
+      expect(th.split("ท้องว่าง")).toHaveLength(2);
+      if (source.startsWith("ละลาย")) {
+        expect(en).toContain("dissolve");
+        expect(en).toContain("immediately");
+        expect(th).toContain("ละลาย");
+        expect(th).toContain("ทันที");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps a complete caller-selected meal-state interpretation ahead of stock wording", () => {
+    const source = "รับประทาน ขณะท้องว่าง";
+    const options = { instructionConceptMap: {
+      "ขณะท้องว่าง": { code: "clinic-meal-state", display: "Clinic selected meal state",
+        role: AdviceArgumentRole.MealState, i18n: { th: "ข้อความที่คลินิกเลือก" } }
+    } };
+    const before = JSON.stringify(options);
+    const frames = parseInstructionActions(source, 0, options);
+    expect(frames.flatMap(frame => frame.args)).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.MealState, conceptId: "clinic-meal-state",
+      i18n: expect.objectContaining({ th: "ข้อความที่คลินิกเลือก" })
+    }));
+    expect(frames.flatMap(frame => frame.args).some(argument => argument.conceptId === "empty_stomach")).toBe(false);
+    const supplied = parsePublicSig("รับประทาน 1 เม็ด ขณะท้องว่าง วันละครั้ง", options);
+    expect(projectCanonicalCourse(supplied.meta.canonical.course!).fhir.flatMap(row =>
+      row.additionalInstruction ?? []).flatMap(instruction => instruction.coding ?? [])
+      .some(coding => coding.code === "717154004")).toBe(false);
+    expect(JSON.stringify(options)).toBe(before);
+  });
+
+  it("keeps a complete provider nominal ahead of contained local Time and MealState", () => {
+    const text = "ทันทีขณะท้องว่าง", source = "ดื่ม" + text;
+    const options = { instructionConceptMap: { [text]: {
+      code: "clinic-mixture", display: "Clinic mixture", role: AdviceArgumentRole.Substance,
+      i18n: { th: "ส่วนผสมที่คลินิกเลือก" }
+    } } };
+    const original = JSON.stringify(options), frames = parseInstructionActions(source, 0, options);
+    expect(frames.flatMap(frame => frame.args)).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Substance, conceptId: "clinic-mixture", text
+    }));
+    expect(frames.flatMap(frame => frame.args).some(argument =>
+      argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.MealState)).toBe(false);
+    expect(JSON.stringify(options)).toBe(original);
+  });
+
+  it("keeps ordinary abdominal anatomy as an administration site", () => {
+    const source = "ทา 1 กรัมที่หน้าท้อง วันละครั้ง";
+    const parsed = parsePublicSig(source);
+    expect(projectCanonicalCourse(parsed.meta.canonical.course!).fhir[0].site?.coding?.[0]?.code).toBe("302553009");
+    expect(parseInstructionActions(source).flatMap(frame => frame.args)
+      .some(argument => argument.role === AdviceArgumentRole.MealState)).toBe(false);
+    expect(parsed.meta.canonical.course?.instruction).toBe(source);
   });
 });

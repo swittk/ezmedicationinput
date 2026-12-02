@@ -1411,12 +1411,24 @@ export function resolveAdviceNominalArgument(surface: string, sourceText = surfa
   const concept = findExactConcept(withoutNominalArticle(normalized));
   if (concept) {
     if (STYLE_SEMANTIC_CLASSES.has(concept.semanticClass ?? "")) return undefined;
-    return createArgument(mapSemanticClassToRole(concept.semanticClass),
+    const argument = createArgument(mapSemanticClassToRole(concept.semanticClass),
       sourceText, normalized, concept.conceptId);
+    const relation = parseAdviceRelation(concept.implicitRelation);
+    if (relation) argument.relation = relation;
+    return argument;
   }
   return symptomAdviceArgument(normalized, sourceText);
 }
 
+
+/** A locale may select one canonical token for a complete declared compound. */
+function canonicalCompoundAdviceNominal(
+  token: Pick<LexToken, "canonical"> | undefined
+): AdviceArgument | undefined {
+  if (!token?.canonical || token.canonical.indexOf(" ") < 0) return undefined;
+  const surface = normalizeAdditionalInstructionKey(token.canonical);
+  return CONCEPTS_BY_SURFACE[surface] ? resolveAdviceNominalArgument(surface) : undefined;
+}
 
 /** A complete compound nominal retains its lexical owner when its final word
  * also names a generic event. Only declared compounds ending at that word are checked. */
@@ -1424,6 +1436,8 @@ export function resolveCompoundAdviceNominalEndingAt(
   tokens: readonly Pick<LexToken, "canonical" | "lower">[], endExclusive: number
 ): { start: number; argument: AdviceArgument } | undefined {
   const last = tokens[endExclusive - 1];
+  const canonical = canonicalCompoundAdviceNominal(last);
+  if (canonical) return { start: endExclusive - 1, argument: canonical };
   const candidates = last && COMPOUND_CONCEPTS_BY_LAST_WORD[last.canonical ?? last.lower];
   if (!candidates) return undefined;
   for (const candidate of candidates) {
@@ -1445,6 +1459,8 @@ export function resolveCompoundAdviceNominalAt(
   tokens: readonly Pick<LexToken, "canonical" | "lower">[], start: number
 ): { end: number; argument: AdviceArgument } | undefined {
   const first = tokens[start];
+  const canonical = canonicalCompoundAdviceNominal(first);
+  if (canonical) return { end: start + 1, argument: canonical };
   const candidates = first && COMPOUND_CONCEPTS_BY_FIRST_WORD[first.canonical ?? first.lower];
   if (!candidates) return undefined;
   for (const candidate of candidates) {
@@ -1837,7 +1853,10 @@ function tryParseImplicitConceptInstruction(
   context: AdviceParseContext,
   sequenceIndex: number,
   sequenceCount: number,
-  words: string[]
+  words: string[],
+  tokens: readonly LexToken[],
+  tokenStart: number,
+  tokenEnd: number
 ): AdviceFrame[] | undefined {
   if (!words.length) {
     return undefined;
@@ -1854,10 +1873,10 @@ function tryParseImplicitConceptInstruction(
     return undefined;
   }
   const concept = findExactConcept(conceptText);
-  if (!concept) {
-    return undefined;
-  }
-  const relation = parseAdviceRelation(concept.implicitRelation);
+  const compound = !concept && cursor === 0
+    ? resolveCompoundAdviceNominalAt(tokens, tokenStart) : undefined;
+  const selected = compound?.end === tokenEnd ? compound.argument : undefined;
+  const relation = concept ? parseAdviceRelation(concept.implicitRelation) : selected?.relation;
   if (!relation) {
     return undefined;
   }
@@ -1868,14 +1887,12 @@ function tryParseImplicitConceptInstruction(
       createDefaultForce(sequenceCount, sequenceIndex, context),
       context.defaultPredicate,
       "administration",
-      [
-        createArgument(
-          mapSemanticClassToRole(concept.semanticClass),
-          conceptText,
-          conceptText,
-          concept.conceptId
-        )
-      ],
+      [concept ? createArgument(
+        mapSemanticClassToRole(concept.semanticClass),
+        conceptText,
+        conceptText,
+        concept.conceptId
+      ) : { ...selected!, text: sourceText }],
       sequenceIndex,
       relation
     )
@@ -2327,7 +2344,7 @@ function parseSequenceFrames(
     const words = normalizeWords(segment.text, { tokens, start: tokenStart, end: tokenCursor });
     const parsed =
       tryParseRelationInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words, tokens, span.start, tokenStart, tokenCursor) ??
-      tryParseImplicitConceptInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words) ??
+      tryParseImplicitConceptInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words, tokens, tokenStart, tokenCursor) ??
       tryParseStyleInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words, tokens[tokenStart]) ??
       tryParseNegativeRelationInstruction(segment.text, segment.range, context, index, sequenceSegments.length, words) ??
       tryParseNoObjectInstruction(segment.text, segment.range, index, sequenceSegments.length, words) ??

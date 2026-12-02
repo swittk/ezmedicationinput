@@ -3,7 +3,7 @@ import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { courseContinuationDurationAt, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
-import { classifyArgument, resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt } from "./advice";
+import { classifyArgument, resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
   isBodySiteNominalModifier, bodySiteModifierNominalAt,
   formBodySiteRestriction,
@@ -782,6 +782,9 @@ function timeArgumentsFromParts(
       ? resolveActionRelationSurfaceByGrammarFeature(key(parts[begin]), "timeComplement") : undefined;
     if (overt) { inheritedRelation = overt; begin++; }
     const bounds = semanticArgumentBounds(parts, begin, multiple ? member.end : Math.min(member.end, singleEnd));
+    const leadingImmediate = inheritedRelation === undefined && bounds.start + 1 < bounds.endExclusive &&
+      EVENT_TIMING_TOKENS[key(parts[bounds.start])] === EventTiming.Immediate
+        ? bounds.start++ : undefined;
     const immediateStart = bounds.endExclusive - 1;
     const trailingImmediate = immediateStart > bounds.start &&
       EVENT_TIMING_TOKENS[key(parts[immediateStart])] === EventTiming.Immediate;
@@ -800,7 +803,11 @@ function timeArgumentsFromParts(
       // relation, not to this already complete temporal conjunction.
       return multiple && !alternative && member.start >= singleEnd && times.length ? times : undefined;
     }
-    times.push({ ...time, relation: inheritedRelation,
+    if (leadingImmediate !== undefined) {
+      const local = timeArgumentFromParts(parts, leadingImmediate, leadingImmediate + 1, input, true, options, true)!;
+      times.push({ ...local, span: rangeFor(parts, leadingImmediate, leadingImmediate + 1, offset) });
+    }
+    times.push({ ...time, relation: inheritedRelation ?? time.relation,
       span: rangeFor(parts, bounds.start, daughterEnd, offset) });
     if (preceding) {
       const local = timeArgumentFromParts(parts, immediateStart, bounds.endExclusive, input, true, options, true)!;
@@ -1436,25 +1443,29 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     objectEnd = start;
     break;
   }
-  let typedLocalTime: AdviceArgument | undefined;
+  let typedLocalTimes: AdviceArgument[] | undefined;
   for (let index = argumentStart; index < objectEnd; index += 1) {
     const candidate = internalArgument(key(parts[index]), parts[index].sourceText ?? parts[index].original, options) ??
-      timeArgumentFromParts(parts, index, index + 1, input, true, options, true);
-    if (candidate?.role === AdviceArgumentRole.Time) {
-      // Complete registered nominals keep precedence over a contained Time atom.
+      timeArgumentFromParts(parts, index, index + 1, input, true, options, true) ??
+      resolveCompoundAdviceNominalAt(parts, index)?.argument;
+    if (candidate?.role === AdviceArgumentRole.Time || candidate?.role === AdviceArgumentRole.MealState) {
+      // Complete registered nominals keep precedence over contained adjuncts.
       const nominalWords = parts.slice(argumentStart, objectEnd).map(key);
       if (isMedicationDoseSlotNominal(nominalWords, options)) break;
-      const complete = internalArgument(nominalWords.join(" "),
-        sourceFor(parts, argumentStart, objectEnd, input), options);
+      const nominalSource = sourceFor(parts, argumentStart, objectEnd, input);
+      const complete = internalArgument(nominalSource, nominalSource, options) ??
+        internalArgument(nominalWords.join(" "), nominalSource, options);
       if (complete) {
-        if (complete.role === AdviceArgumentRole.Time) {
-          typedLocalTime = { ...complete, span: rangeFor(parts, argumentStart, objectEnd, offset) };
+        if (complete.role === AdviceArgumentRole.Time || complete.role === AdviceArgumentRole.MealState) {
+          typedLocalTimes = [{ ...complete, span: rangeFor(parts, argumentStart, objectEnd, offset) }];
           objectEnd = argumentStart;
         }
         break;
       }
-      if (index + 1 !== objectEnd) continue;
-      typedLocalTime = { ...candidate, span: rangeFor(parts, index, index + 1, offset) };
+      const times = timeArgumentsFromParts(parts, index, objectEnd, input, offset,
+        undefined, objectEnd, options, true, true);
+      if (!times) continue;
+      typedLocalTimes = times;
       objectEnd = index;
       break;
     }
@@ -1485,8 +1496,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const amountOnly = object?.role === AdviceArgumentRole.Object && c.amount?.quantity &&
     object.text === c.amount.text;
   const args = parsedArgs(amountOnly ? undefined : object, finalManner);
-  if (typedLocalTime) pushArgument(args, typedLocalTime);
-  if (typedLocalTime && duration && !measuredEventOffset) pushArgument(args, duration);
+  for (const time of typedLocalTimes ?? []) pushArgument(args, time);
+  if (typedLocalTimes && duration && !measuredEventOffset) pushArgument(args, duration);
   else if (relationHasGrammarFeature(relation, "includeDuration") && duration) pushArgument(args, duration);
   else if (relIndex >= 0 && !conditionalTail) {
     const times = c.relationTimes;

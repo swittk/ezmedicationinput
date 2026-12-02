@@ -461,17 +461,27 @@
         }
       ],
       "matcher": {
-        "frame": {
-          "polarity": "affirm",
-          "predicateSemanticClasses": ["administration", "ingest"],
-          "relations": ["on"],
-          "argConcepts": [
-            {
-              "role": "meal_state",
-              "conceptIds": ["empty_stomach"]
+        "anyOf": [
+          {
+            "frame": {
+              "polarity": "affirm",
+              "predicateSemanticClasses": ["administration", "ingest"],
+              "relations": ["on"],
+              "argConcepts": [
+                { "role": "meal_state", "conceptIds": ["empty_stomach"] }
+              ]
             }
-          ]
-        }
+          },
+          {
+            "frame": {
+              "polarity": "affirm",
+              "predicateSemanticClasses": ["administration", "ingest"],
+              "argConcepts": [
+                { "role": "meal_state", "conceptIds": ["empty_stomach"], "relations": ["on"] }
+              ]
+            }
+          }
+        ]
       }
     },
     {

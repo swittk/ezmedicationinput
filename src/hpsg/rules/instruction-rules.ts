@@ -3,7 +3,7 @@ import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead, isNegatedEventL
 import { frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { parseAdditionalInstructions, realizeAdviceFramesText, composedCodedAdviceActions } from "../../advice";
+import { parseAdditionalInstructions, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -641,7 +641,11 @@ function instructionStartIsLicensed(
   if (previousLower && WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} ${lower}`)) {
     return false;
   }
-  if (INSTRUCTION_START_WORDS.has(lower) || frames.some(frame =>
+  const implicitNominal = token && resolveCompoundAdviceNominalAt(context.tokens, start);
+  const suppliedNominal = implicitNominal && context.options?.instructionConceptMap &&
+    resolveMedicationInstructionConcept(context.state.input.slice(token!.sourceStart,
+      context.tokens[implicitNominal.end - 1].sourceEnd), context.options);
+  if (INSTRUCTION_START_WORDS.has(lower) || implicitNominal?.argument.relation && !suppliedNominal || frames.some(frame =>
       frame.span.start === token?.sourceStart && frameActionDefinition(frame, context.options)?.adviceClauseHead)) {
     return true;
   }

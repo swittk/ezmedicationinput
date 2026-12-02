@@ -117,6 +117,8 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "กลางคืน": "night",
   "นอน": "sleep",
   "อาหาร": "meal",
+  "ขณะท้องว่าง": "empty stomach",
+  "ท้องว่าง": "empty stomach",
   "น้ำ": "water",
   "ฟอง": "foam",
   "วินาที": "second",
