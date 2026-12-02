@@ -10568,6 +10568,30 @@ describe("review cf056 track origins and pooled quotas", () => {
       expect(calculateTotalUnits({ dosage, ...local, durationValue: 35, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(22);
     }
   });
+  it("retains the skipped prescribed clock in a counted prelude", () => {
+    const input = trackAfterPrelude("count");
+    input.modifierExtension![0].extension![0].valueQuantity = { value: 1, unit: "mo", code: "mo", system: "http://unitsofmeasure.org" };
+    input.step![0].component[0].timing!.repeat!.timeOfDay = ["02:30:00"];
+    input.step![1].component[0].timing!.repeat!.timeOfDay = ["03:00:00"];
+    const local = { ...query, orderedAt: "2026-03-07T00:00:00-05:00", from: "2026-03-07T00:00:00-05:00", timeZone: "America/New_York" };
+    for (const dosage of variants(input)) {
+      expect(nextDueDoses(dosage, local)).toEqual(["2026-03-07T02:30:00-05:00", "2026-03-09T02:30:00-04:00",
+        "2026-03-09T03:00:00-04:00", "2026-04-09T03:00:00-04:00"]);
+      expect(calculateTotalUnits({ dosage, ...local, durationValue: 35, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(22);
+    }
+  });
+  it("restores a counted civil interval clock after a DST gap", () => {
+    const input = trackAfterPrelude("count");
+    input.modifierExtension![0].extension![0].valueQuantity = { value: 1, unit: "mo", code: "mo", system: "http://unitsofmeasure.org" };
+    input.step![0].component[0].timing = { repeat: { count: 2, frequency: 1, period: 2, periodUnit: FhirPeriodUnit.Day } };
+    input.step![1].component[0].timing!.repeat!.timeOfDay = ["03:00:00"];
+    const local = { ...query, orderedAt: "2026-03-06T02:30:00-05:00", from: "2026-03-06T02:30:00-05:00", timeZone: "America/New_York" };
+    for (const dosage of variants(input)) {
+      expect(nextDueDoses(dosage, local)).toEqual(["2026-03-06T02:30:00-05:00", "2026-03-08T03:30:00-04:00",
+        "2026-03-09T03:00:00-04:00", "2026-04-08T03:00:00-04:00"]);
+      expect(calculateTotalUnits({ dosage, ...local, durationValue: 35, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(22);
+    }
+  });
   it("keeps the owned civil opening clock after a DST gap", () => {
     const input = trackAfterPrelude("duration");
     input.modifierExtension![0].extension![0].valueQuantity = { value: 1, unit: "d", code: "d", system: "http://unitsofmeasure.org" };

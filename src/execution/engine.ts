@@ -5723,6 +5723,7 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
           : window.start.getTime() === anchor.getTime() ? (at: Date) => at : undefined;
       if (window.end && window.completionPoint && startFrom?.(anchor)?.getTime() === window.start.getTime()) {
         let basis: "civil" | "elapsed" | undefined;
+        let usesOriginClock = true;
         for (const member of window.administrations) {
           const dosage = member.administration;
           const cadence = executionRecurrence(dosage.schedule, resolveExecutionConfig(options, zone));
@@ -5737,9 +5738,12 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
               cadence.periodUnit !== DurationUnit.Month && cadence.periodUnit !== DurationUnit.Year ? "elapsed" : undefined;
           if (!owned || basis && basis !== owned) { basis = undefined; break; }
           basis = owned;
+          if (cadence.clocks?.length || cadence.anchors?.length || !usesIntervalCadence(cadence)) usesOriginClock = false;
         }
         if (basis) {
-          const point = window.completionPoint, clock = getTimeParts(point, zone);
+          // Clockless civil intervals retain their recurrence-origin clock;
+          // a gap-adjusted accepted point cannot redefine that clock.
+          const point = window.completionPoint, clock = getTimeParts(usesOriginClock ? window.start : point, zone);
           const distance = basis === "civil" ? getLocalDayNumber(point, zone) - getLocalDayNumber(window.start, zone)
             : point.getTime() - window.start.getTime();
           const exclusive = window.end.getTime() - point.getTime();
