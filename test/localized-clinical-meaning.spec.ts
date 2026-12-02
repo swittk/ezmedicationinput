@@ -4,7 +4,7 @@ import {
   parseSig, parseSigAsync, formatSig, formatSigBatch, importCanonicalCourse, projectCanonicalCourse,
   calculateTotalUnits, nextDueDoses, buildInstructionGraphExtension, parseInstructionGraphExtension,
   realizeInstructionGraph, type CanonicalInstructionGraph, type FhirR6Dosage,
-  type FhirR6DosageInstruction
+  type FhirR6DosageInstruction, type ParseOptions
 } from "../src/index";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { parseClauseState } from "../src/parser";
@@ -2835,4 +2835,102 @@ describe("PRN wording retains independently selected spatial specificity", () =>
       expect(JSON.stringify(source)).toBe(saved);
     });
   }
+});
+
+
+describe("selected PRN indication extent and administration sites", () => {
+  const phrase = "pain to the left knee";
+  const selected = { text: phrase, coding: { system: SNOMED, code: "22253000:363698007=82169009" },
+    i18n: { th: "ปวดที่เข่าซ้าย" } };
+  const choices: Array<{ name: string; options(source: string): ParseOptions }> = [
+    { name: "PRN vocabulary", options: () => ({ prnReasonMap: { [phrase]: selected } }) },
+    { name: "shared symptom vocabulary", options: () => ({ symptomMap: { [phrase]: selected } }) },
+    { name: "registered full alias", options: () => ({ prnReasonMap: {
+      "selected knee pain": { ...selected, text: "selected knee pain", aliases: [phrase] }
+    } }) },
+    { name: "selected text", options: () => ({ prnReasonSelections: { text: phrase, resolution: selected } }) },
+    { name: "selected canonical", options: () => ({ prnReasonSelections: { canonical: phrase, resolution: selected } }) },
+    { name: "selected source range", options: source => ({ prnReasonSelections: {
+      range: { start: source.indexOf(phrase), end: source.indexOf(phrase) + phrase.length }, resolution: selected
+    } }) },
+    { name: "selected head within a complete source range", options: source => ({ prnReasonSelections: {
+      canonical: "pain", range: { start: source.indexOf(phrase), end: source.indexOf(phrase) + phrase.length },
+      resolution: selected
+    } }) }
+  ];
+  it.each(choices)("retains a complete indication selected by $name", fixture => {
+    const source = "Apply 1 patch as needed for " + phrase + " daily";
+    const options = fixture.options(source), savedOptions = JSON.stringify(options);
+    const state = parseClauseState(source, options);
+    expect(state.prnReasonLookupRequest).toMatchObject({ text: phrase, sourceText: phrase,
+      range: { start: source.indexOf(phrase), end: source.indexOf(phrase) + phrase.length } });
+    const parsed = parseSig(source, options), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.site).toBeUndefined();
+      expect(row.asNeededFor?.[0]).toMatchObject({ text: phrase, coding: [selected.coding] });
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "patch" });
+      expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      expect(normalized(input, "en")).toContain(phrase);
+      expect(normalized(input, "th")).toContain("ปวดที่เข่าซ้าย");
+    }
+    expect(parsed.input).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(saved);
+    expect(JSON.stringify(options)).toBe(savedOptions);
+  });
+
+  it.each([choices[0], choices[5]])("keeps a separate authored administration site beside $name", fixture => {
+    const source = "Apply 1 patch to the right arm as needed for " + phrase;
+    const options = fixture.options(source), saved = JSON.stringify(options), parsed = parseSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.site).toMatchObject({ text: "right arm", coding: [{ system: SNOMED, code: "368209003" }] });
+      expect(row.asNeededFor?.[0]).toMatchObject({ text: phrase, coding: [selected.coding] });
+      const en = normalized(input, "en");
+      expect(en).toContain("right arm"); expect(en).toContain(phrase);
+    }
+    expect(JSON.stringify(options)).toBe(saved);
+  });
+
+  it.each([
+    { name: "stock ambiguity", options: {} },
+    { name: "head-only vocabulary", options: { prnReasonMap: { pain: { text: "pain", coding: { system: SNOMED, code: "22253000" } } } } },
+    { name: "head-only selection", options: { prnReasonSelections: { canonical: "pain", resolution: {
+      text: "pain", coding: { system: SNOMED, code: "22253000" } } } } },
+    { name: "nonmatching selected range", options: { prnReasonSelections: { text: phrase,
+      range: { start: 0, end: phrase.length }, resolution: selected } } }
+  ] satisfies Array<{ name: string; options: ParseOptions }>)("retains the administration reading with $name", fixture => {
+    const source = "Apply 1 patch as needed for " + phrase, parsed = parseSig(source, fixture.options);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.site).toMatchObject({ text: "left knee", coding: [{ code: "82169009" }] });
+      expect(row.asNeededFor?.[0]).toMatchObject({ text: "pain", coding: [{ code: "22253000" }] });
+      expect(normalized(input, "en")).toContain("as needed for pain to the left knee");
+    }
+    expect(parsed.input).toBe(source);
+  });
+
+  it.each([
+    { source: "Apply 1 patch to the left knee as needed for pain", site: "82169009", reason: "pain" },
+    { source: "Apply 1 patch when painful to the left knee", site: "82169009", reason: "pain" },
+    { source: "Instill 1 drop as needed for itch to the left eye", site: "1290031003", reason: "itch" }
+  ])("preserves the ordinary administration target in $source", fixture => {
+    const parsed = parseSig(fixture.source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.site?.coding?.[0].code).toBe(fixture.site);
+      expect(row.asNeededFor?.[0].text).toBe(fixture.reason);
+      expect(row.doseAndRate?.[0].doseQuantity?.value).toBe(1);
+    }
+  });
+
+  it("retains the already-supported unambiguous indication location without configured vocabulary", () => {
+    const text = "pain in the left knee", parsed = parseSig("Apply 1 patch as needed for " + text);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.site).toBeUndefined();
+      expect(row.asNeededFor?.[0]).toMatchObject({ text, coding: [selected.coding] });
+      expect(normalized(input, "en")).toContain(text);
+    }
+  });
 });

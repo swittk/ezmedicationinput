@@ -8,7 +8,8 @@ import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-s
 import { medicationConditionLexicalFeatures } from "../../medication-condition";
 import {
   normalizeSymptomKey,
-  resolveSymptomDefinition
+  resolveSymptomDefinition,
+  matchPrnReasonSelection
 } from "../../symptom-terminology";
 import { LexKind } from "../../lexer/token-types";
 import { medicationInstructionActionIsSafetyScopeTarget, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
@@ -251,6 +252,47 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
     }
   }
   return false;
+}
+
+/** The ordinary reason boundary is shared with bounded selected-extent lookup. */
+function endsPrnReasonAt(context: HpsgClauseContext, cursor: number, hasReason: boolean): boolean {
+  const lower = normalizeTokenLower(context.tokens[cursor]);
+  if (startsMedicationGuard(context, cursor)) return true;
+  if (PRN_REASON_COORDINATORS.has(lower) && PRN_BREAKING_COORDINATORS.has(lower) &&
+      !canContinuePrnReasonAfterSeparator(context, cursor)) return true;
+  return !PRN_REASON_COORDINATORS.has(lower) &&
+    (startsMaximumCountLead(context, cursor) || prnReasonBoundary(lower, context) ||
+      startsDoseComplement(context, cursor) || hasReason && isScheduleLead(context, cursor)) &&
+    !isKnownPrnReasonText(context, lower);
+}
+
+/** Only a complete registered/selected indication can own this otherwise
+ * available administration-site complement. A selected symptom head alone
+ * does not choose its attachment. */
+function selectedPrnReasonEnd(
+  context: HpsgClauseContext, reasonTokens: Token[], start: number
+): number | undefined {
+  const options = context.options;
+  const selections = options?.prnReasonSelections;
+  if (!options?.prnReasonMap && !options?.symptomMap &&
+      (!selections || Array.isArray(selections) && !selections.length)) return undefined;
+  const parts = reasonTokens.slice();
+  for (let cursor = start; cursor < context.limit; cursor++) {
+    const token = context.tokens[cursor];
+    if (!token || context.state.consumed.has(token.index) || endsPrnReasonAt(context, cursor, true)) break;
+    parts.push(token);
+    const text = joinTokenText(parts);
+    if (isKnownPrnReasonText(context, text)) return cursor + 1;
+    if (!selections) continue;
+    const atom = parseLocatedPrnAtom(context, parts, undefined, { predicative: true });
+    if (!atom) continue;
+    const selection = matchPrnReasonSelection(selections, atom.request);
+    if (selection && (selection.range ||
+        normalizeSymptomKey(selection.canonical ?? selection.text ?? "") === atom.request.canonical)) {
+      return cursor + 1;
+    }
+  }
+  return undefined;
 }
 
 function splitPrnReasonParts(tokens: Token[]): Token[][] {
@@ -864,40 +906,21 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
 
     const reasonTokens: Token[] = [];
+    let selectedReasonEnd = -1;
     for (; cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
       }
-      const lower = normalizeTokenLower(candidate);
-      if (startsMedicationGuard(context, cursor)) {
-        break;
-      }
-      if (
-        PRN_REASON_COORDINATORS.has(lower) &&
-        PRN_BREAKING_COORDINATORS.has(lower) &&
-        !canContinuePrnReasonAfterSeparator(context, cursor)
-      ) {
-        break;
-      }
-      if (
-        !PRN_REASON_COORDINATORS.has(lower) &&
-        (
-          startsMaximumCountLead(context, cursor) ||
-          prnReasonBoundary(lower, context) ||
-          startsDoseComplement(context, cursor) ||
-          (reasonTokens.length > 0 && isScheduleLead(context, cursor))
-        ) &&
-        !isKnownPrnReasonText(context, lower)
-      ) {
-        break;
-      }
+      if (endsPrnReasonAt(context, cursor, reasonTokens.length > 0)) break;
       if (
         hasConditionalReasonLead &&
         reasonTokens.length > 0 &&
-        startsDosageSiteComplement(context, cursor)
+        startsDosageSiteComplement(context, cursor) &&
+        cursor >= selectedReasonEnd
       ) {
-        break;
+        selectedReasonEnd = selectedPrnReasonEnd(context, reasonTokens, cursor) ?? -1;
+        if (selectedReasonEnd <= cursor) break;
       }
       tokens.push(candidate);
       reasonTokens.push(candidate);

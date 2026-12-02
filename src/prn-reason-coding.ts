@@ -8,7 +8,8 @@ import {
 import {
   DEFAULT_SYMPTOM_DEFINITIONS as DEFAULT_PRN_REASON_DEFINITIONS,
   DEFAULT_SYMPTOM_ENTRIES as DEFAULT_PRN_REASON_ENTRIES,
-  normalizeSymptomKey as normalizePrnReasonKey
+  normalizeSymptomKey as normalizePrnReasonKey,
+  buildCombinedPrnReasonCanonical, collectPrnReasonLookupCanonicals, matchPrnReasonSelection
 } from "./symptom-terminology";
 import { ParserState } from "./parser-state";
 import {
@@ -17,7 +18,6 @@ import {
   ParseOptions,
   PrnReasonDefinition,
   PrnReasonLookupRequest,
-  PrnReasonSelection,
   PrnReasonSuggestion,
   PrnReasonSuggestionsResult,
   RouteCode
@@ -61,34 +61,6 @@ export async function applyPrnReasonCodingAsync(
   options?: ParseOptions
 ): Promise<void> {
   await runPrnReasonResolutionAsync(internal, options);
-}
-
-function buildCombinedPrnReasonCanonical(
-  request: PrnReasonLookupRequest
-): string | undefined {
-  if (!request.locativeSiteCanonical || !request.headCanonical) {
-    return undefined;
-  }
-  return normalizePrnReasonKey(`${request.locativeSiteCanonical} ${request.headCanonical}`);
-}
-
-function collectPrnReasonLookupCanonicals(request: PrnReasonLookupRequest): string[] {
-  const canonicals: string[] = [];
-  const seen = new Set<string>();
-  const pushCanonical = (value: string | undefined) => {
-    const normalized = normalizePrnReasonKey(value ?? "");
-    if (!normalized || seen.has(normalized)) {
-      return;
-    }
-    seen.add(normalized);
-    canonicals.push(normalized);
-  };
-
-  pushCanonical(request.canonical);
-  pushCanonical(buildCombinedPrnReasonCanonical(request));
-  pushCanonical(request.headCanonical);
-
-  return canonicals;
 }
 
 function buildPostcoordinatedPrnReasonDefinition(
@@ -235,55 +207,6 @@ function inferSiteSpecificPrnReasonDefinition(
   );
 }
 
-function pickPrnReasonSelection(
-  selections: PrnReasonSelection | PrnReasonSelection[] | undefined,
-  request: PrnReasonLookupRequest
-): PrnReasonDefinition | undefined {
-  if (!selections) {
-    return undefined;
-  }
-  const canonicals = collectPrnReasonLookupCanonicals(request);
-  const normalizedText = normalizePrnReasonKey(request.text);
-  const requestRange = request.range;
-  for (const selection of toArray(selections)) {
-    if (!selection) {
-      continue;
-    }
-    let matched = false;
-    if (selection.range) {
-      if (!requestRange) {
-        continue;
-      }
-      if (
-        selection.range.start !== requestRange.start ||
-        selection.range.end !== requestRange.end
-      ) {
-        continue;
-      }
-      matched = true;
-    }
-    if (selection.canonical) {
-      if (!arrayIncludes(canonicals, normalizePrnReasonKey(selection.canonical))) {
-        continue;
-      }
-      matched = true;
-    } else if (selection.text) {
-      const normalizedSelection = normalizePrnReasonKey(selection.text);
-      if (!arrayIncludes(canonicals, normalizedSelection) && normalizedSelection !== normalizedText) {
-        continue;
-      }
-      matched = true;
-    }
-    if (!selection.range && !selection.canonical && !selection.text) {
-      continue;
-    }
-    if (matched) {
-      return selection.resolution;
-    }
-  }
-  return undefined;
-}
-
 function applyPrnReasonDefinition(
   internal: ParserState,
   definition: PrnReasonDefinition
@@ -332,7 +255,7 @@ function resolvePrnReasonDefinitionSyncForRequest(
   request: PrnReasonLookupRequest,
   options?: ParseOptions
 ): PrnReasonDefinition | undefined {
-  const selection = pickPrnReasonSelection(options?.prnReasonSelections, request);
+  const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
   if (selection) {
     return selection;
   }
@@ -383,7 +306,7 @@ async function resolvePrnReasonDefinitionAsyncForRequest(
   request: PrnReasonLookupRequest,
   options?: ParseOptions
 ): Promise<PrnReasonDefinition | undefined> {
-  const selection = pickPrnReasonSelection(options?.prnReasonSelections, request);
+  const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
   if (selection) {
     return selection;
   }
@@ -818,7 +741,7 @@ function runPrnReasonResolutionSync(
 
   const canonicals = collectPrnReasonLookupCanonicals(request);
   const combinedCanonical = buildCombinedPrnReasonCanonical(request);
-  const selection = pickPrnReasonSelection(options?.prnReasonSelections, request);
+  const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
   const exactCustomDefinition =
     lookupConfiguredPrnReasonDefinition(options, request.canonical) ??
     lookupConfiguredPrnReasonDefinition(options, combinedCanonical ?? "");
@@ -928,7 +851,7 @@ async function runPrnReasonResolutionAsync(
 
   const canonicals = collectPrnReasonLookupCanonicals(request);
   const combinedCanonical = buildCombinedPrnReasonCanonical(request);
-  const selection = pickPrnReasonSelection(options?.prnReasonSelections, request);
+  const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
   const exactCustomDefinition =
     lookupConfiguredPrnReasonDefinition(options, request.canonical) ??
     lookupConfiguredPrnReasonDefinition(options, combinedCanonical ?? "");
