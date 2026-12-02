@@ -1,5 +1,5 @@
 import { mergeLexicalSourceSpan as mergeSourceSpan } from "../surface";
-import { englishCompactClockLexeme } from "./en";
+import { englishCompactClockLexeme, englishRelationPhraseAt } from "./en";
 import { findMedicationDateListSpans } from "../../date-interpretation";
 import type { ParseOptions } from "../../types";
 import {
@@ -934,6 +934,14 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
       continue;
     }
 
+    // Mixed-language input shares the registered English phrase owner, just
+    // like compact clocks, within this provider's existing token pass.
+    const englishRelation = englishRelationPhraseAt(prepared, cursor, input);
+    if (englishRelation) {
+      normalized.push(englishRelation.token);
+      cursor += englishRelation.length;
+      continue;
+    }
     const token = prepared[cursor];
     // Thai digits in a compact comparative number retain their original
     // source while sharing the existing numeric grammar with ASCII digits.

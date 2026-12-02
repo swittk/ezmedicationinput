@@ -18,19 +18,31 @@ for (const phrase of getRelationLocalePhrases("en")) {
   else RELATION_PHRASES.set(phrase.parts[0], [phrase]);
 }
 
+/** Match one registered phrase at the current provider cursor. Selected
+ * canonical members retain precedence; the merged token keeps the full source. */
+export function englishRelationPhraseAt(
+  tokens: readonly LexToken[], cursor: number, input: string
+): { token: LexToken; length: number } | undefined {
+  const token = tokens[cursor];
+  const phrase = RELATION_PHRASES.get(token.canonical ?? token.lower)?.find(candidate =>
+    candidate.parts.every((part, offset) => {
+      const member = tokens[cursor + offset];
+      return member?.kind === LexKind.Word && (member.canonical ?? member.lower) === part;
+    }));
+  return phrase ? {
+    token: mergeLexicalSourceSpan(tokens, cursor, cursor + phrase.parts.length - 1, input, phrase.canonical),
+    length: phrase.parts.length
+  } : undefined;
+}
+
 export function applyEnglishLocaleLexicon(tokens: readonly LexToken[], input: string): LexToken[] {
   const result: LexToken[] = [];
   for (let cursor = 0; cursor < tokens.length; cursor++) {
     const token = tokens[cursor];
-    const phrase = RELATION_PHRASES.get(token.canonical ?? token.lower)?.find(candidate =>
-      candidate.parts.every((part, offset) => {
-        const member = tokens[cursor + offset];
-        return member?.kind === LexKind.Word && (member.canonical ?? member.lower) === part;
-      }));
+    const phrase = englishRelationPhraseAt(tokens, cursor, input);
     if (phrase) {
-      result.push({ ...mergeLexicalSourceSpan(tokens, cursor, cursor + phrase.parts.length - 1, input,
-        phrase.canonical), index: result.length });
-      cursor += phrase.parts.length - 1;
+      result.push({ ...phrase.token, index: result.length });
+      cursor += phrase.length - 1;
       continue;
     }
     const clock = token.canonical ? undefined : englishCompactClockLexeme(token.lower);

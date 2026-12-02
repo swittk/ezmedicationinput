@@ -692,3 +692,35 @@ describe("registered complete temporal relation lexemes", () => {
     } finally { registerBoundedLexerPack(original); }
   });
 });
+
+describe("shared English relation phrases in the Thai provider", () => {
+  it.each(["prior to", "PRIOR TO", "prior   to"])("retains complete mixed-provider source for %s", phrase => {
+    const source = "เขย่าขวด " + phrase + " 1 drop OD BID";
+    const tokens = lexInput(source, { locale: "th" });
+    const relation = tokens.find(token => token.sourceText === phrase)!;
+    expect(relation).toMatchObject({ original: phrase, canonical: "before" });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    expect(tokens.filter(token => token.canonical === "before")).toHaveLength(1);
+  });
+
+  it.each(["prior medication", "prior, to use"])("does not merge an incomplete or interrupted phrase: %s", source => {
+    const tokens = lexInput(source, { locale: "th" });
+    expect(tokens.some(token => token.canonical === "before")).toBe(false);
+    expect(tokens[0].original).toBe("prior");
+  });
+
+  it.each(["prior", "to"])("preserves a selected provider's %s canonical token before stock phrase completion", selected => {
+    const original = getBoundedLexerPack("th")!;
+    let calls = 0;
+    registerBoundedLexerPack({ ...original, apply: tokens => {
+      calls++;
+      return tokens.map(token => token.lower === selected ? { ...token, canonical: "clinic-" + selected } : token);
+    } });
+    try {
+      const tokens = lexInput("prior to use", { locale: "th" });
+      expect(tokens.find(token => token.original === selected)?.canonical).toBe("clinic-" + selected);
+      expect(tokens.some(token => token.canonical === "before")).toBe(false);
+      expect(calls).toBe(1);
+    } finally { registerBoundedLexerPack(original); }
+  });
+});

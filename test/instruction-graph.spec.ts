@@ -13901,3 +13901,47 @@ describe("secondary fluid instruction occurrence ownership", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("shared relation phrase clinical ownership under Thai locale", () => {
+  it.each([
+    { source: "Shake well prior to 1 drop OD BID", control: "Shake well before 1 drop OD BID", locale: "th", procedural: true },
+    { source: "Take 1 tablet BID prior to meals", control: "Take 1 tablet BID before meals", locale: "th" },
+    { source: "Take 1 tablet 30 minutes prior to meals BID", control: "Take 1 tablet 30 minutes before meals BID", locale: "th", offset: 30 },
+    { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง prior to meals", control: "รับประทาน 1 เม็ด วันละ 2 ครั้ง before meals" }
+  ])("retains the existing Before semantics for $source", fixture => {
+    const options = fixture.locale ? { locale: fixture.locale } : undefined;
+    const parsed = parsePublicSig(fixture.source, options), reference = parsePublicSig(fixture.control, options);
+    const original = JSON.stringify(parsed);
+    for (const [input, counterpart] of [
+      [parsed.meta.canonical.course!, reference.meta.canonical.course!],
+      [JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(reference.fhir))],
+      [JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(reference.fhirNext))]
+    ]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const projected = projectCanonicalCourse(course).fhir[0], control = projectCanonicalCourse(importCanonicalCourse(counterpart)).fhir[0];
+      expect.soft(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      for (const key of ["doseAndRate", "method", "route", "site", "timing"] as const)
+        expect.soft(projected[key]).toEqual(control[key]);
+      if (fixture.procedural) {
+        expect.soft(course.stages[0].administrations[0].syntax?.instructionGraph?.relations
+          ?.some(relation => relation.kind === AdviceRelation.Before)).toBe(true);
+      } else {
+        expect.soft(projected.timing?.repeat?.when).toContain(EventTiming["Before Meal"]);
+        expect.soft(projected.timing?.repeat?.when).not.toContain(EventTiming["Meal"]);
+        if (fixture.offset) expect.soft(projected.timing?.repeat?.offset).toBe(fixture.offset);
+      }
+      for (const locale of ["en", "th"]) expect.soft(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+        .toBe(formatSig(counterpart, "long", { locale, realizationMode: "normalized" }));
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        eventClock: { CM: "08:00", CD: "12:00", CV: "18:00" },
+        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+      const expectedDue = nextDueDoses(counterpart, { ...timing, limit: 2 });
+      expect(expectedDue).toHaveLength(2);
+      expect.soft(nextDueDoses(input, { ...timing, limit: 2 })).toEqual(expectedDue);
+      expect.soft(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(4);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
