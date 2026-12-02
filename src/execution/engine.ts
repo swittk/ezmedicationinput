@@ -5712,9 +5712,46 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
         if (completions.size === needed.size) break;
       }
       let resolve: Prelude["resolve"];
-      if (window.end && !window.completionPoint) {
-        const prior = previous?.resolve;
-        const repeated = previousIndex === index;
+      const prior = previous?.resolve;
+      const repeated = previousIndex === index;
+      const sourceStart = !repeated && stage.start;
+      const startFrom = sourceStart && (!isPreviousPhaseAnchor(sourceStart.anchor) || prior)
+        ? (at: Date) => isPreviousPhaseAnchor(sourceStart.anchor)
+          ? previousPhaseInstant(sourceStart, prior!(at).end, zone)
+          : treatmentRelativeInstant(sourceStart, at, zone, rootClock)
+        : prior ? (at: Date) => { const completion = prior(at); return completion.point ?? completion.end; }
+          : window.start.getTime() === anchor.getTime() ? (at: Date) => at : undefined;
+      if (window.end && window.completionPoint && startFrom?.(anchor)?.getTime() === window.start.getTime()) {
+        let basis: "civil" | "elapsed" | undefined;
+        for (const member of window.administrations) {
+          const dosage = member.administration;
+          const cadence = executionRecurrence(dosage.schedule, resolveExecutionConfig(options, zone));
+          // Only a common, resolved cadence can position this accepted point.
+          // Absolute events and independently anchored members keep their owner.
+          if (!member.completionPoint || member.recurrenceOrigin.getTime() !== window.start.getTime() ||
+              dosage.schedule?.explicitEvents?.length || cadence?.calendarWindow?.start ||
+              !cadence || isWakingHoursInterval(cadence) || arrayIncludes(cadence.anchors ?? [], TimingEvent.Immediate)) { basis = undefined; break; }
+          const calendar = normalizedCalendarInterval(cadence.period, cadence.periodUnit);
+          const owned = calendar?.days !== undefined || !cadence.period && Boolean(cadence.clocks?.length || cadence.anchors?.length)
+            ? "civil" : usesIntervalCadence(cadence) && !calendar && !cadence.clocks?.length && !cadence.anchors?.length &&
+              cadence.periodUnit !== DurationUnit.Month && cadence.periodUnit !== DurationUnit.Year ? "elapsed" : undefined;
+          if (!owned || basis && basis !== owned) { basis = undefined; break; }
+          basis = owned;
+        }
+        if (basis) {
+          const point = window.completionPoint, clock = getTimeParts(point, zone);
+          const distance = basis === "civil" ? getLocalDayNumber(point, zone) - getLocalDayNumber(window.start, zone)
+            : point.getTime() - window.start.getTime();
+          const exclusive = window.end.getTime() - point.getTime();
+          resolve = at => {
+            const start = startFrom!(at)!;
+            const moved = basis === "civil" ? addCalendarDaysAtClock(start, distance, zone, clock)
+              : new Date(start.getTime() + distance);
+            if (!moved) throw new MedicationQuantityCalculationError("repeat-cycle-unresolved", "The preceding count completion cannot be resolved for this cycle.");
+            return { point: moved, end: new Date(moved.getTime() + exclusive) };
+          };
+        }
+      } else if (window.end && !window.completionPoint) {
         const sourceEnd = !repeated && stage.end;
         const endFrom = sourceEnd && (!isPreviousPhaseAnchor(sourceEnd.anchor) || prior)
           ? (at: Date) => isPreviousPhaseAnchor(sourceEnd.anchor)
@@ -5723,13 +5760,6 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
         if (endFrom?.(anchor)?.getTime() === window.end.getTime()) {
           resolve = at => ({ end: endFrom!(at)! });
         } else {
-          const sourceStart = !repeated && stage.start;
-          const startFrom = sourceStart && (!isPreviousPhaseAnchor(sourceStart.anchor) || prior)
-            ? (at: Date) => isPreviousPhaseAnchor(sourceStart.anchor)
-              ? previousPhaseInstant(sourceStart, prior!(at).end, zone)
-              : treatmentRelativeInstant(sourceStart, at, zone, rootClock)
-            : prior ? (at: Date) => prior(at).end
-              : window.start.getTime() === anchor.getTime() ? (at: Date) => at : undefined;
           const span = startFrom && stepRepeatSpan(stage, window, window.start.getTime() === anchor.getTime());
           if (span) resolve = at => {
             const start = startFrom!(at)!;

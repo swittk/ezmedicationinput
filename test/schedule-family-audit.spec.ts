@@ -10540,6 +10540,34 @@ describe("review cf056 track origins and pooled quotas", () => {
       expect(calculateTotalUnits({ dosage, ...monthly, durationValue: 65, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(32);
     }
   });
+  it("keeps a counted prelude relative to the nominal monthly anchor", () => {
+    const input = trackAfterPrelude("count");
+    input.modifierExtension![0].extension![0].valueQuantity = { value: 1, unit: "mo", code: "mo", system: "http://unitsofmeasure.org" };
+    input.modifierExtension![0].extension![2].valueInteger = 3;
+    input.step![1].end = boundary(3);
+    const monthly = { ...query, orderedAt: "2027-01-31T00:00:00Z", from: "2027-01-31T00:00:00Z" };
+    for (const dosage of variants(input)) {
+      expect(nextDueDoses(dosage, monthly)).toEqual(["2027-01-31T08:00:00+00:00", "2027-02-01T08:00:00+00:00",
+        "2027-02-02T08:00:00+00:00", "2027-03-02T08:00:00+00:00", "2027-03-30T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...monthly, durationValue: 65, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(32);
+    }
+  });
+  it.each(["civil", "elapsed"] as const)("keeps a counted %s completion on its owned cadence across DST", kind => {
+    const input = trackAfterPrelude("count");
+    input.modifierExtension![0].extension![0].valueQuantity = { value: 1, unit: "mo", code: "mo", system: "http://unitsofmeasure.org" };
+    input.step![0].component[0].timing = { repeat: { count: 2, frequency: 1, period: kind === "civil" ? 1 : 24,
+      periodUnit: kind === "civil" ? FhirPeriodUnit.Day : FhirPeriodUnit.Hour,
+      ...(kind === "civil" ? { timeOfDay: ["08:00:00"] } : {}) } };
+    input.step![1].end = boundary(3);
+    input.step![1].component[0].timing = { repeat: { count: 1, frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Hour } };
+    const local = { ...query, orderedAt: "2026-03-07T08:00:00-05:00", from: "2026-03-07T08:00:00-05:00", timeZone: "America/New_York" };
+    const firstClock = kind === "civil" ? "08:00:00" : "09:00:00", trackClock = kind === "civil" ? "09:00:00" : "10:00:00";
+    for (const dosage of variants(input)) {
+      expect(nextDueDoses(dosage, local)).toEqual(["2026-03-07T08:00:00-05:00", "2026-03-08T" + firstClock + "-04:00",
+        "2026-03-08T" + trackClock + "-04:00", "2026-04-08T09:00:00-04:00"]);
+      expect(calculateTotalUnits({ dosage, ...local, durationValue: 35, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(22);
+    }
+  });
   it("keeps the owned civil opening clock after a DST gap", () => {
     const input = trackAfterPrelude("duration");
     input.modifierExtension![0].extension![0].valueQuantity = { value: 1, unit: "d", code: "d", system: "http://unitsofmeasure.org" };
