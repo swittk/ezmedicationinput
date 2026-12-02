@@ -156,7 +156,8 @@ export function administrationFromClause(
   clause: CanonicalSigClause,
   text?: string,
   stageOrdinal?: number,
-  phaseStart?: CanonicalBoundary
+  phaseStart?: CanonicalBoundary,
+  nativeDefaultText = false
 ): CanonicalAdministration {
   const s = clause.schedule;
   // This selected HPSG constituent owns a relative course ending but has no
@@ -305,10 +306,14 @@ export function administrationFromClause(
     limits,
   };
   if (clause.site?.spatialRelation) administration.siteSpatialRelation = clause.site.spatialRelation;
-  // A recognized maximum is now owned by typed safety, including its full
-  // authored text. Preserve that compiled coverage across later projections.
+  // Complete native wording can be owned without a dose or action graph.
+  // Only the producer can identify its default output; custom wording and
+  // opaque source tails still need their independent authored directions.
+  // Recognized maxima already own their full text through typed safety.
   if (text !== undefined && (unresolvedLimits !== undefined ||
-      clause.instructionGraph?.actions.length && !administrationHasAmountFacts(administration)))
+      (clause.instructionGraph?.actions.length ||
+        nativeDefaultText && !clause.instructionGraph && !clause.leftovers.length) &&
+      !administrationHasAmountFacts(administration)))
     administration.provenance = { format: "syntax", data: {}, sourceTextAgreed: true };
   const carrier = clause.clinicalQuantity?.carrierVolume;
   if (carrier) {
@@ -373,13 +378,14 @@ function applyParallelCalendarEnd(a: CanonicalAdministration, end: string | unde
 export function courseFromParallel(
   regimen: Extract<CanonicalParallelRegimen, { kind: "resolved" }>,
   clauseTexts: readonly (string | undefined)[],
-  instruction: string
+  instruction: string,
+  nativeDefaultText = false
 ): CanonicalCourse {
   const stages: CanonicalStage[] = [];
   for (const stage of regimen.stages) {
     const administrations: CanonicalAdministration[] = [];
     for (const item of stage.components) {
-      const a = administrationFromClause(item.clause, clauseTexts[item.member], stage.sequence, item.phaseStart);
+      const a = administrationFromClause(item.clause, clauseTexts[item.member], stage.sequence, item.phaseStart, nativeDefaultText);
       // Preserve the authored clause in syntax; the track owns only this
       // earlier execution cut, just as in an unresolved parallel course.
       applyParallelCalendarEnd(a, item.effectiveBoundsEnd);
@@ -402,7 +408,8 @@ export function courseFromParallel(
 export function courseFromPartialParallel(
   regimen: Extract<CanonicalParallelRegimen, { kind: "unresolved" }>,
   clauseTexts: readonly (string | undefined)[],
-  instruction: string
+  instruction: string,
+  nativeDefaultText = false
 ): CanonicalCourse {
   const administrations: CanonicalAdministration[] = [];
   let trackCycles: CanonicalCourse["trackCycles"];
@@ -420,7 +427,7 @@ export function courseFromPartialParallel(
       let datedReplacement = false;
       for (const item of phase.members) {
         let dependsOnPrevious = false;
-        const a = administrationFromClause(item.clause, clauseTexts[item.member], 1, item.phaseStart);
+        const a = administrationFromClause(item.clause, clauseTexts[item.member], 1, item.phaseStart, nativeDefaultText);
         a.sourceMember = item.member;
         cycle?.members.push(item.member);
         // An inferred successor cut cannot replace the clause's authored end.

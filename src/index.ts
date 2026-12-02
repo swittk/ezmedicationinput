@@ -1008,10 +1008,12 @@ function finishParsedBatch(
   // Diagnostic spans are independently cloned/rebased below. In particular,
   // do not serialize R6/R5 here and then serialize them a second time in the
   // whole-course result builder.
+  const nativeDefaultText = hasParallel &&
+    !hasClauseFormatOverride(resolveSigLocalization(options?.locale, options?.i18n), "long");
   const parallel = canonicalParallel.kind === "resolved"
-    ? courseFromParallel(canonicalParallel, rawResults.map(result => result.longText), input)
+    ? courseFromParallel(canonicalParallel, rawResults.map(result => result.longText), input, nativeDefaultText)
     : canonicalParallel.kind === "unresolved" && canonicalParallel.tracks
-      ? courseFromPartialParallel(canonicalParallel, rawResults.map(result => result.longText), input)
+      ? courseFromPartialParallel(canonicalParallel, rawResults.map(result => result.longText), input, nativeDefaultText)
       : undefined;
   if (parallel && alternativeChoices) {
     for (const stage of parallel.stages) for (const administration of stage.administrations) {
@@ -1919,7 +1921,7 @@ function buildParseResult(
   // native R5 lowering owner, including retained multiple-limit metadata.
   const nativeProjection = Boolean(choice || clause.schedule?.maxDosePerAdministration?.length || state.relativePhaseStart);
   const administration = compileStandaloneAdministration || nativeProjection
-    ? administrationFromClause(clause, longText, sequence, state.relativePhaseStart) : undefined;
+    ? administrationFromClause(clause, longText, sequence, state.relativePhaseStart, !customLong) : undefined;
   if (choice) administration!.choice = choice;
   const projectionOptions = {
     sequence,

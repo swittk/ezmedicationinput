@@ -432,8 +432,10 @@ describe("additional instruction rule inventory", () => {
       const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
       expect(row.site?.coding?.[0].code).toBe("95324001");
       expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Apply the medication twice daily to the lesion. Apply clinic gently.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toContain("ตามวิธีคลินิก");
+        .toBe("ทาบริเวณรอยโรค วันละ 2 ครั้ง. ทาตามวิธีคลินิก.");
       expect(course.stages[0].administrations[0].syntax?.additionalInstructions?.some(instruction =>
         instruction.coding?.code === "clinic-style")).toBe(true);
     }
@@ -2790,5 +2792,70 @@ describe("registered Thai empty-stomach wording", () => {
     expect(parseInstructionActions(source).flatMap(frame => frame.args)
       .some(argument => argument.role === AdviceArgumentRole.MealState)).toBe(false);
     expect(parsed.meta.canonical.course?.instruction).toBe(source);
+  });
+});
+
+
+describe("compiled doseless default directions", () => {
+  it.each([
+    { source: "Apply gently to lesion twice daily", en: "Apply the medication twice daily to the lesion. Apply gently.",
+      th: "ทาเบาๆ บริเวณรอยโรค วันละ 2 ครั้ง." },
+    { source: "Apply sunscreen daily", en: "Apply sunscreen topically once daily.", th: "ทากันแดดวันละครั้ง." },
+    { source: "Use shampoo daily", en: "Use shampoo topically once daily.", th: "สระวันละครั้ง." }
+  ])("realizes the fully parsed $source once in native and fresh wire views", fixture => {
+    const parsed = parsePublicSig(fixture.source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(fixture.en);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(fixture.th);
+    }
+  });
+
+  it.each(["after the clinic bell", "xyzword"])("retains the opaque %s direction beside the understood application", tail => {
+    const parsed = parsePublicSig("Apply gently to lesion twice daily " + tail);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain(tail);
+      expect(text).toContain("รอยโรค");
+      expect(text).toContain("2 ครั้ง");
+    }
+  });
+
+  it.each([false, true])("keeps independently supplied directions with structured application=%s", structured => {
+    const text = "Apply with the clinic instrument";
+    const row = { text, ...(structured ? { method: { text: "Apply" },
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } } } : {}) };
+    for (const input of [[row], { step: [{ component: [row] }] }]) {
+      const native = importCanonicalCourse(input);
+      const fresh = projectCanonicalCourse(native);
+      for (const view of [native, JSON.parse(JSON.stringify(fresh.fhir)), JSON.parse(JSON.stringify(fresh.fhirNext))]) {
+        const rendered = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+        expect(rendered).toContain(text);
+        if (structured) expect(rendered).toContain("2 ครั้ง");
+        else expect(rendered).toBe(text);
+      }
+    }
+  });
+
+  it("keeps the parser's custom long wording beside its compiled application", () => {
+    const source = "Apply gently to lesion twice daily";
+    const text = "Use the green clinic applicator before the first application";
+    let calls = 0;
+    const parsed = parsePublicSig(source, { i18n: { formatLong: context => {
+      calls++;
+      expect(context.defaultText).toBe("Apply the medication twice daily to the lesion. Apply gently.");
+      return text;
+    } } });
+    expect(calls).toBe(1);
+    expect(parsed.longText).toBe(text);
+    const native = parsed.meta.canonical.course!;
+    expect(formatSig(native, "long", { locale: "th", realizationMode: "normalized" })).toContain(text);
+    let renderingCalls = 0;
+    expect(formatSig(native, "long", { locale: "th", realizationMode: "normalized", i18n: {
+      formatLong: () => { renderingCalls++; return "Clinic reviewed."; }
+    } })).toBe("Clinic reviewed.");
+    expect(renderingCalls).toBe(1);
   });
 });
