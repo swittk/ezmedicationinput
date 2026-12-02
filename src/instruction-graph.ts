@@ -1925,7 +1925,10 @@ const DEFAULT_ACTION_REALIZER = (
     value ? `${base}${base ? profile.quantitySeparator : ""}${value}` : base;
   const appendDuration = (base: string, value: string | undefined): string => {
     if (!value) return base;
-    const phrase = joinLocalizedTokens(c.locale, [profile.durationPrefix || undefined, value]);
+    const relation = c.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.relation;
+    const prefix = relation ? localizeAdviceRelation(relation, c.locale, "duration") ?? relation
+      : profile.durationPrefix || undefined;
+    const phrase = joinLocalizedTokens(c.locale, [prefix, value]);
     return `${base}${base ? profile.quantitySeparator : ""}${phrase}`;
   };
 

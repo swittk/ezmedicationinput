@@ -12518,3 +12518,141 @@ describe("coordinated Without activities under a negated governor", () => {
     expect(actions[0].args.some(arg => arg.role === AdviceArgumentRole.Activity)).toBe(false);
   });
 });
+
+describe("complete coordinated directive temporal and modal scope", () => {
+  it.each([
+    { source: "Take 1 tablet daily; do not eat or drink for 30 minutes", count: 2 },
+    { source: "Take 1 tablet daily; do not eat, drink, or lie down for 30 minutes", count: 3, locale: "en" },
+    { source: "Take 1 tablet daily; should not eat or drink for 30 minutes", count: 2, modality: AdviceModality.Should },
+    { source: "Take 1 tablet daily; must not eat, drink, or lie down for 30 minutes", count: 3, modality: AdviceModality.Must },
+    { source: "Take 1 tablet daily; cannot eat and drink for 30 minutes", count: 2, modality: AdviceModality.Can, locale: "en" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทานอาหารหรือดื่มน้ำเป็นเวลา 30 นาที", count: 2 },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง ไม่ควรรับประทานอาหารหรือดื่มน้ำเป็นเวลา 30 นาที", count: 2, modality: AdviceModality.Should, locale: "th" }
+  ])("retains the selected shared duration, relation and modality across native and fresh wire: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source, fixture.locale ? { locale: fixture.locale } : undefined);
+    const saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      const warnings = actions.filter(action => ["eat-food", "drink", "lie-down"].includes(action.predicate.lemma));
+      expect(warnings).toHaveLength(fixture.count);
+      for (const warning of warnings) {
+        expect(warning.polarity).toBe(AdvicePolarity.Negate);
+        expect(warning.modality).toBe(fixture.modality);
+        const duration = warning.args.find(arg => arg.role === AdviceArgumentRole.Duration);
+        expect(duration?.quantity).toEqual({ value: 30, unit: "min" });
+        expect(duration?.relation ?? warning.relation).toBe(AdviceRelation.For);
+      }
+      const administration = members.find(member => member.amounts?.length);
+      expect(administration?.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(administration?.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en.match(/for 30 minutes/gu)).toHaveLength(fixture.count);
+      expect.soft(th.match(/เป็นเวลา\s*30 นาที/gu)).toHaveLength(fixture.count);
+      expect.soft(th).not.toContain("for 30 minutes");
+      const enPrefix = fixture.modality === AdviceModality.Should ? /Should not/gu
+        : fixture.modality === AdviceModality.Must ? /Must not/gu
+          : fixture.modality === AdviceModality.Can ? /Cannot/gu : /Do not/gu;
+      const thPrefix = fixture.modality === AdviceModality.Should ? /ไม่ควร/gu
+        : fixture.modality === AdviceModality.Must ? /ห้าม/gu
+          : fixture.modality === AdviceModality.Can ? /ไม่สามารถ/gu : /ห้าม/gu;
+      expect.soft(en.match(enPrefix)).toHaveLength(fixture.count);
+      expect.soft(th.match(thPrefix)).toHaveLength(fixture.count);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("inherits the complete temporal qualification while retaining the independent medication", () => {
+    const source = "Take 1 tablet daily; do not eat or drink for 30 minutes after taking";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const warnings = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? [])).filter(action =>
+          action.predicate.lemma === "eat-food" || action.predicate.lemma === "drink");
+      expect(warnings).toHaveLength(2);
+      for (const warning of warnings) {
+        expect(warning.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Duration, relation: AdviceRelation.For, quantity: { value: 30, unit: "min" }
+        }));
+        expect(warning.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Activity, relation: AdviceRelation.After, conceptId: "medication-administration"
+        }));
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en.match(/for 30 minutes after taking medication/gu)).toHaveLength(2);
+      expect.soft(th.match(/เป็นเวลา\s*30 นาทีหลังการรับประทานยา/gu)).toHaveLength(2);
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+  });
+
+  it("keeps local material and shared temporal relations independently visible", () => {
+    const source = "Take 1 tablet daily; do not take with milk or eat for 30 minutes";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const actions = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? [])).filter(action => action.polarity === AdvicePolarity.Negate);
+      expect(actions).toHaveLength(2);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({ text: "milk", relation: AdviceRelation.With }));
+      expect(actions[1].args.some(arg => arg.text === "milk")).toBe(false);
+      for (const frame of actions) expect(frame.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, relation: AdviceRelation.For, quantity: { value: 30, unit: "min" }
+      }));
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en.match(/with milk/gu)).toHaveLength(1);
+      expect.soft(en.match(/for 30 minutes/gu)).toHaveLength(2);
+      expect(th).toContain("milk");
+      expect.soft(th.match(/เป็นเวลา\s*30 นาที/gu)).toHaveLength(2);
+    }
+  });
+
+  it("keeps explicit local duration, amount and directive boundaries separate from a shared adjunct", () => {
+    const local = parseInstructionActions("Do not eat for 10 minutes, drink, or lie down for 30 minutes");
+    expect(local.map(frame => frame.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity?.value))
+      .toEqual([10, 30, 30]);
+    const amounts = parseInstructionActions("Do not eat or drink 5 mL");
+    expect(amounts[0].args.some(arg => arg.role === AdviceArgumentRole.Amount)).toBe(false);
+    expect(amounts[1].args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
+      .toMatchObject({ value: 5, unit: "mL" });
+    const explicit = parseInstructionActions("Should not eat or must drink water for 30 minutes");
+    expect(explicit[0]).toMatchObject({ polarity: AdvicePolarity.Negate, modality: AdviceModality.Should });
+    expect(explicit[0].args.some(arg => arg.role === AdviceArgumentRole.Duration)).toBe(false);
+    expect(explicit[1]).toMatchObject({ modality: AdviceModality.Must });
+    expect(explicit[1].polarity).not.toBe(AdvicePolarity.Negate);
+    const sequence = parseInstructionActions("Do not eat or drink; then wash hands for 30 minutes");
+    expect(sequence.slice(0, 2).every(frame => frame.polarity === AdvicePolarity.Negate &&
+      !frame.args.some(arg => arg.role === AdviceArgumentRole.Duration))).toBe(true);
+    expect(sequence[2].predicate.lemma).toBe("wash");
+    expect(sequence[2].polarity).not.toBe(AdvicePolarity.Negate);
+  });
+
+  it("preserves complete registered advice wording for an explicit temporal warning", () => {
+    const parsed = parsePublicSig("Take 1 tablet daily; should not eat for 30 minutes");
+    const input = JSON.parse(JSON.stringify(parsed.fhir)), saved = JSON.stringify(input);
+    const original = getAdviceLocaleAdapter("th");
+    try {
+      registerAdviceLocaleAdapter({ ...original, realize(context) {
+        return context.frame.predicate.lemma === "eat-food" ? "คำแนะนำเฉพาะคลินิก" : original.realize(context);
+      } });
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text.match(/คำแนะนำเฉพาะคลินิก/gu)).toHaveLength(1);
+      expect(text).not.toContain("ไม่ควรรับประทานอาหาร");
+      expect(JSON.stringify(input)).toBe(saved);
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+});

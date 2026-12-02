@@ -1,4 +1,5 @@
 import { inferMedicationLocale } from "../locale-detection";
+import { relationHasSemanticClass } from "../relation-terminology";
 import {
   medicationGuardLeadLexeme, medicationConditionAtomLexeme, conditionSourceLexemes, conditionNegationPrefixLength,
   medicationGuardClauseBoundary, medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures
@@ -526,26 +527,53 @@ export function selectHpsgCalendarClockEllipsisConstruction(
 }
 
 /**
- * A shared directive scopes over coordinated action daughters. An explicit
- * directive on the right starts its own scope; sequencing is not coordination.
- * A trailing duration is an adjunct of the coordinated prohibition, not a
- * medication-course bound. This construction consumes typed action meaning.
+ * A selected shared-polarity link joins the immediately preceding negative
+ * daughter. Explicit directives and positive administrations start new groups.
+ * Consumers must use the original selected frame order, not a filtered subset.
+ */
+export function sharedNegativeActionGroupStart(
+  frames: readonly AdviceFrame[], endIndex = frames.length - 1
+): number | undefined {
+  if (frames[endIndex]?.polarity !== AdvicePolarity.Negate) return undefined;
+  let start = endIndex;
+  while (start > 0 && frames[start].polaritySource === "shared" &&
+      frames[start - 1].polarity === AdvicePolarity.Negate) start--;
+  return start;
+}
+
+function directiveTemporalArgument(argument: AdviceArgument, frame: AdviceFrame): boolean {
+  return argument.role === AdviceArgumentRole.Duration || argument.role === AdviceArgumentRole.Time ||
+    (argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result) &&
+      relationHasSemanticClass(argument.relation ?? frame.relation, "temporal");
+}
+
+/**
+ * The existing typed coordination owns one directive's polarity and modality.
+ * A trailing Duration and its temporal companions qualify every daughter of
+ * that selected group. Explicit local temporal scope remains local; material
+ * and Amount arguments never become shared temporal qualifications.
  */
 export function composeCoordinatedActionDirective(
-  left: AdviceFrame,
+  frames: AdviceFrame[],
   right: AdviceFrame,
   coordination: "conjunction" | "disjunction" | "unknown",
   explicitRightDirective: boolean
-): readonly [AdviceFrame, AdviceFrame] {
-  if (coordination === "unknown" || explicitRightDirective || left.polarity !== AdvicePolarity.Negate) {
-    return [left, right];
+): AdviceFrame {
+  const left = frames[frames.length - 1];
+  if (coordination === "unknown" || explicitRightDirective || left?.polarity !== AdvicePolarity.Negate)
+    return right;
+  const scopedRight: AdviceFrame = { ...right, polarity: AdvicePolarity.Negate,
+    polaritySource: "shared", force: AdviceForce.Warning, modality: right.modality ?? left.modality };
+  if (right.args.some(argument => argument.role === AdviceArgumentRole.Duration)) {
+    const qualification = right.args.filter(argument => directiveTemporalArgument(argument, right));
+    const groupStart = sharedNegativeActionGroupStart(frames)!;
+    for (let index = groupStart; index < frames.length; index++) {
+      const daughter = frames[index];
+      if (!daughter.args.some(argument => directiveTemporalArgument(argument, daughter)))
+        frames[index] = { ...daughter, args: [...daughter.args, ...qualification] };
+    }
   }
-  const scopedRight: AdviceFrame = { ...right, polarity: AdvicePolarity.Negate, polaritySource: "shared", force: AdviceForce.Warning };
-  const duration = right.args.find(arg => arg.role === AdviceArgumentRole.Duration);
-  const scopedLeft = duration && !left.args.some(arg => arg.role === AdviceArgumentRole.Duration)
-    ? { ...left, args: [...left.args, { ...duration, quantity: duration.quantity ? { ...duration.quantity } : undefined }] }
-    : left;
-  return [scopedLeft, scopedRight];
+  return scopedRight;
 }
 
 /** A contact clause licenses a preposed physical theme, as in a directive

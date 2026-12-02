@@ -1479,7 +1479,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // The typed local daughter owns its governor even when its registered role
   // is Activity or Result; the preceding nominal does not inherit that relation.
   if (localTime) localTime.relation = c.relation;
-  if (duration && relationHasGrammarFeature(c.relation, "includeDuration")) duration.relation = c.relation;
+  if (duration && relationHasGrammarFeature(c.relation, "includeDuration")) duration.relation ??= c.relation;
   let object = objectEnd > argumentStart
     ? argumentFromParts(parts, argumentStart, objectEnd, input,
       c.definition.argumentParser === "bare-duration" ? undefined : AdviceArgumentRole.Object, options)
@@ -2211,6 +2211,15 @@ function buildActionFrame(
   // owns a quantity. WITH breakfast is temporal; WITH 200 mL water owns its
   // own amount. The default argument parser reuses this same daughter.
   const duration = parseAnyDurationArgument(parts, argumentStart, semanticEnd, input, offset);
+  // The selected Duration keeps its own registered governor even when a later
+  // event or an earlier material complement owns the frame-level relation.
+  if (duration?.span) {
+    const start = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
+    const governor = start === undefined ? undefined
+      : actionArgumentRelation(key(parts[start]), definition.preferredRelationSemanticClasses);
+    if (relationHasGrammarFeature(governor, "includeDuration") ||
+        relationHasGrammarFeature(governor, "durationComplement")) duration.relation = governor;
+  }
   const nominalAccompanimentValence = definition.argumentParser === "amount-duration" ||
     definition.argumentParser === "site-relation";
   const relationTimes = (directObjectValence || nominalAccompanimentValence) &&
@@ -3247,12 +3256,10 @@ export function parseInstructionActions(
           : connector.length === 1
             ? coordinationConnectorKind(key(connector[0]))
             : "unknown";
-        const composed = composeCoordinatedActionDirective(
-          left, frame, coordination,
+        frame = composeCoordinatedActionDirective(
+          frames, frame, coordination,
           Boolean(prefixed) || startingMatch?.definition.semanticClass === "avoidance"
         );
-        frames[frames.length - 1] = composed[0];
-        frame = composed[1];
       }
       const preposed = preposedActionRelation(parts, cursor, start);
       if (preposed) {
