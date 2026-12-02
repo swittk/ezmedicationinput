@@ -1618,7 +1618,7 @@ export function serializeCanonicalContext(
       text,
       i18n,
       coding: instruction.coding,
-      hasTypedEvidence: Boolean(instruction.evidence?.length),
+      hasTypedEvidence: Boolean(instruction.evidence?.length || instruction.frames?.length),
       frames
     };
     if (coverage) selected.coverage = coverage;
