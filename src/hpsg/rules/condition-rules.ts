@@ -21,13 +21,14 @@ import {
   relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import { actionArgumentSpan, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, conditionalAdviceProgramAt, isConditionalAdviceFrame, hasConditionalAdviceBoundary, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
+import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, conditionalAdviceProgramAt, isConditionalAdviceFrame, hasConditionalAdviceBoundary, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
-import { weekdayNominalAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum } from "./timing-rules";
+import { weekdayNominalAt, cadenceFirstFrequencyRule, compactIntervalRule, separatedIntervalRule, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum } from "./timing-rules";
 import { LexKind } from "../../lexer/token-types";
+import { dottedDoseUnitAt } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
 import { normalizeUnit } from "../../unit-lexicon";
 import { explicitDoseLexicalEnd } from "./core-rules";
@@ -1125,6 +1126,21 @@ function hasStrongBoundary(text: string): boolean {
   return /[.!?;]/u.test(text);
 }
 
+/** A complete cadence can continue a registered dotted dose unit. The period
+ * still separates independent directions when the intervening text has no
+ * single cadence daughter. */
+function dottedDoseCadenceBeforeGuard(context: HpsgClauseContext, doseEnd: number, guardIndex: number): boolean {
+  const dotIndex = context.tokens.findIndex(token => token.sourceStart === doseEnd);
+  if (dotIndex < 1 || dotIndex + 1 >= guardIndex || !dottedDoseUnitAt(context.tokens, dotIndex - 1)) return false;
+  const cadenceIndex = dotIndex + 1;
+  const bounded = { ...context, limit: guardIndex };
+  const finalToken = context.tokens[guardIndex - 1];
+  const closesCadence = (rule: HpsgLexicalRule<HpsgClauseContext>) => rule.match(bounded, cadenceIndex).some(sign =>
+    sign.synsem.head.schedule?.periodUnit !== undefined && sign.tokens[sign.tokens.length - 1] === finalToken);
+  return closesCadence(cadenceFirstFrequencyRule()) || closesCadence(separatedIntervalRule()) ||
+    closesCadence(compactIntervalRule()) || closesCadence(timingLexicalRule()) || closesCadence(countFrequencyRule());
+}
+
 function conditionTokens(
   context: HpsgClauseContext,
   startSource: number,
@@ -1289,7 +1305,7 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       .sort((a, b) => b.span.end - a.span.end)[0];
     if (!previous) return [];
     const gap = context.state.input.slice(previous.span.end, lead.sourceStart);
-    if (hasStrongBoundary(gap)) return [];
+    if (hasStrongBoundary(gap) && (!guard || !dottedDoseCadenceBeforeGuard(context, previous.span.end, start))) return [];
     if (targetHasClinicalCondition(context, start, previous, guard)) {
       const sign = selectedClinicalGuardSign(context, start, relation, previous, guard, frames);
       return sign ? [sign] : [];
@@ -1340,7 +1356,15 @@ function conditionDiscovery(context: HpsgClauseContext) {
   if (cached) return cached;
   const result = { signs: [] as HpsgSign[], features: [] as HpsgConditionFeature[] };
   const rule = conditionLexicalRule();
+  const { frontedConditionSpans: opaqueSpans } = getProceduralActionProgram(context);
+  let opaqueIndex = 0;
   for (let index = 0; index < context.limit; index += 1) {
+    if (opaqueSpans) {
+      const token = context.tokens[index];
+      let span = opaqueSpans[opaqueIndex];
+      while (span && span.end <= token.sourceStart) span = opaqueSpans[++opaqueIndex];
+      if (span && span.start <= token.sourceStart && token.sourceEnd <= span.end) continue;
+    }
     for (const sign of rule.match(context, index)) {
       result.signs.push(sign);
       const condition = sign.synsem.cont.condition;

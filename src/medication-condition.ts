@@ -12,6 +12,8 @@ export type { ParsedMedicationGuard } from "./hpsg/constructions";
 export interface MedicationConditionLexicalFeatures {
   operators: ReadonlyArray<{ operation: "ge" | "le" | "gt" | "lt"; pattern: RegExp }>;
   stateLeads: readonly RegExp[];
+  /** A predicate-final qualifier that selects an administration activity. */
+  activityConcernTail?: RegExp;
   connectors: RegExp;
   /** Complete comparison lexemes whose internal connectors are not Boolean operators. */
   comparisonOperator?: RegExp;

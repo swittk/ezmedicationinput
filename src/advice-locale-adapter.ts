@@ -73,6 +73,7 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
       ...features,
       operators: features.operators.map(entry => ({ ...entry, pattern: singleConditionMatch(entry.pattern) })),
       stateLeads: features.stateLeads.map(singleConditionMatch),
+      activityConcernTail: features.activityConcernTail && singleConditionMatch(features.activityConcernTail),
       boundaries: {
         frontedLead: singleConditionMatch(features.boundaries.frontedLead),
         alternative: singleConditionMatch(features.boundaries.alternative),
@@ -341,7 +342,7 @@ const TH_MODALITY: Partial<Record<AdviceModality, string>> = {
 
 const TH_ADAPTER: AdviceLocaleAdapter = {
   locale: "th",
-  medicationConditions: STOCK_MEDICATION_CONDITIONS,
+  medicationConditions: { ...STOCK_MEDICATION_CONDITIONS, activityConcernTail: /(?:ลำบาก|ไม่ได้)$/u },
   realizeModality(modality) { return modality ? TH_MODALITY[modality] ?? modality : undefined; },
   siteArgument(text) { return /^บริเวณ/u.test(text) ? text : `บริเวณ${text}`; },
   joinArguments(texts) {

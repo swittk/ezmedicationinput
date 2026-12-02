@@ -4,10 +4,12 @@ import {
 } from "../instruction-graph";
 import { AdviceArgumentRole, AdvicePolarity, EventTiming, type AdviceFrame } from "../types";
 import { EVENT_TIMING_TOKENS } from "../maps";
+import { inferMedicationLocale } from "../locale-detection";
+import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import { ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { medicationGuardForContext, maximumCountLeadAt, maximumDosePerPeriodAt, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
-import { guardHasMeasurement, sharedNegativeActionGroupStart } from "./constructions";
+import { guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
 import { dottedDoseUnitAt } from "../lexer/lex";
 import { MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
@@ -15,7 +17,47 @@ import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-r
 import { isScheduleLead, maximumOccurrenceAt, isIndependentMaximum } from "./rules/timing-rules";
 import { prnEndsBeforeMaximum } from "./rules/prn-rules";
 
-const PROCEDURAL_FRAME_CACHE = new WeakMap<object, InstructionActionProgram>();
+type OpaqueSpans = NonNullable<InstructionActionProgram["opaqueSpans"]>;
+type ProceduralProgram = InstructionActionProgram & { frontedConditionSpans?: OpaqueSpans };
+const PROCEDURAL_FRAME_CACHE = new WeakMap<object, ProceduralProgram>();
+
+/** Close the condition with its selected unresolved consequent before
+ * lexical admission. A previous action or sentence delimits the search. */
+function attachFrontedOpaqueConditions(
+  context: Pick<HpsgClauseContext, "state" | "options">,
+  frames: readonly AdviceFrame[],
+  spans: OpaqueSpans
+): OpaqueSpans | undefined {
+  const { input, tokens } = context.state;
+  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(input));
+  let tokenIndex = 0, frameIndex = 0, floor = 0;
+  let selected: OpaqueSpans | undefined;
+  for (const span of spans) {
+    while (frameIndex < frames.length && frames[frameIndex].span.end <= span.start) {
+      floor = Math.max(floor, frames[frameIndex++].span.end);
+    }
+    let head: HpsgClauseContext["tokens"][number] | undefined;
+    while (tokenIndex < tokens.length && tokens[tokenIndex].sourceStart < span.start) {
+      const token = tokens[tokenIndex++];
+      if (token.sourceStart < floor) continue;
+      if (/^[;.!?]$/u.test(token.original)) {
+        head = undefined;
+        continue;
+      }
+      if (head) continue;
+      const surface = normalizeTokenLower(token);
+      if (lexicon.tokenCue.test(surface) || lexicon.circumstantialCue?.test(surface) ||
+          relationHasGrammarFeature(resolveActionRelationSurface(surface), "conditionalTail")) head = token;
+    }
+    if (head && hasFrontedInstructionCondition(input, tokens, head, span.start, lexicon)) {
+      span.start = head.sourceStart;
+      span.text = input.slice(span.start, span.end);
+      (selected ??= []).push(span);
+    }
+    floor = span.end;
+  }
+  return selected;
+}
 
 /**
  * Parse procedural semantics once per ParserState and share the result across
@@ -24,10 +66,14 @@ const PROCEDURAL_FRAME_CACHE = new WeakMap<object, InstructionActionProgram>();
  */
 export function getProceduralActionProgram(
   context: Pick<HpsgClauseContext, "state" | "options">
-): InstructionActionProgram {
+): ProceduralProgram {
   const cached = PROCEDURAL_FRAME_CACHE.get(context.state);
   if (cached) return cached;
-  const program = parseInstructionActionProgram(context.state.input, 0, context.options);
+  const program: ProceduralProgram = parseInstructionActionProgram(context.state.input, 0, context.options);
+  if (program.opaqueSpans) {
+    const selected = attachFrontedOpaqueConditions(context, program.frames, program.opaqueSpans);
+    if (selected) program.frontedConditionSpans = selected;
+  }
   PROCEDURAL_FRAME_CACHE.set(context.state, program);
   return program;
 }
@@ -396,10 +442,14 @@ export function sourceRangeAttachmentClass(
   context: HpsgClauseContext,
   start: number,
   end: number,
-  selectedNominal = false
+  selectedNominal = false,
+  selectedPhaseOnset = false
 ): HpsgAttachmentClass {
   const program = getProceduralActionProgram(context);
-  if (program.opaqueSpans?.some(span => span.start <= start && end <= span.end)) return "procedure";
+  if (program.opaqueSpans?.some(span => span.start <= start && end <= span.end &&
+      !(selectedPhaseOnset && context.clinicalCache.scheduleTokenIndices &&
+        context.tokens.some(token => token.sourceStart === span.start &&
+          context.clinicalCache.scheduleTokenIndices!.has(token.index))))) return "procedure";
   const frames = program.frames;
   let enclosing: AdviceFrame | undefined;
   for (const frame of frames) {

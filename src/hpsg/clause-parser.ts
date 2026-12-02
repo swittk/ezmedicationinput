@@ -43,7 +43,7 @@ import {
   getConditionFeatures,
   medicationGuardLexicalRule
 } from "./rules/condition-rules";
-import { sourceRangeAttachmentClass } from "./procedural-context";
+import { getProceduralActionProgram, sourceRangeAttachmentClass } from "./procedural-context";
 import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
 import {
   connectorLexicalRule,
@@ -59,16 +59,21 @@ import {
 import { HpsgClauseContext } from "./rule-context";
 import { CALENDAR_COMPLEMENT_DAY_MODIFIERS } from "./lexical-classes";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
+import type { TextRange } from "../types";
 
 function withScopeRequirements(
-  rule: HpsgLexicalRule<HpsgClauseContext>
+  rule: HpsgLexicalRule<HpsgClauseContext>,
+  opaqueSpans?: readonly TextRange[]
 ): HpsgLexicalRule<HpsgClauseContext> {
   return {
     id: rule.id,
     type: rule.type,
     match(context, start) {
       const conditions = getConditionFeatures(context);
-      return rule.match(context, start).map((sign) => {
+      const signs = rule.match(context, start);
+      const admitted = opaqueSpans ? signs.filter(sign => !sign.tokens.some(token =>
+        opaqueSpans.some(span => span.start < token.sourceEnd && token.sourceStart < span.end))) : signs;
+      return admitted.map((sign) => {
         if (!sign.tokens.length || sign.type === "conditional-sign") return sign;
         const sourceStart = Math.min(...sign.tokens.map((item) => item.sourceStart));
         const sourceEnd = Math.max(...sign.tokens.map((item) => item.sourceEnd));
@@ -86,7 +91,8 @@ function withScopeRequirements(
           )) merged.push(requirement);
         }
         const attachmentClass = sourceRangeAttachmentClass(
-          context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site));
+          context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site),
+          sign.synsem.head.schedule?.phaseStartReference === "treatment-day-start");
         if (sign.synsem.head.schedule && attachmentClass === "administration" && sign.tokens.length > 1) {
           const owned = context.clinicalCache.scheduleTokenIndices ??= new Set<number>();
           for (const token of sign.tokens) owned.add(token.index);
@@ -137,6 +143,8 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   const hasCalendarExclusion = containsCalendarExclusionSourceCue(source, locale);
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
+  const opaqueSpans = getProceduralActionProgram(context).frontedConditionSpans;
+  const procedural = proceduralActionLexicalRule();
   return {
     lexicalRules: [
       conditionLexicalRule(),
@@ -177,14 +185,14 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
       symptomAdjustmentLexicalRule(),
       symptomOnsetPrnRule(),
       prnLexicalRule(),
-      proceduralActionLexicalRule(),
+      procedural,
       workflowLexicalRule(),
       instructionLexicalRule(),
       siteLexicalRule(),
       bareSiteLexicalRule(),
       fillerLexicalRule(),
       connectorLexicalRule()
-      ].map(withScopeRequirements)
+      ].map(rule => withScopeRequirements(rule, rule === procedural ? undefined : opaqueSpans))
     ],
     phraseRules: [combineRule]
   };

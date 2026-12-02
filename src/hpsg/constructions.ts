@@ -1,5 +1,5 @@
 import { inferMedicationLocale } from "../locale-detection";
-import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
+import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import {
   medicationGuardLeadLexeme, medicationConditionAtomLexeme, conditionSourceLexemes, conditionNegationPrefixLength,
   medicationGuardClauseBoundary, medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures
@@ -10,7 +10,9 @@ import { resolveSymptomDefinition } from "../symptom-terminology";
 import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
 import type { Token } from "../parser-state";
 import type { MedicationCondition, ParseOptions, TextRange } from "../types";
-import { actionMatchAt, isNegativeAdministrationAbility } from "../instruction-action-parser";
+import { actionMatchAt, isNegativeAdministrationAbility, key } from "../instruction-action-parser";
+import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
+import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
@@ -632,10 +634,10 @@ export interface ParsedMedicationGuard {
 }
 interface GuardHead { name: string; unit?: string }
 interface GuardConstituentContext {
+  options?: ParseOptions;
   lexicon: MedicationConditionLexicalFeatures;
   source: string;
   range: { start: number; end: number };
-  options?: ParseOptions;
   /** Licensed by a registered withholding action with a medication-dose object. */
   withholdingConsequent?: true;
 }
@@ -857,7 +859,8 @@ function guardPredicateConstituent(
         }
       }
     }
-    const prefixLength = conditionNegationPrefixLength(context.source.slice(from, to), context.lexicon);
+    const text = context.source.slice(from, to);
+    const prefixLength = conditionNegationPrefixLength(text, context.lexicon);
     if (prefixLength !== undefined) {
       const negatorTokens = tokenRange(from, from + prefixLength);
       const complement = atom(from + prefixLength, to);
@@ -867,9 +870,25 @@ function guardPredicateConstituent(
         return GUARD_NEGATED_PREDICATE.combine(context, negator, complement);
       }
     }
-    const guard = medicationConditionAtomLexeme(context.source.slice(from, to), context.lexicon);
+    const guard = medicationConditionAtomLexeme(text, context.lexicon);
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate" &&
         isNegativeAdministrationAbility(members, context.options)) guard.licensesBareIf = true;
+    if (!guard.licensesBareIf && guard.expression?.kind === "predicate") {
+      const tail = context.lexicon.activityConcernTail?.exec(text);
+      const head = members[0];
+      if (tail && tail.index + tail[0].length === text.length && head.sourceStart === from &&
+          head.sourceEnd <= from + tail.index) {
+        const action = resolveMedicationInstructionAction(key(head), context.options);
+        if (action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod) {
+          // The qualifier selects the complete activity and any overt object.
+          const object = context.source.slice(head.sourceEnd, from + tail.index).trim();
+          const concept = object && resolveMedicationInstructionConcept(object, context.options);
+          if (!object || concept && (concept.role === AdviceArgumentRole.Object || concept.code === "product")) {
+            guard.licensesBareIf = true;
+          }
+        }
+      }
+    }
     return lexicalSign({ type: "guard-predicate-sign", rule: "hpsg.lex.guard.predicate-atom", tokens: members,
       synsem: { head: {}, valence: {}, cont: { guard } }, score: members.length });
   };
@@ -902,6 +921,23 @@ function guardPredicateConstituent(
   }
   while (operators.length) if (!reduce()) return atom(start, end);
   return nodes.length === 1 ? nodes[0] : atom(start, end);
+}
+
+/** An opaque consequent can select a closed predicate without exporting a
+ * medication guard or inventing a typed action inside that consequent. */
+export function hasFrontedInstructionCondition(
+  source: string, tokens: Token[], head: Token, end: number,
+  lexicon: MedicationConditionLexicalFeatures
+): boolean {
+  const start = head.sourceStart;
+  const lead = medicationGuardLeadLexeme(source.slice(start, end), true, lexicon);
+  const markerEnd = lead?.start === 0 ? start + lead.end
+    : relationHasGrammarFeature(resolveActionRelationSurface(normalizeTokenLower(head)), "conditionalTail")
+      ? head.sourceEnd : undefined;
+  return markerEnd !== undefined && Boolean(guardPredicateConstituent(
+    { source, lexicon, range: { start, end } },
+    tokens, markerEnd, end
+  ));
 }
 
 /** Single source of medication-guard meaning: lexical daughters compose via
