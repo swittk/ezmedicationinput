@@ -17,6 +17,7 @@ import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type Par
 import { normalizeUnit } from "../../unit-lexicon";
 import { inferUnitFromContext } from "../../context";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
+import { isInstructionConditionActivity } from "../../instruction-action-parser";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { frameActionDefinition } from "../../instruction-graph";
 import { getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt } from "../procedural-context";
@@ -306,7 +307,7 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const methodDefinition = resolveMedicationAdministrationMethod(verb, context.options);
-    if (!methodDefinition) return [];
+    if (!methodDefinition || isInstructionConditionActivity(context.tokens, start, methodDefinition, verb)) return [];
     const headClass = sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd);
     const routeOverride = methodDefinition.methodRouteOverride;
     const verbRouteHint = methodDefinition.verbRouteHint;

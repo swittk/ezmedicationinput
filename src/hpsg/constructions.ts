@@ -10,7 +10,7 @@ import { resolveSymptomDefinition } from "../symptom-terminology";
 import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
 import type { Token } from "../parser-state";
 import type { MedicationCondition, ParseOptions, TextRange } from "../types";
-import { actionMatchAt } from "../instruction-action-parser";
+import { actionMatchAt, isNegativeAdministrationAbility } from "../instruction-action-parser";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
@@ -635,6 +635,7 @@ interface GuardConstituentContext {
   lexicon: MedicationConditionLexicalFeatures;
   source: string;
   range: { start: number; end: number };
+  options?: ParseOptions;
   /** Licensed by a registered withholding action with a medication-dose object. */
   withholdingConsequent?: true;
 }
@@ -866,8 +867,11 @@ function guardPredicateConstituent(
         return GUARD_NEGATED_PREDICATE.combine(context, negator, complement);
       }
     }
+    const guard = medicationConditionAtomLexeme(context.source.slice(from, to), context.lexicon);
+    if (!guard.licensesBareIf && guard.expression?.kind === "predicate" &&
+        isNegativeAdministrationAbility(members, context.options)) guard.licensesBareIf = true;
     return lexicalSign({ type: "guard-predicate-sign", rule: "hpsg.lex.guard.predicate-atom", tokens: members,
-      synsem: { head: {}, valence: {}, cont: { guard: medicationConditionAtomLexeme(context.source.slice(from, to), context.lexicon) } }, score: members.length });
+      synsem: { head: {}, valence: {}, cont: { guard } }, score: members.length });
   };
   const whole = medicationConditionAtomLexeme(context.source.slice(start, end), context.lexicon);
   if (whole.licensesBareIf && whole.expression?.kind === "predicate" &&
@@ -1016,7 +1020,7 @@ function parseMedicationGuardAt(
           const next = consequentIndexAt(tokens.findIndex(token => token.sourceStart >= delimiterEnd + 1));
           if (completeConsequentAt(next) && tokens[next].sourceStart < candidate.start) predicateEnd = delimiterEnd;
         }
-        const context: GuardConstituentContext = { source, lexicon,
+        const context: GuardConstituentContext = { source, lexicon, options,
           range: { start: lead.start, end: predicateEnd },
           ...(withholdingConsequent ? { withholdingConsequent } : {}) };
         const predicate = guardPredicateConstituent(context, tokens, lead.end, predicateEnd);
@@ -1138,7 +1142,7 @@ function parseMedicationGuardAt(
       const match = completeConsequentAt(next);
       delimitedConsequent = Boolean(match);
       if (delimitedConsequent) {
-        const context: GuardConstituentContext = { source, lexicon, range: { start: lead.start, end },
+        const context: GuardConstituentContext = { source, lexicon, options, range: { start: lead.start, end },
           ...(withholdingConsequent || match?.definition.argumentParserConfig?.medicationConditionEffect
             ? { withholdingConsequent: true as const } : {}) };
         const predicate = alternativePredicate?.end === end ? alternativePredicate.sign
@@ -1179,7 +1183,7 @@ function parseMedicationGuardAt(
       if (consequentIndex > 0 && tokens[consequentIndex - 1].sourceStart >= lead.end &&
           ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[consequentIndex - 1]))) consequentIndex--;
       const consequentStart = tokens[consequentIndex].sourceStart;
-      const context: GuardConstituentContext = { source, lexicon, range: { start: lead.start, end: consequentStart },
+      const context: GuardConstituentContext = { source, lexicon, options, range: { start: lead.start, end: consequentStart },
         ...(withholdingConsequent || match.definition.argumentParserConfig?.medicationConditionEffect
           ? { withholdingConsequent: true as const } : {}) };
       const predicate = guardPredicateConstituent(context, tokens, lead.end, consequentStart);
@@ -1221,7 +1225,7 @@ function parseMedicationGuardAt(
         maximumOccurrenceAt(lexicalContext, index, maximumHead);
       if (!maximum) continue;
       const capStart = token.sourceStart;
-      const context: GuardConstituentContext = { source, lexicon, range: { start: lead.start, end: capStart },
+      const context: GuardConstituentContext = { source, lexicon, options, range: { start: lead.start, end: capStart },
         ...(withholdingConsequent ? { withholdingConsequent } : {}) };
       const predicate = guardPredicateConstituent(context, tokens, lead.end, capStart);
       // Marker-sensitive guard composition licenses the preceding predicate;
@@ -1242,7 +1246,7 @@ function parseMedicationGuardAt(
       break;
     }
   }
-  const context: GuardConstituentContext = { source, lexicon, range: { start: lead.start, end },
+  const context: GuardConstituentContext = { source, lexicon, options, range: { start: lead.start, end },
     ...(withholdingConsequent ? { withholdingConsequent } : {}) };
   const predicate = scopedGuard ? undefined : alternativePredicate?.end === end
     ? alternativePredicate.sign : guardPredicateConstituent(context, tokens, lead.end, end);

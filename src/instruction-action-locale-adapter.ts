@@ -1003,10 +1003,11 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       // Keep the explicit theme/relation/target together as selected complements compose.
       object = `${attachment.theme ? `${attachment.theme} ` : ""}${relation} ${attachment.target}`;
     }
+    const head = `${prefix}${label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}`;
     if (relationTarget && c.frame.relation === AdviceRelation.Without) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "without";
-      return `${prefix}${label}${object ? ` ${object}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""} ${relation} ${relationTarget}`;
+      return `${head}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""} ${relation} ${relationTarget}`;
     }
     const temporalRelation = !c.activity && c.time ? c.timeRelation : c.frame.relation;
     if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
@@ -1014,11 +1015,11 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
       const renderedTime = c.activity ? realizeTimeArgument(c) : undefined;
       const localTime = renderedTime ? ` ${renderedTime}` : "";
-      return `${prefix}${label}${object ? ` ${object}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${localTime} ${relation} ${relationTarget}`;
+      return `${head}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${localTime} ${relation} ${relationTarget}`;
     }
-    if (c.duration) return `${prefix}${label}${object ? ` ${object}` : ""} ${realizeDurationArgument(c, "for ")}`;
-    const fallback = object ?? c.activity ?? realizeTimeArgument(c);
-    return `${prefix}${label}${fallback ? ` ${fallback}` : ""}`;
+    if (c.duration) return `${head} ${realizeDurationArgument(c, "for ")}`;
+    const fallback = object === undefined ? c.activity ?? realizeTimeArgument(c) : undefined;
+    return `${head}${fallback ? ` ${fallback}` : ""}`;
   },
   applyPositiveModality(text, frame, modalityText) {
     if (!frame.modality) return text;
@@ -1117,9 +1118,14 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const unit = input.frame.args.find((arg) =>
       arg.role === AdviceArgumentRole.Amount && arg.quantity
     )?.quantity?.unit;
-    const classifier = whole && (unit === "tab" || unit === "cap")
-      ? INSTRUCTION_QUANTITY_UNIT_LABELS.get(unit)?.locales?.th?.one
-      : undefined;
+    let classifier: string | undefined;
+    if (whole) {
+      const nominal = input.selectedObject?.conceptId;
+      const solidUnit = unit === "tab" || unit === "cap" ? unit
+        : nominal === "medication-tablet" ? "tab"
+          : nominal === "medication-capsule" ? "cap" : undefined;
+      classifier = solidUnit && INSTRUCTION_QUANTITY_UNIT_LABELS.get(solidUnit)?.locales?.th?.one;
+    }
     const patchLabel = selectThaiApplyLabel(input.frame.predicate.lemma, input.label, unit, input.frame.args);
     const realized = classifier || patchLabel
       ? { ...input, ...(classifier ? { manner: `ทั้ง${classifier}` } : {}), ...(patchLabel ? { label: patchLabel } : {}) }
@@ -1145,20 +1151,22 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       const attachment = negatedAttachmentArguments(c);
       object = `${attachment.theme ?? ""}${relation}${attachment.target}`;
     }
+    const head = `${prefix}${c.label}${object ?? ""}${thaiAsciiSeparated(c.manner)}`;
     if (relationTarget && c.frame.relation === AdviceRelation.Without) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "โดยไม่";
-      return `${prefix}${c.label}${object ?? ""}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${relation}${relationTarget}`;
+      return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${relation}${relationTarget}`;
     }
     const temporalRelation = !c.activity && c.time ? c.timeRelation : c.frame.relation;
     if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
       const localTime = c.activity ? realizeTimeArgument(c) ?? "" : "";
-      return `${prefix}${c.label}${object ?? ""}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${localTime}${relation}${relationTarget}`;
+      return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${localTime}${relation}${relationTarget}`;
     }
-    if (c.duration) return `${prefix}${c.label}${object ?? ""}${realizeDurationArgument(c, "เป็นเวลา ")}`;
-    return `${prefix}${c.label}${object ?? c.activity ?? realizeTimeArgument(c) ?? ""}`;
+    if (c.duration) return `${head}${realizeDurationArgument(c, "เป็นเวลา ")}`;
+    const fallback = object === undefined ? c.activity ?? realizeTimeArgument(c) : undefined;
+    return `${head}${fallback ?? ""}`;
   },
   applyPositiveModality(text, frame, modalityText) {
     if (!frame.modality) return text;

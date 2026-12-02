@@ -583,13 +583,14 @@ const actionDirectivePrefixes = source.actionDirectivePrefixes.map((prefix) => (
   force: prefix.force as AdviceForce | undefined,
   requiresDirectiveBoundary: prefix.requiresDirectiveBoundary === true,
   requiresCoordination: prefix.requiresCoordination === true,
-  complement: prefix.complement as "contact-clause" | undefined
+  complement: prefix.complement as "activity" | "contact-clause" | undefined
 }));
 export const ACTION_DIRECTIVE_PREFIXES = actionDirectivePrefixes.filter(prefix => !prefix.requiresCoordination);
 /** Additional negative prefixes are licensed only after an existing coordination connector. */
 export const ACTION_COORDINATED_DIRECTIVE_PREFIXES = actionDirectivePrefixes;
 export const NEGATIVE_ACTION_DIRECTIVE_LEADS = new Set(ACTION_DIRECTIVE_PREFIXES
-  .filter(prefix => prefix.polarity === AdvicePolarity.Negate).map(prefix => prefix.parts[0]));
+  .filter(prefix => prefix.polarity === AdvicePolarity.Negate && prefix.complement !== "activity")
+  .map(prefix => prefix.parts[0]));
 export const ACTION_COORDINATION_CONNECTORS = setOf([
   ...source.actionCoordinationConnectors, ...Object.keys(source.actionCoordinationConnectorAliases)
 ]);

@@ -11001,3 +11001,82 @@ describe("complete cadence after governed preparation materials", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("registered administration predicates and nominal prohibitions", () => {
+  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 1 };
+  it.each([
+    ["If you cannot swallow, inject 1 mg IM at 08:00.", "you cannot swallow", 1, "mg", "08:00"],
+    ["Use 5 mL by mouth daily if you can't swallow tablets.", "you can't swallow tablets", 5, "mL", "09:00"],
+    ["If you can not swallow, inject 1 mg IM at 08:00.", "you can not swallow", 1, "mg", "08:00"],
+    ["If unable to swallow the capsule, use 5 mL by mouth daily.", "unable to swallow the capsule", 5, "mL", "09:00"],
+    ["Use 5 mL by mouth daily if unable to swallow the capsule.", "unable to swallow the capsule", 5, "mL", "09:00"],
+    ["Take 1 tablet daily; if you can't swallow the tablet, consult a doctor.", undefined, 1, "tab", "09:00"]
+  ] as const)("retains the selected medication guard: %s", (source, predicate, value, unit, clock) => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value, unit });
+      expect(member.asNeeded).not.toBe(true);
+      expect(member.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "swallow")).not.toBe(true);
+      if (predicate) expect(member.predicate).toEqual({ kind: "state", name: predicate, text: predicate, expected: true });
+      else {
+        expect(member.predicate).toBeUndefined();
+        expect(member.syntax?.instructionGraph?.actions.map(action => action.predicate.lemma)).toEqual(["consult"]);
+        expect(member.syntax?.instructionGraph?.relations?.[0]).toMatchObject({ kind: "if", toActionIndex: 0,
+          text: "if you can't swallow the tablet," });
+      }
+      const due = [`2027-01-04T${clock}:00+00:00`];
+      expect(nextDueDoses(input, { ...query, evaluateCondition: () => true })).toEqual(due);
+      expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toEqual(predicate ? [] : due);
+    }
+  });
+  it.each([
+    "Take 1 tablet daily; no eating for 30 minutes.",
+    "Take 1 tablet daily; no eating or drinking for 30 minutes.",
+    "Take 1 tablet daily; no eating for 30 minutes; call your doctor if nauseated."
+  ])("keeps the negative activity and independent standing schedule: %s", source => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], actions = member.syntax?.instructionGraph?.actions ?? [];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.asNeeded).not.toBe(true);
+      expect(member.predicate).toBeUndefined();
+      const food = actions.filter(action => action.predicate.lemma === "eat-food" || action.predicate.lemma === "drink");
+      expect(food.length).toBe(source.includes("or drinking") ? 2 : 1);
+      for (const action of food) expect(action.polarity).toBe(AdvicePolarity.Negate);
+      expect(food.some(action => action.args.some(argument => argument.role === AdviceArgumentRole.Duration &&
+        argument.quantity?.value === 30 && argument.quantity.unit === "min"))).toBe(true);
+      if (source.includes("call")) expect(actions.find(action => action.predicate.lemma === "call")?.polarity).not.toBe(AdvicePolarity.Negate);
+      expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toEqual(["2027-01-04T09:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(2);
+    }
+  });
+});
+
+describe("selected whole manner in translated negative instructions", () => {
+  it.each([
+    ["Take 1 tablet daily; do not swallow the tablet whole.", "ทั้งเม็ด"],
+    ["Take 1 capsule daily; do not swallow the capsule whole.", "ทั้งแคปซูล"],
+    ["Take 1 tablet daily; do not swallow the tablet whole before breakfast.", "ทั้งเม็ด"],
+    ["รับประทานยา 1 เม็ด วันละครั้ง; ห้ามกลืนยาเม็ดทั้งเม็ด", "ทั้งเม็ด"]
+  ])("retains authored manner and negative action in both locales: %s", (source, thaiManner) => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const actions = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      const swallow = actions.find(action => action.predicate.lemma === "swallow");
+      expect(swallow?.polarity).toBe(AdvicePolarity.Negate);
+      expect(swallow?.args.some(argument => argument.role === AdviceArgumentRole.Manner && argument.conceptId === "whole")).toBe(true);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("whole");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(thaiManner);
+    }
+  });
+});

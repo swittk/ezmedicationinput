@@ -56,6 +56,7 @@ import {
   ACTION_DIRECTIVE_PREFIXES,
   ACTION_COORDINATED_DIRECTIVE_PREFIXES,
   ACTION_DIRECTIVE_SUBJECTS,
+  NEGATIVE_ACTION_DIRECTIVE_LEADS,
   ACTION_SEQUENCE_MARKERS,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   AS_NEEDED_LEAD_PHRASES,
@@ -248,11 +249,33 @@ function actionCandidateIsPerPeriodGrammar(parts: Lexeme[], index: number): bool
   );
 }
 
+/** A declared nonfinite form inside a fronted condition supplies an
+ * activity to the predicate. A written consequent boundary or explicit
+ * directive still licenses the following administration or procedure. */
+export function isInstructionConditionActivity(
+  parts: Lexeme[], index: number, definition: ActionDefinition, surface: string
+): boolean {
+  if (!definition.activityAliases?.length) return false;
+  const alias = normalizeActionSurface(surface);
+  if (definition.activityAliases.indexOf(alias) < 0 ||
+      (definition.dualUseActivityAliases?.indexOf(alias) ?? -1) >= 0 ||
+      actionDirectiveLicenseAt(parts, index)) return false;
+  for (let cursor = index - 1; cursor >= 0; cursor--) {
+    const token = parts[cursor];
+    if (/^[,;.!?:]$/u.test(token.original) || ACTION_SEQUENCE_MARKERS.has(key(token))) return false;
+    if (relationHasGrammarFeature(resolveActionRelationSurface(key(token)), "conditionalTail")) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function actionMatchAt(
   parts: Lexeme[],
   index: number,
   options?: ParseOptions,
-  includeGovernedProcedure = false
+  includeGovernedProcedure = false,
+  directivePrefixEnd?: number
 ): ActionMatch | undefined {
   const current = parts[index];
   const next = parts[index + 1];
@@ -265,7 +288,9 @@ export function actionMatchAt(
     return undefined;
   }
   const previous = parts[index - 1];
-  const governingRelation = previous ? resolveActionRelationSurface(key(previous)) : undefined;
+  // A matched prefix already owns its final token, including relation-shaped words.
+  const governingRelation = previous && index !== directivePrefixEnd
+    ? resolveActionRelationSurface(key(previous)) : undefined;
   const maxSpan = Math.min(medicationInstructionActionSpanLimit(key(current), options), parts.length - index);
   for (let length = maxSpan; length >= 1; length -= 1) {
     for (const candidate of actionPhraseCandidates(parts, index, length)) {
@@ -274,6 +299,7 @@ export function actionMatchAt(
           resolveMedicationInstructionAction(candidate, options)
         : resolveMedicationInstructionAction(candidate, options);
       if (definition) {
+        if (isInstructionConditionActivity(parts, index, definition, candidate)) continue;
         if ((definition.directiveOnlyAliases?.indexOf(normalizeActionSurface(candidate)) ?? -1) >= 0 &&
             !actionAtDirectiveBoundary(parts, index) && !actionDirectiveLicenseAt(parts, index)) continue;
         // A recognized nominal owns its modifier, even when the modifier is
@@ -2924,7 +2950,9 @@ function prefixedActionAt(
     const complementStart = prefixStart + prefix.parts.length;
     const actionIndex = prefix.complement === "contact-clause"
       ? complementStart + 1 : complementStart;
-    const match = actionMatchAt(parts, actionIndex, options);
+    const match = actionMatchAt(parts, actionIndex, options, false, complementStart);
+    if (prefix.complement === "activity" && (!directivePrefixIsLicensed(parts, prefixStart, prefix) ||
+        (match?.definition.activityAliases?.indexOf(normalizeActionSurface(key(parts[actionIndex]))) ?? -1) < 0)) continue;
     if (!match) {
       // A complete negative directive prefix at its own boundary can retain
       // unknown wording; it cannot supply an invented action definition.
@@ -2955,6 +2983,18 @@ function prefixedActionAt(
     };
   }
   return unresolved;
+}
+
+/** A bounded predicate can describe inability to perform a registered
+ * administration. Reuse the same modal/action valence as directive selection. */
+export function isNegativeAdministrationAbility(parts: Lexeme[], options?: ParseOptions): boolean {
+  const start = ACTION_DIRECTIVE_SUBJECTS.has(key(parts[0])) ? 1 : 0;
+  if (!NEGATIVE_ACTION_DIRECTIVE_LEADS.has(key(parts[start]))) return false;
+  const directive = prefixedActionAt(parts, 0, options);
+  if (directive?.polarity !== AdvicePolarity.Negate ||
+      (directive.modality !== AdviceModality.Can && directive.modality !== AdviceModality.Could)) return false;
+  const action = directive.match.definition;
+  return Boolean(action.primaryAdministrationHead || action.definesDose && action.administrationMethod);
 }
 
 /** Preserve the lexical daughter while the conditional owner selects whether
