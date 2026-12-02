@@ -612,11 +612,13 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     const actions = evidence.actions(0, input.length);
     const frame = guard.administrationStart !== undefined
       ? actions.find(action => action.span.start <= guard.administrationStart! && guard.administrationStart! < action.span.end)
-      : actions.find(action => action.span.end <= guard.start && !input.slice(action.span.end, guard.start).trim());
+      : actions.find(action => action.span.end <= guard.start &&
+        /^\s*,?\s*$/u.test(input.slice(action.span.end, guard.start)));
     const definition = frame && frameActionDefinition(frame, options);
     let withholding = false;
     if (frame && (definition?.argumentParserConfig?.medicationConditionEffect ||
-        frame.polarity === AdvicePolarity.Negate && definition?.primaryAdministrationHead)) {
+        frame.polarity === AdvicePolarity.Negate &&
+          (definition?.primaryAdministrationHead || definition?.definesDose && definition.administrationMethod))) {
       const branchStart = guard.administrationStart !== undefined ? guard.start : frame.span.start;
       const branchEnd = sites.find(site => site.start >= alternative.end &&
         (site.kind === 'hard' || site.kind === 'punctuation' && /^[.;!?]$/u.test(site.surface)))?.start ?? input.length;

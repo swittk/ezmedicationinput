@@ -3077,7 +3077,9 @@ export function parseInstructionActions(
     const startingMatch = prefixed?.match ?? actionMatchAt(parts, actionStart, options);
     const argumentStart = actionStart + (startingMatch?.length ?? 1);
     const argumentSourceStart = parts[argumentStart]?.sourceStart ?? sourceText.length;
-    const alternative = startingMatch?.definition.argumentParserConfig?.medicationConditionEffect
+    const alternative = startingMatch && (startingMatch.definition.argumentParserConfig?.medicationConditionEffect ||
+        negative && (startingMatch.definition.primaryAdministrationHead ||
+          startingMatch.definition.definesDose && startingMatch.definition.administrationMethod))
       ? medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText)).boundaries.alternative
         .exec(sourceText.slice(argumentSourceStart)) : undefined;
     const alternativeStart = alternative ? argumentSourceStart + alternative.index : undefined;

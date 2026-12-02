@@ -947,12 +947,8 @@ function parseMedicationGuardAt(
   const alternateCue = lexicon.boundaries.alternative.exec(tail);
   let alternative = alternateCue ? { start: lead.end + alternateCue.index,
     end: lead.end + alternateCue.index + alternateCue[0].length } : undefined;
-  let alternativeIndex = alternative ? tokens.findIndex(token => token.sourceStart >= alternative!.end) : -1;
-  // The cue owns its optional delimiter; it cannot stand between ELSE and
-  // the already typed administration or quantity daughter.
-  if (alternative && alternativeIndex >= 0 && tokens[alternativeIndex].original === ",") {
-    alternative.end = tokens[alternativeIndex++].sourceEnd;
-  }
+  // The registered cue span includes its optional delimiter, attached or spaced.
+  const alternativeIndex = alternative ? tokens.findIndex(token => token.sourceStart >= alternative!.end) : -1;
   const noDose = lexicon.boundaries.noDoseConsequent.exec(tail);
   // A withholding cue belongs to this branch only when it is the first
   // alternative. A later independent instruction cannot replace an earlier ELSE.

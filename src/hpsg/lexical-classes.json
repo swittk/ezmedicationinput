@@ -3195,7 +3195,7 @@
     "otherwiseHold": "(?:[,;]\\s*|\\s+)\\b(?:otherwise|else)\\s+(?:hold|do\\s+not\\s+take|skip)\\b(?=\\s*(?:$|[.,;!?])|\\s+(?:and|then)\\b)|(?:มิฉะนั้น|ไม่เช่นนั้น)\\s*(?:งด|หยุด|ไม่ต้อง)(?:ยา|กิน|รับประทาน)?(?=\\s*(?:$|[.,;!?]|และ|แล้ว|จากนั้น))",
     "contextDayGuard": "\\bif\\s+(?=(?:(?:it\\s+is\\s+)?(?:an?|the)\\s+)?(?!(?:[\\p{L}-]+\\s+)?(?:every|each)\\s+days?\\b)(?:[\\p{L}-]+\\s+){1,2}days?\\b\\s*(?:[,;.!?]|$))|(?:หาก|ถ้า|เมื่อ)\\s*(?=(?:เป็น)?วัน[^\\d,;.!?]+(?:[,;.!?]|$))",
     "contextDayNominal": "^(?:(?:(?:it\\s+is\\s+)?(?:an?|the)\\s+)?(?!(?:[\\p{L}-]+\\s+)?(?:every|each)\\s+days?\\b)(?:[\\p{L}-]+\\s+){1,2}days?|(?:เป็น)?วัน[^\\d,;.!?]+)$",
-    "alternative": "(?:[,;]\\s*|\\s+)\\b(?:otherwise|else)\\b|(?:มิฉะนั้น|ไม่เช่นนั้น)",
+    "alternative": "(?:(?:[,;]\\s*|\\s+)\\b(?:otherwise|else)\\b|(?:มิฉะนั้น|ไม่เช่นนั้น))(?:\\s*[:,])?",
     "bareLead": "\\bif\\s+|(?:หาก|ถ้า|เมื่อ)\\s*",
     "operator": "(?:>=|<=|≥|≤|>|<|==|=|\\b(?:not\\s+less\\s+than|not\\s+below|not\\s+under|not\\s+more\\s+than|not\\s+greater\\s+than|no\\s+greater\\s+than|not\\s+above|not\\s+over|(?:greater|more|less)\\s+than\\s+or\\s+equal\\s+to|greater\\s+than|more\\s+than|exceeds?|at\\s+least|no\\s+less\\s+than|above|over|less\\s+than|at\\s+most|below|under|no\\s+more\\s+than|equal\\s+to|equals?)\\b|ไม่น้อยกว่า|ไม่มากกว่า|ไม่สูงกว่า|(?:มากกว่า|สูงกว่า|น้อยกว่า|ต่ำกว่า)\\s*หรือ\\s*เท่ากับ|มากกว่า|สูงกว่า|ตั้งแต่|อย่างน้อย|ไม่ต่ำกว่า|ต่ำกว่า|น้อยกว่า|ไม่เกิน|เท่ากับ)",
     "measurementUnit": "(?:%|mmhg|mg/dl|mmol/l|bpm|kg|lbs?|°c|c|องศา)",

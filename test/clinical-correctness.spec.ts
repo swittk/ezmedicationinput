@@ -6750,3 +6750,68 @@ describe("registered preparation treatment loci", () => {
     }
   });
 });
+
+describe("negated administration and delimited withholding alternatives", () => {
+  const standing = "Take 2 tablets in the morning and 1 tablet in the evening. ";
+  const thaiStanding = "รับประทาน 2 เม็ด ตอนเช้า และ 1 เม็ด ตอนเย็น ";
+  const cases = [
+    ...[
+      "If pulse < 60, do not take evening dose; otherwise take 1 tablet at bedtime",
+      "Do not take evening dose if pulse < 60; otherwise take 1 tablet at bedtime",
+      "Do not take evening dose if pulse < 60; otherwise 1 tablet at bedtime",
+      "Hold evening dose, if pulse < 60; otherwise take 1 tablet at bedtime",
+      "Hold evening dose, if pulse < 60, otherwise 1 tablet at bedtime",
+      "If pulse < 60, hold evening dose; otherwise: take 1 tablet at bedtime",
+      "If pulse < 60, hold evening dose; otherwise: 1 tablet at bedtime",
+      "If pulse < 60, hold evening dose; else: take 1 tablet at bedtime",
+      "If pulse < 60, hold evening dose; otherwise : 1 tablet at bedtime"
+    ].map(tail => ({ source: standing + tail, name: "pulse" })),
+    ...[
+      "หากชีพจร < 60 ห้ามรับประทานยามื้อเย็น มิฉะนั้น รับประทาน 1 เม็ด ก่อนนอน",
+      "ห้ามรับประทานยามื้อเย็น หากชีพจร < 60 มิฉะนั้น 1 เม็ด ก่อนนอน"
+    ].map(tail => ({ source: thaiStanding + tail, name: "ชีพจร" }))
+  ];
+  it.each(cases)("retains target, independent API results and the complete fallback: $source", fixture => {
+    const parsed = parseBatch(fixture.source), saved = JSON.stringify(parsed);
+    const views = [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+    const expected = [50, 80].map(pulse => ({
+      due: (pulse < 60 ? ["08:00"] : ["08:00", "18:00", "22:00"]).map(clock => `2027-01-01T${clock}:00+00:00`),
+      total: pulse < 60 ? 2 : 4
+    }));
+    // Invoke each public API independently so a due error cannot conceal a
+    // quantity result; keep the same native and fresh parser-wire observations.
+    const observe = <T,>(read: () => T): T | { error: string } => {
+      try { return read(); } catch (error) { return { error: String(error) }; }
+    };
+    const observations = views.map(input => [50, 80].map(pulse => {
+      const options = {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        eventClock: { MORN: "08:00", EVE: "18:00", HS: "22:00" },
+        evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { [fixture.name]: pulse })
+      };
+      return {
+        due: observe(() => nextDueDoses(input, { ...options, limit: 4 }).filter(at => at.startsWith("2027-01-01"))),
+        total: observe(() => calculateTotalUnits({ dosage: input, ...options,
+          durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+      };
+    }));
+    expect(observations).toEqual(views.map(() => expected));
+    for (const input of views) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([2, 1, 1]);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["EVE"], ["HS"]]);
+      expect(members.every(member => member.choice === undefined)).toBe(true);
+      expect(members[0].predicate).toBeUndefined();
+      for (const member of members.slice(1)) expect(member.predicate).toMatchObject({
+        kind: "not", condition: { kind: "measurement", name: fixture.name, operation: "lt", value: 60 }
+      });
+      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+        .not.toMatch(/\b(?:otherwise|else)[\s:.,;]+(?:take)?[.,]?/iu);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
