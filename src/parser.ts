@@ -5,6 +5,7 @@ import { findMedicationDateListSpans } from "./date-interpretation";
 import { applyHpsgDefaultConstraints } from "./hpsg/defaults";
 import { buildTranslationPrimitiveElement, mergeI18nRecords } from "./fhir-translations";
 import { lexInput } from "./lexer/lex";
+import { localeKeys } from "./localization";
 import { annotateLexTokens } from "./lexer/meaning";
 import {
   DEFAULT_BODY_SITE_SNOMED,
@@ -401,11 +402,15 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
     if (realizeSelected) {
       // These labels are materialized from this exact selected frame, not loose
       // authored advice. Existing native and wire ownership consume the proof.
-      selected.evidence = [{ rule: "parser.selected-instruction", lexicalCategory: "instruction",
-        spans: [{ ...warning.span, text: warning.sourceText }] }];
-      // Keep explicit source/provider translations from the selected row.
-      // Generated labels do not acquire their authority: current locale
-      // realization consumes the same selected frame and evidence instead.
+      if (composedSource || incomingCondition)
+        selected.evidence = [{ rule: "parser.selected-instruction", lexicalCategory: "instruction",
+          spans: [{ ...warning.span, text: warning.sourceText }] }];
+      let labels: Record<string, string> | undefined;
+      for (const locale of localeKeys(warning.predicate.i18n, ...warning.args.map(argument => argument.i18n))) {
+        const translated = realizeInstructionAction(warning, locale, graph);
+        if (translated) (labels ??= { ...previous?.i18n })[locale] = translated;
+      }
+      if (labels) selected.i18n = labels;
     }
     if (previous) instructions![rowIndex] = selected;
     else (instructions ??= clause.additionalInstructions = []).push(selected);

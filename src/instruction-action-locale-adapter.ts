@@ -36,6 +36,7 @@ export interface InstructionActionRealizationInput {
   frame: AdviceFrame;
   locale: string;
   label: string;
+  modalityText?: string;
   amount?: string;
   theme?: string;
   /** Nominal selected by the shared action valence, independent of its lexical role. */
@@ -75,7 +76,7 @@ export interface InstructionActionLocaleAdapter {
   selectLexicalRealization?(input: InstructionActionRealizationInput): InstructionActionRealizationInput;
   render(realizer: MedicationInstructionActionRealizer, input: InstructionActionRealizationInput): string | undefined;
   renderNegated(input: InstructionActionRealizationInput, completeAction?: string): string;
-  applyPositiveModality(text: string, frame: AdviceFrame): string;
+  applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
   parseConditionPersistence(body: string): { body: string; persists: boolean };
   renderConditionBody(base: string, conditionForm: string | undefined, persists: boolean): string;
   joinConditionLead(lead: string, body: string): string;
@@ -953,7 +954,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   renderNegated(c, completeAction) {
     let object = c.site ?? c.theme ?? c.substance ?? c.material;
     const relationTarget = c.activity ?? c.time;
-    const prefix = (c.frame.modality && EN_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "Do not ";
+    const prefix = c.modalityText ? c.modalityText + " not " :
+      (c.frame.modality && EN_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "Do not ";
     const selectedWording = hasSelectedActionWording(c.frame, c.locale);
     if (completeAction) return prefix + (selectedWording ? completeAction : lowerInitial(completeAction));
     const label = selectedWording ? c.label : c.label.toLowerCase();
@@ -987,9 +989,9 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const fallback = object ?? c.activity ?? realizeTimeArgument(c);
     return `${prefix}${label}${fallback ? ` ${fallback}` : ""}`;
   },
-  applyPositiveModality(text, frame) {
+  applyPositiveModality(text, frame, modalityText) {
     if (!frame.modality) return text;
-    const prefix = EN_POSITIVE_MODALITY_PREFIX[frame.modality];
+    const prefix = modalityText ? modalityText + " " : EN_POSITIVE_MODALITY_PREFIX[frame.modality];
     if (!prefix || text.trim().toLowerCase().startsWith(prefix.trim().toLowerCase())) return text;
     return prefix + (hasSelectedActionWording(frame, this.locale) ? text : lowerInitial(text));
   },
@@ -1102,7 +1104,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   renderNegated(c, completeAction) {
     let object = c.site ?? c.theme ?? c.substance ?? c.material;
     const relationTarget = c.activity ?? c.time;
-    const prefix = thaiNegatedModalityPrefix(c.frame);
+    const prefix = c.modalityText
+      ? c.frame.modality === AdviceModality.Must ? c.modalityText + "ไม่" : "ไม่" + c.modalityText
+      : thaiNegatedModalityPrefix(c.frame);
     if (completeAction) return prefix + completeAction;
     const objectRelation = object ? instructionFrameSiteRelation(c.frame) : undefined;
     if (objectRelation && relationHasGrammarFeature(objectRelation, "negatedObjectAttachment")) {
@@ -1125,9 +1129,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     if (c.duration) return `${prefix}${c.label}${object ?? ""}เป็นเวลา ${c.duration}`;
     return `${prefix}${c.label}${object ?? c.activity ?? realizeTimeArgument(c) ?? ""}`;
   },
-  applyPositiveModality(text, frame) {
+  applyPositiveModality(text, frame, modalityText) {
     if (!frame.modality) return text;
-    const prefix = TH_POSITIVE_MODALITY_PREFIX[frame.modality];
+    const prefix = modalityText ?? TH_POSITIVE_MODALITY_PREFIX[frame.modality];
     if (!prefix || text.trim().toLowerCase().startsWith(prefix.trim().toLowerCase())) return text;
     return `${prefix}${text}`;
   },

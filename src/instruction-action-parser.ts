@@ -625,7 +625,12 @@ function argumentFromParts(
   return {
     role: preferredRole ?? AdviceArgumentRole.Object,
     text,
-    normalized: allPartsCanonical && canonical ? canonical : text.toLowerCase()
+    // The canonical token sequence was a lookup candidate, not a selected
+    // translation of this unresolved nominal. Keep its source noun complete;
+    // registered articles may still be omitted from the display form.
+    normalized: allPartsCanonical && canonical
+      ? trimSemanticText(sourceFor(parts, nominalStart, endExclusive, input)).toLowerCase()
+      : text.toLowerCase()
   };
 }
 

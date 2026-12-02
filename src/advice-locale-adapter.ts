@@ -17,6 +17,9 @@ export interface AdviceLocaleRealizationInput {
   argText?: string;
   modalityText?: string;
   relationText?: string;
+  /** Complete wording from the selected typed action. Stock realization keeps
+   * its argument roles and relations; registered providers may replace it. */
+  typedText?: string;
 }
 
 export interface AdviceLocaleAdapter {
@@ -130,12 +133,20 @@ export function getAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {
 /** A registered wording provider keeps its complete advice realization even
  * when typed graph facts can supply the stock default. Recognition-only
  * registration does not replace that default; no callback runs for this test. */
-export function hasRegisteredAdviceWording(locale: string): boolean {
+export function hasRegisteredAdviceWording(locale: string,
+  hook?: "realize" | "realizeModality" | "siteArgument" | "joinArguments" | "finalize"): boolean {
   const adapter = getAdviceLocaleAdapter(locale);
   const stock = STOCK_WORDING_ADAPTERS.get(adapter.locale);
-  return !stock || adapter.realize !== stock.realize || adapter.realizeModality !== stock.realizeModality ||
+  return !stock || (hook ? adapter[hook] !== stock[hook] :
+    adapter.realize !== stock.realize || adapter.realizeModality !== stock.realizeModality ||
     adapter.siteArgument !== stock.siteArgument || adapter.joinArguments !== stock.joinArguments ||
-    adapter.finalize !== stock.finalize;
+    adapter.finalize !== stock.finalize);
+}
+
+/** Stock wording is used only to recognize an unchanged materialized label. */
+export function getDefaultAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {
+  const adapter = getAdviceLocaleAdapter(locale);
+  return STOCK_WORDING_ADAPTERS.get(adapter.locale) ?? STOCK_WORDING_ADAPTERS.get("en")!;
 }
 
 /** Recognize a connector independently of the languages of its two nouns. */
@@ -299,7 +310,8 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
     if (texts.length === 2) return `${texts[0]} and ${texts[1]}`;
     return `${texts.slice(0, -1).join(", ")} and ${texts[texts.length - 1]}`;
   },
-  realize({ frame, predicate, realizerProfile, argText, modalityText, relationText }) {
+  realize({ frame, predicate, realizerProfile, argText, modalityText, relationText, typedText }) {
+    if (typedText !== undefined) return typedText;
     if (frame.polarity === AdvicePolarity.Negate) {
       let text = `${frame.modality === AdviceModality.Must ? "Must not" : "Do not"} ${predicate}`;
       if (relationText) text += ` ${relationText}`;
@@ -338,7 +350,8 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
     if (texts.length === 2) return `${texts[0]} และ ${texts[1]}`;
     return `${texts.slice(0, -1).join(", ")} และ ${texts[texts.length - 1]}`;
   },
-  realize({ frame, predicate, realizerProfile, argText, modalityText, relationText }) {
+  realize({ frame, predicate, realizerProfile, argText, modalityText, relationText, typedText }) {
+    if (typedText !== undefined) return typedText;
     if (frame.polarity === AdvicePolarity.Negate) {
       let text = `${thaiNegatedModalityPrefix(frame)}${predicate}`;
       if (relationText) text += ` ${relationText}`;

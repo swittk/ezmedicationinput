@@ -2402,9 +2402,11 @@ function joinAdviceArgumentTexts(args: AdviceArgument[], locale = "en"): string 
   return getAdviceLocaleAdapter(locale).joinArguments(texts);
 }
 
-function realizeSingleAdviceFrame(frame: AdviceFrame, locale = "en"): string | undefined {
+function realizeSingleAdviceFrame(frame: AdviceFrame, locale = "en",
+  typed?: { text: string; argumentText: (argument: AdviceArgument) => string }): string | undefined {
   const adapter = getAdviceLocaleAdapter(locale);
-  const argText = joinAdviceArgumentTexts(frame.args, locale);
+  const argText = typed ? adapter.joinArguments(frame.args.map(typed.argumentText).filter(Boolean))
+    : joinAdviceArgumentTexts(frame.args, locale);
   const modalityText = adapter.realizeModality(frame.modality);
   // A typed meal state supplies nominal context; terminology owns the
   // locale wording before the adapter receives the resolved relation.
@@ -2421,13 +2423,15 @@ function realizeSingleAdviceFrame(frame: AdviceFrame, locale = "en"): string | u
     realizerProfile: lexeme?.realizerProfile ?? "default",
     argText,
     modalityText,
-    relationText
+    relationText,
+    typedText: typed?.text
   });
 }
 
-export function realizeAdviceFramesText(frames: AdviceFrame[], locale = "en"): string | undefined {
+export function realizeAdviceFramesText(frames: AdviceFrame[], locale = "en",
+  typed?: { text: string; argumentText: (argument: AdviceArgument) => string }): string | undefined {
   if (frames.length !== 1) return undefined;
-  const realized = realizeSingleAdviceFrame(frames[0], locale);
+  const realized = realizeSingleAdviceFrame(frames[0], locale, typed);
   return realized ? getAdviceLocaleAdapter(locale).finalize(realized) : undefined;
 }
 

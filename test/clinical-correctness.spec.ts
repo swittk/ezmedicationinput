@@ -7280,9 +7280,13 @@ describe("selected instruction wording provider authority", () => {
 
   it("keeps an explicitly selected complete translation ahead of registered defaults", () => {
     const source = "Take 1 tablet daily; should not eat for 30 minutes";
-    const course = JSON.parse(JSON.stringify(parseBatch(source).meta.canonical.course!)) as CanonicalCourse;
-    const selected = course.stages[0].administrations[0].syntax!.additionalInstructions![0];
-    selected.i18n = { th: "คำแนะนำของผู้เขียน" };
+    const authored = JSON.parse(JSON.stringify(parseBatch(source).fhir)) as FhirDosage[];
+    authored[0].additionalInstruction![0]._text = { extension: [{
+      url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+        { url: "lang", valueCode: "th" }, { url: "content", valueString: "คำแนะนำของผู้เขียน" }
+      ]
+    }] };
+    const course = importCanonicalCourse(authored);
     const projected = projectCanonicalCourse(course), original = getAdviceLocaleAdapter("th");
     try {
       registerAdviceLocaleAdapter({ ...original, realize() { return "คำแนะนำจากตัวแปล"; } });
@@ -7649,5 +7653,68 @@ describe("selected anatomy in generic PRN itch coding", () => {
       coding: { system: snomed, code: "81745001", display: "Selected organ" }
     } } };
     expectReason(parseBatch("Apply 1 g to treatment zone prn itch", options), "74776002");
+  });
+});
+
+describe("typed wording hooks retain selected warning scope", () => {
+  const cases = [
+    { tail: "do not drive if dizzy", count: 1, pieces: ["ห้ามขับรถ", "ถ้าเวียนศีรษะ"] },
+    { tail: "do not drink for 30 minutes unless instructed otherwise", count: 1,
+      pieces: ["ห้ามดื่ม", "30 นาที", "unless instructed otherwise"] },
+    { tail: "do not eat for 30 minutes after taking", count: 1,
+      pieces: ["ห้ามรับประทานอาหาร", "30 นาที", "หลังการรับประทานยา"] },
+    { tail: "should not eat or drink for 30 minutes", count: 2,
+      pieces: ["ไม่ควรรับประทานอาหาร", "ไม่ควรดื่ม", "30 นาที"] },
+    { tail: "do not eat or drink for 30 minutes unless instructed otherwise", count: 2,
+      pieces: ["ห้ามรับประทานอาหาร", "ห้ามดื่ม", "30 นาที", "unless instructed otherwise"] }
+  ];
+  it.each(cases)("preserves typed temporal and conditional meaning with a hook: $tail", ({ tail, count, pieces }) => {
+    const parsed = parseBatch("Take 1 tablet daily; " + tail);
+    const views = [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))];
+    const original = getAdviceLocaleAdapter("th");
+    for (const hook of ["realize", "finalize"] as const) {
+      try {
+        registerAdviceLocaleAdapter(hook === "realize"
+          ? { ...original, realize(input) { return "[HOOK] " + original.realize(input); } }
+          : { ...original, finalize(text) { return "[HOOK] " + original.finalize(text); } });
+        for (const input of views) {
+          const before = JSON.stringify(input);
+          const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+          for (const piece of pieces) expect(text).toContain(piece);
+          expect(text.match(/\[HOOK\]/gu)).toHaveLength(count);
+          expect(text).not.toContain("for 30 minutes");
+          expect(importCanonicalCourse(input).stages[0].administrations[0].predicate).toBeUndefined();
+          expect(JSON.stringify(input)).toBe(before);
+        }
+      } finally { registerAdviceLocaleAdapter(original); }
+    }
+  });
+});
+
+describe("typed wording keeps individual registered hooks", () => {
+  it.each(["site", "modality", "join"] as const)("uses the registered %s hook at its typed owner", hook => {
+    const source = hook === "join"
+      ? "Take 1 tablet daily; do not eat at 08:00 and 12:00 and 20:00"
+      : "Take 1 tablet daily; should not touch the affected area";
+    const parsed = parseBatch(source), original = getAdviceLocaleAdapter("th");
+    try {
+      registerAdviceLocaleAdapter(hook === "site" ? { ...original,
+        siteArgument(text) { return "[SITE]" + original.siteArgument(text); } }
+        : hook === "modality" ? { ...original,
+          realizeModality(modality) { return modality ? "[MOD]" : undefined; } }
+        : { ...original, joinArguments(texts) {
+          return texts.length > 1 ? texts.join(" [JOIN] ") : original.joinArguments(texts);
+        } });
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input);
+        const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(text).toContain(hook === "site" ? "[SITE]" : hook === "modality" ? "[MOD]" : "[JOIN]");
+        if (hook === "join") for (const clock of ["08:00", "12:00", "20:00"]) expect(text).toContain(clock);
+        else expect(text).toContain("สัมผัส");
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    } finally { registerAdviceLocaleAdapter(original); }
   });
 });

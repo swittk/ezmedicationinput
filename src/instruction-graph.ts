@@ -1,5 +1,5 @@
 import { equalStructuredValues } from "./stable-structure";
-import { getAdviceLocaleAdapter, hasRegisteredAdviceWording } from "./advice-locale-adapter";
+import { getAdviceLocaleAdapter, getDefaultAdviceLocaleAdapter, hasRegisteredAdviceWording } from "./advice-locale-adapter";
 import {
   composedCodedAdviceActions,
   adviceTemplateRepresentsActions,
@@ -1879,15 +1879,11 @@ function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = 
       return display ? display.charAt(0).toLowerCase() + display.slice(1) : arg.text;
     }
   }
-  return translatedArgumentConcept(arg, locale);
+  return arg.normalized ?? arg.text;
 }
 
 function translatedArgumentConcept(arg: AdviceArgument, locale: string): string {
-  // A normalized opaque nominal is a lookup key, not translated wording.
-  // Only a selected concept licenses its normalized label; unresolved source
-  // remains authored in every locale instead of leaking partial concept keys.
-  return localizedValue(arg.i18n, locale) ??
-    (arg.conceptId ? arg.normalized ?? arg.text : arg.text || arg.normalized || "");
+  return localizedValue(arg.i18n, locale) ?? arg.normalized ?? arg.text;
 }
 
 /** Ask the selected provider whether this nominal complement is completely
@@ -2141,8 +2137,15 @@ function sameTimeConstraint(left: AdviceArgument, right: AdviceArgument, inherit
 
 function realizeAction(
   frame: AdviceFrame, locale: string, roundtripSafe = false,
-  coverage?: { singleScheduledEvent: boolean }, clause?: CanonicalSigClause
+  coverage?: { singleScheduledEvent: boolean }, clause?: CanonicalSigClause, useAdviceWording = true
 ): string {
+  const registeredWording = useAdviceWording && hasRegisteredAdviceWording(locale);
+  const advice = useAdviceWording ? getAdviceLocaleAdapter(locale) : getDefaultAdviceLocaleAdapter(locale);
+  const customSite = registeredWording && hasRegisteredAdviceWording(locale, "siteArgument");
+  const argumentText = (arg: AdviceArgument, relation = arg.relation): string => {
+    const text = translatedArgument(arg, locale, relation);
+    return customSite && arg.role === AdviceArgumentRole.Site ? advice.siteArgument(text) : text;
+  };
   // Never discard inherited prohibition or modality: its governing words may
   // occur outside this frame's exact source span.
   if (frame.sourceText && !frame.modality &&
@@ -2189,7 +2192,7 @@ function realizeAction(
   }
   const first = (role: AdviceArgumentRole): string | undefined => {
     const arg = firstArguments[role];
-    return arg ? translatedArgument(arg, locale) : undefined;
+    return arg ? argumentText(arg) : undefined;
   };
   const label = actionLabel(frame, locale, definition, roundtripSafe);
   let amount = first(AdviceArgumentRole.Amount);
@@ -2203,7 +2206,7 @@ function realizeAction(
         arg.span.start <= amountArgument.span!.start && amountArgument.span!.end <= arg.span.end &&
         sameArgumentQuantity(amountArgument, arg))) amount = undefined;
   const objectArg = defaultArguments?.objectArg;
-  let objectText = objectArg ? translatedArgument(objectArg, locale) : undefined;
+  let objectText = objectArg ? argumentText(objectArg) : undefined;
   if (objectArg) {
     const amountArg = defaultArguments?.amountArg ?? firstArguments[AdviceArgumentRole.Amount];
     const objectSource = normalizedInstructionSurface(objectArg.text);
@@ -2229,9 +2232,9 @@ function realizeAction(
     ? objectArg : realizerKey === "relation-duration" ? undefined
       : firstArguments[AdviceArgumentRole.Theme] ?? firstArguments[AdviceArgumentRole.Object];
   let theme = themeArg && !(realizerKey === "site-relation" && relationHasSemanticClass(themeArg.relation, "accompaniment"))
-    ? themeArg === objectArg ? objectText : translatedArgument(themeArg, locale) : undefined;
+    ? themeArg === objectArg ? objectText : argumentText(themeArg) : undefined;
   if (defaultArguments?.additionalObjects?.length)
-    theme = [theme, ...defaultArguments.additionalObjects.map(arg => translatedArgument(arg, locale))].filter(Boolean).join(" ");
+    theme = [theme, ...defaultArguments.additionalObjects.map(arg => argumentText(arg))].filter(Boolean).join(" ");
   const container = first(AdviceArgumentRole.Container);
   const destination = first(AdviceArgumentRole.Destination);
   const site = objectArg?.role === AdviceArgumentRole.Site ? objectText : first(AdviceArgumentRole.Site);
@@ -2239,12 +2242,14 @@ function realizeAction(
   const result = first(AdviceArgumentRole.Result);
   const activity = first(AdviceArgumentRole.Activity);
   const timeArg = firstArguments[AdviceArgumentRole.Time];
-  const time = timeArg ? translatedArgument(timeArg, locale, timeArg.relation ?? inheritedTimeRelation) : undefined;
+  const time = timeArg ? argumentText(timeArg, timeArg.relation ?? inheritedTimeRelation) : undefined;
   const duration = first(AdviceArgumentRole.Duration);
   const material = first(AdviceArgumentRole.Material);
   const manner = first(AdviceArgumentRole.Manner);
   let input: ActionRealizationContext = {
     frame, locale, label, amount, theme, container, destination, site, selectedObject: objectArg,
+    modalityText: registeredWording && hasRegisteredAdviceWording(locale, "realizeModality")
+      ? advice.realizeModality(frame.modality) : undefined,
     substance, result, activity, selectedActivity: firstArguments[AdviceArgumentRole.Activity], time, selectedTime: timeArg,
     timeRelation: timeArg ? timeArg.relation ?? inheritedTimeRelation : undefined, duration, material, manner,
     realizerConfig: frame.predicate.realizerConfig ?? definition?.realizerConfig,
@@ -2297,7 +2302,7 @@ function realizeAction(
     const temporalPhrases: string[] = [];
     for (const adjunct of temporalAdjuncts) {
       if (entailed?.has(adjunct.role + "\0" + adjunct.conceptId + "\0" + adjunct.relation)) continue;
-      const value = translatedArgument(adjunct, locale);
+      const value = argumentText(adjunct);
       const temporalPhrase = (adjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
         locale, time: value, selectedTime: adjunct, timeRelation: adjunct.relation, frame
       })) || joinLocalizedTokens(locale, [
@@ -2309,17 +2314,21 @@ function realizeAction(
         coverage.singleScheduledEvent = true;
     }
     if (temporalPhrases.length) complete = joinLocalizedTokens(locale, [complete,
-      temporalPhrases.length === 1 ? temporalPhrases[0] : getAdviceLocaleAdapter(locale).joinArguments(temporalPhrases)]);
+      temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases)]);
   }
-  if (!negated) complete = adapter.applyPositiveModality(complete, frame);
-  return retainedMeasuredSource
-    ? (adapter.withAuthoredDirections ?? getInstructionActionLocaleAdapter("en").withAuthoredDirections!)(complete, retainedMeasuredSource)
+  if (!negated) complete = adapter.applyPositiveModality(complete, frame, input.modalityText);
+  if (retainedMeasuredSource)
+    complete = (adapter.withAuthoredDirections ?? getInstructionActionLocaleAdapter("en").withAuthoredDirections!)(complete, retainedMeasuredSource);
+  // Providers consume selected wording; graph conditions retain their owner.
+  return registeredWording &&
+      (hasRegisteredAdviceWording(locale, "realize") || hasRegisteredAdviceWording(locale, "finalize"))
+    ? realizeAdviceFramesText([frame], locale, { text: complete, argumentText }) ?? complete
     : complete;
 }
 
 /** Realize one selected action with its existing external graph scope, when supplied. */
 export function realizeInstructionAction(
-  frame: AdviceFrame, locale = "en", graph?: CanonicalInstructionGraph
+  frame: AdviceFrame, locale = "en", graph?: CanonicalInstructionGraph, useAdviceWording = true
 ): string {
   const sourceLocale = graph?.sourceLocale ?? "en";
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
@@ -2350,8 +2359,9 @@ export function realizeInstructionAction(
   if (sourceLanguage !== targetLanguage && frame.polarity !== AdvicePolarity.Negate &&
       frame.polaritySource !== "shared" && prefersAuthoredAction(frame, locale) &&
       conditions.some(condition => condition.sourceLocale !== undefined))
-    return realizeInstructionAction(frame, sourceLocale, graph);
-  return attachInstructionGraphPrimaryConditions(realizeAction(frame, actionLocale), conditions, actionLocale);
+    return realizeInstructionAction(frame, sourceLocale, graph, useAdviceWording);
+  return attachInstructionGraphPrimaryConditions(
+    realizeAction(frame, actionLocale, false, undefined, undefined, useAdviceWording), conditions, actionLocale);
 }
 
 /** A rich source action can carry its own Manner/Time but no Amount because a
@@ -3067,6 +3077,7 @@ function realizeInstructionGraphInternal(
   const localizedOwnerByAction = coveredConditions
     ? selectLocalizedInstructionAdviceOwners(graph, preview!.bindings, frames, locale) : undefined;
   const localeAdapter = getInstructionActionLocaleAdapter(locale);
+  const registeredAdviceWording = hasRegisteredAdviceWording(locale);
   let directRanges: TextRange[] | undefined;
   const directRowCoversRelation = preview ? (binding: InstructionAdviceBinding, relation: CanonicalInstructionRelation): boolean =>
     Boolean(relation.span && binding.range && renderedRows?.has(binding.rowIndex) &&
@@ -3146,7 +3157,7 @@ function realizeInstructionGraphInternal(
     // source phrase. Understood arguments and scoped prohibitions keep the
     // existing compositional realizer. Whole-advice translations win above.
     const actionLocale = sourceScopedActions?.has(actionIndex) ? sourceLocale : locale;
-    const sourceFaithful = !editedPrimary && (
+    const sourceFaithful = !registeredAdviceWording && !editedPrimary && (
       options?.preferSourceText || secondaryAdministration ||
       frame.polarity === AdvicePolarity.Negate
     ) && frame.polaritySource !== "shared" &&
@@ -3198,12 +3209,17 @@ function realizeInstructionGraphInternal(
     // of repeating the whole composite label at that warning.
     const composedWithCoveredPrimary = Boolean(binding?.codingProved && binding.actionIndices.length > 1 &&
       coveredPrimaryAction !== undefined && binding.actionIndices.indexOf(coveredPrimaryAction) >= 0);
-    const graphOwnsWording = binding?.graphOwnsWording || composedWithCoveredPrimary || rowAlreadyEmitted;
+    let graphOwnsWording = binding?.graphOwnsWording || composedWithCoveredPrimary || rowAlreadyEmitted;
     let explicitWording = binding && !binding.derivedQualifier && !composedWithCoveredPrimary && !rowAlreadyEmitted
-      ? localizedValue(binding.instruction.i18n, locale) ??
-        (graphOwnsWording && !binding.instruction.coding?.code && binding.instruction.frames?.length === 1 &&
-          hasRegisteredAdviceWording(locale) ? realizeAdviceFramesText(binding.instruction.frames, locale) : undefined)
-      : undefined;
+      ? localizedValue(binding.instruction.i18n, locale) : undefined;
+    // Generated stock labels remain exported but do not freeze a registered
+    // wording provider. A different authored translation keeps its priority.
+    if (explicitWording && registeredAdviceWording &&
+        binding?.instruction.frames?.length === 1 &&
+        explicitWording === realizeInstructionAction(frame, locale, graph, false)) {
+      explicitWording = undefined;
+      graphOwnsWording = true;
+    }
     if (explicitWording && graphOwnsWording && options?.roundtripSafe) {
       const definition = instructionActionDefinitionForRealization(frame);
       const ordinaryLabel = actionLabel(frame, locale, definition);
@@ -3540,10 +3556,16 @@ function realizeInstructionGraphInternal(
         }
         else {
           const sequence = relationHasSemanticClass(explicitRelation?.kind, "sequence") && !coordinated;
-          const sentence = !sequence && (previous.rowIndex !== undefined || node.rowIndex !== undefined);
+          const opaqueBoundary = (previous.actionIndex === undefined && previous.conditionTargetActionIndex === undefined ||
+            node.actionIndex === undefined && node.conditionTargetActionIndex === undefined) &&
+            previous.end <= node.start && /[.;!?]/u.test(graph.sourceText.slice(previous.end, node.start));
+          const sentence = !sequence && (previous.rowIndex !== undefined || node.rowIndex !== undefined || opaqueBoundary);
           output += sequence ? localeAdapter.sequenceSeparator() : sentence ? ". " : "; ";
           const text = sentence && presentSentence
-            ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "") : node.text;
+            ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "")
+            : sentence && node.actionIndex === undefined && node.conditionTargetActionIndex === undefined &&
+                node.rowIndex === undefined
+              ? getDefaultAdviceLocaleAdapter(locale).finalize(node.text) : node.text;
           output += localeAdapter.continuationText(text, sentence ? false : node.understood);
         }
       }
