@@ -8727,3 +8727,87 @@ describe("complete coordinated no-dose advice alternatives", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+
+describe("prepared medication cadence after a complete medium", () => {
+  const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
+      byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    { source: "Dissolve 1 tablet in water BID", frequency: 2, unit: "tab" },
+    { source: "Dissolve 1 tablet in water daily", frequency: 1, unit: "tab" },
+    { source: "Dissolve 1 tablet in water twice daily", frequency: 2, unit: "tab" },
+    { source: "Dissolve 1 tablet in 100 mL water BID", frequency: 2, unit: "tab" },
+    { source: "Dissolve 1 tablet in warm water BID", frequency: 2, unit: "tab" },
+    { source: "Dissolve 1 tablet in a small amount of warm water BID", frequency: 2, unit: "tab" },
+    { source: "Dissolve 1 tablet in 100 mL saline BID", frequency: 2, unit: "tab" },
+    { source: "Dissolve 1 tablet with water BID", frequency: 2, unit: "tab" },
+    { source: "ละลาย 1 เม็ดในน้ำ วันละ 2 ครั้ง", frequency: 2, unit: "tab" },
+    { source: "Dissolve 1 tablet in water and drink immediately BID", frequency: 2, unit: "tab", drink: true },
+    { source: "Dissolve 1 tablet in water then drink immediately BID", frequency: 2, unit: "tab", drink: true },
+    { source: "Dissolve 1 tablet in water and drink BID", frequency: 2, unit: "tab", drink: true }
+  ])("keeps cadence and one prepared administration: $source", fixture => {
+    const parsed = parseBatch(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: fixture.unit });
+      expect(row.timing?.repeat).toMatchObject({ frequency: fixture.frequency, period: 1, periodUnit: "d" });
+      expect(row.timing?.repeat?.when ?? []).not.toContain(EventTiming.Immediate);
+      const preparation = course.stages[0].administrations[0].syntax?.instructionGraph?.actions
+        .find(action => action.predicate.semanticClass === "prepare");
+      expect(preparation).toBeDefined();
+      const medium = preparation!.args.find(arg =>
+        arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material);
+      expect(medium).toBeDefined();
+      expect(medium?.text).not.toMatch(/bid|daily|วันละ|drink/iu);
+      if (fixture.source.includes("100 mL")) expect(medium?.quantity).toMatchObject({ value: 100, unit: "mL" });
+      const expected = fixture.frequency === 2 ? [
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ] : ["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"];
+      expect(nextDueDoses(input, { ...timing, limit: expected.length })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: fixture.frequency * 2, unit: fixture.unit });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain(fixture.frequency === 2 ? "twice daily" : "once daily");
+      if (fixture.drink) {
+        expect(en.match(/\bdrink\b/giu)).toHaveLength(1);
+        if (fixture.source.includes("immediately")) expect(en.toLowerCase()).toContain("immediately");
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("retains a scheduled mixing Theme without inventing a medication dose", () => {
+    const parsed = parseBatch("Mix 1 packet in water daily");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.amounts).toBeUndefined();
+      expect(projectCanonicalCourse(course).fhir[0].timing?.repeat)
+        .toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const mix = member.syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === "mix");
+      expect(mix?.args.find(arg => arg.role === AdviceArgumentRole.Theme)?.quantity)
+        .toMatchObject({ value: 1, unit: "packet" });
+      expect(mix?.args.find(arg => arg.role === AdviceArgumentRole.Substance)?.text).toBe("water");
+    }
+  });
+
+  it.each(["Take 1 tablet immediately BID", "Drink 5 mL solution immediately BID"])(
+    "keeps a primary immediate administration: %s", source => {
+      const parsed = parseBatch(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        expect(nextDueDoses(input, { ...timing, limit: 1 })).toEqual(["2027-01-01T00:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: source.startsWith("Drink") ? 25 : 5 });
+      }
+    }
+  );
+});

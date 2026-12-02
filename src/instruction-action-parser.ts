@@ -2746,7 +2746,12 @@ function actionCandidateBelongsToCurrentFrame(
       const before = key(parts[cursor]);
       if (/^[;.!?]$/u.test(before)) break;
       const relation = resolveActionRelationSurface(before);
-      if (relation && (
+      // A preparation's selected medium is complete before a coordinated
+      // administration head. Temporal/avoidance nominals still own their list.
+      const preparationMedium = current.semanticClass === "prepare" &&
+        (relationHasSemanticClass(relation, "locative") ||
+          relationHasSemanticClass(relation, "accompaniment"));
+      if (relation && !preparationMedium && (
         relationHasGrammarFeature(relation, "timeComplement") ||
         relationHasGrammarFeature(relation, "activityFallback") ||
         relationHasGrammarFeature(relation, "accompanimentComplement")
@@ -2941,6 +2946,10 @@ function actionTailIsRegimenModifier(
     // an unrelated positive medication schedule ("never add a bedtime dose").
     return false;
   }
+  // Keep the selected immediate Time daughter on an administration head.
+  // HPSG decides whether it starts treatment or belongs to using a prepared dose.
+  if (EVENT_TIMING_TOKENS[token] === EventTiming.Immediate &&
+      definitionCanRepresentPrimaryAdministration(definition)) return false;
   // A time-like adjective can modify an explicitly typed presentation noun
   // selected by a PROCEDURAL action: "hold only the evening dose" is not a
   // second administration scheduled for the evening. This composes the
@@ -2989,6 +2998,9 @@ function actionTailIsRegimenModifier(
     EVERY_INTERVAL_TOKENS.has(token) ||
     FREQUENCY_SIMPLE_WORDS[token] !== undefined
   );
+  // A meridiem already selected by the clock reader belongs to that clock;
+  // it cannot become a fresh event/cadence boundary inside a preparation.
+  if (timing && previousValue && parseClockToken(previous, parts[index])?.tokens.length === 2) return false;
   if (!timing) {
     if (!previous || !/^[,;:]$/u.test(previous.original.trim())) return false;
     const relation = resolveActionRelationSurface(token);
@@ -3015,6 +3027,14 @@ function actionTailIsRegimenModifier(
       const clock = parseClockToken(parts[cursor + 1], cursor + 2 < index ? parts[cursor + 2] : undefined);
       if (clock && clock.tokens.length === index - cursor - 1) return true;
     }
+    // These valences already select a complete medium/destination nominal,
+    // including source-backed names and qualitative amounts. Its following
+    // recognized cadence is not part of that nominal merely for lacking a code.
+    if (!negatedAction &&
+        (definition?.argumentParser === "mix-substance" ||
+          definition?.argumentParser === "amount-material-destination") &&
+        (relationHasSemanticClass(relation, "locative") ||
+          relationHasGrammarFeature(relation, "accompanimentComplement"))) return true;
     if (!relationHasGrammarFeature(relation, "accompanimentComplement")) continue;
     const complement = argumentFromParts(parts, cursor + 1, index, input, undefined, options);
     if (complement?.role === AdviceArgumentRole.Substance && complement.conceptId) {

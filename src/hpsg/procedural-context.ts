@@ -367,6 +367,30 @@ export function sourceRangeAttachmentClass(
   if (enclosing.polarity === AdvicePolarity.Negate || isConditionalAdviceFrame(context, enclosing) ||
       isFixedClockMealCounsel(context, enclosing, frames)) return "procedure";
   const definition = frameActionDefinition(enclosing, context.options);
+  // Immediate use of an already prepared dose is a local action qualifier,
+  // not an extra STAT administration. The cadence after that action remains
+  // outside its span; an independently quantified head keeps its own event.
+  if (definition && !definition.procedural &&
+      !enclosing.args.some(arg => arg.role === AdviceArgumentRole.Amount) &&
+      context.tokens.some(token => token.sourceStart <= start && end <= token.sourceEnd &&
+        EVENT_TIMING_TOKENS[normalizeTokenLower(token)] === EventTiming.Immediate)) {
+    let preparation: AdviceFrame | undefined;
+    for (const frame of frames) if (frame.span.end <= enclosing.span.start &&
+        (!preparation || frame.span.end > preparation.span.end)) preparation = frame;
+    if (preparation?.predicate.semanticClass === "prepare" &&
+        preparation.polarity !== AdvicePolarity.Negate && frameHasQuantifiedAmount(preparation) &&
+        frameActionDefinition(preparation, context.options)?.definesDose) {
+      let linked = false, complete = true;
+      for (const token of context.tokens) {
+        if (token.sourceStart < preparation.span.end || token.sourceEnd > enclosing.span.start) continue;
+        const surface = normalizeTokenLower(token);
+        if (ACTION_SEQUENCE_RELATION_SURFACES.has(surface) ||
+            coordinationConnectorKind(surface) === "conjunction") linked = true;
+        else if (surface !== ",") { complete = false; break; }
+      }
+      if (linked && complete) return "procedure";
+    }
+  }
   // A selected medication continuation keeps its registered Time daughter
   // available to ordinary HPSG event/clock composition. The complete course
   // valence already proves the target and Duration; a MealState is not Time.
