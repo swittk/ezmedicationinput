@@ -3191,10 +3191,13 @@ function realizeInstructionGraphInternal(
     // One authored row can cover several selected actions. Its actual emitted
     // range owns those actions once; their typed relations remain in the graph.
     const rowAlreadyEmitted = Boolean(binding && binding.actionIndices.length > 1 &&
-      renderedRows!.has(binding.rowIndex) && binding.range && directRanges &&
+      renderedRows!.has(binding.rowIndex));
+    // An authored row without a source range is still one wording occurrence.
+    // Its association alone cannot suppress another action's independent facts.
+    const rowCoversAction = Boolean(rowAlreadyEmitted && binding?.range && directRanges &&
       directRanges.indexOf(binding.range) >= 0 &&
       binding.range.start <= frame.span.start && frame.span.end <= binding.range.end);
-    if (rowAlreadyEmitted && !graph.relations?.some(relation => relation.fromActionIndex === undefined &&
+    if (rowCoversAction && !graph.relations?.some(relation => relation.fromActionIndex === undefined &&
         relation.toActionIndex === actionIndex && !directRowCoversRelation!(binding!, relation))) {
       coveredActions?.add(actionIndex);
       continue;
@@ -3234,7 +3237,9 @@ function realizeInstructionGraphInternal(
       coveredRanges?.push(direct && binding?.range ? binding.range : frame.span);
       if (direct && binding?.range) (directRanges ??= []).push(binding.range);
       coveredActions?.add(actionIndex);
-      if (sourceFaithful || !direct && targetLanguage === sourceLanguage && sourceTextCoversFrameMeaning(frame) ||
+      // A successfully realized typed action represents that member in every
+      // locale. Direct authored rows still require their own wording proof.
+      if (!direct ||
           direct && (binding && stockAdviceRepresentsActions(binding, locale) ||
           binding && !binding.instruction.coding?.code && binding.instruction.frames?.some(selected => sameTypedWarning(selected, frame)) ||
           targetLanguage === sourceLanguage && binding?.range &&

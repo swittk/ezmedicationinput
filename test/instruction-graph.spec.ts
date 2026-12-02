@@ -13333,3 +13333,70 @@ describe("selected opaque warning qualifier ownership", () => {
     }
   });
 });
+
+describe("cross-locale emitted action coverage", () => {
+  it.each([
+    { tail: "do not crush or chew; swallow whole", crush: true, chew: true, composite: true },
+    { tail: "swallow whole; do not crush or chew", crush: true, chew: true, composite: true },
+    { tail: "do not chew; swallow whole", crush: false, chew: true, composite: true },
+    { tail: "do not crush; swallow whole", crush: true, chew: false, composite: false }
+  ])("emits each selected directive once while retaining its coding: $tail", fixture => {
+    const source = "Take 1 tablet daily; " + fixture.tail, parsed = parsePublicSig(source);
+    const original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), projection = projectCanonicalCourse(course);
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions.filter(action => action.predicate.lemma === "swallow")).toHaveLength(1);
+      for (const [lemma, expected] of [["crush", fixture.crush], ["chew", fixture.chew]] as const) {
+        const actions = graph.actions.filter(action => action.predicate.lemma === lemma);
+        expect(actions).toHaveLength(expected ? 1 : 0);
+        if (expected) expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+      }
+      for (const [locale, swallow, crush, chew] of [
+        ["en", /swallow whole/giu, /do not crush/giu, /do not chew/giu],
+        ["th", /กลืนทั้งเม็ด/gu, /ห้ามบด/gu, /ห้ามเคี้ยว/gu]
+      ] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.match(swallow) ?? []).toHaveLength(1);
+        expect(text.match(crush) ?? []).toHaveLength(fixture.crush ? 1 : 0);
+        expect(text.match(chew) ?? []).toHaveLength(fixture.chew ? 1 : 0);
+      }
+      for (const row of [projection.fhir[0], projection.fhirNext.step![0].component[0]]) {
+        const composite = row.additionalInstruction?.flatMap(instruction => instruction.coding ?? [])
+          .filter(coding => coding.system === "http://snomed.info/sct" && coding.code === "418693002") ?? [];
+        expect(composite).toHaveLength(fixture.composite ? 1 : 0);
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each(["r5", "r6"])("retains a distinct complete authored composite translation in fresh %s", version => {
+    const source = "Take 1 tablet daily; do not crush or chew; swallow whole";
+    const graph = parsePublicSig(source).meta.canonical.course!.stages[0].administrations[0].syntax!.instructionGraph!;
+    const authored = "กลืนทั้งเม็ด ห้ามเคี้ยว และปรึกษาคลินิกก่อนเปลี่ยนวิธีใช้";
+    const translation = { url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+      { url: "lang", valueCode: "th" }, { url: "content", valueString: authored }
+    ] };
+    const note = { url: "urn:clinic:whole-tablet-note", valueString: "Retain clinic wording" };
+    const instruction = { id: "clinic-whole-tablet", text: "Swallow whole; do not chew. Ask the clinic before altering tablets.",
+      coding: [{ system: "http://snomed.info/sct", code: "418693002" }],
+      _text: { extension: [translation] }, extension: [note] };
+    const row: FhirDosage = { text: source, extension: [buildInstructionGraphExtension(graph)!],
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      additionalInstruction: [instruction] };
+    const input = version === "r5" ? [row] : { renderedInstruction: source, step: [{ component: [row] }] };
+    const original = JSON.stringify(input), course = importCanonicalCourse(input), projection = projectCanonicalCourse(course);
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }).split(authored)).toHaveLength(2);
+    for (const dosage of [projection.fhir[0], projection.fhirNext.step![0].component[0]]) {
+      const retained = dosage.additionalInstruction!.find(item => item.id === instruction.id)!;
+      expect(retained).toMatchObject(instruction);
+    }
+    expect(JSON.stringify(input)).toBe(original);
+  });
+});
