@@ -15,7 +15,8 @@ import {
   relationHasSemanticClass
 } from "../../relation-terminology";
 import { composeLocalizedRecords } from "../../localization";
-import { withMedicationSourceI18n } from "../../locale-detection";
+import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-detection";
+import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
 import { getProceduralActionProgram, isPreparedMedicationUse, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionEventRelationAt, isConditionalAdviceFrame, proceduralInstructionProgram } from "../procedural-context";
@@ -539,7 +540,25 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
   if (DURATION_COMPLEMENT_RULE.match(context, start).some(sign =>
       sign.synsem.head.schedule?.duration !== undefined &&
       sign.synsem.head.schedule.attachmentClass !== "procedure")) return false;
-  return !routeComplementHasSign(context, start);
+  if (routeComplementHasSign(context, start)) return false;
+  // An unfinished source-final provider lexeme is not a complete advice body.
+  // Exact spellings keep their authority, and explicit detached instructions
+  // are admitted by the separate licensed-source pathway.
+  if (token.sourceEnd === context.state.input.length) {
+    const locale = context.options?.locale ?? inferMedicationLocale(context.state.input);
+    const pack = getMedicationLexerLocalePack(locale) ?? getMedicationLexerLocalePack("en");
+    let incomplete = false;
+    for (const lexeme of pack?.listLexemes?.() ?? []) {
+      const surface = lexeme.surface.trim().toLowerCase();
+      if (surface === lower) {
+        incomplete = false;
+        break;
+      }
+      if (surface.length > lower.length && surface.startsWith(lower)) incomplete = true;
+    }
+    if (incomplete) return false;
+  }
+  return true;
 }
 
 function routeComplementHasSign(context: HpsgClauseContext, start: number): boolean {

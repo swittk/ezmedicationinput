@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { suggestSig, getSuggestLocaleAdapter, registerSuggestLocaleAdapter } from "../src";
 import { parseSig } from "./helpers/r5-parser";
 import { RouteCode } from "../src/types";
+import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
 
 const TAB_CONTEXT = { context: { dosageForm: "tablet" } } as const;
 
@@ -990,5 +991,69 @@ describe("complete clock and PRN fragment ownership", () => {
       registerSuggestLocaleAdapter({ ...original, directTimeSuggestions: () => ["provider clock"] });
       expect(suggestSig("รับประทาน 1 เม็ด @12:00", { locale: "th", limit: 1 })).toEqual(["provider clock"]);
     } finally { registerSuggestLocaleAdapter(original); }
+  });
+});
+
+
+describe("incomplete registered-provider advice prefixes", () => {
+  it.each([
+    { tail: "ว", locale: "th" },
+    { tail: "วั", locale: "th" },
+    { tail: "ก่", locale: "th" },
+    { tail: "ว", locale: undefined }
+  ])("leaves the unfinished $tail prefix available for locale completion ($locale)", fixture => {
+    const source = "รับประทาน 1 เม็ด " + fixture.tail;
+    const options = fixture.locale ? { locale: fixture.locale } : undefined;
+    const parsed = parseSig(source, options);
+    expect(parsed.meta.leftoverText).toBe(fixture.tail);
+    expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tab" });
+    expect(parsed.fhir.additionalInstruction ?? []).toEqual([]);
+    const suggestions = suggestSig(source, { ...options, limit: 10 });
+    expect(suggestions.length).toBeGreaterThan(0);
+    expect(suggestions[0]).not.toBe(source);
+    expect(suggestions.every(candidate => candidate.startsWith("รับประทาน 1 เม็ด "))).toBe(true);
+  });
+
+  it.each([
+    { source: "รับประทาน 1 เม็ด เก็บในตู้เย็น", text: "เก็บในตู้เย็น" },
+    { source: "รับประทาน 1 เม็ด; ว", text: "ว" },
+    { source: "Take 1 tablet quasar", text: "quasar" }
+  ])("retains complete unknown or explicitly detached advice: $source", fixture => {
+    const parsed = parseSig(fixture.source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tab" });
+    expect(parsed.fhir.additionalInstruction?.some(row => row.text?.toLowerCase().includes(fixture.text))).toBe(true);
+  });
+
+  it("uses the current provider vocabulary and gives complete spellings precedence", () => {
+    const locale = "qpc", original = getMedicationLexerLocalePack(locale);
+    const english = getMedicationLexerLocalePack("en")!;
+    const install = (surfaces: string[]) => registerMedicationLexerLocalePack({
+      locale, apply: english.apply, completeTokens: english.completeTokens,
+      listLexemes: () => surfaces.map(surface => ({ surface, canonical: "provider-cadence" }))
+    });
+    const source = "Take 1 tablet velo";
+    try {
+      install(["velorum"]);
+      expect(parseSig(source, { locale }).meta.leftoverText).toBe("velo");
+      const whole = parseSig(source + " instructions", { locale });
+      expect(whole.meta.leftoverText).toBeUndefined();
+      expect(whole.fhir.additionalInstruction?.some(row => row.text?.includes("velo instructions"))).toBe(true);
+
+      install(["vetuma"]);
+      const replaced = parseSig(source, { locale });
+      expect(replaced.meta.leftoverText).toBeUndefined();
+      expect(replaced.fhir.additionalInstruction?.some(row => row.text?.toLowerCase() === "velo")).toBe(true);
+
+      install(["velorum", "velo"]);
+      const complete = parseSig(source, { locale });
+      expect(complete.meta.leftoverText).toBeUndefined();
+      expect(complete.fhir.additionalInstruction?.some(row => row.text?.toLowerCase() === "velo")).toBe(true);
+      expect(complete.meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tab" });
+    } finally {
+      registerMedicationLexerLocalePack(original ?? {
+        locale, apply: english.apply, completeTokens: english.completeTokens, listLexemes: () => []
+      });
+    }
   });
 });
