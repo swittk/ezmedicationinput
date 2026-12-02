@@ -1265,11 +1265,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!separated || unit) {
         const numbers = context.tokens.slice(start, rangedNumber.numericIndex + 1);
         const rangeTokens = unit ? [...numbers, ...unit.tokens] : numbers;
-        if (unit) {
-          const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
-          for (const member of rangeTokens) owned.add(member.index);
-        }
-        return [lexicalSign({
+        const signs = [lexicalSign({
           type: "dose-sign",
           rule: separated ? "hpsg.lex.dose.separatedRange" : "hpsg.lex.dose.range",
           tokens: rangeTokens,
@@ -1280,6 +1276,14 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           },
           score: separated ? 12 : 8
         })];
+        if (unit) {
+          const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+          for (const member of rangeTokens) owned.add(member.index);
+          // Later lexical consumers reuse the admitted sign after its complete
+          // range has claimed the numeric tokens, as dimensional doses do.
+          (context.clinicalCache.quantityLookahead ??= new Map()).set(start, signs);
+        }
+        return signs;
       }
     }
 

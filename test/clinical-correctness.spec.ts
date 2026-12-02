@@ -1,3 +1,4 @@
+import { resolveBodySiteLexeme } from "../src/body-site-grammar";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { parseAdditionalInstructions } from "../src/advice";
 import { parseMedicationGuards } from "../src/hpsg/constructions";
@@ -7904,4 +7905,86 @@ describe("registered guard alternative clause boundaries", () => {
       registerAdviceLocaleAdapter(original);
     }
   });
+});
+
+
+describe("range and coordinated anatomical modifier ownership", () => {
+  const fixtures = [
+    { source: "1-2 g open wound BID", site: "open wound", code: "59091005", high: 2 },
+    { source: "1 to 2 g open wound BID", site: "open wound", code: "59091005", high: 2 },
+    { source: "1-2 g clean skin BID", site: "clean skin", code: "181469002", high: 2 },
+    { source: "Apply 1-2 g clean, dry skin BID", site: "clean, dry skin", code: "181469002", high: 2 },
+    { source: "Apply 1 to 2 g clean, dry skin BID", site: "clean, dry skin", code: "181469002", high: 2 },
+    { source: "Apply 1-2 g to clean, dry skin BID", site: "clean, dry skin", code: "181469002", high: 2 },
+    { source: "Apply 1 g to clean and dry skin BID", site: "clean and dry skin", code: "181469002", high: 1 },
+    { source: "Apply 1 g clean and dry skin BID", site: "clean and dry skin", code: "181469002", high: 1 },
+    { source: "1 g clean, dry, and intact skin BID", site: "clean, dry, and intact skin", code: "181469002", high: 1 },
+    { source: "Apply 1 g to clean, dry, and intact skin BID", site: "clean, dry, and intact skin", code: "181469002", high: 1 },
+    { source: "Apply 1-2 g to clean and dry skin BID", site: "clean and dry skin", code: "181469002", high: 2 }
+  ];
+  it.each(fixtures)("keeps the complete registered nominal with its scalar or range dose: $source", fixture => {
+    const parsed = parseBatch(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].site?.text?.replace(/\s*,\s*/gu, ", ")).toBe(fixture.site);
+      expect(rows[0].site?.coding).toContainEqual(expect.objectContaining({
+        system: "http://snomed.info/sct", code: fixture.code
+      }));
+      if (fixture.high === 2) expect(rows[0].doseAndRate?.[0]?.doseRange).toMatchObject({
+        low: { value: 1, unit: "g" }, high: { value: 2, unit: "g" }
+      });
+      else expect(rows[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "g" });
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      expect(graph?.actions.filter(action => ["open", "clean", "dry"].includes(action.predicate.lemma)) ?? [])
+        .toHaveLength(0);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.toLowerCase().replace(/\s*,\s*/gu, ", ")).toContain(fixture.site);
+      expect(en).not.toMatch(/then (?:open|clean|dry)/iu);
+      expect(th).not.toMatch(/จากนั้น(?:เปิด|ทำความสะอาด|ทำให้แห้ง)/u);
+      const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] },
+          byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+      expect(nextDueDoses(input, { ...options, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: fixture.high * 4, unit: "g" });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("already recognizes the complete range before early action selection", () => {
+    for (const source of ["1-2 g open wound BID", "Apply 1 to 2 g clean, dry skin BID"]) {
+      expect(parseInstructionActions(source).filter(action => ["open", "clean", "dry"].includes(action.predicate.lemma)))
+        .toHaveLength(0);
+    }
+  });
+
+  it("keeps a configured complete modifier nominal ahead of stock inherited anatomy", () => {
+    const source = "Apply 1-2 g to clean and dry skin BID";
+    const parsed = parseBatch(source, { siteCodeMap: {
+      "clean and dry skin": { text: "clean and dry skin",
+        coding: { system: "urn:test:skin", code: "qualified", display: "Qualified custom skin" } }
+    } });
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const site = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].site;
+      expect(site?.coding).toContainEqual(expect.objectContaining({ system: "urn:test:skin", code: "qualified" }));
+      expect(site?.coding?.some(coding => coding.system === "http://snomed.info/sct")).toBe(false);
+    }
+  });
+
+  it.each(["clean or dry skin", "clean and skin", "clean and mysterious skin"])(
+    "does not turn disjunction or an incomplete modifier list into inherited anatomy: %s", source => {
+      const resolved = resolveBodySiteLexeme(source, undefined, { allowTerminalModifierInheritance: true });
+      expect(resolved?.coding).toBeUndefined();
+    }
+  );
 });

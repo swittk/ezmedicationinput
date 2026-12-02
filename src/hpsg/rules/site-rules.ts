@@ -692,15 +692,15 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         coordinationLeadsToSchedule(context, cursor) ||
         startsMaximumCountLead(context, cursor)
       ) break;
-      if (startsSiteCoordination(context, cursor, displayTokens)) break;
+      const selectedModifier = selectedModifierEnd !== undefined && candidate.sourceEnd <= selectedModifierEnd;
+      if (!selectedModifier && startsSiteCoordination(context, cursor, displayTokens)) break;
       if (candidate.kind === LexKind.Number) {
         break;
       }
       if (getDayOfWeekMeaning(candidate) || ACTION_SEQUENCE_MARKERS.has(candidateLower)) {
         break;
       }
-      if (coordinationStartsAction(context, cursor)) break;
-      const selectedModifier = selectedModifierEnd !== undefined && candidate.sourceEnd <= selectedModifierEnd;
+      if (!selectedModifier && coordinationStartsAction(context, cursor)) break;
       const siteModifierCanBridgeBoundary = selectedModifier || (
         SITE_SELF_DISPLAY_ANCHORS.has(candidateLower) ||
         EXTERNAL_SITE_LOCATIVE_PREFIXES.has(candidateLower) ||
@@ -740,7 +740,8 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       phraseTokens.push(candidate);
       if (
         !SITE_DISPLAY_FILLERS.has(candidateLower) ||
-        SITE_MULTIPLICITY_WORDS.has(candidateLower) || selectedModifier && candidateLower === ","
+        SITE_MULTIPLICITY_WORDS.has(candidateLower) || selectedModifier &&
+          (candidateLower === "," || coordinationConnectorKind(candidateLower) === "conjunction")
       ) {
         displayTokens.push(candidate);
       }
@@ -915,7 +916,8 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
     if (selectedSiteEnd !== undefined) {
       let words = 0;
       for (let end = start; end < context.limit && context.tokens[end].sourceEnd <= selectedSiteEnd; end++) {
-        if (normalizeTokenLower(context.tokens[end]) !== ",") words++;
+        const lower = normalizeTokenLower(context.tokens[end]);
+        if (lower !== "," && coordinationConnectorKind(lower) !== "conjunction") words++;
         if (words > 5) break;
         maxSpan = Math.max(maxSpan, end - start + 1);
       }
@@ -929,7 +931,8 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
         const lower = normalizeTokenLower(token);
         return !lower || siteBoundary(token, context, true) && !(
           selectedSiteEnd !== undefined && token.sourceEnd <= selectedSiteEnd &&
-          (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(lower) || lower === ",")
+          (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(lower) || lower === "," ||
+            coordinationConnectorKind(lower) === "conjunction")
         );
       })) continue;
       const originalText = joinTokenText(tokens);

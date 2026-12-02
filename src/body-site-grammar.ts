@@ -137,18 +137,23 @@ export function bodySiteModifierNominalAt(
   if (!parts[index] || !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[index]))) return undefined;
   let start = index;
   while (start > 0) {
-    if (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[start - 1]))) start--;
-    else if (parts[start - 1].original === "," && start > 1 &&
-        BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[start - 2]))) start -= 2;
+    let previous = start - 1;
+    if (coordinationConnectorKind(normalizeTokenLower(parts[previous])) === "conjunction") previous--;
+    if (previous >= 0 && parts[previous].original === ",") previous--;
+    if (previous >= 0 && BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[previous]))) start = previous;
     else break;
   }
   let nominalEnd: number | undefined, site: ResolvedBodySitePhrase | undefined, remainingWords = 5;
   for (let end = index + 1; end <= limit && remainingWords > 0; end++) {
     const part = parts[end - 1];
-    if (part.original === ",") {
-      if (!parts[end - 2] || !parts[end] ||
-          !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[end - 2])) ||
-          !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[end]))) break;
+    const conjunction = coordinationConnectorKind(normalizeTokenLower(part)) === "conjunction";
+    if (part.original === "," || conjunction) {
+      const before = conjunction && parts[end - 2]?.original === "," ? end - 3 : end - 2;
+      const after = part.original === "," && parts[end] &&
+        coordinationConnectorKind(normalizeTokenLower(parts[end])) === "conjunction" ? end + 1 : end;
+      if (!parts[before] || !parts[after] ||
+          !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[before])) ||
+          !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[after]))) break;
     } else {
       if (/^[;.!?:]$/u.test(part.original)) break;
       remainingWords--;
@@ -333,8 +338,11 @@ function modifiedBodySiteDefinition(
   for (let start = 0; start < end; start++) {
     if (start === 0 && end === words.length) continue;
     const prefix = words.slice(0, start);
-    if (!prefix.every(word =>
-      BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word) || BODY_SITE_BARE_NOMINAL_PREFIXES.has(word)
+    if (!prefix.every((word, index) =>
+      BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word) || BODY_SITE_BARE_NOMINAL_PREFIXES.has(word) ||
+      coordinationConnectorKind(word) === "conjunction" && index > 0 &&
+        BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(words[index - 1]) &&
+        BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(words[index + 1])
     )) break;
     // Focus restrictors preserve their selected anatomy in every lexical
     // entrypoint. Other inherited modifiers retain the caller's existing opt-in.
@@ -361,7 +369,7 @@ function modifiedBodySiteDefinition(
     if (definition?.coding?.code || definition?.routeHint || definition?.internalRouteHint ||
         definition?.spatialRelation) return {
       canonical: head, definition,
-      modifiers: [...prefix, ...words.slice(end)]
+      modifiers: [...prefix.filter(word => coordinationConnectorKind(word) !== "conjunction"), ...words.slice(end)]
     };
   }
   return undefined;
