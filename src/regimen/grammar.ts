@@ -451,7 +451,12 @@ export function grammaticalTrailingInstructionScope(
 /** Exact elapsed interval on a terminal wait action, already composed by HPSG. */
 export function terminalAdministrationDelay(clause: CanonicalSigClause): number | undefined {
   const actions = clause.instructionGraph?.actions ?? [];
-  const last = actions[actions.length - 1];
+  // Inherited instructions retain source spans outside this clause. They do
+  // not replace its locally authored terminal action during regimen composition.
+  let terminal = actions.length - 1;
+  while (terminal >= 0 && (actions[terminal].span.start < 0 ||
+      actions[terminal].span.end > clause.rawText.length)) terminal--;
+  const last = actions[terminal];
   if (!last || last.predicate.semanticClass !== "wait" || last.polarity === AdvicePolarity.Negate) return undefined;
   const quantity = last.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity;
   if (!quantity || quantity.value === undefined || quantity.range || !quantity.unit) return undefined;

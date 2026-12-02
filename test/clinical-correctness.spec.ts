@@ -6985,3 +6985,38 @@ describe("typed dose-led events after procedural heads", () => {
     expect(actions[0].args.some(argument => argument.role === AdviceArgumentRole.Amount)).toBe(false);
   });
 });
+
+describe("local waiting intervals with inherited terminal warnings", () => {
+  const query = { from: "2026-10-23T23:57:00+07:00", orderedAt: "2026-10-23T23:00:00+07:00",
+    timeZone: "Asia/Bangkok", limit: 2 };
+  const warning = "; do not touch the tip to either eye";
+  it.each(["", "Instill 2 drops in left eye at 08:00; "])("retains the local wait before shared advice at source origin %s", prefix => {
+    const source = prefix + "Put 1 drop in right eye at 23:58, wait 5 minutes, then put one in left eye" + warning;
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members[members.length - 1].delayMinutes).toBe(5);
+      expect(nextDueDoses(input, query)).toEqual(["2026-10-23T23:58:00+07:00", "2026-10-24T00:03:00+07:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 10, durationUnit: "min" }))
+        .toMatchObject({ totalUnits: 2, unit: "drop" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("do not touch");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps an independently authored recipient clock ahead of a local wait", () => {
+    const source = "Put 1 drop in right eye at 08:00, wait 5 minutes, then put 1 drop in left eye at 09:00" + warning;
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members[members.length - 1].delayMinutes).toBeUndefined();
+      expect(nextDueDoses(input, { ...query, from: "2026-10-23T07:00:00+07:00", orderedAt: "2026-10-23T07:00:00+07:00" }))
+        .toEqual(["2026-10-23T08:00:00+07:00", "2026-10-23T09:00:00+07:00"]);
+    }
+  });
+});
