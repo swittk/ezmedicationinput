@@ -903,6 +903,21 @@ function regimenAlternativeMembership(
   const edges = plan.relations.filter(edge => edge.kind === "alternative");
   if (!edges.length) return undefined;
   const choices: Array<CanonicalAdministration["choice"]> = [];
+  // A licensed alternative starts its own consequent. Following conjunctions
+  // join that constituent, without absorbing earlier independent administrations
+  // into the selected antecedent's choice.
+  const branchOwners = new Map<number, number>();
+  for (const relation of plan.relations) {
+    if (relation.kind === "alternative") {
+      if (!branchOwners.has(relation.from)) branchOwners.set(relation.from, relation.from);
+      branchOwners.set(relation.to, relation.to);
+    } else if (!relation.complementCondition && relation.to === relation.from + 1 &&
+        relation.kind === "coordination" && relation.connectorKind === "conjunction" &&
+        branchOwners.has(relation.from)) {
+      branchOwners.set(relation.to, branchOwners.get(relation.from)!);
+    }
+  }
+  const branchOwner = (index: number) => branchOwners.get(index) ?? index;
   const parent = new Map<number, number>();
   const root = (index: number): number => {
     let current = index;
@@ -910,9 +925,10 @@ function regimenAlternativeMembership(
     return current;
   };
   for (const edge of edges) {
-    if (!parent.has(edge.from)) parent.set(edge.from, edge.from);
-    if (!parent.has(edge.to)) parent.set(edge.to, edge.to);
-    const left = root(edge.from), right = root(edge.to);
+    const from = branchOwner(edge.from), to = branchOwner(edge.to);
+    if (!parent.has(from)) parent.set(from, from);
+    if (!parent.has(to)) parent.set(to, to);
+    const left = root(from), right = root(to);
     parent.set(Math.max(left, right), Math.min(left, right));
   }
   const groups = new Map<number, number[]>();
@@ -923,16 +939,19 @@ function regimenAlternativeMembership(
   }
   const ordered = [...groups.values()].map(members => members.sort((a, b) => a - b))
     .sort((left, right) => left[0] - right[0]);
+  const sourceChoices = new Map<number, NonNullable<CanonicalAdministration["choice"]>>();
   for (let group = 0; group < ordered.length; group++) {
-    for (const member of ordered[group]) {
-      const source = plan.segments[member];
-      if (!source) continue;
-      const choice = { groupId: `choice-${group + 1}`, branchId: `branch-${member + 1}` };
-      for (let index = 0; index < segments.length; index++) {
-        const segment = segments[index];
-        if (segment.start >= source.start && segment.start < source.end)
-          choices[index] = choice;
-      }
+    for (const member of ordered[group])
+      sourceChoices.set(member, { groupId: "choice-" + (group + 1), branchId: "branch-" + (member + 1) });
+  }
+  for (let member = 0; member < plan.segments.length; member++) {
+    const choice = sourceChoices.get(branchOwner(member));
+    if (!choice) continue;
+    const source = plan.segments[member];
+    for (let index = 0; index < segments.length; index++) {
+      const segment = segments[index];
+      if (segment.start >= source.start && segment.start < source.end)
+        choices[index] = choice;
     }
   }
   return choices;

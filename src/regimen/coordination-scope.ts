@@ -2047,11 +2047,13 @@ export function applyCoordinatedCadenceScopes(
           from: states.indexOf(origin), to: states.indexOf(right), fields: ['condition'] });
       }
     }
+    // The selected relation owns membership of this consequent: conjunction
+    // keeps its administrations together, disjunction retains its choices.
+    // Independent instructions, phase sequences and new conditional branches stop it.
     if (pass.direction === 'leading' && !relation.complementCondition &&
-        relation.kind === 'coordination' && relation.connectorKind === 'conjunction' &&
         relation.to === relation.from + 1 &&
-        (relation.semanticLicense === 'dose-continuation' || relation.semanticLicense === 'target-transition' ||
-         relation.semanticLicense === 'event-timing-ellipsis')) {
+        (relation.kind === 'coordination' && relation.connectorKind === 'conjunction' ||
+         relation.kind === 'alternative' && relation.connectorKind === 'disjunction')) {
       const origin = alternateConditionOrigins?.get(relation.from);
       if (origin?.complementCondition) {
         // A shared fronted predicate already contains this branch condition.

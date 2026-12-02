@@ -6041,12 +6041,14 @@ describe("negated meal compound current conjunct", () => {
 describe("typed alternate consequent condition scope", () => {
   const primary = "Take 3 tablets at 12:00 only if SBP > 100; otherwise ";
   const alternate = "take 1 tablet at 08:00 and take 2 tablets at 20:00";
-  function courses(source: string): CanonicalCourse[] {
+  function inputs(source: string) {
     const parsed = parseBatch(source);
     expect(parsed.input).toBe(source);
     return [parsed.meta.canonical.course!,
-      importCanonicalCourse(JSON.parse(JSON.stringify(parsed.fhir))),
-      importCanonicalCourse(JSON.parse(JSON.stringify(parsed.fhirNext)))];
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  }
+  function courses(source: string): CanonicalCourse[] {
+    return inputs(source).map(input => importCanonicalCourse(input));
   }
   function members(course: CanonicalCourse) {
     const result: CanonicalCourse["stages"][number]["administrations"] = [];
@@ -6066,6 +6068,8 @@ describe("typed alternate consequent condition scope", () => {
     for (const course of courses(primary + tail)) {
       const administrations = members(course);
       expect(administrations.map(member => member.amounts[0].quantity?.value)).toEqual([3, 1, 2]);
+      expect(administrations[2].choice).toEqual(administrations[1].choice);
+      expect(administrations[1].choice?.branchId).not.toBe(administrations[0].choice?.branchId);
       expect(administrations.map(member => member.schedule?.recurrence?.clocks))
         .toEqual([["12:00:00"], ["08:00:00"], ["20:00:00"]]);
       expect(administrations[0].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 100 });
@@ -6133,6 +6137,84 @@ describe("typed alternate consequent condition scope", () => {
       expect(members(course).map(member => member.schedule?.recurrence?.clocks))
         .toEqual([["20:00:00"], ["20:00:00"]]);
       expect(members(course).every(member => !member.predicate)).toBe(true);
+    }
+  });
+
+
+  it.each([
+    "take 1 tablet at 08:00, 1 tablet at 14:00, and 2 tablets at 20:00",
+    "take 1 tablet at 08:00, take 1 tablet at 14:00, and take 2 tablets at 20:00",
+  ])("binds the selected comma-coordination consequent as one branch: %s", tail => {
+    const source = primary + tail;
+    expect(createBoundaryPlan(source).relations.slice(1).map(relation => [relation.kind, relation.connectorKind]))
+      .toEqual([["coordination", "conjunction"], ["coordination", "conjunction"]]);
+    for (const input of inputs(source)) {
+      const course = importCanonicalCourse(input), administrations = members(course);
+      expect(administrations.map(member => member.amounts[0].quantity?.value)).toEqual([3, 1, 1, 2]);
+      expect(allowed(course, { sbp: 90 })).toEqual([false, true, true, true]);
+      expect(allowed(course, { sbp: 110 })).toEqual([true, false, false, false]);
+      const query = { from: "2026-10-24T00:00:00+07:00", orderedAt: "2026-10-24T00:00:00+07:00",
+        timeZone: "Asia/Bangkok", limit: 3 };
+      for (const [sbp, index, total] of [[90, 1, 4], [110, 0, 3], [90, 0, 0], [110, 1, 0]] as const) {
+        const choice = administrations[index].choice!;
+        const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { sbp }) };
+        const due = nextDueDoses(input, options);
+        expect(due.filter(at => at.startsWith("2026-10-24"))).toEqual(total === 4
+          ? ["2026-10-24T08:00:00+07:00", "2026-10-24T14:00:00+07:00", "2026-10-24T20:00:00+07:00"]
+          : total === 3 ? ["2026-10-24T12:00:00+07:00"] : []);
+        expect(calculateTotalUnits({ ...options, dosage: input,
+          durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(total);
+      }
+    }
+  });
+
+  it.each([
+    ["take 1 tablet at 08:00 or take 2 tablets at 20:00", 2],
+    ["take 1 tablet at 08:00 or 2 tablets at 20:00", 2],
+    ["take 1 tablet at 08:00 or at 20:00", 1],
+  ] as const)("binds every selected disjunctive consequent without replacing its choice: %s", (tail, dose) => {
+    for (const input of inputs(primary + tail)) {
+      const course = importCanonicalCourse(input), administrations = members(course);
+      expect(administrations.map(member => member.amounts[0].quantity?.value)).toEqual([3, 1, dose]);
+      expect(new Set(administrations.map(member => member.choice?.groupId)).size).toBe(1);
+      expect(new Set(administrations.map(member => member.choice?.branchId)).size).toBe(3);
+      expect(allowed(course, { sbp: 90 })).toEqual([false, true, true]);
+      expect(allowed(course, { sbp: 110 })).toEqual([true, false, false]);
+      const query = { from: "2026-10-24T00:00:00+07:00", orderedAt: "2026-10-24T00:00:00+07:00",
+        timeZone: "Asia/Bangkok", limit: 1 };
+      for (const index of [1, 2]) for (const sbp of [90, 110]) {
+        const choice = administrations[index].choice!;
+        const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { sbp }) };
+        expect(nextDueDoses(input, options)).toEqual(sbp === 110 ? [] :
+          [index === 1 ? "2026-10-24T08:00:00+07:00" : "2026-10-24T20:00:00+07:00"]);
+        expect(calculateTotalUnits({ ...options, dosage: input,
+          durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+          .toBe(sbp === 110 ? 0 : index === 1 ? 1 : dose);
+      }
+    }
+  });
+
+  it("keeps an independent administration outside the selected alternate constituent", () => {
+    const source = primary + "take 1 tablet at 08:00, 1 tablet at 14:00, and 2 tablets at 20:00. Take 4 tablets at 22:00";
+    for (const input of inputs(source)) {
+      const administrations = members(importCanonicalCourse(input)), choice = administrations[1].choice!;
+      expect(administrations[4].choice).toBeUndefined();
+      expect(administrations[4].predicate).toBeUndefined();
+      for (const sbp of [90, 110]) {
+        const query = { from: "2026-10-24T00:00:00+07:00", orderedAt: "2026-10-24T00:00:00+07:00",
+          timeZone: "Asia/Bangkok", limit: 4, alternativeChoices: { [choice.groupId]: choice.branchId },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { sbp }) };
+        expect(nextDueDoses(input, query).filter(at => at.startsWith("2026-10-24"))).toEqual(sbp === 90
+          ? ["2026-10-24T08:00:00+07:00", "2026-10-24T14:00:00+07:00", "2026-10-24T20:00:00+07:00", "2026-10-24T22:00:00+07:00"]
+          : ["2026-10-24T22:00:00+07:00"]);
+        expect(calculateTotalUnits({ ...query, dosage: input,
+          durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(sbp === 90 ? 8 : 4);
+      }
     }
   });
 

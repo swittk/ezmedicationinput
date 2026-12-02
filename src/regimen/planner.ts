@@ -1354,7 +1354,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         plan.relations.push({ from: plan.segments.length - 1, to: plan.segments.length,
           kind: decision.selected.relation ?? 'independent', rule: decision.selected.rule,
           semanticLicense: decision.selected.semanticLicense,
-          connectorKind: semanticConnectorKind(site),
+          // A comma acquires conjunction meaning only after its typed
+          // construction licenses a coordinated administration relation.
+          connectorKind: site.kind === 'comma' && decision.selected.relation === 'coordination'
+            ? 'conjunction' : semanticConnectorKind(site),
           ...(site.complementCondition ? { complementCondition: site.complementCondition } : {}),
           ...(site.complementDayConstant ? { complementDayConstant: true } : {}),
           range: { start: site.start, end: site.end } });
