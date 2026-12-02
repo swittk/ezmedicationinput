@@ -2291,13 +2291,19 @@ describe("independent finding-site and administration-target scope", () => {
   });
 
   it.each([
-    { site: "both heels", unit: "pump", scope: true, total: 4 },
-    { site: "both soles", unit: "pump", scope: true, total: 4 },
-    { site: "both eyes", unit: "drop", scope: false, total: 4 },
-    { site: "both ears", unit: "drop", scope: false, total: 4 },
-    { site: "both knees", unit: "pump", scope: false, total: 4 },
-    { site: "both heels", unit: "g", scope: false, total: 2 },
-    { site: "both nostrils", unit: "pump", scope: false, total: 4 }
+    { site: "both heels", thai: "ส้นเท้าทั้งสองข้าง", unit: "pump", scope: true, total: 4 },
+    { site: "both soles", thai: "ฝ่าเท้าทั้งสองข้าง", unit: "pump", scope: true, total: 4 },
+    { site: "both eyes", thai: "ตาทั้งสองข้าง", unit: "drop", scope: false, total: 4 },
+    { site: "both ears", thai: "หูทั้งสองข้าง", unit: "drop", scope: false, total: 4 },
+    { site: "both knees", thai: "เข่าทั้งสองข้าง", unit: "pump", scope: false, total: 4 },
+    { site: "both knees", thai: "เข่าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
+    { site: "both ankles", thai: "ข้อเท้าทั้งสองข้าง", unit: "pump", scope: false, total: 4 },
+    { site: "both ankles", thai: "ข้อเท้าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
+    { site: "both breasts", thai: "เต้านมทั้งสองข้าง", unit: "pump", scope: false, total: 4 },
+    { site: "both elbows", thai: "ข้อศอกทั้งสองข้าง", unit: "pump", scope: false, total: 4 },
+    { site: "both heels", thai: "ส้นเท้าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
+    { site: "both soles", thai: "ฝ่าเท้าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
+    { site: "both nostrils", thai: "รูจมูกข้างละ", unit: "pump", scope: false, total: 4 }
   ])("retains one $unit per target at $site when its catalog already knows the count", fixture => {
     const quantity = { value: 1, unit: fixture.unit };
     const source = wire({ doseAndRate: [{ doseQuantity: quantity }],
@@ -2305,6 +2311,7 @@ describe("independent finding-site and administration-target scope", () => {
       timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } });
     const saved = JSON.stringify(source);
     for (const input of views(source)) {
+      const before = JSON.stringify(input);
       for (const style of ["short", "long"] as const) {
         const text = normalized(input, "en", style);
         expect(text).toContain("1 " + fixture.unit);
@@ -2312,17 +2319,25 @@ describe("independent finding-site and administration-target scope", () => {
         if (fixture.scope) expect(text).toContain(fixture.site + " (per administration target)");
         if (fixture.site === "both nostrils") expect(text).toContain("each nostril");
         expect(text).not.toContain("across 2 sites");
+        const thai = normalized(input, "th", style);
+        expect(thai).toContain(fixture.thai);
+        expect(thai.includes("แต่ละจุด")).toBe(fixture.scope);
+        if (fixture.scope) expect(thai).toContain(fixture.thai + " (แต่ละจุด)");
+        expect(thai).not.toContain("รวม 2 จุด");
       }
       expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
         from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(fixture.total);
-      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].doseAndRate![0].doseQuantity).toEqual(quantity);
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(projected.fhir[0].doseAndRate![0].doseQuantity).toEqual(quantity);
+      expect(projected.fhir[0].site?.text).toBe(fixture.site);
+      expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(source)).toBe(saved);
   });
 
   it.each([
-    { text: "both eyes", count: 3 },
-    { text: "clinician-marked area", count: 2 }
+    { text: "both eyes", thai: "ตาทั้งสองข้าง", count: 3 },
+    { text: "clinician-marked area", thai: "clinician-marked area", count: 2 }
   ])("keeps independent scope explicit for $text with $count targets", fixture => {
     const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
       site: { concept: { text: fixture.text, coding: [{ system: SNOMED, code: "40638003" }],
@@ -2333,6 +2348,7 @@ describe("independent finding-site and administration-target scope", () => {
       for (const style of ["short", "long"] as const) {
         const text = normalized(input, "en", style);
         expect(text).toContain(fixture.text + " (per administration target; across " + fixture.count + " sites)");
+        expect(normalized(input, "th", style)).toContain(fixture.thai + " (แต่ละจุด; รวม " + fixture.count + " จุด)");
       }
       expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
         from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(2 * fixture.count);
@@ -2340,6 +2356,37 @@ describe("independent finding-site and administration-target scope", () => {
         .toEqual(source.step[0].component[0].site);
     }
     expect(JSON.stringify(source)).toBe(saved);
+  });
+
+
+  it.each([
+    { source: "Apply 1 pump to both knees daily", thai: "เข่าทั้งสองข้าง", scope: false, total: 4 },
+    { source: "Apply 1 g to both knees daily", thai: "เข่าทั้งสองข้าง", scope: false, total: 2 },
+    { source: "Apply 1 pump to both elbows daily", thai: "ข้อศอกทั้งสองข้าง", scope: false, total: 4 },
+    { source: "Apply 1 pump to both heels daily", thai: "ส้นเท้าทั้งสองข้าง", scope: true, total: 4 },
+    { source: "Apply 1 g to both heels daily", thai: "ส้นเท้าทั้งสองข้าง", scope: false, total: 2 }
+  ])("keeps parsed target scope through native and fresh wire previews: $source", fixture => {
+    const parsed = parseSig(fixture.source, { locale: "th", realizationMode: "normalized" });
+    expect(parsed.longText).toContain(fixture.thai);
+    expect(parsed.longText.includes("แต่ละจุด")).toBe(fixture.scope);
+    expect(parsed.longText).not.toContain("รวม 2 จุด");
+    const native = parsed.meta.canonical.course!;
+    const projected = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        const en = normalized(input, "en", style), th = normalized(input, "th", style);
+        expect(en.includes("per administration target")).toBe(fixture.scope);
+        expect(th.includes("แต่ละจุด")).toBe(fixture.scope);
+        expect(th).toContain(fixture.thai);
+        expect(en).not.toContain("across 2 sites");
+        expect(th).not.toContain("รวม 2 จุด");
+      }
+      expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(fixture.total);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(fixture.source);
   });
 
 });

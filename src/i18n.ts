@@ -1,6 +1,6 @@
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish } from "./locales/clause/en";
-import { bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
+import { bodySiteCodingTargetCount, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { SNOMED_SYSTEM } from "./snomed";
@@ -1628,9 +1628,14 @@ function formatSiteThai(
     wording.coding = resolvedWording?.features.kind === "locative" ? undefined : resolvedWording?.coding;
   }
   const count = clause.site?.administrationTargetCount;
-  const scoped = count !== undefined && count > 1 && count !== resolvedSite?.definition?.administrationTargetCount
-    ? translated + " (" + (!perTarget && doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit)
-      ? "แต่ละจุด; " : "") + words.applicationSites(count) + ")" : translated;
+  const intrinsicCount = count !== undefined && count > 1
+    ? bodySiteCodingTargetCount(resolvedSite?.coding) : undefined;
+  const definitionCount = resolvedSite?.definition?.administrationTargetCount ?? intrinsicCount;
+  const needsPerTargetQualifier = count !== undefined && count > 1 && count !== intrinsicCount &&
+    !perTarget && doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit);
+  const scoped = count !== undefined && count > 1 && count !== definitionCount
+    ? translated + " (" + (needsPerTargetQualifier ? "แต่ละจุด; " : "") + words.applicationSites(count) + ")"
+    : needsPerTargetQualifier ? translated + " (แต่ละจุด)" : translated;
   const translatedSite = appendSiteRestrictionsThai(clause, scoped);
   if (clause.route?.code === RouteCode["Nasal route"]) {
     return `เข้า${translatedSite}`;
