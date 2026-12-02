@@ -6469,3 +6469,85 @@ describe("scope-preserving instruction boundaries", () => {
     }
   });
 });
+
+
+describe("accompaniment boundary interactions", () => {
+  it.each(["do not crush", "shake well", "avoid alcohol", "wait 30 minutes before eating", "then rinse mouth", "chew thoroughly"])(
+    "keeps a comma-separated instruction outside WITHOUT: %s", tail => {
+      const parsed = parseBatch("Take 1 tablet daily without food, " + tail);
+      const word = tail.replace(/^(do not|then) /u, "").split(" ")[0];
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en).toMatch(/without food/iu);
+        expect(en.match(new RegExp(word, "giu")) ?? []).toHaveLength(1);
+        expect(th).not.toMatch(new RegExp(word, "iu"));
+        if (tail === "do not crush") {
+          expect(en).toMatch(/do not crush/iu);
+          expect(th).toContain("ห้ามบด");
+        }
+      }
+    });
+  it.each(["food, milk, or black coffee", "black coffee, milk, or breakfast"])(
+    "retains a genuine negative accompaniment list: %s", list => {
+      const parsed = parseBatch("Take 1 tablet daily without " + list);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+        const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(preview).toMatch(/without[^.]*coffee/iu);
+        expect(preview).toContain("milk");
+        if (list.includes("breakfast")) expect(preview).toMatch(/without[^.]*breakfast/iu);
+      }
+    });
+});
+
+describe("withholding target boundary interactions", () => {
+  const standing = "Take 2 tablets in the morning and 1 tablet in the evening";
+  const hold = "If pulse < 60, skip the evening dose";
+  const fallback = "; otherwise take 1 tablet at bedtime";
+  it.each([
+    { name: "no fallback", source: standing + ". " + hold, low: 2, high: 3, bedtime: false },
+    { name: "period boundary", source: standing + ". " + hold + fallback, low: 2, high: 4, bedtime: true },
+    { name: "semicolon boundary", source: standing + "; " + hold + fallback, low: 2, high: 4, bedtime: true },
+    { name: "partitioned anchors", source: "Take 1 tablet in the morning and evening. " + hold + fallback, low: 1, high: 3, bedtime: true }
+  ])("retains the evening target with $name", fixture => {
+    const parsed = parseBatch(fixture.source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      const morning = members.find(m => m.schedule?.recurrence?.anchors?.includes(EventTiming.Morning))!;
+      const evening = members.find(m => m.schedule?.recurrence?.anchors?.includes(EventTiming.Evening))!;
+      expect(morning).toBeDefined();
+      expect(evening).toBeDefined();
+      expect(morning.predicate).toBeUndefined();
+      expect(evening.predicate).toMatchObject({ kind: "not", condition: { kind: "measurement", name: "pulse", operation: "lt", value: 60 } });
+      for (const pulse of [50, 80]) {
+        const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          eventClock: { MORN: "08:00", EVE: "18:00", HS: "22:00" },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { pulse }) };
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(pulse === 50 ? fixture.low : fixture.high);
+        const due = nextDueDoses(input, { ...query, limit: 4 }).filter(at => at.startsWith("2027-01-01")).map(at => at.slice(11, 16));
+        expect(due).toEqual(pulse === 50 ? ["08:00"] : fixture.bedtime ? ["08:00", "18:00", "22:00"] : ["08:00", "18:00"]);
+      }
+    }
+  });
+  it("does not cross an earlier unrelated independent dose", () => {
+    const parsed = parseBatch("Take 5 tablets in the evening. " + standing + ". " + hold + fallback);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      const earlier = members.find(m => m.amounts?.[0].quantity?.value === 5)!;
+      expect(earlier).toBeDefined();
+      expect(earlier.predicate).toBeUndefined();
+      for (const pulse of [50, 80]) expect(calculateTotalUnits({
+        dosage: input, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        durationValue: 1, durationUnit: "d", eventClock: { MORN: "08:00", EVE: "18:00", HS: "22:00" },
+        evaluateCondition: condition => evaluateMedicationCondition(condition, { pulse })
+      }).totalUnits).toBe(pulse === 50 ? 7 : 9);
+    }
+  });
+});

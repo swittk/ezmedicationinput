@@ -1219,7 +1219,10 @@ function conditionTargetAcceptsPath(
 ): boolean {
   return Boolean(path && (target.site || target.dose || target.quantifier ||
     target.members?.some(member => member.site || member.dose || member.quantifier) ||
-    path.every(relation => relation.kind !== 'independent')));
+    path.every((relation, index) => relation.kind !== 'independent' ||
+      // Only the withholding constituent's own boundary licenses reaching back
+      // to its named dose; an earlier independent track still blocks the path.
+      index === path.length - 1 && relation.semanticLicense === 'withholding-target')));
 }
 
 function composeMedicationCondition(

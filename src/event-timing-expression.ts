@@ -1,6 +1,6 @@
 import { EVENT_TIMING_TOKENS } from "./maps";
 import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES, EVENT_ARTICLE_TOKENS,
-  DOSE_FRACTION_ARTICLES, LIST_SEPARATORS, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd } from "./hpsg/lexical-classes";
+  ACTION_DIRECTIVE_PREFIXES, DOSE_FRACTION_ARTICLES, LIST_SEPARATORS, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd } from "./hpsg/lexical-classes";
 import { LexKind, type LexToken } from "./lexer/token-types";
 import { resolveAdviceRelationSurface } from "./relation-terminology";
 import { resolveMedicationInstructionAction } from "./instruction-action-terminology";
@@ -60,6 +60,21 @@ function compoundMealStateCovers(
   return true;
 }
 
+/** Opaque accompaniment nouns stop at the same registered lexical boundaries
+ * in either direction, including the leading part of a directive. */
+function isOpaqueAccompanimentWord(
+  tokens: readonly LexToken[], index: number, consumed?: ReadonlySet<number>
+): boolean {
+  const token = tokens[index];
+  if (!token || token.kind !== LexKind.Word || consumed?.has(token.index)) return false;
+  const word = normalizeTokenLower(token);
+  return !EVENT_TIMING_TOKENS[word] && !resolveAdviceRelationSurface(word) &&
+    coordinationConnectorKind(word) === "unknown" &&
+    sequenceConnectorEnd(tokens, index) === undefined &&
+    !resolveMedicationInstructionAction(word) &&
+    !ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.parts[0] === word);
+}
+
 /** A negative accompaniment owns its event noun as advice, not a positive
  * administration anchor. The chart and instruction boundary reader share this
  * constituent ownership so list punctuation cannot split off an event daughter. */
@@ -86,7 +101,7 @@ export function isNegatedEventComplement(tokens: readonly LexToken[], index: num
       if (event && start + event.length > index || compoundMealStateCovers(tokens, start, index, consumed)) return true;
     } else if (coordinationConnectorKind(lower) !== "unknown" || LIST_SEPARATORS.has(lower)) {
       const event = eventTimingExpressionAt(tokens, start, consumed);
-      const opaqueNominal = start === index && tokens[start].kind === LexKind.Word && !event;
+      const opaqueNominal = start === index && !event && isOpaqueAccompanimentWord(tokens, start, consumed);
       if (!(event && start + event.length > index && MEAL_TIMING_BY_RELATION.get("with")?.has(event.timing)) &&
           !compoundMealStateCovers(tokens, start, index, consumed) && !opaqueNominal) continue;
       // Only a licensed accompaniment nominal inherits the relation;
@@ -101,16 +116,7 @@ export function isNegatedEventComplement(tokens: readonly LexToken[], index: num
       // coffee). Follow only its adjacent nominal run, stopping at the same
       // registered relation, action and sequence boundaries as other readers.
       let opaqueStart = end;
-      while (opaqueStart > 0) {
-        const token = tokens[opaqueStart - 1];
-        if (token.kind !== LexKind.Word || consumed?.has(token.index)) break;
-        const word = normalizeTokenLower(token);
-        if (EVENT_TIMING_TOKENS[word] || resolveAdviceRelationSurface(word) ||
-            coordinationConnectorKind(word) !== "unknown" ||
-            sequenceConnectorEnd(tokens, opaqueStart - 1) !== undefined ||
-            resolveMedicationInstructionAction(word)) break;
-        opaqueStart--;
-      }
+      while (opaqueStart > 0 && isOpaqueAccompanimentWord(tokens, opaqueStart - 1, consumed)) opaqueStart--;
       if (opaqueStart < end && isNegatedEventComplement(tokens, opaqueStart, consumed)) return true;
       const nominal = resolveCompoundAdviceNominalEndingAt(tokens, end);
       if (nominal?.argument.role === AdviceArgumentRole.MealState) {

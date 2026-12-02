@@ -1106,7 +1106,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             if (left.hasDose && (left.method || left.hasTargets) ||
                 left.hasSchedule && (left.method || left.hasDose || inheritedAdministration)) {
               proposals.push({ action: 'split', rule: 'regimen.independent-withholding-branch',
-                priority: 730, relation: 'independent', evidence: [
+                priority: 730, relation: 'independent', semanticLicense: 'withholding-target', evidence: [
                   { feature: 'right.selected-withholding-consequent', value: true }
                 ] });
             }
