@@ -10823,3 +10823,55 @@ describe("complete fronted and ranged withholding calendars", () => {
     }
   });
 });
+
+describe("complete cadence after governed preparation materials", () => {
+  it.each([
+    { cadence: "3 times daily", frequency: 3 },
+    { cadence: "four times a day", frequency: 4 },
+    { cadence: "3 times per day", frequency: 3 },
+    { cadence: "4x/day", frequency: 4 }
+  ])("preserves the anatomical target, medication cadence and supply: $cadence", ({ cadence, frequency }) => {
+    const source = "Apply 1 drop after rinsing with saline to the right eye " + cadence + " for 7 days";
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].site?.text?.toLowerCase()).toContain("right eye");
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency, period: 1, periodUnit: "d" });
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+        timeZone: "UTC", durationValue: 7, durationUnit: "d" })).toMatchObject({ totalUnits: frequency * 7, unit: "drop" });
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+  it.each([
+    { source: "Apply a thin layer after washing with saline to the left cheek twice daily",
+      reference: "Apply a thin layer to the left cheek twice daily" },
+    { source: "Apply a thin film after washing with saline to the left cheek twice daily",
+      reference: "Apply a thin film to the left cheek twice daily" },
+    { source: "Apply a thin coat after washing with saline to the left cheek twice daily",
+      reference: "Apply a thin coat to the left cheek twice daily" },
+    { source: "Apply sparingly after washing with saline to the left cheek twice daily",
+      reference: "Apply sparingly to the left cheek twice daily" },
+    { source: "ทาบางๆ หลังล้างด้วยน้ำเกลือ บริเวณแก้มซ้าย วันละ 2 ครั้ง",
+      reference: "ทาบางๆ บริเวณแก้มซ้าย วันละ 2 ครั้ง" }
+  ])("keeps a declared qualitative administration and its target around preparation: $source", ({ source, reference }) => {
+    const parsed = parseBatch(source), control = parseBatch(reference), original = JSON.stringify(parsed);
+    expect(control.fhir).toHaveLength(1);
+    expect(control.fhir[0].site).toBeDefined();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].site).toEqual(control.fhir[0].site);
+      expect(rows[0].route).toEqual(control.fhir[0].route);
+      expect(rows[0].method).toEqual(control.fhir[0].method);
+      expect(rows[0].doseAndRate).toEqual(control.fhir[0].doseAndRate);
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

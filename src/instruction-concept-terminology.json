@@ -84,7 +84,7 @@
       "role": "manner",
       "display": "thinly",
       "i18n": { "th": "บางๆ" },
-      "aliases": ["thinly", "บางๆ", "บาง ๆ"]
+      "aliases": ["thinly", "thin layer", "a thin layer", "thin film", "a thin film", "thin coat", "a thin coat", "บางๆ", "บาง ๆ"]
     },
     {
       "code": "first-use",

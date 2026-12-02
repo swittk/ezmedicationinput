@@ -18,7 +18,7 @@ import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { countFrequencyNominalAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS } from "./event-timing-expression";
 import {
@@ -940,7 +940,7 @@ function actionArgumentRelation(
   return relationHasSemanticClass(advice, "accompaniment") ? advice : undefined;
 }
 
-function relationIndex(parts: Lexeme[], start: number, endExclusive: number, options?: ParseOptions): number {
+function relationIndex(parts: Lexeme[], start: number, endExclusive: number, options?: ParseOptions, anatomicalAnchors = false): number {
   const quantityContext = { tokens: parts, options, limit: endExclusive };
   let doseSlotEnd: number | undefined;
   for (let index = start; index < endExclusive; index += 1) {
@@ -961,8 +961,9 @@ function relationIndex(parts: Lexeme[], start: number, endExclusive: number, opt
         !relationHasGrammarFeature(relation, "durationLead") &&
         !clinicalDurationAt(quantityContext, index + 1)) continue;
     if (
-      Boolean(relation) &&
-      !tokenBelongsToBodySiteRelationPhrase(parts, index, start, endExclusive)
+      (Boolean(relation) || anatomicalAnchors && SITE_ANCHORS.has(lower)) &&
+      (anatomicalAnchors && SITE_ANCHORS.has(lower) ||
+        !tokenBelongsToBodySiteRelationPhrase(parts, index, start, endExclusive))
     ) {
       // A relation inside the selected dose-slot nominal modifies that dose;
       // it does not split the action into an opaque head and independent Time.
@@ -3389,17 +3390,22 @@ function actionTailIsRegimenModifier(
   if (!negatedAction && (governedComplement || definition?.definesDose && previous &&
       /^[,;:]$/u.test(previous.original.trim())) &&
       maximumDosePerPeriodAt({ tokens: parts, options }, index)) return true;
-  const timing = !localAmountUnit && Boolean(
+  const lexicalTiming = !localAmountUnit && Boolean(
     TIMING_ABBREVIATIONS[token] || compactFrequencyParts(token) ||
     WORD_FREQUENCIES[token] ||
     EVENT_TIMING_TOKENS[token] ||
     EVERY_INTERVAL_TOKENS.has(token) ||
     FREQUENCY_SIMPLE_WORDS[token] !== undefined
   );
+  const countCadence = !lexicalTiming && !localAmountUnit && !negatedAction
+    ? countFrequencyNominalAt({ tokens: parts, options }, index) : undefined;
+  const completeCadence = countCadence?.synsem.head.schedule?.frequency !== undefined &&
+    !clinicalDurationAt({ tokens: parts, options }, index);
+  const timing = lexicalTiming || completeCadence;
   // A meridiem already selected by the clock reader belongs to that clock;
   // it cannot become a fresh event/cadence boundary inside a preparation.
   if (timing && previousValue && parseClockToken(previous, parts[index])?.tokens.length === 2) return false;
-  let temporalEnd = index + 1;
+  let temporalEnd = completeCadence ? index + countCadence!.tokens.length : index + 1;
   if (!timing) {
     if (!previous || !/^[,;:]$/u.test(previous.original.trim())) return false;
     const relation = resolveActionRelationSurface(token);
@@ -3833,7 +3839,8 @@ export function parseInstructionActionProgram(
       if (!negative && !scopedWithout && definitionCanRepresentPrimaryAdministration(startingMatch?.definition) &&
           relationHasGrammarFeature(resolveActionRelationSurface(currentKey), "activityFallback")) {
         const governed = actionMatchAt(parts, index + 1, options, true);
-        if (governed?.definition.procedural || !governed && isUnregisteredGovernedActivity(parts, index + 1, options, sourceText)) {
+        if (governed?.definition.procedural || !governed) {
+          const unknownActivity = !governed && isUnregisteredGovernedActivity(parts, index + 1, options, sourceText);
           const following = relationIndex(parts, index + 1, parts.length, options);
           const complementEnd = semanticArgumentBounds(parts, index,
             following < 0 ? parts.length : following).endExclusive;
@@ -3850,10 +3857,18 @@ export function parseInstructionActionProgram(
             !eventTimingExpressionAt(parts, following + 1);
           const knownMeal = temporal?.some(argument => argument.role === AdviceArgumentRole.MealState) ||
             qualifiedMealStateNominalEnd(parts, index + 1, options, sourceText) !== undefined;
-          if (!knownTime && !knownMeal && (!knownActivity || materialComplement) &&
-              parseQuantityArgument(parts, argumentStart, index, sourceText, baseOffset, options)?.quantity) {
-            end = index;
-            break;
+          if ((governed?.definition.procedural || unknownActivity || knownActivity) &&
+              !knownTime && !knownMeal && (!knownActivity || materialComplement)) {
+            const amount = parseQuantityArgument(parts, argumentStart, index, sourceText, baseOffset, options);
+            const nominal = amount?.quantity ? undefined
+              : argumentFromParts(parts, argumentStart, index, sourceText, undefined, options);
+            // Registered qualitative amounts and manners are complete selected
+            // administration nominals under the same preparation boundary.
+            if (amount?.quantity || nominal?.role === AdviceArgumentRole.Amount || nominal?.role === AdviceArgumentRole.Manner ||
+                resolveAdviceMannerModifier(canonicalTokenRange(parts, argumentStart, index))) {
+              end = index;
+              break;
+            }
           }
         }
       }
@@ -3946,9 +3961,11 @@ export function parseInstructionActionProgram(
       // explicit anatomical target. Preserve the preparation's own direct site;
       // a container or an unrecognized locative remains inside its constituent.
       let previousRelation = -1;
-      for (let next = relationIndex(parts, argumentStart, end, options); next >= 0;
-          next = relationIndex(parts, next + 1, end, options)) {
-        if (relationHasSemanticClass(actionArgumentRelation(key(parts[next])), "locative")) {
+      for (let next = relationIndex(parts, argumentStart, end, options, true); next >= 0;
+          next = relationIndex(parts, next + 1, end, options, true)) {
+        const relation = actionArgumentRelation(key(parts[next]));
+        const siteOnlyAnchor = !relation && SITE_ANCHORS.has(key(parts[next]));
+        if (relationHasSemanticClass(relation, "locative") || siteOnlyAnchor) {
           // A registered procedural valence can select its material directly,
           // including a head whose lexical surface already incorporates WITH.
           // Its own selected anatomy remains a procedural target.
@@ -3960,7 +3977,7 @@ export function parseInstructionActionProgram(
             direct && (direct.role === AdviceArgumentRole.Substance || direct.role === AdviceArgumentRole.Material ||
               direct.role === AdviceArgumentRole.Object);
           if (material) {
-            const following = relationIndex(parts, next + 1, end, options);
+            const following = relationIndex(parts, next + 1, end, options, true);
             const targetEnd = following >= 0 ? following : end;
             const target = argumentFromParts(parts, next + 1, targetEnd, sourceText, undefined, options);
             // The selected nominal ends before its next relation. Coordination
@@ -3970,7 +3987,9 @@ export function parseInstructionActionProgram(
             const abbreviation = getPrimarySiteMeaningCandidate(parts[nominalStart]);
             const abbreviatedSite = abbreviation && codingFromSite(abbreviation.text +
               (nominalStart + 1 < targetEnd ? " " + sourceFor(parts, nominalStart + 1, targetEnd, sourceText) : ""), options);
-            if (target?.role === AdviceArgumentRole.Site || abbreviatedSite) {
+            // A declared site-only anchor also selects uncoded anatomy. Generic
+            // locatives still need anatomical proof to exclude material containers.
+            if (target?.role === AdviceArgumentRole.Site || abbreviatedSite || siteOnlyAnchor && nominalStart < targetEnd) {
               end = next;
               break;
             }
