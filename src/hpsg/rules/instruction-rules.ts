@@ -219,13 +219,13 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     const startToken = context.tokens[frameStart];
     if (!startToken || context.state.consumed.has(startToken.index)) return [];
     const signs = [];
-    const selectedFrames = proceduralFrames(context);
+    const selectedFrames = getProceduralFrames(context);
     for (let frameIndex = 0; frameIndex < selectedFrames.length; frameIndex++) {
       const frame = selectedFrames[frameIndex];
-      if (frame.span.start !== startToken.sourceStart) continue;
-      // Shared polarity already identifies one coordinated directive. Keep
-      // its selected daughters together rather than replacing the instruction
-      // with one head and discarding the remaining prohibition.
+      if (frame.span.start !== startToken.sourceStart || !isProceduralInstructionFrame(context, frame)) continue;
+      // Shared polarity joins adjacent selected actions. Keep the complete
+      // action order here: filtering out an intervening administration would
+      // incorrectly join its Without complement to an earlier prohibition.
       const directiveFrames = [frame];
       if (frame.polarity === AdvicePolarity.Negate && frame.polaritySource !== "shared") {
         for (let index = frameIndex + 1; index < selectedFrames.length; index++) {

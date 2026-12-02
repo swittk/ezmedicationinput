@@ -12365,3 +12365,54 @@ describe("complete warning action lists before opaque tails", () => {
     for (const action of parseInstructionActions(source)) expect(action.polarity).toBe(AdvicePolarity.Negate);
   });
 });
+
+describe("multiple coded warning occurrence ownership", () => {
+  it.each([
+    { body: "Do not shake or drink alcohol", order: ["shake", "drink"] },
+    { body: "Do not crush, shake, or drink alcohol", order: ["crush", "shake", "drink"] },
+    { body: "Do not drink alcohol, shake, or crush", order: ["drink", "shake", "crush"] },
+    { body: "ห้ามเขย่าหรือดื่มแอลกอฮอล์", order: ["shake", "drink"], thai: true },
+    { body: "ห้ามบด เขย่า หรือดื่มแอลกอฮอล์", order: ["crush", "shake", "drink"], thai: true },
+    { body: "Do not crush, shake, or drink alcohol", order: ["crush", "shake", "drink"], taper: true }
+  ])("binds each coding once to its selected occurrence: $body $taper", fixture => {
+    const source = (fixture.taper ? "1 tablet daily for 7 days then 1 tablet every other day. "
+      : fixture.thai ? "รับประทาน 1 เม็ด วันละครั้ง " : "Take 1 tablet daily. ") + fixture.body;
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const owner = parsed.meta.canonical.clauses.find(clause =>
+      clause.additionalInstructions?.some(item => item.coding?.code === "PSA"))!;
+    const instructions = owner.additionalInstructions!;
+    for (const [code, lemma] of [["PSA", "shake"], ["419822006", "drink"]]) {
+      const rows = instructions.filter(item => item.coding?.code === code);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].frames?.map(frame => frame.predicate.lemma)).toEqual([lemma]);
+    }
+    expect(instructions.flatMap(item => item.frames?.map(frame => frame.predicate.lemma) ?? []))
+      .toEqual(fixture.order);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      for (const rows of [projected.fhir, toFhirR5Dosages(projected.fhirNext)]) for (const row of rows) {
+        const warnings = row.additionalInstruction ?? [];
+        if (!warnings.length) continue;
+        for (const code of ["PSA", "419822006"]) expect(warnings.filter(item =>
+          item.coding?.some(coding => coding.code === code))).toHaveLength(1);
+        expect(warnings.some(item => item.coding?.some(coding => coding.code === "418991002"))).toBe(false);
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/do not shake/giu)).toHaveLength(1);
+      expect(en.match(/Avoid alcoholic drinks/gu)).toHaveLength(1);
+      expect(en).not.toMatch(/do not drink alcohol/iu);
+      expect(th.match(/ห้ามเขย่า/gu)).toHaveLength(1);
+      expect(th.match(/หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์/gu)).toHaveLength(1);
+      if (fixture.order.includes("crush")) {
+        expect(en.match(/Do not crush/gu)).toHaveLength(1);
+        expect(th.match(/ห้ามบด/gu)).toHaveLength(1);
+      }
+      expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

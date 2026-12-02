@@ -7020,3 +7020,59 @@ describe("local waiting intervals with inherited terminal warnings", () => {
     }
   });
 });
+
+describe("independent administrations between shared warning scopes", () => {
+  const cases = [
+    { source: "If pulse < 60, do not take; otherwise take 1 tablet daily without chewing", name: "pulse", frequency: 1, warning: "chew" },
+    { source: "Do not take if pulse < 60; otherwise take 1 tablet daily without chewing", name: "pulse", frequency: 1, warning: "chew" },
+    { source: "If pulse < 60, do not take; otherwise take 1 tablet daily without crushing", name: "pulse", frequency: 1, warning: "crush" },
+    { source: "ถ้าชีพจร < 60 ห้ามกิน มิฉะนั้นกิน 1 เม็ด วันละ 2 ครั้ง โดยไม่เคี้ยว", name: "ชีพจร", frequency: 2, warning: "chew" },
+    { source: "Do not crush. Take 1 tablet daily without chewing", frequency: 1, warning: "chew" },
+    { source: "ห้ามบด รับประทาน 1 เม็ด วันละครั้ง โดยไม่เคี้ยว", frequency: 1, warning: "chew" },
+    { source: "If pulse < 60, hold; otherwise take 1 tablet daily without chewing", name: "pulse", frequency: 1, warning: "chew" },
+    { source: "If pulse < 60, do not take; otherwise take 1 tablet daily. Do not chew", name: "pulse", frequency: 1, warning: "chew" }
+  ];
+  it.each(cases)("keeps administration and warning scope independent: $source", fixture => {
+    const parsed = parseBatch(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      if (fixture.name) expect(members[0].predicate).toMatchObject({
+        kind: "not", condition: { kind: "measurement", name: fixture.name, operation: "lt", value: 60 }
+      });
+      else expect(members[0].predicate).toBeUndefined();
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.timing?.repeat).toMatchObject({ frequency: fixture.frequency, period: 1, periodUnit: "d" });
+      expect(row.route?.coding?.[0]?.code).toBe("26643006");
+      expect(row.method?.coding?.[0]?.code).toBe("738990001");
+      expect(row.asNeeded).not.toBe(true);
+      expect(row.additionalInstruction?.flatMap(item => item.coding?.map(code => code.code) ?? []) ?? [])
+        .not.toContain("418991002");
+      const action = members[0].syntax?.instructionGraph?.actions.find(frame => frame.predicate.lemma === fixture.warning);
+      expect(action?.polarity).toBe(AdvicePolarity.Negate);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.toLowerCase()).toContain("do not " + fixture.warning);
+      for (const pulse of [50, 80]) {
+        const options = {
+          orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          frequencyDefaults: { byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
+            byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] } },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { [fixture.name ?? "pulse"]: pulse })
+        };
+        const held = Boolean(fixture.name && pulse < 60);
+        const expected = held ? [] : ["2027-01-01", "2027-01-02"].flatMap(day =>
+          (fixture.frequency === 1 ? ["08:00"] : ["08:00", "20:00"]).map(clock => day + "T" + clock + ":00+00:00"));
+        expect(nextDueDoses(input, { ...options, limit: 2 * fixture.frequency })).toEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: held ? 0 : 2 * fixture.frequency, unit: "tab" });
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

@@ -1225,24 +1225,33 @@ function reconcileComposedAdviceCoding(
           ? scopeAdviceCodingFrames(selected.frames, conditionRelationsFromHpsgScopes(clause, input, selected.frames))
           : selected.frames;
         const definitions = matchComposedAdviceCodings(scopedFrames);
-        const definition = definitions.length === 1 ? definitions[0] : undefined;
-        if (definition?.coding?.code) {
+        if (!definitions.length) { reconciled.push(selected); continue; }
+        const coded: CanonicalAdditionalInstructionExpr[] = [];
+        const covered = new Set<AdviceFrame>();
+        for (const definition of definitions) {
+          if (!definition.coding?.code) continue;
           const supporting = composedCodedAdviceActions(scopedFrames, definition.coding);
           const frames = selected.frames.filter((_, index) => supporting.indexOf(scopedFrames[index]) >= 0);
-          if (!frames.length) { reconciled.push(selected); continue; }
-          const coded: CanonicalAdditionalInstructionExpr = {
+          if (!frames.length) continue;
+          coded.push({
             ...selected,
             frames,
             text: definition.text ?? selected.text,
             i18n: definition.i18n ? { ...selected.i18n, ...definition.i18n } : selected.i18n,
             coding: { ...definition.coding, i18n: definition.i18n ? { ...definition.i18n } : undefined }
-          };
-          if (frames.length === selected.frames.length) { reconciled.push(coded); continue; }
-          // Late coding enrichment owns the same selected occurrences as the
-          // HPSG advice path. Uncovered siblings retain their own prohibition.
+          });
+          for (const frame of frames) covered.add(frame);
+        }
+        if (coded.length) {
+          if (coded.length === 1 && covered.size === selected.frames.length) {
+            reconciled.push(coded[0]);
+            continue;
+          }
+          // Every coding owns its exact selected occurrences. Emit it at its
+          // first supporting frame, retaining uncovered siblings in source order.
           for (const frame of selected.frames) {
-            if (frames.indexOf(frame) >= 0) {
-              if (frame === frames[0]) reconciled.push(coded);
+            if (covered.has(frame)) {
+              for (const instruction of coded) if (instruction.frames![0] === frame) reconciled.push(instruction);
             } else reconciled.push({
               text: realizeInstructionAction(frame, "en", scopedGraph),
               frames: [frame]
