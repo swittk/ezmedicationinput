@@ -7808,6 +7808,9 @@ describe("registered guard alternative clause boundaries", () => {
 
   it.each([
     "; otherwise hold",
+    " otherwise, hold",
+    " otherwise: hold",
+    " else, skip",
     "; otherwise, hold",
     ", otherwise, hold",
     "; otherwise: hold",
@@ -7850,6 +7853,26 @@ describe("registered guard alternative clause boundaries", () => {
     expect(parseMedicationGuard(source)?.otherwiseHold).toBe(true);
     expect(JSON.stringify(parsed)).toBe(saved);
   });
+
+  it.each([" otherwise, take 2 tablets", " else: take 2 tablets"])(
+    "retains a registered whitespace-led quantified alternative: %s", tail => {
+      const source = "Take 1 tablet daily if pulse < 60" + tail;
+      const guard = parseMedicationGuard(source);
+      expect(guard?.condition).toMatchObject({ kind: "measurement", name: "pulse", operation: "lt", value: 60 });
+      expect(guard?.alternative).toBeDefined();
+      expect(guard?.otherwiseHold).toBe(false);
+      const parsed = parseBatch(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+        expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "pulse", operation: "lt", value: 60 });
+        expect(members[1].predicate).toMatchObject({
+          kind: "not", condition: { kind: "measurement", name: "pulse", operation: "lt", value: 60 }
+        });
+      }
+    }
+  );
 
   it("keeps a later explicit alternative after a rejected terminal cue", () => {
     const source = "Take 1 tablet daily if fever unless instructed otherwise; otherwise, hold";

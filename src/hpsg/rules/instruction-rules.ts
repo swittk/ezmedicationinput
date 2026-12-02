@@ -539,6 +539,9 @@ function instructionStartIsLicensed(
   // primary's locative Site likewise remains its typed complement.
   if (enclosedByTypedArgument) return false;
   if (hasLeadingSeparator) return true;
+  const guard = context.clinicalCache.medicationGuard;
+  if (guard?.otherwise && guard.alternative && token &&
+      guard.alternative.start <= token.sourceStart && token.sourceEnd <= guard.alternative.end) return true;
   const previous = context.tokens[start - 1];
   const previousLower = previous ? normalizeTokenLower(previous) : "";
   if (previousLower && WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} ${lower}`)) {
@@ -1219,7 +1222,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const explicitFreeTextDirective = FREE_TEXT_DIRECTIVE_STARTS.has(
       normalizeTokenLower(bodyTokens[0])
     );
-    if (!hasStructuredInstruction && !consumed.length && !explicitFreeTextDirective) {
+    if (!hasStructuredInstruction && !consumed.length && !explicitFreeTextDirective && !noDoseAlternative) {
       return [];
     }
     return [
