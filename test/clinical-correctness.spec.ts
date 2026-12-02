@@ -9460,3 +9460,69 @@ describe("fronted timing with an independently retained procedural alternative",
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("timed measured fluid keeps one selected display owner", () => {
+  const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } },
+    eventClock: { HS: "22:00", C: "12:00", PC: "13:00" } };
+  it.each([
+    { source: "Take 1 tablet daily; drink 250 mL water before bedtime", volume: 250, anchor: "HS", clock: "22:00", members: 2 },
+    { source: "Take 1 tablet daily; drink 250 mL water with meals", volume: 250, anchor: "C", clock: "12:00", members: 2 },
+    { source: "Take 1 tablet daily; drink 200 mL water after meals", volume: 200, anchor: "PC", clock: "13:00", members: 2 },
+    { source: "Drink 250 mL water before bedtime", volume: 250, anchor: "HS", clock: "22:00", members: 1 },
+    { source: "Take 1 tablet daily; drink 250 mL water", volume: 250, members: 1 }
+  ])("renders the selected fluid occurrence once without changing administrations: $source", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(fixture.members);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/\bdrink\b/giu)).toHaveLength(1);
+      expect(en.match(/\bwater\b/giu)).toHaveLength(1);
+      expect(th.split("ดื่ม")).toHaveLength(2);
+      expect(th).toContain("น้ำ"); expect(th).not.toMatch(/\bwater\b/iu);
+      if (fixture.anchor) {
+        expect(members[members.length - 1].amounts?.[0]?.quantity).toMatchObject({ value: fixture.volume, unit: "mL" });
+        expect(members[members.length - 1].schedule?.recurrence?.anchors).toEqual([fixture.anchor]);
+      } else {
+        expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      }
+      const clocks = fixture.members === 2 ? ["08:00", fixture.clock!] : [fixture.clock ?? "08:00"];
+      const expected = ["2027-01-01", "2027-01-02"].flatMap(day => clocks.map(clock => day + "T" + clock + ":00+00:00"));
+      expect(nextDueDoses(input, { ...timing, limit: expected.length })).toEqual(expected);
+      const supply = () => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" });
+      if (fixture.members === 2) expect(supply).toThrow(/Cannot sum medication supply/iu);
+      else expect(supply()).toMatchObject(fixture.anchor
+        ? { totalUnits: fixture.volume * 2, unit: "mL" } : { totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("retains caller-selected measured material wording", () => {
+    const parsed = parseBatch("Drink 250 mL water before bedtime", { instructionConceptMap: {
+      water: { code: "selected-water", role: AdviceArgumentRole.Substance, display: "water", i18n: { th: "น้ำตามแผน" } }
+    } });
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th.split("น้ำตามแผน")).toHaveLength(2); expect(th.split("ดื่ม")).toHaveLength(2);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 500, unit: "mL" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps opaque primary ORS and its existing dose frequency", () => {
+    const parsed = parseBatch("Drink 200 mL ORS q4h PRN diarrhea");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain("ORS"); expect(en.match(/\bdrink\b/giu)).toHaveLength(1);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2400, unit: "mL" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

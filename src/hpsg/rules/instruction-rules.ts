@@ -1303,9 +1303,21 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const predicate = isMedicationAdministrationMethod(previousLower, context.options)
       ? previousLower
       : "apply";
-    const selectedInstruction: CanonicalAdditionalInstructionExpr | undefined = selectedFrame && range.start === selectedFrame.span.start &&
-      range.end === selectedFrame.span.end
-      ? { text: realizeInstructionAction(selectedFrame, "en") || text, frames: [selectedFrame] } : undefined;
+    // The schedule may consume a selected trailing Time separately. Its
+    // complete action remains the same instruction occurrence, with the
+    // original typed nominal and evidence; do not rebuild a coarse shorter row.
+    const selectedTrailingTime = selectedFrame?.args.find(arg =>
+      arg.role === AdviceArgumentRole.Time && arg.span && arg.span.start >= range.end &&
+      arg.span.end === selectedFrame.span.end &&
+      sourceRangeAttachmentClass(context, arg.span.start, arg.span.end) === "administration");
+    const completeSelectedFrame = selectedFrame && range.start === selectedFrame.span.start &&
+      (range.end === selectedFrame.span.end || selectedTrailingTime &&
+        selectedFrame.args.every(arg => !arg.span || arg.span.end <= range.end ||
+          arg.role === AdviceArgumentRole.Time && arg.span.start >= range.end));
+    const selectedInstruction: CanonicalAdditionalInstructionExpr | undefined = completeSelectedFrame
+      ? { text: realizeInstructionAction(selectedFrame, "en") || text, frames: [selectedFrame],
+          evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+            spans: [{ ...selectedFrame.span, text: selectedFrame.sourceText }] }] } : undefined;
     const adviceInstructions = boundedTemporalNominal ? [{ text }] : completeInstructions ?? (selectedInstruction
       ? [selectedInstruction] : parseInstructionCandidates(text, range));
     const hasCodedAdvice = adviceInstructions.some((instruction) => Boolean(instruction.coding?.code));

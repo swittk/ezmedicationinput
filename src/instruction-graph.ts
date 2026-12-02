@@ -2430,6 +2430,11 @@ export function realizeRichPrimaryWithCanonicalDose(
   const normalizeAmount = Boolean(sourceAmount && clause.dose &&
     (options?.realizationMode !== "roundtrip" || !frame.sourceText) &&
     frame.args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
+    // A selected known measured nominal already realizes this same amount
+    // once, including its provider label. Rewriting it would discard that label.
+    !frame.args.some(arg => (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
+      arg.conceptId !== undefined && quantityCoveredByDose(arg, clause.dose) &&
+      argumentContainsAmountOccurrence(arg, sourceAmount)) &&
     (realizer === "default" || realizer === "relation-duration"));
   if (sourceAmount && (conflictingAmount || normalizeAmount))
     frame = frameWithReconciledAmount(frame, sourceAmount, clause.dose, true);
