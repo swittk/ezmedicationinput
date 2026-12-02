@@ -14898,3 +14898,201 @@ describe("local preparation elapsed qualifier ownership", () => {
     expect(JSON.stringify(parsed)).toBe(before);
   });
 });
+
+
+describe("opaque and Without constituent boundaries retain independent meaning", () => {
+  const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
+      byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    { source: "Take 1 tablet BID; do not break or chew and drink plenty of water", warning: "do not break or chew", action: "drink" },
+    { source: "Take 1 tablet BID; do not break and drink plenty of water", warning: "do not break", action: "drink" },
+    { source: "Take 1 tablet BID; do not break or chew, and wash hands", warning: "do not break or chew", action: "wash" },
+    { source: "Take 1 tablet BID; avoid direct sunlight and wash hands", warning: "avoid direct sunlight", action: "wash" },
+    { source: "Apply 1 g cream BID; avoid contact with eyes and wash hands", warning: "avoid contact with eyes", action: "wash", unit: "g" }
+  ])("keeps the selected independent command after an opaque warning: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
+      const action = graph.actions.find(frame => frame.predicate.lemma === fixture.action);
+      expect(action).toBeDefined(); expect(action?.polarity).not.toBe(AdvicePolarity.Negate);
+      expect(graph.actions.some(frame => ["break", "split", "chew", "crush", "call"].includes(frame.predicate.lemma))).toBe(false);
+      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })
+        .toLowerCase().split(fixture.warning.toLowerCase())).toHaveLength(2);
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00", "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: fixture.unit ?? "tab" });
+      expect(course.instruction).toBe(fixture.source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    "Take 1 tablet BID; do not break or chew and take 2 tablets at 22:00 daily",
+    "1 tablet BID; do not break or chew, take 2 tablets at 22:00 daily"
+  ])("preserves both independently quantified administrations: %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(members.every(member => !member.choice)).toBe(true);
+      expect(members.flatMap(member => member.syntax?.instructionGraph?.opaqueSpans?.map(span => span.text) ?? [])
+        .every(text => text === "do not break or chew")).toBe(true);
+      expect(nextDueDoses(input, { ...timing, limit: 6 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00", "2027-01-01T22:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00", "2027-01-02T22:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 8, unit: "tab" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.toLowerCase().split("do not break or chew")).toHaveLength(2);
+      }
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each(["Do not break or chew, 1 tablet BID", "Do not break or chew; 1 tablet BID"])(
+    "retains a bare-dose recipient after the opaque instruction: %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].syntax?.instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual(["Do not break or chew"]);
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toHaveLength(4);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+    }
+  });
+
+  it.each([
+    "Take 1 tablet BID, do not break or chew, for 5 days",
+    "รับประทาน 1 เม็ด วันละ 2 ครั้ง, ห้ามหักหรือเคี้ยว, นาน 5 วัน",
+    "Take 1 tablet, do not break or chew, BID for 5 days"
+  ])("keeps a comma-delimited course outside the unknown warning: %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const due = nextDueDoses(input, { ...timing, limit: 14 });
+      expect(due).toEqual(Array.from({ length: 5 }, (_, day) => ["08:00", "20:00"].map(clock =>
+        `2027-01-${String(day + 1).padStart(2, "0")}T${clock}:00+00:00`)).flat());
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 10, unit: "tab" });
+      const warning = members[0].syntax?.instructionGraph?.opaqueSpans?.[0]?.text;
+      expect(warning).toBe(source.startsWith("รับ") ? "ห้ามหักหรือเคี้ยว" : "do not break or chew");
+      expect(course.instruction).toBe(source);
+    }
+  });
+
+  it.each(["max 4 tablets daily", "for pain"])("retains the selected comma-delimited regimen adjunct: %s", tail => {
+    const source = "Take 1 tablet BID, do not break or chew, " + tail, parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      expect(course.stages.flatMap(stage => stage.administrations)[0].syntax?.instructionGraph?.opaqueSpans?.map(span => span.text))
+        .toEqual(["do not break or chew"]);
+      if (tail.startsWith("max")) {
+        expect(course.stages.flatMap(stage => stage.administrations)[0].limits).toContainEqual(expect.objectContaining({
+          scope: "period", amount: expect.objectContaining({ value: 4, unit: "tab" }),
+          period: expect.objectContaining({ value: 1, unit: "d" })
+        }));
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(4);
+      } else {
+        const member = course.stages.flatMap(stage => stage.administrations)[0];
+        expect(member.asNeeded).toBe(true);
+        expect(member.syntax?.prn?.reason?.coding?.code).toBe("22253000");
+      }
+      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })
+        .toLowerCase().split("do not break or chew")).toHaveLength(2);
+      expect(course.instruction).toBe(source);
+    }
+  });
+
+  it.each([
+    { source: "Take 1 tablet daily without breaking, crushing, or chewing for 7 days", tail: "breaking, crushing, or chewing", days: 7 },
+    { source: "Take 1 tablet daily without breaking, crushing, or chewing with food", tail: "breaking, crushing, or chewing", event: EventTiming.Meal },
+    { source: "Take 1 tablet daily without breaking, crushing, or chewing at bedtime", tail: "breaking, crushing, or chewing", event: EventTiming["Before Sleep"] },
+    { source: "Take 1 tablet daily without breaking, crushing, or chewing after breakfast", tail: "breaking, crushing, or chewing", event: EventTiming["After Breakfast"] },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง โดยไม่หัก, ไม่บด หรือไม่เคี้ยว นาน 7 วัน", tail: "หัก, ไม่บด หรือไม่เคี้ยว", days: 7 },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง โดยไม่หัก, ไม่บด หรือไม่เคี้ยว หลังอาหาร", tail: "หัก, ไม่บด หรือไม่เคี้ยว", event: EventTiming["After Meal"] },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง โดยไม่หัก, ไม่บด หรือไม่เคี้ยว ก่อนนอน", tail: "หัก, ไม่บด หรือไม่เคี้ยว", event: EventTiming["Before Sleep"] },
+    { source: "Take 1 tablet daily without crushing or chewing for 7 days", tail: "crushing or chewing", days: 7, typed: true }
+  ])("keeps the complete Without activity separate from its following regimen: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations), graph = members[0].syntax!.instructionGraph!;
+      expect(members).toHaveLength(1);
+      const activity = graph.actions.flatMap(frame => frame.args).find(arg => arg.relation === AdviceRelation.Without);
+      if (!fixture.typed) expect(activity?.text).toBe(fixture.tail);
+      expect(graph.actions.filter(frame => ["crush", "chew"].includes(frame.predicate.lemma))
+        .every(frame => frame.polarity === AdvicePolarity.Negate)).toBe(true);
+      const repeat = projectCanonicalCourse(course).fhir[0].timing?.repeat;
+      if (fixture.event) expect(repeat?.when).toContain(fixture.event);
+      if (fixture.days) {
+        expect(nextDueDoses(input, { ...timing, limit: 20 })).toEqual(Array.from({ length: 7 }, (_, day) =>
+          `2027-01-${String(day + 1).padStart(2, "0")}T08:00:00+00:00`));
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 10, durationUnit: "d" }).totalUnits).toBe(7);
+      }
+      if (!fixture.typed) for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })
+        .split(fixture.tail)).toHaveLength(2);
+      expect(course.instruction).toBe(fixture.source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps an independent finite command's own elapsed qualifier", () => {
+    const source = "Take 1 tablet daily without crushing and wash hands for 30 seconds", parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      const wash = graph.actions.find(frame => frame.predicate.lemma === "wash");
+      expect(wash).toBeDefined(); expect(wash?.polarity).not.toBe(AdvicePolarity.Negate);
+      expect(wash?.args.some(arg => arg.role === AdviceArgumentRole.Duration && arg.quantity?.value === 30)).toBe(true);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(2);
+      expect(course.instruction).toBe(source);
+    }
+  });
+
+  it("keeps a selected meal object inside the Without activity", () => {
+    const source = "Take 1 tablet daily without chewing food", parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.syntax?.instructionGraph?.actions.find(frame => frame.predicate.lemma === "chew")?.polarity).toBe(AdvicePolarity.Negate);
+      expect(projectCanonicalCourse(course).fhir[0].timing?.repeat?.when).toBeUndefined();
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(2);
+    }
+  });
+
+  it("does not promote an OR daughter out of an unknown prohibition", () => {
+    const source = "Take 1 tablet daily; do not break or drink water", parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.opaqueSpans?.map(span => span.text)).toEqual(["do not break or drink water"]);
+      expect(graph.actions.some(frame => frame.predicate.lemma === "drink")).toBe(false);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(2);
+    }
+  });
+
+  it.each([
+    ["รับประทาน 1 เม็ด วันละครั้ง โดยไม่หัก บด หรือเคี้ยว", "หัก บด หรือเคี้ยว"],
+    ["รับประทาน 1 เม็ด วันละครั้ง โดยไม่หัก, บด หรือเคี้ยว", "หัก, บด หรือเคี้ยว"]
+  ])("retains the registered final coordinator over the complete adjacent activity list: %s", (source, tail) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions.flatMap(frame => frame.args).find(arg => arg.relation === AdviceRelation.Without)?.text).toBe(tail);
+      expect(graph.actions.filter(frame => ["crush", "chew"].includes(frame.predicate.lemma))
+        .every(frame => frame.polarity === AdvicePolarity.Negate)).toBe(true);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(2);
+      expect(course.instruction).toBe(source);
+    }
+  });
+});

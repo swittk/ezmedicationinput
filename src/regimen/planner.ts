@@ -546,12 +546,28 @@ class EvidenceContext {
         if (!left || action.span.end > left.span.end) left = action;
       } else if (action.span.start >= range.end && (!right || action.span.start < right.span.start)) right = action;
     }
+    if (opaqueLeft && !precedingAmount) {
+      for (let index = 0; index < this.tokens.length && this.tokens[index].sourceStart < opaqueLeft.start; index += 1) {
+        const doseEnd = unownedDoseLexicalEnd(this, this.allActions.frames, index);
+        if (doseEnd !== undefined && this.tokens[doseEnd - 1].sourceEnd <= opaqueLeft.start &&
+            !this.allActions.opaqueSpans?.some(span => span.start <= this.tokens[index].sourceStart &&
+              this.tokens[index].sourceStart < span.end)) {
+          precedingAmount = true;
+          break;
+        }
+      }
+    }
     // The selected opaque instruction has the same local display scope as a
     // procedural left daughter. It cannot turn a subsequent independently
     // quantified administration into advice about an earlier dose.
     if (opaqueLeft && right && Math.max(0, right.span.start - range.end) <= 2 &&
         (!precedingAmount || !right.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)))
       return true;
+    if (opaqueLeft && !precedingAmount) {
+      const doseStart = this.tokens.findIndex(token => token.sourceStart >= range.end);
+      if (doseStart >= 0 && this.tokens[doseStart].sourceStart - range.end <= 2 &&
+          unownedDoseLexicalEnd(this, this.allActions.frames, doseStart) !== undefined) return true;
+    }
     if (!left || Math.max(0, range.start - left.span.end) > 2) return false;
     const procedural = !sharedNegativeOnly && frameActionDefinition(left, this.options)?.procedural;
     if (right && Math.max(0, right.span.start - range.end) <= 2) return Boolean(procedural ||

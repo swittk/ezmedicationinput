@@ -1620,7 +1620,7 @@ function mealTimingForRelation(
 
 /** The same relation-selected event owns bare, immediate, and quantified
  * timing constituents. Sleep and wake keep their established lexical aliases. */
-function relatedEventTimingExpression(parts: readonly string[], relation: "before" | "after" | "with") {
+export function relatedEventTimingExpression(parts: readonly string[], relation: "before" | "after" | "with") {
   const resolved = resolveEventTimingExpression(parts);
   const timing = resolved && mealTimingForRelation(relation, resolved.timing);
   if (timing) return { timing, length: resolved!.length };

@@ -18,9 +18,9 @@ import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { durationNominalAt, eventOffsetQuantityAt } from "./hpsg/rules/timing-rules";
+import { durationNominalAt, eventOffsetQuantityAt, relatedEventTimingExpression } from "./hpsg/rules/timing-rules";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
-import { eventTimingExpressionAt, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression } from "./event-timing-expression";
+import { eventTimingExpressionAt, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS } from "./event-timing-expression";
 import {
   maximumDosePerPeriodAt,
   medicationAmountAt,
@@ -65,6 +65,7 @@ import {
   SUPPLEMENTAL_DOSE_MODIFIERS,
   compactDurationParts,
   EVENT_ARTICLE_TOKENS,
+  EVENT_PREPOSITIONS,
   EVENT_OFFSET_ARTICLES,
   EVENT_OFFSET_FRACTIONS,
   INSTRUCTION_DURATION_APPROXIMATION_LEADS,
@@ -75,6 +76,8 @@ import {
   INSTRUCTION_DURATION_UNITS,
   OCCURRENCE_COUNT_MODIFIERS,
   PRN_LEADS,
+  PRN_STANDALONE_REASON_LEADS,
+  MEAL_RELATION_BY_TOKEN,
   RANGE_CONNECTORS,
   doseRangeNumberAt,
   ROUTE_SITE_PREPOSITIONS,
@@ -3122,7 +3125,8 @@ function actionTailIsRegimenModifier(
   input: string,
   options?: ParseOptions,
   negatedAction = false,
-  governedComplement = false
+  governedComplement = false,
+  regimenTail = false
 ): boolean {
   const token = key(parts[index]);
   if (!token) return false;
@@ -3136,6 +3140,15 @@ function actionTailIsRegimenModifier(
   if (definition?.argumentParser === "duration-activity" &&
       resolveMedicationInstructionConcept(token, options)?.role === AdviceArgumentRole.Time) {
     return false;
+  }
+  if (regimenTail) {
+    // The complete registered relation+event starts a new timing daughter;
+    // a bare meal noun still belongs to its activity's selected object.
+    const mealRelation = MEAL_RELATION_BY_TOKEN.get(token);
+    if (mealRelation ? relatedEventTimingExpression(
+        parts.slice(index + 1, index + 1 + MAX_EVENT_TIMING_EXPRESSION_PARTS).map(key), mealRelation)
+      : (EVENT_ARTICLE_TOKENS.has(token) || EVENT_PREPOSITIONS.has(token)) &&
+        eventTimingExpressionAt(parts, index + 1)) return true;
   }
   // A negated procedural directive may take a meal/event lexeme as its
   // OBJECT, not schedule an unrelated medication. "Do not skip meals"
@@ -3167,8 +3180,14 @@ function actionTailIsRegimenModifier(
       normalizeUnit(key(next), options)) return false;
   // A lexical avoidance predicate selects its own object and temporal
   // adjuncts; its complement does not schedule the medication administration.
-  if (definition?.semanticClass === "avoidance") return false;
-  if (PRN_LEADS.has(token) || actionTailStartsPhrase(parts, index, AS_NEEDED_LEAD_PHRASES)) {
+  if (!regimenTail && definition?.semanticClass === "avoidance") return false;
+  // A selected subordinate activity or comma-delimited opaque warning has
+  // already closed its own valence. Reuse the existing complete duration and
+  // maximum constituents for the independently authored regimen tail.
+  if (regimenTail && (DURATION_LEAD_TOKENS.has(token) && durationNominalAt(parts, index) ||
+      maximumDosePerPeriodAt({ tokens: parts, options }, index))) return true;
+  if (PRN_LEADS.has(token) || regimenTail && PRN_STANDALONE_REASON_LEADS.has(token) ||
+      actionTailStartsPhrase(parts, index, AS_NEEDED_LEAD_PHRASES)) {
     return true;
   }
   // The existing duration daughter supplies its unit; this preparation
@@ -3414,6 +3433,24 @@ function isUnregisteredGovernedActivity(
     !eventTimingExpressionAt(parts, index) && explicitDoseLexicalEnd(parts, index, options) === undefined;
 }
 
+function actionActivityForm(
+  parts: Lexeme[], start: number, end: number, definition: ActionDefinition | undefined,
+  options: ParseOptions | undefined
+): "nonfinite" | "dual-use" | undefined {
+  let form: "dual-use" | undefined;
+  for (const candidate of actionPhraseCandidates(parts, start, end - start)) {
+    const surface = normalizeActionSurface(candidate);
+    const alias = (definition?.activityAliases?.indexOf(surface) ?? -1) >= 0;
+    const nominal = alias ? undefined : resolveMedicationInstructionConcept(surface, options);
+    if (alias || nominal?.role === AdviceArgumentRole.Activity &&
+        (nominal.verbalAliases?.indexOf(surface) ?? -1) < 0) {
+      if ((definition?.dualUseActivityAliases?.indexOf(surface) ?? -1) < 0) return "nonfinite";
+      form = "dual-use";
+    }
+  }
+  return form;
+}
+
 export function parseInstructionActionProgram(
   sourceText: string,
   baseOffset = 0,
@@ -3489,22 +3526,30 @@ export function parseInstructionActionProgram(
       break;
     }
 
+    const prefixed = selectedPrefix;
+    const actionStart = prefixed?.actionIndex ?? start;
+    const startingMatch = prefixed?.match ?? governedProcedure ?? actionMatchAt(parts, actionStart, options);
+    const argumentStart = actionStart + (startingMatch?.length ?? 1);
+    const precedingCoordinator = ACTION_COORDINATION_CONNECTORS.has(key(parts[start - 1])) || key(parts[start - 1]) === ",";
+    const unownedCoordination = unownedWithout !== undefined && !precedingCoordinator
+      ? actionListCoordination(parts, start, start, argumentStart, options) : "unknown";
     if (left && unownedWithout !== undefined && start > unownedWithout + 1 &&
-        (ACTION_COORDINATION_CONNECTORS.has(key(parts[start - 1])) || key(parts[start - 1]) === ",") &&
+        (precedingCoordinator || unownedCoordination === "conjunction" || unownedCoordination === "disjunction") &&
         withinActionDirectiveScope(parts, left.span.end, baseOffset + parts[start].sourceStart, baseOffset)) {
       // Regimen timing may close the head before this governor. Resolve only
       // its still-unowned nominal through the same argument owner, then let
       // the existing Activity coordination decide whether a daughter belongs.
-      const argument = argumentFromParts(parts, unownedWithout + 1, start - 1, sourceText, undefined, options);
+      const nominalEnd = precedingCoordinator ? start - 1 : start;
+      const argument = argumentFromParts(parts, unownedWithout + 1, nominalEnd, sourceText, undefined, options);
       if (argument && unresolvedObjectArgument(argument)) {
         argument.relation = AdviceRelation.Without;
         argument.span = trimActionRange(sourceText,
-          rangeFor(parts, unownedWithout + 1, start - 1, baseOffset), baseOffset);
+          rangeFor(parts, unownedWithout + 1, nominalEnd, baseOffset), baseOffset);
         left = { ...left, relation: left.relation ?? AdviceRelation.Without,
           args: [...left.args, argument], span: { ...left.span, end: argument.span.end },
           sourceText: sourceText.slice(left.span.start - baseOffset, argument.span.end - baseOffset) };
         frames[frames.length - 1] = left;
-        cursor = start - 1;
+        cursor = nominalEnd;
       }
     }
     const lastArgument = left?.args[left.args.length - 1];
@@ -3516,7 +3561,6 @@ export function parseInstructionActionProgram(
         : undefined;
     const hasWithoutComplement = Boolean(previousWithout && previousWithout.span?.end === left?.span.end);
     const activeWithout = Boolean(left && (hasWithoutComplement || withoutComplementEnd === left.span.end));
-    const prefixed = selectedPrefix;
     const opaqueDirective = Boolean(prefixed && !prefixed.match);
     const connector = parts.slice(cursor, start);
     const complementLead = connector[connector.length - 1];
@@ -3524,9 +3568,15 @@ export function parseInstructionActionProgram(
       ? resolveAdviceRelationSurface(key(complementLead)) : undefined;
     const scopedWithout = Boolean(left && !prefixed && complementRelation === AdviceRelation.Without &&
       withinActionDirectiveScope(parts, left.span.end, baseOffset + complementLead.sourceStart, baseOffset));
-    const actionStart = prefixed?.actionIndex ?? start;
-    const startingMatch = prefixed?.match ?? governedProcedure ?? actionMatchAt(parts, actionStart, options);
-    const argumentStart = actionStart + (startingMatch?.length ?? 1);
+    const scopedPrefix = prefixed?.requiresCoordination;
+    const activityCoordination = left && (!prefixed || scopedPrefix) && activeWithout &&
+      withinActionDirectiveScope(parts, left.span.end, baseOffset + parts[start].sourceStart, baseOffset)
+      ? key(parts[start - 1]) === "," ? "conjunction"
+        : actionListCoordination(parts, cursor, start, argumentStart, options)
+      : "unknown";
+    const continuesWithout = activityCoordination === "conjunction" || activityCoordination === "disjunction";
+    const activityFormKind = continuesWithout ? actionActivityForm(
+      parts, actionStart, argumentStart, startingMatch?.definition, options) : undefined;
     const argumentSourceStart = parts[argumentStart]?.sourceStart ?? sourceText.length;
     const alternative = startingMatch && isMedicationWithholdingHeadCandidate(startingMatch.definition, negative)
       ? medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText)).boundaries.alternative
@@ -3576,13 +3626,6 @@ export function parseInstructionActionProgram(
           break;
         }
       }
-      if ((opaqueDirective || openOpaqueDirective) && key(parts[index - 1]) === "," &&
-          ACTION_DURATION_LEAD_TOKENS.has(currentKey) &&
-          durationArgumentAt(parts, index, parts.length, sourceText, baseOffset)) {
-        end = index;
-        opaqueRegimenBoundary = true;
-        break;
-      }
       // The same governed constituent is selected whether it precedes or
       // follows a medication cadence. Its internal WITH/IN stays local.
       if (!negative && !scopedWithout && definitionCanRepresentPrimaryAdministration(startingMatch?.definition) &&
@@ -3604,11 +3647,17 @@ export function parseInstructionActionProgram(
           }
         }
       }
-      if (!opaqueDirective && actionTailIsRegimenModifier(
-        parts, actionStart, index, startingMatch?.definition, sourceText, options, negative || scopedWithout,
-        Boolean(governedProcedure || governedActivity)
-      )) {
+      const opaqueTail = Boolean((opaqueDirective || openOpaqueDirective || pendingOpaque) && key(parts[index - 1]) === ",");
+      const subordinateTail = scopedWithout || continuesWithout && (
+        scopedPrefix || index === argumentStart && !startingMatch?.definition.argumentParserConfig?.implicitComplement ||
+        activityFormKind === "nonfinite");
+      if (opaqueTail && explicitDoseLexicalEnd(parts, index, options) !== undefined ||
+          (!opaqueDirective || opaqueTail) && actionTailIsRegimenModifier(
+            parts, actionStart, index, startingMatch?.definition, sourceText, options,
+            negative || scopedWithout || activeWithout, Boolean(governedProcedure || governedActivity),
+            Boolean(opaqueTail || subordinateTail))) {
         end = index;
+        opaqueRegimenBoundary = Boolean(opaqueDirective || openOpaqueDirective);
         break;
       }
       // A typed dose after a temporal governor supplies its own administration
@@ -3747,7 +3796,7 @@ export function parseInstructionActionProgram(
       if (openOpaqueDirective) {
         const local = withinActionDirectiveScope(parts, openOpaqueDirective.end, frame.span.start, baseOffset);
         const coordination = local ? actionListCoordination(parts, cursor, start, argumentStart, options) : "unknown";
-        const independentlySelected = prefixed || coordination === "unknown" &&
+        const independentlySelected = prefixed || (coordination === "unknown" || coordination === "conjunction") &&
           (frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) ||
             actionHasIndependentComplement(frame, startingMatch?.definition));
         if (local && !independentlySelected) {
@@ -3766,36 +3815,13 @@ export function parseInstructionActionProgram(
       // Under a negated head, "without [gerund]" is a condition of the
       // prohibition, NOT a new positive command to perform that gerund.
       // A local coordination extends that same Activity complement.
-      const scopedPrefix = prefixed?.requiresCoordination;
-      const activityCoordination = left && (!prefixed || scopedPrefix) && activeWithout &&
-        withinActionDirectiveScope(parts, left.span.end, frame.span.start, baseOffset)
-        ? key(parts[start - 1]) === "," ? "conjunction"
-          : actionListCoordination(parts, cursor, start, argumentStart, options)
-        : "unknown";
-      const continuesWithout = activityCoordination === "conjunction" || activityCoordination === "disjunction";
       // These arguments were selected locally, before coordinated construction
       // can copy a shared argument. A medication amount/nominal remains the
       // prohibited group's object; it does not prove an independent command.
       const independentComplement = continuesWithout && activityCoordination === "conjunction" &&
         actionHasIndependentComplement(frame, startingMatch?.definition);
-      let activityForm = false;
-      if (continuesWithout) for (const candidate of actionPhraseCandidates(parts, actionStart, argumentStart - actionStart)) {
-        const surface = normalizeActionSurface(candidate);
-        // A bare dual-use form can still be a subordinate activity. Only its
-        // own complete complement licenses independence after conjunction.
-        if (independentComplement &&
-            (startingMatch?.definition.dualUseActivityAliases?.indexOf(surface) ?? -1) >= 0) continue;
-        if ((startingMatch?.definition.activityAliases?.indexOf(surface) ?? -1) >= 0) {
-          activityForm = true;
-          break;
-        }
-        const nominal = resolveMedicationInstructionConcept(surface, options);
-        if (nominal?.role === AdviceArgumentRole.Activity &&
-            (nominal.verbalAliases?.indexOf(surface) ?? -1) < 0) {
-          activityForm = true;
-          break;
-        }
-      }
+      const activityForm = activityFormKind === "nonfinite" ||
+        activityFormKind === "dual-use" && !independentComplement;
       const independentAfterWithout = continuesWithout && !activityForm;
       const coordinatedWithout = hasWithoutComplement && continuesWithout && activityForm;
       if (left && (scopedWithout && left.polarity === AdvicePolarity.Negate || coordinatedWithout) &&
@@ -3842,6 +3868,7 @@ export function parseInstructionActionProgram(
           sourceText: sourceText.slice(lead.sourceStart, frame.span.end - baseOffset)
         };
       }
+      let independentOpaqueCommand = false;
       if (left && !independentAfterWithout &&
           withinActionDirectiveScope(parts, left.span.end, frame.span.start, baseOffset) &&
           (connector.length || left.polarity === AdvicePolarity.Negate ||
@@ -3859,6 +3886,10 @@ export function parseInstructionActionProgram(
             tailStart: baseOffset + coordination.opaqueTailStart
           };
         }
+        independentOpaqueCommand = Boolean(pendingOpaque?.unresolvedLink &&
+          left.predicate.semanticClass === "avoidance" && coordination === "conjunction" &&
+          (frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) ||
+            actionHasIndependentComplement(frame, startingMatch?.definition)));
         const clinicalFollowUp = frame.predicate.semanticClass === "medical_advice" ||
           frame.predicate.semanticClass === "communicate" && actionHasIndependentComplement(frame, startingMatch?.definition);
         const withholdingDefinition = left.polarity === AdvicePolarity.Negate && coordination === "conjunction" &&
@@ -3873,7 +3904,7 @@ export function parseInstructionActionProgram(
         if (independentFollowUp && pendingOpaque?.unresolvedLink) pendingOpaque = undefined;
         frame = composeCoordinatedActionDirective(
           frames, frame, typeof coordination === "string" ? coordination : "unknown",
-          Boolean(prefixed) || startingMatch?.definition.semanticClass === "avoidance" || Boolean(independentFollowUp)
+          Boolean(prefixed) || startingMatch?.definition.semanticClass === "avoidance" || Boolean(independentFollowUp) || independentOpaqueCommand
         );
       }
       // An unresolved direct-object tail supplies no connective or argument
@@ -3931,7 +3962,7 @@ export function parseInstructionActionProgram(
             // its unresolved qualifier cannot attach to the standing dose.
             const opaqueRange = trimActionRange(sourceText, {
               start: pendingOpaque.start,
-              end: independentAfterWithout && left ? left.span.end : baseOffset + parts[end - 1].sourceEnd
+              end: (independentAfterWithout || independentOpaqueCommand) && left ? left.span.end : baseOffset + parts[end - 1].sourceEnd
             }, baseOffset);
             (opaqueSpans ??= []).push({
               start: opaqueRange.start, end: opaqueRange.end,
@@ -3940,7 +3971,7 @@ export function parseInstructionActionProgram(
             frames.length = pendingOpaque.firstFrame;
             // The selected finite command closes the unresolved subordinate
             // group; its own positive meaning is not part of that retained tail.
-            if (independentAfterWithout) frames.push(frame);
+            if (independentAfterWithout || independentOpaqueCommand) frames.push(frame);
             sequenceIndex = frames.length;
           }
           pendingOpaque = undefined;
