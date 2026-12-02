@@ -1,3 +1,4 @@
+import { primaryActionCoveredByCanonicalClause } from "../src/instruction-graph-ownership";
 import { isNegatedEventListSeparator } from "../src/event-timing-expression";
 import { lexInput } from "../src/lexer/lex";
 import { buildAdditionalInstructionFramesFromCoding, matchComposedAdviceCodings, parseAdditionalInstructions } from "../src/advice";
@@ -12785,5 +12786,73 @@ describe("typographic compact negative directive ownership", () => {
         expect(course.instruction).toBe(source);
       }
     }
+  });
+});
+
+describe("selected canonical argument coverage", () => {
+  it.each([
+    "Take the medicine 1 tablet daily",
+    "รับประทานยา ครั้งละ 1 เม็ด วันละครั้ง"
+  ])("uses the selected dose and registered connector evidence for %s", source => {
+    const parsed = parsePublicSig(source);
+    const clause = parsed.meta.canonical.clauses[0];
+    const actions = parseInstructionActions(source);
+    const snapshot = JSON.stringify({ clause, actions });
+    expect(actions).toHaveLength(1);
+    expect(actions[0].args.some(arg => arg.role === AdviceArgumentRole.Object)).toBe(true);
+    expect(primaryActionCoveredByCanonicalClause(actions[0], actions, clause)).toBe(true);
+    const graph = { sourceText: source, actions };
+    for (const preferSourceText of [false, true])
+      expect(realizeInstructionGraph(graph, "en", {
+        omitCanonicalAdministration: clause, preferSourceText
+      }) ?? "").toBe("");
+    for (const input of [parsed.meta.canonical.course,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(formatSig(input, "long", { locale: "en" }).match(/1 tablet/gu)).toHaveLength(1);
+      expect(formatSig(input, "long", { locale: "th" })).toContain("1 เม็ด");
+    }
+    expect(JSON.stringify({ clause, actions })).toBe(snapshot);
+  });
+
+  it.each(["2 tablets", "ophthalmic", "every 2 hours"])(
+    "retains an independent selected Object without a canonical proof: %s", text => {
+      const clause = parsePublicSig("Take 1 tablet daily").meta.canonical.clauses[0];
+      const source = "Take " + text;
+      const action: AdviceFrame = { ...parseInstructionActions("Take 1 tablet")[0],
+        sourceText: source, span: { start: 0, end: source.length },
+        args: [{ role: AdviceArgumentRole.Object, text, normalized: text }] };
+      const graph: CanonicalInstructionGraph = { sourceText: source, actions: [action] };
+      const snapshot = JSON.stringify({ clause, graph });
+      const imported = parseInstructionGraphExtension(
+        [JSON.parse(JSON.stringify(buildInstructionGraphExtension(graph)))])!;
+      for (const current of [graph, imported]) {
+        expect(primaryActionCoveredByCanonicalClause(current.actions[0], current.actions, clause))
+          .toBe(false);
+        for (const preferSourceText of [false, true])
+          expect(realizeInstructionGraph(current, "en", {
+            omitCanonicalAdministration: clause, preferSourceText
+          })).toContain(text);
+      }
+      expect(JSON.stringify({ clause, graph })).toBe(snapshot);
+    }
+  );
+
+  it("uses a complete selected Amount while retaining unmatched and qualified source text", () => {
+    const clause = parsePublicSig("Take 1 tablet daily").meta.canonical.clauses[0];
+    const amountFrame = parseInstructionActions("Take 1 tablet")[0];
+    const action: AdviceFrame = { ...amountFrame,
+      args: [{ role: AdviceArgumentRole.Object, text: "1 tablet" }, ...amountFrame.args] };
+    expect(primaryActionCoveredByCanonicalClause(action, [action], clause)).toBe(true);
+    const mismatch = { ...clause, dose: { ...clause.dose, value: 2 } };
+    expect(primaryActionCoveredByCanonicalClause(action, [action], mismatch)).toBe(false);
+
+    const source = "Take the prescribed medicine 1 tablet daily";
+    const parsed = parsePublicSig(source);
+    const actions = parseInstructionActions(source);
+    expect(primaryActionCoveredByCanonicalClause(actions[0], actions,
+      parsed.meta.canonical.clauses[0])).toBe(false);
+    expect(realizeInstructionGraph({ sourceText: source, actions }, "en", {
+      omitCanonicalAdministration: parsed.meta.canonical.clauses[0]
+    })).toContain("prescribed");
   });
 });

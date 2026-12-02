@@ -209,7 +209,7 @@ export function selectedAdviceFrameMatchesGraph(selected: AdviceFrame, actual: A
 }
 
 /** Locate an authored fragment; this is correspondence, not action identity. */
-export function instructionSourceRange(graph: CanonicalInstructionGraph, text: string | undefined,
+export function instructionSourceRange(graph: Pick<CanonicalInstructionGraph, "sourceText">, text: string | undefined,
   source = graph.sourceText.toLocaleLowerCase("en")): TextRange | undefined {
   if (!text?.trim()) return undefined;
   const phrase = text.trim().toLocaleLowerCase("en");
@@ -311,29 +311,63 @@ export function actionMatchesCanonicalMethod(
   );
 }
 
-const CANONICAL_ADMIN_FILLER_WORDS = new Set([
-  "a", "an", "the", "medication", "medicine", "drug",
-  "via", "route", "oral", "orally", "ophthalmic", "otic", "nasal",
-  "intravitreal", "inhalation", "topical", "topically", "transdermal",
-  "transdermally", "subcutaneous", "subcutaneously", "intramuscular",
-  "intramuscularly", "intravenous", "intravenously", "rectal", "rectally",
-  "vaginal", "vaginally", "once", "twice", "daily", "day", "per", "times",
-  "every", "hour", "hours", "week", "weeks", "month", "months",
-  "tab", "tablet", "tablets", "cap", "capsule", "capsules", "drop", "drops",
-  "puff", "puffs", "spray", "sprays", "patch", "patches", "ml", "mg", "mcg", "g", "u"
-]);
-
+/** A free nominal is redundant only where selected administration arguments
+ * and neutral HPSG connectors cover its complete authored source. Vocabulary
+ * membership alone cannot prove a dose, route or schedule was represented. */
 function freeArgumentCoveredByCanonicalAdministration(
   arg: AdviceArgument,
-  clause: CanonicalSigClause
+  frame: AdviceFrame,
+  clause: CanonicalSigClause,
+  sourceFrame: AdviceFrame
 ): boolean {
-  if (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme) return false;
-  const words = normalizeActionSurface(arg.text).split(/\s+/).filter(Boolean);
-  if (!words.length) return true;
-  return words.every((word) =>
-    CANONICAL_ADMIN_FILLER_WORDS.has(word) ||
-    /^[0-9]+(?:\.[0-9]+)?(?:-[0-9]+(?:\.[0-9]+)?)?$/.test(word)
-  );
+  if ((arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme) ||
+      arg.relation) return false;
+  const text = arg.text.trim();
+  if (!text) return true;
+  const represented = frame.args.filter(candidate =>
+    candidate !== arg && (
+      candidate.role === AdviceArgumentRole.Amount && quantityCoveredByDose(candidate, clause.dose) ||
+      candidate.role === AdviceArgumentRole.Site && siteArgumentCoveredByClause(candidate, clause) ||
+      timeArgumentCoveredBySchedule(frame, candidate, clause)
+    ));
+  // Independently supplied graphs may have typed arguments without source
+  // spans. An exact complete argument still has the same selected meaning.
+  const normalized = normalizeActionSurface(text);
+  if (represented.some(candidate =>
+    normalizeActionSurface(candidate.text) === normalized)) return true;
+  if (clause.sourceProjectionVerified === false) return false;
+  const local = instructionSourceRange(sourceFrame, text);
+  if (!local) return false;
+  const start = sourceFrame.span.start + local.start;
+  const end = sourceFrame.span.start + local.end;
+  const covered: TextRange[] = [];
+  for (const candidate of represented) {
+    let range = candidate.span;
+    if (!range) {
+      const relative = instructionSourceRange(sourceFrame, candidate.text);
+      if (relative) range = { start: sourceFrame.span.start + relative.start,
+        end: sourceFrame.span.start + relative.end };
+    }
+    if (range) covered.push(range);
+  }
+  for (const evidence of clause.evidence) {
+    if (evidence.lexicalCategory !== "connector") continue;
+    for (const span of evidence.spans) {
+      if (span.start < start || span.end > end) continue;
+      if (sourceFrame.sourceText.slice(span.start - sourceFrame.span.start,
+          span.end - sourceFrame.span.start) === span.text) covered.push(span);
+    }
+  }
+  let cursor = start;
+  while (cursor < end) {
+    if (/\s/u.test(sourceFrame.sourceText[cursor - sourceFrame.span.start])) { cursor++; continue; }
+    let next = cursor;
+    for (const range of covered)
+      if (range.start <= cursor && range.end > next) next = range.end;
+    if (next === cursor) return false;
+    cursor = next;
+  }
+  return true;
 }
 
 function argumentCoveredByCanonicalText(
@@ -547,7 +581,7 @@ export function primaryActionCoveredByCanonicalClause(
     (arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose)) ||
     timeArgumentCoveredBySchedule(frame, arg, clause) ||
     argumentCoveredByCanonicalText(arg, clause) ||
-    freeArgumentCoveredByCanonicalAdministration(arg, clause)
+    freeArgumentCoveredByCanonicalAdministration(arg, frame, clause, sourceFrame)
   );
 }
 
