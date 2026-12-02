@@ -12416,3 +12416,77 @@ describe("multiple coded warning occurrence ownership", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("coordinated Without activities under a negated governor", () => {
+  it.each([
+    { source: "Do not take 1 tablet without eating or drinking", tail: "eating or drinking" },
+    { source: "Do not take without eating or drinking", tail: "eating or drinking" },
+    { source: "Do not take without drinking or eating", tail: "drinking or eating" },
+    { source: "Do not take without chewing and swallowing", tail: "chewing and swallowing" },
+    { source: "Do not take without eating, drinking, or swallowing", tail: "eating, drinking, or swallowing" },
+    { source: "ห้ามรับประทานโดยไม่กินอาหารหรือดื่มน้ำ", tail: "กินอาหารหรือดื่มน้ำ" }
+  ])("keeps the complete coordinated activity within its governor: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? []));
+      expect(actions).toHaveLength(1);
+      expect(actions[0]).toMatchObject({ polarity: AdvicePolarity.Negate, predicate: { lemma: "take" } });
+      const activities = actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Activity);
+      expect(activities).toHaveLength(1);
+      expect(activities[0]).toMatchObject({ text: fixture.tail, relation: AdviceRelation.Without });
+      expect(actions[0].sourceText).toBe(fixture.source);
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview).toContain(fixture.tail);
+        expect(preview).not.toMatch(/(?:^|[.;])\s*(?:Do not drink|Do not eat|Do not chew|Do not swallow|ห้ามดื่ม|ห้ามเคี้ยว|ห้ามกลืน)/iu);
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("preserves subordinate prohibitions under a positive administration", () => {
+    const source = "Take 1 tablet daily without chewing or crushing";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? []));
+      for (const lemma of ["chew", "crush"]) expect(actions.find(action => action.predicate.lemma === lemma))
+        .toMatchObject({ polarity: AdvicePolarity.Negate });
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+  });
+
+  it.each([
+    "Do not take without eating. Drink water",
+    "Do not take without eating; drink water",
+    "Do not take without eating, then drink water",
+    "Do not take without eating or must drink water"
+  ])("retains the independent directive boundary: %s", source => {
+    const actions = parseInstructionActions(source);
+    expect(actions.find(action => action.predicate.lemma === "take")?.polarity).toBe(AdvicePolarity.Negate);
+    expect(actions.find(action => action.predicate.lemma === "drink")).toBeDefined();
+    expect(actions.find(action => action.predicate.lemma === "drink")?.polarity).not.toBe(AdvicePolarity.Negate);
+  });
+
+  it("retains nominal material coordination without inventing action daughters", () => {
+    const source = "Do not take 1 tablet without food or milk";
+    const actions = parseInstructionActions(source);
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({ polarity: AdvicePolarity.Negate, relation: AdviceRelation.Without });
+    expect(actions[0].args.some(arg => arg.text === "food or milk")).toBe(true);
+    expect(actions[0].args.some(arg => arg.role === AdviceArgumentRole.Activity)).toBe(false);
+  });
+});

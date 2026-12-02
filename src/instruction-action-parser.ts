@@ -3189,19 +3189,32 @@ export function parseInstructionActions(
     if (frame) {
       // Under a negated head, "without [gerund]" is a condition of the
       // prohibition, NOT a new positive command to perform that gerund.
-      // Keep it as a typed activity complement on the governing action.
-      if (left && scopedWithout &&
+      // A local coordination extends that same Activity complement.
+      const previousActivity = left?.polarity === AdvicePolarity.Negate && !prefixed
+        ? left.args[left.args.length - 1] : undefined;
+      const coordinatedWithout = previousActivity?.role === AdviceArgumentRole.Activity &&
+        previousActivity.relation === AdviceRelation.Without && previousActivity.span?.end === left!.span.end &&
+        withinActionDirectiveScope(parts, left!.span.end, frame.span.start, baseOffset) &&
+        actionListCoordination(parts, cursor, start, argumentStart, options) !== "unknown";
+      if (left && (scopedWithout || coordinatedWithout) &&
           left.polarity === AdvicePolarity.Negate && !prefixed) {
+        const activityStart = coordinatedWithout ? previousActivity!.span!.start : frame.span.start;
+        const activityText = sourceText.slice(activityStart - baseOffset, frame.span.end - baseOffset);
         const activity: AdviceArgument = {
           role: AdviceArgumentRole.Activity,
-          text: frame.sourceText,
-          normalized: frame.predicate.lemma,
-          span: { ...frame.span }
+          relation: AdviceRelation.Without,
+          text: activityText,
+          // One constituent retains its complete connective and authored
+          // activity meanings; a single predicate must not label the list.
+          normalized: coordinatedWithout ? activityText : frame.predicate.lemma,
+          span: { start: activityStart, end: frame.span.end }
         };
         const joined = {
           ...left,
           relation: left.relation ?? AdviceRelation.Without,
-          args: [...left.args, activity],
+          args: coordinatedWithout
+            ? left.args.map(arg => arg === previousActivity ? activity : arg)
+            : [...left.args, activity],
           span: { ...left.span, end: frame.span.end },
           sourceText: sourceText.slice(left.span.start - baseOffset, frame.span.end - baseOffset)
         };
