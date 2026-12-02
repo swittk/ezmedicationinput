@@ -2382,6 +2382,15 @@
     },
     {
       "parts": [
+        "couldn't"
+      ],
+      "polarity": "negate",
+      "modality": "could",
+      "force": "warning",
+      "requiresDirectiveBoundary": true
+    },
+    {
+      "parts": [
         "should",
         "not"
       ],

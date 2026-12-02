@@ -12250,6 +12250,7 @@ describe("registered compact negative directive prefixes", () => {
   it.each([
     { prefix: "Cannot", modality: AdviceModality.Can, english: /cannot/iu, thai: "ไม่สามารถ" },
     { prefix: "Can't", modality: AdviceModality.Can, english: /cannot|can't/iu, thai: "ไม่สามารถ" },
+    { prefix: "Couldn't", modality: AdviceModality.Could, english: /could not|couldn't/iu, thai: "อาจไม่" },
     { prefix: "Shouldn't", modality: AdviceModality.Should, english: /should not|shouldn't/iu, thai: "ไม่ควร" },
     { prefix: "Mustn't", modality: AdviceModality.Must, english: /must not|mustn't/iu, thai: "ห้าม" }
   ])("retains $prefix negativity for single and coordinated selected actions", fixture => {
@@ -12276,6 +12277,33 @@ describe("registered compact negative directive prefixes", () => {
       }
       expect(JSON.stringify(parsed)).toBe(saved);
     }
+  });
+
+  it.each(["couldn't", "could not"])("retains you %s while an independent following action stays affirmative", prefix => {
+    const source = "Take 1 tablet daily; you " + prefix + " drink alcohol; wash hands after use.";
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(actions.find(action => action.predicate.lemma === "drink")).toMatchObject({
+        polarity: AdvicePolarity.Negate, modality: AdviceModality.Could
+      });
+      const wash = actions.find(action => action.predicate.lemma === "wash");
+      expect(wash).toBeDefined();
+      expect(wash?.polarity).not.toBe(AdvicePolarity.Negate);
+      const projected = projectCanonicalCourse(course);
+      expect(projected.fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(projected.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/could not drink|avoid alcoholic/iu);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/อาจไม่ดื่ม|หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์/u);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 
   it.each(["ต้องไม่บด", "ต้องไม่บดหรือเคี้ยวยา"])("retains the registered Thai must-not prefix: %s", directive => {

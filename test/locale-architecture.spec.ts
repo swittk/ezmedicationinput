@@ -1316,14 +1316,16 @@ describe("inherited header and registered advice prefixes", () => {
 });
 
 describe("registered modal advice wording authority", () => {
-  it("keeps the provider complete advice realization beside compact negative modality", () => {
-    const parsed = parseSig("Take 1 tablet daily. Cannot crush the tablet.");
+  it.each([
+    { prefix: "Cannot", modality: "can" }, { prefix: "Couldn't", modality: "could" }
+  ])("keeps the provider complete advice realization beside $prefix", ({ prefix, modality }) => {
+    const parsed = parseSig("Take 1 tablet daily. " + prefix + " crush the tablet.");
     const input = JSON.parse(JSON.stringify(parsed.fhirNext));
     const before = JSON.stringify(input), original = getAdviceLocaleAdapter("th");
     let calls = 0;
     try {
       registerAdviceLocaleAdapter({ ...original, realize(context) {
-        if (context.frame.modality === "can") {
+        if (context.frame.modality === modality) {
           calls++;
           return "คำแนะนำตามคลินิก";
         }
