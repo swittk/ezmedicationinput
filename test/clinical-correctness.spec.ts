@@ -9968,3 +9968,41 @@ describe("first-dose offsets beside separate temporal and material complements",
     }
   });
 });
+
+describe("selected temporal relations retain administration timing", () => {
+  it.each([
+    { source: "Take 1 tablet at 08:00 and 20:00 daily for 7 days", clocks: ["08:00", "20:00"], days: 7 },
+    { source: "Take 1 tablet 08:00 and 20:00 daily for 2 days", clocks: ["08:00", "20:00"], days: 2 },
+    { source: "Take 1 tablet at 08:00 daily for 2 days", clocks: ["08:00"], days: 2 }
+  ])("does not treat unresolved schedule wording as an unmeasured object: $source", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), projected = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(projected.fhir[0].timing?.repeat?.timeOfDay).toEqual(fixture.clocks.map(clock => clock + ":00"));
+      expect(projected.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const expected = Array.from({length: fixture.days}, (_, index) => "2027-01-" + String(index + 1).padStart(2, "0"))
+        .flatMap(day => fixture.clocks.map(clock => day + "T" + clock + ":00+00:00"));
+      const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+      expect(nextDueDoses(input, { ...timing, limit: expected.length + 1 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: fixture.days, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: expected.length, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+it("keeps coordinated administration dayparts outside measured nominal fallback", () => {
+  const parsed = parseBatch("Take 1 tablet morning and evening for 2 days");
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+      eventClock: { MORN: "08:00", EVE: "20:00" } };
+    expect(nextDueDoses(input, { ...timing, limit: 8 })).toEqual([
+      "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+      "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 4, unit: "tab" });
+  }
+});

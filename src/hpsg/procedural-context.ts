@@ -436,11 +436,16 @@ export function sourceRangeAttachmentClass(
   // A selected unmeasured Object keeps its contained words nominal. The
   // default valence has already separated a complete trailing Time argument;
   // a word inside the remaining noun cannot independently schedule the dose.
-  if (!enclosing.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity && arg.span &&
-      arg.span.start < end && start < arg.span.end) && enclosing.args.some(arg => {
-    if (arg.role !== AdviceArgumentRole.Object || arg.quantity) return false;
+  // An unresolved temporal complement or a nominal overlapping the selected
+  // medication Amount is not proof of an unmeasured procedural object.
+  if (enclosing.args.some(arg => {
+    if (arg.role !== AdviceArgumentRole.Object || arg.quantity ||
+        relationHasGrammarFeature(arg.relation, "timeComplement") ||
+        relationHasSemanticClass(arg.relation, "temporal")) return false;
     const span = actionArgumentSpan(context.state.input, enclosing!, arg);
-    return Boolean(span && span.start <= start && end <= span.end);
+    return Boolean(span && span.start <= start && end <= span.end &&
+      !enclosing.args.some(amount => amount.role === AdviceArgumentRole.Amount && amount.quantity && amount.span &&
+        amount.span.start < span.end && span.start < amount.span.end));
   })) return "procedure";
   if (definition?.adviceClauseHead) return "procedure";
   if (definition?.semanticClass === "administration_pattern") return "administration";
