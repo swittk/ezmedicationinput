@@ -777,3 +777,15 @@ describe("registered temporal weekday constituent boundaries", () => {
     expect(JSON.stringify(token)).toBe(before);
   });
 });
+
+describe("complete registered Thai relation phrases", () => {
+  it.each([
+    { prefix: "หลังจากนั้น", source: "หลังจากนั้นเพิ่มอีกครึ่งเม็ด", canonical: "then" },
+    { prefix: "หลัง จาก นั้น", source: "หลัง จาก นั้นเพิ่มอีกครึ่งเม็ด", canonical: "then" },
+    { prefix: "หลังจาก", source: "หลังจาก 7 วันเพิ่มเป็น 2 เม็ด", canonical: "after" }
+  ])("keeps $prefix ahead of its contained temporal prefix", ({ prefix, source, canonical }) => {
+    const tokens = lexInput(source);
+    expect(tokens[0]).toMatchObject({ original: prefix, canonical, sourceStart: 0, sourceEnd: prefix.length });
+    for (const token of tokens) expect(source.slice(token.sourceStart, token.sourceEnd)).toBe(token.original);
+  });
+});

@@ -151,6 +151,9 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
 const THAI_LEXEME_ALIASES: Record<string, string> = { ...NON_RELATION_THAI_LEXEME_ALIASES };
 for (const [surface, canonical] of getRelationLocaleLexemeAliases("th")) {
   if (!/\s/u.test(surface)) THAI_LEXEME_ALIASES[surface] = canonical;
+  // The same registered Thai phrase can arrive joined or ICU-segmented.
+  // Its complete identity must precede any contained shorter relation.
+  else THAI_LEXEME_ALIASES[surface.replace(/\s+/gu, "")] ??= canonical;
 }
 
 interface DeclarativeTerminologySource {
