@@ -56,13 +56,13 @@ import {
   WORKFLOW_ACTION_RELATION_LEADS,
   WORKFLOW_CONTINUATION_LICENSES,
   WORKFLOW_NOUNS,
-  WORKFLOW_EVENT_PHASE_VERBS,
   WORKFLOW_START_WORDS
 } from "../lexical-classes";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import {
   HpsgClauseContext,
   activityConceptAt,
+  activityEventNominalAt,
   maximumCountLeadAt,
   medicationAmountAt,
   medicationGuardForContext,
@@ -902,19 +902,9 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   let activityStart = start + 1;
   const article = context.tokens[activityStart];
   if (article && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(article))) activityStart += 1;
-  const activity = activityConceptAt(context, activityStart);
-  let activityEnd = activityStart + (activity?.length ?? 0);
-  if (!activity) {
-    // Existing workflow nouns license an uncoded event anchor as well as a
-    // registered clinical concept. Source text is retained; no code is guessed.
-    while (context.tokens[activityEnd] &&
-        WORKFLOW_NOUNS.has(normalizeTokenLower(context.tokens[activityEnd]))) activityEnd += 1;
-    if (activityEnd === activityStart) return undefined;
-  }
-  const phaseVerb = context.tokens[activityEnd];
-  const hasEventPhase = Boolean(phaseVerb &&
-    WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(phaseVerb)));
-  if (hasEventPhase) activityEnd += 1;
+  const nominal = activityEventNominalAt(context, activityStart);
+  if (!nominal) return undefined;
+  const { activity, hasEventPhase, end: activityEnd } = nominal;
   const tokens = tokensAvailable(context, start, activityEnd - start);
   if (!tokens) return undefined;
   const eventText = context.state.input.slice(

@@ -3484,6 +3484,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
     FREQUENCY_NUMBER_WORDS[lower] !== undefined ||
     mapFrequencyAdverb(lower) ||
     mapIntervalUnit(lower) ||
+    (lexicalClasses.clinicalWeekdayAbbreviations as Record<string, FhirDayOfWeek[]>)[lower] ||
     getDayOfWeekMeaning(token) ||
     parseClockToken(token, context.tokens[index + 1])
   ) {

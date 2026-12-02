@@ -61,7 +61,9 @@ import {
   NEXT_DAY_MODIFIERS,
   NEXT_DAY_HEADS,
   NEXT_DAY_PREPOSITIONS,
-  NEXT_DAY_START_LEADS
+  NEXT_DAY_START_LEADS,
+  WORKFLOW_NOUNS,
+  WORKFLOW_EVENT_PHASE_VERBS
 } from "./lexical-classes";
 export { normalizeTokenLower, parseClockToken } from "./lexical-classes";
 import { HpsgLexicalRule, HpsgSign } from "./signature";
@@ -318,6 +320,22 @@ export function activityConceptAt(
     };
   }
   return match;
+}
+
+
+/** The existing activity noun plus optional event phase is one temporal nominal.
+ * Shared with opaque-source admission so a declared event does not lose its owner. */
+export function activityEventNominalAt(context: QuantityLexicalContext, start: number) {
+  const activity = activityConceptAt(context, start);
+  let end = start + (activity?.length ?? 0);
+  if (!activity) {
+    while (context.tokens[end] && WORKFLOW_NOUNS.has(normalizeTokenLower(context.tokens[end]))) end++;
+    if (end === start) return undefined;
+  }
+  const phase = context.tokens[end];
+  const hasEventPhase = Boolean(phase && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(phase)));
+  if (hasEventPhase) end++;
+  return { activity, hasEventPhase, end };
 }
 
 

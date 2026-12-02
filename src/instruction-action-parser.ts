@@ -23,6 +23,7 @@ import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABB
 import { eventTimingExpressionAt, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS } from "./event-timing-expression";
 import {
   maximumDosePerPeriodAt,
+  activityEventNominalAt,
   medicationAmountAt,
   compoundDoseUnitAt,
   parseClockToken,
@@ -3844,11 +3845,13 @@ export function parseInstructionActionProgram(
       }
       if (governedActivity) {
         const nominal = argumentFromParts(parts, start, end, sourceText, undefined, options);
+        const activityEvent = activityEventNominalAt({ tokens: parts, options, limit: end }, start);
         // Complete registered temporal nominals keep their established typed
         // timing owner. Only the unresolved governed constituent is retained.
         if (nominal?.role === AdviceArgumentRole.Time || nominal?.role === AdviceArgumentRole.Activity ||
             timeArgumentFromParts(parts, start, end, sourceText, true, options) ||
             knownTemporalActivity(parts, start, end, sourceText, options) ||
+            activityEvent?.end === end ||
             durationArgumentAt(parts, start, end, sourceText, 0) ||
             parseMedicationDateListAt(sourceText, parts[start].sourceStart, options, true)) {
           cursor = end;
