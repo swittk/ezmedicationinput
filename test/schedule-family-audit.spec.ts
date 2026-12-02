@@ -10486,6 +10486,91 @@ describe("review cf056 track origins and pooled quotas", () => {
   const boundary = (value: number) => ({ contextCode: { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] },
     offsetDuration: { value, unit: "d", code: "d", system: "http://unitsofmeasure.org" } });
   const variants = (input: FhirR6DosageInstruction) => [input, importCanonicalCourse(input), JSON.parse(JSON.stringify(toFhirR5Dosages(input)))];
+  const trackAfterPrelude = (prelude: "duration" | "count" | "open", explicitOrigin?: number, finiteTrack = true): FhirR6DosageInstruction => ({
+    modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-track-cycle", extension: [
+      { url: "interval", valueQuantity: { value: 4, unit: "d", code: "d", system: "http://unitsofmeasure.org" } },
+      { url: "sourceMember", valueInteger: 1 }, { url: "count", valueInteger: 2 }
+    ] }], step: [
+      { component: [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"],
+          ...(prelude === "duration" ? { boundsDuration: { value: 2, unit: "d" } } : prelude === "count" ? { count: 2 } : {}) } } }] },
+      { component: [{ modifierExtension: [{ url: PARALLEL_COMPONENT_PHASE_ORIGIN_URL, extension: [
+        { url: "sourceMember", valueInteger: 1 }, ...(explicitOrigin === undefined ? [] : [{ url: "origin", valueQuantity: { value: explicitOrigin, unit: "d" } }])
+      ] }], doseAndRate: [{ doseQuantity: { value: 10, unit: "tab" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: [prelude === "count" ? "08:00:00" : "12:00:00"],
+          ...(finiteTrack ? { boundsDuration: { value: 1, unit: "d" } } : {}) } } }] }
+    ] });
+  it.each(["duration", "count"] as const)("starts a local cycle after its finite %s prelude", prelude => {
+    const input = trackAfterPrelude(prelude), clock = prelude === "count" ? "08:00:00" : "12:00:00";
+    for (const dosage of variants(input)) {
+      expect(nextDueDoses(dosage, query)).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00",
+        "2026-12-03T" + clock + "+00:00", "2026-12-07T" + clock + "+00:00"]);
+      expect(nextDueDoses(dosage, { ...query, from: "2026-12-04T00:00:00Z" })).toEqual(["2026-12-07T" + clock + "+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 8, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(22);
+    }
+  });
+  it("retains an explicit member origin beside the inherited first window", () => {
+    for (const dosage of variants(trackAfterPrelude("duration", 3))) {
+      expect(nextDueDoses(dosage, query)).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00",
+        "2026-12-04T12:00:00+00:00", "2026-12-08T12:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 8, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(22);
+    }
+  });
+  it("keeps the full local cycle window after an implicit opening", () => {
+    for (const dosage of variants(trackAfterPrelude("duration", undefined, false))) {
+      const expected = ["2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00", ...Array.from({ length: 8 }, (_, index) =>
+        "2026-12-" + String(index + 3).padStart(2, "0") + "T12:00:00+00:00")];
+      expect(nextDueDoses(dosage, { ...query, limit: 12 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 10, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(82);
+    }
+  });
+  it.each([undefined, 0, 3])("keeps monthly predecessor and authored origin semantics, origin=%s", origin => {
+    const input = trackAfterPrelude("duration", origin);
+    input.modifierExtension![0].extension![0].valueQuantity = { value: 1, unit: "mo", code: "mo", system: "http://unitsofmeasure.org" };
+    input.modifierExtension![0].extension![2].valueInteger = 3;
+    // This authored end remains relative to each established nominal cycle anchor.
+    if (origin === undefined) input.step![1].end = boundary(3);
+    const monthly = { ...query, orderedAt: "2027-01-31T00:00:00Z", from: "2027-01-31T00:00:00Z" };
+    const dates = origin === undefined ? ["2027-02-02", "2027-03-02", "2027-03-30"]
+      : origin === 0 ? ["2027-01-31", "2027-02-28", "2027-03-28"] : ["2027-02-03", "2027-03-03", "2027-03-31"];
+    const expected = ["2027-01-31T08:00:00+00:00", "2027-02-01T08:00:00+00:00", ...dates.map(date => date + "T12:00:00+00:00")].sort();
+    for (const dosage of variants(input)) {
+      expect(nextDueDoses(dosage, monthly)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage, ...monthly, durationValue: 65, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(32);
+    }
+  });
+  it("keeps the owned civil opening clock after a DST gap", () => {
+    const input = trackAfterPrelude("duration");
+    input.modifierExtension![0].extension![0].valueQuantity = { value: 1, unit: "d", code: "d", system: "http://unitsofmeasure.org" };
+    input.modifierExtension![0].extension![2].valueInteger = 3;
+    input.step![1].component[0].timing = { repeat: { count: 1, frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Hour } };
+    const local = { ...query, orderedAt: "2026-03-05T02:30:00-05:00", from: "2026-03-05T02:30:00-05:00", timeZone: "America/New_York" };
+    for (const dosage of variants(input)) {
+      expect(nextDueDoses(dosage, local)).toEqual(["2026-03-05T08:00:00-05:00", "2026-03-06T08:00:00-05:00",
+        "2026-03-07T02:30:00-05:00", "2026-03-08T03:30:00-04:00", "2026-03-09T02:30:00-04:00"]);
+      expect(calculateTotalUnits({ dosage, ...local, durationValue: 5, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(32);
+    }
+  });
+  it("inherits the preceding stage's logical clock rather than the order clock", () => {
+    const input = trackAfterPrelude("duration");
+    input.step![0].start = { ...boundary(0), offsetDuration: { value: 4, unit: "h", code: "h", system: "http://unitsofmeasure.org" } };
+    input.step![1].component[0].timing!.repeat!.timeOfDay = ["02:00:00"];
+    for (const dosage of variants(input)) {
+      expect(nextDueDoses(dosage, query)).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00",
+        "2026-12-04T02:00:00+00:00", "2026-12-08T02:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 8, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(22);
+    }
+  });
+  it("retains an unresolved prelude without inventing a track opening", () => {
+    const input = trackAfterPrelude("open");
+    for (const dosage of variants(input)) {
+      expect(importCanonicalCourse(dosage).trackCycles?.[0].count).toBe(2);
+      expect(() => nextDueDoses(dosage, query)).toThrow(expect.objectContaining({ code: "repeat-cycle-unresolved" }));
+      expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 8, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(expect.objectContaining({ code: "repeat-cycle-unresolved" }));
+    }
+  });
   it.each([[false, "none", 4], [true, "none", 2], [true, "count", 1], [true, "history", 1]] as const)("keeps a pooled finite PRN allowance across stage cuts, finite=%s prior=%s", (finite, prior, expected) => {
     const member = { asNeeded: true, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
       modifierExtension: [{ url: PARALLEL_COMPONENT_PHASE_ORIGIN_URL, extension: [

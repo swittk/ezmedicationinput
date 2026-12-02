@@ -327,12 +327,13 @@ export const administrationChoice = (a: CanonicalAdministration) => a.choice;
 /** Reuse ordinary course owners for independently repeating tracks. No grouping
  * is needed for ordinary courses; administrations retain their source identities
  * and same-track phase dependencies. */
-export function independentTrackCourses(course: CanonicalCourse): CanonicalCourse[] | undefined {
+export function independentTrackCourses(course: CanonicalCourse, firstStageIndices?: number[]): CanonicalCourse[] | undefined {
   if (!course.trackCycles?.length) return undefined;
   const owner = new Map<number, CanonicalTrackCycle>();
   for (const cycle of course.trackCycles) for (const member of cycle.members) owner.set(member, cycle);
   const groups = new Map<CanonicalTrackCycle | undefined, CanonicalCourse>();
-  for (const stage of course.stages) {
+  for (let stageIndex = 0; stageIndex < course.stages.length; stageIndex++) {
+    const stage = course.stages[stageIndex];
     const members = new Map<CanonicalTrackCycle | undefined, CanonicalAdministration[]>();
     for (const administration of stage.administrations) {
       const cycle = administration.sourceMember === undefined ? undefined : owner.get(administration.sourceMember);
@@ -347,6 +348,7 @@ export function independentTrackCourses(course: CanonicalCourse): CanonicalCours
           ...(cycle ? { cycleInterval: cycle.interval, cycleCount: cycle.count,
             cycleCountUnresolved: cycle.countUnresolved } : {}) };
         groups.set(cycle, view);
+        firstStageIndices?.push(stageIndex);
       }
       view.stages.push({ ...stage, administrations });
     }
