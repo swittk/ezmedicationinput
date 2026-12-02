@@ -454,6 +454,7 @@
     {
       "code": "area",
       "role": "site",
+      "administrationSiteReference": true,
       "display": "the area",
       "i18n": {
         "th": "บริเวณ"

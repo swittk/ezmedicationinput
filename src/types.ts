@@ -1092,6 +1092,8 @@ export interface BodySiteRestriction {
 }
 
 export interface BodySiteDefinition {
+  /** A complete unqualified nominal refers to the administration's selected site. */
+  administrationSiteReference?: true;
   coding?: BodySiteCode;
   text?: string;
   spatialRelation?: BodySiteSpatialRelation;
@@ -1645,6 +1647,8 @@ export interface MedicationInstructionActionInput
 export interface MedicationInstructionConceptDefinition {
   code: string;
   role: AdviceArgumentRole;
+  /** A complete unqualified nominal refers to the administration's selected site. */
+  administrationSiteReference?: true;
   /** A registered compound noun may entail a second independently typed
    * argument, e.g. a temporal material "before first use" also supplies
    * its explicit first-use event. Not a free-form text rewrite. */

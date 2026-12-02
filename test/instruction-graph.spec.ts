@@ -11309,6 +11309,73 @@ describe("occlusive technique material and recipient ownership", () => {
     expect(Boolean(instructionGraphAdministrationTechnique(selected(site, recipient)))).toBe(expected);
   });
 
+  it.each(["the area", "the affected area", "the painful site", "the treated area", "the site"])(
+    "retains the selected administration target for the registered reference %s", recipient => {
+      const parsed = parsePublicSig("Apply ointment to the left knee and cover " + recipient +
+        " with an occlusive dressing");
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const projection = projectCanonicalCourse(importCanonicalCourse(input));
+        for (const row of [projection.fhir[0], projection.fhirNext.step![0].component[0]]) {
+          expect(row.route?.coding?.some(coding => coding.code === "OCDRESTA")).toBe(true);
+          expect(row.method?.coding?.some(coding => coding.code === "447056002")).toBe(true);
+        }
+        expect(projection.fhir[0].site?.coding?.some(coding => coding.code === "82169009")).toBe(true);
+        expect(projection.fhirNext.step![0].component[0].site?.concept?.coding
+          ?.some(coding => coding.code === "82169009")).toBe(true);
+      }
+    }
+  );
+
+  const areaConceptSystem = "urn:ezmedicationinput:CodeSystem:medication-instruction-concept";
+  const areaRecipient: AdviceArgument = { role: AdviceArgumentRole.Site, text: "the area",
+    normalized: "the area", conceptId: "area",
+    coding: { system: areaConceptSystem, code: "area" } };
+  it.each([
+    ["local registered concept", areaRecipient, true],
+    ["registered body-site alias", { role: AdviceArgumentRole.Site, text: "บริเวณที่มีอาการ",
+      normalized: "affected area" }, true],
+    ["foreign concept namespace", { ...areaRecipient,
+      coding: { system: "urn:caller:site", code: "area" } }, false],
+    ["unknown concept namespace", { ...areaRecipient,
+      coding: { code: "area", _system: { id: "unknown-system" } } }, false],
+    ["incompatible additional coding", { ...areaRecipient,
+      codings: [{ system: "urn:caller:site", code: "area" }] }, false],
+    ["selected finer normalization", { ...areaRecipient, normalized: "upper left eyelid" }, false],
+    ["selected different concept", { ...areaRecipient, conceptId: "wound" }, false],
+    ["separately selected qualifier", { ...areaRecipient,
+      components: [{ role: "qualifier", text: "upper left eyelid" }] }, false],
+    ["explicit target-count mismatch", { ...areaRecipient, administrationTargetCount: 2 }, false],
+    ["qualified spatial nominal", { role: AdviceArgumentRole.Site,
+      text: "affected area behind the left ear", normalized: "affected area" }, false],
+    ["unknown anatomical recipient", { role: AdviceArgumentRole.Site, text: "the wound",
+      normalized: "wound" }, false],
+    ["different uncoded anatomical recipient", { role: AdviceArgumentRole.Site,
+      text: "affected eye", normalized: "affected eye" }, false],
+    ["generic label with selected anatomy", { role: AdviceArgumentRole.Site,
+      text: "affected area", normalized: "affected area", coding: kneeRecipient.coding }, false]
+  ] satisfies Array<[string, AdviceArgument, boolean]>)("uses complete declared reference meaning for %s", (_name, recipient, expected) => {
+    expect(Boolean(instructionGraphAdministrationTechnique(selected(knee, recipient)))).toBe(expected);
+  });
+
+  it.each(["the area", "the affected area"])("retains the implicit application recipient for %s", recipient => {
+    const parsed = parsePublicSig("Apply ointment and cover " + recipient + " with an occlusive dressing");
+    expect(parsed.fhir[0].route?.coding?.some(coding => coding.code === "OCDRESTA")).toBe(true);
+    expect(parsed.fhirNext.step![0].component[0].method?.coding
+      ?.some(coding => coding.code === "447056002")).toBe(true);
+  });
+
+  it("inherits the complete selected target count unless a reference explicitly disagrees", () => {
+    const site = { text: "both hands", administrationTargetCount: 2 };
+    expect(instructionGraphAdministrationTechnique(selected(site, areaRecipient))).toBeDefined();
+    expect(instructionGraphAdministrationTechnique(selected(site,
+      { ...areaRecipient, administrationTargetCount: 2 }))).toBeDefined();
+    expect(instructionGraphAdministrationTechnique(selected(site,
+      { ...areaRecipient, administrationTargetCount: 1 }))).toBeUndefined();
+    expect(instructionGraphAdministrationTechnique(selected(undefined,
+      { ...areaRecipient, administrationTargetCount: 2 }))).toBeUndefined();
+  });
+
   it("does not promote an unrelated method namespace", () => {
     const clause = selected(knee, kneeRecipient);
     clause.method!.coding!.system = "urn:caller:method";

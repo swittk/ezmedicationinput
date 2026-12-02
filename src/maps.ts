@@ -1133,6 +1133,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       ],
       definition: {
         text: "affected area",
+        administrationSiteReference: true,
         i18n: { th: "บริเวณที่มีอาการ" },
         routeHint: RouteCode["Topical route"]
       }

@@ -52,7 +52,7 @@ import {
   INSTRUCTION_QUANTITY_UNIT_LABELS,
   MEAL_TIMING_BY_RELATION
 } from "./hpsg/lexical-classes";
-import { resolveMedicationInstructionConcept, getMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, resolveMedicationInstructionConcept, getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import {
   getMedicationInstructionAction,
   medicationInstructionActionCodings,
@@ -1552,18 +1552,37 @@ function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
 }
 
 /** An explicit procedure recipient must agree with the administration's
- * complete anatomy; a shared broad code cannot erase a finer authored target. */
+ * complete anatomy; a declared site reference inherits that selected target. */
 function techniqueRecipientMatches(arg: AdviceArgument, site: CanonicalSigClause["site"]): boolean {
-  if (!site || arg.relation && !relationHasSemanticClass(arg.relation, "locative")) return false;
+  if (arg.relation && !relationHasSemanticClass(arg.relation, "locative")) return false;
+  const recipientText = arg.text || arg.normalized || (arg.coding && getBodySiteText(arg.coding));
+  const targetText = site?.text || (site?.coding && getBodySiteText(site.coding));
+  const recipient = recipientText ? resolveBodySitePhrase(recipientText) : undefined;
+  const target = targetText ? resolveBodySitePhrase(targetText) : undefined;
+  const concept = recipientText ? resolveMedicationInstructionConcept(recipientText) : undefined;
+  const conceptReference = concept?.administrationSiteReference &&
+    (!arg.conceptId || arg.conceptId === concept.code) &&
+    (!arg.normalized || resolveMedicationInstructionConcept(arg.normalized)?.code === concept.code) &&
+    (!arg.coding || arg.coding.system === MEDICATION_INSTRUCTION_CONCEPT_SYSTEM && arg.coding.code === concept.code) &&
+    (!arg.codings?.length || arg.codings.every(coding =>
+      coding.system === MEDICATION_INSTRUCTION_CONCEPT_SYSTEM && coding.code === concept.code));
+  const siteReference = recipient?.definition?.administrationSiteReference &&
+    recipient.features.kind === "nominal" && !recipient.features.qualifier &&
+    !recipient.spatialRelation && !recipient.nominalModifiers?.length && !recipient.restrictions?.length &&
+    (!arg.conceptId || arg.conceptId === recipient.canonical) &&
+    (!arg.normalized || resolveBodySitePhrase(arg.normalized)?.canonical === recipient.canonical) &&
+    !arg.coding && !arg.codings?.length;
+  if (!arg.components?.length && (conceptReference || siteReference)) {
+    const count = arg.administrationTargetCount ?? recipient?.definition?.administrationTargetCount;
+    return count === undefined || Boolean(site) && normalizeAdministrationTargetCount(count) ===
+      normalizeAdministrationTargetCount(site?.administrationTargetCount ?? target?.definition?.administrationTargetCount);
+  }
+  if (!site) return false;
   if (arg.coding?.code && site.coding?.code) {
     const system = codingSystemWithSnomedDefault(arg.coding);
     if (!system || system !== codingSystemWithSnomedDefault(site.coding) ||
         arg.coding.code !== site.coding.code) return false;
   }
-  const recipientText = arg.text || arg.normalized || (arg.coding && getBodySiteText(arg.coding));
-  const targetText = site.text || (site.coding && getBodySiteText(site.coding));
-  const recipient = recipientText && resolveBodySitePhrase(recipientText);
-  const target = targetText && resolveBodySitePhrase(targetText);
   if (!recipient || !target || recipient.canonical !== target.canonical) return false;
   return normalizeAdministrationTargetCount(arg.administrationTargetCount ??
       recipient.definition?.administrationTargetCount) ===
