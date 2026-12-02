@@ -1629,9 +1629,14 @@ function formatSiteThai(
     wording.coding = resolvedWording?.features.kind === "locative" ? undefined : resolvedWording?.coding;
   }
   const count = clause.site?.administrationTargetCount;
+  // Without a primary site, multiplicity belongs to the realized spatial
+  // target. An independently authored primary site keeps its own count scope.
+  const spatialTarget = count !== undefined && count > 1 && !text && clause.site?.spatialRelation
+    ? resolveBodySiteSpatialTargetText(clause.site.spatialRelation) : undefined;
+  const countedSite = resolvedSite ?? (spatialTarget ? resolveBodySitePhrase(spatialTarget) : undefined);
   const intrinsicCount = count !== undefined && count > 1
-    ? bodySiteCodingTargetCount(resolvedSite?.coding) : undefined;
-  const definitionCount = resolvedSite?.definition?.administrationTargetCount ?? intrinsicCount;
+    ? bodySiteCodingTargetCount(countedSite?.coding) : undefined;
+  const definitionCount = countedSite?.definition?.administrationTargetCount ?? intrinsicCount;
   const needsPerTargetQualifier = count !== undefined && count > 1 && count !== intrinsicCount &&
     !perTarget && doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit);
   const scoped = count !== undefined && count > 1 && count !== definitionCount

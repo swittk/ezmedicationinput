@@ -2763,6 +2763,64 @@ describe("spatial target dose scope and selected namespace", () => {
     });
   }
 
+  it.each([
+    { name: "both eyes", targetText: "both eyes", coding: { system: SNOMED, code: "40638003" },
+      primary: undefined, unit: "drop", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: false, showCount: false },
+    { name: "coding-only both eyes", targetText: undefined, coding: { system: SNOMED, code: "40638003" },
+      primary: undefined, unit: "drop", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: false, showCount: false },
+    { name: "both knees", targetText: "both knees", coding: undefined,
+      primary: undefined, unit: "pump", count: 2, en: "both knees", th: "เข่าทั้งสองข้าง", scope: false, showCount: false },
+    { name: "paired heels per target", targetText: "both heels", coding: undefined,
+      primary: undefined, unit: "pump", count: 2, en: "both heels", th: "ส้นเท้าทั้งสองข้าง", scope: true, showCount: false },
+    { name: "paired heels aggregate amount", targetText: "both heels", coding: undefined,
+      primary: undefined, unit: "g", count: 2, en: "both heels", th: "ส้นเท้าทั้งสองข้าง", scope: false, showCount: false },
+    { name: "explicit count mismatch", targetText: "both eyes", coding: { system: SNOMED, code: "40638003" },
+      primary: undefined, unit: "drop", count: 3, en: "both eyes", th: "ตาทั้งสองข้าง", scope: true, showCount: true },
+    { name: "independent broader site", targetText: "both eyes", coding: { system: SNOMED, code: "40638003" },
+      primary: "head", unit: "drop", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: true, showCount: true },
+    { name: "independent opaque site", targetText: "both eyes", coding: { system: SNOMED, code: "40638003" },
+      primary: "clinician-marked area", unit: "drop", count: 2, en: "both eyes", th: "ตาทั้งสองข้าง", scope: true, showCount: true },
+    { name: "opaque target with selected coding", targetText: "clinician-marked area", coding: { system: SNOMED, code: "40638003" },
+      primary: undefined, unit: "drop", count: 2, en: "the clinician-marked area", th: "clinician-marked area", scope: true, showCount: true },
+    { name: "opaque target with unknown namespace", targetText: "clinician-marked area",
+      coding: { code: "40638003", _system: { extension: [{
+        url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+      }] } },
+      primary: undefined, unit: "drop", count: 2, en: "the clinician-marked area", th: "clinician-marked area", scope: true, showCount: true }
+  ])("uses the spatial-only target multiplicity without replacing primary meaning: $name", fixture => {
+    const relation = { relationText: "around", targetText: fixture.targetText, targetCoding: fixture.coding };
+    const concept = { ...(fixture.primary ? { text: fixture.primary } : {}), extension: [
+      { ...countExtension, valueInteger: fixture.count }, buildBodySiteSpatialRelationExtension(relation)!
+    ] };
+    const quantity = { value: 1, unit: fixture.unit };
+    const source = wire({ doseAndRate: [{ doseQuantity: quantity }],
+      route: { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] },
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }, site: { concept } });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        const en = normalized(input, "en", style), th = normalized(input, "th", style);
+        expect(en).toContain("around " + fixture.en);
+        expect(th).toContain("รอบ" + fixture.th);
+        expect(en.includes("per administration target")).toBe(fixture.scope);
+        expect(th.includes("แต่ละจุด")).toBe(fixture.scope);
+        expect(en.includes("across " + fixture.count + " sites")).toBe(fixture.showCount);
+        expect(th.includes("รวม " + fixture.count + " จุด")).toBe(fixture.showCount);
+        if (fixture.primary) expect(en).toContain(fixture.primary);
+        if (fixture.targetText === "clinician-marked area") {
+          expect(en).not.toContain("both eyes");
+          expect(th).not.toContain("ตาทั้งสองข้าง");
+        }
+      }
+      const retained = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(retained.site).toEqual({ concept });
+      expect(retained.doseAndRate?.[0].doseQuantity).toEqual(quantity);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
   const unknown = { code: target.code, _system: { extension: [{
     url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
   }] } };
