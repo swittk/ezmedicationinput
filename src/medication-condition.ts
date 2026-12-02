@@ -118,6 +118,11 @@ export function medicationConditionAtomLexeme(input: string, lexicon = medicatio
     return { expression: { kind: "predicate", value: { kind: "text", text },
       ...(dayInvariant ? { dayInvariant: true as const } : {}) }, licensesBareIf: true };
   }
+  const headless = text.match(lexicon.headlessMeasurement);
+  if (headless && Number.isFinite(Number(headless[2]))) {
+    return { expression: { kind: "measurement-complement", operation: canonicalOperator(headless[1], lexicon),
+      value: Number(headless[2]), ...(headless[3] ? { unit: headless[3] } : {}), text } };
+  }
   const numeric = text.match(lexicon.measurement);
   if (numeric && numeric[1].trim() && Number.isFinite(Number(numeric[3]))) {
     const rawName = numeric[1].trim().replace(lexicon.measurementCopula, "").replace(/\s+/gu, " ").toLowerCase();
@@ -126,11 +131,6 @@ export function medicationConditionAtomLexeme(input: string, lexicon = medicatio
       operation: canonicalOperator(numeric[2], lexicon), value: Number(numeric[3]),
       ...(numeric[4] ? { unit: numeric[4] } : {}), text
     } }, licensesBareIf: true };
-  }
-  const headless = text.match(lexicon.headlessMeasurement);
-  if (headless && Number.isFinite(Number(headless[2]))) {
-    return { expression: { kind: "measurement-complement", operation: canonicalOperator(headless[1], lexicon),
-      value: Number(headless[2]), ...(headless[3] ? { unit: headless[3] } : {}), text } };
   }
   const state = stateName(text, lexicon);
   const predicate: MedicationCondition = state && !lexicon.stateNoise.test(state) &&

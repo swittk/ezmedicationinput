@@ -704,7 +704,6 @@ function fixedTimeQuantity(
   const completesVolume = comparator === undefined || comparator === "~";
   const head = clinicalRateHeadAt(context, phraseStart, expression.end, completesVolume, denominator.value);
   // A declared daypart anchors an administration, not an elapsed infusion rate.
-  if (daypart && head.rateSpecific) return undefined;
   const indices = [
     ...(head.marker !== undefined ? [head.marker] : []),
     ...Array.from({ length: expression.end - start }, (_, offset) => start + offset)
@@ -712,7 +711,7 @@ function fixedTimeQuantity(
   // A calendar-period amount belongs to the dose unless an explicit rate
   // marker or the selected method owns an infusion. Keep an authored elapsed
   // 24-hour denominator distinct from a civil day.
-  if (!maximum && !head.rateSpecific && (denominator.unit === FhirPeriodUnit.Day ||
+  if (!maximum && (daypart || !head.rateSpecific) && (denominator.unit === FhirPeriodUnit.Day ||
       denominator.value === 24 && denominator.unit === FhirPeriodUnit.Hour ||
       denominator.unit === FhirPeriodUnit.Week || denominator.unit === FhirPeriodUnit.Month)) {
     const dose = { ...(range ? { range } : { value }), unit: numerator.unit };

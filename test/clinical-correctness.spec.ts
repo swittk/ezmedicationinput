@@ -5820,7 +5820,8 @@ describe("independent wash phase ownership", () => {
     expect(members).toHaveLength(1);
     expect(members[0].method?.text?.toLowerCase()).toContain("apply");
     expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
-    expect(formatSig(parsed.meta.canonical.course, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("wash");
+    expect(formatSig(parsed.meta.canonical.course, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Wash hands; then apply 1 g once daily to the left arm.");
   });
 });
 
@@ -5971,6 +5972,45 @@ describe("review73ba unresolved rolling civil occurrence limits", () => {
       expect(result).toMatchObject({ totalUnits: 9, unit: "tab" });
       expect(result.quantityKind ?? "scheduled").toBe("scheduled");
       expect(result.explanation ?? "").not.toContain("not evaluated");
+    }
+  });
+});
+
+
+describe("inclusive shared measurement heads", () => {
+  it.each([
+    ["greater than 2 and no greater than 3", "gt", 2, "le", 3],
+    ["less than 3 and no less than 2", "lt", 3, "ge", 2]
+  ] as const)("binds both comparisons to INR in %s", (predicate, first, a, second, b) => {
+    const parsed = parseBatch(`Take 1 tablet only if INR is ${predicate}`);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "all", conditions: [
+        { kind: "measurement", name: "inr", operation: first, value: a },
+        { kind: "measurement", name: "inr", operation: second, value: b }
+      ] });
+      expect(evaluateMedicationCondition(member.predicate!, { inr: 2.5 })).toBe(true);
+      expect(evaluateMedicationCondition(member.predicate!, { inr: 1 })).toBe(false);
+      expect(evaluateMedicationCondition(member.predicate!, { inr: 4 })).toBe(false);
+    }
+  });
+  it("retains a named inclusive measurement", () => {
+    const parsed = parseBatch("Take 1 tablet only if INR is no greater than 3");
+    expect(parsed.meta.canonical.course.stages[0].administrations[0].predicate).toMatchObject({ kind: "measurement", name: "inr", operation: "le", value: 3 });
+  });
+});
+
+describe("negated registered meal compounds", () => {
+  it.each([" or ", " and ", ", "])("keeps a light meal and breakfast under WITHOUT with %s", connector => {
+    const parsed = parseBatch(`Take 1 tablet daily without a light meal${connector}breakfast`);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).not.toMatch(/with breakfast/iu);
+      expect(preview).toMatch(/without.*light meal.*breakfast/iu);
     }
   });
 });

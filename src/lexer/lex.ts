@@ -3,7 +3,7 @@ import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
-  parseClockToken, COMPOUND_DOSE_UNITS } from "../hpsg/lexical-classes";
+  parseClockToken, attachedNumberUnitAt, COMPOUND_DOSE_UNITS } from "../hpsg/lexical-classes";
 import { directDoseUnitAfter, normalizeClinicalDoseUnit } from "../hpsg/quantity-lexicon";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { scanSurfaceTokens } from "./surface";
@@ -319,6 +319,11 @@ function splitNumericRangeEndpoint(surface: string): string[] {
     const attached = /^([0-9]+(?:\.[0-9]+)?|\.[0-9]+)([^0-9.\s][^\s]*\/[^\s]+)$/u.exec(surface);
     if (attached) return [attached[1], attached[2]];
   }
+  const attached = attachedNumberUnitAt(surface.toLowerCase());
+  if (attached) {
+    const unitStart = surface.length - attached.rawUnit.length;
+    return [surface.slice(0, unitStart), surface.slice(unitStart)];
+  }
   return splitCompactToken(surface);
 }
 
@@ -513,6 +518,8 @@ function tryNumericSlashToken(
     const parts = left.original.split("/");
     const tokens: LexToken[] = [];
     let start = left.start;
+    let explicitClockCount = 0;
+    let onlyExplicitClocks = true;
     // A surface boundary may fall on either side of the slash. The preceding
     // clock and the next complete clock still license the same local list.
     if (!parts[0]) {
@@ -524,6 +531,14 @@ function tryNumericSlashToken(
     if (!parts[parts.length - 1]) {
       const following = surfaces[index + 1];
       if (!isSurfaceText(following)) return undefined;
+      if (parts.length === 2 && parts[0]) {
+        const numerator = { ...left, original: parts[0], lower: parts[0].toLowerCase(), end: left.end - 1 };
+        const divider = { ...left, original: "/", lower: "/", start: left.end - 1 };
+        if (!clockOperandBeforeNumericFold(numerator, preceding, input, locale)) {
+          const fraction = buildFractionTokens(numerator, divider, following, input);
+          if (fraction) return { tokens: fraction, nextIndex: index + 2 };
+        }
+      }
       const first = following.original.split("/")[0];
       const token = buildToken(first, [following], input, following.start, following.start + first.length, true);
       // A following quantity licenses the same dose separator as a spaced slash.
@@ -535,8 +550,11 @@ function tryNumericSlashToken(
       const quantity = (amount?.kind === LexKind.Number || amount?.kind === LexKind.NumberRange) &&
         (Boolean(directDoseUnitAfter({ tokens: amountTokens, options }, 1)) ||
           hasAdjacentDoseUnit(surfaces, index + 2, input, locale, options));
-      if (!quantity && !parseClockToken(token) && !parseClockToken(boundedLocaleToken(token, input, locale)))
-        return undefined;
+      const clock = quantity ? undefined :
+        parseClockToken(token) ?? parseClockToken(boundedLocaleToken(token, input, locale));
+      if (!quantity && !clock) return undefined;
+      if (clock && token.kind === LexKind.TimeLike) explicitClockCount++;
+      else onlyExplicitClocks = false;
     }
     for (let operand = parts[0] ? 0 : 1; operand < parts.length; operand++) {
       const part = parts[operand];
@@ -548,7 +566,9 @@ function tryNumericSlashToken(
         hasAdjacentDoseUnit(surfaces, index + 1, input, locale, options);
       const clock = quantity ? undefined :
         parseClockToken(token) ?? parseClockToken(boundedLocaleToken(token, input, locale));
-      if (!quantity && !clock || operand === 0 && !hasClockListContext(preceding, input, locale)) return undefined;
+      if (!quantity && !clock) return undefined;
+      if (clock && token.kind === LexKind.TimeLike) explicitClockCount++;
+      else onlyExplicitClocks = false;
       tokens.push(quantity ? token : { ...token, kind: LexKind.TimeLike });
       start += part.length;
       if (operand < parts.length - 1) {
@@ -556,6 +576,10 @@ function tryNumericSlashToken(
         start++;
       }
     }
+    // Two complete clock spellings license their own list. Bare numbers still
+    // need the existing clock context so dose fractions retain their owner.
+    if (parts[0] && !hasClockListContext(preceding, input, locale) &&
+        !(onlyExplicitClocks && explicitClockCount >= 2)) return undefined;
     return { tokens, nextIndex: index + 1 };
   }
 

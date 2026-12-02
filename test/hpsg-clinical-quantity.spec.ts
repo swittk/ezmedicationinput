@@ -8658,3 +8658,16 @@ describe("dated event infusion duration ownership", () => {
     }
   });
 });
+
+
+describe("daypart infusion amount ownership", () => {
+  it.each(["Infuse 100 mL/night", "Infuse 100 mL nightly"])("retains a dose and night anchor in %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 100, unit: "mL" });
+      expect(member.amounts?.[0]?.rate).toBeUndefined();
+      expect(member.schedule?.recurrence?.anchors).toEqual(["NIGHT"]);
+    }
+  });
+});

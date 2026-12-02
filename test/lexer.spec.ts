@@ -1,5 +1,5 @@
 import { getMedicationLexerLocalePack as getBoundedLexerPack, registerMedicationLexerLocalePack as registerBoundedLexerPack } from "../src/lexer/locale";
-import { parseSig as parseClockRegressionSig } from "../src/index";
+import { importCanonicalCourse, parseSig as parseClockRegressionSig } from "../src/index";
 import { describe, expect, it } from "vitest";
 import { normalizeBodySiteKey } from "../src/maps";
 import { lexInput } from "../src/lexer/lex";
@@ -551,5 +551,37 @@ describe("decimal slash doses retain quantity ownership", () => {
     const source = "Take 5 mL at 08:00 /2.50mL at bedtime";
     expect(lexInput(source).find(token => token.original === "2.50"))
       .toMatchObject({ kind: LexKind.Number, value: 2.5 });
+  });
+});
+
+
+describe("compact clinical number and clock boundaries", () => {
+  it.each(["1/ 2", "1 /2", "1 / 2", "1/2"])("retains the half-tablet amount in %s", fraction => {
+    const source = `Take ${fraction} tablet daily`;
+    const parsed = parseClockRegressionSig(source);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 0.5, unit: "tab" });
+    }
+    for (const token of lexInput(source)) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+  it.each(["2–4µg", "2–4μg", "2–4 µg", "2–4 μg"])("preserves both microgram rate bounds in %s", amount => {
+    const source = `Infuse at ${amount} per minute`;
+    const parsed = parseClockRegressionSig(source);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0]?.rateRange).toMatchObject({ low: { value: 2, unit: "ug/min" }, high: { value: 4, unit: "ug/min" } });
+    }
+    const unit = amount.includes("µ") ? "µg" : "μg";
+    expect(lexInput(source).some(token => token.original === unit)).toBe(true);
+    for (const token of lexInput(source)) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+  it.each(["08:00/20:00", "08:00/ 20:00", "08:00 /20:00", "08:00 / 20:00"])("retains explicit clocks without a lead in %s", clocks => {
+    const parsed = parseClockRegressionSig(`Take 1 tablet ${clocks} daily`);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+    }
   });
 });

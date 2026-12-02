@@ -3,7 +3,8 @@ import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES, EVENT_ARTICLE_TOKENS
   DOSE_FRACTION_ARTICLES, LIST_SEPARATORS, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower } from "./hpsg/lexical-classes";
 import { LexKind, type LexToken } from "./lexer/token-types";
 import { resolveAdviceRelationSurface } from "./relation-terminology";
-import { AdviceRelation, EventTiming } from "./types";
+import { resolveCompoundAdviceNominalEndingAt } from "./advice";
+import { AdviceArgumentRole, AdviceRelation, EventTiming } from "./types";
 
 export interface EventTimingExpression {
   timing: EventTiming;
@@ -79,6 +80,14 @@ export function isNegatedEventComplement(tokens: readonly LexToken[], index: num
       const separator = tokens[end - 1];
       if (coordinationConnectorKind(lower) !== "unknown" && separator?.kind === LexKind.Separator &&
           LIST_SEPARATORS.has(normalizeTokenLower(separator))) end--;
+      const nominal = resolveCompoundAdviceNominalEndingAt(tokens, end);
+      if (nominal?.argument.role === AdviceArgumentRole.MealState) {
+        let available = true;
+        for (let cursor = nominal.start; cursor < end; cursor++) {
+          if (consumed?.has(tokens[cursor].index)) { available = false; break; }
+        }
+        if (available && isNegatedEventComplement(tokens, nominal.start, consumed)) return true;
+      }
       for (let previous = Math.max(0, end - MAX_EVENT_TIMING_EXPRESSION_PARTS); previous < end; previous++) {
         const prior = eventTimingExpressionAt(tokens, previous, consumed);
         if (prior && previous + prior.length === end && isNegatedEventComplement(tokens, previous, consumed)) return true;
