@@ -145,9 +145,11 @@ describe("compositional workflow and regimen scope", () => {
       predicate: { lemma: "touch" },
       span: { start: tailStart, end: input.length }
     });
-    expect(leftClause.instructionGraph?.actions.some(action =>
-      action.predicate.lemma === "touch"
-    ) ?? false).toBe(false);
+    // The inherited graph carries the same source occurrence; it does not
+    // manufacture a local action or move its provenance into the left dose.
+    expect(leftClause.instructionGraph?.actions.find(action => action.predicate.lemma === "touch"))
+      .toMatchObject({ polarity: AdvicePolarity.Negate, sourceText: input.slice(tailStart),
+        span: { start: tailStart, end: input.length } });
     expect(canonicalToFhir(leftClause).additionalInstruction)
       .toEqual(left.fhir.additionalInstruction);
   });

@@ -324,6 +324,21 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
         primary.start <= frame.span.start && frame.span.end <= primary.end));
     clause.additionalInstructions = instructions;
   }
+  // Selected argument-bearing prohibitions need action-local standard rows:
+  // their inherited facts and registered locale wording cannot be represented
+  // by one unspecialized source label. Complete authored modal/translated groups
+  // retain their own wording authority, as do bare coordinated predicates.
+  let expanded: CanonicalAdditionalInstructionExpr[] | undefined;
+  for (let index = 0; index < (instructions?.length ?? 0); index++) {
+    const instruction = instructions![index], frames = instruction.frames;
+    if (!instruction.coding?.code && !instruction.i18n && frames && frames.length > 1 &&
+        frames.every(frame => frame.polarity === AdvicePolarity.Negate && frame.modality === undefined) &&
+        frames.some(frame => frame.args.length > 0)) {
+      expanded ??= instructions!.slice(0, index);
+      for (const frame of frames) expanded.push({ ...instruction, text: frame.sourceText, frames: [frame] });
+    } else expanded?.push(instruction);
+  }
+  if (expanded) instructions = clause.additionalInstructions = expanded;
   let associations: ReturnType<typeof instructionGraphAdviceAssociation>[] | undefined;
   let source: string | undefined;
   for (let index = 0; index < graph.actions.length; index += 1) {

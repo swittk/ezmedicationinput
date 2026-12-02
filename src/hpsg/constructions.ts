@@ -949,6 +949,11 @@ function parseMedicationGuardAt(
     end: lead.end + alternateCue.index + alternateCue[0].length } : undefined;
   // The registered cue span includes its optional delimiter, attached or spaced.
   const alternativeIndex = alternative ? tokens.findIndex(token => token.sourceStart >= alternative!.end) : -1;
+  // An alternative needs a following branch. A terminal adverb in a condition
+  // ("unless instructed otherwise") cannot open an empty ELSE constituent.
+  const alternativeToken = alternativeIndex >= 0 ? tokens[alternativeIndex] : undefined;
+  if (alternative && (!alternativeToken || alternativeToken.sourceStart >= end ||
+      /^[.;!?]$/u.test(alternativeToken.original))) alternative = undefined;
   const noDose = lexicon.boundaries.noDoseConsequent.exec(tail);
   // A withholding cue belongs to this branch only when it is the first
   // alternative. A later independent instruction cannot replace an earlier ELSE.
