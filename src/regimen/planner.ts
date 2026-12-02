@@ -16,6 +16,7 @@ import { LexKind } from '../lexer/token-types';
 import { EVENT_TIMING_TOKENS } from '../maps';
 import { maximumCountLeadAt, maximumDosePerPeriodAt, medicationAmountAt, parseClockToken } from '../hpsg/rule-context';
 import { explicitDoseLexicalEnd, phaseAdjustmentAt } from '../hpsg/rules/core-rules';
+import { unownedDoseLexicalEnd } from '../hpsg/procedural-context';
 import {
   ordinalWeekStageSequence, followingCourseDurationHeaderAt, eventOffsetQuantityAt,
   treatmentRelativePeriodStartAt, recognizeCycles, maximumOccurrenceAt
@@ -531,8 +532,12 @@ class EvidenceContext {
         if (!left || action.span.end > left.span.end) left = action;
       } else if (action.span.start >= range.end && (!right || action.span.start < right.span.start)) right = action;
     }
-    return Boolean(left && right && frameActionDefinition(left, this.options)?.procedural &&
-      Math.max(0, range.start - left.span.end) <= 2 && Math.max(0, right.span.start - range.end) <= 2);
+    if (!left || !frameActionDefinition(left, this.options)?.procedural ||
+        Math.max(0, range.start - left.span.end) > 2) return false;
+    if (right && Math.max(0, right.span.start - range.end) <= 2) return true;
+    const doseStart = this.tokens.findIndex(token => token.sourceStart >= range.end);
+    return doseStart >= 0 && this.tokens[doseStart].sourceStart - range.end <= 2 &&
+      unownedDoseLexicalEnd(this, this.allActions, doseStart) !== undefined;
   }
 
   instructionContinuation(index: number, end: number): boolean {

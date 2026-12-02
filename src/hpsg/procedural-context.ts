@@ -57,8 +57,9 @@ export function proceduralInstructionProgram(
 
 /** A written dose outside an already selected action can supply an omitted
  * administration head. The quantity rule remains its semantic owner. */
-function unownedDoseLexicalEnd(
-  context: HpsgClauseContext, frames: AdviceFrame[], start: number, limit = context.limit
+export function unownedDoseLexicalEnd(
+  context: Pick<HpsgClauseContext, "tokens" | "options"> & { limit?: number },
+  frames: readonly AdviceFrame[], start: number, limit = context.limit ?? context.tokens.length
 ): number | undefined {
   const end = explicitDoseLexicalEnd(context.tokens, start, context.options, limit);
   if (end === undefined) return undefined;
@@ -365,6 +366,14 @@ export function sourceRangeAttachmentClass(
     // administration owns the medication. Explicit shared targets and the
     // existing standalone/qualitative shared-site interpretation remain.
     if (!enclosing.args.some(arg => arg.quantity)) {
+      // A linked undosed successor is also local to the already selected
+      // administration; its hygiene verb must not become an omitted dose head.
+      const headIndex = context.tokens.findIndex(token => token.sourceStart >= enclosing!.span.start);
+      const previous = headIndex > 0 ? context.tokens[headIndex - 1] : undefined;
+      if (previous && (previous.original === "," ||
+          ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(previous)) ||
+          coordinationConnectorKind(normalizeTokenLower(previous)) === "conjunction") &&
+          hasQuantifiedAdministrationBefore(context, frames, enclosing.span.start)) return "procedure";
       // An explicit BEFORE/AFTER event link keeps the hygiene action local;
       // its following medication event owns its own dose or anatomical site.
       const link = context.tokens.findIndex(token => token.sourceStart >= enclosing!.span.end &&
@@ -441,7 +450,11 @@ export function actionEventRelationAt(context: HpsgClauseContext, index: number)
     !context.state.input.slice(frame.span.end, token.sourceStart).trim());
   const right = frames.find(frame => frame.span.start >= token.sourceEnd &&
     !context.state.input.slice(token.sourceEnd, frame.span.start).trim());
-  if (!left || !right) return undefined;
+  if (!left) return undefined;
+  // The omitted-head administration has the same already selected quantity
+  // eligibility as an action-framed medication event.
+  if (!right) return unownedDoseLexicalEnd(context, frames, index + 1) !== undefined
+    ? relation : undefined;
   const ownsAmount = right.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
   const definition = frameActionDefinition(right, context.options);
   const ownsSite = definition && !definition.procedural &&

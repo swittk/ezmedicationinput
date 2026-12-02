@@ -497,6 +497,16 @@ function nextOwnedConditionSpan(
   return next;
 }
 
+/** A complete registered link can target the existing omitted-head primary
+ * span. Unknown condition bodies remain independent unary relations. */
+function directPrimaryEventRelation(
+  input: string, action: AdviceFrame, primary: TextRange
+): AdviceRelation | undefined {
+  if (action.span.end > primary.start) return undefined;
+  const kind = resolveActionRelationSurface(input.slice(action.span.end, primary.start).trim());
+  return kind === AdviceRelation.Before || kind === AdviceRelation.After ? kind : undefined;
+}
+
 function buildInstructionRelations(
   input: string,
   actions: AdviceFrame[],
@@ -562,6 +572,21 @@ function buildInstructionRelations(
         span: end > start ? { start, end } : undefined
       });
     } while (cursor < gapEnd);
+  }
+
+  // A dose-led primary is still the right event of a complete BEFORE/AFTER
+  // link. Retain that source-clause edge without inventing an action for it.
+  if (primary && !actions.some(action =>
+      action.span.start < primary.end && primary.start < action.span.end)) {
+    for (let index = 0; index < actions.length; index++) {
+      const action = actions[index];
+      const kind = directPrimaryEventRelation(input, action, primary);
+      if (!kind || conditionOwners?.some(owner => owner.span &&
+          owner.span.start < primary.start && action.span.end < owner.span.end)) continue;
+      relations.push({ kind, toActionIndex: index,
+        text: input.slice(action.span.end, primary.start).trim(),
+        span: { start: action.span.end, end: primary.start } });
+    }
   }
 
   for (const opaque of opaqueSpans) {
@@ -1535,11 +1560,27 @@ export function buildInstructionGraph(
  * After reverses the relation endpoints; unrelated actions keep source order. */
 function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
   let edges: Map<number, number[]> | undefined;
+  let primaryOrders: Map<number, number> | undefined;
+  let primaryRelations: Set<CanonicalInstructionRelation> | undefined;
+  let primaryHasAction: boolean | undefined;
   let differsFromSource = false;
   for (const relation of graph.relations ?? []) {
-    if (relation.fromActionIndex === undefined ||
-        relation.kind !== AdviceRelation.After && relation.kind !== AdviceRelation.Before &&
+    if (relation.kind !== AdviceRelation.After && relation.kind !== AdviceRelation.Before &&
         relation.kind !== AdviceRelation.Then) continue;
+    if (relation.fromActionIndex === undefined) {
+      const primary = graph.primaryAdministrationSpan;
+      const action = graph.actions[relation.toActionIndex];
+      if (!primary || !action || !relation.span ||
+          relation.span.start !== action.span.end || relation.span.end !== primary.start) continue;
+      primaryHasAction ??= graph.actions.some(candidate =>
+        candidate.span.start < primary.end && primary.start < candidate.span.end);
+      if (primaryHasAction ||
+          directPrimaryEventRelation(graph.sourceText, action, primary) !== relation.kind ||
+          resolveActionRelationSurface(relation.text?.trim() ?? "") !== relation.kind) continue;
+      (primaryOrders ??= new Map()).set(relation.toActionIndex, relation.kind === AdviceRelation.After ? 1 : -1);
+      (primaryRelations ??= new Set()).add(relation);
+      continue;
+    }
     const from = relation.kind === AdviceRelation.After ? relation.toActionIndex : relation.fromActionIndex;
     const to = relation.kind === AdviceRelation.After ? relation.fromActionIndex : relation.toActionIndex;
     edges ??= new Map();
@@ -1547,8 +1588,8 @@ function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
     targets.push(to); edges.set(from, targets);
     if (graph.actions[from]?.span.start >= graph.actions[to]?.span.start) differsFromSource = true;
   }
-  if (!edges) return undefined;
-  const temporalEdges = edges;
+  if (!edges && !primaryOrders) return undefined;
+  const temporalEdges = edges ?? new Map<number, number[]>();
   const precedes = (from: number, to: number): boolean => {
     const targets = temporalEdges.get(from);
     if (!targets?.length) return false;
@@ -1562,7 +1603,9 @@ function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
     }
     return false;
   };
-  return { edges: temporalEdges, differsFromSource, compare(from: number, to: number): number {
+  return { edges: temporalEdges, differsFromSource, primaryRelations,
+    compareWithPrimary(index: number): number { return primaryOrders?.get(index) ?? 0; },
+    compare(from: number, to: number): number {
     const before = precedes(from, to);
     const after = precedes(to, from);
     return before === after ? 0 : before ? -1 : 1;
@@ -2857,6 +2900,7 @@ function realizeInstructionGraphInternal(
   const temporalOrder = instructionGraphTemporalOrder(graph);
   let temporalBeforePrimary: Set<number> | undefined;
   if (sourceLanguage !== targetLanguage) for (const relation of graph.relations ?? []) {
+    if (temporalOrder?.primaryRelations?.has(relation)) continue;
     if (relation.fromActionIndex === undefined && relation.text && relation.toActionIndex !== undefined &&
         relationHasGrammarFeature(relation.kind, "conditionScope") &&
         localizeConditionRelationText(relation, sourceLocale, locale) === undefined &&
@@ -2870,8 +2914,9 @@ function realizeInstructionGraphInternal(
     // When edges change source order, the shared group walk below owns the
     // final partition, including actions whose primary placement is indirect.
     if (temporalOrder?.differsFromSource && primaryAction >= 0 && actionIndex !== undefined) return true;
-    if (primaryAction >= 0 && actionIndex !== undefined && actionIndex !== primaryAction) {
-      const order = temporalOrder?.compare(actionIndex, primaryAction) ?? 0;
+    if (actionIndex !== undefined && actionIndex !== primaryAction) {
+      const order = primaryAction >= 0 ? temporalOrder?.compare(actionIndex, primaryAction) ?? 0
+        : temporalOrder?.compareWithPrimary(actionIndex) ?? 0;
       if (order) return position === "pre" ? order < 0 : order > 0;
     }
     if (position === "pre") return end <= primary.start;
@@ -3128,7 +3173,8 @@ function realizeInstructionGraphInternal(
     }
   }
   for (const relation of graph.relations ?? []) {
-    if (relation.fromActionIndex !== undefined || relation.toActionIndex === undefined || coveredConditions?.has(relation)) continue;
+    if (relation.fromActionIndex !== undefined || relation.toActionIndex === undefined ||
+        temporalOrder?.primaryRelations?.has(relation) || coveredConditions?.has(relation)) continue;
     const target = conditionTargets.get(relation.toActionIndex);
     if (!target || !relation.text || relation.span &&
         !inRequestedPosition(relation.span.start, relation.span.end, relation.toActionIndex)) continue;
@@ -3354,8 +3400,9 @@ function realizeInstructionGraphInternal(
     }
     let beforePrimary = false;
     if ((preview || position !== "all") && primary) {
-      const order = ownerIndex !== undefined && primaryAction >= 0 && ownerIndex !== primaryAction
-        ? temporalOrder?.compare(ownerIndex, primaryAction) ?? 0 : 0;
+      const order = ownerIndex !== undefined && ownerIndex !== primaryAction
+        ? primaryAction >= 0 ? temporalOrder?.compare(ownerIndex, primaryAction) ?? 0
+          : temporalOrder?.compareWithPrimary(ownerIndex) ?? 0 : 0;
       beforePrimary = temporalBeforePrimary && ownerIndex !== undefined && ownerIndex !== primaryAction
         ? temporalBeforePrimary.has(ownerIndex)
         : order ? order < 0 : (owner?.span.end ?? node.end) <= primary.start;

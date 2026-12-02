@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdviceForce, EventTiming, FhirPeriodUnit, RouteCode,
+  AdviceArgumentRole, AdviceForce, AdviceRelation, EventTiming, FhirPeriodUnit, RouteCode,
   parseSig, parseSigAsync, formatSig, formatSigBatch, importCanonicalCourse, projectCanonicalCourse,
   calculateTotalUnits, nextDueDoses, buildInstructionGraphExtension, parseInstructionGraphExtension,
   realizeInstructionGraph, type CanonicalInstructionGraph, type FhirR6Dosage,
@@ -8,6 +8,7 @@ import {
 } from "../src/index";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { parseClauseState } from "../src/parser";
+import { parseInstructionActions } from "../src/instruction-action-parser";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension, sameBodySiteSpatialRelation } from "../src/body-site-spatial";
 import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
@@ -3369,5 +3370,152 @@ describe("selected Thai nominal modifier ownership", () => {
       expect(projected.fhirNext.step[0].component[0].site).toEqual({ concept });
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+});
+
+
+describe("dose-led events beside complete procedural sites", () => {
+  const eye = { unit: "drop", value: 1, frequency: 2, route: RouteCode["Ophthalmic route"], site: "1290032005" };
+  const pump = { unit: "pump", value: 1, frequency: 1, route: undefined, site: "368208006" };
+  const hand = { procedure: "wash", procedureSite: "85562004", english: /wash (?:the )?hands?\b/giu, thai: "ล้างมือ" };
+  const skin = { procedure: "clean", procedureSite: "181469002", english: /clean (?:the )?skin\b/giu, thai: "ทำความสะอาดผิวหนัง" };
+  it.each([
+    { source: "1 drop OD BID, then wash hands", ...eye, ...hand, before: false },
+    { source: "1 drop OD BID and wash hands", ...eye, ...hand, before: false },
+    { source: "1 หยด ตาขวา วันละ 2 ครั้ง แล้วล้างมือ", ...eye, ...hand, before: false },
+    { source: "1 pump to left arm daily, then wash hands", ...pump, ...hand, before: false },
+    { source: "Clean the skin and 1 pump to left arm daily", ...pump, ...skin, before: true },
+    { source: "Wash hands, 1 drop OD BID", ...eye, ...hand, before: true },
+    { source: "Wash hands before 1 drop OD BID", ...eye, ...hand, before: true, eventRelation: AdviceRelation.Before },
+    { source: "ล้างมือก่อน 1 หยด ตาขวา วันละ 2 ครั้ง", ...eye, ...hand, before: true, eventRelation: AdviceRelation.Before },
+    { source: "Wash hands after 1 drop OD BID", ...eye, ...hand, before: false, eventRelation: AdviceRelation.After },
+    { source: "Clean the skin, half a tablet daily", unit: "tab", value: 0.5, frequency: 1,
+      route: undefined, site: undefined, ...skin, before: true },
+    { source: "Instill 1 drop OD BID, then wash hands", ...eye, ...hand, before: false },
+    { source: "Wash hands, instill 1 drop OD BID", ...eye, ...hand, before: true },
+    { source: "Wash hands before instilling 1 drop OD BID", ...eye, ...hand, before: true },
+    { source: "Wash hands after instilling 1 drop OD BID", ...eye, ...hand, before: false }
+  ])("retains both clinical events through native and fresh wire input: $source", fixture => {
+    const parsed = parseSig(fixture.source), saved = JSON.stringify(parsed);
+    const execution = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+    expect(parsed.meta.canonical.clauses).toHaveLength(1);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      const row = projected.fhir[0], component = projected.fhirNext.step[0].component[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: fixture.value, unit: fixture.unit });
+      expect(row.route?.coding?.[0]?.code).toBe(fixture.route);
+      expect(row.site?.coding?.[0]?.code).toBe(fixture.site);
+      expect(row.method?.text?.toLowerCase()).not.toBe(fixture.procedure);
+      expect(component.timing?.repeat).toMatchObject({ frequency: fixture.frequency, period: 1, periodUnit: "d" });
+      const graph = parseInstructionGraphExtension(component.extension)!;
+      expect(graph).toBeDefined();
+      const procedures = graph.actions.filter(action => action.predicate.lemma === fixture.procedure);
+      expect(procedures).toHaveLength(1);
+      expect(procedures[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Site,
+        coding: expect.objectContaining({ system: SNOMED, code: fixture.procedureSite })
+      }));
+      expect(procedures[0].args.some(argument => argument.quantity)).toBe(false);
+      if (fixture.eventRelation) {
+        expect(graph.actions).toHaveLength(1);
+        expect(graph.primaryAdministrationSpan).toBeDefined();
+        expect(graph.relations).toContainEqual(expect.objectContaining({
+          kind: fixture.eventRelation, toActionIndex: 0,
+          span: { start: procedures[0].span.end, end: graph.primaryAdministrationSpan!.start }
+        }));
+        expect(graph.relations!.find(relation => relation.kind === fixture.eventRelation)?.fromActionIndex)
+          .toBeUndefined();
+      }
+      const en = normalized(input, "en"), th = normalized(input, "th");
+      expect(en.match(fixture.english)).toHaveLength(1);
+      expect(th.split(fixture.thai)).toHaveLength(2);
+      const procedureAt = en.toLowerCase().indexOf(fixture.procedure);
+      const medicationAt = en.toLowerCase().indexOf(fixture.unit === "drop" ? "instill" : "use");
+      expect(medicationAt).toBeGreaterThanOrEqual(0);
+      expect(procedureAt < medicationAt).toBe(fixture.before);
+      const procedureThaiAt = th.indexOf(fixture.thai);
+      const medicationThaiAt = th.indexOf(fixture.unit === "drop" ? "หยอด" : "ใช้");
+      expect(medicationThaiAt).toBeGreaterThanOrEqual(0);
+      expect(procedureThaiAt < medicationThaiAt).toBe(fixture.before);
+      if (fixture.site === "1290032005") {
+        expect(en).toContain("right eye"); expect(th).toContain("ตาขวา");
+        expect(en).not.toMatch(/wash (?:the )?right eye/iu);
+      }
+      expect(nextDueDoses(input, { ...execution, limit: fixture.frequency * 2 + 1 })
+        .filter(time => Date.parse(time) < Date.parse("2026-01-07T00:00:00Z"))).toHaveLength(fixture.frequency * 2);
+      expect(calculateTotalUnits({ dosage: input, ...execution, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.value * fixture.frequency * 2, unit: fixture.unit, quantityKind: "scheduled" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["", "Instill "])("retains a cadenced successor without transferring its method to %s1 drop", head => {
+    const source = head + "1 drop OD BID for 2 days; then wash hands daily for 3 days";
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(row.method?.text?.toLowerCase()).not.toBe("wash");
+      expect(row.route?.coding?.[0]?.code).toBe(RouteCode["Ophthalmic route"]);
+      expect(row.site?.coding?.[0]?.code).toBe("1290032005");
+      expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      const graph = parseInstructionGraphExtension(row.extension)!;
+      expect(graph.actions.filter(action => action.predicate.lemma === "wash")).toHaveLength(1);
+      for (const locale of ["en", "th"]) {
+        const display = normalized(input, locale);
+        const medication = locale === "en" ? "instill" : "หยอด";
+        const procedure = locale === "en" ? "wash hands" : "ล้างมือ";
+        expect(display.toLowerCase()).toContain(medication);
+        expect(display.toLowerCase()).toContain(procedure);
+        expect(display.toLowerCase().indexOf(procedure)).toBeGreaterThan(display.toLowerCase().indexOf(medication));
+        expect(display.toLowerCase()).toContain("daily for 3 days");
+        expect(display).toContain(locale === "en" ? "for 2 days" : "2 วัน");
+      }
+      const execution = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+      expect(nextDueDoses(input, { ...execution, limit: 8 })).toHaveLength(4);
+      expect(calculateTotalUnits({ dosage: input, ...execution, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "drop", quantityKind: "scheduled" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps complete custom wording authority over the dose-led event order", () => {
+    const parsed = parseSig("Wash hands after 1 drop OD BID");
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      for (const locale of ["en", "th"]) {
+        const standard = normalized(input, locale);
+        let calls = 0;
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized", i18n: {
+          formatLong: context => {
+            calls++;
+            expect(context.defaultText).toBe(standard);
+            expect(context.formatDefault("long")).toBe(standard);
+            expect(context.clause.dose).toMatchObject({ value: 1, unit: "drop" });
+            return "Complete selected instruction.";
+          }
+        } })).toBe("Complete selected instruction.");
+        expect(calls).toBe(1);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps measured material and unknown complete arguments within their selected procedure", () => {
+    const material = parseInstructionActions("Wash hands with 5 mL water")[0];
+    expect(material.args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Substance, conceptId: "water",
+      quantity: expect.objectContaining({ value: 5, unit: "mL" })
+    }));
+    expect(material.args.some(argument => argument.role === AdviceArgumentRole.Amount)).toBe(false);
+    const source = "Clean the marked crease and 1 pump";
+    const opaque = parseInstructionActions(source)[0];
+    expect(opaque.span).toEqual({ start: 0, end: source.length });
+    expect(opaque.sourceText).toBe(source);
+    expect(opaque.args.some(argument => argument.text.includes("marked crease") && argument.text.includes("1 pump"))).toBe(true);
   });
 });

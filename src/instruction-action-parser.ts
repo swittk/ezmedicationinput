@@ -3095,12 +3095,14 @@ export function parseInstructionActions(
         end = index;
         break;
       }
-      // A complete selected site and a following typed dose are separate
-      // conjuncts. Measured/material complements and opaque nominals retain
-      // their existing valence instead of being split at an arbitrary number.
+      // A complete selected site and a linked typed dose are separate events.
+      // Both registered site valences keep measured/material complements and
+      // opaque nominals, rather than splitting them at an arbitrary number.
       if (startingMatch?.definition.procedural &&
-          startingMatch.definition.argumentParser === "site-relation" &&
-          coordinationConnectorKind(currentKey) === "conjunction" &&
+          (startingMatch.definition.argumentParser === "site-relation" ||
+           startingMatch.definition.argumentParser === "site") &&
+          (coordinationConnectorKind(currentKey) === "conjunction" || currentKey === "," ||
+           relationHasSemanticClass(resolveActionRelationSurface(currentKey), "temporal")) &&
           explicitDoseLexicalEnd(parts, index + 1, options) !== undefined &&
           index > argumentStart && codingFromSite(sourceText.slice(
             parts[argumentStart].sourceStart, parts[index].sourceStart).trim(), options)) {
