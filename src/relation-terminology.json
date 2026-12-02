@@ -315,7 +315,6 @@
       "grammar": {
         "includeDuration": true,
         "durationComplement": true,
-        "durationLead": true,
         "roundtripRichRelation": true
       }
     },

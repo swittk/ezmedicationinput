@@ -34,6 +34,7 @@ import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
   BODY_SITE_LOCATIVE_RELATION_PHRASES,
   relationHasGrammarFeature,
+  getAdviceRelationCanonicalSetByGrammarFeature,
   relationHasSemanticClass,
   resolveActionRelationSurface,
   resolveAdviceRelationSurface,
@@ -55,7 +56,6 @@ import {
   DOSE_TARGET_EVENT_MEMBERS,
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
   SUPPLEMENTAL_DOSE_MODIFIERS,
-  DURATION_LEAD_TOKENS,
   compactDurationParts,
   EVENT_ARTICLE_TOKENS,
   EVENT_OFFSET_ARTICLES,
@@ -119,6 +119,8 @@ import {
 export type ActionDefinition = MedicationInstructionActionDefinition;
 type Lexeme = ReturnType<typeof lexInput>[number];
 export const SNOMED_SYSTEM = "http://snomed.info/sct";
+// Local action durations include upper bounds; course-duration heads do not.
+const ACTION_DURATION_LEAD_TOKENS = getAdviceRelationCanonicalSetByGrammarFeature("includeDuration");
 
 
 export function key(part: Lexeme | undefined): string {
@@ -1087,7 +1089,7 @@ function durationArgumentAt(
   // numeric quantities prevents regimen timing from reclaiming only part of
   // a procedural duration.
   const durationLead = parts[cursor];
-  if (durationLead && DURATION_LEAD_TOKENS.has(key(durationLead))) {
+  if (durationLead && ACTION_DURATION_LEAD_TOKENS.has(key(durationLead))) {
     cursor += 1;
   }
   const lead = parts[cursor];
@@ -1179,7 +1181,7 @@ function parseDurationArgument(
   offset: number
 ): AdviceArgument | undefined {
   for (let index = start; index + 1 < endExclusive; index += 1) {
-    if (!DURATION_LEAD_TOKENS.has(key(parts[index]))) continue;
+    if (!ACTION_DURATION_LEAD_TOKENS.has(key(parts[index]))) continue;
     const parsed = durationArgumentAt(parts, index + 1, endExclusive, input, offset);
     if (parsed) return parsed;
   }
@@ -2015,11 +2017,11 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     if (localTarget?.coding?.code || localTarget?.conceptId) pushArgument(args, localTarget);
     else pushArgument(args, argumentFromParts(parts, argumentStart, relIndex, input, undefined, options));
   }
-  // An explicit temporal FOR complement has a typed elapsed-duration value,
-  // not the material used for rinsing. Reuse the same source-backed duration
+  // An explicit duration complement has its own typed bound,
+  // separate from the material used for rinsing. Reuse the same source-backed duration
   // daughter as wait/infusion rather than turning "one minute" into a substance.
   const elapsed = relIndex >= 0 && relIndex < semanticEnd &&
-    DURATION_LEAD_TOKENS.has(key(parts[relIndex]))
+    ACTION_DURATION_LEAD_TOKENS.has(key(parts[relIndex]))
       ? c.duration
       : undefined;
   if (elapsed) pushArgument(args, elapsed);
