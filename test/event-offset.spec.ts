@@ -1414,3 +1414,60 @@ describe("complete maximum separates PRN from later advice", () => {
     }
   });
 });
+
+describe("prepared use retains Immediate after an independent cadence", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    { cadence: "2x/day", elapsed: false },
+    { cadence: "BID", elapsed: false },
+    { cadence: "twice daily", elapsed: false },
+    { cadence: "q12h", elapsed: true },
+    { cadence: "every 12 hours", elapsed: true },
+    { cadence: "วันละ 2 ครั้ง", elapsed: false }
+  ])("retains the complete use with $cadence before Immediate", ({ cadence, elapsed }) => {
+    const source = "Dissolve 1 tablet in water and drink " + cadence + " immediately for 7 days";
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const expected = Array.from({ length: 7 }, (_, index) => {
+      const day = String(index + 1).padStart(2, "0");
+      return (elapsed ? ["00", "12"] : ["08", "20"]).map(hour => `2027-01-${day}T${hour}:00:00+00:00`);
+    }).flat();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.timing?.repeat?.when ?? []).not.toContain("IMD");
+      expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: 7, code: "d" });
+      expect(nextDueDoses(input, { ...query, limit: 20 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 14, unit: "tab" });
+      expect(nextDueDoses(input, { ...query, from: "2027-01-08T00:00:00Z", limit: 3 })).toEqual([]);
+      const use = course.stages[0].administrations[0].syntax?.instructionGraph?.actions.find(action =>
+        action.predicate.lemma === "drink");
+      expect(use?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "immediacy",
+        coding: expect.objectContaining({ system: "http://snomed.info/sct", code: "88694003" }) }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).match(/\bimmediately\b/giu) ?? []).toHaveLength(1);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }).match(/ทันที/gu) ?? []).toHaveLength(1);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    { source: "Take 1 tablet BID immediately", units: 5, unit: "tab" },
+    { source: "Drink 5 mL solution BID immediately", units: 25, unit: "mL" }
+  ])("retains a primary Immediate after cadence without a preparation: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(projectCanonicalCourse(course).fhir[0].timing?.repeat?.when).toContain("IMD");
+      expect(nextDueDoses(input, { ...query, limit: 1 })).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.units, unit: fixture.unit });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

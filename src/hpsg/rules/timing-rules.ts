@@ -460,8 +460,7 @@ export function multiplicativeDoseFrequencyRule(): HpsgLexicalRule<HpsgClauseCon
   });
 }
 
-export function compactIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.schedule.compactInterval", (context, start) => {
+function compactIntervalSignsAt(context: QuantityLexicalContext, start: number): HpsgSign[] {
     const tokens = tokensAvailable(context, start, 1);
     const token = tokens?.[0];
     if (!tokens || !token) {
@@ -526,7 +525,7 @@ export function compactIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!interval) {
       const splitQuantity = lower.match(/^q([0-9]+(?:\.[0-9]+)?)$/);
       const next = context.tokens[start + 1];
-      const nextUnit = next && !context.state.consumed.has(next.index)
+      const nextUnit = next && !context.state?.consumed.has(next.index)
         ? mapIntervalUnit(normalizeTokenLower(next))
         : undefined;
       if (!splitQuantity || !nextUnit) {
@@ -563,22 +562,24 @@ export function compactIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: 9
       })
     ];
-  });
 }
 
-export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.schedule.separatedInterval", (context, start) => {
+export function compactIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
+  return lexicalRule("hpsg.lex.schedule.compactInterval", compactIntervalSignsAt);
+}
+
+function separatedIntervalSignsAt(context: QuantityLexicalContext, start: number): HpsgSign[] {
     const lead = tokensAvailable(context, start, 1)?.[0];
     if (!lead || !EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(lead))) {
       return [];
     }
     const quantity = context.tokens[start + 1];
-    if (!quantity || context.state.consumed.has(quantity.index)) {
+    if (!quantity || context.state?.consumed.has(quantity.index)) {
       return [];
     }
     const quantityLower = normalizeTokenLower(quantity);
     const otherUnitToken = context.tokens[start + 2];
-    const otherUnit = quantityLower === "other" && otherUnitToken && !context.state.consumed.has(otherUnitToken.index)
+    const otherUnit = quantityLower === "other" && otherUnitToken && !context.state?.consumed.has(otherUnitToken.index)
       ? mapIntervalUnit(normalizeTokenLower(otherUnitToken))
       : undefined;
     if (otherUnit) {
@@ -612,21 +613,21 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ];
     }
     const unitToken = context.tokens[start + 2];
-    const explicitLowUnit = unitToken && !context.state.consumed.has(unitToken.index)
+    const explicitLowUnit = unitToken && !context.state?.consumed.has(unitToken.index)
       ? mapIntervalUnit(normalizeTokenLower(unitToken))
       : undefined;
     const explicitRangeConnectorToken = context.tokens[start + 3];
     const explicitRangeConnector = explicitRangeConnectorToken &&
-      !context.state.consumed.has(explicitRangeConnectorToken.index)
+      !context.state?.consumed.has(explicitRangeConnectorToken.index)
       ? normalizeTokenLower(explicitRangeConnectorToken)
       : undefined;
     const explicitHighToken = context.tokens[start + 4];
-    const explicitHighLower = explicitHighToken && !context.state.consumed.has(explicitHighToken.index)
+    const explicitHighLower = explicitHighToken && !context.state?.consumed.has(explicitHighToken.index)
       ? normalizeTokenLower(explicitHighToken)
       : undefined;
     const explicitHighUnitToken = context.tokens[start + 5];
     const explicitHighUnit = explicitHighUnitToken &&
-      !context.state.consumed.has(explicitHighUnitToken.index)
+      !context.state?.consumed.has(explicitHighUnitToken.index)
       ? mapIntervalUnit(normalizeTokenLower(explicitHighUnitToken))
       : undefined;
     if (
@@ -659,15 +660,15 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
         })];
       }
     }
-    const rangeConnector = unitToken && !context.state.consumed.has(unitToken.index)
+    const rangeConnector = unitToken && !context.state?.consumed.has(unitToken.index)
       ? normalizeTokenLower(unitToken)
       : undefined;
     const highToken = context.tokens[start + 3];
-    const highLower = highToken && !context.state.consumed.has(highToken.index)
+    const highLower = highToken && !context.state?.consumed.has(highToken.index)
       ? normalizeTokenLower(highToken)
       : undefined;
     const rangeUnitToken = context.tokens[start + 4];
-    const rangeUnit = rangeUnitToken && !context.state.consumed.has(rangeUnitToken.index)
+    const rangeUnit = rangeUnitToken && !context.state?.consumed.has(rangeUnitToken.index)
       ? mapIntervalUnit(normalizeTokenLower(rangeUnitToken))
       : undefined;
     if (
@@ -707,7 +708,7 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
         })
       ];
     }
-    const unit = unitToken && !context.state.consumed.has(unitToken.index)
+    const unit = unitToken && !context.state?.consumed.has(unitToken.index)
       ? mapIntervalUnit(normalizeTokenLower(unitToken))
       : undefined;
     const range = parseNumericRange(quantityLower);
@@ -754,7 +755,10 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: 10
       })
     ];
-  });
+}
+
+export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
+  return lexicalRule("hpsg.lex.schedule.separatedInterval", separatedIntervalSignsAt);
 }
 
 function frequencyCardinalValue(token: Token | undefined): number | undefined {
@@ -978,8 +982,7 @@ export function cadenceFirstImplicitSingleDoseRule(): HpsgLexicalRule<HpsgClause
  * locale lexer to exactly this feature sequence, without pretending Thai has
  * English word order.
  */
-export function cadenceFirstFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.schedule.cadenceFirstFrequency", (context, start) => {
+function cadenceFirstFrequencySignsAt(context: QuantityLexicalContext, start: number): HpsgSign[] {
     const cadence = tokensAvailable(context, start, 1)?.[0];
     if (!cadence) {
       return [];
@@ -994,10 +997,10 @@ export function cadenceFirstFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> 
     const possibleTimes = context.tokens[start + 4];
     if (
       count && possibleConnector && possibleHigh && possibleTimes &&
-      !context.state.consumed.has(count.index) &&
-      !context.state.consumed.has(possibleConnector.index) &&
-      !context.state.consumed.has(possibleHigh.index) &&
-      !context.state.consumed.has(possibleTimes.index) &&
+      !context.state?.consumed.has(count.index) &&
+      !context.state?.consumed.has(possibleConnector.index) &&
+      !context.state?.consumed.has(possibleHigh.index) &&
+      !context.state?.consumed.has(possibleTimes.index) &&
       frequencyRangeConnector(possibleConnector) &&
       FREQUENCY_TIMES_WORDS.has(normalizeTokenLower(possibleTimes))
     ) {
@@ -1030,8 +1033,8 @@ export function cadenceFirstFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> 
     if (
       !count ||
       !times ||
-      context.state.consumed.has(count.index) ||
-      context.state.consumed.has(times.index) ||
+      context.state?.consumed.has(count.index) ||
+      context.state?.consumed.has(times.index) ||
       !FREQUENCY_TIMES_WORDS.has(normalizeTokenLower(times))
     ) {
       return [];
@@ -1097,7 +1100,10 @@ export function cadenceFirstFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> 
         score: 13
       })
     ];
-  });
+}
+
+export function cadenceFirstFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
+  return lexicalRule("hpsg.lex.schedule.cadenceFirstFrequency", cadenceFirstFrequencySignsAt);
 }
 
 export function singleOccurrencePhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -1296,6 +1302,24 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
       },
       score: 10
     });
+}
+
+/** Complete recurrence morphology shared with action-valence boundaries.
+ * The lexical productions below still own the schedule meaning and evidence. */
+export function cadenceNominalEnd(context: QuantityLexicalContext, start: number): number | undefined {
+  if (!quantityTokenAvailable(context, start)) return undefined;
+  const lower = normalizeTokenLower(context.tokens[start]);
+  const cadenceFirst = mapFrequencyAdverb(lower) ? cadenceFirstFrequencySignsAt(context, start)[0] : undefined;
+  if (cadenceFirst) return start + cadenceFirst.tokens.length;
+  const count = countFrequencyNominalAt(context, start);
+  if (count?.synsem.head.schedule?.period !== undefined && count.synsem.head.schedule.periodUnit)
+    return start + count.tokens.length;
+  const descriptor = TIMING_ABBREVIATIONS[lower];
+  if (descriptor?.period !== undefined && descriptor.periodUnit || WORD_FREQUENCIES[lower]) return start + 1;
+  const nominal = (EVERY_INTERVAL_TOKENS.has(lower)
+    ? separatedIntervalSignsAt(context, start)[0] : compactIntervalSignsAt(context, start)[0]);
+  return nominal?.synsem.head.schedule?.period !== undefined && nominal.synsem.head.schedule.periodUnit
+    ? start + nominal.tokens.length : undefined;
 }
 
 export function countFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {

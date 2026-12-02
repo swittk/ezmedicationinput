@@ -94,7 +94,7 @@ function withScopeRequirements(
           context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site ||
             sign.synsem.head.schedule?.maxDosePerPeriod?.length ||
             sign.synsem.head.schedule?.maxDosePerAdministration?.length || sign.synsem.head.schedule?.occurrenceCap),
-          sign.synsem.head.schedule?.phaseStartReference === "treatment-day-start");
+          sign.synsem.head.schedule?.phaseStartReference === "treatment-day-start", Boolean(sign.synsem.head.schedule));
         if (sign.synsem.head.schedule && attachmentClass === "administration" && sign.tokens.length > 1) {
           const owned = context.clinicalCache.scheduleTokenIndices ??= new Set<number>();
           for (const token of sign.tokens) owned.add(token.index);

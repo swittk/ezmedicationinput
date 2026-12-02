@@ -3230,8 +3230,15 @@ function realizeInstructionGraphInternal(
     // source phrase. Understood arguments and scoped prohibitions keep the
     // existing compositional realizer. Whole-advice translations win above.
     const actionLocale = sourceScopedActions?.has(actionIndex) ? sourceLocale : locale;
+    // A mixed source's overall language cannot replace a selected argument's
+    // own translation. Keep source wording when its typed daughters already
+    // use the requested language; otherwise compose their registered labels.
+    const secondarySource = secondaryAdministration && !frame.args.some(argument => {
+      const localized = localizedValue(argument.i18n, actionLocale);
+      return localized !== undefined && localized !== argument.text && localized !== argument.normalized;
+    });
     const sourceFaithful = !registeredAdviceWording && !editedPrimary && frame.modality === undefined && (
-      options?.preferSourceText || secondaryAdministration ||
+      options?.preferSourceText || secondarySource ||
       frame.polarity === AdvicePolarity.Negate
     ) && frame.polaritySource !== "shared" &&
       (targetLanguage === sourceLanguage || actionLocale === sourceLocale) && sourceTextCoversFrameMeaning(frame)

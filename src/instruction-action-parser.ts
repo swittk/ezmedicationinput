@@ -18,7 +18,7 @@ import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { countFrequencyNominalAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { cadenceNominalEnd, countFrequencyNominalAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS } from "./event-timing-expression";
 import {
@@ -2487,6 +2487,7 @@ function buildActionFrame(
   parts: Lexeme[],
   segmentStart: number,
   segmentEnd: number,
+  argumentStart: number,
   input: string,
   offset: number,
   sequenceIndex: number,
@@ -2501,7 +2502,6 @@ function buildActionFrame(
   const actionMatch = prefixed?.match ?? actionMatchAt(parts, actionIndex, options);
   if (!actionMatch) return undefined;
   const definition = actionMatch.definition;
-  const argumentStart = actionIndex + actionMatch.length;
   const relIndex = relationIndex(parts, argumentStart, segmentEnd, options);
   const rawRelation = relIndex >= 0
     ? actionArgumentRelation(
@@ -3780,7 +3780,7 @@ export function parseInstructionActionProgram(
     const prefixed = selectedPrefix;
     const actionStart = prefixed?.actionIndex ?? start;
     const startingMatch = prefixed?.match ?? governedProcedure ?? actionMatchAt(parts, actionStart, options);
-    const argumentStart = actionStart + (startingMatch?.length ?? 1);
+    let argumentStart = actionStart + (startingMatch?.length ?? 1);
     const governedEventNominal = governedActivity
       ? activityEventNominalAt({ tokens: parts, options }, start) : undefined;
     const precedingCoordinator = ACTION_COORDINATION_CONNECTORS.has(key(parts[start - 1])) || key(parts[start - 1]) === ",";
@@ -3942,6 +3942,19 @@ export function parseInstructionActionProgram(
             parts, actionStart, argumentStart, index, startingMatch?.definition, sourceText, options,
             negative || scopedWithout || activeWithout, Boolean(governedProcedure || governedActivity),
             Boolean(opaqueTail || subordinateTail), firstAdministrationTime)) {
+        // Recurrence is an independent adjunct between a bare administration
+        // head and its selected Immediate argument. Keep that argument under
+        // the same valence; HPSG owns the recurrence and its attachment scope.
+        if (index === argumentStart && !negative && !scopedWithout && !activeWithout &&
+            definitionCanRepresentPrimaryAdministration(startingMatch?.definition) &&
+            (!startingMatch?.definition.argumentParser || startingMatch.definition.argumentParser === "default")) {
+          const cadenceEnd = cadenceNominalEnd({ tokens: parts, options }, index);
+          if (cadenceEnd !== undefined && EVENT_TIMING_TOKENS[key(parts[cadenceEnd])] === EventTiming.Immediate) {
+            argumentStart = cadenceEnd;
+            index = cadenceEnd - 1;
+            continue;
+          }
+        }
         end = index;
         opaqueRegimenBoundary = Boolean(opaqueDirective || openOpaqueDirective);
         break;
@@ -4095,7 +4108,7 @@ export function parseInstructionActionProgram(
     // relational nominal cannot certify either a command or a split object.
     const opaqueNominal = nominalComplement && unresolvedObjectArgument(nominalComplement);
     let frame = opaqueDirective || opaqueNominal ? undefined
-      : buildActionFrame(parts, start, end, sourceText, baseOffset, sequenceIndex, options, prefixed, firstAdministrationTime);
+      : buildActionFrame(parts, start, end, argumentStart, sourceText, baseOffset, sequenceIndex, options, prefixed, firstAdministrationTime);
     if (opaqueDirective || opaqueNominal) {
       const range = trimActionRange(sourceText, {
         start: baseOffset + parts[start].sourceStart, end: baseOffset + parts[end - 1].sourceEnd

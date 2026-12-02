@@ -1,6 +1,6 @@
 import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead, isNegatedEventListSeparator } from "../../event-timing-expression";
-import { frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
+import { actionMatchAt, frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { parseAdditionalInstructions, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
@@ -79,7 +79,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
-import { finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { cadenceNominalEnd, finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule(true);
@@ -269,11 +269,26 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         : context.tokens.filter(token => directiveRange.start <= token.sourceStart && token.sourceEnd <= directiveRange.end);
       if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
       if (frameStart > start) tokens = [...context.tokens.slice(start, frameStart), ...tokens];
+      const preparedUse = isPreparedMedicationUse(context, frame, program);
+      if (preparedUse) {
+        const head = actionMatchAt(context.tokens, frameStart, context.options);
+        const cadenceStart = frameStart + (head?.length ?? 0);
+        const cadenceEnd = head ? cadenceNominalEnd(context, cadenceStart) : undefined;
+        if (cadenceEnd !== undefined && frame.args.some(arg =>
+            arg.span?.start === context.tokens[cadenceEnd]?.sourceStart)) {
+          const first = context.tokens[cadenceStart].sourceStart;
+          const last = context.tokens[cadenceEnd - 1].sourceEnd;
+          // The complete frame keeps its source and local Time. Its lexical
+          // consumption leaves the independent recurrence to the same HPSG
+          // cadence production and existing semantic-cover composition.
+          tokens = tokens.filter(token => token.sourceEnd <= first || token.sourceStart >= last);
+        }
+      }
       // Keep a selected course or preparation Time as an ordinary event/clock daughter.
       // The instruction retains its complete authored frame/text, while its
       // head tokens no longer hide the independently scoped temporal sign.
       if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare" ||
-          isPreparedMedicationUse(context, frame, program)) for (const argument of frame.args) {
+          preparedUse) for (const argument of frame.args) {
         if (argument.role !== AdviceArgumentRole.Time || !argument.span || !argument.relation) continue;
         const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
         const relation = tokens[nominalStart - 1];
