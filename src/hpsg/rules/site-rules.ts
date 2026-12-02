@@ -77,7 +77,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, lexicalSign } from "../signature";
-import { getProceduralFrames } from "../procedural-context";
+import { getProceduralFrames, sourceRangeAttachmentClass } from "../procedural-context";
 import { productRouteHint } from "./product-route";
 import {
   startsMaximumCountLead,
@@ -351,6 +351,7 @@ function hasSystemicCueBeforeSiteAbbreviation(
     }
     const route = getRouteMeaning(token);
     if (route) {
+      if (sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure") continue;
       if (OCULAR_ROUTE_CODES.has(route.code)) {
         return false;
       }
@@ -366,7 +367,8 @@ function hasSystemicCueBeforeSiteAbbreviation(
       return true;
     }
     const unit = normalizeUnit(normalizeTokenLower(token), context.options);
-    if (unit && NON_OCULAR_DOSE_UNITS.has(unit)) {
+    if (unit && NON_OCULAR_DOSE_UNITS.has(unit) &&
+        sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) !== "procedure") {
       sawNonOcularDose = true;
     }
   }
@@ -559,6 +561,7 @@ export function siteLexicalRule(governorStart = 0): HpsgLexicalRule<HpsgClauseCo
       : undefined;
     if (
       siteCandidate &&
+      sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) !== "procedure" &&
       !(previousRoutePhrase && DEFAULT_ROUTE_SYNONYMS[previousRoutePhrase]) &&
       !shouldSuppressEyeSiteAbbreviation(context, start, lower, governorStart)
     ) {

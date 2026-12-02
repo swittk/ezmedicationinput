@@ -230,7 +230,12 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       // The action definition has already selected this directive's complete
       // frame. Advice coding and wording must not create a competing argument
       // interpretation for the same action occurrence.
-      for (const instruction of directiveInstructions) instruction.frames = [frame];
+      for (const instruction of directiveInstructions) {
+        instruction.frames = [frame];
+        // Uncoded wording belongs to this complete selected source occurrence;
+        // the legacy advice parser may normalize away meaningful punctuation.
+        if (!instruction.coding?.code) instruction.text = text;
+      }
       let sign: HpsgSign = lexicalSign({
         type: "instruction-sign",
         rule: "hpsg.lex.patientInstruction.procedure",
@@ -1062,6 +1067,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (isInstructionSeparator(context, cursor) && bodyTokens.length) {
         break;
       }
+      // Selected procedural daughters keep their complete arguments. Only
+      // genuinely unowned text reaches the free-advice parser below.
+      if (sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure") break;
       // A separator may precede a rate whose own chart position is later.
       // Resolve that typed owner once before admitting its tokens as advice.
       if (cursor > start) clinicalQuantityAt(context, cursor);

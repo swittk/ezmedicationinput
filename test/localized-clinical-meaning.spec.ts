@@ -2583,10 +2583,10 @@ describe("Thai independent finding-site and administration-target scope", () => 
         const text = normalized(input, "th", style);
         expect(text).toContain("คันที่เข่าซ้าย");
         if (rich && style === "long") {
-          // The rich action retains its selected English site label; its
-          // independently coded PRN reason still needs its own Thai anatomy.
-          expect(text).toContain("left knee");
-          expect(text).toContain("น้ำ");
+          // The registered complete Site now translates through the shared
+          // action owner; the independent finding still needs its own anatomy.
+          expect(text).toContain("ล้างเข่าซ้ายด้วยน้ำ");
+          expect(text.split("เข่าซ้าย")).toHaveLength(3);
           expect(text.split("คันที่เข่าซ้าย")).toHaveLength(2);
         } else expect(text.split("เข่าซ้าย")).toHaveLength(3);
       }
@@ -2998,5 +2998,90 @@ describe("selected PRN indication extent and administration sites", () => {
       expect(row.asNeededFor?.[0]).toMatchObject({ text, coding: [selected.coding] });
       expect(normalized(input, "en")).toContain(text);
     }
+  });
+});
+
+describe("selected procedural ownership before fallback", () => {
+  it.each([
+    { source: "Take 1 tablet daily. If dizzy, do not crush and do not chew.",
+      actions: ["crush", "chew"], en: ["do not crush", "do not chew"],
+      th: ["ห้ามบด", "ห้ามเคี้ยว"], condition: "dizzy" },
+    { source: "Take 1 tablet daily. If irritated, wash hands and cover wound.",
+      actions: ["wash", "cover"], en: ["wash hands", "cover the wound"],
+      th: ["ล้างมือ", "ปิดคลุมแผล"], condition: "irritated" },
+    { source: "Take 1 tablet daily. If dizzy, do not crush, and do not chew.",
+      actions: ["crush", "chew"], en: ["do not crush", "do not chew"],
+      th: ["ห้ามบด", "ห้ามเคี้ยว"], condition: "dizzy" }
+  ])("retains each selected conditional daughter once: $source", fixture => {
+    const parsed = parseSig(fixture.source), clause = parsed.meta.canonical.clauses[0];
+    expect(clause.prn).toBeUndefined();
+    const saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      const component = projected.fhirNext.step[0].component[0];
+      const graph = parseInstructionGraphExtension(component.extension)!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(fixture.actions);
+      expect(graph.relations?.filter(relation => relation.kind === "if" &&
+        relation.fromActionIndex === undefined).map(relation =>
+          graph.actions[relation.toActionIndex].predicate.lemma)).toEqual(fixture.actions);
+      expect(component.asNeeded).not.toBe(true);
+      expect(component.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      for (const locale of ["en", "th"] as const) {
+        const text = normalized(input, locale).toLowerCase();
+        for (const action of fixture[locale]) expect(text.split(action)).toHaveLength(2);
+        if (locale === "en") expect(text.split("if " + fixture.condition)).toHaveLength(3);
+        else {
+          expect(text).not.toContain("and do not");
+          expect(text).not.toContain("hands and cover");
+        }
+      }
+      expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    { source: "Wash hands and take 1 tablet daily.", frequency: 1, unit: "tab",
+      site: undefined, code: undefined, en: "take 1 tablet orally once daily", th: "รับประทาน" },
+    { source: "Wash hands and instill 1 drop OD BID.", frequency: 2, unit: "drop",
+      site: "right eye", code: "1290032005", en: "instill 1 drop twice daily in the right eye", th: "ตาขวา" },
+    { source: "Wash hands and instill 1 drop in the right eye daily.", frequency: 1, unit: "drop",
+      site: "right eye", code: "1290032005", en: "instill 1 drop once daily in the right eye", th: "ตาขวา" }
+  ])("keeps the preparatory argument out of the medication site: $source", fixture => {
+    const parsed = parseSig(fixture.source), clause = parsed.meta.canonical.clauses[0];
+    expect(clause.site?.text).toBe(fixture.site);
+    expect(clause.site?.coding?.code).toBe(fixture.code);
+    expect(clause.schedule).toMatchObject({ frequency: fixture.frequency, period: 1, periodUnit: "d" });
+    const saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      const component = projected.fhirNext.step[0].component[0];
+      const graph = parseInstructionGraphExtension(component.extension)!;
+      expect(graph.actions.filter(action => action.predicate.lemma === "wash")).toHaveLength(1);
+      expect(graph.actions.find(action => action.predicate.lemma === "wash")?.args)
+        .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Site, text: "hands" }));
+      const en = normalized(input, "en").toLowerCase(), th = normalized(input, "th");
+      expect(en).toContain(fixture.en);
+      expect(en.split("hands")).toHaveLength(2);
+      expect(en).not.toContain("to the hands");
+      expect(th.split("มือ")).toHaveLength(2);
+      expect(th).toContain(fixture.th);
+      expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }))
+        .toMatchObject({ totalUnits: 2 * fixture.frequency, unit: fixture.unit, quantityKind: "scheduled" });
+      expect(projected.fhir[0].site?.text).toBe(fixture.site);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("retains a standalone primary cleansing site and the existing qualitative shared site", () => {
+    const standalone = parseSig("Wash hands daily.").meta.canonical.clauses[0];
+    expect(standalone.site).toMatchObject({ text: "hands", coding: { code: "85562004" } });
+    expect(standalone.schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    const shared = parseSig("wash affected area then apply thin layer bid");
+    expect(shared.longText).toBe("Wash affected area; then apply a thin layer twice daily to the affected area.");
   });
 });

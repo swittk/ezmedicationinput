@@ -104,8 +104,18 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     }
     if (!frame) continue;
     const definition = frameActionDefinition(frame, context.options);
+    // A primary-capable procedure can also be the undosed consequent of
+    // advice about an already selected medication administration.
+    const undosedProcedureAfterMedication = definition?.procedural &&
+      !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
+      frames.some(previous => {
+        if (previous.span.end > token.sourceStart || previous.polarity === AdvicePolarity.Negate ||
+            !previous.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)) return false;
+        const previousDefinition = frameActionDefinition(previous, context.options);
+        return previousDefinition && (!previousDefinition.procedural || previousDefinition.primaryAdministrationHead);
+      });
     const procedural = frame.polarity === AdvicePolarity.Negate || definition?.adviceClauseHead ||
-      definition?.procedural && !definition.primaryAdministrationHead;
+      definition?.procedural && !definition.primaryAdministrationHead || undosedProcedureAfterMedication;
     // A registered rate administration owns its duration even when the action
     // graph has no scalar Amount daughter. The rate quantity is selected by HPSG.
     const undosedAction = definition && !definition.administrationDurationIntroducers?.length &&
@@ -314,9 +324,9 @@ export function sourceRangeAttachmentClass(
   if (localActivityRelation) return "procedure";
 
   if (definition?.semanticClass === "cleanse") {
-    // An undosed preparation keeps its own site when the following quantified
-    // administration explicitly supplies another site. Otherwise the existing
-    // standalone/shared-site interpretation remains available.
+    // An undosed preparation keeps its own site when a following quantified
+    // administration owns the medication. Explicit shared targets and the
+    // existing standalone/qualitative shared-site interpretation remain.
     if (!enclosing.args.some(arg => arg.quantity)) {
       // An explicit BEFORE/AFTER event link keeps the hygiene action local;
       // its following medication event owns its own dose or anatomical site.
@@ -325,11 +335,10 @@ export function sourceRangeAttachmentClass(
       if (link >= 0 && actionEventRelationAt(context, link)) return "procedure";
       for (const following of frames) {
         if (following.span.start < enclosing.span.end || following.polarity === AdvicePolarity.Negate ||
-            !following.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) ||
-            !following.args.some(arg => arg.role === AdviceArgumentRole.Site)) continue;
+            !following.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)) continue;
         const site = enclosing.args.find(arg => arg.role === AdviceArgumentRole.Site);
-        const followingSite = following.args.find(arg => arg.role === AdviceArgumentRole.Site)!;
-        if (site && (site.coding?.code && site.coding.code === followingSite.coding?.code &&
+        const followingSite = following.args.find(arg => arg.role === AdviceArgumentRole.Site);
+        if (site && followingSite && (site.coding?.code && site.coding.code === followingSite.coding?.code &&
               site.coding.system === followingSite.coding?.system ||
             site.normalized && site.normalized === followingSite.normalized)) continue;
         // Only a locally sequenced preparation can share this later dose.
