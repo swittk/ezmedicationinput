@@ -38,15 +38,20 @@ export function getProceduralFrames(
 }
 
 
+function isImmediateTime(context: HpsgClauseContext, argument: AdviceFrame["args"][number]): boolean {
+  const span = argument.span;
+  return argument.role === AdviceArgumentRole.Time && Boolean(span && context.tokens.some(token =>
+    span.start <= token.sourceStart && token.sourceEnd <= span.end &&
+    EVENT_TIMING_TOKENS[normalizeTokenLower(token)] === EventTiming.Immediate));
+}
+
 /** A selected undosed use consumes the previously measured preparation.
  * Cadence and punctuation between those selected actions do not create a
  * second dose; an independent object, action, or opaque span still does. */
 export function isPreparedMedicationUse(context: HpsgClauseContext, frame: AdviceFrame): boolean {
   if (!frame.args.length || frame.polarity === AdvicePolarity.Negate || frame.modality ||
       frame.args.some(arg => arg.role !== AdviceArgumentRole.Time || !arg.span) ||
-      !frame.args.every(arg => context.tokens.some(token =>
-        arg.span!.start <= token.sourceStart && token.sourceEnd <= arg.span!.end &&
-        EVENT_TIMING_TOKENS[normalizeTokenLower(token)] === EventTiming.Immediate)) ||
+      !frame.args.some(arg => isImmediateTime(context, arg)) ||
       !definitionCanRepresentPrimaryAdministration(frameActionDefinition(frame, context.options))) return false;
   const program = getProceduralActionProgram(context);
   let index = program.frames.indexOf(frame);
@@ -54,7 +59,8 @@ export function isPreparedMedicationUse(context: HpsgClauseContext, frame: Advic
   while (--index >= 0) {
     const prior = program.frames[index];
     if (prior.span.end > frame.span.start || prior.polarity === AdvicePolarity.Negate || prior.modality ||
-        prior.predicate.semanticClass !== "prepare") return false;
+        prior.predicate.semanticClass !== "prepare" ||
+        prior.args.some(arg => arg.role === AdviceArgumentRole.Time)) return false;
     if (!prior.args.some(arg => arg.quantity &&
         (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Amount))) continue;
     return !program.opaqueSpans?.some(span => prior.span.end <= span.start && span.end <= frame.span.start);
@@ -393,7 +399,15 @@ export function sourceRangeAttachmentClass(
   const definition = frameActionDefinition(enclosing, context.options);
   // This is one selected use of the existing preparation, including its
   // complete local Time argument, rather than a second STAT administration.
-  if (isPreparedMedicationUse(context, enclosing)) return "procedure";
+  if (isPreparedMedicationUse(context, enclosing)) {
+    // Only the prepared use's Immediate is local. A separately selected clock
+    // remains the administration's time, without introducing a second dose.
+    if (enclosing.args.some(arg => arg.span && !isImmediateTime(context, arg) &&
+        start <= arg.span.start && end === arg.span.end &&
+        enclosing!.args.every(other => other === arg || !other.span || other.span.end <= start)))
+      return "administration";
+    return "procedure";
+  }
   // A trailing Time on a measured preparation belongs to the medication's
   // ordinary event/clock composition. Its full argument stays in the frame.
   if (definition?.semanticClass === "prepare" && !enclosing.modality &&
@@ -415,6 +429,15 @@ export function sourceRangeAttachmentClass(
         arg.span.end <= start) &&
       enclosing.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span &&
         start <= arg.span.start && end === arg.span.end)) return "administration";
+  // A selected unmeasured Object keeps its contained words nominal. The
+  // default valence has already separated a complete trailing Time argument;
+  // a word inside the remaining noun cannot independently schedule the dose.
+  if (!enclosing.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity && arg.span &&
+      arg.span.start < end && start < arg.span.end) && enclosing.args.some(arg => {
+    if (arg.role !== AdviceArgumentRole.Object || arg.quantity) return false;
+    const span = actionArgumentSpan(context.state.input, enclosing!, arg);
+    return Boolean(span && span.start <= start && end <= span.end);
+  })) return "procedure";
   if (definition?.adviceClauseHead) return "procedure";
   if (definition?.semanticClass === "administration_pattern") return "administration";
   const supplementalHydration = isSupplementalHydrationInstruction(enclosing, true) &&

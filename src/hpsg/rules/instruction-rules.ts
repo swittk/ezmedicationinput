@@ -262,7 +262,8 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       // Keep a selected course or preparation Time as an ordinary event/clock daughter.
       // The instruction retains its complete authored frame/text, while its
       // head tokens no longer hide the independently scoped temporal sign.
-      if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare") for (const argument of frame.args) {
+      if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare" ||
+          isPreparedMedicationUse(context, frame)) for (const argument of frame.args) {
         if (argument.role !== AdviceArgumentRole.Time || !argument.span || !argument.relation) continue;
         const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
         const relation = tokens[nominalStart - 1];
