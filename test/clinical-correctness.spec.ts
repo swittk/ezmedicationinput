@@ -10486,3 +10486,28 @@ describe("independent procedures after unknown governed locations", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("coordinated calendar qualifiers on complete medication dose slots", () => {
+  it.each([
+    { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง เช้า และ ก่อนนอน เป็นเวลา 7 วัน งดยามื้อก่อนนอนวันจันทร์และวันพุธ", clock: "22:00" },
+    { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง เช้า และ ก่อนนอน เป็นเวลา 7 วัน งดยามื้อก่อนนอน วันจันทร์และวันพุธ", clock: "22:00" },
+    { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง เช้า และ เย็น เป็นเวลา 7 วัน งดยามื้อเย็นวันจันทร์และวันพุธ", clock: "20:00" },
+    { source: "Take 1 tablet morning and at bedtime for 7 days; withhold the bedtime dose on Monday and Wednesday", clock: "22:00" }
+  ])("withholds only the selected slot on both authored weekdays: $source", ({ source, clock }) => {
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    const days = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-10"];
+    const expected = days.flatMap((day, index) => (index === 0 || index === 2 ? ["08:00"] : ["08:00", clock])
+      .map(time => day + "T" + time + ":00+00:00"));
+    const options = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+      eventClock: { MORN: "08:00", EVE: "20:00", HS: "22:00" } };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      expect(nextDueDoses(input, { ...options, limit: 16 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 12, unit: "tab" });
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

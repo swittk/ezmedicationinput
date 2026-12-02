@@ -1684,11 +1684,19 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // The typed local daughter owns its governor even when its registered role
   // is Activity or Result; the preceding nominal does not inherit that relation.
   if (localTime) localTime.relation = c.relation;
+  let localTimes: AdviceArgument[] | undefined;
   if (!localTime && c.definition.argumentParserConfig?.medicationConditionEffect) {
-    const trailing = trailingTimeArgument(parts, argumentStart, objectEnd, input, options);
-    if (trailing && isMedicationDoseSlotNominal(parts.slice(argumentStart, trailing.start).map(key), options)) {
-      localTime = { ...trailing.argument, span: rangeFor(parts, trailing.start, objectEnd, offset) };
-      objectEnd = trailing.start;
+    const nominalEnd = medicationDoseSlotNominalEnd(parts.slice(argumentStart, objectEnd).map(key), options);
+    if (nominalEnd !== undefined) {
+      const timeStart = argumentStart + nominalEnd;
+      const times = timeArgumentsFromParts(parts, timeStart, objectEnd, input, offset,
+        undefined, objectEnd, options, true, true);
+      // The complete selected dose noun precedes one or more calendar daughters.
+      // A final weekday must not leave an earlier coordinated weekday in Object.
+      if (times?.length && times.every(argument => argument.role === AdviceArgumentRole.Time)) {
+        localTimes = times;
+        objectEnd = timeStart;
+      }
     }
   }
   if (duration && relationHasGrammarFeature(c.relation, "includeDuration")) duration.relation ??= c.relation;
@@ -1703,7 +1711,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       object = measured;
     }
   }
-  return { args: parsedArgs(object, duration, localTime) };
+  return { args: parsedArgs(object, duration, localTime, ...(localTimes ?? [])) };
 };
 function configuredConceptIndex(parts: Lexeme[], start: number, end: number,
   concepts: readonly string[] | undefined): number {
