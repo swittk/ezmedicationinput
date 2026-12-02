@@ -59,7 +59,13 @@ interface UnitRoutePreference {
 
 const DEFAULT_LIMIT = 10;
 
-const SUGGESTION_LEXEME_CACHE = new Map<string, {
+interface SuggestionSurface {
+  surface: string;
+  lower: string;
+  canonical: string;
+}
+
+interface SuggestionLexemeIndex {
   revision: number;
   lexemes: ReturnType<typeof listMedicationLocaleLexemes>;
   /** Lazily sorted lexical equivalence classes for repeated trajectory lookups. */
@@ -67,12 +73,16 @@ const SUGGESTION_LEXEME_CACHE = new Map<string, {
   sortedCanonical: Set<string>;
   relations: ReturnType<typeof listMedicationLocaleLexemes>;
   events: ReturnType<typeof listMedicationLocaleLexemes>;
-}>();
-function suggestionLexemes(locale: string) {
+  surfacesByInitial?: Map<string, SuggestionSurface[]>;
+}
+
+const SUGGESTION_LEXEME_CACHE = new Map<string, SuggestionLexemeIndex>();
+
+function suggestionLexemeIndex(locale: string): SuggestionLexemeIndex {
   const key = baseLanguageTag(locale) ?? locale.toLowerCase();
   const revision = medicationLexerLocalePackRevision();
   const cached = SUGGESTION_LEXEME_CACHE.get(key);
-  if (cached?.revision === revision) return cached.lexemes;
+  if (cached?.revision === revision) return cached;
   const lexemes = listMedicationLocaleLexemes(locale);
   const byCanonical=new Map<string,typeof lexemes>(),relations:typeof lexemes=[],events:typeof lexemes=[];
   // Build stable lexical membership once per registered lexicon revision.
@@ -84,8 +94,30 @@ function suggestionLexemes(locale: string) {
     if(EVENT_TIMING_TOKENS[lexeme.canonical]!==undefined)events.push(lexeme);
   }
   relations.sort((a,b)=>b.surface.length-a.surface.length);
-  SUGGESTION_LEXEME_CACHE.set(key, { revision, lexemes,byCanonical,sortedCanonical:new Set(),relations,events });
-  return lexemes;
+  const index = { revision, lexemes, byCanonical, sortedCanonical: new Set<string>(), relations, events };
+  SUGGESTION_LEXEME_CACHE.set(key, index);
+  return index;
+}
+
+/** Preserve provider order while normalizing completion surfaces once per
+ * lexicon revision. Only spelling-based completions need the prefix index. */
+function suggestionSurfaces(locale: string, prefix: string): SuggestionSurface[] | undefined {
+  const index = suggestionLexemeIndex(locale);
+  let surfaces = index.surfacesByInitial;
+  if (!surfaces) {
+    surfaces = new Map();
+    for (const lexeme of index.lexemes) {
+      const surface = normalizeSpacing(lexeme.surface);
+      const lower = surface.toLowerCase();
+      if (!lower) continue;
+      const initial = lower[0];
+      let bucket = surfaces.get(initial);
+      if (!bucket) surfaces.set(initial, bucket = []);
+      bucket.push({ surface, lower, canonical: lexeme.canonical });
+    }
+    index.surfacesByInitial = surfaces;
+  }
+  return surfaces.get(prefix[0]);
 }
 const DEFAULT_SUGGESTION_ACTIONS = listMedicationInstructionActions();
 const DEFAULT_SUGGESTION_ACTION_SURFACES: Array<{
@@ -582,9 +614,7 @@ function directLocalePrnReasonSuggestions(
 }
 
 function localeLexemeByCanonical(locale: string, canonical: string, preferred?: string): string | undefined {
-  suggestionLexemes(locale);
-  const localeKey = baseLanguageTag(locale) ?? locale.toLowerCase();
-  const cache = SUGGESTION_LEXEME_CACHE.get(localeKey)!;
+  const cache = suggestionLexemeIndex(locale);
   const canonicalKey = normalizeKey(canonical);
   const matches = cache.byCanonical.get(canonicalKey);
   if(!matches)return undefined;
@@ -648,7 +678,7 @@ function directUnitSuggestions(
   }
 
   if (localeAdapter.unitSuggestionUsesLocaleLexemes) {
-    for (const lexeme of suggestionLexemes(locale)) {
+    for (const lexeme of suggestionLexemeIndex(locale).lexemes) {
       if (!lexeme.surface.toLowerCase().startsWith(fragment)) continue;
       const unit = normalizeUnit(lexeme.canonical, options);
       if (!unit) continue;
@@ -860,8 +890,7 @@ function directCompactRelationSuggestions(
   const localeAdapter = getSuggestLocaleAdapter(locale);
   if (!localeAdapter.compactRelationSuggestions) return undefined;
   const normalized = normalizeSpacing(input);
-  suggestionLexemes(locale);
-  const cache=SUGGESTION_LEXEME_CACHE.get(baseLanguageTag(locale)??locale.toLowerCase())!;
+  const cache = suggestionLexemeIndex(locale);
   const relations=cache.relations,eventLexemes=cache.events;
   for (const relation of relations) {
     const index = normalized.lastIndexOf(relation.surface);
@@ -945,9 +974,7 @@ function localeLexemePrefixSuggestions(
   if (!normalized) return undefined;
   const suggestions: string[] = [];
   const seen = new Set<string>();
-  for (const lexeme of suggestionLexemes(locale)) {
-    const surface = normalizeSpacing(lexeme.surface);
-    const lower = surface.toLowerCase();
+  for (const { surface, lower } of suggestionSurfaces(locale, normalized) ?? []) {
     if (!lower.startsWith(normalized) || seen.has(lower)) continue;
     seen.add(lower);
     suggestions.push(surface);
@@ -971,44 +998,38 @@ function localeLexemeTailSuggestions(
   const partial = normalized.slice(split + 1).toLowerCase();
   if (!base || !partial) return undefined;
 
-  type TailCandidate = { surface: string; candidate: string; score: number; semanticKey: string; trusted: boolean };
+  type TailCandidate = { surface: string; score: number };
   const grouped = new Map<string, TailCandidate>();
-  for (const lexeme of suggestionLexemes(locale)) {
-    const surface = normalizeSpacing(lexeme.surface);
-    if (!surface.toLowerCase().startsWith(partial)) continue;
-    const days = DAY_OF_WEEK_TOKENS[surface] ?? DAY_OF_WEEK_TOKENS[lexeme.canonical];
-    const event = EVENT_TIMING_TOKENS[lexeme.canonical] ?? EVENT_TIMING_TOKENS[surface];
-    const cadence = FREQUENCY_ADVERB_UNITS_DATA.has(lexeme.canonical);
+  let hasSemanticCompletions = false;
+  for (const { surface, lower, canonical } of suggestionSurfaces(locale, partial) ?? []) {
+    if (!lower.startsWith(partial)) continue;
+    const days = DAY_OF_WEEK_TOKENS[surface] ?? DAY_OF_WEEK_TOKENS[canonical];
+    const event = EVENT_TIMING_TOKENS[canonical] ?? EVENT_TIMING_TOKENS[surface];
+    const cadence = FREQUENCY_ADVERB_UNITS_DATA.has(canonical);
     const semanticKey = days?.length
       ? `day:${[...days].sort().join(",")}`
       : event
         ? `event:${event}`
         : cadence
-          ? `cadence:${lexeme.canonical}`
-          : `lexeme:${lexeme.canonical}`;
+          ? `cadence:${canonical}`
+          : `lexeme:${canonical}`;
     const score = cadence || event ? 3 : days?.length ? 2 : 0;
-    const entry: TailCandidate = {
-      surface,
-      candidate: `${base} ${surface}`,
-      score,
-      semanticKey,
-      trusted: Boolean(cadence || event || days?.length)
-    };
+    if (score) hasSemanticCompletions = true;
     const existing = grouped.get(semanticKey);
     if (!existing || surface.length > existing.surface.length) {
-      grouped.set(semanticKey, entry);
+      grouped.set(semanticKey, { surface, score });
     }
   }
 
   const ranked = [...grouped.values()].sort((left, right) =>
-    right.score - left.score || left.candidate.length - right.candidate.length
+    right.score - left.score || left.surface.length - right.surface.length
   );
-  const hasSemanticCompletions = ranked.some((entry) => entry.score > 0);
   const suggestions: string[] = [];
   for (const entry of ranked) {
     if (hasSemanticCompletions && entry.score === 0) continue;
-    if (!entry.trusted && !parserAcceptsSuggestion(entry.candidate, options)) continue;
-    suggestions.push(entry.candidate);
+    const candidate = `${base} ${entry.surface}`;
+    if (entry.score === 0 && !parserAcceptsSuggestion(candidate, options)) continue;
+    suggestions.push(candidate);
     if (suggestions.length >= limit) break;
   }
   return suggestions.length ? suggestions : undefined;

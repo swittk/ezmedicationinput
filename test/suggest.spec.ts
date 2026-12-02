@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { suggestSig, getSuggestLocaleAdapter, registerSuggestLocaleAdapter } from "../src";
+import {
+  suggestSig, getSuggestLocaleAdapter, registerSuggestLocaleAdapter,
+  getMedicationLexerLocalePack, registerMedicationLexerLocalePack
+} from "../src";
 import { parseSig } from "./helpers/r5-parser";
 import { RouteCode } from "../src/types";
 import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
@@ -22,6 +25,27 @@ describe("suggestSig", () => {
   it("extends existing tokens", () => {
     const suggestions = suggestSig("1 tab po q");
     expect(suggestions).toContain("1 tab po qd");
+  });
+
+  it("refreshes normalized Thai tail completions after a lexicon replacement", () => {
+    const original = getMedicationLexerLocalePack("th")!;
+    const input = "หยอดตาขวา 1 หยด วัน";
+    const options = { locale: "th", limit: 12 };
+    const before = suggestSig(input, options);
+    expect(before).toContain(input + "เสาร์");
+    try {
+      registerMedicationLexerLocalePack({
+        ...original,
+        listLexemes: () => [...(original.listLexemes?.() ?? []), { surface: "วัน   เสาร์", canonical: "sat" }]
+      });
+      const updated = suggestSig(input, options);
+      expect(updated).toContain(input + " เสาร์");
+      expect(updated).not.toContain(input + "เสาร์");
+      expect(suggestSig(input, options)).toEqual(updated);
+    } finally {
+      registerMedicationLexerLocalePack(original);
+    }
+    expect(suggestSig(input, options)).toEqual(before);
   });
 
   it("adapts to inferred units from context", () => {
