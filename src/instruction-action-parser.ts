@@ -1390,12 +1390,16 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     : relIndex >= 0 ? relIndex : segmentEnd;
   // The selected duration immediately before a relative Time belongs to that
   // event offset, not to the preceding measured or unmeasured nominal.
+  let measuredEventOffset = false;
   if (duration?.span && c.relationTimes?.some(arg => arg.role === AdviceArgumentRole.Time) &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
     const start = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
-    const measured = start !== undefined && start > argumentStart && start < objectEnd
+    const measured = start !== undefined && start >= argumentStart && start < objectEnd
       ? eventOffsetQuantityAt({ tokens: parts, options }, start) : undefined;
-    if (measured?.next === relIndex) objectEnd = start!;
+    if (measured?.next === relIndex) {
+      objectEnd = start!;
+      measuredEventOffset = true;
+    }
   }
   let finalManner: AdviceArgument | undefined;
   // A language may tokenize a single clinical manner as multiple words
@@ -1481,7 +1485,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     object.text === c.amount.text;
   const args = parsedArgs(amountOnly ? undefined : object, finalManner);
   if (typedLocalTime) pushArgument(args, typedLocalTime);
-  if (typedLocalTime && duration) pushArgument(args, duration);
+  if (typedLocalTime && duration && !measuredEventOffset) pushArgument(args, duration);
   else if (relationHasGrammarFeature(relation, "includeDuration") && duration) pushArgument(args, duration);
   else if (relIndex >= 0 && !conditionalTail) {
     const times = c.relationTimes;
@@ -3240,8 +3244,8 @@ function actionTailIsRegimenModifier(
   // The existing duration daughter supplies its unit; this preparation
   // construction retains local elapsed qualifiers and releases a calendar
   // course bound. A short preparation is not a course merely for using FOR.
-  if (!negatedAction && (governedComplement || definition?.semanticClass === "prepare" && definition.definesDose) &&
-      DURATION_LEAD_TOKENS.has(token)) {
+  if (!negatedAction && (governedComplement || definition?.semanticClass === "prepare" && definition.definesDose ||
+      definitionCanRepresentPrimaryAdministration(definition)) && DURATION_LEAD_TOKENS.has(token)) {
     const duration = durationNominalAt(parts, index)?.synsem.head.schedule;
     if (duration?.durationUnit && duration.durationUnit !== FhirPeriodUnit.Minute &&
         duration.durationUnit !== FhirPeriodUnit.Hour) return true;
@@ -3250,13 +3254,18 @@ function actionTailIsRegimenModifier(
       definitionCanRepresentPrimaryAdministration(definition))) {
     const offset = eventOffsetQuantityAt({ tokens: parts, options }, index);
     const relation = offset && resolveActionRelationSurface(key(parts[offset.next]));
-    // A complete measured event offset is a regimen daughter, not a local
-    // action Duration. Preserve scalar and ranged intervals at the same owner.
+    // Keep a complete measured event and its trailing Immediate daughter
+    // together under the default valence. A separate interval is still released
+    // to the regimen, including after an already selected leading Immediate.
     if (offset && (definition?.semanticClass === "prepare" ||
         (relation === AdviceRelation.Before || relation === AdviceRelation.After)) &&
-        relationHasGrammarFeature(relation, "timeComplement") &&
-        (eventTimingExpressionAt(parts, offset.next + 1) ||
-         semanticActivityWindowAt({ tokens: parts, options }, offset.next, true))) return true;
+        relationHasGrammarFeature(relation, "timeComplement")) {
+      const event = eventTimingExpressionAt(parts, offset.next + 1);
+      if (event) return definition?.semanticClass === "prepare" ||
+        Boolean(definition?.argumentParser && definition.argumentParser !== "default") ||
+        EVENT_TIMING_TOKENS[key(parts[offset.next + 1 + event.length])] !== EventTiming.Immediate;
+      if (semanticActivityWindowAt({ tokens: parts, options }, offset.next, true)) return true;
+    }
   }
   const previous = parts[index - 1];
   const previousValue = previous

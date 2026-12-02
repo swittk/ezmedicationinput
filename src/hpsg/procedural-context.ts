@@ -38,7 +38,7 @@ export function getProceduralFrames(
 }
 
 
-function isImmediateTime(context: HpsgClauseContext, argument: AdviceFrame["args"][number]): boolean {
+function isImmediateTime(context: Pick<HpsgClauseContext, "tokens">, argument: AdviceFrame["args"][number]): boolean {
   const span = argument.span;
   return argument.role === AdviceArgumentRole.Time && Boolean(span && context.tokens.some(token =>
     span.start <= token.sourceStart && token.sourceEnd <= span.end &&
@@ -48,13 +48,14 @@ function isImmediateTime(context: HpsgClauseContext, argument: AdviceFrame["args
 /** A selected undosed use consumes the previously measured preparation.
  * Cadence and punctuation between those selected actions do not create a
  * second dose; an independent object, action, or opaque span still does. */
-export function isPreparedMedicationUse(context: HpsgClauseContext, frame: AdviceFrame): boolean {
+export function isPreparedMedicationUse(
+  context: Pick<HpsgClauseContext, "tokens" | "options">, frame: AdviceFrame, program: InstructionActionProgram
+): boolean {
   if (!frame.args.length || frame.polarity === AdvicePolarity.Negate || frame.modality ||
       frame.args.some(arg => (arg.role !== AdviceArgumentRole.Time &&
         arg.role !== AdviceArgumentRole.MealState) || !arg.span) ||
       !frame.args.some(arg => isImmediateTime(context, arg)) ||
       !definitionCanRepresentPrimaryAdministration(frameActionDefinition(frame, context.options))) return false;
-  const program = getProceduralActionProgram(context);
   let index = program.frames.indexOf(frame);
   if (index < 0) return false;
   while (--index >= 0) {
@@ -405,7 +406,7 @@ export function sourceRangeAttachmentClass(
   const definition = frameActionDefinition(enclosing, context.options);
   // This is one selected use of the existing preparation, including its
   // complete local Time argument, rather than a second STAT administration.
-  if (isPreparedMedicationUse(context, enclosing)) {
+  if (isPreparedMedicationUse(context, enclosing, program)) {
     // Only Immediate is local to the prepared use. Each separately selected
     // Time remains an administration event, including coordinated clocks and
     // event daughters that precede or follow the local Immediate argument.
@@ -427,7 +428,7 @@ export function sourceRangeAttachmentClass(
       !frames.some(other => other.span.start >= enclosing!.span.end &&
         definitionCanRepresentPrimaryAdministration(frameActionDefinition(other, context.options)) &&
         other.args.some(arg => arg.role === AdviceArgumentRole.Time) &&
-        !isPreparedMedicationUse(context, other))) return "administration";
+        !isPreparedMedicationUse(context, other, program))) return "administration";
   // A selected medication continuation keeps its registered Time daughter
   // available to ordinary HPSG event/clock composition. The complete course
   // valence already proves the target and Duration; a MealState is not Time.

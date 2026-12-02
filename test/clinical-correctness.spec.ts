@@ -10551,3 +10551,92 @@ describe("governed material before complete anatomical tails", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("prepared use retains complete temporal qualifiers", () => {
+  const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    eventClock: { ACM: "08:00", ACV: "20:00", CM: "08:00", CV: "20:00" },
+    frequencyDefaults: { byCode: { QD: ["09:00"], BID: ["08:00", "20:00"] },
+      byFrequency: { "freq:1/d": ["09:00"], "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    { source: "Dissolve 1 tablet in water and drink immediately at 08:00 and 20:00 for 7 days",
+      days: 7, clocks: ["08:00", "20:00"], offset: undefined },
+    { source: "Dissolve 1 tablet in water and drink at 08:00 and 20:00 immediately for 7 days",
+      days: 7, clocks: ["08:00", "20:00"], offset: undefined },
+    { source: "ละลาย 1 เม็ดในน้ำ แล้วดื่มทันที เวลา 08:00 และ 20:00 เป็นเวลา 7 วัน",
+      days: 7, clocks: ["08:00", "20:00"], offset: undefined },
+    { source: "ละลาย 1 เม็ดในน้ำ แล้วดื่มเวลา 08:00 และ 20:00 ทันที เป็นเวลา 7 วัน",
+      days: 7, clocks: ["08:00", "20:00"], offset: undefined },
+    { source: "Dissolve 1 tablet in water and drink 30 minutes before breakfast immediately daily",
+      days: 2, clocks: ["07:30"], offset: 30 },
+    { source: "ละลาย 1 เม็ดในน้ำ แล้วดื่ม 30 นาทีก่อนอาหารเช้าทันที วันละครั้ง",
+      days: 2, clocks: ["07:30"], offset: 30 },
+    { source: "Dissolve 1 tablet in water and drink 30 minutes after meals immediately BID",
+      days: 2, clocks: ["08:30", "20:30"], offset: 30 },
+    { source: "Dissolve 1 tablet in water and drink before breakfast and before dinner immediately",
+      days: 2, clocks: ["08:00", "20:00"], offset: undefined },
+    { source: "ละลาย 1 เม็ดในน้ำ แล้วดื่มก่อนอาหารเช้าและก่อนอาหารเย็นทันที",
+      days: 2, clocks: ["08:00", "20:00"], offset: undefined }
+  ])("keeps the preparation and local Immediate without adding a dose: $source", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    const expected = Array.from({ length: fixture.days }, (_, day) =>
+      fixture.clocks.map(clock => "2027-01-" + String(day + 1).padStart(2, "0") + "T" + clock + ":00+00:00")).flat();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.timing?.repeat?.when ?? []).not.toContain(EventTiming.Immediate);
+      expect(row.timing?.repeat?.offset).toBe(fixture.offset);
+      if (fixture.days === 7) expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: 7 });
+      expect(nextDueDoses(input, { ...query, limit: expected.length })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: fixture.days, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: expected.length, unit: "tab" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.toLowerCase()).toContain("dissolve");
+      expect(en.toLowerCase()).toContain("water");
+      expect(en.match(/\bimmediately\b/giu) ?? []).toHaveLength(1);
+      expect(th.match(/ทันที/gu) ?? []).toHaveLength(1);
+      expect(th).not.toMatch(/ก่อนทันที|หลังทันที/u);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps an ordinary administration's separately authored zero offset", () => {
+    const parsed = parseBatch("Take 1 tablet before breakfast and before dinner immediately");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(2);
+      expect(rows.map(row => row.timing?.repeat?.offset)).toEqual([undefined, 0]);
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps a negative use as an instruction beside the standing preparation", () => {
+    const parsed = parseBatch("Dissolve 1 tablet in water BID; do not drink immediately before breakfast and before dinner");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const drink = members[0].syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === "drink");
+      expect(drink?.polarity).toBe(AdvicePolarity.Negate);
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
