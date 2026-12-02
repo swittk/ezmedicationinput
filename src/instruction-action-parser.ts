@@ -3772,12 +3772,22 @@ export function parseInstructionActionProgram(
       let previousRelation = -1;
       for (let next = relationIndex(parts, argumentStart, end, options); next >= 0;
           next = relationIndex(parts, next + 1, end, options)) {
-        if (previousRelation >= 0 &&
-            relationHasGrammarFeature(actionArgumentRelation(key(parts[previousRelation])), "accompanimentComplement") &&
-            relationHasSemanticClass(actionArgumentRelation(key(parts[next])), "locative") &&
+        if (relationHasSemanticClass(actionArgumentRelation(key(parts[next])), "locative") &&
             codingFromSite(sourceFor(parts, next + 1, end, sourceText), options)) {
-          end = next;
-          break;
+          // A registered procedural valence can select its material directly,
+          // including a head whose lexical surface already incorporates WITH.
+          // Its own selected anatomy remains a procedural target.
+          const direct = previousRelation < 0 && next > argumentStart &&
+              governedProcedure?.definition.argumentParser === "site-relation"
+            ? argumentFromParts(parts, argumentStart, next, sourceText, undefined, options) : undefined;
+          const material = previousRelation >= 0 &&
+              relationHasGrammarFeature(actionArgumentRelation(key(parts[previousRelation])), "accompanimentComplement") ||
+            direct && (direct.role === AdviceArgumentRole.Substance || direct.role === AdviceArgumentRole.Material ||
+              direct.role === AdviceArgumentRole.Object);
+          if (material) {
+            end = next;
+            break;
+          }
         }
         previousRelation = next;
       }
