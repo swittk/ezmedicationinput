@@ -310,10 +310,10 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         if (directiveInstructions.some(instruction => instruction.frames && instruction.frames.indexOf(sibling) >= 0)) continue;
         directiveInstructions.push({ text: realizeInstructionAction(sibling, "en"), frames: [sibling] });
       }
-      // This constituent selected the complete directive, including shared
-      // polarity and arguments. Retain that proof for native and wire consumers.
+      // This constituent selected the complete directive group, including
+      // shared polarity and arguments. Single actions keep their existing carrier.
       for (const instruction of directiveInstructions) {
-        if (!instruction.coding?.code && instruction.frames?.length)
+        if (!instruction.coding?.code && instruction.frames && instruction.frames.length > 1)
           instruction.evidence = [{ rule: "hpsg.lex.patientInstruction.procedure", lexicalCategory: "instruction",
             spans: instruction.frames.map(selected => ({ ...selected.span, text: selected.sourceText })) }];
       }

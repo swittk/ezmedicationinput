@@ -1592,7 +1592,7 @@ export function buildInstructionGraph(
   let source: string | undefined;
   let connectors: TextRange[] | undefined;
   for (const instruction of clause.additionalInstructions ?? []) {
-    if (instruction.coding?.code || !instruction.frames?.length ||
+    if (instruction.coding?.code || !instruction.frames || instruction.frames.length < 2 ||
         instructionHasCompleteFrameEvidence(instruction)) continue;
     const indices = instruction.frames.map(frame =>
       graph.actions.findIndex(action => selectedAdviceFrameMatchesGraph(frame, action)));
