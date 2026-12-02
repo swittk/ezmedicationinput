@@ -8,6 +8,7 @@ import { formatCanonicalClause } from "../src/format";
 import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
 import { getBodySiteRelationDefinition } from "../src/relation-terminology";
 import { getBodySiteText } from "../src/body-site-lookup";
+import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import {
   BODY_SITE_RESTRICTION_EXTENSION_URL,
   canonicalFromFhir, canonicalToFhir
@@ -1026,5 +1027,67 @@ describe("registered bilateral identity before provider realization", () => {
       }
       expect(JSON.stringify(source)).toBe(before);
     } finally { registerInstructionActionLocaleAdapter(original); }
+  });
+});
+
+
+describe("paired anatomy retains focused heads and registration changes", () => {
+  it.each([
+    ["left and right eyes only", "40638003"],
+    ["right and left eye only", "40638003"],
+    ["only left and right eyes", "40638003"],
+    ["left and right ears only", "34338003"],
+    ["left and right knees only", "36701003"]
+  ])("keeps bilateral identity, quantity and focus for %s", (text, code) => {
+    const resolved = resolveBodySitePhrase(text)!;
+    expect(resolved.coding?.code).toBe(code);
+    expect(resolved.nominalModifiers).toEqual(["only"]);
+    expect(bodySitePublic.getBodySiteAdministrationTargetCount(text)).toBe(2);
+    const source: bodySitePublic.FhirDosage = {
+      site: { text, coding: [resolved.coding!] },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: bodySitePublic.FhirPeriodUnit.Day } }
+    };
+    const saved = JSON.stringify(source);
+    const native = bodySitePublic.importCanonicalCourse(source);
+    const projected = bodySitePublic.projectCanonicalCourse(native);
+    for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      expect(bodySitePublic.formatSig(input, "long", { locale: "en" })).toContain("only");
+      const row = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(input)).fhir[0];
+      expect(row.site?.coding?.[0].code).toBe(code);
+      expect(row.doseAndRate?.[0].doseQuantity).toEqual({ value: 1, unit: "drop" });
+      expect(bodySitePublic.calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(4);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it("keeps single-side, disjunctive and exact configured focused heads distinct", () => {
+    expect(resolveBodySitePhrase("left eye only")?.coding?.code).toBe("1290031003");
+    expect(bodySitePublic.getBodySiteAdministrationTargetCount("left eye only")).toBeUndefined();
+    expect(resolveBodySitePhrase("left or right eye only")?.coding?.code).not.toBe("40638003");
+    expect(bodySitePublic.getBodySiteAdministrationTargetCount("left or right eye only")).toBeUndefined();
+    const selected = resolveBodySitePhrase("left and right eyes only", {
+      "left and right eyes only": { text: "selected ocular area", coding: { system: "urn:clinic:site", code: "selected" },
+        administrationTargetCount: 3 }
+    });
+    expect(selected?.coding).toEqual({ system: "urn:clinic:site", code: "selected" });
+    expect(selected?.definition?.administrationTargetCount).toBe(3);
+    expect(selected?.displayText).toBe("selected ocular area");
+  });
+
+  it("recomputes warmed target counts after advice coordination registration and restoration", () => {
+    const text = "left plus right eye";
+    const original = getAdviceLocaleAdapter("en");
+    expect(bodySitePublic.getBodySiteAdministrationTargetCount(text)).toBeUndefined();
+    try {
+      registerAdviceLocaleAdapter({ ...original, siteCoordination: input => input === text
+        ? { left: "left", connector: "and", right: "right eye" }
+        : original.siteCoordination?.(input) });
+      expect(resolveBodySitePhrase(text)?.coding?.code).toBe("40638003");
+      expect(bodySitePublic.getBodySiteAdministrationTargetCount(text)).toBe(2);
+      expect(bodySitePublic.getBodySiteAdministrationTargetCount(text)).toBe(2);
+    } finally { registerAdviceLocaleAdapter(original); }
+    expect(bodySitePublic.getBodySiteAdministrationTargetCount(text)).toBeUndefined();
   });
 });

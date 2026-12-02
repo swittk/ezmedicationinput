@@ -302,7 +302,8 @@ function modifiedBodySiteDefinition(
     // entrypoint. Other inherited modifiers retain the caller's existing opt-in.
     if (!allowAttributiveInheritance && !prefix.every(word => BODY_SITE_POSTPOSITIVE_MODIFIERS.has(word))) continue;
     const head = words.slice(start, end).join(" ");
-    let definition = lookupDefinitionForCanonical(head, customSiteMap);
+    let definition = lookupDefinitionForCanonical(head, customSiteMap) ??
+      coordinatedLateralityDefinition(head, customSiteMap);
     if (!definition?.spatialRelation) {
       // Focus modifies the complete anatomical head, including a coded alias;
       // keep the head's relation and target independent of its displayed focus.

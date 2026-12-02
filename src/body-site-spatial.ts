@@ -86,9 +86,9 @@ export function selectPreferredSiteCoding<TCoding extends FhirR6Coding>(
 
 function sameSpatialCoding(left: FhirCoding | undefined, right: FhirCoding | undefined): boolean {
   if (!left?.code || !right?.code) return left?.code === right?.code;
-  return left.code === right.code &&
-    (left.system ?? SNOMED_SYSTEM) === (right.system ?? SNOMED_SYSTEM) &&
-    left.version === right.version;
+  const system = codingSystemWithSnomedDefault(left);
+  return system !== undefined && left.code === right.code &&
+    system === codingSystemWithSnomedDefault(right) && left.version === right.version;
 }
 
 /** Exact typed relation equality shared by unification and realization.

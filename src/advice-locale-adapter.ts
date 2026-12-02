@@ -49,6 +49,12 @@ function singleConditionMatch(pattern: RegExp): RegExp {
 }
 
 const ADAPTERS = new Map<string, AdviceLocaleAdapter>();
+let adapterRevision = 0;
+
+/** Revision of the registered lexical capabilities used by derived caches. */
+export function adviceLocaleAdapterRevision(): number {
+  return adapterRevision;
+}
 
 export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void {
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
@@ -111,6 +117,7 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
     referentIdentity: adapter.referentIdentity ?? previous?.referentIdentity,
     siteCoordination: adapter.siteCoordination ?? previous?.siteCoordination
   });
+  adapterRevision++;
 }
 
 export function getAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {

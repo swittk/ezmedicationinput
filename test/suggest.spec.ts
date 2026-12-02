@@ -938,3 +938,57 @@ describe("providerless clock fallback", () => {
     } finally { registerSuggestLocaleAdapter({ ...original, locale: "qv" }); }
   });
 });
+
+
+describe("complete clock and PRN fragment ownership", () => {
+  it.each([undefined, "th"])("keeps a matched Thai reason attached to its existing lead (%s)", locale => {
+    for (const prefix of [
+      "รับประทาน 1 เม็ด prn ",
+      "รับประทาน 1 เม็ด เมื่อ",
+      "1 tab PRN pain; รับประทาน 1 เม็ด เมื่อ",
+      "1 tab PRN pain; รับประทาน 1 เม็ดเมื่อ"
+    ]) {
+      const options = { locale, prnReasons: ["ปวดเมื่อย"], limit: 1 };
+      const saved = JSON.stringify(options);
+      expect(suggestSig(prefix + "ปวดเมื่อ", options)).toEqual([prefix + "ปวดเมื่อย"]);
+      expect(JSON.stringify(options)).toBe(saved);
+    }
+    expect(suggestSig("รับประทาน 1 เม็ด prn เมื่อ", { locale, prnReasons: ["เมื่อย"], limit: 1 }))
+      .toEqual(["รับประทาน 1 เม็ด prn เมื่อย"]);
+  });
+
+  it("keeps the registered Thai capability portable and declines an unlicensed embedded lead", () => {
+    const original = getSuggestLocaleAdapter("qv");
+    try {
+      registerSuggestLocaleAdapter({ ...getSuggestLocaleAdapter("th"), locale: "qv" });
+      expect(suggestSig("1 tab prn ปวดเมื่อ", { locale: "qv", prnReasons: ["ปวดเมื่อย"], limit: 1 }))
+        .toEqual(["1 tab prn ปวดเมื่อย"]);
+      const provider = getSuggestLocaleAdapter("qv");
+      expect(provider.completePrn?.("1 tab prn clinicianเมื่อ", () => ["ปวด"], 1)).toBeUndefined();
+      expect(provider.directPrnCompletion("1 tab prn clinicianเมื่อ", ["ปวด"], 1)).toBeUndefined();
+    } finally { registerSuggestLocaleAdapter({ ...original, locale: "qv" }); }
+  });
+
+  it.each([
+    ["รับประทาน 1 เม็ด @12:00", "รับประทาน 1 เม็ด เวลา 12:00", "12:00:00"],
+    ["รับประทาน 1 เม็ด @01:30", "รับประทาน 1 เม็ด เวลา 01:30", "01:30:00"],
+    ["รับประทาน 1 เม็ด @23:15", "รับประทาน 1 เม็ด เวลา 23:15", "23:15:00"],
+    ["1 tab @12:00", "1 tab at 12:00 pm", "12:00:00"],
+    ["1 tab at 12:00", "1 tab at 12:00 pm", "12:00:00"]
+  ])("preserves the complete authored clock in %s", (input, expected, clock) => {
+    expect(suggestSig(input, { limit: 1 })).toEqual([expected]);
+    expect(parseSig(expected).fhir.timing?.repeat?.timeOfDay).toEqual([clock]);
+    expect(parseSig(input).fhir.timing?.repeat?.timeOfDay).toEqual([clock]);
+  });
+
+  it("retains alternatives for an unfinished hour and the selected time provider", () => {
+    expect(suggestSig("รับประทาน 1 เม็ด @12", { limit: 2 }))
+      .toEqual(["รับประทาน 1 เม็ด เวลา 00:00", "รับประทาน 1 เม็ด เวลา 12:00"]);
+    expect(suggestSig("1 tab @12", { limit: 2 })).toEqual(["1 tab at 12:00 am", "1 tab at 12:00 pm"]);
+    const original = getSuggestLocaleAdapter("th");
+    try {
+      registerSuggestLocaleAdapter({ ...original, directTimeSuggestions: () => ["provider clock"] });
+      expect(suggestSig("รับประทาน 1 เม็ด @12:00", { locale: "th", limit: 1 })).toEqual(["provider clock"]);
+    } finally { registerSuggestLocaleAdapter(original); }
+  });
+});

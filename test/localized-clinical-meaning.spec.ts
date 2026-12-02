@@ -9,7 +9,7 @@ import {
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { parseClauseState } from "../src/parser";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
-import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
+import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension, sameBodySiteSpatialRelation } from "../src/body-site-spatial";
 import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
 import { buildTranslationPrimitiveElement, getPrimitiveTranslation } from "../src/fhir-translations";
 import {
@@ -285,8 +285,12 @@ describe("typed dose and timing localization", () => {
         ...(activity ? {} : { when: [EventTiming["Before Breakfast"]] }), extension
       } } });
       for (const input of views(source)) {
-        expect(normalized(input, "th")).toContain(expected);
-        expect(normalized(input, "th", "short")).toContain(expected);
+        const anchor = activity ? "ออกกำลังกาย" : "อาหารเช้า";
+        for (const style of ["short", "long"] as const) {
+          const text = normalized(input, "th", style);
+          expect(text).toContain("ก่อน" + anchor + " " + expected);
+          expect(text).not.toContain("หลัง" + anchor);
+        }
       }
       expect(source.step[0].component[0].timing?.repeat?.extension).toEqual(extension);
     });
@@ -2718,4 +2722,117 @@ describe("contextual PRN spatial facts", () => {
       expect(JSON.stringify(parsed)).toBe(saved);
     }
   });
+});
+
+
+describe("spatial target dose scope and selected namespace", () => {
+  const target = { system: SNOMED, code: "89644007" };
+  const spatial = { relationText: "behind", targetText: "left ear", targetCoding: target };
+  const countExtension = { url: "urn:ezmedicationinput:body-site-administration-target-count", valueInteger: 2 };
+
+  for (const unit of ["pump", "g"]) {
+    it.each([
+      { relation: "behind", site: "left ear", en: "behind the left ear", th: "ด้านหลังหูซ้าย" },
+      { relation: "back", site: "left ear", en: "back of the left ear", th: "ด้านหลังหูซ้าย" },
+      { relation: "behind", site: "head", en: "behind the left ear", th: "ด้านหลังหูซ้าย" }
+    ])("keeps " + unit + " dose scope across two spatial sites ($relation, $site)", fixture => {
+      const relation = { ...spatial, relationText: fixture.relation };
+      const concept = { text: fixture.site,
+        extension: [countExtension, buildBodySiteSpatialRelationExtension(relation)!] };
+      const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }, site: { concept } });
+      const saved = JSON.stringify(source);
+      for (const input of views(source)) {
+        for (const style of ["short", "long"] as const) {
+          const en = normalized(input, "en", style), th = normalized(input, "th", style);
+          expect(en).toContain(fixture.en);
+          expect(en.split("across 2 sites")).toHaveLength(2);
+          expect(en.includes("per administration target")).toBe(unit === "pump");
+          expect(th).toContain(fixture.th);
+          expect(th.split("รวม 2 จุด")).toHaveLength(2);
+          expect(th.includes("แต่ละจุด")).toBe(unit === "pump");
+        }
+        const retained = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+        expect(retained.site).toEqual({ concept });
+        expect(retained.doseAndRate?.[0].doseQuantity).toEqual({ value: 1, unit });
+        expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+          from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits)
+          .toBe(unit === "pump" ? 4 : 2);
+      }
+      expect(JSON.stringify(source)).toBe(saved);
+    });
+  }
+
+  const unknown = { code: target.code, _system: { extension: [{
+    url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+  }] } };
+  it("requires a known matching namespace for typed spatial equality", () => {
+    expect(sameBodySiteSpatialRelation(spatial, { ...spatial, targetCoding: { code: target.code } })).toBe(true);
+    expect(sameBodySiteSpatialRelation(spatial, { ...spatial, targetCoding: unknown })).toBe(false);
+    expect(sameBodySiteSpatialRelation({ ...spatial, targetCoding: unknown }, { ...spatial, targetCoding: unknown })).toBe(false);
+    expect(sameBodySiteSpatialRelation(spatial, { ...spatial, targetCoding: { ...target, version: "new" } })).toBe(false);
+    const local = { ...spatial, targetCoding: { system: "urn:clinic:site", code: target.code } };
+    expect(sameBodySiteSpatialRelation(local, { ...local })).toBe(true);
+    expect(sameBodySiteSpatialRelation(local, spatial)).toBe(false);
+    const relation = { ...spatial, relationCoding: { system: SNOMED, code: "255551008" } };
+    expect(sameBodySiteSpatialRelation(relation, { ...relation,
+      relationCoding: { ...unknown, code: "255551008" } })).toBe(false);
+  });
+
+  it.each([
+    { name: "legacy SNOMED", coding: { code: target.code }, shared: true },
+    { name: "explicit SNOMED", coding: target, shared: true },
+    { name: "explicit unknown", coding: unknown, shared: false },
+    { name: "independent namespace", coding: { system: "urn:clinic:site", code: target.code }, shared: false }
+  ])("retains an independent PRN relation for $name", fixture => {
+    const reason = { text: "pain", coding: [{ system: SNOMED, code: "22253000" }],
+      extension: [buildBodySiteSpatialRelationExtension({ ...spatial, targetCoding: fixture.coding })!] };
+    const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      site: { concept: { text: "left ear", coding: [target], extension: [buildBodySiteSpatialRelationExtension(spatial)!] } },
+      asNeededFor: [reason] });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const locale of ["en", "th"]) {
+        const location = locale === "en" ? "behind the left ear" : "ด้านหลังหูซ้าย";
+        expect(normalized(input, locale).split(location)).toHaveLength(fixture.shared ? 2 : 3);
+        expect(normalized(input, locale, "short").split(location)).toHaveLength(3);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].asNeededFor).toEqual([reason]);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+});
+
+describe("PRN wording retains independently selected spatial specificity", () => {
+  for (const code of ["22253000", "22253000:363698007=81745001"]) {
+    it.each([
+      { text: "pain near eye", complete: false },
+      { text: "pain near left eye", complete: true },
+      { text: "severe pain near eye", complete: false }
+    ])("retains selected left-eye relation beside " + code + " $text", fixture => {
+      const spatial = { relationText: "near", targetText: "eye",
+        targetCoding: { system: SNOMED, code: "1290031003" } };
+      const reason = { text: fixture.text, coding: [{ system: SNOMED, code }],
+        extension: [buildBodySiteSpatialRelationExtension(spatial)!] };
+      const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }], asNeededFor: [reason] });
+      const saved = JSON.stringify(source);
+      for (const input of views(source)) {
+        for (const style of ["short", "long"] as const) {
+          const en = normalized(input, "en", style), th = normalized(input, "th", style);
+          expect(en).toContain("left eye");
+          expect(th).toContain("ตาซ้าย");
+          if (fixture.complete) {
+            expect(en.split("near")).toHaveLength(2);
+            expect(th.split("ใกล้")).toHaveLength(2);
+          } else {
+            expect(en).toContain(fixture.text);
+            expect(en).toContain("near the left eye");
+            if (fixture.text.startsWith("severe")) expect(th).toContain("severe");
+          }
+        }
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].asNeededFor).toEqual([reason]);
+      }
+      expect(JSON.stringify(source)).toBe(saved);
+    });
+  }
 });

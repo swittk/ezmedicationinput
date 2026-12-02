@@ -7,7 +7,7 @@ import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, PRN
 import { lexInput } from "./lexer/lex";
 import { DEFAULT_SYMPTOM_ENTRIES, normalizeSymptomKey, resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "./body-site-grammar";
-import { bodySiteWordingIncludesTarget } from "./body-site-target";
+import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { getBodySiteRelationRealization, getRelationLocaleLexemeAliases, normalizeBodySiteRelation } from "./relation-terminology";
@@ -172,9 +172,13 @@ export function resolveLocatedPrnWording(
   };
   const result = (head: string, site: ResolvedBodySitePhrase, spatial = site.spatialRelation): LocatedPrnWording => {
     const supplied = reason.spatialRelation;
-    const suppliedTarget = supplied?.targetText ? location(normalizeSymptomKey(supplied.targetText)) : undefined;
+    // The existing target owner reconciles selected coding with compatible
+    // finer wording. Raw generic text cannot erase selected laterality, and
+    // a broader code cannot erase an independently authored refinement.
+    const suppliedTargetText = supplied && resolveBodySiteSpatialTargetText(supplied);
+    const suppliedTarget = suppliedTargetText ? location(normalizeSymptomKey(suppliedTargetText)) : undefined;
     const suppliedTargetCoding = suppliedTarget?.coding ?? suppliedTarget?.spatialRelation?.targetCoding ??
-      (!supplied?.targetText ? supplied?.targetCoding : undefined);
+      (!suppliedTargetText ? supplied?.targetCoding : undefined);
     const relationKey = (value: string) => normalizeBodySiteRelation(value) ?? normalizeSymptomKey(value);
     const covers = !supplied || Boolean(spatial && suppliedTargetCoding?.code &&
       relationKey(spatial.relationText) === relationKey(supplied.relationText) &&

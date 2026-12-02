@@ -23,7 +23,7 @@ import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstr
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
-import { resolveBodySitePhrase, realizeBodySiteRestriction } from "../../body-site-grammar";
+import { resolveBodySitePhrase, realizeBodySiteRestriction, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { bodySiteCodingTargetCount, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
@@ -705,13 +705,12 @@ interface RenderedSpatialSite extends RenderedBodySite {
   targetText?: string;
   /** Complete target wording resolved once by the spatial renderer. */
   targetObjectText?: string;
+  resolvedTarget?: ResolvedBodySitePhrase;
 }
 
 function renderSpatialSiteEnglish(
   relation: BodySiteSpatialRelation | undefined,
-  grammar: RouteGrammar,
-  targetCount: number | undefined,
-  words: CourseLanguage
+  grammar: RouteGrammar
 ): RenderedSpatialSite | undefined {
   if (!relation) return undefined;
   const rawTarget = resolveBodySiteSpatialTargetText(relation);
@@ -720,16 +719,14 @@ function renderSpatialSiteEnglish(
   }
   const resolvedTarget = resolveBodySitePhrase(rawTarget);
   const targetObjectText = resolvedTarget?.englishObjectText ?? resolvedTarget?.displayText ?? rawTarget;
-  let target = resolvedTarget?.englishObjectText ??
+  const target = resolvedTarget?.englishObjectText ??
     `the ${rawTarget.charAt(0).toLowerCase()}${rawTarget.slice(1)}`;
-  if (targetCount !== undefined && targetCount > 1 && targetCount !== resolvedTarget?.definition?.administrationTargetCount)
-    target += " (" + words.applicationSites(targetCount) + ")";
   const realization = relation.relationText && getBodySiteRelationRealization(relation.relationText, "en");
   if (!realization) return relation.sourceText
-    ? { text: relation.sourceText, targetText: rawTarget, targetObjectText } : undefined;
+    ? { text: relation.sourceText, targetText: rawTarget, targetObjectText, resolvedTarget } : undefined;
   const wordingCoding = resolvedTarget?.coding;
   if (realization.strategy === "prefix") {
-    return { text: `${realization.surface} ${target}`, wordingCoding, targetText: rawTarget, targetObjectText };
+    return { text: `${realization.surface} ${target}`, wordingCoding, targetText: rawTarget, targetObjectText, resolvedTarget };
   }
   if (realization.strategy === "partitive") {
     const head = realization.article === "none"
@@ -737,9 +734,9 @@ function renderSpatialSiteEnglish(
       : `the ${realization.surface}`;
     const nominal = `${head} of ${target}`;
     return { text: `${grammar.sitePreposition ?? "at"} ${nominal}`.trim(),
-      modifierText: `at ${nominal}`, wordingCoding, targetText: rawTarget, targetObjectText };
+      modifierText: `at ${nominal}`, wordingCoding, targetText: rawTarget, targetObjectText, resolvedTarget };
   }
-  return { text: `${target} ${realization.surface}`, wordingCoding, targetText: rawTarget, targetObjectText };
+  return { text: `${target} ${realization.surface}`, wordingCoding, targetText: rawTarget, targetObjectText, resolvedTarget };
 }
 
 /** Complete authored wording stays intact; an omitted coded site remains visible. */
@@ -760,7 +757,7 @@ function realizeGeneratedPrnReasonEnglish(
       !localizedValue(reason.i18n, locale) && !localizedValue(coding?.i18n, locale)) {
     const head = wording.symptom.i18n?.en ?? wording.symptom.text ?? wording.symptom.coding?.display;
     const site = wording.spatialRelation
-      ? renderSpatialSiteEnglish(wording.spatialRelation, DEFAULT_ROUTE_GRAMMAR, undefined, ENGLISH_COURSE)?.text
+      ? renderSpatialSiteEnglish(wording.spatialRelation, DEFAULT_ROUTE_GRAMMAR)?.text
       : "at " + wording.site.displayText;
     if (head && site) composed = head.charAt(0).toLowerCase() + head.slice(1) + " " + site;
   }
@@ -775,7 +772,7 @@ function realizeGeneratedPrnReasonEnglish(
   const spatial = reason.spatialRelation;
   if (spatial && continuingSite?.spatialRelation &&
       sameBodySiteSpatialRelation(spatial, continuingSite.spatialRelation)) return text;
-  let site = spatial?.sourceText ?? renderSpatialSiteEnglish(spatial, DEFAULT_ROUTE_GRAMMAR, undefined, ENGLISH_COURSE)?.text;
+  let site = spatial?.sourceText ?? renderSpatialSiteEnglish(spatial, DEFAULT_ROUTE_GRAMMAR)?.text;
   if (!site && spatial) {
     const relation = resolveActionRelationSurface(spatial.relationText);
     if (relation && relationHasSemanticClass(relation, "locative")) {
@@ -820,6 +817,26 @@ function appendSiteRestrictionsEnglish(
   return parts.join(" ").replace(/\s+/g, " ").trim();
 }
 
+/** Dose scope qualifies the complete administration site once, whether its
+ * realization is nominal or spatial. Spatial rendering also serves PRN reasons,
+ * which do not own administration counts. */
+function bodySiteTargetScopeSuffix(
+  clause: CanonicalSigClause,
+  resolvedSite: ResolvedBodySitePhrase | undefined,
+  perTargetNoun: boolean,
+  words: CourseLanguage
+): string {
+  const count = clause.site?.administrationTargetCount;
+  if (count === undefined || count <= 1) return "";
+  const intrinsicCount = bodySiteCodingTargetCount(resolvedSite?.coding);
+  const definitionCount = resolvedSite?.definition?.administrationTargetCount ?? intrinsicCount;
+  const needsPerTargetQualifier = !perTargetNoun && count !== intrinsicCount &&
+    doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit);
+  if (count !== definitionCount)
+    return " (" + (needsPerTargetQualifier ? "per administration target; " : "") + words.applicationSites(count) + ")";
+  return needsPerTargetQualifier ? " (per administration target)" : "";
+}
+
 function formatSite(
   clause: CanonicalSigClause,
   grammar: RouteGrammar,
@@ -829,7 +846,7 @@ function formatSite(
   let text = clause.site?.text?.trim();
   let resolvedSite = text ? resolveBodySitePhrase(text) : undefined;
   const spatial = clause.site?.spatialRelation;
-  const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar, clause.site?.administrationTargetCount, words);
+  const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar);
   const targetText = renderedSpatialSite?.targetText;
   const spatialSite = renderedSpatialSite?.text;
   const visibleSite = (resolvedSite?.englishObjectText ?? resolvedSite?.displayText ?? text)?.toLowerCase();
@@ -840,7 +857,9 @@ function formatSite(
     if (spatialSite) {
       // A spatial target is not the whole administration location. Its code
       // cannot discharge an independently coded finding at that anatomy.
-      return { text: appendSiteRestrictionsEnglish(clause, spatialSite), spatialRelation: spatial };
+      const scopedSite = spatialSite + bodySiteTargetScopeSuffix(
+        clause, renderedSpatialSite.resolvedTarget, false, words);
+      return { text: appendSiteRestrictionsEnglish(clause, scopedSite), spatialRelation: spatial };
     }
   }
   if (!text) {
@@ -876,22 +895,11 @@ function formatSite(
   const perTargetNoun = perTargetDose ? resolvedSite?.definition?.perTargetText : undefined;
   let noun = perTargetNoun ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
   if (perTargetNoun && resolvedSite?.nominalModifiers?.length) noun += " " + resolvedSite.nominalModifiers.join(" ");
-  const count = clause.site?.administrationTargetCount;
-  // Intrinsically bilateral anatomy already carries its registered two-target
-  // meaning. A separate multiplicity still needs an explicit dose-scope qualifier.
-  const intrinsicCount = count !== undefined && count > 1
-    ? bodySiteCodingTargetCount(resolvedSite?.coding) : undefined;
-  const definitionCount = resolvedSite?.definition?.administrationTargetCount ?? intrinsicCount;
-  const needsPerTargetQualifier = perTargetDose && !perTargetNoun && count !== undefined && count > 1 &&
-    count !== intrinsicCount;
-  if (count !== undefined && count > 1 && count !== definitionCount)
-    noun += " (" + (needsPerTargetQualifier ? "per administration target; " : "") + words.applicationSites(count) + ")";
-  else if (needsPerTargetQualifier)
-    noun += " (per administration target)";
+  noun += bodySiteTargetScopeSuffix(clause, resolvedSite, Boolean(perTargetNoun), words);
   // A broader authored site and an independent spatial target both contribute
   // to the phrase. Already complete source wording owns the same target once.
   const renderedResolvedSpatialSite = renderSpatialSiteEnglish(
-    resolvedSite?.spatialRelation, grammar, clause.site?.administrationTargetCount, words);
+    resolvedSite?.spatialRelation, grammar);
   const resolvedSpatialSite = renderedResolvedSpatialSite?.text;
   const spatialIncluded = spatialSite && (resolvedSpatialSite?.toLowerCase() === spatialSite.toLowerCase() ||
     lower.includes(spatialSite.toLowerCase()) ||

@@ -131,14 +131,18 @@ function directTimeSuggestions(input: string, limit: number, locale = "en"): str
       : rawMinute;
   if (Number.parseInt(minute, 10) > 59) return [];
   const lead = leading ? `${leading} ` : "";
+  // A complete clock already has a 24-hour reading. Keep it first while
+  // retaining the existing alternative; an unfinished hour stays ambiguous.
+  const meridianHours = unqualifiedHour && hour >= 1 && hour <= 12
+    ? rawMinute?.length === 2 ? [hour, (hour + 12) % 24] : [hour % 12, hour % 12 + 12]
+    : undefined;
   if (locale === "th" && (match[2] === "เวลา" || match[2] === "@")) {
-    const hours = match[2] === "@" && unqualifiedHour && hour >= 1 && hour <= 12
-      ? [hour % 12, hour % 12 + 12]
-      : [hour];
+    const hours = match[2] === "@" && meridianHours ? meridianHours : [hour];
     return hours.slice(0, limit).map(value => `${lead}เวลา ${value < 10 ? `0${value}` : String(value)}:${minute}`);
   }
-  if (unqualifiedHour && hour >= 1 && hour <= 12) {
-    return [`${lead}at ${hour}:${minute} am`, `${lead}at ${hour}:${minute} pm`].slice(0, limit);
+  if (meridianHours) {
+    return meridianHours.slice(0, limit).map(value =>
+      lead + "at " + (value % 12 || 12) + ":" + minute + (value < 12 ? " am" : " pm"));
   }
   return [`${lead}at ${hour < 10 ? `0${hour}` : String(hour)}:${minute}`].slice(0, limit);
 }
@@ -276,12 +280,16 @@ function resolveEnglishSuggestAdapter(adapter: SuggestLocaleAdapter): SuggestLoc
 
 /** Choose the final unfinished PRN lead before choosing its vocabulary. */
 function activeThaiPrnMarker(input: string, english = englishPrnLead(input)): number {
-  const markerIndex = input.lastIndexOf("เมื่อ");
-  if (markerIndex < 0) return markerIndex;
-  return english && english[1].length > markerIndex ? -1 : markerIndex;
+  if (english) {
+    // Its whole unfinished reason belongs to this lead. A Thai lead may
+    // begin at the following reason boundary, never inside that fragment.
+    const tail = english[2];
+    return tail?.startsWith("เมื่อ") ? input.length - tail.length : -1;
+  }
+  return input.lastIndexOf("เมื่อ");
 }
 
-function completeThaiPrn(input: string, markerIndex: number, reasons: string[], limit: number): string[] | undefined {
+function completeThaiPrnFragment(input: string, markerIndex: number, reasons: string[], limit: number): string[] | undefined {
   const marker = "เมื่อ";
   const symptomLeadText = "มีอาการ";
   const before = input.slice(0, markerIndex + marker.length);
@@ -308,6 +316,35 @@ function completeThaiPrn(input: string, markerIndex: number, reasons: string[], 
   return suggestions.length ? suggestions : undefined;
 }
 
+function completeThaiPrn(input: string, markerIndex: number, reasons: string[], limit: number): string[] | undefined {
+  // A registered compound reason can itself contain the lead surface. Prefer
+  // the complete matched fragment before interpreting an internal occurrence.
+  const marker = "เมื่อ";
+  for (let index = input.indexOf(marker); index >= 0 && index <= markerIndex;
+      index = input.indexOf(marker, index + marker.length)) {
+    const completed = completeThaiPrnFragment(input, index, reasons, limit);
+    if (completed?.length) return completed;
+  }
+  return undefined;
+}
+
+function completeThaiOrEnglishPrn(
+  input: string, reasons: (locale?: string) => string[], limit: number
+): string[] | undefined {
+  const english = englishPrnLead(input);
+  const markerIndex = activeThaiPrnMarker(input, english);
+  let thaiReasons: string[] | undefined;
+  if (english) {
+    const locale = english[2] ? THAI_SCRIPT.test(english[2]) ? "th" : "en" : undefined;
+    const vocabulary = reasons(locale);
+    const completed = completeEnglishPrn(english, vocabulary, limit);
+    if (completed?.length) return completed;
+    if (locale === "th") thaiReasons = vocabulary;
+  }
+  return markerIndex < 0 ? undefined :
+    completeThaiPrn(input, markerIndex, thaiReasons ?? reasons("th"), limit);
+}
+
 const TH_ADAPTER: SuggestLocaleAdapter = {
   ...GENERIC_ADAPTER,
   locale: "th",
@@ -331,24 +368,9 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
     return EN_ADAPTER.matchBodySiteInput(input);
   },
   joinBodySite: (lead, surface) => `${lead}${surface}`,
-  completePrn(input, reasons, limit) {
-    const english = englishPrnLead(input);
-    const markerIndex = activeThaiPrnMarker(input, english);
-    let thaiReasons: string[] | undefined;
-    if (markerIndex >= 0) {
-      thaiReasons = reasons("th");
-      const completed = completeThaiPrn(input, markerIndex, thaiReasons, limit);
-      if (completed?.length) return completed;
-    }
-    if (!english) return undefined;
-    const locale = english[2] ? THAI_SCRIPT.test(english[2]) ? "th" : "en" : undefined;
-    return completeEnglishPrn(english, locale === "th" && thaiReasons ? thaiReasons : reasons(locale), limit);
-  },
+  completePrn: completeThaiOrEnglishPrn,
   directPrnCompletion(input, reasons, limit) {
-    const normalized = input.trim().replace(/\s+/gu, " ");
-    const markerIndex = activeThaiPrnMarker(normalized);
-    return markerIndex < 0 ? EN_ADAPTER.directPrnCompletion(input, reasons, limit) :
-      completeThaiPrn(normalized, markerIndex, reasons, limit);
+    return completeThaiOrEnglishPrn(input.trim().replace(/\s+/gu, " "), () => reasons, limit);
   },
   buildUnitCandidate: (prefix, dose, surface) => `${prefix}${dose} ${surface}`,
   unitSurface: (unit, lexeme) => lexeme(unit) ?? unit,

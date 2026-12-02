@@ -1,3 +1,4 @@
+import { adviceLocaleAdapterRevision } from "./advice-locale-adapter";
 import { instructionActionLocaleAdapterRevision } from "./instruction-action-locale-adapter";
 import { composeBodySiteNominalModifiers, resolveBodySitePhrase } from "./body-site-grammar";
 import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
@@ -469,11 +470,12 @@ export function parseBodySiteAdministrationTargetCountExtension(
   return undefined;
 }
 
-/** Default body-site grammar is stable; keyed text/context results are
+/** Default body-site grammar is stable between registrations; keyed text/context results are
  * inexpensive immutable facts. Custom maps deliberately bypass this cache,
  * and changing an imported object's text creates a different key (no stale
  * object-identity memoization). Limit memory to a small bounded vocabulary. */
 const defaultTargetCounts=new Map<string,number>();
+let defaultTargetCountRevision = -1;
 const defaultCodedSiteTexts = new Map<string, string | undefined>();
 let defaultCodedSiteTextRevision = -1;
 const TARGET_COUNT_CACHE_LIMIT=2048;
@@ -522,6 +524,13 @@ function inferredBodySiteTargetCount(
 ):number|undefined {
   const text = resolveBodySiteTargetText(site, options);
   const key=text && !options?.siteCodeMap?(options?.bodySiteContext??"")+"\u0000"+text:undefined;
+  if (key !== undefined) {
+    const revision = adviceLocaleAdapterRevision();
+    if (revision !== defaultTargetCountRevision) {
+      defaultTargetCounts.clear();
+      defaultTargetCountRevision = revision;
+    }
+  }
   const known = key === undefined ? undefined : defaultTargetCounts.get(key);
   let count: number | undefined;
   if (known !== undefined) count = known || undefined;
