@@ -11,6 +11,7 @@ import { applyLocaleLexicon } from "./locale";
 import { inferMedicationLocale } from "../locale-detection";
 
 const PER_SLASH_UNITS = new Set(lexicalVocabulary.compactLexicalFeatures.perSlashUnits);
+const TYPOGRAPHIC_APOSTROPHES = /[‘’ʼ]/gu;
 // An optional partitive/article can precede the longest declared compound unit.
 const ADJACENT_DOSE_UNIT_TOKEN_LIMIT = 2 + COMPOUND_DOSE_UNITS.reduce((longest, unit) =>
   Math.max(longest, 2, ...(unit.tailSequences ?? []).map(tail => tail.length + 1)), 1);
@@ -96,7 +97,8 @@ function buildToken(
 
   return {
     original: text,
-    lower: text.toLowerCase(),
+    // Punctuation equivalents share lexical lookup identity, never source text.
+    lower: text.toLowerCase().replace(TYPOGRAPHIC_APOSTROPHES, "'"),
     index: -1,
     kind: classified.kind,
     value: classified.value,

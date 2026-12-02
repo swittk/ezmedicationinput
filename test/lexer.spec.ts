@@ -625,3 +625,39 @@ describe("review8bf provider compact clock operands", () => {
   });
 
 });
+
+describe("typographic apostrophe lexical equivalence", () => {
+  it.each(["’", "‘", "ʼ"])("normalizes lexical lookup while preserving exact source for %s", apostrophe => {
+    const directive = "DON" + apostrophe + "T", source = "  " + directive + " chew; follow clinician" + apostrophe + "s plan";
+    const tokens = lexInput(source), head = tokens.find(token => token.sourceText === directive)!;
+    expect(head.lower).toBe("don't");
+    expect(head.original).toBe(directive);
+    expect(head.sourceStart).toBe(2);
+    expect(head.sourceEnd).toBe(2 + directive.length);
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    expect(tokens.find(token => token.sourceText === "clinician" + apostrophe + "s")?.original)
+      .toBe("clinician" + apostrophe + "s");
+  });
+
+  it("does not invent a missing apostrophe or rewrite unrelated punctuation", () => {
+    const tokens = lexInput("cant chew; 1′ and 2″");
+    expect(tokens[0]).toMatchObject({ original: "cant", lower: "cant", sourceText: "cant" });
+    expect(tokens.some(token => token.lower === "can't")).toBe(false);
+    expect(tokens.some(token => token.sourceText === "1′" && token.lower === "1′")).toBe(true);
+    expect(tokens.some(token => token.sourceText === "2″" && token.lower === "2″")).toBe(true);
+  });
+
+  it("lets the registered lexical provider select its own canonical token after source-preserving normalization", () => {
+    const original = getBoundedLexerPack("en")!, seen: Array<{ lower: string; original: string }> = [];
+    registerBoundedLexerPack({ ...original, apply(tokens, input) {
+      for (const token of tokens) if (token.original === "DON’T") seen.push({ lower: token.lower, original: token.original });
+      return original.apply(tokens, input).map(token => token.original === "DON’T"
+        ? { ...token, canonical: "clinic-directive" } : token);
+    } });
+    try {
+      const tokens = lexInput("DON’T chew", { locale: "en" });
+      expect(seen).toEqual([{ lower: "don't", original: "DON’T" }]);
+      expect(tokens[0]).toMatchObject({ canonical: "clinic-directive", original: "DON’T", sourceText: "DON’T" });
+    } finally { registerBoundedLexerPack(original); }
+  });
+});

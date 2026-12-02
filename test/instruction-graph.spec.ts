@@ -12719,3 +12719,71 @@ describe("opaque authored warning group ownership", () => {
     expect(actions.find(action => action.predicate.lemma === "chew")?.polarity).not.toBe(AdvicePolarity.Negate);
   });
 });
+
+describe("typographic compact negative directive ownership", () => {
+  it.each([
+    { compact: "don't", expanded: "do not", tail: "chew or crush", heads: ["chew", "crush"], modality: undefined },
+    { compact: "can't", expanded: "cannot", tail: "chew or crush", heads: ["chew", "crush"], modality: AdviceModality.Can },
+    { compact: "couldn't", expanded: "could not", tail: "drive or operate machinery; wash hands", heads: ["drive"], modality: AdviceModality.Could },
+    { compact: "shouldn't", expanded: "should not", tail: "chew or drink alcohol", heads: ["chew", "drink"], modality: AdviceModality.Should },
+    { compact: "mustn't", expanded: "must not", tail: "crush or chew", heads: ["crush", "chew"], modality: AdviceModality.Must }
+  ])("preserves the same negative meaning as the registered $compact and expanded control", fixture => {
+    for (const prefix of [fixture.compact, fixture.expanded, fixture.compact.replace("'", "’")]) {
+      const source = "Take 1 tablet daily; " + prefix + " " + fixture.tail;
+      const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+          member.syntax?.instructionGraph?.actions ?? []));
+        for (const lemma of fixture.heads) {
+          const action = actions.find(item => item.predicate.lemma === lemma)!;
+          expect(action, source).toBeDefined();
+          expect(action.polarity, source).toBe(AdvicePolarity.Negate);
+          expect(action.modality, source).toBe(fixture.modality);
+        }
+        if (fixture.heads[0] === "drive") {
+          const wash = actions.find(action => action.predicate.lemma === "wash")!;
+          expect(wash.polarity).not.toBe(AdvicePolarity.Negate);
+          expect(wash.modality).toBeUndefined();
+        }
+        const projection = projectCanonicalCourse(course);
+        const instructions = projection.fhir.flatMap(row => row.additionalInstruction ?? []);
+        const codes = instructions.flatMap(row => row.coding?.map(code => code.code) ?? []);
+        expect(codes).not.toContain("418991002");
+        if (fixture.heads.includes("drink")) expect(codes).toContain("419822006");
+        const row = projection.fhir[0];
+        expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en).not.toMatch(/(?:^|[.;])\s*(?:Chew|Crush|Drink alcohol|Drive)\b/u);
+        expect(en).not.toMatch(/(?:don['’]t|can['’]t|couldn['’]t|shouldn['’]t|mustn['’]t)\s*[.;]/iu);
+        expect(th).toMatch(/ห้าม|ไม่ควร|ไม่สามารถ|อาจไม่|หลีกเลี่ยง/u);
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  });
+
+  it("retains the exact complete prohibition with an unregistered coordinated tail", () => {
+    for (const prefix of ["mustn't", "mustn’t"]) {
+      const source = "Take 1 tablet daily; " + prefix + " crush or split";
+      const parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const course = importCanonicalCourse(input);
+        const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+          member.syntax?.instructionGraph?.actions ?? []));
+        expect(actions.some(action => action.predicate.lemma === "split")).toBe(false);
+        for (const crush of actions.filter(action => action.predicate.lemma === "crush"))
+          expect(crush).toMatchObject({ polarity: AdvicePolarity.Negate, modality: AdviceModality.Must });
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).toMatch(/must(?: not|n['’]t)/iu);
+        expect(en).toContain("split");
+        expect(course.instruction).toBe(source);
+      }
+    }
+  });
+});
