@@ -33,6 +33,7 @@ import {
   plainClinicalNumberAt
 } from "./hpsg/rule-context";
 import { resolveSymptomDefinition } from "./symptom-terminology";
+import { resolveJoinedMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { quantityOnlyInstructionArgument } from "./instruction-action-locale-adapter";
@@ -294,13 +295,18 @@ export function actionMatchAt(
   const maxSpan = Math.min(medicationInstructionActionSpanLimit(key(current), options), parts.length - index);
   for (let length = maxSpan; length >= 1; length -= 1) {
     for (const candidate of actionPhraseCandidates(parts, index, length)) {
-      const definition = previous && ACTION_SEQUENCE_MARKERS.has(key(previous))
+      const lexical = previous && ACTION_SEQUENCE_MARKERS.has(key(previous))
         ? resolveMedicationInstructionSequenceAction(candidate, options) ??
           resolveMedicationInstructionAction(candidate, options)
         : resolveMedicationInstructionAction(candidate, options);
+      const joined = length === 1 && lexical?.supportVerb && current
+        ? resolveJoinedMedicationMethod(current, next, options) : undefined;
+      const definition = joined ?? lexical;
+      const headLength = joined ? 2 : length;
       if (definition) {
-        if (isInstructionConditionActivity(parts, index, definition, candidate)) continue;
-        if ((definition.directiveOnlyAliases?.indexOf(normalizeActionSurface(candidate)) ?? -1) >= 0 &&
+        const selectedSurface = joined ? key(next) : candidate;
+        if (isInstructionConditionActivity(parts, index, definition, selectedSurface)) continue;
+        if ((definition.directiveOnlyAliases?.indexOf(normalizeActionSurface(selectedSurface)) ?? -1) >= 0 &&
             !actionAtDirectiveBoundary(parts, index) && !actionDirectiveLicenseAt(parts, index)) continue;
         // A recognized nominal owns its modifier, even when the modifier is
         // also a verb: "contact lenses" is an object, "open wounds" a site,
@@ -326,8 +332,8 @@ export function actionMatchAt(
         }
         if (governingRelation && !(includeGovernedProcedure && definition.procedural &&
             relationHasGrammarFeature(governingRelation, "activityFallback"))) {
-          const argument = parts[index + length];
-          const unit = parts[index + length + 1];
+          const argument = parts[index + headLength];
+          const unit = parts[index + headLength + 1];
           let explicitAdministration = Boolean(!definition.procedural && definition.acceptsAmount &&
             argument && (argument.kind === "NUMBER" || argument.kind === "NUMBER_RANGE") &&
             unit && normalizeUnit(key(unit), options));
@@ -335,7 +341,7 @@ export function actionMatchAt(
           // Reuse the resolved-site owner within this action's bounds; a bare
           // activity still remains the governing frame's argument.
           if (!explicitAdministration && !definition.procedural) {
-            let end = index + length;
+            let end = index + headLength;
             let resolvedSiteEnd = -1;
             for (; end < parts.length; end += 1) {
               const tail = key(parts[end]);
@@ -343,7 +349,7 @@ export function actionMatchAt(
               if (/^[,;.!?]$/u.test(tail) || ACTION_SEQUENCE_MARKERS.has(tail) ||
                   resolveMedicationInstructionAction(tail, options) ||
                   relation && !relationHasSemanticClass(relation, "locative")) break;
-              if (actionHasResolvedSiteBefore(parts, index, end + 1, options, index + length))
+              if (actionHasResolvedSiteBefore(parts, index, end + 1, options, index + headLength))
                 resolvedSiteEnd = end + 1;
             }
             if (resolvedSiteEnd >= 0) {
@@ -363,7 +369,7 @@ export function actionMatchAt(
         const actionLocale = first
           ? baseLanguageTag(options?.locale) ?? inferMedicationLocale(first.original, "en")
           : "en";
-        if (first && methodAuxiliaryVerbsForLocale(actionLocale).has(definition.code)) {
+        if (!joined && first && methodAuxiliaryVerbsForLocale(actionLocale).has(definition.code)) {
           const next = parts[index + length];
           const nextDefinition = next
             ? resolveMedicationInstructionAction(key(next), options)
@@ -375,7 +381,7 @@ export function actionMatchAt(
             continue;
           }
         }
-        return { definition, length };
+        return { definition, length: headLength };
       }
     }
   }

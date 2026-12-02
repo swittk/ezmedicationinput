@@ -125,7 +125,8 @@ describe("Thai formatter human-review follow-up", () => {
       { locale: "th" }
     );
     const graph = parsed.meta.canonical.clauses[0]?.instructionGraph;
-    const warning = graph?.actions.find((action) => action.polarity === "negate");
+    expect(graph?.actions).toHaveLength(1);
+    const warning = graph?.actions[0];
     expect(parsed.fhir.route?.coding?.[0]).toMatchObject({ system: SNOMED, code: "6064005", display: "Topical route" });
     expect(parsed.fhir.site?.coding?.[0]).toMatchObject({ system: SNOMED, code: "362207005", display: "Entire external genitalia" });
     expect(parsed.fhir.method?.coding?.[0]).toMatchObject({ system: SNOMED, code: "785900008", display: "Rinse or wash" });
@@ -146,6 +147,40 @@ describe("Thai formatter human-review follow-up", () => {
     expect(parsed.longText).toBe("ล้างบริเวณอวัยวะเพศภายนอก. ห้ามล้างเข้าไปภายในบริเวณช่องคลอด.");
     expect(formatSig(parsed.fhir, "long", { locale: "en" }))
       .toBe("Wash the external genitalia. Do not wash into the vagina.");
+  });
+
+  it("keeps a joined wash under the prohibition in native, fresh R5 and fresh R6", () => {
+    const source = "ห้ามใช้ล้างเข้าไปภายในบริเวณช่องคลอด";
+    const parsed = parsePublicSig(source, { locale: "th" });
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause?.method).toBeUndefined();
+    expect(clause?.route).toBeUndefined();
+    expect(clause?.dose).toBeUndefined();
+    expect(clause?.schedule).toBeUndefined();
+    expect(clause?.instructionGraph?.actions).toMatchObject([{
+      predicate: { lemma: "wash" }, polarity: "negate", relation: "into",
+      sourceText: source, span: { start: 0, end: source.length },
+      args: [expect.objectContaining({ role: "site", conceptId: "vagina" })]
+    }]);
+
+    for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+      const fresh = JSON.parse(JSON.stringify(input));
+      expect(formatSig(fresh, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Do not wash into the vagina.");
+      expect(formatSig(fresh, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/^ห้าม(?:ใช้)?ล้างเข้าไป(?:ภาย)?ในบริเวณช่องคลอด\.$/u);
+    }
+  });
+
+  it("keeps separately selected use and rinse actions beside a joined wash", () => {
+    const spaced = parseSig("ใช้ ล้างมือก่อนใช้ยา", { locale: "th" });
+    expect(formatSig(spaced.fhir, "long", { locale: "en", realizationMode: "normalized" }))
+      .toMatch(/^Use(?: the medication)?; then wash the hand before use\.$/u);
+    const rinse = parseSig("ใช้ล้างออกด้วยน้ำสะอาด", { locale: "th" });
+    expect(rinse.meta.canonical.clauses[0]?.method?.coding?.code).toBe("738990001");
+    expect(rinse.meta.canonical.clauses[0]?.instructionGraph?.actions).toMatchObject([{
+      predicate: { lemma: "rinse" }, args: [expect.objectContaining({ conceptId: "clean_water" })]
+    }]);
   });
 
   it("formats a code-only external genitalia site in Thai from the site definition", () => {

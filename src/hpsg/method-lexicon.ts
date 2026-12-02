@@ -10,8 +10,22 @@ import {
   RouteCode
 } from "../types";
 import { clonePrimitiveElement } from "../fhir-translations";
+import { type LexToken } from "../lexer/token-types";
+import { baseLanguageTag } from "../localization";
+import { inferMedicationLocale } from "../locale-detection";
+import lexicalSource from "./lexical-classes.json";
 
 export type MethodAction = string;
+
+const JOINED_METHOD_AUXILIARIES = lexicalSource.joinedMethodAuxiliariesByLocale as Record<string, readonly string[]>;
+const JOINED_METHOD_LOCALES_BY_LEAD = new Map<string, Set<string>>();
+for (const locale of Object.keys(JOINED_METHOD_AUXILIARIES)) {
+  for (const lead of JOINED_METHOD_AUXILIARIES[locale]) {
+    let locales = JOINED_METHOD_LOCALES_BY_LEAD.get(lead);
+    if (!locales) JOINED_METHOD_LOCALES_BY_LEAD.set(lead, locales = new Set());
+    locales.add(locale);
+  }
+}
 
 function cloneMethodCoding(coding: FhirCoding | undefined): FhirCoding | undefined {
   if (!coding?.code) return undefined;
@@ -63,6 +77,20 @@ export function resolveMedicationAdministrationMethod(
 ): MedicationInstructionActionDefinition | undefined {
   const definition = resolveMedicationInstructionAction(surface, options);
   return definition?.administrationMethod?.code ? definition : undefined;
+}
+
+/** A registered joined auxiliary contributes its source span to the following method. */
+export function resolveJoinedMedicationMethod(
+  lead: LexToken, following: LexToken | undefined, options?: ParseOptions
+): MedicationInstructionActionDefinition | undefined {
+  if (!following || lead.sourceEnd !== following.sourceStart) return undefined;
+  const locales = JOINED_METHOD_LOCALES_BY_LEAD.get(lead.canonical ?? lead.lower);
+  if (!locales) return undefined;
+  const locale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(lead.original, "en");
+  if (!locales.has(locale)) return undefined;
+  const method = resolveMedicationAdministrationMethod(following.canonical ?? following.lower, options);
+  if (method?.supportVerb || (method?.procedural && !method.primaryAdministrationHead)) return undefined;
+  return method;
 }
 
 export function isMedicationAdministrationMethod(

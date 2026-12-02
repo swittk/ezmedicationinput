@@ -80,7 +80,8 @@ import {
 import {
   cloneMethodCoding,
   isMedicationAdministrationMethod,
-  resolveMedicationAdministrationMethod
+  resolveMedicationAdministrationMethod,
+  resolveJoinedMedicationMethod
 } from "../method-lexicon";
 import {
   HpsgClauseContext,
@@ -297,19 +298,25 @@ export function directiveMarkerLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
 
 export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.method", (context, start) => {
-    const tokens = tokensAvailable(context, start, 1);
-    const token = tokens?.[0];
-    if (!tokens || !token) {
+    const single = tokensAvailable(context, start, 1);
+    const first = single?.[0];
+    if (!single || !first) {
       return [];
     }
+    if (methodTokenBelongsToScopedInstruction(context, first)) return [];
+    const following = context.tokens[start + 1];
+    const joined = resolveJoinedMedicationMethod(first, following, context.options);
+    const tokens = joined ? tokensAvailable(context, start, 2) : single;
+    if (!tokens) return [];
+    const token = joined ? tokens[1] : first;
     const verb = normalizeTokenLower(token);
-    if (methodTokenBelongsToScopedInstruction(context, token)) return [];
-    if (looksLikeLocaleMethodAuxiliary(context, start, verb) || looksLikeCoordinatedNoun(context, start, verb)) {
+    if (!joined && (looksLikeLocaleMethodAuxiliary(context, start, verb) ||
+        looksLikeCoordinatedNoun(context, start, verb))) {
       return [];
     }
-    const methodDefinition = resolveMedicationAdministrationMethod(verb, context.options);
+    const methodDefinition = joined ?? resolveMedicationAdministrationMethod(verb, context.options);
     if (!methodDefinition || isInstructionConditionActivity(context.tokens, start, methodDefinition, verb)) return [];
-    const headClass = sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd);
+    const headClass = sourceRangeAttachmentClass(context, first.sourceStart, token.sourceEnd);
     const routeOverride = methodDefinition.methodRouteOverride;
     const verbRouteHint = methodDefinition.verbRouteHint;
     const route = routeOverride

@@ -2912,6 +2912,9 @@
       "give"
     ]
   },
+  "joinedMethodAuxiliariesByLocale": {
+    "th": ["use"]
+  },
   "productMethodRealizations": {
     "apply": {
       "sunscreen": {
