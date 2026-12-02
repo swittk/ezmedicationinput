@@ -13,7 +13,7 @@ import {
 } from "./body-site-grammar";
 import { BODY_SITE_SOURCE_LEAD_PREFIXES, stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
-import { hasRouteMeaning } from "./lexer/meaning";
+import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning";
 import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd } from "./hpsg/rules/core-rules";
@@ -3803,8 +3803,7 @@ export function parseInstructionActionProgram(
       let previousRelation = -1;
       for (let next = relationIndex(parts, argumentStart, end, options); next >= 0;
           next = relationIndex(parts, next + 1, end, options)) {
-        if (relationHasSemanticClass(actionArgumentRelation(key(parts[next])), "locative") &&
-            codingFromSite(sourceFor(parts, next + 1, end, sourceText), options)) {
+        if (relationHasSemanticClass(actionArgumentRelation(key(parts[next])), "locative")) {
           // A registered procedural valence can select its material directly,
           // including a head whose lexical surface already incorporates WITH.
           // Its own selected anatomy remains a procedural target.
@@ -3816,8 +3815,20 @@ export function parseInstructionActionProgram(
             direct && (direct.role === AdviceArgumentRole.Substance || direct.role === AdviceArgumentRole.Material ||
               direct.role === AdviceArgumentRole.Object);
           if (material) {
-            end = next;
-            break;
+            const following = relationIndex(parts, next + 1, end, options);
+            const targetEnd = following >= 0 ? following : end;
+            const target = argumentFromParts(parts, next + 1, targetEnd, sourceText, undefined, options);
+            // The selected nominal ends before its next relation. Coordination
+            // and lexical site abbreviations retain their existing site owners.
+            let nominalStart = next + 1;
+            while (nominalStart < targetEnd && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[nominalStart]))) nominalStart++;
+            const abbreviation = getPrimarySiteMeaningCandidate(parts[nominalStart]);
+            const abbreviatedSite = abbreviation && codingFromSite(abbreviation.text +
+              (nominalStart + 1 < targetEnd ? " " + sourceFor(parts, nominalStart + 1, targetEnd, sourceText) : ""), options);
+            if (target?.role === AdviceArgumentRole.Site || abbreviatedSite) {
+              end = next;
+              break;
+            }
           }
         }
         previousRelation = next;

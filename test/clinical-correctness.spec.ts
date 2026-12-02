@@ -10511,3 +10511,43 @@ describe("coordinated calendar qualifiers on complete medication dose slots", ()
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("governed material before complete anatomical tails", () => {
+  const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    eventClock: { HS: "22:00", PC: "12:00" },
+    frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    { tail: "to right eye at bedtime BID", heads: ["Apply 1 drop", "Apply 1 drop after rinsing with saline"], body: "rinsing with saline" },
+    { tail: "to right eye after meals BID", heads: ["Apply 1 drop", "Apply 1 drop after rinsing with saline"], body: "rinsing with saline" },
+    { tail: "to right eye and left eye BID", heads: ["Apply 1 drop", "Apply 1 drop after rinsing with saline"], body: "rinsing with saline" },
+    ...["OS", "OU", "OD", "OS only"].map(site => ({ tail: "to " + site + " BID",
+      heads: ["Apply 1 drop", "Apply 1 drop after rinsing with saline"], body: "rinsing with saline" })),
+    ...["ก่อนนอน", "หลังอาหาร"].map(event => ({ tail: "ที่ตาขวา " + event + " วันละ 2 ครั้ง",
+      heads: ["หยอด 1 หยด", "หยอด 1 หยด หลังล้างด้วยน้ำสบู่"], body: "หลังล้างด้วยน้ำสบู่" }))
+  ])("retains the same medication regimen after preparation: $tail", ({ tail, heads, body }) => {
+    const source = heads[1] + " " + tail;
+    const reference = parseBatch(heads[0] + " " + tail), parsed = parseBatch(source);
+    const selected = (rows: FhirDosage[]) => rows.map(row => ({
+      site: row.site, route: row.route, dose: row.doseAndRate, timing: row.timing
+    }));
+    expect(reference.fhir.every(row => row.site?.text?.toLowerCase().includes("eye"))).toBe(true);
+    const expectedDue = nextDueDoses(reference.meta.canonical.course!, { ...query, limit: 4 });
+    expect(expectedDue.length).toBeGreaterThan(0);
+    const expectedSupply = calculateTotalUnits({ dosage: reference.meta.canonical.course!, ...query, durationValue: 2, durationUnit: "d" });
+    const original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(selected(rows)).toEqual(selected(reference.fhir));
+      for (const row of rows) for (const instruction of row.additionalInstruction ?? [])
+        expect(instruction.text?.trim()).not.toMatch(/\b(?:to|at)[.!]?$/iu);
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual(expectedDue);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: expectedSupply.totalUnits, unit: expectedSupply.unit });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain(body.toLowerCase());
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
