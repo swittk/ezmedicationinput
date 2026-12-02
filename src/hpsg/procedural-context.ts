@@ -10,6 +10,7 @@ import { guardHasMeasurement } from "./constructions";
 import { LexKind } from "../lexer/token-types";
 import { MEAL_TIMING_BY_RELATION, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
+import { isScheduleLead } from "./rules/timing-rules";
 
 const PROCEDURAL_FRAME_CACHE = new WeakMap<object, AdviceFrame[]>();
 
@@ -80,10 +81,11 @@ export function unownedDoseLexicalEnd(
     ? undefined : end;
 }
 
-/** Quantified heads and their already supported dose-led counterpart prove
- * the preceding medication without borrowing a procedure's material amount. */
-function hasQuantifiedAdministrationBefore(
-  context: HpsgClauseContext, frames: AdviceFrame[], before: number
+/** Quantified heads and their supported dose-led counterpart prove the
+ * preceding medication. A linked trailing procedure may also follow a
+ * cadence-only phase; neither proof borrows a selected procedure's arguments. */
+function hasAdministrationBefore(
+  context: HpsgClauseContext, frames: AdviceFrame[], before: number, allowSchedule = false
 ): boolean {
   if (frames.some(previous => {
     if (previous.span.end > before || previous.polarity === AdvicePolarity.Negate ||
@@ -95,6 +97,8 @@ function hasQuantifiedAdministrationBefore(
   const limit = boundary < 0 ? context.limit : Math.min(boundary, context.limit);
   for (let index = 0; index < limit; index += 1) {
     if (unownedDoseLexicalEnd(context, frames, index, limit) !== undefined) return true;
+    if (allowSchedule && !frames.some(frame => frame.span.start <= context.tokens[index].sourceStart &&
+        context.tokens[index].sourceEnd <= frame.span.end) && isScheduleLead(context, index)) return true;
   }
   return false;
 }
@@ -104,7 +108,7 @@ function undosedProcedureAfterMedication(
 ): boolean {
   return Boolean(frameActionDefinition(frame, context.options)?.procedural &&
     !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
-    hasQuantifiedAdministrationBefore(context, frames, Math.min(conditionStart, frame.span.start)));
+    hasAdministrationBefore(context, frames, Math.min(conditionStart, frame.span.start)));
 }
 
 const CONDITIONAL_ADVICE_CACHE = new WeakMap<object, Map<number, AdviceFrame[]>>();
@@ -384,7 +388,7 @@ export function sourceRangeAttachmentClass(
       if (previous && (previous.original === "," ||
           ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(previous)) ||
           coordinationConnectorKind(normalizeTokenLower(previous)) === "conjunction") &&
-          hasQuantifiedAdministrationBefore(context, frames, enclosing.span.start)) return "procedure";
+          hasAdministrationBefore(context, frames, enclosing.span.start, true)) return "procedure";
       // An explicit BEFORE/AFTER event link keeps the hygiene action local;
       // its following medication event owns its own dose or anatomical site.
       const link = context.tokens.findIndex(token => token.sourceStart >= enclosing!.span.end &&

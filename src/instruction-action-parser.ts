@@ -3120,19 +3120,22 @@ export function parseInstructionActions(
         end = index;
         break;
       }
-      // A complete selected site and a linked typed dose are separate events.
-      // Both registered site valences keep measured/material complements and
-      // opaque nominals, rather than splitting them at an arbitrary number.
-      if (startingMatch?.definition.procedural &&
-          (startingMatch.definition.argumentParser === "site-relation" ||
-           startingMatch.definition.argumentParser === "site") &&
-          (coordinationConnectorKind(currentKey) === "conjunction" || currentKey === "," ||
-           relationHasSemanticClass(resolveActionRelationSurface(currentKey), "temporal")) &&
-          explicitDoseLexicalEnd(parts, index + 1, options) !== undefined &&
-          index > argumentStart && codingFromSite(sourceText.slice(
-            parts[argumentStart].sourceStart, parts[index].sourceStart).trim(), options)) {
-        end = index;
-        break;
+      // A typed dose after a temporal governor supplies its own administration
+      // event. The procedure keeps its complete selected head and arguments.
+      // Plain nominal coordination still requires the existing resolved site.
+      if (startingMatch?.definition.procedural) {
+        const temporalLink = relationHasSemanticClass(resolveActionRelationSurface(currentKey), "temporal");
+        if ((temporalLink ||
+             (startingMatch.definition.argumentParser === "site-relation" ||
+              startingMatch.definition.argumentParser === "site") &&
+              (coordinationConnectorKind(currentKey) === "conjunction" || currentKey === ",")) &&
+            explicitDoseLexicalEnd(parts, index + 1, options) !== undefined &&
+            (temporalLink ? !durationArgumentAt(parts, index + 1, parts.length, sourceText, 0) :
+              index > argumentStart && codingFromSite(sourceText.slice(
+                parts[argumentStart].sourceStart, parts[index].sourceStart).trim(), options))) {
+          end = index;
+          break;
+        }
       }
       if (ACTION_SEQUENCE_MARKERS.has(currentKey)) {
         const previousKey = key(parts.slice(index - 1, index)[0]);
