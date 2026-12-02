@@ -334,7 +334,8 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   const rendered = adapter?.directTime?.(c.time, c.selectedTime, relation, c.locale);
   const text = rendered ?? (relation
     ? joinLocalizedTokens(c.locale, [localizeAdviceRelation(relation, c.locale, "temporal") ?? relation, c.time])
-    : c.time);
+    : c.selectedTime?.conceptId === "after-first-administration" && c.selectedTime.quantity?.value !== undefined
+      ? c.selectedTime.text || c.time : c.time);
   if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
   return text;
 }
@@ -549,6 +550,10 @@ function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | un
 }
 
 function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
+  if (!relation && selected?.conceptId === "after-first-administration" && selected.quantity?.value !== undefined) {
+    const anchor = localizedValue(selected.i18n, locale);
+    return anchor ? time + " " + anchor : selected.text || time;
+  }
   const authoredWeekday = selected && (relation === undefined || relation === AdviceRelation.On) && localizedValue(selected.i18n, locale) === undefined
     ? localizedWeekdayArgument(selected.text, "en") : undefined;
   if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
@@ -725,6 +730,10 @@ function renderThaiRelationDuration(c: InstructionActionRealizationInput): strin
 }
 
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
+  if (!relation && selected?.conceptId === "after-first-administration" && selected.quantity?.value !== undefined) {
+    const anchor = localizedValue(selected.i18n, locale);
+    return anchor ? anchor + thaiAsciiSeparated(time) : selected.text || time;
+  }
   const authoredWeekday = selected && (relation === undefined || relation === AdviceRelation.On) && localizedValue(selected.i18n, locale) === undefined
     ? localizedWeekdayArgument(selected.text, "th") : undefined;
   if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))

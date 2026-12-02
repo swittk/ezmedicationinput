@@ -9308,3 +9308,51 @@ describe("selected withholding sense follows complete medication target proof", 
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("selected exact amount before the first-dose anchor", () => {
+  it.each([
+    "Take 2 tablets once, then take 1 tablet 7 days after the first dose.",
+    "Take 2 tablets once. Take another 1 tablet 7 days after the first dose."
+  ])("keeps one relative follow-up with no fabricated course for %s", (source) => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(rows[0].timing?.repeat?.boundsDuration).toBeUndefined();
+      const second = course.stages[0].administrations[0].syntax?.instructionGraph?.actions
+        .find((action) => action.sourceText.includes("7 days after the first dose"));
+      expect(second?.args).toEqual([
+        expect.objectContaining({
+          role: AdviceArgumentRole.Time, conceptId: "after-first-administration",
+          text: "7 days after the first dose", quantity: { value: 7, unit: "d" }
+        }),
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" } })
+      ]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/1 tablet 7 days after the first (?:dose|administration)/u);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("หลังครั้งแรก 7 วัน");
+      expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 }))
+        .toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps an explicitly authored course duration with a meal anchor", () => {
+    const parsed = parseBatch("Take 1 tablet daily for 7 days after breakfast");
+    expect(parsed.fhir[0]?.timing?.repeat?.boundsDuration).toMatchObject({ value: 7, code: "d" });
+    expect(parsed.fhir[0]?.timing?.repeat?.when).toContain("PCM");
+  });
+
+  it("retains a previously unresolved lower bound as authored source", () => {
+    const source = "Take 2 tablets once. Take another 1 tablet at least 1 week after the first dose.";
+    const parsed = parseBatch(source);
+    expect(parsed.input).toBe(source);
+    expect(parsed.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? [])
+      .some(action => action.args.some(arg => arg.conceptId === "after-first-administration" && arg.quantity)))
+      .toBe(false);
+    expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" })).toContain("at least 1 week");
+  });
+});

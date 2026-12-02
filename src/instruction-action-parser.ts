@@ -71,6 +71,7 @@ import {
   MEDICATION_OBJECT_FILLERS,
   MEDICATION_OBJECT_MODIFIERS,
   INSTRUCTION_DURATION_UNITS,
+  OCCURRENCE_COUNT_MODIFIERS,
   PRN_LEADS,
   RANGE_CONNECTORS,
   doseRangeNumberAt,
@@ -1252,7 +1253,12 @@ interface ActionArgumentParseContext {
   duration?: AdviceArgument;
   separableParticleIndex?: number;
 }
-interface ParsedActionArguments { args: AdviceArgument[]; semanticEnd?: number; tailRelationIndex?: number; }
+interface ParsedActionArguments {
+  args: AdviceArgument[];
+  semanticEnd?: number;
+  tailRelationIndex?: number;
+  ownsFrameRelation?: true;
+}
 type ActionArgumentParser = (context: ActionArgumentParseContext) => ParsedActionArguments;
 function unresolvedObjectArgument(argument: AdviceArgument): boolean {
   return argument.role === AdviceArgumentRole.Object && !argument.conceptId &&
@@ -1270,6 +1276,27 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     parts, argumentStart, segmentEnd, input, options, relIndex
   );
   if (qualifiedSite) return { args: [qualifiedSite] };
+  // The measured Time owns both the exact interval and its registered anchor.
+  const amount = c.amount?.span;
+  if (relation === AdviceRelation.After && relIndex > argumentStart && relationTargetEnd === segmentEnd &&
+      amount && duration?.span && duration.quantity?.value !== undefined && !duration.quantity.comparator &&
+      !duration.relation && duration.span.end === offset + parts[relIndex - 1].sourceEnd) {
+    const durationStart = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
+    const doseStart = OCCURRENCE_COUNT_MODIFIERS.has(key(parts[argumentStart])) ? argumentStart + 1 : argumentStart;
+    if (durationStart !== undefined && durationStart > doseStart &&
+        amount.start === offset + parts[doseStart].sourceStart &&
+        amount.end === offset + parts[durationStart - 1].sourceEnd) {
+      const end = semanticArgumentBounds(parts, relIndex, segmentEnd).endExclusive;
+      let anchor = key(parts[relIndex]);
+      for (let index = relIndex + 1; index < end; index++) anchor += " " + key(parts[index]);
+      const time = internalArgument(anchor, sourceFor(parts, durationStart, end, input), options);
+      if (time?.role === AdviceArgumentRole.Time && time.conceptId === "after-first-administration") {
+        time.span = rangeFor(parts, durationStart, end, offset);
+        time.quantity = duration.quantity;
+        return { args: [time], ownsFrameRelation: true };
+      }
+    }
+  }
   // This valence owns one nominal complement. An unparsed negative tail must
   // remain source-backed rather than inherit the recognized action's coverage.
   const semanticEnd = relationTargetEnd < segmentEnd &&
@@ -2500,7 +2527,7 @@ function buildActionFrame(
     relationTimes.some(arg => arg.relation !== relationTimes[0].relation);
   // Each later temporal daughter retains its own governor. It cannot replace
   // the relation already selected for the head's first complement.
-  const frameRelation = coordinatedActivities || parsed.tailRelationIndex === relIndex ? undefined
+  const frameRelation = coordinatedActivities || parsed.ownsFrameRelation || parsed.tailRelationIndex === relIndex ? undefined
     : relation ?? secondaryActivityRelation;
   if (definition.argumentParser === "preposed-duration" &&
       !args.some((arg) => arg.role === AdviceArgumentRole.Duration)) {
