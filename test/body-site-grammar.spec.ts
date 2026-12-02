@@ -993,3 +993,38 @@ describe("shared-head complementary anatomical sites", () => {
     expect(parsed.input).toBe(source);
   });
 });
+
+describe("registered bilateral identity before provider realization", () => {
+  it.each([
+    ["left and right eye", "40638003"],
+    ["right and left ear", "34338003"],
+    ["left and right knee", "36701003"],
+    ["left and right index finger",
+      bodySitePublic.buildSnomedBodySiteLateralityPostcoordinationCode(
+        "83738005", bodySitePublic.SNOMED_CT_BILATERAL_QUALIFIER_CODE)]
+  ])("keeps the semantic identity of %s when laterality wording changes", (text, code) => {
+    const original = getInstructionActionLocaleAdapter("en");
+    registerInstructionActionLocaleAdapter({ ...original,
+      bodySiteLaterality: (head, side) => side === "both"
+        ? "right and left " + head : original.bodySiteLaterality?.(head, side)
+    });
+    try {
+      const resolved = resolveBodySitePhrase(text)!;
+      expect(resolved.coding?.code).toBe(code);
+      expect(resolved.lookupCanonical).toBe(text);
+      expect(bodySitePublic.getBodySiteAdministrationTargetCount({
+        text: resolved.displayText, coding: resolved.coding
+      })).toBe(2);
+      const source = { site: { text }, doseAndRate: [{ doseQuantity: { value: 1, unit: "pump" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: "d" as const } } };
+      const before = JSON.stringify(source);
+      const native = bodySitePublic.importCanonicalCourse(source);
+      const projected = bodySitePublic.projectCanonicalCourse(native);
+      for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+        expect(bodySitePublic.calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+          from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(4);
+      }
+      expect(JSON.stringify(source)).toBe(before);
+    } finally { registerInstructionActionLocaleAdapter(original); }
+  });
+});

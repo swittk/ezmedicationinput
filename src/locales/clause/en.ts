@@ -697,29 +697,35 @@ interface RenderedBodySite {
   wordingCoding?: FhirCoding;
 }
 
+interface RenderedSpatialSite extends RenderedBodySite {
+  targetText?: string;
+  /** Complete target wording resolved once by the spatial renderer. */
+  targetObjectText?: string;
+}
+
 function renderSpatialSiteEnglish(
   relation: BodySiteSpatialRelation | undefined,
   grammar: RouteGrammar,
   targetCount: number | undefined,
   words: CourseLanguage
-): RenderedBodySite | undefined {
-  if (!relation?.relationText) {
-    return relation?.sourceText ? { text: relation.sourceText } : undefined;
-  }
+): RenderedSpatialSite | undefined {
+  if (!relation) return undefined;
   const rawTarget = resolveBodySiteSpatialTargetText(relation);
   if (!rawTarget) {
     return relation.sourceText ? { text: relation.sourceText } : undefined;
   }
   const resolvedTarget = resolveBodySitePhrase(rawTarget);
+  const targetObjectText = resolvedTarget?.englishObjectText ?? resolvedTarget?.displayText ?? rawTarget;
   let target = resolvedTarget?.englishObjectText ??
     `the ${rawTarget.charAt(0).toLowerCase()}${rawTarget.slice(1)}`;
   if (targetCount !== undefined && targetCount > 1 && targetCount !== resolvedTarget?.definition?.administrationTargetCount)
     target += " (" + words.applicationSites(targetCount) + ")";
-  const realization = getBodySiteRelationRealization(relation.relationText, "en");
-  if (!realization) return relation.sourceText ? { text: relation.sourceText } : undefined;
+  const realization = relation.relationText && getBodySiteRelationRealization(relation.relationText, "en");
+  if (!realization) return relation.sourceText
+    ? { text: relation.sourceText, targetText: rawTarget, targetObjectText } : undefined;
   const wordingCoding = resolvedTarget?.coding;
   if (realization.strategy === "prefix") {
-    return { text: `${realization.surface} ${target}`, wordingCoding };
+    return { text: `${realization.surface} ${target}`, wordingCoding, targetText: rawTarget, targetObjectText };
   }
   if (realization.strategy === "partitive") {
     const head = realization.article === "none"
@@ -727,15 +733,15 @@ function renderSpatialSiteEnglish(
       : `the ${realization.surface}`;
     const nominal = `${head} of ${target}`;
     return { text: `${grammar.sitePreposition ?? "at"} ${nominal}`.trim(),
-      modifierText: `at ${nominal}`, wordingCoding };
+      modifierText: `at ${nominal}`, wordingCoding, targetText: rawTarget, targetObjectText };
   }
-  return { text: `${target} ${realization.surface}`, wordingCoding };
+  return { text: `${target} ${realization.surface}`, wordingCoding, targetText: rawTarget, targetObjectText };
 }
 
 /** Complete authored wording stays intact; an omitted coded site remains visible. */
 function realizeGeneratedPrnReasonEnglish(
   reason: CanonicalPrnReasonExpr, localizedText: string | undefined,
-  renderedSiteText?: string, renderedSiteCoding?: FhirCoding, locale = "en"
+  locale = "en", continuingSite?: RenderedBodySite
 ): string | undefined {
   const coding = reason.coding;
   const system = coding?.system ?? SNOMED_SYSTEM;
@@ -774,9 +780,12 @@ function realizeGeneratedPrnReasonEnglish(
       if (target && lead) site = `${lead} ${target}`;
     }
   }
-  if (!site && findingSite && !(renderedSiteText && bodySiteWordingIncludesTarget(
-    renderedSiteText, { system: SNOMED_SYSTEM, code: findingSite.siteCode }, renderedSiteCoding
-  ))) {
+  // A normalized long clause can complete the reason with its immediately
+  // following site phrase. Share only the same recognized anatomy, never an
+  // independently authored reason relation or a broader/finer coded location.
+  const continuedAtFindingSite = !spatial && continuingSite?.wordingCoding?.code === findingSite?.siteCode &&
+    (continuingSite?.wordingCoding?.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM;
+  if (!site && findingSite && !continuedAtFindingSite) {
     const target = getBodySiteText({ system: SNOMED_SYSTEM, code: findingSite.siteCode });
     if (target) site = `at ${target}`;
   }
@@ -814,14 +823,13 @@ function formatSite(
   let text = clause.site?.text?.trim();
   let resolvedSite = text ? resolveBodySitePhrase(text) : undefined;
   const spatial = clause.site?.spatialRelation;
-  const targetText = (spatial ? resolveBodySiteSpatialTargetText(spatial) : undefined)?.trim();
   const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar, clause.site?.administrationTargetCount, words);
+  const targetText = renderedSpatialSite?.targetText;
   const spatialSite = renderedSpatialSite?.text;
   const visibleSite = (resolvedSite?.englishObjectText ?? resolvedSite?.displayText ?? text)?.toLowerCase();
-  const resolvedTarget = spatialSite && targetText ? resolveBodySitePhrase(targetText) : undefined;
   // Compare the same complete wording form on both sides, never supplied codes.
-  const sameTarget = targetText && visibleSite ===
-    (resolvedTarget?.englishObjectText ?? resolvedTarget?.displayText ?? targetText).toLowerCase();
+  const sameTarget = renderedSpatialSite?.targetObjectText &&
+    visibleSite === renderedSpatialSite.targetObjectText.toLowerCase();
   if (!text || sameTarget || spatialSite && text.toLowerCase() === spatialSite.toLowerCase()) {
     if (spatialSite) {
       return { text: appendSiteRestrictionsEnglish(clause, spatialSite), wordingCoding: renderedSpatialSite?.wordingCoding };
@@ -861,8 +869,11 @@ function formatSite(
   let noun = perTargetNoun ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
   if (perTargetNoun && resolvedSite?.nominalModifiers?.length) noun += " " + resolvedSite.nominalModifiers.join(" ");
   const count = clause.site?.administrationTargetCount;
+  const needsPerTargetQualifier = perTargetDose && !perTargetNoun && count !== undefined && count > 1;
   if (count !== undefined && count > 1 && count !== resolvedSite?.definition?.administrationTargetCount)
-    noun += " (" + (perTargetDose && !perTargetNoun ? "per administration target; " : "") + words.applicationSites(count) + ")";
+    noun += " (" + (needsPerTargetQualifier ? "per administration target; " : "") + words.applicationSites(count) + ")";
+  else if (needsPerTargetQualifier)
+    noun += " (per administration target)";
   // A broader authored site and an independent spatial target both contribute
   // to the phrase. Already complete source wording owns the same target once.
   const renderedResolvedSpatialSite = renderSpatialSiteEnglish(
@@ -1022,9 +1033,9 @@ function shouldSuppressRoutePhrase(
 
 function realizeTriggeredPrnReasonEnglish(
   reason: CanonicalPrnReasonExpr, localizedText: string | undefined,
-  renderedSiteText?: string, renderedSiteCoding?: FhirCoding, locale = "en"
+  locale = "en", continuingSite?: RenderedBodySite
 ): string | undefined {
-  const text = realizeGeneratedPrnReasonEnglish(reason, localizedText, renderedSiteText, renderedSiteCoding, locale);
+  const text = realizeGeneratedPrnReasonEnglish(reason, localizedText, locale, continuingSite);
   if (reason.triggerPhase === "onset")
     return text ? "at onset of " + text : "as needed (onset reason needs review)";
   return text ? "as needed for " + text : undefined;
@@ -1179,7 +1190,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
       : clause.prn.reason?.triggerPhase === "onset";
     const reason = getLocalizedCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons, locale, undefined,
       (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
-        item, text, sitePart, renderedSite?.wordingCoding, locale));
+        item, text, locale));
     if (reason) {
       parts.push(hasOnset ? reason : `PRN ${reason}`);
     } else {
@@ -1292,12 +1303,34 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const administrationDurationPart = describeAdministrationDuration(schedule, false, words, ENGLISH_DURATION_WORDING);
   const durationPart = describeDuration(schedule, words, ENGLISH_DURATION_WORDING);
   const occurrenceCapPart = describeOccurrenceCapEnglish(schedule);
+  const graphRepresentsDose = preparationSuppliesDose || instructionGraphMatchesDose(clause);
+  const graphSourceMatchesLocale = !clause.instructionGraph?.sourceLocale ||
+    baseLanguageTag(clause.instructionGraph.sourceLocale) === baseLanguageTag(locale);
+  const primaryGraphAction = roundTrip
+    ? instructionGraphRoundTripPrimaryAction(clause)
+    : undefined;
+  // If whole-source replay is unavailable in this locale, an action's partial
+  // source cannot stand in for its independently structured cadence.
+  const needsCurrentPrimary = Boolean(primaryGraphAction && (
+    !graphSourceMatchesLocale || !primaryGraphAction.sourceText.trim() || clause.sourceProjectionVerified === false ||
+    schedule.clockWindow ||
+    !graphRepresentsDose && instructionGraphSourceConflictsWithDose(clause, options)
+  ));
+  const richPrimaryGraphAction = !roundTrip || !primaryGraphAction
+    ? instructionGraphRichPrimaryAction(clause)
+    : needsCurrentPrimary ? primaryGraphAction : undefined;
+  const richPrimaryCoverage = richPrimaryGraphAction && clause.schedule?.when?.length === 1
+    ? { singleScheduledEvent: false } : undefined;
+  const richPrimaryGraphText = richPrimaryGraphAction
+    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options, richPrimaryCoverage)
+    : undefined;
+  const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   const hasOnset = clause.prn?.reasons?.length
     ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
     : clause.prn?.reason?.triggerPhase === "onset";
   const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, locale, undefined,
     (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
-        item, text, sitePart, renderedSite?.wordingCoding, locale));
+        item, text, locale, !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined));
   const asNeededPart = clause.prn?.enabled
     ? hasOnset ? reason : reason ? `as needed for ${reason}` : "as needed"
     : undefined;
@@ -1332,28 +1365,6 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     segments.push(sitePart);
   }
   const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
-  const graphRepresentsDose = preparationSuppliesDose || instructionGraphMatchesDose(clause);
-  const graphSourceMatchesLocale = !clause.instructionGraph?.sourceLocale ||
-    baseLanguageTag(clause.instructionGraph.sourceLocale) === baseLanguageTag(locale);
-  const primaryGraphAction = roundTrip
-    ? instructionGraphRoundTripPrimaryAction(clause)
-    : undefined;
-  // If whole-source replay is unavailable in this locale, an action's partial
-  // source cannot stand in for its independently structured cadence.
-  const needsCurrentPrimary = Boolean(primaryGraphAction && (
-    !graphSourceMatchesLocale || !primaryGraphAction.sourceText.trim() || clause.sourceProjectionVerified === false ||
-    schedule.clockWindow ||
-    !graphRepresentsDose && instructionGraphSourceConflictsWithDose(clause, options)
-  ));
-  const richPrimaryGraphAction = !roundTrip || !primaryGraphAction
-    ? instructionGraphRichPrimaryAction(clause)
-    : needsCurrentPrimary ? primaryGraphAction : undefined;
-  const richPrimaryCoverage = richPrimaryGraphAction && clause.schedule?.when?.length === 1
-    ? { singleScheduledEvent: false } : undefined;
-  const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options, richPrimaryCoverage)
-    : undefined;
-  const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   const graphRegimenTail = richPrimaryGraphText && richPrimaryGraphAction
     ? richGraphAdministrationTail(clause, richPrimaryGraphAction, timingParts, {
         route: routePart, frequencyWithoutEvent: frequencyPart,

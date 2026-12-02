@@ -62,6 +62,32 @@ export function getSuggestLocaleAdapter(locale: string): SuggestLocaleAdapter {
   return ADAPTERS.get(key) ?? ADAPTERS.get("generic")!;
 }
 
+/** An unregistered locale shares the English clock fallback. A registered
+ * provider owns its absent or declining capability without augmentation. */
+export function directLocaleTimeSuggestions(locale: string, input: string, limit: number): string[] | undefined {
+  const key = baseLanguageTag(locale) ?? locale.toLowerCase();
+  const adapter = ADAPTERS.get(key) ?? ADAPTERS.get("en")!;
+  return adapter.directTimeSuggestions?.(input, limit);
+}
+
+/** Dispatch provider completion without constructing stock vocabulary for an
+ * unrelated input. Stock combined hooks already include their unchanged legacy
+ * matcher; a provider's independent legacy override remains a real fallback. */
+export function completeLocalePrnSuggestions(
+  adapter: SuggestLocaleAdapter, input: string,
+  reasons: (locale?: string) => string[], limit: number
+): string[] | undefined {
+  if (adapter.completePrn) {
+    const result = adapter.completePrn(input, reasons, limit);
+    if (result?.length) return result;
+    const stock = adapter.completePrn === EN_ADAPTER.completePrn ? EN_ADAPTER
+      : adapter.completePrn === TH_ADAPTER.completePrn ? TH_ADAPTER : undefined;
+    if (stock && adapter.directPrnCompletion === stock.directPrnCompletion &&
+        adapter.prnReasonLocale === stock.prnReasonLocale) return result;
+  }
+  return adapter.directPrnCompletion(input, reasons(adapter.prnReasonLocale?.(input)), limit);
+}
+
 const ASCII_ONLY = /^[\u0000-\u007F]*$/u;
 const THAI_SCRIPT = /[\u0E00-\u0E7F]/u;
 
@@ -189,7 +215,7 @@ const EN_ADAPTER: SuggestLocaleAdapter = {
   },
   completePrn(input, reasons, limit) {
     const match = englishPrnLead(input);
-    return match ? completeEnglishPrn(match, reasons("en"), limit) : undefined;
+    return match ? completeEnglishPrn(match, reasons(), limit) : undefined;
   },
   directPrnCompletion(input, reasons, limit) {
     const match = englishPrnLead(input);

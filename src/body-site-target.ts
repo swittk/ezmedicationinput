@@ -138,6 +138,27 @@ for (const code of Object.keys(BODY_SITE_REFINEMENTS)) {
     UNILATERAL_SITE_CODES.set((definition.unqualified ?? definition.broader) + "\0" + definition.lateralityCode, code);
 }
 
+const REGISTERED_BILATERAL_DEFINITIONS = new Map<string, BodySiteDefinition>();
+for (const key of Object.keys(DEFAULT_BODY_SITE_SNOMED)) {
+  const definition = DEFAULT_BODY_SITE_SNOMED[key];
+  const coding = definition.coding;
+  if (!coding?.code) continue;
+  const identity = bodySiteSelectionIdentity(definition);
+  const headCode = identity?.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE
+    ? identity.siteCode : definition.administrationTargetCount === 2 ? coding.code : undefined;
+  if (headCode) REGISTERED_BILATERAL_DEFINITIONS.set(
+    (coding.system ?? SNOMED_SYSTEM) + "\0" + headCode, definition);
+}
+
+/** Select paired anatomy from registered identity; provider wording is not a lookup key. */
+export function registeredBilateralBodySiteDefinition(
+  coding: BodySiteCode | undefined
+): BodySiteDefinition | undefined {
+  return coding?.code
+    ? REGISTERED_BILATERAL_DEFINITIONS.get((coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code)
+    : undefined;
+}
+
 /** Split a typed bilateral administration only when a selective adjunct requires it. */
 export function bilateralBodySiteTargets(site: CanonicalSiteExpr): CanonicalSiteExpr[] | undefined {
   const identity = bodySiteSelectionIdentity(site);

@@ -484,18 +484,18 @@ describe("reviewf0fd complete clinical wording", () => {
   });
 
   it.each([
-    ["left knee", "82169009", "82169009", "below the left knee", "severe pain", "below"],
-    ["left knee", "82169009", "82169009", "to the left knee", "severe pain", undefined],
-    ["left heel", "723606006", "22335008", "to the left heel", "severe pain", undefined],
+    ["left knee", "82169009", "82169009", "below the left knee", "severe pain", "below", "severe pain at left knee"],
+    ["left knee", "82169009", "82169009", "to the left knee", "severe pain", undefined, "severe pain at left knee"],
+    ["left heel", "723606006", "22335008", "to the left heel", "severe pain at left foot", undefined],
     ["foot", "56459004", "22335008", "to the foot", "severe pain at left foot", undefined],
     ["right foot", "7769000", "22335008", "to the right foot", "severe pain at left foot", undefined],
     ["left foot", "22335008", "723606006", "to the left foot", "severe pain at left heel", undefined],
     ["left arm", "368208006", "82169009", "to the left arm", "severe pain at left knee", undefined],
     ["clinician-marked area beside the ear", "181178004", "181178004", "clinician-marked area beside the ear", "severe pain at ear canal", undefined],
     ["clinician-marked area", "731077003", "731077003", "clinician-marked area", "severe pain at back of hand", undefined],
-    ["back of hand", "731077003", "731077003", "to the back of the hand", "severe pain", undefined],
-    ["ear canal", "181178004", "181178004", "ear canal", "severe pain", undefined]
-  ] as const)("composes the rendered %s site with coded PRN anatomy %s (%s)", (siteText, siteCode, findingCode, sitePhrase, expectedReason, relationText) => {
+    ["back of hand", "731077003", "731077003", "to the back of the hand", "severe pain", undefined, "severe pain at back of hand"],
+    ["ear canal", "181178004", "181178004", "in the ear canal", "severe pain", undefined, "severe pain at ear canal"]
+  ] as const)("composes the rendered %s site with coded PRN anatomy %s (%s)", (siteText, siteCode, findingCode, sitePhrase, longReason, relationText, shortReason) => {
     const site = { concept: {
       text: siteText, coding: [{ system: SNOMED, code: siteCode }],
       ...(relationText ? { extension: [buildBodySiteSpatialRelationExtension({
@@ -511,8 +511,10 @@ describe("reviewf0fd complete clinical wording", () => {
     for (const input of views(source)) {
       for (const style of ["short", "long"] as const) {
         const text = normalized(input, "en", style);
+        const expectedReason = style === "short" ? shortReason ?? longReason : longReason;
         expect(text).toContain(expectedReason);
         expect(text.split(sitePhrase)).toHaveLength(2);
+        if (style === "short") expect(text.split("PRN ")[1]).toBe(expectedReason);
         if (expectedReason === "severe pain") expect(text).not.toContain("severe pain at ");
       }
       const projected = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
@@ -723,6 +725,13 @@ describe("independent imported wording and schedule restrictions", () => {
         expect(th).toContain("07:00"); expect(th).toContain("09:00");
         expect(en).toContain("07:00"); expect(en).toContain("09:00");
         if (cadence !== "daily") { expect(th).not.toContain("ทุกวัน"); expect(en).not.toContain("each day"); }
+        if (cadence === "weekly") {
+          expect(en).toMatch(/\bMon(?:day)?\b/i);
+          expect(th).toContain("จันทร์");
+        } else if (cadence === "window-only") {
+          expect(en).not.toMatch(/\b(?:Mon(?:day)?|daily|weekly|per day|per week)\b/i);
+          expect(th).not.toMatch(/จันทร์|วันละครั้ง|สัปดาห์ละครั้ง/);
+        }
       }
       if (cadence === "daily") {
         expect(normalized(input, "th")).toContain("วันละครั้ง");
@@ -1047,13 +1056,15 @@ describe("composition F7 coordinated warnings and clause replay", () => {
 
 describe("composition F7 replay and sequence controls", () => {
   it.each([
-    "Take 1 tablet daily; do not crush, then do not chew",
-    "รับประทาน 1 เม็ด วันละครั้ง ห้ามเคี้ยว จากนั้นห้ามบด",
-  ])("preserves an explicitly authored warning sequence: %s", source => {
+    { source: "Take 1 tablet daily; do not crush, then do not chew",
+      en: "Do not crush; then do not chew", th: "ห้ามบด จากนั้นห้ามเคี้ยว" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง ห้ามเคี้ยว จากนั้นห้ามบด",
+      en: "Do not chew; then do not crush", th: "ห้ามเคี้ยว จากนั้นห้ามบด" },
+  ])("preserves an explicitly authored warning sequence: $source", ({ source, en, th }) => {
     const parsed = parseSig(source);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
-      expect(normalized(input)).toMatch(/then/i);
-      expect(normalized(input, "th")).toContain("จากนั้น");
+      expect(normalized(input)).toContain(en);
+      expect(normalized(input, "th")).toContain(th);
     }
   });
   it("preserves authored single-clause Thai roundtrip", () => {
@@ -1942,16 +1953,17 @@ describe("resolved PRN sites before boundary and ellipsis", () => {
 
 describe("connectorless PRN existing partial and resolved sites", () => {
   it.each([
-    ["1 tab po prn pain behind left ear", "89644007", "22253000:363698007=89644007"],
-    ["1 tab po เมื่อปวดเข่าซ้าย", undefined, "22253000"],
-    ["1 tab po เมื่อคันหูซ้าย", "89644007", "418363000:363698007=89644007"]
-  ])("retains the existing connectorless interpretation in %s", (source, siteCode, reasonCode) => {
+    ["1 tab po prn pain behind left ear", "89644007", "22253000:363698007=89644007", "pain behind left ear"],
+    ["1 tab po เมื่อปวดเข่าซ้าย", undefined, "22253000", "ปวดเข่าซ้าย"],
+    ["1 tab po เมื่อคันหูซ้าย", "89644007", "418363000:363698007=89644007", "คันหูซ้าย"]
+  ])("retains the existing connectorless interpretation in %s", (source, siteCode, reasonCode, authoredReason) => {
     const request = parseClauseState(source).prnReasonLookupRequest!;
+    expect(request.sourceText).toBe(authoredReason);
     expect(request.locativeSiteCoding?.code).toBe(siteCode);
     const parsed = parseSig(source);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const reason = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0];
-      expect(reason.text).toBe(request.sourceText);
+      expect(reason.text).toBe(authoredReason);
       expect(reason.coding![0].code).toBe(reasonCode);
     }
   });
@@ -2233,5 +2245,68 @@ describe("complete registered anatomical features after articles", () => {
     expect(opaque.features).toMatchObject({ kind: "locative", target: { kind: "nominal", text: "the unfamiliar left eyelid" } });
     expect(opaque.spatialRelation).toMatchObject({ targetText: "the unfamiliar left eyelid", sourceText: "under the unfamiliar left eyelid" });
     expect(opaque.spatialRelation?.targetCoding).toBeUndefined();
+  });
+});
+
+describe("independent finding-site and administration-target scope", () => {
+  it.each([
+    { text: "pain", reasonSite: "82169009", application: "left knee", expected: "pain at left knee", longReason: "pain" },
+    { text: "severe pain", reasonSite: "82169009", application: "left knee", expected: "severe pain at left knee", longReason: "severe pain" },
+    { text: "pain", reasonSite: "82169009", application: "right knee", expected: "pain at left knee", longReason: "pain at left knee" },
+    { text: "pain at left knee", reasonSite: "82169009", application: "left knee", expected: "pain at left knee", longReason: "pain at left knee" },
+    { text: "severe left heel pain", reasonSite: "22335008", application: "left foot", expected: "severe left heel pain", longReason: "severe left heel pain" }
+  ])("keeps reason-owned anatomy beside $application for $text", fixture => {
+    const reason = { text: fixture.text, coding: [{ system: SNOMED,
+      code: "22253000:363698007=" + fixture.reasonSite }] };
+    const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      site: { concept: { text: fixture.application } }, asNeededFor: [reason] });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      expect(normalized(input, "en", "short")).toContain("PRN " + fixture.expected);
+      expect(normalized(input, "en")).toContain("as needed for " + fixture.longReason + " to the " + fixture.application);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "roundtrip" }))
+        .toContain("as needed for " + fixture.expected);
+      const part = normalized(input, "en", "short").split("PRN ")[1];
+      expect(part).toBe(fixture.expected);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it("keeps reason-owned anatomy when the site is an earlier direct object", () => {
+    const reason = { text: "itch", coding: [{ system: SNOMED, code: "418363000:363698007=82169009" }] };
+    const source = wire({ method: { text: "Wash" }, site: { concept: { text: "left knee" } },
+      asNeededFor: [reason] });
+    for (const input of views(source)) {
+      expect(normalized(input)).toBe("Wash the left knee as needed for itch at left knee.");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0]).toEqual(reason);
+    }
+  });
+
+  it.each([
+    { site: "both heels", unit: "pump", scope: true, total: 4 },
+    { site: "both soles", unit: "pump", scope: true, total: 4 },
+    { site: "both heels", unit: "g", scope: false, total: 2 },
+    { site: "both nostrils", unit: "pump", scope: false, total: 4 }
+  ])("retains one $unit per target at $site when its catalog already knows the count", fixture => {
+    const quantity = { value: 1, unit: fixture.unit };
+    const source = wire({ doseAndRate: [{ doseQuantity: quantity }],
+      site: { concept: { text: fixture.site } },
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const style of ["short", "long"] as const) {
+        const text = normalized(input, "en", style);
+        expect(text).toContain("1 " + fixture.unit);
+        expect(text.includes("per administration target")).toBe(fixture.scope);
+        if (fixture.scope) expect(text).toContain(fixture.site + " (per administration target)");
+        if (fixture.site === "both nostrils") expect(text).toContain("each nostril");
+        expect(text).not.toContain("across 2 sites");
+      }
+      expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(fixture.total);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].doseAndRate![0].doseQuantity).toEqual(quantity);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
   });
 });

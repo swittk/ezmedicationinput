@@ -878,3 +878,63 @@ describe("review73ba mixed-language PRN completion", () => {
     expect(calls).toEqual(["th"]);
   });
 });
+
+describe("combined and legacy PRN provider fallback", () => {
+  it.each([undefined, [] as string[]])("uses the selected legacy hook when combined completion declines with %s", declined => {
+    const original = getSuggestLocaleAdapter("en");
+    const calls: string[] = [];
+    try {
+      registerSuggestLocaleAdapter({ ...original,
+        completePrn(input) { calls.push("combined"); return input === "hospital lead" ? ["hospital completion"] : declined; },
+        directPrnCompletion(input, reasons, limit) {
+          calls.push("legacy"); return original.directPrnCompletion(input, reasons, limit);
+        }
+      });
+      expect(suggestSig("Take 1 tablet as needed for pa", { locale: "en", limit: 1 }))
+        .toEqual(["Take 1 tablet as needed for pain"]);
+      expect(calls).toEqual(["combined", "legacy"]);
+      calls.length = 0;
+      expect(suggestSig("hospital lead", { locale: "en", limit: 1 })).toEqual(["hospital completion"]);
+      expect(calls).toEqual(["combined"]);
+    } finally { registerSuggestLocaleAdapter(original); }
+  });
+
+  it("does not let a reused stock combined hook bypass an overridden legacy provider", () => {
+    const original = getSuggestLocaleAdapter("qv");
+    let calls = 0;
+    try {
+      registerSuggestLocaleAdapter({ ...getSuggestLocaleAdapter("en"), locale: "qv",
+        directPrnCompletion() { calls++; return ["selected legacy wording"]; }
+      });
+      expect(suggestSig("hospital lead", { locale: "qv", limit: 1 })).toEqual(["selected legacy wording"]);
+      expect(calls).toBe(1);
+    } finally { registerSuggestLocaleAdapter({ ...original, locale: "qv" }); }
+  });
+
+  it("retains registered vocabulary when the provider reuses English PRN recognition", () => {
+    const original = getSuggestLocaleAdapter("fr");
+    try {
+      registerSuggestLocaleAdapter({ ...getSuggestLocaleAdapter("en"), locale: "fr", acceptsSurface: () => true });
+      expect(suggestSig("1 tab PRN mau", { locale: "fr", prnReasons: ["maux de tête"], limit: 1 }))
+        .toEqual(["1 tab PRN maux de tête"]);
+    } finally { registerSuggestLocaleAdapter({ ...original, locale: "fr" }); }
+  });
+});
+
+describe("providerless clock fallback", () => {
+  it("keeps ordinary English clocks when no provider owns the requested locale", () => {
+    expect(getSuggestLocaleAdapter("fy-CA").locale).toBe("generic");
+    expect(suggestSig("Take 1 tablet at 8:", { locale: "fy-CA", limit: 2 }))
+      .toEqual(["Take 1 tablet at 8:00 am", "Take 1 tablet at 8:00 pm"]);
+  });
+  it.each([undefined, [] as string[]])("honors a registered provider's clock decline with %s", declined => {
+    const original = getSuggestLocaleAdapter("qv");
+    try {
+      registerSuggestLocaleAdapter({ ...getSuggestLocaleAdapter("generic"), locale: "qv",
+        directTimeSuggestions: () => declined });
+      const suggestions = suggestSig("Take 1 tablet at 8:", { locale: "qv", limit: 2 });
+      expect(suggestions).not.toContain("Take 1 tablet at 8:00 am");
+      expect(suggestions).not.toContain("Take 1 tablet at 8:00 pm");
+    } finally { registerSuggestLocaleAdapter({ ...original, locale: "qv" }); }
+  });
+});

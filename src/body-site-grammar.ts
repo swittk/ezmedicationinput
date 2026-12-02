@@ -2,6 +2,7 @@ import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAda
 import { localizedValue } from "./localization";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { matchAdviceSiteCoordination } from "./advice-locale-adapter";
+import { registeredBilateralBodySiteDefinition } from "./body-site-target";
 import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "./snomed";
 import { mergeI18nRecords } from "./fhir-translations";
 import { resolveSymptomDefinition } from "./symptom-terminology";
@@ -275,9 +276,7 @@ function coordinatedLateralityDefinition(
   if (paired) return paired;
   const head = lookupDefinitionForCanonical(right.baseText, customSiteMap);
   if (!head) return undefined;
-  const pairedText = getInstructionActionLocaleAdapter("en").bodySiteLaterality?.(
-    head.text ?? right.baseText, "both");
-  return pairedText ? lookupDefinitionForCanonical(normalizeBodySiteKey(pairedText), customSiteMap) : undefined;
+  return registeredBilateralBodySiteDefinition(head.coding);
 }
 
 function modifiedBodySiteDefinition(

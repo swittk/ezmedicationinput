@@ -1,7 +1,7 @@
 import { inferUnitFromContext } from "./context";
 import { baseLanguageTag, localizedConfig, localizedValue } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
-import { getSuggestLocaleAdapter, type SuggestLocaleAdapter } from "./suggest-locale-adapter";
+import { completeLocalePrnSuggestions, directLocaleTimeSuggestions, getSuggestLocaleAdapter, type SuggestLocaleAdapter } from "./suggest-locale-adapter";
 import { listSupportedBodySiteText } from "./body-site-lookup";
 import { listMedicationInstructionActions, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { listMedicationLocaleLexemes, medicationLexerLocalePackRevision } from "./lexer/locale";
@@ -577,11 +577,8 @@ function directLocalePrnReasonSuggestions(
   adapter: SuggestLocaleAdapter,
 ): string[] | undefined {
   const normalized = normalizeSpacing(input);
-  if (adapter.completePrn)
-    return adapter.completePrn(normalized, reasonLocale =>
-      buildPrnReasons({ ...options, locale: reasonLocale ?? locale }), limit);
-  const reasonLocale = adapter.prnReasonLocale?.(normalized) ?? locale;
-  return adapter.directPrnCompletion(normalized, buildPrnReasons({ ...options, locale: reasonLocale }), limit);
+  return completeLocalePrnSuggestions(adapter, normalized, reasonLocale =>
+    buildPrnReasons({ ...options, locale: reasonLocale ?? locale }), limit);
 }
 
 function localeLexemeByCanonical(locale: string, canonical: string, preferred?: string): string | undefined {
@@ -1349,7 +1346,7 @@ export function suggestSig(input: string, options?: SuggestSigOptions): string[]
   if (directLocalePrn?.length) {
     return continueExactSemanticSuggestion(directLocalePrn, input, options, limit);
   }
-  const directTime = adapter.directTimeSuggestions?.(input, limit);
+  const directTime = directLocaleTimeSuggestions(locale, input, limit);
   if (directTime?.length) {
     return continueExactSemanticSuggestion(directTime, input, options, limit);
   }

@@ -899,6 +899,10 @@ describe("complete registered locale defaults and authored route scope", () => {
       const th = formatSig(input, "long", { locale: "th" });
       expect(en.includes("per administration target")).toBe(fixture.perTarget);
       expect(th.includes("แต่ละจุด")).toBe(fixture.perTarget);
+      if (fixture.perTarget) {
+        expect(en).toContain("1 pump once daily to the affected area (per administration target; across 2 sites)");
+        expect(th).toContain("ครั้งละ 1 ปั๊ม วันละครั้ง ที่บริเวณที่มีอาการ (แต่ละจุด; รวม 2 จุด)");
+      }
       expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
         from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(fixture.total);
     }
