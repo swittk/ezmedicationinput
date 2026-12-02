@@ -1,0 +1,864 @@
+import { equalStructuredValues } from "./stable-structure";
+import { objectValues } from "./utils/object";
+import {
+  correspondingAdviceArguments,
+  preservesAdviceFrameFacts,
+  preservesAdviceArgumentFacts,
+  preservesAdviceCodings,
+  preservesAdviceComponents
+} from "./advice";
+import { EVENT_TIMING_TOKENS } from "./maps";
+import { resolveEventTimingExpression } from "./event-timing-expression";
+import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
+import {
+  getInstructionActionLocaleAdapter,
+  instructionFrameSiteRelation,
+  instructionFrameRelationOwnsTemporalArgument,
+  instructionActionDefinitionForRealization
+} from "./instruction-action-locale-adapter";
+import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
+import { ACTION_DISCOURSE_CONNECTORS, EVENT_ARTICLE_TOKENS, MEAL_TIMING_BY_RELATION } from "./hpsg/lexical-classes";
+import {
+  getMedicationInstructionAction,
+  normalizeActionSurface,
+  resolveMedicationInstructionAction,
+  resolveMedicationInstructionActionByMethod,
+  resolveMedicationInstructionActionForMethod
+} from "./instruction-action-terminology";
+import {
+  AdviceArgument,
+  AdviceArgumentRole,
+  AdviceForce,
+  AdviceFrame,
+  AdviceModality,
+  AdvicePolarity,
+  AdviceRelation,
+  CanonicalDoseExpr,
+  CanonicalInstructionGraph,
+  CanonicalSigClause,
+  CanonicalAdditionalInstructionExpr,
+  CanonicalSourceSpan,
+  EventTiming,
+  ParseOptions,
+  TextRange
+} from "./types";
+import { type ActionDefinition, SNOMED_SYSTEM, codingFromSite } from "./instruction-action-parser";
+
+export function frameActionDefinition(
+  frame: AdviceFrame,
+  options?: ParseOptions
+): ActionDefinition | undefined {
+  const definition = getMedicationInstructionAction(frame.predicate.lemma, options);
+  if (!options?.instructionActionMap) return definition;
+  // A stored code or display can collide with a different lexical action.
+  // Selected Coding owns identity before wording supplies the fallback.
+  const selected = resolveMedicationInstructionActionForMethod({
+    text: frame.predicate.display, coding: frame.predicate.codings?.[0]
+  }, options);
+  if (selected?.code === frame.predicate.lemma) return selected;
+  const named = frame.predicate.display
+    ? resolveMedicationInstructionAction(frame.predicate.display, options) : undefined;
+  return named?.code === frame.predicate.lemma ? named : definition;
+}
+
+export function sameArgumentQuantity(left: AdviceArgument, right: AdviceArgument): boolean {
+  return left.quantity?.value === right.quantity?.value &&
+    left.quantity?.unit === right.quantity?.unit &&
+    left.quantity?.comparator === right.quantity?.comparator &&
+    left.quantity?.range?.low === right.quantity?.range?.low &&
+    left.quantity?.range?.high === right.quantity?.range?.high;
+}
+
+export function sourceBackedTimeExtension(
+  existing: AdviceFrame,
+  candidate: AdviceFrame
+): boolean {
+  if (
+    existing.span.start !== candidate.span.start ||
+    candidate.span.end <= existing.span.end ||
+    existing.relation !== candidate.relation ||
+    !candidate.sourceText.startsWith(existing.sourceText)
+  ) return false;
+  const existingTime = existing.args.find((arg) => arg.role === AdviceArgumentRole.Time);
+  const candidateTime = candidate.args.find((arg) => arg.role === AdviceArgumentRole.Time);
+  if (!existingTime || !candidateTime) return false;
+  const existingSurface = normalizedInstructionSurface(existingTime.text ?? existingTime.normalized ?? "");
+  const candidateSurface = normalizedInstructionSurface(candidateTime.text ?? candidateTime.normalized ?? "");
+  if (!existingSurface || !candidateSurface.startsWith(`${existingSurface} `)) return false;
+  return existing.args.every((arg) => {
+    if (arg === existingTime) return true;
+    const surface = normalizedInstructionSurface(arg.text ?? arg.normalized ?? "");
+    return candidate.args.some((next) =>
+      next.role === arg.role &&
+      normalizedInstructionSurface(next.text ?? next.normalized ?? "") === surface &&
+      sameArgumentQuantity(next, arg)
+    );
+  });
+}
+export function defaultActionArguments(frame: AdviceFrame) {
+  let explicitAccompaniment: AdviceArgument | undefined, unmarkedSubstances = 0;
+  let additionalAccompaniments: AdviceArgument[] | undefined;
+  let frameRelationOwner: AdviceArgument | undefined;
+  for (const arg of frame.args) {
+    if (arg.relation && arg.relation === frame.relation) frameRelationOwner ??= arg;
+    if (arg.role === AdviceArgumentRole.Substance && !arg.relation) unmarkedSubstances++;
+    if ((arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object ||
+        arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Substance ||
+        arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.MealState ||
+        arg.role === AdviceArgumentRole.Container) &&
+        relationHasSemanticClass(arg.relation, "accompaniment")) {
+      if (explicitAccompaniment) (additionalAccompaniments ??= []).push(arg);
+      else explicitAccompaniment = arg;
+    }
+  }
+  let objectArg: AdviceArgument | undefined;
+  let additionalObjects: AdviceArgument[] | undefined;
+  let relationTargetArg = explicitAccompaniment;
+  let amountArg: AdviceArgument | undefined;
+  for (const arg of frame.args) {
+    if (arg.role === AdviceArgumentRole.Amount) amountArg ??= arg;
+    else if (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object ||
+        arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Substance ||
+        arg.role === AdviceArgumentRole.MealState ||
+        arg.role === AdviceArgumentRole.Material && relationHasSemanticClass(arg.relation, "accompaniment")) {
+      // A WITH daughter remains an accompaniment when the medication object
+      // is implicit. A bare substance without that relation can be the object.
+      if (arg.role === AdviceArgumentRole.MealState &&
+            (relationHasGrammarFeature(arg.relation ?? frame.relation, "mealStateComplement") ||
+              relationHasSemanticClass(arg.relation ?? frame.relation, "temporal") ||
+              relationHasSemanticClass(arg.relation ?? frame.relation, "accompaniment")) ||
+          arg.relation && relationHasSemanticClass(arg.relation, "accompaniment") ||
+          !explicitAccompaniment && arg.role === AdviceArgumentRole.Substance &&
+            relationHasSemanticClass(frame.relation, "accompaniment") &&
+            (unmarkedSubstances < 2 || objectArg !== undefined)) {
+        if (!relationTargetArg) relationTargetArg = arg;
+        // A meal qualification can coexist with an independently governed vehicle.
+        else if (arg.role === AdviceArgumentRole.MealState && arg !== relationTargetArg &&
+            (!additionalAccompaniments || additionalAccompaniments.indexOf(arg) < 0))
+          (additionalAccompaniments ??= []).push(arg);
+      } else if (!objectArg || objectArg.role === AdviceArgumentRole.Site &&
+          relationHasSemanticClass(objectArg.relation ?? frame.relation, "locative") &&
+          (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object)) objectArg = arg;
+      else if (objectArg.role === AdviceArgumentRole.Object && !objectArg.relation &&
+          arg.role === AdviceArgumentRole.Object && !arg.relation)
+        (additionalObjects ??= []).push(arg);
+      else relationTargetArg ??= arg;
+    }
+  }
+  return { objectArg, additionalObjects, relationTargetArg, amountArg, additionalAccompaniments, frameRelationOwner };
+}
+
+/** An explicitly governed nominal owns its frame relation independently of a Time. */
+export function inheritedFrameTimeRelation(
+  frame: AdviceFrame, selected?: ReturnType<typeof defaultActionArguments>
+): AdviceRelation | undefined {
+  if (!relationHasGrammarFeature(frame.relation, "timeComplement")) return undefined;
+  const argumentsByRole = selected ?? defaultActionArguments(frame);
+  const owner = argumentsByRole.frameRelationOwner ??
+    (relationHasSemanticClass(frame.relation, "accompaniment") ? argumentsByRole.relationTargetArg : undefined);
+  return !owner || owner.role === AdviceArgumentRole.Time ? frame.relation : undefined;
+}
+
+export function normalizedInstructionSurface(value: string): string {
+  return value.toLowerCase().replace(/[\s,;:.()]+/g, " ").trim();
+}
+
+
+export function sameAdviceArgumentMeaning(left: AdviceArgument, right: AdviceArgument): boolean {
+  for (const field of ["role", "text", "normalized", "relation", "conceptId", "administrationTargetCount"] as const)
+    if (left[field] !== right[field]) return false;
+  return equalStructuredValues(left.span, right.span) &&
+    preservesAdviceArgumentFacts(left, right) && preservesAdviceArgumentFacts(right, left);
+}
+
+/** Typed warning equivalence retains complete qualifiers and the established negative-force tolerance. */
+export function sameTypedWarning(left: AdviceFrame, right: AdviceFrame): boolean {
+  return left.predicate.lemma === right.predicate.lemma &&
+    left.predicate.semanticClass === right.predicate.semanticClass &&
+    (left.polarity ?? AdvicePolarity.Affirm) === (right.polarity ?? AdvicePolarity.Affirm) &&
+    (right.polarity === AdvicePolarity.Negate || left.force === right.force) &&
+    left.modality === right.modality && left.relation === right.relation &&
+    preservesAdviceCodings(left.predicate.codings, right.predicate.codings) &&
+    preservesAdviceComponents(left.predicate.semanticComponents, right.predicate.semanticComponents) &&
+    preservesAdviceComponents(right.predicate.semanticComponents, left.predicate.semanticComponents) &&
+    correspondingAdviceArguments(left.args, right.args, sameAdviceArgumentMeaning);
+}
+
+
+/** The selected occurrence may gain presentation/coding facts during graph
+ * composition. Absent facts permit enrichment; supplied conflicting facts do not. */
+export function selectedAdviceFrameMatchesGraph(selected: AdviceFrame, actual: AdviceFrame): boolean {
+  const sameOccurrence = selected.span.start === actual.span.start && selected.span.end === actual.span.end;
+  const timeExtension = !sameOccurrence && sourceBackedTimeExtension(selected, actual);
+  if (!sameOccurrence && !timeExtension) return false;
+  let samePredicate = selected.predicate.lemma === actual.predicate.lemma;
+  if (!samePredicate) {
+    const code = resolveMedicationInstructionAction(selected.predicate.lemma)?.code;
+    samePredicate = code !== undefined && code === resolveMedicationInstructionAction(actual.predicate.lemma)?.code;
+  }
+  if (!samePredicate || selected.modality !== actual.modality ||
+      !preservesAdviceFrameFacts(selected, actual)) return false;
+  return correspondingAdviceArguments(selected.args, actual.args, (expected, candidate) => {
+    const extendedTime = timeExtension && expected === selected.args.find(arg => arg.role === AdviceArgumentRole.Time) &&
+      candidate === actual.args.find(arg => arg.role === AdviceArgumentRole.Time);
+    if (!extendedTime && (expected.normalized ?? expected.text) !== (candidate.normalized ?? candidate.text)) return false;
+    if (!extendedTime && expected.span !== undefined &&
+        !equalStructuredValues(expected.span, candidate.span)) return false;
+    return true;
+  }, false);
+}
+
+/** Locate an authored fragment; this is correspondence, not action identity. */
+export function instructionSourceRange(graph: CanonicalInstructionGraph, text: string | undefined,
+  source = graph.sourceText.toLocaleLowerCase("en")): TextRange | undefined {
+  if (!text?.trim()) return undefined;
+  const phrase = text.trim().toLocaleLowerCase("en");
+  const start = source.indexOf(phrase);
+  return start < 0 || source.indexOf(phrase, start + 1) !== -1
+    ? undefined : { start, end: start + phrase.length };
+}
+
+/** Selected instruction evidence covers exactly its complete typed frames. */
+export function instructionHasCompleteFrameEvidence(
+  instruction: CanonicalAdditionalInstructionExpr
+): boolean {
+  const frames = instruction.frames;
+  const evidence = instruction.evidence;
+  return Boolean(frames?.length && evidence?.length &&
+    evidence.every(item => item.lexicalCategory === "instruction" && item.spans.length &&
+      item.spans.every(span => frames.some(frame =>
+        frame.span.start === span.start && frame.span.end === span.end))) &&
+    frames.every(frame => evidence.some(item => item.spans.some(span =>
+      span.start === frame.span.start && span.end === frame.span.end))));
+}
+
+/** Exact source-backed discourse connector that introduces the first action
+ * after the canonical administration. This lets realization preserve contrast
+ * without pretending that it is the temporal THEN relation. */
+export function instructionGraphPostAdministrationDiscourseConnector(
+  graph: CanonicalInstructionGraph
+): CanonicalSourceSpan | undefined {
+  const primary = graph.primaryAdministrationSpan;
+  if (!primary) return undefined;
+  const firstPostAction = graph.actions
+    .filter((action) => action.span.start >= primary.end)
+    .slice()
+    .sort((left, right) => left.span.start - right.span.start)[0];
+  if (!firstPostAction) return undefined;
+  return graph.opaqueSpans?.find((span) =>
+    span.start >= primary.end && span.end <= firstPostAction.span.start &&
+    ACTION_DISCOURSE_CONNECTORS.has(normalizedInstructionSurface(span.text)) &&
+    !graph.sourceText.slice(span.end, firstPostAction.span.start).trim()
+  );
+}
+
+export function codingEquivalent(
+  left: { system?: string; code?: string } | undefined,
+  right: { system?: string; code?: string } | undefined
+): boolean {
+  if (!left?.code || !right?.code) return false;
+  return left.code === right.code &&
+    (left.system ?? SNOMED_SYSTEM) === (right.system ?? SNOMED_SYSTEM);
+}
+
+export function quantityCoveredByDose(arg: AdviceArgument, dose: CanonicalDoseExpr | undefined): boolean {
+  if (!arg.quantity || !dose) return false;
+  return arg.quantity.value === dose.value &&
+    arg.quantity.range?.low === dose.range?.low &&
+    arg.quantity.range?.high === dose.range?.high &&
+    arg.quantity.unit === dose.unit &&
+    arg.quantity.comparator === dose.comparator;
+}
+
+function siteArgumentCoveredByClause(arg: AdviceArgument, clause: CanonicalSigClause): boolean {
+  if (arg.role !== AdviceArgumentRole.Site || !clause.site) return false;
+  if (codingEquivalent(arg.coding, clause.site.coding)) return true;
+  const left = normalizeActionSurface(arg.normalized ?? arg.text);
+  const right = normalizeActionSurface(clause.site.text ?? "");
+  return Boolean(left && right && left === right);
+}
+
+export function actionMatchesCanonicalMethod(
+  frame: AdviceFrame, clause: Pick<CanonicalSigClause, "method">,
+  options?: Pick<ParseOptions, "instructionActionMap">
+): boolean {
+  const method = clause.method;
+  if (!method) return false;
+  const definition = frameActionDefinition(frame, options);
+  // Distinct authored actions may share an administration code (Apply/Reapply).
+  // Compare declared identities; an unknown custom source cannot be treated as
+  // a different default action merely because its local lemma is unfamiliar.
+  if (definition && method.text?.trim()) {
+    const current = resolveMedicationInstructionActionForMethod(method, options, true);
+    if (current) return current.code === definition.code && current.display === definition.display;
+  }
+  if (method.coding?.code) {
+    if (frame.predicate.codings?.some((coding) => codingEquivalent(coding, method.coding))) return true;
+    const declared = definition?.administrationMethod;
+    if (declared && codingEquivalent(declared, method.coding)) return true;
+    if (resolveMedicationInstructionActionByMethod(method.coding, options)) return false;
+  }
+  const methodText = normalizeActionSurface(method.text ?? "");
+  if (!methodText) return false;
+  const candidates = [
+    frame.predicate.lemma,
+    frame.predicate.display ?? "",
+    definition?.display ?? "",
+    ...(definition?.aliases ?? [])
+  ].map(normalizeActionSurface).filter(Boolean);
+  return candidates.some((candidate) =>
+    methodText === candidate || methodText.includes(candidate) || candidate.includes(methodText)
+  );
+}
+
+const CANONICAL_ADMIN_FILLER_WORDS = new Set([
+  "a", "an", "the", "medication", "medicine", "drug",
+  "via", "route", "oral", "orally", "ophthalmic", "otic", "nasal",
+  "intravitreal", "inhalation", "topical", "topically", "transdermal",
+  "transdermally", "subcutaneous", "subcutaneously", "intramuscular",
+  "intramuscularly", "intravenous", "intravenously", "rectal", "rectally",
+  "vaginal", "vaginally", "once", "twice", "daily", "day", "per", "times",
+  "every", "hour", "hours", "week", "weeks", "month", "months",
+  "tab", "tablet", "tablets", "cap", "capsule", "capsules", "drop", "drops",
+  "puff", "puffs", "spray", "sprays", "patch", "patches", "ml", "mg", "mcg", "g", "u"
+]);
+
+function freeArgumentCoveredByCanonicalAdministration(
+  arg: AdviceArgument,
+  clause: CanonicalSigClause
+): boolean {
+  if (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme) return false;
+  const words = normalizeActionSurface(arg.text).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  return words.every((word) =>
+    CANONICAL_ADMIN_FILLER_WORDS.has(word) ||
+    /^[0-9]+(?:\.[0-9]+)?(?:-[0-9]+(?:\.[0-9]+)?)?$/.test(word)
+  );
+}
+
+function argumentCoveredByCanonicalText(
+  arg: AdviceArgument,
+  clause: CanonicalSigClause
+): boolean {
+  if (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme && arg.role !== AdviceArgumentRole.Free) {
+    return false;
+  }
+  const argument = normalizeActionSurface(arg.normalized ?? arg.text);
+  if (!argument) return true;
+  const representedTexts = [
+    clause.method?.text ?? "",
+    ...(clause.additionalInstructions ?? []).map((instruction) => instruction.text ?? "")
+  ].map(normalizeActionSurface).filter(Boolean);
+  return representedTexts.some((text) =>
+    text === argument || text.includes(` ${argument}`) || text.startsWith(`${argument} `) || text.endsWith(` ${argument}`)
+  );
+}
+
+export function argumentEventTiming(arg: AdviceArgument): EventTiming | undefined {
+  if (arg.role !== AdviceArgumentRole.Time || !arg.normalized) return undefined;
+  return KNOWN_EVENT_TIMINGS.has(arg.normalized) ? arg.normalized as EventTiming :
+    EVENT_TIMING_TOKENS[normalizeActionSurface(arg.normalized)];
+}
+
+function timeArgumentCoveredBySchedule(
+  frame: AdviceFrame,
+  arg: AdviceArgument,
+  clause: CanonicalSigClause,
+  // Lexical event identity can reconcile a changed live event, but does not
+  // prove the canonical phrase preserves a rich action's relation or locale
+  // realization. General action coverage retains canonical-code evidence.
+  timing = arg.role === AdviceArgumentRole.Time && arg.normalized &&
+    KNOWN_EVENT_TIMINGS.has(arg.normalized) ? arg.normalized as EventTiming : undefined
+): boolean {
+  if (!timing || !clause.schedule?.when?.length) return false;
+  const relation = arg.relation ?? inheritedFrameTimeRelation(frame);
+  const relationMapping = relation
+    ? MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")
+    : undefined;
+  // HS already encodes before sleep, so retain that authored qualifier.
+  // Declared direct-time heads (IN/ON) preserve the event point. Other
+  // unmapped relations, such as UNTIL or AFTER sleep, do not claim it.
+  const related = relation === "before" && timing === EventTiming["Before Sleep"]
+    ? timing : relationMapping ? relationMapping.get(timing)
+    : !relation || relationHasGrammarFeature(relation, "directTimeRealization") ? timing : undefined;
+  return related !== undefined && clause.schedule.when.indexOf(related) >= 0;
+}
+
+const KNOWN_EVENT_TIMINGS = new Set<string>(objectValues(EventTiming));
+
+/** Counted or qualified sites use the canonical site's complete dose scope. */
+export function canonicalSiteOwnsPrimaryPhrase(clause: CanonicalSigClause): boolean {
+  const site = clause.site;
+  return Boolean(site?.spatialRelation || site?.restrictions?.length ||
+    site?.administrationTargetCount !== undefined && site.administrationTargetCount > 1);
+}
+
+/** Apply the selected primary's live schedule/site in one display-only pass.
+ * A source graph clock is independent unless the wire source established
+ * structured clock ownership. Source arguments and other actions stay intact. */
+export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: CanonicalSigClause): AdviceFrame {
+  const schedule = clause.schedule;
+  const hasOffset = schedule?.offset !== undefined || schedule?.offsetMin !== undefined ||
+    schedule?.offsetMax !== undefined;
+  const hasClocks = Boolean(schedule?.timeOfDay?.length);
+  const ownsClocks = clause.sourceHasStructuredClocks === true;
+  // A saved false means the graph event was independent. Native clauses
+  // without source evidence keep their existing schedule-owned interpretation.
+  const ownsEvents = clause.sourceHasStructuredEvents === true ||
+    clause.sourceHasStructuredEvents !== false && (hasOffset || Boolean(schedule?.when?.length));
+  const site = clause.site;
+  const ownsSite = Boolean(site) || clause.sourceHasStructuredSite === true;
+  // Both callers have already selected the source primary. A simultaneous
+  // method edit cannot revoke its current schedule/site ownership.
+  if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !ownsSite) return frame;
+  const args: AdviceArgument[] = [];
+  let changed = false, removedFrameTime = false, retainedFrameTime = false;
+  for (const arg of frame.args) {
+    if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
+      const clock = /^[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?$/.test(arg.normalized);
+      const event = ownsEvents ? argumentEventTiming(arg) : undefined;
+      // A newly added structured clock does not take ownership of an
+      // independent graph time. Identical clocks need only one display.
+      const clockRelation = arg.relation ?? inheritedFrameTimeRelation(frame);
+      const directClock = clock && (!clockRelation || relationHasGrammarFeature(clockRelation, "directTimeRealization"));
+      const mirrorsClock = directClock && hasClocks && schedule!.timeOfDay!.some(time =>
+        (time.length === 5 ? time + ":00" : time.replace(/\.0+$/u, "")) ===
+        (arg.normalized!.length === 5 ? arg.normalized + ":00" : arg.normalized!.replace(/\.0+$/u, "")));
+      // A positively owned multi-event schedule renders its complete current
+      // list once. Other Time kinds and independently scoped actions remain.
+      if (directClock && (ownsClocks || mirrorsClock) || event &&
+          (hasOffset || (schedule?.when?.length ?? 0) > 1 || !timeArgumentCoveredBySchedule(frame, arg, clause, event))) {
+        changed = true;
+        if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) removedFrameTime = true;
+        continue;
+      }
+      if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) retainedFrameTime = true;
+    }
+    // The graph's plain Site argument cannot express live spatial relations
+    // or restrictions. The canonical site phrase owns this primary display;
+    // other actions and the saved graph keep their authored sites.
+    if (arg.role === AdviceArgumentRole.Site &&
+        (canonicalSiteOwnsPrimaryPhrase(clause) || !site && clause.sourceHasStructuredSite === true)) {
+      changed = true;
+      continue;
+    }
+    if (arg.role === AdviceArgumentRole.Site && site) {
+      const text = site.text ?? site.coding?.display ?? site.coding?.code ?? "";
+      const currentTranslations = site.i18n ?? site.coding?.i18n;
+      if (arg.text !== site.text || arg.coding?.code !== site.coding?.code ||
+          arg.coding?.system !== site.coding?.system) {
+        changed = true;
+        args.push({ ...arg, text, normalized: text, conceptId: undefined,
+          coding: site.coding, codings: site.coding ? [site.coding] : undefined,
+          i18n: currentTranslations ?? codingFromSite(text)?.i18n });
+        continue;
+      }
+      // A translation edit does not change the argument's lexical identity.
+      // Supplied locales own their current wording; independent graph locales
+      // retain their lexical realization (for example English "the hair").
+      let i18n = arg.i18n;
+      if (currentTranslations) {
+        for (const locale of Object.keys(currentTranslations)) if (i18n?.[locale] !== currentTranslations[locale]) {
+          i18n = { ...i18n, ...currentTranslations };
+          break;
+        }
+      } else if (i18n) {
+        const defaults = codingFromSite(text)?.i18n;
+        for (const locale of Object.keys(i18n)) if (i18n[locale] !== defaults?.[locale]) {
+          if (i18n === arg.i18n) i18n = { ...i18n };
+          if (defaults?.[locale] !== undefined) i18n[locale] = defaults[locale];
+          else delete i18n[locale];
+        }
+      }
+      if (i18n !== arg.i18n) {
+        changed = true;
+        args.push({ ...arg, i18n });
+        continue;
+      }
+    }
+    args.push(arg);
+  }
+  // A failed proof forbids old raw wording, even when a graph-only clock
+  // survives as an independent typed argument.
+  if (!changed && clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks) return frame;
+  // A consumed Time must not donate its owned frame relation to an unmarked
+  // Site in this display copy. Explicit Site attachments remain on the child.
+  const relation = removedFrameTime && !retainedFrameTime &&
+    relationHasSemanticClass(frame.relation, "locative") ? undefined : frame.relation;
+  return { ...frame, relation, sourceText: "", args: changed ? args : frame.args };
+}
+
+/**
+ * A rich administration frame and its canonical HPSG schedule can refer to
+ * the same meal event using different typed relations: CM + before = ACM.
+ * Both localizers share this compositional check instead of reparsing the
+ * displayed text independently.
+ */
+export function timeArgumentCoversSingleScheduledEvent(
+  frame: AdviceFrame,
+  arg: AdviceArgument,
+  clause: CanonicalSigClause
+): boolean {
+  if (arg.role !== AdviceArgumentRole.Time || clause.schedule?.when?.length !== 1 ||
+      clause.schedule.offset !== undefined || clause.schedule.offsetMin !== undefined ||
+      clause.schedule.offsetMax !== undefined) return false;
+  if (timeArgumentCoveredBySchedule(frame, arg, clause)) return true;
+  if (arg.normalized && KNOWN_EVENT_TIMINGS.has(arg.normalized)) return false;
+  const words = normalizeActionSurface(arg.normalized ?? arg.text)
+    .split(/\s+/u).filter((word) => word.length > 0 && !EVENT_ARTICLE_TOKENS.has(word));
+  const expression = resolveEventTimingExpression(words, 0);
+  return Boolean(expression && expression.length === words.length &&
+    timeArgumentCoveredBySchedule(frame, arg, clause, expression.timing));
+}
+
+export function primaryActionCoveredByCanonicalClause(
+  frame: AdviceFrame,
+  actions: readonly AdviceFrame[],
+  clause: CanonicalSigClause,
+  selectedOwner?: AdviceFrame | null,
+  sourceFrame: AdviceFrame = frame
+): boolean {
+  if (selectedOwner === null || !actionMatchesCanonicalMethod(frame, clause)) return false;
+  if (selectedOwner) {
+    // An explicit primary source span owns the canonical dose, even when a
+    // different earlier administration happens to use the same verb.
+    if (sourceFrame !== selectedOwner) return false;
+  } else {
+    // Without a selected source owner, retain the historical first-matching
+    // method behavior. A single scan avoids sorting/cloning the actions.
+    let first: AdviceFrame | undefined;
+    for (const candidate of actions) {
+      if (candidate.polarity === AdvicePolarity.Negate ||
+          !actionMatchesCanonicalMethod(candidate, clause)) continue;
+      if (!first || candidate.span.start < first.span.start ||
+          (candidate.span.start === first.span.start && candidate.span.end < first.span.end)) {
+        first = candidate;
+      }
+    }
+    if (first !== sourceFrame) return false;
+  }
+  // Site and schedule equality do not represent this valence's direct
+  // object beside its temporal complement. Keep their composition together.
+  const realizer = frame.predicate.realizer ?? instructionActionDefinitionForRealization(frame)?.realizer;
+  if (realizer === "site-relation" && frame.args.some(arg => arg.role === AdviceArgumentRole.Site) &&
+      frame.args.some(arg => instructionFrameRelationOwnsTemporalArgument(frame, arg))) return false;
+  return frame.args.every((arg) =>
+    (arg.role === AdviceArgumentRole.Site && siteArgumentCoveredByClause(arg, clause)) ||
+    (arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose)) ||
+    timeArgumentCoveredBySchedule(frame, arg, clause) ||
+    argumentCoveredByCanonicalText(arg, clause) ||
+    freeArgumentCoveredByCanonicalAdministration(arg, clause)
+  );
+}
+
+/** The normalized and source-preserving primary selectors must honor the
+ * same current dose, while leaving superseded graph/source data untouched. */
+export function primaryAmountConflicts(
+  amount: AdviceArgument | undefined, dose: CanonicalDoseExpr | undefined, removed = false
+): boolean {
+  return Boolean(amount?.quantity && (dose || removed) && (!dose || !quantityCoveredByDose(amount, dose)));
+}
+
+/** Locate an existing Amount label within its source nominal. */
+function sourceAmountLabelOffset(text: string, label: string): number {
+  const at = label ? text.toLowerCase().indexOf(label.toLowerCase()) : -1;
+  return at >= 0 &&
+    (at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1]) || shouldJoinAdjacentSourceTokens(text.slice(0, at), label)) &&
+    (at + label.length === text.length || !/[\p{L}\p{N}]/u.test(text[at + label.length]) || shouldJoinAdjacentSourceTokens(label, text.slice(at + label.length))) ? at : -1;
+}
+
+/** Realize the current Amount without rewriting its saved graph.
+ * Its source label may also be embedded in a larger Object ('1 tablet of
+ * amoxicillin'); remove only the owned amount, keeping the drug name and the
+ * action's independent material/target. Numeric edits and forced localized
+ * display use the same typed ownership. */
+export function frameWithReconciledAmount(
+  frame: AdviceFrame, sourceAmount: AdviceArgument,
+  currentDose: CanonicalDoseExpr | undefined, replaceAtOwner = false
+): AdviceFrame {
+  const replacement = replaceAtOwner && currentDose &&
+    (currentDose.value !== undefined || currentDose.range) ? {
+      value: currentDose.value, range: currentDose.range,
+      unit: currentDose.unit, comparator: currentDose.comparator
+    } : undefined;
+  const args: AdviceArgument[] = [];
+  for (const arg of frame.args) {
+    // Only the dose-bearing Amount belongs to the canonical dose. An
+    // independent 100 mL mixing Substance or 5-minute Duration must never
+    // disappear because the tablet amount changed.
+    if (arg === sourceAmount) {
+      if (replacement) args.push({ ...arg, quantity: replacement, i18n: undefined });
+      continue;
+    }
+    if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) {
+      const text = arg.text ?? "";
+      const labelOffset = sourceAmountLabelOffset(text, sourceAmount.text ?? "");
+      // Disjoint source spans identify independent quantities even when
+      // their values and units happen to match.
+      const ownsSource = arg.span && sourceAmount.span
+        ? arg.span.start <= sourceAmount.span.start && arg.span.end >= sourceAmount.span.end
+        : !arg.relation && labelOffset >= 0;
+      if (ownsSource) {
+        const unlinked = labelOffset >= 0
+          ? text.slice(0, labelOffset) + " " + text.slice(labelOffset + sourceAmount.text.length) : text;
+        const sourceAdapter = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
+        const remaining = (sourceAdapter.removeAmountLinker?.(unlinked) ?? unlinked).trim();
+        const quantity = sourceAmount.quantity;
+        const sharesSourceQuantity = quantity && arg.quantity &&
+          quantity.value === arg.quantity.value && quantity.unit === arg.quantity.unit &&
+          quantity.comparator === arg.quantity.comparator &&
+          quantity.range?.low === arg.quantity.range?.low &&
+          quantity.range?.high === arg.quantity.range?.high;
+        if (!remaining && (!arg.quantity || sharesSourceQuantity)) continue;
+        // Amount owns the current dose. This Object keeps its remaining drug
+        // description and any independent quantity, never a second dose copy.
+        args.push({ ...arg,
+          ...(sharesSourceQuantity ? { quantity: undefined } : {}),
+          text: remaining, normalized: remaining || undefined, i18n: undefined });
+        continue;
+      }
+    }
+    args.push(arg);
+  }
+  return { ...frame, sourceText: "", args };
+}
+
+type PrimaryInstructionOwnership = NonNullable<CanonicalInstructionGraph["primaryOwnership"]>;
+
+/** Resolve the selected source head and Amount once while HPSG/action facts
+ * and the original vocabulary are available. Older saved graphs reuse this
+ * conservative inference; an explicit binding never depends on edited values. */
+export function inferPrimaryOwnership(
+  graph: CanonicalInstructionGraph,
+  clause: Pick<CanonicalSigClause, "dose" | "method" | "sourceProjectionVerified">,
+  options?: Pick<ParseOptions, "instructionActionMap">
+): PrimaryInstructionOwnership {
+  const primary = graph.primaryAdministrationSpan;
+  const canOwnDose = Boolean(clause.dose || clause.sourceProjectionVerified === false && primary);
+  let administrationActionIndex: number | undefined, overlap: number | undefined,
+    overlapArgument = -1, earliest: number | undefined, earliestArgument = -1,
+    earlier: number | undefined, earlierArgument = -1, earlierCount = 0;
+  for (let index = 0; index < graph.actions.length; index++) {
+    const action = graph.actions[index];
+    if (action.polarity === AdvicePolarity.Negate) continue;
+    const overlaps = Boolean(primary && action.span.start < primary.end && primary.start < action.span.end);
+    if (overlaps && administrationActionIndex === undefined) administrationActionIndex = index;
+    if (!canOwnDose) continue;
+    let amountIndex = -1, theme: AdviceArgument | undefined;
+    for (let argumentIndex = 0; argumentIndex < action.args.length; argumentIndex++) {
+      const argument = action.args[argumentIndex];
+      if (amountIndex < 0 && argument.role === AdviceArgumentRole.Amount && argument.quantity) amountIndex = argumentIndex;
+      if (!theme && (argument.role === AdviceArgumentRole.Theme || argument.role === AdviceArgumentRole.Object)) theme = argument;
+    }
+    if (amountIndex < 0) continue;
+    if (overlaps && overlap === undefined) { overlap = index; overlapArgument = amountIndex; }
+    if (primary && action.span.end > primary.start) continue;
+    const amount = action.args[amountIndex];
+    const ownsAmount = !theme ? !primary || quantityCoveredByDose(amount, clause.dose) : (theme.span && amount.span
+      ? theme.span.start <= amount.span.start && amount.span.end <= theme.span.end
+      : quantityCoveredByDose(theme, amount.quantity) || !theme.relation &&
+        sourceAmountLabelOffset(theme.text ?? "", amount.text ?? "") >= 0);
+    if (!ownsAmount) continue;
+    const definition = frameActionDefinition(action, options);
+    if ((!definition || definition.definesDose || definition.primaryAdministrationHead || definition.administrationMethod) &&
+        (earliest === undefined || action.span.start < graph.actions[earliest].span.start)) {
+      earliest = index; earliestArgument = amountIndex;
+    }
+    if (definition?.definesDose) { earlierCount++; earlier = index; earlierArgument = amountIndex; }
+  }
+  const doseAction = overlap ?? (earlierCount === 1 ? earlier : primary ? undefined : earliest);
+  const doseArgument = overlap !== undefined ? overlapArgument : earlierCount === 1 ? earlierArgument : earliestArgument;
+  // A saved graph with no selected head can supply a missing administration
+  // only from the same matching dose owner, never a later coincidental amount.
+  if (!primary && !clause.method && doseAction !== undefined &&
+      quantityCoveredByDose(graph.actions[doseAction].args[doseArgument], clause.dose))
+    administrationActionIndex = doseAction;
+  return {
+    ...(administrationActionIndex !== undefined ? { administrationActionIndex } : {}),
+    ...(doseAction !== undefined ? { dose: { actionIndex: doseAction, argumentIndex: doseArgument } } : {})
+  };
+}
+
+export function primaryInstructionOwnership(
+  graph: CanonicalInstructionGraph,
+  clause: Pick<CanonicalSigClause, "dose" | "method" | "sourceProjectionVerified">,
+  options?: Pick<ParseOptions, "instructionActionMap">
+): PrimaryInstructionOwnership {
+  return graph.primaryOwnership ?? inferPrimaryOwnership(graph, clause, options);
+}
+
+export function primaryDoseAmountOwner(
+  graph: CanonicalInstructionGraph,
+  clause: Pick<CanonicalSigClause, "dose" | "method" | "sourceProjectionVerified">,
+  options?: Pick<ParseOptions, "instructionActionMap">
+): { action: AdviceFrame; argument: AdviceArgument } | undefined {
+  if (!clause.dose && clause.sourceProjectionVerified !== false) return undefined;
+  const owner = primaryInstructionOwnership(graph, clause, options).dose;
+  if (!owner) return undefined;
+  const action = graph.actions[owner.actionIndex];
+  return { action, argument: action.args[owner.argumentIndex] };
+}
+
+/** A sole typed preparation owns the amount before a later administration.
+ * Ordinary primary-only graphs return before the ownership walk. */
+export function instructionGraphPreparationOwnsDose(
+  clause: CanonicalSigClause, options?: Pick<ParseOptions, "instructionActionMap">
+): boolean {
+  const graph = clause.instructionGraph;
+  const primary = graph?.primaryAdministrationSpan;
+  if (!clause.dose || !graph || !primary || !graph.actions.length ||
+      graph.actions[0].span.start >= primary.start) return false;
+  const owner = primaryDoseAmountOwner(graph, clause, options);
+  return Boolean(owner && owner.action.span.end <= primary.start);
+}
+
+/** Whole-source replay and action realization have the same amount owner.
+ * Unrelated later-stage Amounts are not evidence the canonical dose changed. */
+export function instructionGraphSourceConflictsWithDose(
+  clause: CanonicalSigClause, options?: Pick<ParseOptions, "instructionActionMap">
+): boolean {
+  const graph = clause.instructionGraph;
+  const dose = clause.dose;
+  if (!graph) return false;
+  if (clause.sourceProjectionVerified === false || graph.sourceProjectionVerified === false) return true;
+  if (!dose || (dose.value === undefined && !dose.range)) return false;
+  // A failed live timing/dose proof takes precedence over source ownership.
+  if (dose.sourceDoseVerified === false) return true;
+  // The single-dose default is precisely one discrete unit. Changing that
+  // amount does not inherit permission to replay the old amountless wording.
+  if (dose.defaulted && dose.value === 1 && dose.unit === dose.defaultedUnit &&
+      !dose.range && !dose.comparator) return false;
+  const owner = primaryDoseAmountOwner(graph, clause, options);
+  if (!owner) {
+    // HPSG primary-dose facts need not be repeated in auxiliary actions.
+    // Failed live-source proof was handled above; an Amount owner below
+    // remains independent evidence and is compared with the live dose.
+    if (dose.sourceDoseVerified) return false;
+    for (const evidence of clause.evidence ?? [])
+      if (evidence.lexicalCategory === "dose") return false;
+    return true;
+  }
+  return primaryAmountConflicts(owner.argument, dose);
+}
+
+export function instructionGraphRichPrimaryAction(
+  clause: CanonicalSigClause
+): AdviceFrame | undefined {
+  const graph = clause.instructionGraph;
+  if (!graph?.actions.length) return undefined;
+  const index = primaryInstructionOwnership(graph, clause).administrationActionIndex;
+  const action = index === undefined ? undefined : graph.actions[index];
+  if (!action || action.polarity === AdvicePolarity.Negate) return undefined;
+  const hasCanonicalAdministration = Boolean(
+    clause.method || clause.route || clause.dose || clause.site ||
+    clause.schedule && (
+      clause.schedule.timingCode || clause.schedule.frequency !== undefined ||
+      clause.schedule.period !== undefined || clause.schedule.when?.length ||
+      clause.schedule.dayOfWeek?.length || clause.schedule.timeOfDay?.length ||
+      clause.schedule.activityTiming?.length
+    )
+  );
+  if (!hasCanonicalAdministration || primaryActionCoveredByCanonicalClause(action, graph.actions, clause, action)) return undefined;
+  const rich = action.relation || action.args.some(arg => [
+    AdviceArgumentRole.Duration, AdviceArgumentRole.Time, AdviceArgumentRole.Activity,
+    AdviceArgumentRole.Material, AdviceArgumentRole.Result, AdviceArgumentRole.Destination,
+    AdviceArgumentRole.Substance, AdviceArgumentRole.Manner,
+    AdviceArgumentRole.Object, AdviceArgumentRole.Theme
+  ].indexOf(arg.role) >= 0);
+  const suppliesMissingHead = !clause.method && clause.dose && action.args.some(arg =>
+    arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose));
+  return rich || suppliesMissingHead ? action : undefined;
+}
+
+export function instructionGraphRoundTripPrimaryAction(
+  clause: CanonicalSigClause
+): AdviceFrame | undefined {
+  const graph = clause.instructionGraph;
+  if (!graph) return undefined;
+  const ownership = primaryInstructionOwnership(graph, clause);
+  const index = ownership.administrationActionIndex;
+  const action = index === undefined ? undefined : graph.actions[index];
+  if (!action) return undefined;
+  const hasLocalRelation = relationHasGrammarFeature(action.relation, "roundtripRichRelation");
+  const hasRichArgument = action.args.some((arg) =>
+    [
+      AdviceArgumentRole.Time, AdviceArgumentRole.Duration, AdviceArgumentRole.Material,
+      AdviceArgumentRole.Activity, AdviceArgumentRole.Result, AdviceArgumentRole.Destination,
+      AdviceArgumentRole.Substance, AdviceArgumentRole.Manner
+    ].indexOf(arg.role) >= 0 ||
+    ((arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
+      getInstructionActionLocaleAdapter(inferMedicationLocale(arg.text)).hasContrastiveNominal?.(arg.text))
+  );
+  // Compare the original bound argument, before any temporary display view
+  // filters/replaces its neighbors. Other amounts keep their separate meaning.
+  const amount = ownership.dose && ownership.dose.actionIndex === index ? action.args[ownership.dose.argumentIndex] : undefined;
+  const conflictingAmount = primaryAmountConflicts(amount, clause.dose,
+    !clause.dose && clause.sourceProjectionVerified === false);
+  return !conflictingAmount && (!clause.method || actionMatchesCanonicalMethod(action, clause)) &&
+    (hasLocalRelation || hasRichArgument) ? action : undefined;
+}
+
+export function instructionGraphPrimarySiteRelation(
+  clause: CanonicalSigClause
+): AdviceRelation | undefined {
+  const graph = clause.instructionGraph;
+  const primary = graph?.primaryAdministrationSpan;
+  if (!graph || !primary || !clause.site) return undefined;
+  let selected: AdviceFrame | undefined, selectedRelation: AdviceRelation | undefined;
+  for (const action of graph.actions) {
+    if (action.polarity === AdvicePolarity.Negate || action.span.start >= primary.end ||
+        primary.start >= action.span.end || !actionMatchesCanonicalMethod(action, clause)) continue;
+    for (const arg of action.args) {
+      if (arg.role !== AdviceArgumentRole.Site || !siteArgumentCoveredByClause(arg, clause)) continue;
+      const relation = instructionFrameSiteRelation(action, arg);
+      if (relation && (!selected || action.span.start < selected.span.start ||
+          action.span.start === selected.span.start && action.span.end < selected.span.end)) {
+        selected = action;
+        selectedRelation = relation;
+      }
+      break;
+    }
+  }
+  return selectedRelation;
+}
+
+export function instructionGraphPrimaryAdministrationModality(
+  clause: CanonicalSigClause
+): AdviceModality | undefined {
+  const graph = clause.instructionGraph;
+  const primary = graph?.primaryAdministrationSpan;
+  if (!graph || !primary) return undefined;
+  return graph.actions
+    .filter((action) =>
+      action.polarity !== AdvicePolarity.Negate &&
+      action.modality !== undefined &&
+      action.span.start < primary.end && primary.start < action.span.end &&
+      actionMatchesCanonicalMethod(action, clause)
+    )
+    .sort((left, right) =>
+      left.span.start - right.span.start || left.span.end - right.span.end
+    )[0]?.modality;
+}
+
+/** The selected primary span owns overlapping positive action semantics. */
+export function instructionGraphPrimaryOverlap(
+  graph: CanonicalInstructionGraph, frame: AdviceFrame
+): boolean {
+  const primary = graph.primaryAdministrationSpan;
+  return !!primary && frame.span.start < primary.end && primary.start < frame.span.end;
+}
+
+/** Presentation classification only; action licensing and scope use their own typed facts. */
+export function isInstructionGraphDisplayWarning(frame: AdviceFrame): boolean {
+  return frame.polarity === AdvicePolarity.Negate || frame.force === AdviceForce.Warning;
+}
+
+export function sourceTextCoversFrameMeaning(frame: AdviceFrame): boolean {
+  const source = normalizedInstructionSurface(frame.sourceText);
+  if (!source) return false;
+  return frame.args.every((arg) => {
+    const surface = normalizedInstructionSurface(arg.text ?? arg.normalized ?? "");
+    if (!surface) return true;
+    return source.includes(surface) || surface.includes(source);
+  });
+}
