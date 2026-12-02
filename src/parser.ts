@@ -1,6 +1,6 @@
 import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
-import { getProceduralFrames } from "./hpsg/procedural-context";
+import { getProceduralActionProgram } from "./hpsg/procedural-context";
 import { findMedicationDateListSpans } from "./date-interpretation";
 import { applyHpsgDefaultConstraints } from "./hpsg/defaults";
 import { buildTranslationPrimitiveElement, mergeI18nRecords } from "./fhir-translations";
@@ -426,12 +426,14 @@ function finalizeClause(
   clause.warnings = state.warnings.length ? state.warnings.slice() : undefined;
   clause.confidence = Math.max(0, Number((1 - Math.min(0.6, clause.leftovers.length * 0.12)).toFixed(2)));
   cleanupClause(state);
+  const proceduralProgram = getProceduralActionProgram({ state, options });
   clause.instructionGraph = buildInstructionGraph(
     state.input,
     clause,
     options,
     semanticOwnershipRanges,
-    getProceduralFrames({ state, options })
+    proceduralProgram.frames,
+    proceduralProgram.opaqueSpans
   );
   promoteGraphDirectivesToAdditionalInstructions(clause);
 }

@@ -1339,7 +1339,8 @@ export function buildInstructionGraph(
   clause: CanonicalSigClause,
   options?: ParseOptions,
   semanticOwnershipRanges?: readonly TextRange[],
-  proceduralFrames?: readonly AdviceFrame[]
+  proceduralFrames?: readonly AdviceFrame[],
+  proceduralOpaqueSpans?: readonly CanonicalSourceSpan[]
 ): CanonicalInstructionGraph | undefined {
   // Finalization owns the fields it extends and reorders; HPSG retains its frames.
   const parsedProgram = proceduralFrames ? undefined : parseInstructionActionProgram(input, 0, options);
@@ -1352,7 +1353,10 @@ export function buildInstructionGraph(
     }
   }
   const actions: AdviceFrame[] = [];
-  const opaqueSpans: CanonicalSourceSpan[] = parsedProgram?.opaqueSpans ?? [];
+  const selectedOpaqueSpans = proceduralOpaqueSpans ?? parsedProgram?.opaqueSpans;
+  // Finalization extends its output list; the cached HPSG selection stays owned
+  // by its source program, including when that program contains no frames.
+  const opaqueSpans: CanonicalSourceSpan[] = selectedOpaqueSpans?.slice() ?? [];
   const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(input, "en");
   reconcileComposedAdviceCoding(clause, fullInputFrames, input, sourceLocale);
   let primaryAdministrationSpan = canonicalPrimaryAdministrationSpan(clause, fullInputFrames);
@@ -1435,7 +1439,13 @@ export function buildInstructionGraph(
     }
     return selected ?? fragment;
   };
-  for (const range of semanticSourceSpans(clause)) {
+  const recoveryRanges = semanticSourceSpans(clause);
+  if (selectedOpaqueSpans?.length) for (let index = recoveryRanges.length - 1; index >= 0; index--) {
+    const range = recoveryRanges[index];
+    recoveryRanges.splice(index, 1, ...uncoveredSourceRanges(range, selectedOpaqueSpans)
+      .map(fragment => ({ ...fragment, kind: range.kind })));
+  }
+  for (const range of recoveryRanges) {
     const parsed = parseInstructionActions(input.slice(range.start, range.end), range.start, options);
     const accepted: AdviceFrame[] = [];
     for (const recovered of parsed) {
@@ -1458,7 +1468,15 @@ export function buildInstructionGraph(
       )) pushOpaqueSpan(opaqueSpans, opaque);
     }
   }
-  for (const span of clause.leftovers) {
+  let recoveryLeftovers = clause.leftovers;
+  if (selectedOpaqueSpans?.length) {
+    recoveryLeftovers = [];
+    for (const span of clause.leftovers) for (const range of uncoveredSourceRanges(span, selectedOpaqueSpans)) {
+      const fragment = trimOpaqueSpan(input, range.start, range.end);
+      if (fragment) recoveryLeftovers.push(fragment);
+    }
+  }
+  for (const span of recoveryLeftovers) {
     if (primaryObjectGap &&
         primaryObjectGap.start <= span.start && span.end <= primaryObjectGap.end &&
         primaryObjectGap.owner.span.start <= span.start && span.end <= primaryObjectGap.owner.span.end) {
