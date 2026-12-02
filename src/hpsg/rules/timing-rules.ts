@@ -1980,7 +1980,7 @@ export function eventOffsetQuantityAt(
   if (!first || !quantityTokenAvailable(context, start)) return undefined;
   const firstLower = normalizeTokenLower(first);
   const canStartWithValue =
-    (first.kind === LexKind.Number && first.value !== undefined) ||
+    (first.kind === LexKind.Number && first.value !== undefined) || first.kind === LexKind.NumberRange ||
     FREQUENCY_NUMBER_WORDS[firstLower] !== undefined || EVENT_OFFSET_FRACTIONS.has(firstLower);
   if (!canStartWithValue && !EVENT_OFFSET_BOUND_LEADS.has(firstLower)) return undefined;
 
@@ -1993,10 +1993,10 @@ export function eventOffsetQuantityAt(
   if (!valueToken || !quantityTokenAvailable(context, cursor)) return undefined;
   // The existing complete duration range owns its source. A bound on a range
   // does not establish an exact offset or an inferred minimum window.
-  const ranged = minimumLead || maximumLead ? clinicalDurationAt(context, cursor, true) : undefined;
+  const ranged = clinicalDurationAt(context, cursor, true);
   if (ranged?.range) return {
     value: ranged.value, unit: ranged.unit, ranged: true,
-    bound: minimumLead ? "minimum" : "maximum", next: ranged.end
+    bound: minimumLead ? "minimum" : maximumLead ? "maximum" : undefined, next: ranged.end
   };
   const value = valueToken.kind === LexKind.Number && valueToken.value !== undefined
     ? valueToken.value
@@ -2275,6 +2275,11 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
+    const offsetRelation = mealRelationFromToken(firstLower);
+    // An opaque ranged offset still owns its complete event constituent.
+    // Its bare anchor cannot compete as an independently executable schedule.
+    if ((offsetRelation === "before" || offsetRelation === "after") &&
+        eventOffsetRule().match(context, start).some(sign => sign.type === "instruction-sign")) return [];
     const signs: HpsgSign[] = [];
 
     const second = context.tokens[start + 1];

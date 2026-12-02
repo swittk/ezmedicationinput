@@ -76,11 +76,12 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
-import { finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt } from "./timing-rules";
+import { finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, countAndDurationRule } from "./timing-rules";
 import { productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule();
 const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
+const DURATION_COMPLEMENT_RULE = countAndDurationRule();
 
 const INSTRUCTION_PREDICATES = ["take", "apply", "use"] as const;
 const ADMINISTRATION_WINDOWS_BY_FIRST = new Map<string, typeof ADMINISTRATION_WINDOW_INSTRUCTIONS>();
@@ -533,13 +534,22 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
       isAccompanimentClauseBoundary(context.tokens, start, context.state.consumed) ||
       !hasPrecedingMedicationAmount(context, start) || isScheduleLead(context, start) ||
       startsTypedAdministrationComplement(context, start) || bareSiteHasSign(context, start)) return false;
+  // Compact course nominals have the same existing typed owner as headed
+  // durations. They must decline opaque-tail admission before chart selection.
+  if (DURATION_COMPLEMENT_RULE.match(context, start).some(sign =>
+      sign.synsem.head.schedule?.duration !== undefined &&
+      sign.synsem.head.schedule.attachmentClass !== "procedure")) return false;
+  return !routeComplementHasSign(context, start);
+}
+
+function routeComplementHasSign(context: HpsgClauseContext, start: number): boolean {
   const routes = context.clinicalCache.routeLookahead ??= new Map<number, HpsgSign[]>();
   let routeSigns = routes.get(start);
   if (!routeSigns) {
     routeSigns = ROUTE_COMPLEMENT_RULE.match(context, start);
     routes.set(start, routeSigns);
   }
-  return !routeSigns.length;
+  return routeSigns.length > 0;
 }
 
 function instructionStartIsLicensed(
@@ -1089,6 +1099,13 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const boundedTemporalNominal = relationHasGrammarFeature(bodyRelation, "includeDuration") &&
       !relationHasGrammarFeature(bodyRelation, "durationLead") && eventOffsetQuantityAt(context, cursor);
     if (boundedTemporalNominal && isScheduleLead(context, cursor)) return [];
+    // The selected duration can already govern an event Activity. Retain that
+    // known nominal head with its bound instead of treating the same lexical
+    // action as a new directive. Independent cadence still ends the source.
+    const boundedTemporalOwner = boundedTemporalNominal && getProceduralFrames(context).find(frame =>
+      frame.args.some(argument => argument.role === AdviceArgumentRole.Duration &&
+        argument.relation === bodyRelation && argument.span?.start === firstBodyToken.sourceStart &&
+        argument.span.end === context.tokens[boundedTemporalNominal.next - 1]?.sourceEnd));
     const licensedBody = boundedTemporalNominal || instructionStartIsLicensed(context, cursor, consumed.length > 0);
     const unresolvedTail = !licensedBody && unresolvedAdministrationTailAt(context, cursor);
     if (!licensedBody && !unresolvedTail) {
@@ -1235,9 +1252,14 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           isAccompanimentClauseBoundary(context.tokens, cursor, context.state.consumed)) break;
       // A bounded opaque event owns its temporal quantity and unresolved
       // nominal, not a later independently licensed clinical adjunct.
-      if (boundedTemporalNominal && cursor >= boundedTemporalNominal.next &&
+      const selectedTemporalHead = boundedTemporalOwner && boundedTemporalOwner.args.some(argument =>
+        (argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Time) &&
+        relationHasSemanticClass(argument.relation, "temporal") && argument.span?.start === token.sourceStart);
+      if (boundedTemporalNominal && cursor >= boundedTemporalNominal.next && !selectedTemporalHead &&
           (isAccompanimentClauseBoundary(context.tokens, cursor, context.state.consumed) ||
-            SITE_ANCHORS.has(normalizeTokenLower(token)))) break;
+            SITE_ANCHORS.has(normalizeTokenLower(token)) || bareSiteHasSign(context, cursor) ||
+            routeComplementHasSign(context, cursor) ||
+            relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(token)), "accompaniment"))) break;
       // The selected guard owns an elided positive alternative. Its typed
       // dose must stay available to the quantity rule, not free advice.
       if (token.sourceStart === alternativeDoseStart) break;

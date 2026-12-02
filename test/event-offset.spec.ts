@@ -12,6 +12,7 @@ import {
   toFhirR5Dosages
 } from "../src";
 import { parseSig } from "./helpers/r5-parser";
+import { RouteCode } from "../src/types";
 
 describe("relative event-offset grammar", () => {
   it.each([
@@ -452,8 +453,14 @@ describe("upper event bound constituent ownership", () => {
       expect.soft(recurrence?.offsetMin).toBeUndefined();
       const row = projectCanonicalCourse(course).fhir[0];
       expect.soft(row.site).toBeUndefined();
-      if (fixture.days) expect.soft(row.timing?.repeat?.boundsDuration).toMatchObject({ value: fixture.days, code: "d" });
-      else expect.soft(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      if (fixture.days) {
+        expect.soft(recurrence?.courseLength?.value).toBe(fixture.days);
+        expect.soft(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe("d");
+        expect.soft(row.timing?.repeat?.boundsDuration).toMatchObject({ value: fixture.days, code: "d" });
+      } else {
+        expect.soft(recurrence?.courseLength).toBeUndefined();
+        expect.soft(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      }
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect.soft(en).toContain("at most ");
@@ -643,7 +650,16 @@ describe("ranged bounded-event constituent retention", () => {
     { source: "Apply 1 g within 30-60 minutes after bathing BID", phrase: "within 30-60 minutes after bathing", unit: "g" },
     { source: "Take 1 tablet within 30 minutes to 1 hour before meals BID", phrase: "within 30 minutes to 1 hour before meals", unit: "tab" },
     { source: "Take 1 tablet before meals within 30-60 minutes BID", phrase: "before meals within 30-60 minutes", unit: "tab" },
-    { source: "Take 1 tablet within 30-60 minutes of waking BID for 7 days", phrase: "within 30-60 minutes of waking", unit: "tab", days: 7 }
+    { source: "Take 1 tablet within 30-60 minutes of waking BID for 7 days", phrase: "within 30-60 minutes of waking", unit: "tab", days: 7 },
+    { source: "Take 1 tablet 30-60 minutes before meals BID", phrase: "30-60 minutes before meals", unit: "tab" },
+    { source: "Take 1 tablet 15 to 30 minutes before breakfast BID", phrase: "15 to 30 minutes before breakfast", unit: "tab" },
+    { source: "Take 1 tablet 1-2 hours after meals BID", phrase: "1-2 hours after meals", unit: "tab" },
+    { source: "รับประทาน 1 เม็ด 30-60 นาที ก่อนอาหาร วันละ 2 ครั้ง", phrase: "30-60 นาที ก่อนอาหาร", unit: "tab" },
+    { source: "Take 1 tablet BID within 30-60 minutes before meals for 5 days", phrase: "within 30-60 minutes before meals", unit: "tab", days: 5 },
+    { source: "Take 1 tablet BID 30-60 minutes before meals for 5 days", phrase: "30-60 minutes before meals", unit: "tab", days: 5 },
+    { source: "Take 1 tablet after meals within 30-60 minutes BID", phrase: "after meals within 30-60 minutes", unit: "tab" },
+    { source: "Take 1 tablet within 1-2 hours after taking BID", phrase: "within 1-2 hours after taking", unit: "tab" },
+    { source: "Take 1 tablet within 1-2 hours before taking BID", phrase: "within 1-2 hours before taking", unit: "tab" }
   ])("keeps an ambiguous bound uncoded without inventing anatomy or an exact offset: $source", fixture => {
     const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
@@ -659,8 +675,14 @@ describe("ranged bounded-event constituent retention", () => {
       expect.soft(recurrence?.offsetMax).toBeUndefined();
       expect.soft(recurrence?.anchors).toBeUndefined();
       expect.soft(recurrence?.activityTiming).toBeUndefined();
-      if (fixture.days) expect.soft(row.timing?.repeat?.boundsDuration).toMatchObject({ value: fixture.days, code: "d" });
-      else expect.soft(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      if (fixture.days) {
+        expect.soft(recurrence?.courseLength?.value).toBe(fixture.days);
+        expect.soft(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe("d");
+        expect.soft(row.timing?.repeat?.boundsDuration).toMatchObject({ value: fixture.days, code: "d" });
+      } else {
+        expect.soft(recurrence?.courseLength).toBeUndefined();
+        expect.soft(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      }
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
         expect.soft(preview).toContain(fixture.phrase);
@@ -673,9 +695,126 @@ describe("ranged bounded-event constituent retention", () => {
       ]);
       expect.soft(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 4, unit: fixture.unit });
+      if (fixture.days) {
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: fixture.days + 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: fixture.days * 2, unit: fixture.unit });
+      }
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+
+describe("independent dose and event ranges", () => {
+  it("keeps the authored dose range and finite course beside an opaque event range", () => {
+    const source = "Take 1-2 tablets 30-60 minutes before meals BID for 5 days";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const row = projectCanonicalCourse(course).fhir[0], recurrence = course.stages[0].administrations[0].schedule?.recurrence;
+      expect(row.doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+      expect(row.doseAndRate?.[0]?.doseRange).toMatchObject({
+        low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" }
+      });
+      expect(recurrence?.courseLength?.value).toBe(5);
+      expect(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe("d");
+      expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: 5, code: "d" });
+      expect(recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(recurrence?.anchors).toBeUndefined();
+      expect(recurrence?.offset).toBeUndefined();
+      expect(recurrence?.offsetMin).toBeUndefined();
+      expect(recurrence?.offsetMax).toBeUndefined();
+      expect(calculateTotalUnits({
+        dosage: input, orderedAt: "2027-01-01T00:00:00+00:00",
+        from: "2027-01-01T00:00:00+00:00", timeZone: "UTC",
+        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } },
+        durationValue: 7, durationUnit: "d"
+      })).toMatchObject({ totalUnits: 20, unit: "tab" });
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect(preview.split("30-60 minutes before meals")).toHaveLength(2);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+describe("ranged event source without an independent cadence", () => {
+  it.each([
+    ["Take 1 tablet 30-60 minutes before meals", "30-60 minutes before meals"],
+    ["Take 1 tablet 1-2 hours after meals", "1-2 hours after meals"],
+    ["Take 1 tablet 15 to 30 minutes before breakfast", "15 to 30 minutes before breakfast"],
+    ["รับประทาน 1 เม็ด 30-60 นาที ก่อนอาหาร", "30-60 นาที ก่อนอาหาร"],
+    ["Take 1 tablet after meals within 30-60 minutes", "after meals within 30-60 minutes"],
+    ["Take 1 tablet within 1-2 hours after taking", "within 1-2 hours after taking"],
+    ["Take 1 tablet within 1-2 hours before taking", "within 1-2 hours before taking"]
+  ])("retains one complete non-executable offset phrase without inventing dose or course: %s", (source, phrase) => {
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const row = projectCanonicalCourse(course).fhir[0], recurrence = course.stages[0].administrations[0].schedule?.recurrence;
+      expect.soft(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(row.doseAndRate?.[0]?.doseRange).toBeUndefined();
+      expect.soft(row.site).toBeUndefined();
+      expect.soft(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      expect.soft(recurrence?.offset).toBeUndefined();
+      expect.soft(recurrence?.offsetMin).toBeUndefined();
+      expect.soft(recurrence?.offsetMax).toBeUndefined();
+      expect.soft(recurrence?.anchors).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect.soft(preview).toContain(phrase);
+        expect.soft(preview.split(phrase)).toHaveLength(2);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+describe("typed adjuncts after opaque event sources", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([
+    { source: "หยอด 1 หยด ภายใน 30 นาทีหลังตื่นนอน ตาขวา", opaque: "ภายใน 30 นาทีหลังตื่นนอน", unit: "drop", site: "right eye", route: RouteCode["Ophthalmic route"] },
+    { source: "Apply 1 drop within 30 minutes of waking right eye", opaque: "within 30 minutes of waking", unit: "drop", site: "right eye", route: RouteCode["Ophthalmic route"] },
+    { source: "Apply 1 drop within 30 minutes of waking in left eye", opaque: "within 30 minutes of waking", unit: "drop", site: "left eye", route: RouteCode["Ophthalmic route"] },
+    { source: "Take 1 tablet within 30 minutes of waking by mouth", opaque: "within 30 minutes of waking", unit: "tab", route: RouteCode["Oral route"] },
+    { source: "Take 1 tablet within 30 minutes of waking with water", opaque: "within 30 minutes of waking", unit: "tab", route: RouteCode["Oral route"], advice: "Take with water", thai: "น้ำ" },
+    { source: "Take 1 tablet within 30 minutes of waking without food", opaque: "within 30 minutes of waking", unit: "tab", route: RouteCode["Oral route"], advice: "Take without food", thai: "โดยไม่มี อาหาร" }
+  ])("retains the following selected site, route or accompaniment: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const row = projectCanonicalCourse(course).fhir[0], member = course.stages[0].administrations[0];
+      expect.soft(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: fixture.unit });
+      expect.soft(row.route?.coding?.[0]?.code).toBe(fixture.route);
+      if (fixture.site) expect.soft(row.site).toMatchObject({
+        text: fixture.site, coding: [{ code: fixture.site === "right eye" ? "1290032005" : "1290031003" }]
+      });
+      else expect.soft(row.site).toBeUndefined();
+      expect.soft(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      expect.soft(member.schedule?.recurrence?.offsetMax).toBeUndefined();
+      const opaque = row.additionalInstruction?.filter(instruction => instruction.text?.toLowerCase().startsWith(fixture.opaque));
+      expect.soft(opaque?.map(instruction => instruction.text?.toLowerCase())).toEqual([fixture.opaque]);
+      if (fixture.advice) expect.soft(row.additionalInstruction).toContainEqual(expect.objectContaining({ text: fixture.advice }));
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect.soft(preview).toContain(fixture.opaque);
+        expect.soft(preview.split(fixture.opaque)).toHaveLength(2);
+        if (locale === "th" && fixture.thai) expect.soft(preview).toContain(fixture.thai);
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 });
