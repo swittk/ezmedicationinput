@@ -11311,7 +11311,7 @@ describe("occlusive technique material and recipient ownership", () => {
     expect(Boolean(instructionGraphAdministrationTechnique(selected(site, recipient)))).toBe(expected);
   });
 
-  it.each(["the area", "the affected area", "the painful site", "the treated area", "the site"])(
+  it.each(["the area", "the affected area", "the painful site", "the application site", "the site"])(
     "retains the selected administration target for the registered reference %s", recipient => {
       const parsed = parsePublicSig("Apply ointment to the left knee and cover " + recipient +
         " with an occlusive dressing");
@@ -11376,6 +11376,84 @@ describe("occlusive technique material and recipient ownership", () => {
       { ...areaRecipient, administrationTargetCount: 1 }))).toBeUndefined();
     expect(instructionGraphAdministrationTechnique(selected(undefined,
       { ...areaRecipient, administrationTargetCount: 2 }))).toBeUndefined();
+  });
+
+  describe("complete Cover recipient proof", () => {
+    it.each([
+      ["Apply ointment to the left knee and cover the other leg with an occlusive dressing", "other leg", false],
+      ["Apply ointment to the left knee and cover the bottle with an occlusive dressing", "bottle", false],
+      ["Apply ointment to the left knee and cover the product with an occlusive dressing", "product", false],
+      ["Apply ointment to the left knee and cover the treated area with an occlusive dressing", "treated area", false],
+      ["Apply ointment to the left knee and cover the site with an occlusive dressing", "site", true],
+      ["Apply ointment to the left knee and cover the left knee with an occlusive dressing", "left knee", true],
+      ["ทาครีมที่เข่าซ้าย จากนั้นปิดคลุมเข่าขวาด้วยแผ่นปิดแบบทึบ", "เข่าขวา", false],
+      ["ทาครีมที่เข่าซ้าย จากนั้นปิดคลุมหน้าผากด้วยแผ่นปิดแบบทึบ", "หน้าผาก", false],
+      ["ทาครีมที่เข่าซ้าย จากนั้นปิดคลุมเข่าซ้ายด้วยแผ่นปิดแบบทึบ", "เข่าซ้าย", true],
+      ["ทาครีมที่เข่าซ้าย จากนั้นปิดคลุมบริเวณที่มีอาการด้วยแผ่นปิดแบบทึบ", "บริเวณที่มีอาการ", true]
+    ] as const)("retains the authored recipient without bypassing agreement: %s", (source, recipient, expected) => {
+      const parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const projection = projectCanonicalCourse(importCanonicalCourse(input));
+        for (const row of [projection.fhir[0], projection.fhirNext.step![0].component[0]]) {
+          expect(row.route?.coding?.some(coding => coding.code === "OCDRESTA") ?? false).toBe(expected);
+          expect(row.method?.coding?.some(coding => coding.code === "447056002") ?? false).toBe(expected);
+        }
+        const graph = parseInstructionGraphExtension(projection.fhir[0].extension)!;
+        const cover = graph.actions.find(frame => frame.predicate.lemma === "cover")!;
+        expect(cover.args.some(arg => arg.text.includes(recipient))).toBe(true);
+        if (source.startsWith("Apply")) {
+          const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+          expect(preview).toContain("cover");
+          expect(preview).toContain(recipient);
+        }
+      }
+    });
+
+    const codeOnly: AdviceArgument = { role: AdviceArgumentRole.Site, text: "",
+      conceptId: "area", coding: { system: areaConceptSystem, code: "area" } };
+    it.each([
+      ["selected concept and local coding", codeOnly, true],
+      ["local coding only", { ...codeOnly, conceptId: undefined }, true],
+      ["selected concept only", { ...codeOnly, coding: undefined }, true],
+      ["registered external application-site coding", { role: AdviceArgumentRole.Object, text: "",
+        coding: { system: "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", code: "C77676" } }, true],
+      ["foreign namespace", { ...codeOnly, coding: { system: "urn:caller:site", code: "area" } }, false],
+      ["omitted local namespace", { ...codeOnly, coding: { code: "area" } }, false],
+      ["unknown namespace", { ...codeOnly, coding: { code: "area", _system: { id: "unknown" } } }, false],
+      ["incompatible selected concept", { ...codeOnly, conceptId: "bottle" }, false],
+      ["incompatible complete text", { ...codeOnly, text: "the other leg" }, false],
+      ["incompatible normalized identity", { ...codeOnly, normalized: "right knee" }, false],
+      ["qualified complete nominal", { ...codeOnly, text: "the area behind the left ear" }, false]
+    ] satisfies Array<[string, AdviceArgument, boolean]>)(
+      "requires selected code and full reference agreement: %s", (_name, recipient, expected) => {
+        expect(Boolean(instructionGraphAdministrationTechnique(selected(knee, recipient)))).toBe(expected);
+      }
+    );
+
+    it.each([true, false])("retains code-only references through fresh wire with concept id %s", keepConceptId => {
+      const recipient = { ...codeOnly, conceptId: keepConceptId ? "area" : undefined };
+      const row: FhirDosage = {
+        route: { coding: [{ system: "http://snomed.info/sct", code: "6064005" }] },
+        method: { coding: [{ system: "http://snomed.info/sct", code: "738991002" }] },
+        site: { text: "left knee", coding: [knee.coding] },
+        extension: [buildInstructionGraphExtension(selected(knee, recipient).instructionGraph!)!]
+      };
+      for (const input of [row, toDosageDetails([row]), importCanonicalCourse(row)]) {
+        const projection = projectCanonicalCourse(importCanonicalCourse(input));
+        const context = deserializeCanonicalContext(projection.fhir[0]);
+        const retained = context.instructionGraph!.actions[0].args[0];
+        expect(retained).toMatchObject({ role: AdviceArgumentRole.Site, text: "",
+          coding: { system: areaConceptSystem, code: "area" } });
+        expect(retained.conceptId).toBe(keepConceptId ? "area" : undefined);
+        expect(instructionGraphAdministrationTechnique(context)?.route?.coding
+          ?.some(coding => coding.code === "OCDRESTA")).toBe(true);
+        // Ordinary conversion retains authored route/method codings; the
+        // graph's declared reference remains available to the semantic owner.
+        expect(projection.fhir[0].route?.coding).toEqual(row.route?.coding);
+        expect(projection.fhir[0].method?.coding).toEqual(row.method?.coding);
+      }
+    });
   });
 
   it("does not promote an unrelated method namespace", () => {

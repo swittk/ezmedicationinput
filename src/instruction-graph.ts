@@ -12,7 +12,7 @@ import {
   isStockAdditionalInstructionWording
 } from "./advice";
 import { stripBodySiteSourceLead } from "./body-site-context-terminology";
-import { resolveBodySitePhrase } from "./body-site-grammar";
+import { resolveBodySitePhrase, withoutBodySiteNominalArticles } from "./body-site-grammar";
 import { getBodySiteText } from "./body-site-lookup";
 import { normalizeAdministrationTargetCount } from "./body-site-target";
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
@@ -52,7 +52,7 @@ import {
   INSTRUCTION_QUANTITY_UNIT_LABELS,
   MEAL_TIMING_BY_RELATION
 } from "./hpsg/lexical-classes";
-import { MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, resolveMedicationInstructionConcept, getMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { resolveMedicationInstructionConcept, getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import {
   getMedicationInstructionAction,
   medicationInstructionActionCodings,
@@ -1551,6 +1551,13 @@ function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
   } };
 }
 
+function techniqueRecipientConcept(text: string) {
+  const exact = resolveMedicationInstructionConcept(text);
+  if (exact) return exact;
+  const nominal = withoutBodySiteNominalArticles(text);
+  return nominal === text ? undefined : resolveMedicationInstructionConcept(nominal);
+}
+
 /** An explicit procedure recipient must agree with the administration's
  * complete anatomy; a declared site reference inherits that selected target. */
 function techniqueRecipientMatches(arg: AdviceArgument, site: CanonicalSigClause["site"]): boolean {
@@ -1559,13 +1566,18 @@ function techniqueRecipientMatches(arg: AdviceArgument, site: CanonicalSigClause
   const targetText = site?.text || (site?.coding && getBodySiteText(site.coding));
   const recipient = recipientText ? resolveBodySitePhrase(recipientText) : undefined;
   const target = targetText ? resolveBodySitePhrase(targetText) : undefined;
-  const concept = recipientText ? resolveMedicationInstructionConcept(recipientText) : undefined;
+  const selectedCoding = arg.coding ?? arg.codings?.[0];
+  const concept = recipientText ? techniqueRecipientConcept(recipientText)
+    : arg.conceptId ? getMedicationInstructionConcept(arg.conceptId)
+      : selectedCoding?.system && selectedCoding.code
+        ? getMedicationInstructionConcept(selectedCoding.code, selectedCoding.system) : undefined;
   const conceptReference = concept?.administrationSiteReference &&
     (!arg.conceptId || arg.conceptId === concept.code) &&
-    (!arg.normalized || resolveMedicationInstructionConcept(arg.normalized)?.code === concept.code) &&
-    (!arg.coding || arg.coding.system === MEDICATION_INSTRUCTION_CONCEPT_SYSTEM && arg.coding.code === concept.code) &&
-    (!arg.codings?.length || arg.codings.every(coding =>
-      coding.system === MEDICATION_INSTRUCTION_CONCEPT_SYSTEM && coding.code === concept.code));
+    (!arg.normalized || techniqueRecipientConcept(arg.normalized) === concept) &&
+    (!arg.coding || Boolean(arg.coding.system && arg.coding.code &&
+      getMedicationInstructionConcept(arg.coding.code, arg.coding.system) === concept)) &&
+    (!arg.codings?.length || arg.codings.every(coding => Boolean(coding.system && coding.code &&
+      getMedicationInstructionConcept(coding.code, coding.system) === concept)));
   const siteReference = recipient?.definition?.administrationSiteReference &&
     recipient.features.kind === "nominal" && !recipient.features.qualifier &&
     !recipient.spatialRelation && !recipient.nominalModifiers?.length && !recipient.restrictions?.length &&
@@ -1611,7 +1623,10 @@ export function instructionGraphAdministrationTechnique(
       action.predicate.lemma === "cover" && unqualified(action, index, true) &&
       action.args.some(arg => arg.role === AdviceArgumentRole.Material && arg.conceptId === "occlusive_dressing" &&
         instructionFrameMaterialRelation(action, arg) === AdviceRelation.With) &&
-      action.args.every(arg => arg.role !== AdviceArgumentRole.Site || techniqueRecipientMatches(arg, clause.site)));
+      action.args.every(arg =>
+        (arg.role !== AdviceArgumentRole.Site && arg.role !== AdviceArgumentRole.Object &&
+         arg.role !== AdviceArgumentRole.Theme && arg.role !== AdviceArgumentRole.Container) ||
+        techniqueRecipientMatches(arg, clause.site)));
   if (occlusiveTopical) return {
     route: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-RouteOfAdministration",
       code: "OCDRESTA", display: "Occlusive dressing technique" }] },

@@ -285,6 +285,7 @@
     },
     {
       "code": "administration-site",
+      "administrationSiteReference": true,
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "administration-site", "display": "sites", "i18n": {"th": "ตำแหน่ง"}},
       "externalCodings": [{"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C77676", "display": "Application Site"}],
       "role": "object",
