@@ -8,13 +8,13 @@ import { inferMedicationLocale } from "../locale-detection";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import { ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
-import { medicationGuardForContext, maximumCountLeadAt, maximumDosePerPeriodAt, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
+import { clinicalDurationAt, medicationGuardForContext, maximumCountLeadAt, maximumDosePerPeriodAt, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
 import { guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
 import { dottedDoseUnitAt } from "../lexer/lex";
 import { MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
-import { isScheduleLead, maximumOccurrenceAt, isIndependentMaximum } from "./rules/timing-rules";
+import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, maximumOccurrenceAt, isIndependentMaximum } from "./rules/timing-rules";
 import { hasSymptomOnsetPrnAt, prnEndsBeforeMaximum } from "./rules/prn-rules";
 
 type OpaqueSpans = NonNullable<InstructionActionProgram["opaqueSpans"]>;
@@ -92,9 +92,32 @@ function isImmediateTime(context: Pick<HpsgClauseContext, "tokens">, argument: A
     EVENT_TIMING_TOKENS[normalizeTokenLower(token)] === EventTiming.Immediate));
 }
 
+const PREPARED_USE_CACHE = new WeakMap<AdviceFrame, boolean>();
+
+/** A separate recurrence makes Immediate local to each prepared use. Complete
+ * duration and maximum constituents are bounds, not an independent cadence. */
+function preparedUseHasCadence(
+  context: Pick<HpsgClauseContext, "tokens" | "options">, startSource: number, endSource: number
+): boolean {
+  for (let index = 0; index < context.tokens.length; index++) {
+    const token = context.tokens[index];
+    if (token.sourceStart < startSource) continue;
+    if (token.sourceStart >= endSource) break;
+    const maximumHead = maximumCountLeadAt(context, index);
+    const maximum = maximumHead && (maximumDosePerPeriodAt(context, index, maximumHead) ??
+      maximumOccurrenceAt(context, index, maximumHead));
+    if (maximum) { index += maximum.tokens.length - 1; continue; }
+    const duration = clinicalDurationAt(context, index);
+    if (duration) { index = duration.end - 1; continue; }
+    const end = cadenceNominalEnd(context, index) ?? weekdayNominalAt(context, index)?.end;
+    if (end !== undefined && context.tokens[end - 1].sourceEnd <= endSource) return true;
+  }
+  return false;
+}
+
 /** A selected undosed use consumes the previously measured preparation.
- * Cadence and punctuation between those selected actions do not create a
- * second dose; an independent object, action, or opaque span still does. */
+ * Its Immediate is local when an independent recurrence or Time already
+ * schedules use; without either, the authored Immediate is executable. */
 export function isPreparedMedicationUse(
   context: Pick<HpsgClauseContext, "tokens" | "options">, frame: AdviceFrame, program: InstructionActionProgram
 ): boolean {
@@ -103,18 +126,26 @@ export function isPreparedMedicationUse(
         arg.role !== AdviceArgumentRole.MealState) || !arg.span) ||
       !frame.args.some(arg => isImmediateTime(context, arg)) ||
       !definitionCanRepresentPrimaryAdministration(frameActionDefinition(frame, context.options))) return false;
-  let index = program.frames.indexOf(frame);
-  if (index < 0) return false;
-  while (--index >= 0) {
+  const cached = PREPARED_USE_CACHE.get(frame);
+  if (cached !== undefined) return cached;
+  const frameIndex = program.frames.indexOf(frame);
+  if (frameIndex < 0) return false;
+  let selected = false;
+  for (let index = frameIndex - 1; index >= 0; index--) {
     const prior = program.frames[index];
     if (prior.span.end > frame.span.start || prior.polarity === AdvicePolarity.Negate || prior.modality ||
         prior.predicate.semanticClass !== "prepare" ||
-        prior.args.some(arg => arg.role === AdviceArgumentRole.Time)) return false;
+        prior.args.some(arg => arg.role === AdviceArgumentRole.Time)) break;
     if (!prior.args.some(arg => arg.quantity &&
         (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Amount))) continue;
-    return !program.opaqueSpans?.some(span => prior.span.end <= span.start && span.end <= frame.span.start);
+    if (!program.opaqueSpans?.some(span => prior.span.end <= span.start && span.end <= frame.span.start)) {
+      selected = frame.args.some(arg => arg.role === AdviceArgumentRole.Time && !isImmediateTime(context, arg)) || preparedUseHasCadence(
+        context, prior.span.end, program.frames[frameIndex + 1]?.span.start ?? Infinity);
+    }
+    break;
   }
-  return false;
+  PREPARED_USE_CACHE.set(frame, selected);
+  return selected;
 }
 
 /** Exact nominal source ownership. A medication noun in some other argument

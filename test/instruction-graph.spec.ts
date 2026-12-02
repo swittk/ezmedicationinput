@@ -15439,3 +15439,83 @@ describe("selected preparation destinations bound complete quantity daughters", 
     }
   });
 });
+
+
+describe("selected whole-dose warnings and clinician objects", () => {
+  const dueOptions = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const due = ["2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00"];
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  it.each([
+    ["Take 1 tablet daily; do not swallow the whole tablet, and call your pharmacist.", "call", "affirm", 1],
+    ["Take 1 capsule daily; do not swallow the whole capsule, and consult your doctor.", "consult", "affirm", 1],
+    ["Take half a tablet daily; do not swallow one whole tablet, and call your pharmacist.", "call", "affirm", 0.5],
+    ["Take 1 tablet daily; do not swallow the whole tablet, and do not call your pharmacist.", "call", "negate", 1],
+    ["Take 1 tablet daily; do not swallow the whole tablet or call your pharmacist.", "call", "negate", 1],
+    ["Take 1 tablet daily; do not swallow the whole tablet or chew it.", "chew", "negate", 1]
+  ] as const)("keeps whole-dose warning force separate from the selected follow-up: %s", (source, followUp, polarity, amount) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      const administrations = course.stages.flatMap(stage => stage.administrations);
+      expect(administrations).toHaveLength(1);
+      expect(administrations[0].amounts?.[0]?.quantity?.value).toBe(amount);
+      const actions = administrations[0].syntax?.instructionGraph?.actions ?? [];
+      expect(actions.map(action => [action.predicate.lemma, action.polarity ?? "affirm"]))
+        .toEqual([["swallow", "negate"], [followUp, polarity]]);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({ role: "manner", conceptId: "whole" }));
+      expect(nextDueDoses(input, dueOptions)).toEqual(due);
+      expect(calculateTotalUnits({ ...dueOptions, dosage: input, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(amount * 2);
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toContain(source.includes("capsule") ? "ห้ามกลืนยาแคปซูลทั้งแคปซูล" : "ทั้งเม็ด");
+      if (polarity === "affirm" && followUp === "call") {
+        expect(english).toMatch(/(?:, and|;) call your pharmacist/u);
+        expect(english).not.toMatch(/then call|do not call/iu);
+      }
+      if (followUp === "consult") {
+        expect(english).toContain("consult your doctor");
+        expect(english).not.toContain("doctor your doctor");
+      }
+    }
+  });
+  it.each([
+    ["Consult your doctor.", "Consult your doctor.", "ปรึกษาแพทย์ของคุณ."],
+    ["ปรึกษาแพทย์ของคุณ", "Consult your doctor.", "ปรึกษาแพทย์ของคุณ."],
+    ["Consult the physician.", "Consult the physician.", "ปรึกษาแพทย์."],
+    ["Consult a physician.", "Consult a physician.", "ปรึกษาแพทย์."],
+    ["Do not consult your doctor.", "Do not consult your doctor.", "ห้ามปรึกษาแพทย์ของคุณ."],
+    ["Consult your doctor before use.", "Consult your doctor before use.", "ปรึกษาแพทย์ของคุณก่อนใช้."],
+    ["Take 1 tablet daily. Consult your doctor if nausea persists.", "Take 1 tablet orally once daily. Consult your doctor if nausea persists.", "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ปรึกษาแพทย์ของคุณถ้ายังคลื่นไส้."],
+    ["Take 1 tablet daily. If nausea persists, consult your doctor.", "Take 1 tablet orally once daily. If nausea persists, consult your doctor.", "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ถ้ายังคลื่นไส้ให้ปรึกษาแพทย์ของคุณ."]
+  ])("retains one selected clinician noun and its authored determiner: %s", (source, english, thai) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(english);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(thai);
+      const administration = course.stages[0].administrations[0];
+      const graph = administration.syntax?.instructionGraph;
+      const object = graph?.actions[0].args.find(arg => arg.role === "object");
+      expect(object?.coding?.code).toBe("158965000");
+      expect(object?.span).toBeDefined();
+      expect(object?.text).toBe(source.slice(object!.span!.start, object!.span!.end));
+      if (source.startsWith("Take")) {
+        expect(administration.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(administration.asNeeded).toBeUndefined();
+        expect(graph?.relations?.[0]).toMatchObject({ toActionIndex: 0, text: expect.stringMatching(/nausea persists/iu) });
+        expect(nextDueDoses(input, dueOptions)).toEqual(due);
+      }
+    }
+  });
+  it("retains an unknown professional title without a clinician code", () => {
+    const source = "Consult your local specialist.";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].syntax?.instructionGraph?.actions[0].args[0].coding).toBeUndefined();
+      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toBe(source);
+    }
+  });
+});

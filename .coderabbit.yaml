@@ -7,6 +7,7 @@ reviews:
   profile: "chill"
   request_changes_workflow: false
   path_filters:
+    - "!test/selected-site-adjuncts.spec.ts"
     # Documentation and supporting material are excluded; every changed
     # production source and handwritten FHIR definition stays in the review.
     - "!.coderabbit.yaml"

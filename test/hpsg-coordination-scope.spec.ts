@@ -4445,7 +4445,9 @@ describe("complete withholding weekday arguments", () => {
     ["Mondays and Wednesdays", [7, 9], false],
     ["Mondays and Wednesdays", [7, 9], true],
     ["Monday and Wednesday", [7, 9], false],
+    ["Monday and Wednesday", [7, 9], true],
     ["Mon-Wed", [7, 8, 9], false],
+    ["Mon-Wed", [7, 8, 9], true],
     ["Monday", [7], false],
     ["Monday", [7], true]
   ] as const)("withholds only the selected morning doses on %s", (days, excluded, preposed) => {
@@ -6132,7 +6134,7 @@ describe("qualified anatomical heads and typed withholding ellipsis", () => {
     ["Instill", "drop", "both ears", "omit the left ear", 2],
     ["Use", "spray", "both nostrils", "skip both nostrils", 0],
     ["Instill", "drop", "both eyes", "skip the left ear", 4],
-    ["Instill", "drop", "both eyes", "hold both eyes", 4],
+    ["Instill", "drop", "both eyes", "hold both eyes", 0],
     ["Instill", "drop", "both eyes", "hold your breath", 4],
     ["Instill", "drop", "both eyes", "close both eyes", 4]
   ] as const)("binds the typed site in %s 1 %s in %s; %s", (action, unit, site, withholding, total) => {
@@ -6145,6 +6147,16 @@ describe("qualified anatomical heads and typed withholding ellipsis", () => {
       expect(calculateTotalUnits({ ...query, from: "2026-12-05T00:00:00Z", dosage, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(4);
       const course = importCanonicalCourse(dosage);
       expect(course.instruction).toBe(source);
+      if (withholding === "hold both eyes") {
+        // The standing administration supplies the selected medication target;
+        // its explicitly withheld Friday cannot retain the scheduled doses.
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members.every(member => member.target?.coding?.some(coding => coding.code === "40638003"))).toBe(true);
+        expect(members.every(member => member.excludedWeekdays?.includes("fri"))).toBe(true);
+        const saturday = nextDueDoses(dosage, { ...query, from: "2026-12-05T00:00:00Z" })
+          .filter(date => date.startsWith("2026-12-05"));
+        expect([...new Set(saturday)]).toEqual(["2026-12-05T08:00:00+00:00", "2026-12-05T20:00:00+00:00"]);
+      }
       if (withholding.startsWith("omit the left")) {
         const codes = withholding.endsWith("eye") ? ["1290031003", "1290032005"] : ["89644007", "25577004"];
         const members = course.stages.flatMap(stage => stage.administrations);
@@ -8227,6 +8239,28 @@ describe("selected withholding site temporal and whole-regimen targets", () => {
       expect.soft(calculateTotalUnits({ dosage: input, ...query, durationValue: 5, durationUnit: "d" }))
         .toMatchObject({ totalUnits: withholding ? 10 : 20, unit: "drop" });
       expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("isolated anatomical HOLD has no selected medication target", () => {
+  it.each(["Hold right eye", "Hold both eyes"])("preserves ambiguous authored advice: %s", source => {
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    const query = { orderedAt: "2026-12-04T00:00:00Z", from: "2026-12-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.every(member => !member.amounts?.length && !member.schedule &&
+        !member.predicate && !member.excludedWeekdays?.length)).toBe(true);
+      expect(members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .some(action => action.predicate.semanticClass === "withhold-administration")).toBe(false);
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(course.instruction).toBe(source);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("งดการให้ยา");
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(original);

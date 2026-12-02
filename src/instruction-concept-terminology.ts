@@ -12,6 +12,10 @@ import {
 
 export const MEDICATION_INSTRUCTION_CONCEPT_SYSTEM = source.system;
 
+export function isMedicationDosageFormConcept(conceptId: string | undefined): boolean {
+  return conceptId === "medication-tablet" || conceptId === "medication-capsule";
+}
+
 export interface MedicationInstructionConceptCodeSystem {
   resourceType: "CodeSystem";
   url: string;

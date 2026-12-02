@@ -70,10 +70,18 @@ export interface BodySiteRestrictionRealizationInput {
   symptomTranslation?: string;
 }
 
+type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee";
+
 export interface InstructionActionLocaleAdapter {
   locale: string;
   // A language can select its verb form from an already typed complement.
   selectLexicalRealization?(input: InstructionActionRealizationInput): InstructionActionRealizationInput;
+  /** Select a registered noun under a local determiner. A lexical action
+   * compound can already contain the noun at the end of its matched head. */
+  qualifiedObjectNominal?(source: string, actionHead: string): {
+    head: string; determiner: InstructionObjectDeterminer; incorporatedHeadLength?: number;
+  } | undefined;
+  realizeObjectDeterminer?(head: string, determiner: InstructionObjectDeterminer): string;
   render(realizer: MedicationInstructionActionRealizer, input: InstructionActionRealizationInput): string | undefined;
   renderNegated(input: InstructionActionRealizationInput, completeAction?: string): string;
   applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
@@ -148,6 +156,16 @@ function hasSelectedActionWording(frame: AdviceFrame, locale: string): boolean {
     ? selected !== localizedValue(definition?.i18n, locale)
     : frame.predicate.display !== undefined && frame.predicate.display !== definition?.display;
 }
+
+function stockObjectHead(input: InstructionActionRealizationInput, heads: Readonly<Record<string, string>>): string | undefined {
+  const definition = input.definition;
+  if (!input.selectedObject || !input.theme || !definition) return undefined;
+  const head = heads[definition.code];
+  return head && input.label === (localizedValue(definition.i18n, input.locale) ?? definition.display) ? head : undefined;
+}
+
+const EN_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "Consult" };
+const TH_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "ปรึกษา" };
 
 function suppressSite(input: InstructionActionRealizationInput): boolean {
   const arg = input.frame.args.find((candidate) => candidate.role === AdviceArgumentRole.Site);
@@ -968,6 +986,16 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   fallbackConceptDisplay: lowerInitial,
   directTime: englishDirectTime,
   withAuthoredDirections: ENGLISH_COURSE.withAuthoredDirections,
+  qualifiedObjectNominal(source) {
+    const match = /^(your|the|an?)\s+(.+)$/iu.exec(source);
+    if (!match) return undefined;
+    const word = match[1].toLowerCase();
+    return { head: match[2], determiner: word === "your" ? "addressee" : word === "the" ? "definite" : "indefinite" };
+  },
+  realizeObjectDeterminer(head, determiner) {
+    const word = determiner === "addressee" ? "your" : determiner === "definite" ? "the" : "a";
+    return `${word} ${head}`;
+  },
   selectLexicalRealization(input) {
     const finiteLabel = input.frame.modality === undefined && input.frame.polarity !== AdvicePolarity.Negate &&
       localizedValue(input.frame.predicate.i18n, input.locale) === undefined
@@ -978,7 +1006,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       localizedValue(input.frame.predicate.i18n, input.locale) === undefined &&
       input.label === getMedicationInstructionAction("withhold-administration")?.display
       ? "Withhold" : undefined;
-    const label = finiteLabel ?? transitiveWithhold;
+    const label = stockObjectHead(input, EN_EXPLICIT_OBJECT_HEADS) ?? finiteLabel ?? transitiveWithhold;
     return label ? { ...input, label } : input;
   },
   render: renderEnglish,
@@ -1108,6 +1136,14 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   },
   directTime: thaiDirectTime,
   withAuthoredDirections: THAI_COURSE.withAuthoredDirections,
+  qualifiedObjectNominal(source, actionHead) {
+    const match = /^(.*?)\s*ของ\s*คุณ$/u.exec(source);
+    if (!match) return undefined;
+    if (match[1]) return { head: match[1], determiner: "addressee" };
+    const head = "แพทย์";
+    return actionHead.endsWith(head) ? { head, determiner: "addressee", incorporatedHeadLength: head.length } : undefined;
+  },
+  realizeObjectDeterminer(head, determiner) { return determiner === "addressee" ? `${head}ของคุณ` : head; },
   selectLexicalRealization(input) {
     // Whole-unit manner agrees with the already typed dosage form.
     // For solid tablets/capsules, use the registered Thai unit classifier;
@@ -1127,8 +1163,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       classifier = solidUnit && INSTRUCTION_QUANTITY_UNIT_LABELS.get(solidUnit)?.locales?.th?.one;
     }
     const patchLabel = selectThaiApplyLabel(input.frame.predicate.lemma, input.label, unit, input.frame.args);
-    const realized = classifier || patchLabel
-      ? { ...input, ...(classifier ? { manner: `ทั้ง${classifier}` } : {}), ...(patchLabel ? { label: patchLabel } : {}) }
+    const label = stockObjectHead(input, TH_EXPLICIT_OBJECT_HEADS) ?? patchLabel;
+    const realized = classifier || label
+      ? { ...input, ...(classifier ? { manner: `ทั้ง${classifier}` } : {}), ...(label ? { label } : {}) }
       : input;
     if (realized.frame.predicate.semanticClass !== "avoidance" || !realized.site) return realized;
     return {

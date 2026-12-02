@@ -364,7 +364,8 @@
       "relation": "in",
       "coding": {"system": "http://snomed.info/sct", "code": "18720000", "display": "In"},
       "actionSurfaces": [
-        "in"
+        "in",
+        "within"
       ],
       "adviceSurfaces": [
         "in"

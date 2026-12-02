@@ -172,6 +172,66 @@ describe("Thai formatter human-review follow-up", () => {
     }
   });
 
+  it.each([
+    ["ห้ามใช้ล้างภายในบริเวณช่องคลอด", false],
+    ["ห้ามล้างภายในบริเวณช่องคลอดภายใน 30 นาที", true]
+  ])("selects the anatomical complement of a wash prohibition: %s", (source, withDuration) => {
+    const parsed = parsePublicSig(source, { locale: "th" });
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause?.method).toBeUndefined();
+    expect(clause?.route).toBeUndefined();
+    expect(clause?.schedule).toBeUndefined();
+    expect(clause?.instructionGraph?.actions).toMatchObject([{
+      predicate: { lemma: "wash" }, polarity: "negate", sourceText: source,
+      args: [
+        { role: "site", conceptId: "vagina", relation: "in", coding: { code: "76784001" } },
+        ...(withDuration ? [{ role: "duration", relation: "within", quantity: { value: 30, unit: "min" } }] : [])
+      ]
+    }]);
+    for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+      const fresh = JSON.parse(JSON.stringify(input));
+      expect(formatSig(fresh, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe(withDuration ? "Do not wash in the vagina within 30 minutes." : "Do not wash in the vagina.");
+      expect(formatSig(fresh, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(withDuration ? /^ห้ามล้าง.*ช่องคลอด.*30 นาที\.$/u : /^ห้าม(?:ใช้)?ล้าง.*ช่องคลอด\.$/u);
+    }
+  });
+
+  it("keeps elapsed time and unresolved wording outside the anatomical reading", () => {
+    const duration = parsePublicSig("ห้ามล้างภายใน 30 นาที", { locale: "th" });
+    expect(duration.meta.canonical.clauses[0]?.instructionGraph?.actions).toMatchObject([{
+      polarity: "negate", relation: "within",
+      args: [{ role: "duration", relation: "within", quantity: { value: 30, unit: "min" } }]
+    }]);
+    const unknown = parsePublicSig("ห้ามล้างภายในพื้นที่ตัวอย่าง", { locale: "th" });
+    const action = unknown.meta.canonical.clauses[0]?.instructionGraph?.actions[0];
+    expect(action?.sourceText).toBe("ห้ามล้างภายในพื้นที่ตัวอย่าง");
+    expect(action?.args.some(arg => arg.role === "site")).toBe(false);
+  });
+
+  it.each([
+    ["Do not wash the vagina", undefined, /^Do not wash the vagina\.$/u],
+    ["Do not wash within the vagina", "in", /^Do not wash (?:in|within) the vagina\.$/u],
+    ["Do not wash into the vagina", "into", /^Do not wash into the vagina\.$/u]
+  ])("keeps anatomy inside the English wash prohibition: %s", (source, relation, preview) => {
+    const parsed = parsePublicSig(source, { locale: "en" });
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause?.route).toBeUndefined();
+    expect(clause?.method).toBeUndefined();
+    expect(clause?.instructionGraph?.actions).toMatchObject([{
+      predicate: { lemma: "wash" }, polarity: "negate", sourceText: source,
+      args: [{ role: "site", coding: { system: SNOMED, code: "76784001" } }]
+    }]);
+    expect(clause?.instructionGraph?.actions[0]?.args[0]?.relation).toBe(relation);
+    for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+      const fresh = JSON.parse(JSON.stringify(input));
+      expect(formatSig(fresh, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(preview);
+      expect(formatSig(fresh, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/^ห้ามล้าง(?:เข้าไป)?(?:ใน)?(?:บริเวณ)?ช่องคลอด\.$/u);
+    }
+  });
+
   it("keeps separately selected use and rinse actions beside a joined wash", () => {
     const spaced = parseSig("ใช้ ล้างมือก่อนใช้ยา", { locale: "th" });
     expect(formatSig(spaced.fhir, "long", { locale: "en", realizationMode: "normalized" }))

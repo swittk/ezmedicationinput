@@ -1148,6 +1148,8 @@
         "ทาซ้ำ"
       ],
       "procedural": true,
+      "acceptsAmount": true,
+      "definesDose": true,
       "primaryAdministrationHead": true,
       "administrationMethod": {
         "system": "http://snomed.info/sct",

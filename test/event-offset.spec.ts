@@ -1471,3 +1471,31 @@ describe("prepared use retains Immediate after an independent cadence", () => {
     }
   });
 });
+
+describe("prepared use with only an Immediate time", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    { source: "Dissolve 1 tablet in water and drink immediately", amount: 1 },
+    { source: "Mix 1 packet in water and drink immediately", amount: undefined },
+    { source: "ผสมยา 1 ซองกับน้ำ 120 มิลลิลิตร แล้วดื่มทันที", amount: undefined },
+    { source: "Dissolve 1 tablet in water and drink immediately on an empty stomach", amount: 1 },
+    { source: "Dissolve 1 tablet in water and drink immediately for 7 days", amount: 1 },
+    { source: "Dissolve 1 tablet in water and drink immediately max 2 tablets per day", amount: 1 }
+  ])("keeps the sole authored time executable: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.timing?.repeat?.when).toEqual(["IMD"]);
+      expect(row.timing?.repeat?.frequency).toBeUndefined();
+      expect(row.doseAndRate?.[0].doseQuantity?.value).toBe(fixture.amount);
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("immediately");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ทันที");
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
