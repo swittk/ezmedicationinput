@@ -12024,3 +12024,59 @@ describe("coded directive occurrence ownership", () => {
     expect(uncoded.longText).toContain("Do not chew");
   });
 });
+
+
+describe("shared warning polarity before an unregistered tail", () => {
+  it.each([
+    "Do not crush, chew, or break.",
+    "Do not crush, chew and break.",
+    "Do not crush chew or break.",
+    "ห้ามบด, เคี้ยว หรือ break"
+  ])("preserves known prohibitions and the unknown final wording: %s", warning => {
+    const source = "Take 1 tablet daily. " + warning;
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    expect(resolvePublicAction("break")).toBeUndefined();
+    for (const row of [...parsed.fhir, ...toFhirR5Dosages(parsed.fhirNext)]) {
+      expect(row.additionalInstruction?.flatMap(item => item.coding?.map(coding => coding.code) ?? []) ?? [])
+        .not.toContain("418991002");
+    }
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1]);
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      for (const lemma of ["crush", "chew"]) expect(actions.find(action => action.predicate.lemma === lemma))
+        .toMatchObject({ polarity: AdvicePolarity.Negate });
+      expect(actions.some(action => action.predicate.lemma === "break")).toBe(false);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/do not chew/iu);
+      expect(th).toContain("ห้ามเคี้ยว");
+      expect(en).toContain("break");
+      expect(th).toContain("break");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    "Do not crush; chew, or break.",
+    "Do not crush. Chew, or break.",
+    "Do not crush, then chew, or break.",
+    "Do not crush, should chew, or break.",
+    "Do not crush, chew with water or milk."
+  ])("preserves a separately licensed or object-coordinated action: %s", source => {
+    const actions = parseInstructionActions(source);
+    expect(actions.find(action => action.predicate.lemma === "crush")?.polarity).toBe(AdvicePolarity.Negate);
+    expect(actions.find(action => action.predicate.lemma === "chew")).toBeDefined();
+    expect(actions.find(action => action.predicate.lemma === "chew")?.polarity).not.toBe(AdvicePolarity.Negate);
+  });
+
+  it("retains the already complete known final action list", () => {
+    const actions = parseInstructionActions("Do not crush, chew, or swallow the tablets");
+    for (const lemma of ["crush", "chew", "swallow"]) expect(actions.find(action => action.predicate.lemma === lemma)?.polarity)
+      .toBe(AdvicePolarity.Negate);
+  });
+});

@@ -2963,14 +2963,16 @@ function actionTailIsRegimenModifier(
 
 /**
  * A comma can separate coordinated imperatives, but cannot by itself extend
- * a preceding prohibition. An explicit later and/or followed by a licensed
- * action supplies the list construction; a semicolon, full stop or "then"
- * begins an independent scope.
+ * a preceding prohibition. A final and/or closes an already selected bare
+ * action; otherwise its following daughter must be a licensed action to
+ * distinguish the list from object coordination. Strong boundaries start
+ * an independent scope.
  */
 function actionListCoordination(
   parts: Lexeme[],
   bridgeStart: number,
   actionStart: number,
+  actionHeadEnd: number,
   options?: ParseOptions
 ): "conjunction" | "disjunction" | "unknown" {
   const bridge = parts.slice(bridgeStart, actionStart).map(key);
@@ -2985,18 +2987,24 @@ function actionListCoordination(
   // sufficient to inherit the previous prohibition.
   if (bridge.length && bridge.indexOf(",") < 0) return "unknown";
 
-  // Bounded lookahead inside the local coordination clause, not a new
-  // sentence-level string parser. Each prospective daughter must be a typed
-  // verb/action lexeme, rather than a list of object nouns.
+  // Bounded lookahead inside the existing local list. A final connector
+  // immediately after a complete bare action retains that known daughter's
+  // polarity even when the following content stays opaque. It does not type
+  // an unknown action or borrow a conjunction from the known action's object.
   const end = Math.min(parts.length, actionStart + 24);
-  for (let cursor = actionStart + 1; cursor < end; cursor += 1) {
+  let bareHead = true;
+  for (let cursor = actionHeadEnd; cursor < end; cursor += 1) {
     const token = key(parts[cursor]);
     if (/^[;.!?]$/u.test(token) || ACTION_SEQUENCE_MARKERS.has(token)) break;
-    if (!ACTION_COORDINATION_CONNECTORS.has(token)) continue;
+    if (!ACTION_COORDINATION_CONNECTORS.has(token)) {
+      if (token !== ",") bareHead = false;
+      continue;
+    }
     let daughter = cursor + 1;
     while (daughter < end && key(parts[daughter]) === ",") daughter += 1;
-    if (daughter >= end || prefixedActionAt(parts, daughter, options)) continue;
-    if (actionMatchAt(parts, daughter, options)) {
+    if (daughter >= end || /^[;.!?]$/u.test(key(parts[daughter])) ||
+        ACTION_SEQUENCE_MARKERS.has(key(parts[daughter])) || prefixedActionAt(parts, daughter, options)) continue;
+    if (bareHead || actionMatchAt(parts, daughter, options)) {
       return coordinationConnectorKind(token);
     }
   }
@@ -3197,7 +3205,7 @@ export function parseInstructionActions(
           withinActionDirectiveScope(parts, left.span.end, frame.span.start, baseOffset) &&
           (connector.length || left.polarity === AdvicePolarity.Negate)) {
         const coordination = left.polarity === AdvicePolarity.Negate
-          ? actionListCoordination(parts, cursor, start, options)
+          ? actionListCoordination(parts, cursor, start, argumentStart, options)
           : connector.length === 1
             ? coordinationConnectorKind(key(connector[0]))
             : "unknown";
