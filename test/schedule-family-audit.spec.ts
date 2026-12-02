@@ -10669,3 +10669,43 @@ describe("complete timing constituents preserve independent unresolved advice", 
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+
+describe("selected course-end nominal retains its own clock", () => {
+  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    "รับประทาน 1 เม็ด วันละ 2 ครั้ง จนถึงนัดครั้งหน้า เวลา 09:00",
+    "รับประทาน 1 เม็ด วันละ 2 ครั้ง จนถึงวันนัดครั้งหน้า เวลา 09:00",
+    "Take 1 tablet BID until surgery at 08:00",
+    "Take 1 tablet BID until the operation at 08:00",
+    "Take 1 tablet BID until next appointment at 09:00"
+  ])("keeps end-event clocks outside recurring administrations: %s", source => {
+    const parsed = parseSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(row.timing?.repeat?.timeOfDay).toBeUndefined();
+      expect(row.timing?.repeat?.boundsPeriod).toBeUndefined();
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00",
+        "2027-01-05T08:00:00+00:00", "2027-01-05T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(english.toLowerCase()).toContain("until");
+      expect(english).toMatch(/(?:08|09):00/u);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+  it("retains a separately authored administration clock before the ending", () => {
+    const parsed = parseSig("Take 1 tablet daily at 07:00 until surgery at 08:00");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.timing?.repeat?.timeOfDay).toEqual(["07:00:00"]);
+    }
+  });
+});

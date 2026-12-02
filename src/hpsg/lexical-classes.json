@@ -1422,6 +1422,7 @@
   "openEndedCourseEndConditions": [
     {
       "kind": "next-event",
+      "nominals": ["next-appointment"],
       "modifiers": [
         "next"
       ],
@@ -1432,8 +1433,15 @@
       "code": "1287351008",
       "display": "Until next appointment",
       "i18n": {
+        "en": "Until next appointment",
         "th": "ใช้ยาจนถึงการนัดครั้งถัดไป"
       }
+    },
+    {
+      "kind": "event",
+      "heads": ["surgery", "operation"],
+      "display": "Until surgery",
+      "i18n": { "en": "Until surgery", "th": "ใช้ยาจนถึงการผ่าตัด" }
     },
     {
       "kind": "state-change",

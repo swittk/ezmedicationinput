@@ -73,6 +73,11 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   // Bare Thai temporal linker maps to the already declared Until relation;
   // relation semantics stay owned by the shared relation grammar.
   "จน": "until",
+  "จนถึง": "until",
+  "นัดครั้งหน้า": "next-appointment",
+  "วันนัดครั้งหน้า": "next-appointment",
+  "นัดครั้งถัดไป": "next-appointment",
+  "วันนัดครั้งถัดไป": "next-appointment",
   "บางๆ": "thinly",
   "ห้าม": "avoid",
   "ควร": "should",
@@ -350,6 +355,10 @@ const THAI_WEEKDAY_RECURRENCE_PHRASES: LocalePhrase[] = [];
 const THAI_PHRASES: readonly LocalePhrase[] = [
   ...THAI_WEEKDAY_RECURRENCE_PHRASES,
   ...getRelationLocalePhrases("th"),
+  { parts: ["วัน", "นัด", "ครั้ง", "ถัด", "ไป"], canonical: "next-appointment" },
+  { parts: ["นัด", "ครั้ง", "ถัด", "ไป"], canonical: "next-appointment" },
+  { parts: ["วัน", "นัด", "ครั้ง", "หน้า"], canonical: "next-appointment" },
+  { parts: ["นัด", "ครั้ง", "หน้า"], canonical: "next-appointment" },
   { parts: ["หลัง", "ตื่น", "นอน"], canonical: "wake" },
   { parts: ["ตื่น", "นอน"], canonical: "wake" },
   { parts: ["ยา", "พ่น"], canonical: "inhaler" },

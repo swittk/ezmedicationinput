@@ -3600,24 +3600,28 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   const article = context.tokens[next];
   if (article && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(article))) next += 1;
   const modifier = context.tokens[next], head = context.tokens[next + 1];
-  if (!modifier || !head) return undefined;
-  const left = normalizeTokenLower(modifier), right = normalizeTokenLower(head);
+  if (!modifier) return undefined;
+  const left = normalizeTokenLower(modifier), right = head ? normalizeTokenLower(head) : "";
   const relativeDay = NEXT_DAY_MODIFIERS.has(left) && NEXT_DAY_HEADS.has(right);
+  let nominalLength = relativeDay ? 2 : 0;
   let definition: typeof OPEN_ENDED_COURSE_END_CONDITIONS[number] | undefined;
   if (!relativeDay) {
     // These terminology entries describe UNTIL, not every relative end relation.
     if (!OPEN_ENDED_COURSE_END_LEADS.has(normalizeTokenLower(lead))) return undefined;
     for (const candidate of OPEN_ENDED_COURSE_END_CONDITIONS) {
-      const matches = candidate.kind === 'next-event'
+      const atomic = Boolean(candidate.nominals && candidate.nominals.indexOf(left) >= 0) ||
+        candidate.kind === 'event' && candidate.heads?.indexOf(left) !== -1;
+      const matches = atomic || (candidate.kind === 'next-event'
         ? candidate.modifiers?.indexOf(left) !== -1 && candidate.heads?.indexOf(right) !== -1
-        : candidate.subjects?.indexOf(left) !== -1 && candidate.predicates?.indexOf(right) !== -1;
-      if (matches) { definition = candidate; break; }
+        : candidate.kind === 'state-change' && candidate.subjects?.indexOf(left) !== -1 &&
+          candidate.predicates?.indexOf(right) !== -1);
+      if (matches) { definition = candidate; nominalLength = atomic ? 1 : 2; break; }
     }
     if (!definition) return undefined;
   }
-  // Both end nominals own the same optional clock complement. It remains
-  // part of the ending instruction, never a new recurring dose clock.
-  let endIndex = next + 2;
+  // Every selected end nominal owns the same optional clock complement. It
+  // remains part of the ending instruction, never a new recurring dose clock.
+  let endIndex = next + nominalLength;
   const trailingLead = context.tokens[endIndex];
   const clockLeadLength = trailingLead && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(trailingLead)) ? 1 : 0;
   const clockStart = endIndex + clockLeadLength;
@@ -3647,7 +3651,8 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   }
   const endClock = clock ?? trailingClock;
   const text = endClock ? sourceText : definition.display;
-  const i18n: Record<string, string> = { ...definition.i18n };
+  const i18n: Record<string, string> = {};
+  Object.assign(i18n, definition.i18n);
   if (endClock) {
     // The terminology identifies the end event; its authored clock is a
     // separate typed complement, retained without inventing a calendar date.
@@ -3658,6 +3663,9 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
       i18n[locale] = joinLocalizedTokens(locale, [i18n[locale],
         getInstructionActionLocaleAdapter(locale).directTime?.(localizedClock) ?? localizedClock]);
     }
+    // The authored locale keeps its complete end nominal and clock; the
+    // registered labels supply equivalent wording for other locales.
+    i18n[inferMedicationLocale(sourceText, context.options?.locale)] = sourceText;
   }
   return lexicalSign({
     type: 'instruction-sign',
