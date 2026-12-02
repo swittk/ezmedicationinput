@@ -36,11 +36,12 @@ export function hasContinuingRelativePhase(
   clause: CanonicalSigClause, interval: ProbeSummary["relativeAdministrationInterval"]
 ): boolean {
   const schedule = clause.schedule;
-  return Boolean(interval && schedule?.administrationOffsetMinutes !== undefined &&
+  return Boolean(interval && schedule &&
+    (schedule.administrationOffsetMinutes !== undefined || interval.unit === FhirPeriodUnit.Month) &&
     schedule.treatmentStartOffsetDays === undefined && !schedule.phaseStartReference &&
     (clause.regimenAdjustment || hasRecurringSchedule(schedule, false) || schedule.timingCode) &&
     !clause.prn?.enabled &&
-    (interval.unit === FhirPeriodUnit.Day || interval.unit === FhirPeriodUnit.Week));
+    (interval.unit === FhirPeriodUnit.Day || interval.unit === FhirPeriodUnit.Week || interval.unit === FhirPeriodUnit.Month));
 }
 
 /** Typed boundary facts are a separate signature from the production clause grammar. */

@@ -1,4 +1,5 @@
 import { AnnotatedLexToken } from "./lexer/meaning";
+import type { CanonicalBoundary } from "./canonical/course";
 import { cloneBodySiteSpatialRelation } from "./body-site-spatial";
 import { cloneExtensions, cloneI18nRecord, clonePrimitiveElement } from "./fhir-translations";
 import {
@@ -51,6 +52,8 @@ export class ParserState {
   productFormKey?: string;
   /** Internal selected interval; phase composition uses its authored civil unit. */
   relativeAdministrationInterval?: { value: number; unit: FhirPeriodUnit };
+  /** Selected civil onset, lowered into the existing native boundary owner. */
+  relativePhaseStart?: CanonicalBoundary;
   clauses: CanonicalSigClause[];
   private clause: CanonicalSigClause;
 

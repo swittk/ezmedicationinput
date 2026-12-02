@@ -833,12 +833,14 @@ function prepareCanonicalParallel(
   const clauses: CanonicalSigClause[] = [];
   const projectedSegments: HpsgSigSegment[] = [];
   const projectedChoices: Array<CanonicalAdministration["choice"]> | undefined = choices && [];
+  let memberStarts: Array<ParserState["relativePhaseStart"]> | undefined;
   const counts: number[] = [];
   for (let index = 0; index < states.length; index++) {
     const state = states[index];
     const targets = administrationTargetProjections(state.clauses);
     counts.push(targets.length);
     for (const target of targets) {
+      if (state.relativePhaseStart) (memberStarts ??= [])[clauses.length] = state.relativePhaseStart;
       clauses.push(getPrimaryClause(
         projectAdministrationTargetClauses(state.clauses, target), state.input
       ));
@@ -847,7 +849,7 @@ function prepareCanonicalParallel(
     }
   }
   return buildCanonicalParallelRegimen(
-    clauses, projectedSegments, plan, expandRegimenGraphMembers(graph, counts), projectedChoices
+    clauses, projectedSegments, plan, expandRegimenGraphMembers(graph, counts), projectedChoices, memberStarts
   );
 }
 
@@ -1915,9 +1917,9 @@ function buildParseResult(
   }
   // Branch identity and administration-scoped maxima already have a complete
   // native R5 lowering owner, including retained multiple-limit metadata.
-  const nativeProjection = Boolean(choice || clause.schedule?.maxDosePerAdministration?.length);
+  const nativeProjection = Boolean(choice || clause.schedule?.maxDosePerAdministration?.length || state.relativePhaseStart);
   const administration = compileStandaloneAdministration || nativeProjection
-    ? administrationFromClause(clause, longText, sequence) : undefined;
+    ? administrationFromClause(clause, longText, sequence, state.relativePhaseStart) : undefined;
   if (choice) administration!.choice = choice;
   const projectionOptions = {
     sequence,

@@ -2778,7 +2778,8 @@ function relativeAdministrationIntervalSign(
   if (!treatmentOrigin && !hasLeadingRelation && (!trailing || context.state.consumed.has(trailing.index) ||
       trailingRelation !== AdviceRelation.After)) return undefined;
   const minutes = fixedIntervalMinutes(duration.value, duration.unit);
-  if (minutes === undefined || timingRangeIsProcedureLocalDuration(
+  const civilMonth = duration.unit === FhirPeriodUnit.Month && Number.isInteger(duration.value) && duration.value > 0;
+  if (minutes === undefined && !civilMonth || timingRangeIsProcedureLocalDuration(
     context, context.tokens[durationStart].sourceStart, context.tokens[duration.end - 1].sourceEnd
   )) return undefined;
   const tokens = tokensAvailable(context, start, duration.end - start + (hasOriginTail ? 2 : hasLeadingRelation ? 0 : 1));

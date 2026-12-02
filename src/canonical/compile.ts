@@ -28,6 +28,7 @@ import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCod
 import type { RouteCode } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText } from "../advice";
+import { equalStructuredValues } from "../stable-structure";
 
 const quantity = (
   value: number | undefined,
@@ -154,7 +155,8 @@ function amounts(clause: CanonicalSigClause): CanonicalAmount[] | undefined {
 export function administrationFromClause(
   clause: CanonicalSigClause,
   text?: string,
-  stageOrdinal?: number
+  stageOrdinal?: number,
+  phaseStart?: CanonicalBoundary
 ): CanonicalAdministration {
   const s = clause.schedule;
   // This selected HPSG constituent owns a relative course ending but has no
@@ -256,6 +258,7 @@ export function administrationFromClause(
     stageOrdinal,
     onsetDays: s?.treatmentStartOffsetDays,
     onsetReference: s?.phaseStartReference,
+    ...(phaseStart ? { phaseStart } : {}),
     phaseEnd: relativeEnd ? { anchor: "unresolved",
       description: relativeEnd.spans.map(span => span.text).join(" ") } : undefined,
     syntax: clause,
@@ -376,7 +379,7 @@ export function courseFromParallel(
   for (const stage of regimen.stages) {
     const administrations: CanonicalAdministration[] = [];
     for (const item of stage.components) {
-      const a = administrationFromClause(item.clause, clauseTexts[item.member], stage.sequence);
+      const a = administrationFromClause(item.clause, clauseTexts[item.member], stage.sequence, item.phaseStart);
       // Preserve the authored clause in syntax; the track owns only this
       // earlier execution cut, just as in an unresolved parallel course.
       applyParallelCalendarEnd(a, item.effectiveBoundsEnd);
@@ -417,7 +420,7 @@ export function courseFromPartialParallel(
       let datedReplacement = false;
       for (const item of phase.members) {
         let dependsOnPrevious = false;
-        const a = administrationFromClause(item.clause, clauseTexts[item.member], 1);
+        const a = administrationFromClause(item.clause, clauseTexts[item.member], 1, item.phaseStart);
         a.sourceMember = item.member;
         cycle?.members.push(item.member);
         // An inferred successor cut cannot replace the clause's authored end.
@@ -425,43 +428,45 @@ export function courseFromPartialParallel(
         // Keep the authored clause in syntax; only this owned execution window
         // receives the calendar end inferred within its independent track.
         applyParallelCalendarEnd(a, item.effectiveBoundsEnd);
-        if (a.onsetReference === "treatment-day-start") a.phaseStart = boundaryForOnset(a);
-        else if (isPreviousPhaseAnchor(a.onsetReference) && index > 0) {
-          a.phaseStart = boundaryForOnset(a);
-          dependsOnPrevious = true;
-        } else if (a.onsetDays !== undefined)
-          a.phaseOrigin = clinicalBoundary({ value: a.onsetDays, unit: "d" }).displacement;
-        else if (phase.kind === "relative" && phase.start) {
-          if (phase.startReference)
-            a.phaseStart = { anchor: phase.startReference, displacement: clinicalBoundary(phase.start).displacement };
-          else a.phaseOrigin = clinicalBoundary(phase.start).displacement;
-        } else if (!a.schedule?.explicitEvents?.length &&
-            (phase.kind === "relative" || index > 0 && !item.clause.schedule?.boundsStart)) {
-          // An implicit cut after a declared finite phase belongs to that
-          // track's actual completion, never to an unrelated parallel member.
-          // Execution retains ownership of the actual count/date arithmetic.
-          if (index > 0 && finitePredecessors === undefined) {
-            finitePredecessors = priorEnd > priorStart;
-            for (let parent = priorStart; finitePredecessors && parent < priorEnd; parent++) {
-              const previous = administrations[parent], repeat = previous.schedule?.recurrence;
-              const count = repeat?.count ?? repeat?.sharedCount?.count;
-              const countMax = repeat?.countMax ?? repeat?.sharedCount?.countMax;
-              finitePredecessors = Boolean(previous.phaseEnd || repeat?.calendarWindow?.end ||
-                previous.schedule?.explicitEvents?.length ||
-                repeat?.courseLength?.value !== undefined &&
-                  !repeat.courseLength.comparator ||
-                previous.anchoredLength?.quantity?.value !== undefined &&
-                  !previous.anchoredLength.quantity.comparator ||
-                count !== undefined &&
-                  (countMax === undefined || countMax === count) ||
-                count === undefined && repeat?.anchors?.length === 1 && repeat.anchors[0] === "IMD" &&
-                  !repeat.clocks?.length && repeat.frequency === undefined && repeat.frequencyMax === undefined &&
-                  repeat.period === undefined && repeat.periodMax === undefined && repeat.periodUnit === undefined &&
-                  (countMax === undefined || countMax === 1));
+        if (!a.phaseStart) {
+          if (a.onsetReference === "treatment-day-start") a.phaseStart = boundaryForOnset(a);
+          else if (isPreviousPhaseAnchor(a.onsetReference) && index > 0) {
+            a.phaseStart = boundaryForOnset(a);
+            dependsOnPrevious = true;
+          } else if (a.onsetDays !== undefined)
+            a.phaseOrigin = clinicalBoundary({ value: a.onsetDays, unit: "d" }).displacement;
+          else if (phase.kind === "relative" && phase.start) {
+            if (phase.startReference)
+              a.phaseStart = { anchor: phase.startReference, displacement: clinicalBoundary(phase.start).displacement };
+            else a.phaseOrigin = clinicalBoundary(phase.start).displacement;
+          } else if (!a.schedule?.explicitEvents?.length &&
+              (phase.kind === "relative" || index > 0 && !item.clause.schedule?.boundsStart)) {
+            // An implicit cut after a declared finite phase belongs to that
+            // track's actual completion, never to an unrelated parallel member.
+            // Execution retains ownership of the actual count/date arithmetic.
+            if (index > 0 && finitePredecessors === undefined) {
+              finitePredecessors = priorEnd > priorStart;
+              for (let parent = priorStart; finitePredecessors && parent < priorEnd; parent++) {
+                const previous = administrations[parent], repeat = previous.schedule?.recurrence;
+                const count = repeat?.count ?? repeat?.sharedCount?.count;
+                const countMax = repeat?.countMax ?? repeat?.sharedCount?.countMax;
+                finitePredecessors = Boolean(previous.phaseEnd || repeat?.calendarWindow?.end ||
+                  previous.schedule?.explicitEvents?.length ||
+                  repeat?.courseLength?.value !== undefined &&
+                    !repeat.courseLength.comparator ||
+                  previous.anchoredLength?.quantity?.value !== undefined &&
+                    !previous.anchoredLength.quantity.comparator ||
+                  count !== undefined &&
+                    (countMax === undefined || countMax === count) ||
+                  count === undefined && repeat?.anchors?.length === 1 && repeat.anchors[0] === "IMD" &&
+                    !repeat.clocks?.length && repeat.frequency === undefined && repeat.frequencyMax === undefined &&
+                    repeat.period === undefined && repeat.periodMax === undefined && repeat.periodUnit === undefined &&
+                    (countMax === undefined || countMax === 1));
+              }
             }
+            if (finitePredecessors) dependsOnPrevious = true;
+            else a.phaseStart = { anchor: "unresolved" };
           }
-          if (finitePredecessors) dependsOnPrevious = true;
-          else a.phaseStart = { anchor: "unresolved" };
         }
         // A dated replacement still belongs to this track even when its
         // predecessor began earlier. Execution owns the successor's local
@@ -854,6 +859,12 @@ export function courseFromAdministrations(
         ? { ...a, phaseStart: boundaryForOnset(a) }
         : a.onsetDays !== undefined && a.onsetDays >= 0 && Number.isFinite(a.onsetDays)
           ? { ...a, phaseOrigin: { value: a.onsetDays, unit: "d" } } : a);
+    if (first.phaseStart && administrations.every(a => equalStructuredValues(a.phaseStart, first.phaseStart))) {
+      // An agreed selected civil boundary owns the whole phase. Keep mixed
+      // member boundaries local instead of borrowing another member's onset.
+      start = first.phaseStart;
+      administrations = administrations.map(a => ({ ...a, phaseStart: undefined }));
+    }
     const length = first.schedule?.recurrence?.courseLength;
     const end =
       key === 1 &&

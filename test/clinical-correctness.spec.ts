@@ -9791,3 +9791,102 @@ it("keeps a directly measured qualified fluid nominal with its independent timin
   }
   expect(JSON.stringify(parsed)).toBe(saved);
 });
+
+
+describe("civil month intervals on selected continuing phases", () => {
+  const defaults = { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } };
+  it.each([
+    { source: "Take 1 tablet daily; after 1 month, take 2 tablets daily", origin: "2027-01-31", months: 1,
+      start: "2027-02-28", next: "2027-03-01", third: "2027-03-02" },
+    { source: "Take 1 tablet daily; after 1 month, increase to 2 tablets daily", origin: "2027-01-31", months: 1,
+      start: "2027-02-28", next: "2027-03-01", third: "2027-03-02" },
+    { source: "Take 1 tablet daily; after 2 months, take 2 tablets daily", origin: "2027-01-31", months: 2,
+      start: "2027-03-31", next: "2027-04-01", third: "2027-04-02" },
+    { source: "Take 1 tablet daily; after 1 month, take 2 tablets daily", origin: "2028-01-31", months: 1,
+      start: "2028-02-29", next: "2028-03-01", third: "2028-03-02" },
+    { source: "รับประทาน 1 เม็ด วันละ 1 ครั้ง; หลัง 1 เดือน, รับประทาน 2 เม็ด วันละ 1 ครั้ง", origin: "2027-01-31", months: 1,
+      start: "2027-02-28", next: "2027-03-01", third: "2027-03-02" },
+    { source: "Take 1 tablet daily for 1 month; after 2 months, take 2 tablets daily for 2 days", origin: "2027-01-31", months: 2,
+      start: "2027-03-31", next: "2027-04-01", finite: true },
+    { source: "Take 1 tablet daily for 2 doses; after 1 month, take 2 tablets daily for 2 days", origin: "2027-01-31", months: 1,
+      start: "2027-02-28", next: "2027-03-01", finite: true }
+  ])("retains a calendar boundary without converting months to days: $source $origin", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      expect(course.stages[1].start).toMatchObject({ anchor: "treatment-start", displacement: { value: fixture.months, unit: "mo" } });
+      expect(course.stages.flatMap(stage => stage.administrations).map(member => member.amounts?.[0]?.quantity.value)).toEqual([1, 2]);
+      const options = { orderedAt: `${fixture.origin}T00:00:00Z`, from: `${fixture.origin}T00:00:00Z`,
+        timeZone: "UTC", frequencyDefaults: defaults };
+      expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual([
+        `${fixture.origin}T08:00:00+00:00`, `${fixture.origin.slice(0, 4)}-02-01T08:00:00+00:00`
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      const later = [fixture.start, fixture.next, ...(fixture.third ? [fixture.third] : [])];
+      expect(nextDueDoses(input, { ...options, from: `${fixture.start}T00:00:00Z`, limit: 3 }))
+        .toEqual(later.map(day => `${day}T08:00:00+00:00`));
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview).toContain(String(fixture.months));
+        expect(preview).toMatch(locale === "en" ? /month/iu : /เดือน/u);
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { source: "Take 1 tablet at 08:00 daily; after 1 month, take 1 tablet at 08:00 daily and 2 tablets at 20:00 daily",
+      firstDates: ["2027-01-31T08:00:00+00:00", "2027-02-01T08:00:00+00:00"], earlyTotal: 2,
+      laterDates: ["2027-02-28T08:00:00+00:00", "2027-02-28T20:00:00+00:00", "2027-03-01T08:00:00+00:00"] },
+    { source: "Take 1 tablet at 08:00 daily; after 1 month, take 2 tablets at 08:00 daily; take 1 tablet at 20:00 daily for 3 days",
+      firstDates: ["2027-01-31T08:00:00+00:00", "2027-01-31T20:00:00+00:00", "2027-02-01T08:00:00+00:00", "2027-02-01T20:00:00+00:00"], earlyTotal: 4,
+      laterDates: ["2027-02-28T08:00:00+00:00", "2027-03-01T08:00:00+00:00", "2027-03-02T08:00:00+00:00"] }
+  ])("keeps selected phase membership and independent finite tracks: $source", fixture => {
+    const parsed = parseBatch(fixture.source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const options = { orderedAt: "2027-01-31T00:00:00Z", from: "2027-01-31T00:00:00Z", timeZone: "UTC" };
+      expect(nextDueDoses(input, { ...options, limit: fixture.firstDates.length })).toEqual(fixture.firstDates);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.earlyTotal, unit: "tab" });
+      expect(nextDueDoses(input, { ...options, from: "2027-02-28T00:00:00Z", limit: 3 })).toEqual(fixture.laterDates);
+      expect(importCanonicalCourse(input).instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("uses the existing native civil-month boundary at a month end", () => {
+    const administration = (value: number) => ({ kind: "administration" as const,
+      amounts: [{ quantity: { value, unit: "tab" } }],
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d" } } });
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [administration(1)] },
+      { start: { anchor: "treatment-start", displacement: { value: 1, unit: "mo", code: "mo", system: "http://unitsofmeasure.org" } },
+        administrations: [administration(2)] }
+    ] };
+    const options = { orderedAt: "2027-01-31T00:00:00Z", from: "2027-01-31T00:00:00Z", timeZone: "UTC", frequencyDefaults: defaults };
+    expect(nextDueDoses(course, { ...options, from: "2027-02-28T00:00:00Z", limit: 2 }))
+      .toEqual(["2027-02-28T08:00:00+00:00", "2027-03-01T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: course, ...options, durationValue: 2, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 2, unit: "tab" });
+  });
+
+  it("does not invent an exact administration for an unselected standalone month interval", () => {
+    const source = "After 1 month, take 1 tablet", parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const start = course.stages[0].start ?? course.stages[0].administrations[0].phaseStart;
+      expect(start).toMatchObject({ anchor: "unresolved" });
+      expect(course.instruction).toBe(source);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/month/iu);
+      const options = { orderedAt: "2027-01-31T00:00:00Z", from: "2027-01-31T00:00:00Z", timeZone: "UTC" };
+      expect(() => nextDueDoses(input, { ...options, limit: 2 })).toThrow();
+      expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toThrow();
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

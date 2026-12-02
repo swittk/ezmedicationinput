@@ -477,7 +477,7 @@ class EvidenceContext {
         s.periodMax !== undefined || s.duration !== undefined || s.durationMax !== undefined || s.boundsStart !== undefined ||
         s.boundsEnd !== undefined || s.count !== undefined || s.countMax !== undefined || s.timingCode || s.dayOfWeek?.length || s.when?.length ||
         s.timeOfDay?.length || s.calendarEvents?.length || s.timingReference !== undefined ||
-        s.administrationOffsetMinutes !== undefined)),
+        s.administrationOffsetMinutes !== undefined) || state.relativeAdministrationInterval),
       hasRecurringCadence: Boolean(s && (s.timingCode || s.frequency !== undefined || s.period !== undefined || s.dayOfWeek?.length)),
       hasDates: Boolean(s?.calendarEvents?.length), hasClocks: Boolean(s?.timeOfDay?.length),
       clocks: [...(s?.timeOfDay ?? [])].sort(),
@@ -1383,7 +1383,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         }
         if (site.kind === 'sequence' && phaseAdjustmentAt(tokens, site.rightIndex)) {
           const prefix = leftValue ?? (leftValue = evidence.probe(start, site.start));
-          if (!prefix.hasHead && !prefix.hasDose && prefix.clause.schedule?.administrationOffsetMinutes !== undefined) {
+          if (!prefix.hasHead && !prefix.hasDose &&
+              (prefix.relativeAdministrationInterval || prefix.clause.schedule?.administrationOffsetMinutes !== undefined)) {
             const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
             if (right.clause.regimenAdjustment) {
               const full = evidence.probe(start, end);

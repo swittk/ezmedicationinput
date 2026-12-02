@@ -115,7 +115,8 @@ function applySchedule(
     const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
     target.administrationOffsetMinutes = schedule.administrationOffsetMinutes;
     state.relativeAdministrationInterval = schedule.relativeAdministrationInterval;
-  }
+  } else if (schedule.relativeAdministrationInterval)
+    state.relativeAdministrationInterval = schedule.relativeAdministrationInterval;
   if (schedule.boundsStart !== undefined || schedule.boundsEnd !== undefined) {
     const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
     if (schedule.boundsStart !== undefined) target.boundsStart = schedule.boundsStart;

@@ -380,9 +380,31 @@ export function scopeSequentialPhaseSemantics(
     const state = states[index], clause = state.primaryClause, schedule = clause.schedule;
     const interval = state.relativeAdministrationInterval;
     // Only a selected continuing phase can turn its interval into an onset.
-    // Retain the lexical day/week quantity; elapsed points keep their minute delay.
-    if (interval && schedule && hasContinuingRelativePhase(clause, interval) &&
-        graph.sequences.some(edge => graph.phases[edge.to].members.indexOf(index) >= 0)) {
+    // Civil months stay typed; elapsed points retain their existing minute delay.
+    const continuing = interval && schedule && hasContinuingRelativePhase(clause, interval) &&
+      graph.sequences.find(edge => graph.phases[edge.to].members.indexOf(index) >= 0);
+    if (interval?.unit === FhirPeriodUnit.Month) {
+      const spans: CanonicalSourceSpan[] = [];
+      for (const item of clause.evidence)
+        if (item.rule === "hpsg.lex.schedule.administrationOffset.relativeInterval") spans.push(...item.spans);
+      state.relativePhaseStart = continuing
+        ? { anchor: "treatment-start", displacement: {
+          value: interval.value, unit: interval.unit, code: interval.unit, system: "http://unitsofmeasure.org" } }
+        : { anchor: "unresolved", description: spans.map(span => span.text).join(" ") || clause.rawText };
+      if (continuing) {
+        // The selected sequence opens the complete coordinated phase.
+        // Independently authored member onsets keep their local boundary.
+        for (const member of graph.phases[continuing.to].members) {
+          const recipient = states[member], own = recipient.primaryClause.schedule;
+          if (recipient.relativeAdministrationInterval || recipient.relativePhaseStart ||
+              own?.treatmentStartOffsetDays !== undefined || own?.phaseStartReference ||
+              own?.administrationOffsetMinutes !== undefined || own?.boundsStart || own?.calendarEvents?.length) continue;
+          recipient.relativePhaseStart = state.relativePhaseStart;
+        }
+        clause.evidence.push({ rule: "hpsg.cx.regimen.relative-phase-onset", spans,
+          note: "The selected phase retains its authored calendar interval at the native boundary." });
+      }
+    } else if (continuing) {
       schedule.treatmentStartOffsetDays = interval.value * (interval.unit === FhirPeriodUnit.Week ? 7 : 1);
       delete schedule.administrationOffsetMinutes;
       const spans: CanonicalSourceSpan[] = [];
@@ -448,7 +470,8 @@ export function scopeSequentialPhaseSemantics(
         recordedStart?.civil === true;
     // A NEXT displacement belongs to the preceding phase, not the order.
     // Keep that dependency until execution resolves its actual origin.
-    let priorStart: number | null = isPreviousPhaseAnchor(firstSchedule?.phaseStartReference)
+    let priorStart: number | null = prior.some(member => states[member]?.relativePhaseStart) ||
+        isPreviousPhaseAnchor(firstSchedule?.phaseStartReference)
       ? null : firstSchedule?.treatmentStartOffsetDays ?? inheritedStart;
     // An omitted member onset inherits the phase origin, not a sibling's
     // independently authored onset. Distinct origins keep their dependency
@@ -592,7 +615,7 @@ export function scopeSequentialPhaseSemantics(
         const clause = states[member]?.primaryClause;
         if (!clause) continue;
         const schedule = clause.schedule;
-        if (schedule?.phaseStartReference || schedule?.treatmentStartOffsetDays !== undefined ||
+        if (states[member]?.relativePhaseStart || schedule?.phaseStartReference || schedule?.treatmentStartOffsetDays !== undefined ||
             schedule?.boundsStart || schedule?.calendarEvents?.length) continue;
         clause.schedule ??= {};
         if (datedNextDay) clause.schedule.boundsStart = datedNextDay;
@@ -643,7 +666,7 @@ export function scopeSequentialPhaseSemantics(
       for (const member of next) {
         const clause = states[member]?.primaryClause;
         const schedule = clause?.schedule;
-        if (!clause || schedule?.treatmentStartOffsetDays !== undefined ||
+        if (!clause || states[member]?.relativePhaseStart || schedule?.treatmentStartOffsetDays !== undefined ||
             schedule?.phaseStartReference || schedule?.boundsStart ||
             schedule?.calendarEvents?.length) continue;
         (clause.schedule ??= {}).boundsStart = advanceDate(start, phasePauseDays);
@@ -663,7 +686,7 @@ export function scopeSequentialPhaseSemantics(
           for (const member of next) {
             const clause = states[member]?.primaryClause;
             const schedule = clause?.schedule;
-            if (!clause || !schedule || schedule.treatmentStartOffsetDays !== undefined ||
+            if (!clause || !schedule || states[member]?.relativePhaseStart || schedule.treatmentStartOffsetDays !== undefined ||
                 schedule.phaseStartReference || schedule.boundsStart || schedule.boundsEnd) continue;
             schedule.treatmentStartOffsetDays = phaseStart;
             if (priorCivil) schedule.phaseStartReference = "treatment-day-start";
@@ -684,7 +707,7 @@ export function scopeSequentialPhaseSemantics(
           for (const member of next) {
             const clause = states[member]?.primaryClause;
             const schedule = clause?.schedule;
-            if (!clause || !schedule || schedule.treatmentStartOffsetDays !== undefined ||
+            if (!clause || !schedule || states[member]?.relativePhaseStart || schedule.treatmentStartOffsetDays !== undefined ||
                 schedule.phaseStartReference || schedule.boundsStart || schedule.boundsEnd ||
                 schedule.calendarEvents?.length) continue;
             schedule.phaseStartReference = "previous-phase-end";
@@ -1041,6 +1064,7 @@ export function expandRegimenAdjustmentPhases(
           clone.consumed = new Set(donor.consumed);
           clone.methodVerb = donor.methodVerb;
           clone.productFormKey = donor.productFormKey;
+          clone.relativePhaseStart = states[adjustments[0]]?.relativePhaseStart;
           clone.warnings = [...donor.warnings];
           delete clone.primaryClause.regimenAdjustment;
           const schedule = clone.primaryClause.schedule;
