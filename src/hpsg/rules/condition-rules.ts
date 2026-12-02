@@ -391,8 +391,7 @@ function withholdsMedicationAdministration(
   // medication target. An unguarded physical HOLD duration keeps its sense.
   if (!frame.args.length || frame.args.every(argument =>
       argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration ||
-      argument.role === AdviceArgumentRole.Site && Boolean(argument.coding?.code) &&
-        (prohibitedAdministration || action?.semanticClass === "withhold-administration"))) {
+      argument.role === AdviceArgumentRole.Site && Boolean(argument.coding?.code))) {
     return effect === "withhold" && (!prohibitedAdministration ||
       action?.semanticClass === "administration" || action?.primaryAdministrationHead === true);
   }
@@ -408,12 +407,15 @@ function withholdsMedicationAdministration(
     // A registered withholding predicate can select a temporal noun with an
     // elliptical DOSE head (hold 20:00 / omit PM). Physical objects remain
     // distinct; every token must belong to the temporal nominal constituent.
-    const temporal = (token: typeof nominalTokens[number]) => token.kind === LexKind.TimeLike ||
+    const temporal = (token: typeof nominalTokens[number], index: number) =>
+      Boolean(parseClockToken(token, nominalTokens[index + 1])) ||
       DOSE_TARGET_EVENT_MEMBERS.has(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]) ||
       DOSE_TARGET_MERIDIEM_CLOCK_RANGES.has(normalizeTokenLower(token));
-    if (nominalTokens.some(temporal) && nominalTokens.every(token => temporal(token) ||
+    if (nominalTokens.some(temporal) && nominalTokens.every((token, index) => temporal(token, index) ||
         DOSE_TARGET_NOMINAL_MODIFIERS.has(normalizeTokenLower(token)) ||
-        DOSE_TARGET_QUANTIFIERS.has(normalizeTokenLower(token)))) return true;
+        DOSE_TARGET_QUANTIFIERS.has(normalizeTokenLower(token)) ||
+        LIST_SEPARATORS.has(normalizeTokenLower(token)) ||
+        coordinationConnectorKind(normalizeTokenLower(token)) !== "unknown")) return true;
     if (words.some(word => {
       const concept = resolveMedicationInstructionConcept(word, context.options)?.code;
       return concept === "medication-dose" || concept === "product";
@@ -499,17 +501,27 @@ function withholdingDoseTarget(
     if (start < 0) continue;
     let end = start;
     while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
-    // The selected medication-target proof licenses an explicit quantity in
-    // this nominal. The shared quantity reader requires its written unit, so
-    // a dotted clock remains temporal. Retain the amount with its own slot's
-    // clock/site qualifiers even when HOLD has no independent Amount valence.
-    let amount = span.allowsSite
-      ? parseQuantityArgument(context.tokens, start, end, context.state.input, 0, context.options)
-      : undefined;
+    // A physical unit establishes quantity, while the generic dose-slot noun
+    // does not turn a recognized dotted clock into a numeric dose count.
+    const amountAt = (index: number) => {
+      while (index < end) {
+        const amount = parseQuantityArgument(context.tokens, index, end, context.state.input, 0, context.options);
+        if (amount?.quantity?.unit !== "dose" || !amount.span) return amount;
+        const amountSpan = amount.span;
+        const numberIndex = context.tokens.findIndex(token => token.sourceStart === amountSpan.start);
+        if (numberIndex < index || !parseClockToken(context.tokens[numberIndex],
+          numberIndex + 1 < end ? context.tokens[numberIndex + 1] : undefined)) return amount;
+        index = numberIndex + 1;
+        while (index < end && context.tokens[index].sourceEnd <= amountSpan.end) index++;
+      }
+      return undefined;
+    };
+    // Keep each quantity with its own slot's clock/site qualifiers even when
+    // HOLD has no independent Amount valence.
+    let amount = span.allowsSite ? amountAt(start) : undefined;
     for (let index = start; index < end; index++) {
       const token = context.tokens[index];
-      if (amount?.span && token.sourceStart >= amount.span.end)
-        amount = parseQuantityArgument(context.tokens, index, end, context.state.input, 0, context.options);
+      if (amount?.span && token.sourceStart >= amount.span.end) amount = amountAt(index);
       if (qualifierTokens.has(index)) continue;
       if (amount?.span && token.sourceStart >= amount.span.start && token.sourceEnd <= amount.span.end) {
         if (!selector) selectors.push(selector = {});
@@ -931,9 +943,9 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
       calendarSpan = rangeFromTokens(days.tokens);
       rangeEnd = days.tokens[days.tokens.length - 1].sourceEnd;
     }
+    // Medication target proof above also licenses whole-medication ellipsis.
+    // The existing regimen binder supplies the connected standing dose scope.
     const target = withholdingDoseTarget(context, frame);
-    if (!target.dose && !target.site && !target.when?.length && !target.timeOfDay?.length &&
-        !target.clockRanges?.length && !target.quantifier && !target.members?.length) continue;
     const range = { start: rangeStart, end: rangeEnd };
     const members = overlappingAvailableTokens(context, range.start, range.end);
     refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));

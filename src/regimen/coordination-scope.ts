@@ -1625,11 +1625,15 @@ export function scopeMedicationConditionTargets(
     let unresolved = false;
     for (const member of targets) {
       const explicitTarget = hasExplicitConditionTarget(member);
-      if (explicitTarget && !paths && terminal !== undefined) paths = relationPathsTo(plan, terminal);
+      // A proven whole-medication calendar exclusion reaches the connected
+      // regimen through the same target paths. Earlier independent tracks
+      // still fail conditionTargetAcceptsPath for an unqualified target.
+      const connectedTarget = explicitTarget || calendarTarget;
+      if (connectedTarget && !paths && terminal !== undefined) paths = relationPathsTo(plan, terminal);
       const selected: number[] = [];
       let opportunities = 0, administrations = 0;
       for (let index = 0; index <= donorIndex; index += 1) {
-        if (!explicitTarget && index !== donorIndex) continue;
+        if (!connectedTarget && index !== donorIndex) continue;
         if (index !== donorIndex) {
           const source = planSegmentIndex(plan, segments[index]);
           if (source === undefined || !conditionTargetAcceptsPath(member, paths?.get(source))) continue;

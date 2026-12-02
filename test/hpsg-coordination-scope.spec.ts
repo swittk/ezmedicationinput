@@ -7993,3 +7993,219 @@ describe("inherited warning relation presence", () => {
     }
   });
 });
+
+describe("selected withholding site temporal and whole-regimen targets", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const timing = {
+    from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", eventClock: { MORN: "08:00", EVE: "20:00" },
+    frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } }
+  };
+  const dates = (days: number, clocks: string[], omittedDays: number[] = []): string[] =>
+    Array.from({ length: days }, (_, index) => index + 1).filter(day => !omittedDays.includes(day))
+      .flatMap(day => clocks.map(clock => "2027-01-" + ("0" + day).slice(-2) + "T" + clock + ":00+00:00"));
+
+  it.each(["hold right eye", "hold in right eye", "omit right eye", "omit in right eye"])(
+    "withholds only the selected anatomical administration: %s", target => {
+      const source = "Instill 1 drop OD BID and 1 drop OS BID for 5 days. If eye pain, " + target + ".";
+      const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        const right = members.find(member => member.target?.text === "right eye")!;
+        const left = members.find(member => member.target?.text === "left eye")!;
+        expect(right).toBeDefined();
+        expect(left).toBeDefined();
+        expect.soft(right.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "eye pain", expected: true } });
+        expect.soft(left.predicate).toBeUndefined();
+        expect(members.every(member => member.amounts?.[0]?.quantity?.value === 1)).toBe(true);
+        for (const eyePain of [true, false]) {
+          const query = { ...timing, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { "eye pain": eyePain }) };
+          const single = dates(5, ["08:00", "20:00"]);
+          const expected = eyePain ? single : single.flatMap(date => [date, date]);
+          expect.soft(nextDueDoses(input, { ...query, limit: 30 })).toEqual(expected);
+          expect.soft(calculateTotalUnits({ dosage: input, ...query, durationValue: 5, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: eyePain ? 10 : 20, unit: "drop" });
+        }
+        const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+        expect.soft(actions.some(action => action.predicate.semanticClass === "withhold-administration")).toBe(true);
+        expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("งดการให้ยา");
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(original);
+    });
+
+  it.each(["hold right eye", "omit right eye"])("excludes the named eye on Monday: %s", target => {
+    const source = "Instill 1 drop OD BID and 1 drop OS BID for 5 days. " + target + " on Monday.";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const right = members.find(member => member.target?.text === "right eye")!;
+      const left = members.find(member => member.target?.text === "left eye")!;
+      expect.soft(right.excludedWeekdays).toEqual(["mon"]);
+      expect.soft(left.excludedWeekdays ?? []).toEqual([]);
+      expect.soft(nextDueDoses(input, { ...timing, limit: 30 }))
+        .toEqual([...dates(5, ["08:00", "20:00"]), ...dates(5, ["08:00", "20:00"], [4])].sort());
+      expect.soft(calculateTotalUnits({ dosage: input, ...timing, durationValue: 5, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 18, unit: "drop" });
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("งดการให้ยา");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    ["08:00 and 20:00", "hold 08:00 and 20:00"],
+    ["08:00 and 20:00", "omit 08:00 and 20:00"],
+    ["08:00 and 20:00", "hold 08:00, 20:00"],
+    ["08:00 and 20:00", "hold 08:00 or 20:00"],
+    ["08:00 and 20:00", "hold 08.00 and 20.00"],
+    ["morning and evening", "hold morning and evening"],
+    ["morning and evening", "hold morning and evening doses"]
+  ])("retains every coordinated temporal target: %s / %s", (slots, target) => {
+    const source = "Take 1 tablet " + (slots.startsWith("08:00") ? "at " : "") + slots +
+      " daily for 2 days. If pulse < 60, " + target + ".";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect.soft(members.filter(member => member.amounts?.length).every(member => member.predicate?.kind === "not")).toBe(true);
+      for (const pulse of [50, 80]) {
+        const query = { ...timing, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { pulse }) };
+        const due = nextDueDoses(input, { ...query, limit: 10 });
+        expect.soft(due).toHaveLength(pulse === 50 ? 0 : 4);
+        if (pulse === 80) expect.soft(due).toEqual(dates(2, ["08:00", "20:00"]));
+        expect.soft(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: pulse === 50 ? 0 : 4, unit: "tab" });
+      }
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      const withholding = actions.find(action => action.predicate.semanticClass === "withhold-administration");
+      expect(withholding).toBeDefined();
+      expect(withholding?.predicate.i18n?.th).toBe("งดการให้ยา");
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toContain("เว้นแต่ pulse < 60");
+      expect(thai).not.toContain("กลั้น");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("unless pulse < 60");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each(["Hold", "Omit", "Skip", "Hold dose", "Hold 08:00 and 20:00"])(
+    "applies the whole selected weekday exclusion to the standing medication: %s", target => {
+      const source = "Take 1 tablet at 08:00 and 20:00 daily for 7 days. " + target + " on Monday.";
+      const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations).filter(member => member.amounts?.length);
+        expect.soft(members.every(member => member.excludedWeekdays?.includes("mon"))).toBe(true);
+        expect.soft(nextDueDoses(input, { ...timing, limit: 30 })).toEqual(dates(7, ["08:00", "20:00"], [4]));
+        expect.soft(calculateTotalUnits({ dosage: input, ...timing, durationValue: 7, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 12, unit: "tab" });
+        const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+        const withholding = actions.find(action => action.predicate.semanticClass === "withhold-administration");
+        expect(withholding).toBeDefined();
+        expect(withholding?.predicate.i18n?.th).toBe("งดการให้ยา");
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(thai).toContain("ยกเว้นวันจันทร์");
+        expect(thai).not.toContain("กลั้น");
+        if (target !== "Hold 08:00 and 20:00") expect(thai).toContain("งดการให้ยา");
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(original);
+    });
+
+  it("keeps physical decimal quantities and ordinary dose counts distinct from dotted clock slots", () => {
+    const target = parseClauseSign("If dizzy, skip 8 doses.")?.synsem.cont.clinicalAdjunct?.conditionTarget;
+    expect(target?.dose).toMatchObject({ value: 8, unit: "dose" });
+    expect(target?.timeOfDay).toBeUndefined();
+    const source = "Take 8.00 tablets at 08:00 and 1 tablet at 20:00 daily for 2 days. If dizzy, hold 8.00 tablets.";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      for (const dizzy of [true, false]) {
+        const query = { ...timing, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { dizzy }) };
+        expect(nextDueDoses(input, { ...query, limit: 10 })).toEqual(dates(2, dizzy ? ["20:00"] : ["08:00", "20:00"]));
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: dizzy ? 2 : 18, unit: "tab" });
+      }
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([false, true])("scopes a whole-medication exclusion across connected daughters only (independent prior: %j)", independent => {
+    const prefix = independent ? "Take 3 tablets at 12:00 daily for 7 days. " : "";
+    const source = prefix + "Take 1 tablet at 08:00 daily and 2 tablets at 20:00 daily for 7 days. Hold on Monday.";
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations).filter(member => member.amounts?.length);
+      for (const member of members) {
+        const noon = member.amounts?.[0]?.quantity?.value === 3;
+        expect.soft(member.excludedWeekdays ?? []).toEqual(noon ? [] : ["mon"]);
+      }
+      expect.soft(nextDueDoses(input, { ...timing, limit: 30 }))
+        .toEqual([...dates(7, ["08:00", "20:00"], [4]), ...(independent ? dates(7, ["12:00"]) : [])].sort());
+      expect.soft(calculateTotalUnits({ dosage: input, ...timing, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: independent ? 39 : 18, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    "Inhale 2 puffs BID. Hold your breath for 10 seconds.",
+    "Swish 15 mL BID. Hold in mouth for 10 seconds.",
+    "Inhale 2 puffs BID. Hold breath for 10 seconds on Monday."
+  ])("keeps an authored physical retention action: %s", source => {
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const holds = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .filter(action => action.predicate.lemma === "hold");
+      expect(holds.length).toBeGreaterThan(0);
+      expect(holds.every(action => action.predicate.semanticClass === "retain")).toBe(true);
+      expect(members.every(member => !member.predicate && !member.excludedWeekdays?.length)).toBe(true);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("งดการให้ยา");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([false, true])("preserves the custom action's declared effect and wording (withholding: %j)", withholding => {
+    const source = "Instill 1 drop OD BID and 1 drop OS BID for 5 days. If eye pain, hold right eye.";
+    const stock = getMedicationInstructionAction("hold")!;
+    const parsed = parsePublicSig(source, { instructionActionMap: {
+      hold: { ...stock, code: "clinic-hold", semanticClass: "clinic-retain", display: "Clinic hold",
+        i18n: { en: "Clinic hold", th: "คำสั่งคลินิก" },
+        argumentParserConfig: { ...stock.argumentParserConfig, medicationConditionEffect: withholding ? "withhold" : undefined } }
+    } });
+    const original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const custom = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .find(action => action.predicate.lemma === "clinic-hold");
+      expect(custom?.predicate.semanticClass).toBe("clinic-retain");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("คำสั่งคลินิก");
+      const query = { ...timing, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+        evaluateMedicationCondition(condition, { "eye pain": true }) };
+      expect.soft(calculateTotalUnits({ dosage: input, ...query, durationValue: 5, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: withholding ? 10 : 20, unit: "drop" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
