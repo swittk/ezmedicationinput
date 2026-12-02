@@ -3765,3 +3765,51 @@ describe("resolved anatomy wording inside spatial targets", () => {
     }
   });
 });
+
+describe("registered uncoded procedural site modifiers", () => {
+  it("retains the selected text-only head and composes its registered focus once", () => {
+    const siteCodeMap = { shoulders: { text: "shoulders", i18n: { th: "ไหล่ทั้งสองข้าง" } } };
+    const before = JSON.stringify(siteCodeMap);
+    const selected = resolveBodySitePhrase("both shoulders only", siteCodeMap,
+      { allowTerminalModifierInheritance: true })!;
+    expect(selected.definition).toBe(siteCodeMap.shoulders);
+    expect(selected.coding).toBeUndefined();
+    expect(selected.siteI18n?.th).toBe("ไหล่ทั้งสองข้างเท่านั้น");
+    expect(selected.nominalModifiers).toEqual(["both", "only"]);
+    expect(JSON.stringify(siteCodeMap)).toBe(before);
+  });
+
+  it("keeps an exact complete provider definition ahead of modifier composition", () => {
+    const siteCodeMap = {
+      shoulders: { text: "shoulders", i18n: { th: "ป้ายของส่วนฐาน" } },
+      "both shoulders only": { text: "both shoulders only", i18n: { th: "บริเวณที่กำหนด" } }
+    };
+    const selected = resolveBodySitePhrase("both shoulders only", siteCodeMap,
+      { allowTerminalModifierInheritance: true })!;
+    expect(selected.definition).toBe(siteCodeMap["both shoulders only"]);
+    expect(selected.nominalModifiers).toBeUndefined();
+    const parsed = parseSig("Clean both shoulders only", { siteCodeMap });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const text = normalized(input, "th");
+      expect(text).toContain("บริเวณที่กำหนด");
+      expect(text).not.toContain("ป้ายของส่วนฐาน");
+      expect(text).toContain("ทำความสะอาดบริเวณที่กำหนด");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("does not turn an unregistered nominal into selected anatomy", () => {
+    const source = "Clean both unknownzones only";
+    const siteCodeMap = { shoulders: { text: "shoulders", i18n: { th: "ไหล่ทั้งสองข้าง" } } };
+    const selected = resolveBodySitePhrase("both unknownzones only", siteCodeMap,
+      { allowTerminalModifierInheritance: true })!;
+    expect(selected.definition).toBeUndefined();
+    expect(selected.coding).toBeUndefined();
+    expect(selected.siteI18n).toBeUndefined();
+    const parsed = parseSig(source, { siteCodeMap });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(normalized(input, "en")).toContain("both unknownzones only");
+    }
+  });
+});

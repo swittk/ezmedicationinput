@@ -399,8 +399,9 @@ function modifiedBodySiteDefinition(
         ...definition, spatialRelation: { ...spatial, sourceText: canonical }
       };
     }
-    if (definition?.coding?.code || definition?.routeHint || definition?.internalRouteHint ||
-        definition?.spatialRelation) return {
+    // A selected registered head may be deliberately uncoded and carry only
+    // provider wording. Its identity still licenses the existing modifiers.
+    if (definition) return {
       canonical: head, definition,
       modifiers: [...modifiers, ...words.slice(end)]
     };
