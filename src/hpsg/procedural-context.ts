@@ -442,7 +442,10 @@ export function sourceRangeAttachmentClass(
   if (enclosing.args.some(arg => {
     if (arg.role !== AdviceArgumentRole.Object || arg.quantity ||
         relationHasGrammarFeature(arg.relation, "timeComplement") ||
-        relationHasSemanticClass(arg.relation, "temporal")) return false;
+        relationHasSemanticClass(arg.relation, "temporal") ||
+        // A locative fallback is not proof of a procedural material. Its
+        // anatomical owner can still resolve coordinated recipients.
+        relationHasSemanticClass(arg.relation ?? enclosing!.relation, "locative")) return false;
     const span = actionArgumentSpan(context.state.input, enclosing!, arg);
     return Boolean(span && span.start <= start && end <= span.end &&
       !enclosing.args.some(amount => amount.role === AdviceArgumentRole.Amount && amount.quantity && amount.span &&
