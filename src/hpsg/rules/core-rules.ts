@@ -67,6 +67,7 @@ import {
   RANGE_CONNECTORS,
   PRODUCT_EXTERNAL_MODIFIERS,
   PRODUCT_FORM_MODIFIERS,
+  PRODUCT_METHOD_REALIZATIONS,
   PRODUCT_SOURCE_PREPOSITIONS,
   methodAuxiliaryVerbsForLocale,
   productMethodRealization,
@@ -568,8 +569,10 @@ export function fillerLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
-export function productLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
+export function productLexicalRule(cacheLookahead = false): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.product", (context, start) => {
+    const cached = context.clinicalCache.productLookahead?.get(start);
+    if (cached) return cached;
     const signs: HpsgSign[] = [];
     // Nullable complements at an instruction boundary are not lexical signs.
     // Matchers must be total when a preceding determiner consumed the last
@@ -585,30 +588,39 @@ export function productLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!tokens) {
         continue;
       }
-      const parts = tokens
-        .map((token) => normalizeTokenLower(token))
-        .filter((part) => !isPunctuation(part));
+      const parts: string[] = [];
+      for (const token of tokens) {
+        const part = normalizeTokenLower(token);
+        if (!isPunctuation(part)) parts.push(part);
+      }
       const phrase = parts.join(" ");
       if (!phrase) continue;
-      const semanticParts = parts.slice();
-      while (semanticParts.length > 1 && PRODUCT_FORM_MODIFIERS.has(semanticParts[0])) semanticParts.shift();
-      const productPhrase = semanticParts.join(" ");
+      let productStart = 0;
+      while (productStart + 1 < parts.length && PRODUCT_FORM_MODIFIERS.has(parts[productStart])) productStart++;
+      const productPhrase = productStart ? parts.slice(productStart).join(" ") : phrase;
       const route = productRouteHint(productPhrase);
       if (!route) {
         if (leadingProduct && span > 1 &&
-            resolveMedicationInstructionConcept(phrase, context.options)) return signs;
+            resolveMedicationInstructionConcept(phrase, context.options)) break;
         continue;
       }
       const previous = context.tokens[start - 1];
-      const previousVerb = previous && isMedicationAdministrationMethod(
-        normalizeTokenLower(previous), context.options
-      ) ? normalizeTokenLower(previous) : undefined;
-      const method = previousVerb ? productMethodRealization(previousVerb, productPhrase) : undefined;
+      const previousVerb = previous && normalizeTokenLower(previous);
+      const methodDefinition = previousVerb && PRODUCT_METHOD_REALIZATIONS[previousVerb]?.[productPhrase] &&
+        parts.length === tokens.length &&
+        !context.state.consumed.has(previous.index) &&
+        !methodTokenBelongsToScopedInstruction(context, previous)
+        ? resolveMedicationAdministrationMethod(previousVerb, context.options) : undefined;
+      const method = methodDefinition && previousVerb
+        ? productMethodRealization(previousVerb, productPhrase) : undefined;
       signs.push(
         lexicalSign({
           type: "phrase-sign",
           rule: "hpsg.lex.product",
-          tokens,
+          // A registered compound method owns both daughters. The head is
+          // no longer available as a separate instruction in this sign.
+          lexicalCategory: method ? "method" : undefined,
+          tokens: method ? [previous, ...tokens] : tokens,
           synsem: {
             head: {
               route: { code: route, text: ROUTE_TEXT[route] },
@@ -617,7 +629,8 @@ export function productLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
                   verb: previousVerb,
                   headClass: "administration",
                   text: method.text,
-                  textElement: method.textElement
+                  textElement: method.textElement,
+                  coding: cloneMethodCoding(methodDefinition?.administrationMethod)
                 }
                 : undefined
             },
@@ -629,10 +642,11 @@ export function productLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
               : {},
             cont: { clauseKind: "administration" }
           },
-          score: 9 + span + (method ? 4 : 0)
+          score: 9 + span + (method ? 14 : 0)
         })
       );
     }
+    if (cacheLookahead) (context.clinicalCache.productLookahead ??= new Map()).set(start, signs);
     return signs;
   });
 }

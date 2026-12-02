@@ -46,6 +46,7 @@ import {
   EVENT_PREPOSITIONS,
   FREE_TEXT_DIRECTIVE_STARTS,
   CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
+  PRODUCT_METHOD_REALIZATIONS,
   COUNT_CONNECTOR_WORDS_DATA,
   INSTRUCTION_LEADING_SEPARATORS,
   INSTRUCTION_START_WORDS,
@@ -81,7 +82,7 @@ import { combineSignFeatureStructures } from "../feature-structure";
 import { finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { productLexicalRule, routeLexicalRule } from "./core-rules";
 
-const PRODUCT_COMPLEMENT_RULE = productLexicalRule();
+const PRODUCT_COMPLEMENT_RULE = productLexicalRule(true);
 const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
 const SCHEDULE_COMPLEMENT_RULES = [countAndDurationRule(), compactIntervalRule()];
 const COURSE_END_COMPLEMENT_RULE = openEndedScheduleRule();
@@ -1140,6 +1141,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         isScheduleLead(context, cursor + 1)) return [];
     if (CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(firstBodyLower)) return [];
     const firstBodyAction = resolveMedicationInstructionAction(firstBodyLower, context.options);
+    if (PRODUCT_METHOD_REALIZATIONS[firstBodyLower] &&
+        PRODUCT_COMPLEMENT_RULE.match(context, cursor + 1).some(sign =>
+          sign.span.start === cursor && sign.synsem.head.method?.headClass === "administration")) return [];
     // The existing bare head/timing constituent remains owned by timing;
     // a nominal-reference advice frame can still supply its meal counsel.
     const headedTimingComplement = Boolean(firstBodyAction && !firstBodyAction.procedural &&

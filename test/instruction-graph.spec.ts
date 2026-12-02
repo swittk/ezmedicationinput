@@ -15294,3 +15294,37 @@ describe("selected primary nominal and opaque instruction authority", () => {
     }
   );
 });
+
+
+describe("registered product methods retain one selected occurrence", () => {
+  it.each([
+    ["Use shampoo daily", "Use shampoo topically once daily.", "สระวันละครั้ง."],
+    ["Use shampoo daily then rinse", "Use shampoo topically once daily; then rinse.", "สระวันละครั้ง จากนั้นล้าง."],
+    ["Use shampoo daily then use applicator", "Use shampoo topically once daily; then use applicator.", "สระวันละครั้ง จากนั้นใช้อุปกรณ์ทายา."],
+    ["Use shampoo daily; do not rinse", "Use shampoo topically once daily. Do not rinse.", "สระวันละครั้ง. ห้ามล้าง."],
+    ["Apply sunscreen daily", "Apply sunscreen topically once daily.", "ทากันแดดวันละครั้ง."],
+    ["Reapply sunscreen every 2 hours", "Reapply sunscreen topically every 2 hours.", "ทากันแดดซ้ำทุก 2 ชั่วโมง."]
+  ])("keeps the complete method and separate later actions: %s", (source, en, th) => {
+    const parsed = parsePublicSig(source);
+    expect(parsed.longText).toBe(en);
+    const native = parsed.meta.canonical.course!;
+    expect(formatSig(native, "long", { locale: "en", realizationMode: "normalized" })).toBe(en);
+    for (const wire of [JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(formatSig(wire, "long", { locale: "en", realizationMode: "normalized" })).toBe(en);
+      expect(formatSig(wire, "long", { locale: "th", realizationMode: "normalized" })).toBe(th);
+      const row = projectCanonicalCourse(importCanonicalCourse(wire)).fhir[0];
+      expect(row.method?.text).toBe(source.startsWith("Use shampoo") ? "Use shampoo" :
+        source.startsWith("Reapply") ? "Reapply sunscreen" : "Apply sunscreen");
+      expect(row.route?.coding?.[0]?.code).toBe("6064005");
+    }
+    const graph = parsed.meta.canonical.clauses[0].instructionGraph;
+    if (source.includes("then rinse")) expect(graph?.actions).toContainEqual(expect.objectContaining({
+      predicate: expect.objectContaining({ lemma: "rinse" })
+    }));
+    if (source.includes("do not rinse")) expect(graph?.actions).toContainEqual(expect.objectContaining({
+      polarity: AdvicePolarity.Negate, predicate: expect.objectContaining({ lemma: "rinse" })
+    }));
+    if (source.includes("applicator")) expect(graph?.actions.some(action => action.args.some(argument =>
+      argument.conceptId === "applicator"))).toBe(true);
+  });
+});

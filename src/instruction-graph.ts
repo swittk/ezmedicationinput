@@ -1535,7 +1535,18 @@ export function buildInstructionGraph(
       pushActionIfUnique(actions, frame);
     }
   }
+  const selectedMethodSpan = primaryAdministrationSpan;
   for (let index = actions.length - 1; index >= 0; index -= 1) {
+    const { span } = actions[index];
+    // A secondary action reading inside a selected method's lexical span
+    // belongs to that method. It cannot become another step in the workflow.
+    if (selectedMethodSpan && selectedMethodSpan.start < span.start &&
+        span.end <= selectedMethodSpan.end && clause.evidence.some(evidence =>
+          evidence.lexicalCategory === "method" && evidence.spans.some(method =>
+            method.start === selectedMethodSpan.start && method.end === selectedMethodSpan.end))) {
+      actions.splice(index, 1);
+      continue;
+    }
     // The closed HPSG antecedent owns its activities; only its separate
     // consequent contributes commanded actions to the instruction graph.
     if (clause.instructionScopes?.some(scope =>

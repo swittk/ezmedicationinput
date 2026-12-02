@@ -4066,3 +4066,28 @@ describe("complete clinical timing after opaque numeric and joined nominals", ()
     }
   });
 });
+describe("selected product administration methods", () => {
+  it.each(["Use shampoo daily", "Use shampoo daily then rinse with water"])(
+    "realizes the selected product method once for %s", source => {
+      const parsed = parseSig(source, { locale: "en" });
+      const rinse = source.includes("rinse");
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const before = fresh(input);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.method?.text).toBe("Use shampoo");
+        expect(member.amounts).toBeUndefined();
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        const en = normalized(input), th = normalized(input, "th");
+        expect(en.match(/\buse\b/gi)).toHaveLength(1);
+        expect(en.match(/\bshampoo\b/gi)).toHaveLength(1);
+        expect(th).toContain("สระวันละครั้ง");
+        expect(th).not.toContain("ใช้.");
+        if (rinse) {
+          expect(en).toMatch(/rinse with water/i);
+          expect(th).toContain("ล้างด้วยน้ำ");
+        }
+        expect(input).toEqual(before);
+      }
+    }
+  );
+});

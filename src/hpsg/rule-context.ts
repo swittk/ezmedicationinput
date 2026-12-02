@@ -84,6 +84,8 @@ export interface HpsgClauseContext {
     prnLookahead?: Map<number, HpsgSign[]>;
     /** Route ownership is shared by chart admission and adjacent lexical consumers. */
     routeLookahead?: Map<number, HpsgSign[]>;
+    /** Product signs requested early by a competing instruction head. */
+    productLookahead?: Map<number, HpsgSign[]>;
     /** Complete administration schedules already admitted by the lexical chart.
      * Generic source-tail fallback cannot detach their internal words. */
     scheduleTokenIndices?: Set<number>;
