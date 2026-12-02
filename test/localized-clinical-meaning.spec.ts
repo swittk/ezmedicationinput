@@ -3651,6 +3651,60 @@ describe("opaque nominal wording cannot donate a dosing event", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
+  it.each([
+    { primary: "รับประทาน 1 เม็ด วันละ 1 ครั้ง", join: " ", body: "เก็บในตู้เย็น" },
+    { primary: "รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง", join: " ", body: "เก็บในตู้เย็น" },
+    { primary: "รับประทาน 1 เม็ด วันละ 1 ครั้ง", join: " และ", body: "เก็บในตู้เย็น" },
+    { primary: "รับประทาน 1 เม็ด วันละ 1 ครั้ง", join: " ", body: "เก็บในตู้เย็น 2-8 องศา" },
+    { primary: "รับประทาน 1 เม็ด วันละ 1 ครั้ง", join: " และ", body: "เก็บในตู้เย็น 2-8 องศา" },
+    { primary: "รับประทาน 1 เม็ด วันละ 1 ครั้ง", join: "; ", body: "เก็บในตู้เย็น 2-8 องศา" }
+  ])("keeps complete opaque adjunct wording without donating an event or quantity: $body ($join)", fixture => {
+    const source = fixture.primary + fixture.join + fixture.body, parsed = parseSig(source);
+    const original = JSON.stringify(parsed);
+    const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+      frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+    const expectedDue = nextDueDoses(parseSig(fixture.primary).meta.canonical.course!, { ...timing, limit: 2 });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect.soft(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(members[0].amounts?.[0]?.quantity?.range).toBeUndefined();
+      expect.soft(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect.soft(members[0].schedule?.recurrence?.anchors).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        const preview = normalized(input, locale);
+        expect.soft(preview).toContain(fixture.body);
+        expect.soft(preview.split(fixture.body)).toHaveLength(2);
+        expect.soft(preview).not.toContain("in the evening");
+        expect.soft(preview).not.toContain("ตอนเย็น");
+      }
+      expect.soft(nextDueDoses(input, { ...timing, limit: 2 })).toEqual(expectedDue);
+      expect.soft(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps an explicit medication adjunct after an unknown body", () => {
+    const source = "รับประทาน 1 เม็ด วันละ 1 ครั้ง เก็บในตู้เย็น ตอนเย็น";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence?.anchors).toEqual([EventTiming.Evening]);
+      for (const locale of ["en", "th"]) {
+        expect(normalized(input, locale)).toContain("เก็บในตู้เย็น");
+        expect(normalized(input, locale).split("เก็บในตู้เย็น")).toHaveLength(2);
+      }
+      expect(normalized(input, "th")).toContain("ตอนเย็น");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it("keeps a separately authored registered evening schedule", () => {
     const parsed = parseSig("รับประทาน 1 เม็ด วันละ 1 ครั้ง; ตอนเย็น");
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {

@@ -860,7 +860,11 @@ function modifierNominalHasSiteGovernor(context: HpsgClauseContext, start: numbe
  * This bounded lexical lookahead does not enter chart selection or reparse actions. */
 export function siteModifierHasSign(context: HpsgClauseContext, start: number): boolean {
   const token = context.tokens[start];
-  if (!token || !isBodySiteNominalModifier(normalizeTokenLower(token))) return false;
+  return Boolean(token && isBodySiteNominalModifier(normalizeTokenLower(token)) && bareSiteHasSign(context, start));
+}
+
+/** Share the actual selected nominal owner with adjacent opaque-source admission. */
+export function bareSiteHasSign(context: HpsgClauseContext, start: number): boolean {
   const matches = context.clinicalCache.siteLookahead ??= new Map<number, HpsgSign[]>();
   let signs = matches.get(start);
   if (!signs) {

@@ -1,4 +1,4 @@
-import { siteModifierHasSign } from "./site-rules";
+import { bareSiteHasSign, siteModifierHasSign } from "./site-rules";
 import { isAccompanimentClauseBoundary, isNegatedEventListSeparator } from "../../event-timing-expression";
 import { frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
@@ -77,9 +77,10 @@ import {
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt } from "./timing-rules";
-import { productLexicalRule } from "./core-rules";
+import { productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule();
+const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
 
 const INSTRUCTION_PREDICATES = ["take", "apply", "use"] as const;
 const ADMINISTRATION_WINDOWS_BY_FIRST = new Map<string, typeof ADMINISTRATION_WINDOW_INSTRUCTIONS>();
@@ -513,6 +514,31 @@ function isInstructionSeparator(context: HpsgClauseContext, index: number): bool
   const token = context.tokens[index];
   return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()) &&
     !isNegatedEventListSeparator(context.tokens, index, context.state.consumed));
+}
+
+/** A still-unowned lexical body after a medication amount remains source,
+ * rather than donating a recognized suffix or a later bare numeral. Actual
+ * clinical nominal, route and schedule owners retain first refusal. */
+function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: number): boolean {
+  const token = context.tokens[start], previous = context.tokens[start - 1];
+  if (!token || token.kind !== LexKind.Word || token.canonical || token.annotations || !previous ||
+      previous.sourceEnd === token.sourceStart &&
+        coordinationConnectorKind(normalizeTokenLower(previous)) !== "conjunction") return false;
+  const lower = normalizeTokenLower(token);
+  if (normalizeUnit(lower, context.options) || resolveActionRelationSurface(lower) ||
+      resolveMedicationInstructionAction(lower, context.options) ||
+      resolveMedicationInstructionConcept(lower, context.options) ||
+      sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure" ||
+      isAccompanimentClauseBoundary(context.tokens, start, context.state.consumed) ||
+      !hasPrecedingMedicationAmount(context, start) || isScheduleLead(context, start) ||
+      startsTypedAdministrationComplement(context, start) || bareSiteHasSign(context, start)) return false;
+  const routes = context.clinicalCache.routeLookahead ??= new Map<number, HpsgSign[]>();
+  let routeSigns = routes.get(start);
+  if (!routeSigns) {
+    routeSigns = ROUTE_COMPLEMENT_RULE.match(context, start);
+    routes.set(start, routeSigns);
+  }
+  return !routeSigns.length;
 }
 
 function instructionStartIsLicensed(
@@ -1062,7 +1088,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const boundedTemporalNominal = relationHasGrammarFeature(bodyRelation, "includeDuration") &&
       !relationHasGrammarFeature(bodyRelation, "durationLead") && eventOffsetQuantityAt(context, cursor);
     if (boundedTemporalNominal && isScheduleLead(context, cursor)) return [];
-    if (!boundedTemporalNominal && !instructionStartIsLicensed(context, cursor, consumed.length > 0)) {
+    const licensedBody = boundedTemporalNominal || instructionStartIsLicensed(context, cursor, consumed.length > 0);
+    const unresolvedTail = !licensedBody && unresolvedAdministrationTailAt(context, cursor);
+    if (!licensedBody && !unresolvedTail) {
       return [];
     }
     // A separator alone does not turn a typed medication complement into advice.
@@ -1161,7 +1189,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // A recognizable suffix inside its nominal cannot donate dosing time.
     // Typed administration/timing leads were excluded above; selected actions
     // and quantities still keep their existing boundaries below.
-    const unresolvedSeparatedBody = consumed.length > 0 && !firstBodyAction &&
+    const unresolvedSeparatedBody = (consumed.length > 0 || unresolvedTail) && !firstBodyAction &&
       !selectedFrame && !bodyRelation && !isScheduleLead(context, cursor);
     const guard = medicationGuardForContext(context);
     const alternativeDoseStart = guard?.alternativeDoseStart;
@@ -1230,7 +1258,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // a separate cadence or clock still ends this opaque nominal.
       const temporalBoundMember = boundedTemporalNominal &&
         (cursor < boundedTemporalNominal.next || Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
-      if (!unresolvedCourseBody && !unresolvedSeparatedBody && !temporalBoundMember && isScheduleLead(context, cursor)) {
+      const opaqueWordContinuation = unresolvedSeparatedBody &&
+        context.tokens[cursor - 1]?.sourceEnd === token.sourceStart;
+      if (!unresolvedCourseBody && !opaqueWordContinuation && !temporalBoundMember && isScheduleLead(context, cursor)) {
         if (!bodyTokens.length) return [];
         break;
       }
@@ -1293,7 +1323,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       normalizeTokenLower(bodyTokens[0])
     );
     if (!hasStructuredInstruction && !consumed.length && !explicitFreeTextDirective && !noDoseAlternative &&
-        !boundedTemporalNominal) {
+        !boundedTemporalNominal && !unresolvedTail) {
       return [];
     }
     return [
