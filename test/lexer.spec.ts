@@ -48,6 +48,37 @@ describe("lex normalization", () => {
     expect(unit.sourceEnd).toBe(cadence.sourceStart);
   });
 
+  it.each([
+    ["ทุก 6 ชั่วโมง", "every"], ["นาน 5 วัน", "for"], ["เป็นเวลา 5 วัน", "for"],
+    ["ถึง 2 เม็ด", "ถึง"], ["แล้วลดเป็น 1 เม็ด", "then"]
+  ])("folds a post-unit half before the registered touching boundary %s", (tail, next) => {
+    const source = "กิน 1 เม็ดครึ่ง" + tail;
+    const [, amount, unit, boundary] = lexInput(source, { locale: "th" });
+    expect(amount).toMatchObject({ value: 1.5, sourceText: "1" });
+    expect(unit).toMatchObject({ canonical: "tab", sourceText: "เม็ดครึ่ง" });
+    expect(boundary.canonical ?? boundary.lower).toBe(next);
+    expect(source.slice(unit.sourceStart, unit.sourceEnd)).toBe("เม็ดครึ่ง");
+    expect(unit.sourceEnd).toBe(boundary.sourceStart);
+  });
+
+  it.each([["ซอง", "sachet"], ["ช้อนชา", "tsp"], ["ช้อนโต๊ะ", "tbsp"]])(
+    "uses the registered complete Thai dose unit before a half: %s", (surface, canonical) => {
+      const source = "กิน 1 " + surface + "ครึ่ง วันละ 2 ครั้ง";
+      const [, amount, unit] = lexInput(source, { locale: "th" });
+      expect(amount).toMatchObject({ value: 1.5, sourceText: "1" });
+      expect(unit).toMatchObject({ canonical, sourceText: surface + "ครึ่ง" });
+      expect(source.slice(unit.sourceStart, unit.sourceEnd)).toBe(surface + "ครึ่ง");
+    });
+
+  it.each(["ครึ่งชั่วโมง", "ครึ่งชีวิต"])(
+    "does not donate a half from a complete temporal or opaque nominal: %s", tail => {
+      const source = "กิน 1 เม็ด " + tail;
+      const [, amount, unit] = lexInput(source, { locale: "th" });
+      expect(amount).toMatchObject({ value: 1, sourceText: "1" });
+      expect(unit).toMatchObject({ canonical: "tab", sourceText: "เม็ด" });
+      expect(source.slice(unit.sourceEnd).trim()).toBe(tail);
+    });
+
   it("preserves ambiguous Thai relation surfaces for grammar-level disambiguation", () => {
     const standalone = lexInput("ระหว่าง");
     expect(standalone).toHaveLength(1);

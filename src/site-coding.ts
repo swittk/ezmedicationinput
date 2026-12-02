@@ -261,12 +261,13 @@ function pickSiteSelection(
 function applySiteDefinition(internal: ParserState, definition: BodySiteDefinition): void {
   const priorSiteText = internal.siteText;
   const coding = definition.coding;
+  const selectedI18n = mergeI18nRecords(definition.i18n, coding?.i18n);
   internal.siteCoding = coding?.code
     ? {
         code: coding.code,
         display: coding.display,
         system: coding.system ?? SNOMED_SYSTEM,
-        i18n: mergeI18nRecords(definition.i18n, coding.i18n)
+        i18n: selectedI18n
       }
     : undefined;
   const selectedText = bodySiteTextWithInheritedLaterality(definition, internal.siteLookupRequest?.canonical);
@@ -288,8 +289,11 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
   }
   // A selected anatomy replaces the source-derived wording for that nominal.
   // Its authored modifiers and spatial relation remain with their own owners.
-  if (normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
-    internal.siteI18n = undefined;
+  if (selectedI18n ||
+      normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
+    // Coded selections carry their wording with the coding; uncoded selections
+    // retain the same complete supplied wording on the site itself.
+    internal.siteI18n = internal.siteCoding ? undefined : selectedI18n;
   }
   if (definition.administrationTargetCount !== undefined) {
     internal.siteAdministrationTargetCount = definition.administrationTargetCount;

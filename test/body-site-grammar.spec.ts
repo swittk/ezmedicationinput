@@ -957,6 +957,41 @@ describe("selected anatomical wording replaces source-derived translations", () 
   });
 });
 
+describe("selected site translation authority", () => {
+  it.each([
+    { site: "left hand", selected: "left hand", code: "85151006", expected: "left hand" },
+    { site: "entire left hand", selected: "left hand", code: "85151006", expected: "entire left hand" },
+    { site: "entire left hand", selected: "right hand", code: undefined, expected: "entire right hand" },
+    { site: "left hand only", selected: "left hand", code: undefined, expected: "left hand only" }
+  ])("retains complete supplied wording beside selected anatomy and authored focus: $site -> $selected / $code",
+    ({ site, selected, code, expected }) => {
+      const source = "Apply 1 g to " + site + " twice daily";
+      const selectedThai = "บริเวณที่คลินิกระบุสำหรับผู้ป่วย";
+      const parsed = bodySitePublic.parseSig(source, { siteCodeSelections: { text: site, resolution: {
+        text: selected, ...(code ? { coding: { system: "http://snomed.info/sct", code } } : {}),
+        i18n: { th: selectedThai }
+      } } });
+      const original = JSON.stringify(parsed);
+      const translatedRow = canonicalToFhir(parsed.meta.canonical.clauses[0], undefined, { includeTranslationExtensions: true });
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify([translatedRow])),
+        JSON.parse(JSON.stringify(toDosageDetails([translatedRow])))]) {
+        const before = JSON.stringify(input);
+        const row = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(input)).fhir[0];
+        expect(row.site?.text).toBe(expected);
+        expect(row.site?.coding?.[0]?.code).toBe(code);
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+        expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(thai.split(selectedThai)).toHaveLength(2);
+        expect(thai).not.toContain("มือ");
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(expected);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(parsed.input).toBe(source);
+      expect(JSON.stringify(parsed)).toBe(original);
+    });
+});
+
 describe("shared-head complementary anatomical sites", () => {
   it.each([
     ["left and right eyes", "40638003"],

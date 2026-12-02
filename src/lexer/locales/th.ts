@@ -21,6 +21,7 @@ import {
   resolveActionRelationSurface
 } from "../../relation-terminology";
 import unitTerminologySource from "../../unit-terminology.json";
+import { normalizeUnit } from "../../unit-lexicon";
 import instructionActionSource from "../../instruction-action-terminology.json";
 import { getMedicationInstructionAction } from "../../instruction-action-terminology";
 import instructionConceptSource from "../../instruction-concept-terminology.json";
@@ -29,7 +30,8 @@ import meaningTerminologySource from "../meaning-terminology.json";
 import { LexKind, LexToken } from "../token-types";
 import { registerIntlMedicationSurfaceSegmenter } from "../surface-segmenter";
 import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
-  FREQUENCY_ADVERB_UNITS_DATA } from "../../hpsg/lexical-classes";
+  ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
+  RANGE_CONNECTORS } from "../../hpsg/lexical-classes";
 
 registerIntlMedicationSurfaceSegmenter("th", /[\u0E00-\u0E7F]/u);
 
@@ -945,15 +947,18 @@ function foldThaiPostunitFraction(
 ): boolean {
   if (end < 2) return false;
   const whole = tokens[end - 2], unit = tokens[end - 1];
-  if (!unit.canonical || !DOSE_UNIT_CANONICALS.has(unit.canonical.toLowerCase()) ||
+  const unitCanonical = normalizeUnit(unit.canonical ?? unit.lower);
+  if (!unitCanonical || !DOSE_UNIT_CANONICALS.has(unitCanonical.toLowerCase()) ||
       !/^\s*$/u.test(input.slice(unit.sourceEnd, fraction.sourceStart))) return false;
   if (following) {
     const next = following.canonical ?? following.lower;
     if (isClinicalNumericUnit(next)) return false;
     if (fraction.sourceEnd === following.sourceStart && following.kind !== LexKind.Separator &&
-        !FREQUENCY_ADVERB_UNITS_DATA.has(next) && !TIMING_ABBREVIATIONS[next] && !EVENT_TIMING_TOKENS[next]) {
+        !FREQUENCY_ADVERB_UNITS_DATA.has(next) && !TIMING_ABBREVIATIONS[next] && !EVENT_TIMING_TOKENS[next] &&
+        !EVERY_INTERVAL_TOKENS_DATA.has(next) && !RANGE_CONNECTORS.has(next) && !ACTION_SEQUENCE_MARKERS.has(next)) {
       const relation = resolveActionRelationSurface(next);
       if (!relationHasGrammarFeature(relation, "timeComplement") &&
+          !relationHasGrammarFeature(relation, "durationLead") &&
           !relationHasGrammarFeature(relation, "conditionalTail")) return false;
     }
   }
@@ -969,7 +974,7 @@ function foldThaiPostunitFraction(
   tokens[end - 2] = { ...whole, kind: qualified ? LexKind.Word : LexKind.Number,
     canonical: (qualified?.comparator ?? "") + value, value: qualified ? undefined : value, derived: true };
   const original = input.slice(unit.sourceStart, fraction.sourceEnd);
-  tokens[end - 1] = { ...unit, original, lower: original.toLowerCase(), sourceEnd: fraction.sourceEnd,
+  tokens[end - 1] = { ...unit, canonical: unitCanonical, original, lower: original.toLowerCase(), sourceEnd: fraction.sourceEnd,
     sourceText: original, surfaceIndices: [...new Set(unit.surfaceIndices.concat(fraction.surfaceIndices))], derived: true };
   return true;
 }

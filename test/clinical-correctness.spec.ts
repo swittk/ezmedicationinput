@@ -10767,6 +10767,50 @@ describe("Thai post-unit mixed medication amounts", () => {
   });
 });
 
+describe("registered Thai post-unit fraction constituents", () => {
+  it.each([
+    { source: "กิน 1 เม็ดครึ่งทุก 6 ชั่วโมง", unit: "tab", repeat: { period: 6, periodUnit: "h" }, supply: 12 },
+    { source: "กิน 1 เม็ดครึ่ง ทุก 6 ชั่วโมง", unit: "tab", repeat: { period: 6, periodUnit: "h" }, supply: 12 },
+    { source: "กิน 1 ซองครึ่ง วันละ 2 ครั้ง", unit: "sachet", repeat: { frequency: 2, period: 1, periodUnit: "d" }, supply: 6 },
+    { source: "กิน 1 ช้อนชาครึ่ง วันละ 3 ครั้ง", unit: "tsp", repeat: { frequency: 3, period: 1, periodUnit: "d" }, supply: 9 },
+    { source: "กิน 1 ช้อนโต๊ะครึ่ง วันละ 2 ครั้ง", unit: "tbsp", repeat: { frequency: 2, period: 1, periodUnit: "d" }, supply: 6 }
+  ])("retains the measured dose, cadence and supply: $source", ({ source, unit, repeat, supply }) => {
+    const parsed = parseBatch(source, { locale: "th" }), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1.5, unit });
+      expect(rows[0].timing?.repeat).toMatchObject(repeat);
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+        timeZone: "UTC", durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: supply, unit });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("1.5");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each(["นาน", "เป็นเวลา"])("keeps the full fractional dose before the course lead %s", lead => {
+    const source = "กิน 1 เม็ดครึ่ง" + lead + " 5 วัน", parsed = parseBatch(source, { locale: "th" });
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1.5, unit: "tab" });
+      expect(rows[0].timing?.repeat?.boundsDuration).toMatchObject({ value: 5, code: "d" });
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+    }
+  });
+
+  it("keeps a following half hour as the event offset rather than part of the medication dose", () => {
+    const source = "กิน 1 เม็ด ครึ่งชั่วโมงก่อนอาหาร วันละ 2 ครั้ง", parsed = parseBatch(source, { locale: "th" });
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.timing?.repeat).toMatchObject({ frequency: 2, when: [EventTiming["Before Meal"]], offset: 30 });
+    }
+  });
+});
+
 describe("complete fronted and ranged withholding calendars", () => {
   const en = "Take 1 tablet morning and at bedtime for 7 days; ";
   const th = "รับประทาน 1 เม็ด วันละ 2 ครั้ง เช้า และ ก่อนนอน เป็นเวลา 7 วัน ";
