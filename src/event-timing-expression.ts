@@ -40,7 +40,7 @@ export function resolveEventTimingExpression(
 }
 
 
-function eventTimingExpressionAt(tokens: readonly LexToken[], start: number, consumed?: ReadonlySet<number>): EventTimingExpression | undefined {
+export function eventTimingExpressionAt(tokens: readonly LexToken[], start: number, consumed?: ReadonlySet<number>): EventTimingExpression | undefined {
   const parts: string[] = [];
   for (let offset = 0; offset < MAX_EVENT_TIMING_EXPRESSION_PARTS; offset++) {
     const token = tokens[start + offset];

@@ -107,6 +107,20 @@ describe("relative event-offset grammar", () => {
       });
       expect(parsed.fhir.timing?.repeat?.offset).toBeUndefined();
       expect(parsed.meta.leftoverText).toBeUndefined();
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const member = course.stages[0].administrations[0], row = projectCanonicalCourse(course).fhir[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(row.timing?.repeat).toMatchObject({ frequency, period: 1, periodUnit: "d", when });
+        expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: duration, code: "d" });
+        const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          eventClock: { ACM: "08:00", ACV: "19:00", PCM: "08:30", PCD: "12:30", PCV: "19:00" } };
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: duration, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: frequency * duration, unit: "tab" });
+        expect(nextDueDoses(input, { ...options, limit: frequency })).toHaveLength(frequency);
+        expect(JSON.stringify(input)).toBe(before);
+      }
     });
 
   it("keeps explicit meal and non-meal offsets distinct from course duration", () => {

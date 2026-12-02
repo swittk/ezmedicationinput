@@ -19,7 +19,7 @@ import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd } from "./hpsg/rules/core-rules";
 import { durationNominalAt } from "./hpsg/rules/timing-rules";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
-import { resolveEventTimingExpression } from "./event-timing-expression";
+import { eventTimingExpressionAt, resolveEventTimingExpression } from "./event-timing-expression";
 import {
   maximumDosePerPeriodAt,
   medicationAmountAt,
@@ -3317,7 +3317,10 @@ export function parseInstructionActionProgram(
       if (!match && parts[index].kind === "WORD" &&
           !ACTION_COORDINATION_CONNECTORS.has(key(parts[index])) && !actionArgumentRelation(key(parts[index])) &&
           relationHasGrammarFeature(resolveActionRelationSurface(key(parts[index - 1])), "activityFallback") &&
+          !eventTimingExpressionAt(parts, index) &&
           explicitDoseLexicalEnd(parts, index, options) === undefined) {
+        // Registered event expressions remain owned by timing, including their
+        // local relation, coordinated alternatives and following course bound.
         // The governor already licenses an Activity, even when its complete
         // source head is not a registered imperative. Reuse the same bounded
         // complement walk; do not promote its later anatomy or material.
