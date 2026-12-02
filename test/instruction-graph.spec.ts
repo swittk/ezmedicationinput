@@ -14353,3 +14353,40 @@ describe("opaque procedural nominal qualifications", () => {
     expect(frames[0].sourceText).toBe(fixture.source);
   });
 });
+
+describe("repeated qualitative administration refinement", () => {
+  it.each([
+    { source: "Apply 1 g cream BID; apply thinly to affected area", manner: "thinly", thManner: "บาง" },
+    { source: "Apply 1 g gel BID; apply gently to affected area", manner: "gently", thManner: "เบา" },
+    { source: "ทา 1 กรัม วันละ 2 ครั้ง ทาบางๆ บริเวณที่มีอาการ", manner: "thinly", thManner: "บาง" }
+  ])("keeps one represented manner and site without creating a second dose: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+    const texts: Array<{ en: string; th: string }> = [];
+    const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+      frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(new RegExp(fixture.manner, "giu")) ?? []).toHaveLength(1);
+      expect(en.match(/affected area/giu) ?? []).toHaveLength(1);
+      expect(th.match(new RegExp(fixture.thManner, "gu")) ?? []).toHaveLength(1);
+      expect(th.match(/บริเวณที่มีอาการ/gu) ?? []).toHaveLength(1);
+      texts.push({ en, th });
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "g" });
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(texts[1]).toEqual(texts[0]);
+    expect(texts[2]).toEqual(texts[0]);
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

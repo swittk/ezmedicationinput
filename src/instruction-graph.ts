@@ -216,9 +216,10 @@ function frameIsSecondaryAdministration(
   const definition = frameActionDefinition(frame, options);
   if (!definitionCanRepresentPrimaryAdministration(definition)) return false;
   if (!clause.method) return true;
-  // Repeated method evidence can name another selected administration. The
-  // canonical primary's resolved source span owns only its own occurrence.
-  return primaryAdministrationSpan
+  // A separately quantified administration keeps its own occurrence even
+  // when method evidence also names it. Dose-free refinements retain the
+  // existing manner/site coverage path instead of becoming a second action.
+  return primaryAdministrationSpan && frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)
     ? !(frame.span.start < primaryAdministrationSpan.end && primaryAdministrationSpan.start < frame.span.end)
     : !frameOverlapsPrimaryMethod(frame, clause);
 }
