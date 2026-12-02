@@ -772,12 +772,12 @@ function scopeCoordinatedSegmentStates(
   boundaryPlan: BoundaryPlan,
   segments: HpsgSigSegment[],
   input: string
-): void {
+): ReturnType<typeof applyCoordinatedCadenceScopes> | undefined {
   if (!boundaryPlan.relations.length) {
     for (const state of states) materializeTypedContinueCourseDuration(state.primaryClause);
     return;
   }
-  applyCoordinatedCadenceScopes(
+  return applyCoordinatedCadenceScopes(
     states.map((state, index) => ({
       state,
       start: segments[index].start,
@@ -864,7 +864,7 @@ function composeParsedStates(
   segments: HpsgSigSegment[], states: ParserState[],
   options?: ParseOptions
 ) {
-  scopeCoordinatedSegmentStates(states, boundaryPlan, segments, input);
+  const coordinationScopes = scopeCoordinatedSegmentStates(states, boundaryPlan, segments, input);
   scopeTrailingSharedDuration(states, segments);
   scopeTrailingSharedNegativeInstructions(states, boundaryPlan, segments, input);
   let regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
@@ -892,22 +892,32 @@ function composeParsedStates(
   const expanded = expandRegimenAdjustmentPhases(outputStates, outputSegments, outputRegimenGraph);
   const phaseSequences = regimenMemberSequences(expanded.graph);
   return { regimenGraph, outputStates: expanded.states, outputSegments: expanded.segments,
-    outputRegimenGraph: expanded.graph, phaseSequences };
+    outputRegimenGraph: expanded.graph, phaseSequences, coordinationScopes };
 }
 
 /** Resolve typed alternative edges once, before administration projection.
  * Several targets of the same source branch retain one option. */
 function regimenAlternativeMembership(
-  plan: BoundaryPlan, segments: HpsgSigSegment[]
+  plan: BoundaryPlan, segments: HpsgSigSegment[],
+  coordinationScopes?: ReturnType<typeof applyCoordinatedCadenceScopes>
 ): Array<CanonicalAdministration["choice"]> | undefined {
   const edges = plan.relations.filter(edge => edge.kind === "alternative");
   if (!edges.length) return undefined;
   const choices: Array<CanonicalAdministration["choice"]> = [];
+  let frontedOrigins: Map<number, number> | undefined;
+  if (coordinationScopes) for (const application of coordinationScopes) {
+    const ownership = application.frontedCondition;
+    if (ownership) (frontedOrigins ??= new Map()).set(ownership.member, ownership.origin);
+  }
   // An OTHERWISE complement establishes its consequent. Its conjunctions and
   // inner choices stay inside that constituent. Ordinary dosage alternatives
   // retain their independently required concurrent administrations.
   const branchOwners = new Map<number, number>();
   for (const relation of plan.relations) {
+    if (relation.complementCondition) {
+      const origin = frontedOrigins?.get(relation.from);
+      if (origin !== undefined && !branchOwners.has(origin)) branchOwners.set(origin, origin);
+    }
     if (relation.kind === "alternative" &&
         (relation.complementCondition || relation.to === relation.from + 1 &&
          relation.connectorKind === "disjunction" && branchOwners.has(relation.from))) {
@@ -918,7 +928,14 @@ function regimenAlternativeMembership(
       branchOwners.set(relation.to, branchOwners.get(relation.from)!);
     }
   }
-  const branchOwner = (index: number) => branchOwners.get(index) ?? index;
+  const branchOwner = (index: number) => {
+    const direct = branchOwners.get(index);
+    if (direct !== undefined) return direct;
+    // Only an actual selected fronted constituent can share the antecedent.
+    // Original plan identities survive later member absorption and expansion.
+    const origin = frontedOrigins?.get(index);
+    return origin === undefined ? index : branchOwners.get(origin) ?? index;
+  };
   const parent = new Map<number, number>();
   const root = (index: number): number => {
     let current = index;
@@ -969,9 +986,9 @@ function finishParsedBatch(
   input: string, options: ParseOptions | undefined, boundaryPlan: BoundaryPlan,
   segments: HpsgSigSegment[], states: ParserState[]
 ): ParseBatchResult {
-  const { regimenGraph, outputStates, outputSegments, outputRegimenGraph, phaseSequences } =
+  const { regimenGraph, outputStates, outputSegments, outputRegimenGraph, phaseSequences, coordinationScopes } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
-  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments);
+  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes);
   const canonicalParallel = prepareCanonicalParallel(outputStates, outputSegments, boundaryPlan, outputRegimenGraph, alternativeChoices);
   const hasParallel = canonicalParallel.kind === "resolved" ||
     canonicalParallel.kind === "unresolved" && Boolean(canonicalParallel.tracks);
@@ -1037,9 +1054,9 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
     applySiteCoding(state, options);
     states.push(state);
   }
-  const { outputStates, outputSegments, phaseSequences } =
+  const { outputStates, outputSegments, phaseSequences, coordinationScopes } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
-  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments);
+  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes);
   const results: LintResult[] = [];
   const resultSegments: typeof segments = [];
 

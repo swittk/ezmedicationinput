@@ -12,7 +12,7 @@ import { parseSig, parseSigAsync } from "./helpers/r5-parser";
 import { parseMedicationGuard } from "../src/medication-condition";
 import { setDosageCondition } from "../src";
 import { createBoundaryPlan } from "../src/regimen/planner";
-import { getDosageAlternativeChoice, setDosageAlternativeChoice, DOSAGE_ALTERNATIVE_CHOICE_URL, fromFhir, fromFhirDosage, parseSig as parseBatch } from "../src";
+import { getDosageAlternativeChoice, setDosageAlternativeChoice, DOSAGE_ALTERNATIVE_CHOICE_URL, fromFhir, fromFhirDosage, parseSig as parseBatch, parseSigAsync as parseBatchAsync } from "../src";
 
 describe("Thai negated numeric guard comparators", () => {
   it.each([
@@ -6227,6 +6227,68 @@ describe("typed alternate consequent condition scope", () => {
         .toEqual([["08:00:00"], ["20:00:00"]]);
       expect(allowed(course, { sbp: 90 })).toEqual([false, true, true]);
       expect(allowed(course, { sbp: 110 })).toEqual([true, false, false]);
+    }
+  });
+});
+
+
+describe("S24 selected fronted primary constituent", () => {
+  const fronted = "If SBP > 100, take 2 tablets at 08:00 and 1 tablet at 20:00; otherwise take 1 tablet at 12:00";
+  const postposed = "Take 2 tablets at 08:00 and 1 tablet at 20:00 only if SBP > 100; otherwise take 1 tablet at 12:00";
+  const sameLocalGuards = "Take 2 tablets at 08:00 only if SBP > 100. Take 1 tablet at 20:00 only if SBP > 100; otherwise take 1 tablet at 12:00";
+  const query = { from: "2026-10-24T00:00:00+07:00", orderedAt: "2026-10-24T00:00:00+07:00", timeZone: "Asia/Bangkok", limit: 2 };
+  const members = (input: Parameters<typeof importCanonicalCourse>[0]) =>
+    importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+  const at = (clock: string) => "2026-10-24T" + clock + ":00+07:00";
+
+  it.each([[true, false], [true, true], [false, false], [false, true]] as const)(
+    "keeps the selected clinical branch, fronted=%s async=%s", async (isFronted, asynchronous) => {
+      const source = isFronted ? fronted : postposed;
+      const parsed = asynchronous ? await parseBatchAsync(source) : parseBatch(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const administrations = members(input);
+        expect(administrations.map(member => member.amounts[0].quantity?.value)).toEqual([2, 1, 1]);
+        expect(administrations[1].choice).toBeDefined();
+        expect(administrations[2].choice).toBeDefined();
+        expect(administrations[0].choice).toEqual(isFronted ? administrations[1].choice : undefined);
+        expect(administrations[1].choice?.branchId).not.toBe(administrations[2].choice?.branchId);
+        expect(administrations.map(member => member.predicate ? evaluateMedicationCondition(member.predicate, { sbp: 110 }) : true)).toEqual([true, true, false]);
+        expect(administrations.map(member => member.predicate ? evaluateMedicationCondition(member.predicate, { sbp: 90 }) : true)).toEqual([!isFronted, false, true]);
+        for (const selected of [1, 2]) for (const sbp of [90, 110]) {
+          const choice = administrations[selected].choice!;
+          const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId },
+            evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { sbp }) };
+          const primary = selected === 1 && sbp === 110, alternate = selected === 2 && sbp === 90;
+          const clocks = [...(!isFronted || primary ? ["08:00"] : []), ...(primary ? ["20:00"] : []), ...(alternate ? ["12:00"] : [])].sort();
+          const total = (!isFronted || primary ? 2 : 0) + (primary || alternate ? 1 : 0);
+          expect(nextDueDoses(input, options).filter(date => date.startsWith("2026-10-24"))).toEqual(clocks.map(at));
+          expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(total);
+        }
+      }
+    });
+
+  it.each([["fronted", fronted, true], ["postposed", postposed, false], ["equal local guards", sameLocalGuards, false]] as const)(
+    "keeps lint choice ownership for %s", (_name, source, shared) => {
+      const linted = lintSig(source), administrations = linted.items.map(item => item.result.meta.canonical.administration!);
+      expect(administrations).toHaveLength(3);
+      expect(administrations[1].choice).toBeDefined();
+      expect(administrations[0].choice).toEqual(shared ? administrations[1].choice : undefined);
+      expect(administrations[2].choice?.branchId).not.toBe(administrations[1].choice?.branchId);
+      expect(linted.input).toBe(source);
+      expect(administrations[0].predicate ? evaluateMedicationCondition(administrations[0].predicate, { sbp: 90 }) : true).toBe(source === postposed);
+    });
+
+  it("retains every member of a longer selected fronted constituent", () => {
+    const source = "If SBP > 100, take 2 tablets at 08:00 and 0.5 tablet at 14:00 and 1 tablet at 20:00; otherwise take 1 tablet at 12:00";
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const administrations = members(input), primary = administrations[2].choice!;
+      expect(administrations).toHaveLength(4);
+      expect(administrations.slice(0, 3).map(member => member.choice)).toEqual([primary, primary, primary]);
+      const options = { ...query, limit: 3, alternativeChoices: { [primary.groupId]: primary.branchId },
+        evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(condition, { sbp: 110 }) };
+      expect(nextDueDoses(input, options)).toEqual([at("08:00"), at("14:00"), at("20:00")]);
+      expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(3.5);
     }
   });
 });

@@ -133,6 +133,8 @@ export interface CoordinationScopeApplication {
   from: number;
   to: number;
   fields: string[];
+  /** Original BoundaryPlan members selected by the fronted-condition owner. */
+  frontedCondition?: { origin: number; member: number };
 }
 
 function hasEvidence(clause: CanonicalSigClause, category: CanonicalLexicalCategory): boolean {
@@ -1998,7 +2000,7 @@ export function applyCoordinatedCadenceScopes(
     materializeTypedContinueCourseDuration(item.state.primaryClause);
   }
   // Allocate only when a shared fronted predicate actually traverses a relation.
-  let frontedConditionOrigins: Map<number, CoordinatedClauseState> | undefined;
+  let frontedConditionOrigins: Map<number, { state: CoordinatedClauseState; member: number }> | undefined;
   // An OTHERWISE predicate belongs to its licensed consequent, independently
   // of any daughter-local predicate or whether a daughter repeats the method.
   let alternateConditionOrigins: Map<number, BoundaryRelation> | undefined;
@@ -2039,12 +2041,15 @@ export function applyCoordinatedCadenceScopes(
     ));
     let frontedConditionShared = false;
     if (selected && pass.direction === 'leading') {
-      const origin = frontedConditionOrigins?.get(relation.from) ?? left;
+      const selectedOrigin = frontedConditionOrigins?.get(relation.from);
+      const origin = selectedOrigin?.state ?? left;
       if (scopeFrontedMedicationCondition(origin, right, relation, source, selected.semantic.construction.id)) {
         frontedConditionShared = true;
-        (frontedConditionOrigins ?? (frontedConditionOrigins = new Map())).set(relation.to, origin);
+        const ownership = selectedOrigin ?? { state: origin, member: relation.from };
+        (frontedConditionOrigins ?? (frontedConditionOrigins = new Map())).set(relation.to, ownership);
         applications.push({ rule: selected.semantic.construction.id,
-          from: states.indexOf(origin), to: states.indexOf(right), fields: ['condition'] });
+          from: states.indexOf(origin), to: states.indexOf(right), fields: ['condition'],
+          frontedCondition: { origin: ownership.member, member: relation.to } });
       }
     }
     // The selected relation owns membership of this consequent: conjunction
