@@ -1147,7 +1147,8 @@ function reconcileComposedAdviceCoding(
   const provenCodes = new Set(proven.map((definition) =>
     `${definition.coding?.system ?? SNOMED_SYSTEM}|${definition.coding?.code ?? ""}`
   ));
-  const reconciled = (clause.additionalInstructions ?? []).map((instruction) => {
+  const reconciled: CanonicalAdditionalInstructionExpr[] = [];
+  for (const instruction of clause.additionalInstructions ?? []) {
     const coding = instruction.coding;
     // Some provisional advice frames rephrase a subordinate negative gerund
     // as a positive administration (e.g. "Take without chewing"). A matching
@@ -1165,7 +1166,7 @@ function reconcileComposedAdviceCoding(
         )
       )
     );
-    if (supersededLocalParaphrase) return undefined;
+    if (supersededLocalParaphrase) continue;
     if (!coding?.code || !adviceCodingNeedsComposedScope(coding.system ?? SNOMED_SYSTEM, coding.code)) {
       // The selected indexed action head and valence refine provisional advice
       // frames here, before native projection. Imported current rows never run
@@ -1220,18 +1221,38 @@ function reconcileComposedAdviceCoding(
         }
       }
       if (!coding?.code && selected.frames?.length) {
-        const definitions = matchComposedAdviceCodings(relations?.length
+        const scopedFrames = relations?.length
           ? scopeAdviceCodingFrames(selected.frames, conditionRelationsFromHpsgScopes(clause, input, selected.frames))
-          : selected.frames);
+          : selected.frames;
+        const definitions = matchComposedAdviceCodings(scopedFrames);
         const definition = definitions.length === 1 ? definitions[0] : undefined;
-        if (definition?.coding?.code) return {
-          ...selected,
-          text: definition.text ?? selected.text,
-          i18n: definition.i18n ? { ...selected.i18n, ...definition.i18n } : selected.i18n,
-          coding: { ...definition.coding, i18n: definition.i18n ? { ...definition.i18n } : undefined }
-        };
+        if (definition?.coding?.code) {
+          const supporting = composedCodedAdviceActions(scopedFrames, definition.coding);
+          const frames = selected.frames.filter((_, index) => supporting.indexOf(scopedFrames[index]) >= 0);
+          if (!frames.length) { reconciled.push(selected); continue; }
+          const coded: CanonicalAdditionalInstructionExpr = {
+            ...selected,
+            frames,
+            text: definition.text ?? selected.text,
+            i18n: definition.i18n ? { ...selected.i18n, ...definition.i18n } : selected.i18n,
+            coding: { ...definition.coding, i18n: definition.i18n ? { ...definition.i18n } : undefined }
+          };
+          if (frames.length === selected.frames.length) { reconciled.push(coded); continue; }
+          // Late coding enrichment owns the same selected occurrences as the
+          // HPSG advice path. Uncovered siblings retain their own prohibition.
+          for (const frame of selected.frames) {
+            if (frames.indexOf(frame) >= 0) {
+              if (frame === frames[0]) reconciled.push(coded);
+            } else reconciled.push({
+              text: realizeInstructionAction(frame, "en", scopedGraph),
+              frames: [frame]
+            });
+          }
+          continue;
+        }
       }
-      return selected;
+      reconciled.push(selected);
+      continue;
     }
     // Preserve source and the correctly scoped predicate rather than retaining
     // the preliminary parser's misleading positive-coded paraphrase.
@@ -1245,13 +1266,16 @@ function reconcileComposedAdviceCoding(
     const codingSemantic = semantic && codingProgram[actionProgram.indexOf(semantic)];
     if (provenCodes.has(`${coding.system ?? SNOMED_SYSTEM}|${coding.code}`) &&
         (!semantic || codingSemantic === semantic ||
-          composedCodedAdviceActions(codingProgram, coding).indexOf(codingSemantic!) >= 0)) return instruction;
+          composedCodedAdviceActions(codingProgram, coding).indexOf(codingSemantic!) >= 0)) {
+      reconciled.push(instruction);
+      continue;
+    }
     // A locally parsed clinical qualifier may have a complete typed
     // AdviceFrame even when it is NOT a standalone procedural graph action
     // (slowly, empty-stomach, drowsiness). Absence from the procedural graph
     // is not evidence that its original, structurally parsed coding was false.
     // Only a real overlapping composed action can supersede that candidate.
-    if (!semantic) return instruction;
+    if (!semantic) { reconciled.push(instruction); continue; }
     // An opaque nominal in a larger action cannot disprove the same local
     // constituent's typed lexical coding. Only a changed/scoped meaning may
     // replace it with the whole action and its independent medication amount.
@@ -1263,15 +1287,15 @@ function reconcileComposedAdviceCoding(
         semantic.args.some(candidate => candidate.role === AdviceArgumentRole.Object &&
           !candidate.conceptId && candidate.normalized === argument.normalized);
     });
-    if (retainsTypedNominal) return instruction;
-    return {
+    if (retainsTypedNominal) { reconciled.push(instruction); continue; }
+    reconciled.push({
       ...instruction,
       text: realizeInstructionAction(semantic, "en", scopedGraph),
       i18n: { ...(instruction.i18n ?? {}), th: realizeInstructionAction(semantic, "th", scopedGraph) },
       coding: undefined,
       frames: [semantic]
-    };
-  }).filter((instruction): instruction is CanonicalAdditionalInstructionExpr => Boolean(instruction));
+    });
+  }
   for (const definition of proven) {
     const coding = definition.coding;
     if (!coding?.code) continue;
@@ -3286,9 +3310,9 @@ function realizeInstructionGraphInternal(
       // A selected relation is covered only with its actual endpoints. External
       // conditions were recorded at their own emission/primary attachment above.
       for (const relation of graph.relations ?? []) {
-        if (relation.span && relation.fromActionIndex !== undefined &&
-            coveredActions!.has(relation.fromActionIndex) && coveredActions!.has(relation.toActionIndex))
-          coveredRanges!.push(relation.span);
+        if (relation.span && coveredActions!.has(relation.toActionIndex) &&
+            (relation.fromActionIndex !== undefined ? coveredActions!.has(relation.fromActionIndex)
+              : temporalOrder?.primaryRelations?.has(relation))) coveredRanges!.push(relation.span);
       }
       for (const patientRange of patientRanges) for (const range of uncoveredSourceRanges(patientRange, coveredRanges!)) {
         const fragment = trimOpaqueSpan(graph.sourceText, range.start, range.end);

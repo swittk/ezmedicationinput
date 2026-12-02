@@ -12160,3 +12160,88 @@ describe("negative activity complement ownership", () => {
     expect(actions[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Activity, normalized: "chew" }));
   });
 });
+
+
+describe("late coded warning occurrence ownership", () => {
+  const crush = { lemma: "crush", en: "Do not crush", th: "บด" };
+  const chew = { lemma: "chew", en: "Do not chew", th: "เคี้ยว" };
+  const drive = { lemma: "drive", en: "Do not drive", th: "ขับรถ" };
+  const milk = { lemma: "take", en: "Do not take with milk", th: "milk" };
+  it.each([
+    { body: "Do not take with milk or drink alcohol", siblings: [milk] },
+    { body: "Do not crush, chew, or drink alcohol", siblings: [crush, chew] },
+    { body: "Do not crush, drink alcohol, or drive", siblings: [crush, drive] },
+    { body: "Must not crush, chew, or drink alcohol", siblings: [{ ...crush, en: "Must not crush" }, chew] },
+    { body: "Do not drive, crush, or drink alcohol", siblings: [drive, crush] },
+    { body: "Do not crush, chew, or drink alcohol", siblings: [crush, chew], taper: true },
+    { body: "Do not drink alcohol or take with milk", siblings: [milk] },
+    { body: "Do not drink alcohol, crush, or chew", siblings: [crush, chew] }
+  ])("binds a late composed coding only to its supporting occurrence: $body $taper", fixture => {
+    const source = (fixture.taper ? "1 tablet daily for 7 days then 1 tablet every other day. "
+      : "Take 1 tablet daily. ") + fixture.body + ".";
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const owner = parsed.meta.canonical.clauses.find(clause =>
+      clause.additionalInstructions?.some(instruction => instruction.coding?.code === "419822006"))!;
+    const coded = owner.additionalInstructions!.find(instruction => instruction.coding?.code === "419822006")!;
+    expect(coded.frames?.map(frame => frame.predicate.lemma)).toEqual(["drink"]);
+    for (const sibling of fixture.siblings) {
+      const instruction = owner.additionalInstructions!.find(item =>
+        item.frames?.some(frame => frame.predicate.lemma === sibling.lemma))!;
+      expect(instruction.frames).toHaveLength(1);
+      expect(instruction.frames![0].polarity).toBe(AdvicePolarity.Negate);
+      expect(instruction.coding?.code).not.toBe("419822006");
+    }
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const projection = projectCanonicalCourse(course);
+      for (const rows of [projection.fhir, toFhirR5Dosages(projection.fhirNext)]) {
+        const warnings = rows.flatMap(row => row.additionalInstruction ?? []);
+        expect(warnings.some(item => item.coding?.some(code => code.code === "419822006"))).toBe(true);
+        for (const sibling of fixture.siblings) expect(warnings.some(item => item.text === sibling.en)).toBe(true);
+        expect(warnings.some(item => item.coding?.some(code => code.code === "418991002"))).toBe(false);
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/Avoid alcoholic drinks/gu)).toHaveLength(1);
+      expect(th.match(/หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์/gu)).toHaveLength(1);
+      for (const sibling of fixture.siblings) {
+        expect(en.match(new RegExp(sibling.en, "gu"))).toHaveLength(1);
+        expect(th.match(new RegExp(sibling.th, "gu"))).toHaveLength(1);
+      }
+      expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+describe("dose-led primary relation residual coverage", () => {
+  it.each([
+    { source: "Wash hands before 1 drop OD BID", before: true },
+    { source: "Wash hands after 1 drop OD BID", before: false },
+    { source: "ล้างมือก่อน 1 หยด ตาขวา วันละ 2 ครั้ง", before: true },
+    { source: "ล้างมือหลัง 1 หยด ตาขวา วันละ 2 ครั้ง", before: false }
+  ])("covers the selected temporal linker without losing either event: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).not.toMatch(/(?:^|[.;])\s*(?:Use )?(?:before|after|ก่อน|หลัง)\s*(?:[.;]|$)/iu);
+        const procedure = text.toLowerCase().indexOf(locale === "en" ? "wash" : "ล้าง");
+        const administration = text.toLowerCase().indexOf(locale === "en" ? "instill" : "หยอด");
+        expect(procedure).toBeGreaterThanOrEqual(0);
+        expect(administration).toBeGreaterThanOrEqual(0);
+        expect(procedure < administration).toBe(fixture.before);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
