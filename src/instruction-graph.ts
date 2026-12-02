@@ -3316,9 +3316,10 @@ function realizeInstructionGraphInternal(
       coveredRanges?.push(direct && binding?.range ? binding.range : frame.span);
       if (direct && binding?.range) (directRanges ??= []).push(binding.range);
       coveredActions?.add(actionIndex);
-      // A successfully realized typed action represents that member in every
-      // locale. Direct authored rows still require their own wording proof.
-      if (!direct ||
+      // Complete localized argument wording represents this typed member.
+      // Retained opaque source nouns do not prove that a stock translation was
+      // expressed. The existing locale provider owns that wording decision.
+      if (!direct && (!coveredConditions || !prefersAuthoredAction(frame, actionLocale)) ||
           direct && (binding && stockAdviceRepresentsAction(binding, actionIndex, locale) ||
           binding && !binding.instruction.coding?.code && binding.instruction.frames?.some(selected => sameTypedWarning(selected, frame)) ||
           targetLanguage === sourceLanguage && binding?.range &&
