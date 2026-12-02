@@ -538,7 +538,12 @@ export function projectHpsgSignToState(
     }
   }
 
-  const instructions = sign.synsem.valence.instructions;
+  const dose = sign.synsem.head.dose;
+  const unresolvedDivision = dose && dose.attachmentClass !== "procedure" && dose.divisionCount !== undefined &&
+    dose.clinicalQuantity?.dividedDoseCount !== dose.divisionCount ? dose.divisionInstruction : undefined;
+  const selectedInstructions = sign.synsem.valence.instructions;
+  const instructions = unresolvedDivision
+    ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;
   if (instructions?.length) {
     const existing = state.additionalInstructions.slice();
     for (const instruction of instructions) {
@@ -593,7 +598,6 @@ export function projectHpsgSignToState(
     }
   }
 
-  const dose = sign.synsem.head.dose;
   if (dose && dose.attachmentClass !== "procedure") {
     const clinical = dose.clinicalQuantity;
     if (clinical) {

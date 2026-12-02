@@ -8808,3 +8808,75 @@ describe("review8bf divided treatment-day cadence", () => {
   });
 
 });
+
+
+describe("complete divided-dose constituents retain cardinality and source", () => {
+  const views = (source: string) => {
+    const parsed = parsePublicSig(source);
+    return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  };
+
+  it.each([
+    "Take 600 mg daily in 3 equally divided doses", "Take 600 mg/day in 3 equally divided doses",
+    "Take 600 mg daily in three equal divided doses", "Take 600 mg daily divided into 3 equally divided doses"
+  ])("resolves only the selected period total: %s", source => {
+    for (const input of views(source)) {
+      const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 200, unit: "mg" });
+      expect(rows[0].route?.coding?.[0].code).toBe(RouteCode["Oral route"]);
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 3, period: 1, periodUnit: "d" });
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 3, durationUnit: "d" })).toMatchObject({ totalUnits: 1800, unit: "mg" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).not.toMatch(/in (?:3|three) (?:equally |equal )?divided doses/i);
+    }
+  });
+
+  it.each(["in 2-3 equally divided doses", "in 2 or 3 divided doses", "in two or three equally divided doses"])(
+    "preserves an unresolved cardinality without a manufactured nasal route: %s", tail => {
+      const source = "Give 600 mg/day " + tail;
+      for (const input of views(source)) {
+        const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+        expect(rows).toHaveLength(1);
+        expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 600, unit: "mg" });
+        expect(rows[0].route?.coding?.[0].code).not.toBe(RouteCode["Nasal route"]);
+        expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(rows[0].additionalInstruction?.some(instruction => instruction.text === tail)).toBe(true);
+        expect(course.instruction).toBe(source);
+      }
+    });
+
+  it.each(["in 3 divided doses", "in 3 equal divided doses", "in three equally divided doses"])(
+    "keeps the complete unselected division when no period total exists: %s", tail => {
+      const source = "Take 600 mg " + tail;
+      for (const input of views(source)) {
+        const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+        expect(rows).toHaveLength(1);
+        expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 600, unit: "mg" });
+        expect(rows[0].timing?.repeat?.frequency).toBeUndefined();
+        expect(rows[0].additionalInstruction?.some(instruction => instruction.text === tail)).toBe(true);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain(tail);
+        expect(course.instruction).toBe(source);
+      }
+    });
+
+  it("retains the independent patient-mass denominator when division is explicit", () => {
+    const source = "Give 30 mg/kg/day in 3 equally divided doses";
+    for (const input of views(source)) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 10, unit: "mg/kg" });
+      expect(row.route?.coding?.[0].code).not.toBe(RouteCode["Nasal route"]);
+      expect(row.timing?.repeat).toMatchObject({ frequency: 3, period: 1, periodUnit: "d" });
+    }
+  });
+
+  it("keeps an independently authored nasal route", () => {
+    for (const input of views("Give 1 spray IN every 12 hours")) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "spray" });
+      expect(row.route?.coding?.[0].code).toBe(RouteCode["Nasal route"]);
+      expect(row.timing?.repeat).toMatchObject({ period: 12, periodUnit: "h" });
+      expect(row.timing?.repeat?.frequency ?? 1).toBe(1);
+    }
+  });
+});

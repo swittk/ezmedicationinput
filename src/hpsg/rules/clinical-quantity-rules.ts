@@ -19,6 +19,8 @@ import {
   additiveDoseNumberAt,
   attachedNumberUnitAt,
   DOSE_ADDITIVE_QUANTITY_CONNECTORS,
+  DOSE_DIVISION_HEADS, DOSE_DIVISION_CONNECTORS, DOSE_DIVISION_MODIFIERS,
+  DOSE_DIVISION_PARTICIPLES, DOSE_DIVISION_NOUNS, FREQUENCY_ALTERNATIVE_CONNECTORS,
   DOSE_FRACTION_DENOMINATOR_WORDS,
   DOSE_UNIT_CONNECTORS,
   DAYPART_INTERVAL_TOKENS,
@@ -31,6 +33,7 @@ import {
 } from "../lexical-classes";
 import {
   HpsgClinicalQuantityFeature,
+  HpsgInstructionFeature,
   HpsgDimensionalQuantityTerm,
   HpsgDoseFeature,
   HpsgLexicalRule,
@@ -745,11 +748,11 @@ function fixedTimeQuantity(
 function dividedDoseCountSign(context: HpsgClauseContext, start: number) {
   const first = normalizeTokenLower(context.tokens[start]);
   let cursor = start;
-  if (first === "divided" || first === "divide") {
+  if (DOSE_DIVISION_HEADS.has(first)) {
     cursor += 1;
     const connector = context.tokens[cursor];
-    if (!connector || !/^(?:in|into)$/u.test(normalizeTokenLower(connector))) return undefined;
-  } else if (first !== "in" && first !== "into") return undefined;
+    if (!connector || !DOSE_DIVISION_CONNECTORS.has(normalizeTokenLower(connector))) return undefined;
+  } else if (!DOSE_DIVISION_CONNECTORS.has(first)) return undefined;
   cursor += 1;
   const ranged = doseRangeNumberAt(context.tokens, cursor, context.limit, false,
     token => FREQUENCY_NUMBER_WORDS[normalizeTokenLower(token)]);
@@ -760,26 +763,38 @@ function dividedDoseCountSign(context: HpsgClauseContext, start: number) {
   if (count === undefined || !Number.isInteger(count) || count <= 0 ||
       ranged && (!Number.isInteger(ranged.range.high) || ranged.range.high <= 0)) return undefined;
   cursor = (ranged?.numericIndex ?? cursor) + 1;
-  if (context.tokens[cursor] && normalizeTokenLower(context.tokens[cursor]) === "equal") cursor++;
-  if (context.tokens[cursor] && normalizeTokenLower(context.tokens[cursor]) === "divided") cursor++;
+  const connector = context.tokens[cursor];
+  const alternative = !ranged && connector && FREQUENCY_ALTERNATIVE_CONNECTORS.has(normalizeTokenLower(connector));
+  if (alternative) {
+    const upper = context.tokens[cursor + 1];
+    const upperCount = upper?.kind === LexKind.Number ? upper.value : upper && FREQUENCY_NUMBER_WORDS[normalizeTokenLower(upper)];
+    if (!available(context, cursor + 1) || upperCount === undefined || !Number.isInteger(upperCount) || upperCount <= 0) return undefined;
+    cursor += 2;
+  }
+  if (context.tokens[cursor] && DOSE_DIVISION_MODIFIERS.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
+  if (context.tokens[cursor] && DOSE_DIVISION_PARTICIPLES.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
   const doses = context.tokens[cursor];
-  if (!doses || !available(context, cursor) || !/^(?:dose|doses)$/u.test(normalizeTokenLower(doses))) return undefined;
+  if (!doses || !available(context, cursor) || !DOSE_DIVISION_NOUNS.has(normalizeTokenLower(doses))) return undefined;
   const tokens = context.tokens.slice(start, cursor + 1);
-  if (ranged) {
-    // The complete authored range owns its numbers, but supplies no scalar
-    // division count. Keep it as an instruction beside the existing dose.
-    const text = context.state.input.slice(tokens[0].sourceStart, doses.sourceEnd);
+  const text = context.state.input.slice(tokens[0].sourceStart, doses.sourceEnd);
+  const divisionInstruction: HpsgInstructionFeature = {
+    text, evidence: [{ rule: "hpsg.lex.clinicalQuantity.division", lexicalCategory: "instruction",
+      spans: [{ start: tokens[0].sourceStart, end: doses.sourceEnd, text }] }]
+  };
+  if (ranged || alternative) {
+    // A range or disjunction owns its whole cardinality, but supplies no
+    // scalar division count. Preserve the source beside the existing dose.
     return lexicalSign({
       type: "instruction-sign", rule: "hpsg.lex.clinicalQuantity.unresolvedDivisionCount",
       lexicalCategory: "instruction", tokens,
-      synsem: { head: {}, valence: { instructions: [{ text }] }, cont: { clauseKind: "administration" } },
+      synsem: { head: {}, valence: { instructions: [divisionInstruction] }, cont: { clauseKind: "administration" } },
       score: 45
     });
   }
   return lexicalSign({
     type: "dose-sign", rule: "hpsg.lex.clinicalQuantity.divisionCount",
     tokens,
-    synsem: { head: { dose: { divisionCount: count } }, valence: {}, cont: {} },
+    synsem: { head: { dose: { divisionCount: count, divisionInstruction } }, valence: {}, cont: {} },
     score: 45
   });
 }

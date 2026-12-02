@@ -736,6 +736,11 @@
     "twelfth": 0.08333333333333333,
     "twelfths": 0.08333333333333333
   },
+  "doseDivisionHeads": ["divided", "divide"],
+  "doseDivisionConnectors": ["in", "into"],
+  "doseDivisionModifiers": ["equal", "equally"],
+  "doseDivisionParticiples": ["divided"],
+  "doseDivisionNouns": ["dose", "doses"],
   "doseAdditiveQuantityConnectors": [
     "and"
   ],

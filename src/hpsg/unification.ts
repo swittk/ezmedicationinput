@@ -583,7 +583,8 @@ function mergeDose(
     unit,
     comparator: mergeOptionalScalar(left.comparator, right.comparator),
     clinicalQuantity,
-    divisionCount
+    divisionCount,
+    divisionInstruction: left.divisionInstruction ?? right.divisionInstruction
   };
 }
 

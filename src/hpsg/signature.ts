@@ -258,6 +258,8 @@ export interface HpsgDoseFeature {
   clinicalQuantity?: HpsgClinicalQuantityFeature;
   /** Number of administrations dividing a stated period-total quantity. */
   divisionCount?: number;
+  /** Authored complement retained when no compatible period total selects its count. */
+  divisionInstruction?: HpsgInstructionFeature;
 }
 
 export type HpsgClinicalQuantityDimension =

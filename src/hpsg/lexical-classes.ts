@@ -335,6 +335,11 @@ export const DOSE_FRACTION_WORDS = new Map<string, number>(
 export const DOSE_FRACTION_DENOMINATOR_WORDS = new Map<string, number>(
   numberEntries(source.doseFractionDenominatorWords as Record<string, number>)
 );
+export const DOSE_DIVISION_HEADS = setOf(source.doseDivisionHeads);
+export const DOSE_DIVISION_CONNECTORS = setOf(source.doseDivisionConnectors);
+export const DOSE_DIVISION_MODIFIERS = setOf(source.doseDivisionModifiers);
+export const DOSE_DIVISION_PARTICIPLES = setOf(source.doseDivisionParticiples);
+export const DOSE_DIVISION_NOUNS = setOf(source.doseDivisionNouns);
 export const DOSE_ADDITIVE_QUANTITY_CONNECTORS = setOf(source.doseAdditiveQuantityConnectors);
 export const DOSE_FRACTION_ARTICLES = setOf(source.doseFractionArticles);
 export const DOSE_NUMBER_WORDS = new Map<string, number>(
