@@ -3394,10 +3394,12 @@ export function parseInstructionActionProgram(
             // A typed action stops before its conditional daughter. The opaque
             // group instead retains that whole already-bounded constituent;
             // its unresolved qualifier cannot attach to the standing dose.
-            const opaqueEnd = baseOffset + parts[end - 1].sourceEnd;
+            const opaqueRange = trimActionRange(sourceText, {
+              start: pendingOpaque.start, end: baseOffset + parts[end - 1].sourceEnd
+            }, baseOffset);
             (opaqueSpans ??= []).push({
-              start: pendingOpaque.start, end: opaqueEnd,
-              text: sourceText.slice(pendingOpaque.start - baseOffset, opaqueEnd - baseOffset)
+              start: opaqueRange.start, end: opaqueRange.end,
+              text: sourceText.slice(opaqueRange.start - baseOffset, opaqueRange.end - baseOffset)
             });
             frames.length = pendingOpaque.firstFrame;
             sequenceIndex = frames.length;

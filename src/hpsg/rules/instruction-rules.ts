@@ -480,24 +480,30 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!text) {
       return [];
     }
-    return [
-      lexicalSign({
-        type: "instruction-sign",
-        rule: qualifiedNominal ? "hpsg.lex.instruction.qualifiedNominal" : "hpsg.lex.patientInstruction.workflow",
-        lexicalCategory: qualifiedNominal ? "instruction" : "workflow",
-        tokens: [...consumed, ...bodyTokens],
-        synsem: {
-          head: {},
-          // The complete lexical nominal enters the existing typed advice
-          // owner once; ordinary workflow source keeps its opaque fallback.
-          valence: qualifiedNominal && range
-            ? { instructions: parseInstructionCandidates(text, range) }
-            : { patientInstruction: { text } },
-          cont: { clauseKind: "administration" }
-        },
-        score: 12 + bodyTokens.length
-      })
-    ];
+    const sign = lexicalSign({
+      type: "instruction-sign",
+      rule: qualifiedNominal ? "hpsg.lex.instruction.qualifiedNominal" : "hpsg.lex.patientInstruction.workflow",
+      lexicalCategory: qualifiedNominal ? "instruction" : "workflow",
+      tokens: [...consumed, ...bodyTokens],
+      synsem: {
+        head: {},
+        // The complete lexical nominal enters the existing typed advice
+        // owner once; ordinary workflow source keeps its opaque fallback.
+        valence: qualifiedNominal && range
+          ? { instructions: parseInstructionCandidates(text, range) }
+          : { patientInstruction: { text } },
+        cont: { clauseKind: "administration" }
+      },
+      score: 12 + bodyTokens.length
+    });
+    // The selected workflow consumes its leading list separators as structure,
+    // not opaque instruction content. Retain that existing local ownership.
+    if (consumed.length) sign.evidence.push({
+      rule: "hpsg.lex.patientInstruction.workflow",
+      lexicalCategory: "connector",
+      tokenIndices: consumed.map(token => token.index)
+    });
+    return [sign];
   });
 }
 

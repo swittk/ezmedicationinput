@@ -14238,3 +14238,42 @@ describe("order-independent authored composite coverage", () => {
     expect(JSON.stringify(wire)).toBe(original);
   });
 });
+
+
+describe("opaque warning endpoints before independent coordination", () => {
+  it.each([
+    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if dizzy", link: ", and ", next: "wash hands", action: "wash", condition: false },
+    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery", link: ", and ", next: "call clinic if rash develops", action: "call", condition: true },
+    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if dizzy", link: "; ", next: "wash hands", action: "wash", condition: false },
+    { dose: "รับประทาน 1 เม็ด วันละครั้ง", warning: "ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักรถ้าเวียนศีรษะ", link: ", และ", next: "ล้างมือ", action: "wash", condition: false }
+  ])("retains the complete warning but excludes the independent delimiter: $warning / $link / $next", fixture => {
+    const source = `${fixture.dose}; ${fixture.warning}${fixture.link}${fixture.next}`;
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].asNeeded).toBeUndefined();
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual([fixture.action]);
+      expect(graph.actions[0].polarity).not.toBe(AdvicePolarity.Negate);
+      expect(Boolean(graph.relations?.some(relation => relation.kind === "if"))).toBe(fixture.condition);
+      expect(projectCanonicalCourse(course).fhir[0].additionalInstruction?.filter(row =>
+        row.text?.replace(/[.!?]+$/u, "") === fixture.warning)).toHaveLength(1);
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview.split(fixture.warning)).toHaveLength(2);
+        expect(preview).not.toMatch(/,\.|\band;/i);
+      }
+      const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
