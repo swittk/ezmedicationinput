@@ -2,7 +2,7 @@ import { isNegatedEventListSeparator } from "../../event-timing-expression";
 import { frameActionDefinition, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { parseAdditionalInstructions, realizeAdviceFramesText } from "../../advice";
+import { parseAdditionalInstructions, realizeAdviceFramesText, composedCodedAdviceActions } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { listMedicationInstructionConcepts, medicationInstructionConceptCodings, normalizeConceptSurface, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -257,8 +257,14 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       // The action definition has already selected this directive's complete
       // frame. Advice coding and wording must not create a competing argument
       // interpretation for the same action occurrence.
+      let hasPartialCodedDirective = false;
       for (const instruction of directiveInstructions) {
-        instruction.frames = directiveFrames;
+        const codedFrames = directiveFrames.length > 1 && instruction.coding?.code
+          ? composedCodedAdviceActions(directiveFrames, instruction.coding) : undefined;
+        // A coding owns only the occurrences selected by its existing semantic
+        // matcher; it cannot replace an independent coordinated prohibition.
+        instruction.frames = codedFrames?.length ? codedFrames : directiveFrames;
+        if (codedFrames?.length && codedFrames.length < directiveFrames.length) hasPartialCodedDirective = true;
         // Uncoded wording belongs to this complete selected source occurrence;
         // the legacy advice parser may normalize away meaningful punctuation.
         // Retain its selected initial casing without replacing the source body.
@@ -270,6 +276,10 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
             : initial.toLowerCase() === text.charAt(0).toLowerCase()
               ? initial + text.slice(1) : text;
         }
+      }
+      if (hasPartialCodedDirective) for (const sibling of directiveFrames) {
+        if (directiveInstructions.some(instruction => instruction.frames && instruction.frames.indexOf(sibling) >= 0)) continue;
+        directiveInstructions.push({ text: realizeInstructionAction(sibling, "en"), frames: [sibling] });
       }
       let sign: HpsgSign = lexicalSign({
         type: "instruction-sign",

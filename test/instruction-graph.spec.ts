@@ -11967,3 +11967,60 @@ describe("grouped modal directive wording", () => {
     }
   });
 });
+
+describe("coded directive occurrence ownership", () => {
+  it.each([
+    "Take 1 tablet daily. Do not drink alcohol or drive.",
+    "Take 1 tablet daily. Do not drink alcohol and drive.",
+    "Take 1 tablet daily. Do not drive or drink alcohol.",
+    "1 tablet daily for 7 days then 1 tablet every other day. Do not drink alcohol or drive."
+  ])("keeps a coded occurrence separate from its shared negative sibling: %s", source => {
+    const parsed = parsePublicSig(source);
+    const owner = parsed.meta.canonical.clauses.find(clause =>
+      clause.additionalInstructions?.some(instruction => instruction.coding?.code === "419822006"))!;
+    const coded = owner.additionalInstructions!.find(instruction => instruction.coding?.code === "419822006")!;
+    expect(coded.frames?.map(frame => frame.predicate.lemma)).toEqual(["drink"]);
+    const sibling = owner.additionalInstructions?.find(instruction =>
+      instruction.frames?.some(frame => frame.predicate.lemma === "drive"));
+    expect(sibling?.frames).toHaveLength(1);
+    expect(sibling?.frames?.[0]).toMatchObject({ polarity: AdvicePolarity.Negate, predicate: { lemma: "drive" } });
+    expect(sibling?.coding?.code).not.toBe("419822006");
+    const before = JSON.stringify(parsed);
+    expect(parsed.longText.match(/Avoid alcoholic drinks/gu)).toHaveLength(1);
+    expect(parsed.longText.match(/Do not drive/gu)).toHaveLength(1);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), projection = projectCanonicalCourse(course);
+      for (const rows of [projection.fhir, toFhirR5Dosages(projection.fhirNext)]) {
+        const warnings = rows.flatMap(row => row.additionalInstruction ?? []);
+        expect(warnings.some(instruction => instruction.coding?.some(coding =>
+          coding.system === "http://snomed.info/sct" && coding.code === "419822006"))).toBe(true);
+        expect(warnings.some(instruction => instruction.text === "Do not drive")).toBe(true);
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/Avoid alcoholic drinks/gu)).toHaveLength(1);
+      expect(en.match(/Do not drive/gu)).toHaveLength(1);
+      expect(th.match(/หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์/gu)).toHaveLength(1);
+      expect(th.match(/ห้ามขับรถ/gu)).toHaveLength(1);
+      expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    }
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+
+  it("retains an independent coded prohibition and the ordinary uncoded group", () => {
+    const alcohol = parsePublicSig("Take 1 tablet daily. Do not drink alcohol.");
+    const coded = alcohol.meta.canonical.clauses[0].additionalInstructions
+      ?.find(instruction => instruction.coding?.code === "419822006");
+    expect(coded?.frames?.map(frame => frame.predicate.lemma)).toEqual(["drink"]);
+    expect(alcohol.longText.match(/Avoid alcoholic drinks/gu)).toHaveLength(1);
+    const uncoded = parsePublicSig("Take 1 tablet daily. Do not crush or chew.");
+    const instruction = uncoded.meta.canonical.clauses[0].additionalInstructions
+      ?.find(item => item.frames?.length === 2);
+    expect(instruction?.coding).toBeUndefined();
+    expect(instruction?.frames?.map(frame => [frame.predicate.lemma, frame.polarity]))
+      .toEqual([["crush", AdvicePolarity.Negate], ["chew", AdvicePolarity.Negate]]);
+    expect(uncoded.longText).toContain("Do not crush");
+    expect(uncoded.longText).toContain("Do not chew");
+  });
+});
