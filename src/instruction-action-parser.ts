@@ -1353,6 +1353,15 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let objectEnd = separableParticleIndex !== undefined
     ? separableParticleIndex
     : relIndex >= 0 ? relIndex : segmentEnd;
+  // The selected duration immediately before a relative Time belongs to that
+  // event offset, not to the preceding measured or unmeasured nominal.
+  if (duration?.span && c.relationTimes?.some(arg => arg.role === AdviceArgumentRole.Time) &&
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
+    const start = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
+    const measured = start !== undefined && start > argumentStart && start < objectEnd
+      ? eventOffsetQuantityAt({ tokens: parts, options }, start) : undefined;
+    if (measured?.next === relIndex) objectEnd = start!;
+  }
   let finalManner: AdviceArgument | undefined;
   // A language may tokenize a single clinical manner as multiple words
   // (Thai "ทั้งเม็ด"). Bounded longest-suffix selection reuses the same typed
@@ -1443,6 +1452,12 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const times = c.relationTimes;
     if (times) {
       for (const time of times) pushArgument(args, time);
+      // A separate governed course duration follows the complete Time
+      // daughter; keep both selected arguments instead of dropping the tail.
+      if (duration?.span && duration.relation &&
+          relationHasGrammarFeature(duration.relation, "includeDuration") &&
+          times.every(time => !time.span || time.span.end <= duration.span!.start))
+        pushArgument(args, duration);
       return { args, semanticEnd };
     }
     const relationDuration = relationHasGrammarFeature(relation, "durationComplement")
@@ -1692,7 +1707,9 @@ function quantifiedEntityArgument(
     text,
     normalized: quantity?.quantity?.unit ?? text.toLowerCase()
   };
-  if (sourceEntityText) {
+  // A selected concept's supplied locale label owns its realization.
+  // Unresolved nominals and missing locale labels still retain authored text.
+  if (sourceEntityText && (!result.conceptId || !result.i18n?.[inferMedicationLocale(sourceEntityText)])) {
     const i18n = withMedicationSourceI18n(sourceEntityText, result.i18n);
     if (i18n !== result.i18n) result.i18n = i18n;
   }
@@ -3147,9 +3164,15 @@ function actionTailIsRegimenModifier(
     if (duration?.durationUnit && duration.durationUnit !== FhirPeriodUnit.Minute &&
         duration.durationUnit !== FhirPeriodUnit.Hour) return true;
   }
-  if (!negatedAction && definition?.semanticClass === "prepare") {
+  if (!negatedAction && (definition?.semanticClass === "prepare" ||
+      definitionCanRepresentPrimaryAdministration(definition))) {
     const offset = eventOffsetQuantityAt({ tokens: parts, options }, index);
-    if (offset && relationHasGrammarFeature(resolveActionRelationSurface(key(parts[offset.next])), "timeComplement") &&
+    const relation = offset && resolveActionRelationSurface(key(parts[offset.next]));
+    // A ranged event offset keeps the existing complete authored timing
+    // constituent. A selected bare Time must not replace it with an exact event.
+    if (offset && (definition?.semanticClass === "prepare" || offset.ranged &&
+        (relation === AdviceRelation.Before || relation === AdviceRelation.After)) &&
+        relationHasGrammarFeature(relation, "timeComplement") &&
         eventTimingExpressionAt(parts, offset.next + 1)) return true;
   }
   const previous = parts[index - 1];

@@ -448,6 +448,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   const hasOffset = schedule?.offset !== undefined || schedule?.offsetMin !== undefined ||
     schedule?.offsetMax !== undefined;
   const hasClocks = Boolean(schedule?.timeOfDay?.length);
+  const hasCourseDuration = schedule?.duration !== undefined || schedule?.durationMax !== undefined;
   const ownsClocks = clause.sourceHasStructuredClocks === true;
   // A saved false means the graph event was independent. Native clauses
   // without source evidence keep their existing schedule-owned interpretation.
@@ -457,10 +458,24 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   const ownsSite = Boolean(site) || clause.sourceHasStructuredSite === true;
   // Both callers have already selected the source primary. A simultaneous
   // method edit cannot revoke its current schedule/site ownership.
-  if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !ownsSite) return frame;
+  if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !hasCourseDuration && !ownsSite) return frame;
   const args: AdviceArgument[] = [];
-  let changed = false, removedFrameTime = false, retainedFrameTime = false;
+  let changed = false, removedFrameTime = false, retainedFrameTime = false, removedFrameDuration = false;
   for (const arg of frame.args) {
+    // The canonical course renders the same selected duration once. Match all
+    // quantity endpoints, units and comparators; a different local duration
+    // remains an independent action argument.
+    const quantity = arg.role === AdviceArgumentRole.Duration ? arg.quantity : undefined;
+    if (hasCourseDuration && quantity?.unit !== undefined &&
+        (quantity.range?.low ?? quantity.value) === schedule!.duration &&
+        quantity.range?.high === schedule!.durationMax &&
+        quantity.unit === schedule!.durationUnit &&
+        (!schedule!.durationMaxUnit || schedule!.durationMaxUnit === quantity.unit) &&
+        quantity.comparator === schedule!.durationComparator && schedule!.durationMaxComparator === undefined) {
+      changed = true;
+      if ((arg.relation ?? frame.relation) === frame.relation) removedFrameDuration = true;
+      continue;
+    }
     if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
       const clock = /^[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?$/.test(arg.normalized);
       const event = ownsEvents ? argumentEventTiming(arg) : undefined;
@@ -530,8 +545,9 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   if (!changed && clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks) return frame;
   // A consumed Time must not donate its owned frame relation to an unmarked
   // Site in this display copy. Explicit Site attachments remain on the child.
-  const relation = removedFrameTime && !retainedFrameTime &&
-    relationHasSemanticClass(frame.relation, "locative") ? undefined : frame.relation;
+  const relation = removedFrameDuration && !args.some(arg => arg.relation === frame.relation) ||
+    removedFrameTime && !retainedFrameTime && relationHasSemanticClass(frame.relation, "locative")
+      ? undefined : frame.relation;
   return { ...frame, relation, sourceText: "", args: changed ? args : frame.args };
 }
 

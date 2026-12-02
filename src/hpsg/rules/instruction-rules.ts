@@ -1326,17 +1326,19 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const predicate = isMedicationAdministrationMethod(previousLower, context.options)
       ? previousLower
       : "apply";
-    // The schedule may consume a selected trailing Time separately. Its
-    // complete action remains the same instruction occurrence, with the
-    // original typed nominal and evidence; do not rebuild a coarse shorter row.
-    const selectedTrailingTime = selectedFrame?.args.find(arg =>
-      arg.role === AdviceArgumentRole.Time && arg.span && arg.span.start >= range.end &&
+    // The schedule can consume selected Time/Duration daughters separately.
+    // A lexical body may stop within the daughter's article/preposition, but
+    // its complete selected action is still the same instruction occurrence.
+    // Only administration-owned temporal daughters may extend this body.
+    const selectedScheduleTail = selectedFrame?.args.some(arg =>
+      (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) && arg.span &&
       arg.span.end === selectedFrame.span.end &&
       sourceRangeAttachmentClass(context, arg.span.start, arg.span.end) === "administration");
     const completeSelectedFrame = selectedFrame && range.start === selectedFrame.span.start &&
-      (range.end === selectedFrame.span.end || selectedTrailingTime &&
+      (range.end === selectedFrame.span.end || selectedScheduleTail &&
         selectedFrame.args.every(arg => !arg.span || arg.span.end <= range.end ||
-          arg.role === AdviceArgumentRole.Time && arg.span.start >= range.end));
+          (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) &&
+            sourceRangeAttachmentClass(context, arg.span.start, arg.span.end) === "administration"));
     const selectedInstruction: CanonicalAdditionalInstructionExpr | undefined = completeSelectedFrame
       ? { text: realizeInstructionAction(selectedFrame, "en") || text, frames: [selectedFrame],
           evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",

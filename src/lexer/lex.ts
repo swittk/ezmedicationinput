@@ -9,6 +9,7 @@ import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types
 import { scanSurfaceTokens } from "./surface";
 import { applyLocaleLexicon } from "./locale";
 import { inferMedicationLocale } from "../locale-detection";
+import { eventTimingExpressionAt } from "../event-timing-expression";
 
 const PER_SLASH_UNITS = new Set(lexicalVocabulary.compactLexicalFeatures.perSlashUnits);
 const TYPOGRAPHIC_APOSTROPHES = /[‘’ʼ]/gu;
@@ -737,9 +738,9 @@ export function dottedDoseUnitAt(tokens: readonly LexToken[], index: number): st
   return qualified?.numericIndex === index - 1 && !qualified.rawUnit ? canonical : undefined;
 }
 
-/** A unit abbreviation may continue into a licensed duration, but its period
- * remains a sentence boundary before independent advice. Locale normalization
- * has already supplied the canonical unit/relation/numeric daughters. */
+/** A unit abbreviation may continue into a licensed duration or Time phrase,
+ * but its period remains a sentence boundary before independent advice. Locale
+ * normalization has supplied the canonical unit/relation/numeric daughters. */
 function mergeDottedDoseUnitContinuations(tokens: LexToken[], input: string): LexToken[] {
   if (input.indexOf(".") < 0) return tokens;
   let output = 0;
@@ -756,11 +757,21 @@ function mergeDottedDoseUnitContinuations(tokens: LexToken[], input: string): Le
       const relativeEnd = tokens[durationIndex + 2];
       const relativeKey = relativeEnd && (relativeEnd.canonical ?? relativeEnd.lower);
       const eventRelation = relativeKey && MEAL_RELATION_BY_TOKEN.get(relativeKey);
-      if (canonical &&
+      const leadKey = lead && (lead.canonical ?? lead.lower);
+      const timeStart = leadKey && (MEAL_RELATION_BY_TOKEN.has(leadKey) || CLOCK_LEAD_TOKENS.has(leadKey))
+        ? cursor + 3 : cursor + 2;
+      const clock = canonical && lead ? parseClockToken(tokens[timeStart], tokens[timeStart + 1]) : undefined;
+      // An unmarked decimal quantity can begin the next dose; a clock needs
+      // its lexical clock form, meridiem or explicit governor at this boundary.
+      const clockContinuation = clock && (timeStart !== cursor + 2 ||
+        lead?.kind !== LexKind.Number || clock.tokens.length > 1);
+      const timeContinuation = canonical && lead && (eventTimingExpressionAt(tokens, cursor + 2) ||
+        eventTimingExpressionAt(tokens, timeStart) || clockContinuation);
+      if (canonical && (timeContinuation ||
           duration && (duration.kind === LexKind.Number || duration.kind === LexKind.NumberRange) &&
           durationUnit && INSTRUCTION_DURATION_UNITS.has(durationUnit.canonical ?? durationUnit.lower) &&
           !(relativeKey && RELATIVE_INTERVAL_TRAILING_RELATIONS.has(relativeKey)) &&
-          (durationLead || eventRelation !== "before" && eventRelation !== "after")) {
+          (durationLead || eventRelation !== "before" && eventRelation !== "after"))) {
         const original = input.slice(token.sourceStart, dot.sourceEnd);
         token = { ...token, original, lower: original.toLowerCase(), canonical,
           sourceEnd: dot.sourceEnd, sourceText: original,
