@@ -903,13 +903,14 @@ function regimenAlternativeMembership(
   const edges = plan.relations.filter(edge => edge.kind === "alternative");
   if (!edges.length) return undefined;
   const choices: Array<CanonicalAdministration["choice"]> = [];
-  // A licensed alternative starts its own consequent. Following conjunctions
-  // join that constituent, without absorbing earlier independent administrations
-  // into the selected antecedent's choice.
+  // An OTHERWISE complement establishes its consequent. Its conjunctions and
+  // inner choices stay inside that constituent. Ordinary dosage alternatives
+  // retain their independently required concurrent administrations.
   const branchOwners = new Map<number, number>();
   for (const relation of plan.relations) {
-    if (relation.kind === "alternative") {
-      if (!branchOwners.has(relation.from)) branchOwners.set(relation.from, relation.from);
+    if (relation.kind === "alternative" &&
+        (relation.complementCondition || relation.to === relation.from + 1 &&
+         relation.connectorKind === "disjunction" && branchOwners.has(relation.from))) {
       branchOwners.set(relation.to, relation.to);
     } else if (!relation.complementCondition && relation.to === relation.from + 1 &&
         relation.kind === "coordination" && relation.connectorKind === "conjunction" &&

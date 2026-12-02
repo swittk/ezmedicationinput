@@ -1533,7 +1533,7 @@ describe("annotation-only operands after whole UCUM rate groups", () => {
         timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: value * 2, unit });
       const output = projectCanonicalCourse(importCanonicalCourse(dosage));
       expect(output.fhir[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
-      expect(output.fhirNext.step[0].component[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
+      expect(output.fhirNext.step?.[0].component[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
     }
   });
   it.each(["(mL/h)/kg", "(mL/h).g", "(mL/h)2", "mg/(kg.h)"])(
