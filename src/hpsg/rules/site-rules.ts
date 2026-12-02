@@ -12,7 +12,7 @@ import { getDayOfWeekMeaning, getPrimarySiteMeaningCandidate, getRouteMeaning, h
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type BodySiteDefinition } from "../../types";
-import { bodySiteModifierNominalAt, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { isBodySiteNominalModifier, bodySiteModifierNominalAt, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import {
@@ -38,7 +38,6 @@ import {
   ACTION_SEQUENCE_MARKERS,
   BODY_SITE_BARE_NOMINAL_PREFIXES,
   BODY_SITE_PARTITIVE_HEADS,
-  BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_POSTPOSITIVE_MODIFIERS,
   BODY_SITE_FEATURE_SCORE_BONUS,
   DURATION_LEAD_TOKENS,
@@ -183,7 +182,7 @@ function anchoredModifierLeadsToResolvableSite(
   start: number
 ): boolean {
   const maxEnd = Math.min(context.limit, start + 5);
-  const attributive = BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(context.tokens[start]));
+  const attributive = isBodySiteNominalModifier(normalizeTokenLower(context.tokens[start]));
   for (let index = start + 1; index < maxEnd; index += 1) {
     const candidate = context.tokens[index];
     if (!candidate || context.state.consumed.has(candidate.index) || isPunctuation(normalizeTokenLower(candidate))) break;
@@ -392,7 +391,7 @@ function anchorTargetsTypedNonSiteConcept(
     if (isPunctuation(lower)) break;
     if (cursor > start + 1 && SITE_TRAILING_INSTRUCTION_WORDS.has(lower)) break;
     if (
-      BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(lower) &&
+      isBodySiteNominalModifier(lower) &&
       anchoredModifierLeadsToResolvableSite(context, cursor)
     ) {
       continue;
@@ -675,7 +674,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     const phraseTokens: Token[] = [token];
     const displayTokens: Token[] = SITE_SELF_DISPLAY_ANCHORS.has(lower) ? [token] : [];
     const modifierNominal = context.tokens[complementStart] &&
-        BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(context.tokens[complementStart]))
+        isBodySiteNominalModifier(normalizeTokenLower(context.tokens[complementStart]))
       ? bodySiteModifierNominalAt(context.tokens, complementStart, context.options?.siteCodeMap, {
           bodySiteContext: context.options?.context?.bodySiteContext, allowTerminalModifierInheritance: true
         }, context.limit) : undefined;
@@ -704,7 +703,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       const siteModifierCanBridgeBoundary = selectedModifier || (
         SITE_SELF_DISPLAY_ANCHORS.has(candidateLower) ||
         EXTERNAL_SITE_LOCATIVE_PREFIXES.has(candidateLower) ||
-        BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(candidateLower)
+        isBodySiteNominalModifier(candidateLower)
       ) && anchoredModifierLeadsToResolvableSite(context, cursor);
       if (
         (siteBoundary(candidate, context) || relationIntroducesNonSiteComplement(context, cursor)) &&
@@ -857,7 +856,7 @@ function modifierNominalHasSiteGovernor(context: HpsgClauseContext, start: numbe
  * This bounded lexical lookahead does not enter chart selection or reparse actions. */
 export function siteModifierHasSign(context: HpsgClauseContext, start: number): boolean {
   const token = context.tokens[start];
-  if (!token || !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(token))) return false;
+  if (!token || !isBodySiteNominalModifier(normalizeTokenLower(token))) return false;
   const matches = context.clinicalCache.siteLookahead ??= new Map<number, HpsgSign[]>();
   let signs = matches.get(start);
   if (!signs) {
@@ -880,14 +879,14 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
     }
     const firstLower = normalizeTokenLower(first);
     const firstIsBoundary = siteBoundary(first, context, true);
-    const modifierNominal = firstIsBoundary && BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(firstLower)
+    const modifierNominal = isBodySiteNominalModifier(firstLower)
       ? bodySiteModifierNominalAt(context.tokens, start, context.options?.siteCodeMap, {
           bodySiteContext: context.options?.context?.bodySiteContext, allowTerminalModifierInheritance: true
         }, context.limit) : undefined;
     let selectedSiteEnd: number | undefined;
     // The selected Site argument owns its span before lexical fallback. A
     // complete bare nominal additionally needs this site's typed governor.
-    if (firstIsBoundary && BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(firstLower)) {
+    if (isBodySiteNominalModifier(firstLower)) {
       for (const frame of getProceduralFrames(context)) {
         if (frame.span.start >= first.sourceStart || first.sourceEnd > frame.span.end) continue;
         for (const argument of frame.args) {
@@ -931,7 +930,7 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
         const lower = normalizeTokenLower(token);
         return !lower || siteBoundary(token, context, true) && !(
           selectedSiteEnd !== undefined && token.sourceEnd <= selectedSiteEnd &&
-          (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(lower) || lower === "," ||
+          (isBodySiteNominalModifier(lower) || lower === "," ||
             coordinationConnectorKind(lower) === "conjunction")
         );
       })) continue;

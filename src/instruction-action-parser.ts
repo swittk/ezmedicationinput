@@ -4,7 +4,7 @@ import { courseContinuationDurationAt, doseComparatorNumberAt, DOSE_COMPARATOR_P
 import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt } from "./advice";
 import {
-  bodySiteModifierNominalAt,
+  isBodySiteNominalModifier, bodySiteModifierNominalAt,
   formBodySiteRestriction,
   realizeBodySiteRestriction,
   resolveBodySitePhrase,
@@ -202,7 +202,7 @@ function actionPhraseCandidates(parts: Lexeme[], index: number, length: number):
 function actionCandidateIsAnchoredSiteModifier(
   parts: Lexeme[], index: number, options?: ParseOptions
 ): boolean {
-  if (index === 0 || !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[index]))) return false;
+  if (index === 0 || !isBodySiteNominalModifier(key(parts[index]))) return false;
   const nominal = bodySiteModifierNominalAt(parts, index, options?.siteCodeMap, {
     bodySiteContext: options?.context?.bodySiteContext, allowTerminalModifierInheritance: true
   });

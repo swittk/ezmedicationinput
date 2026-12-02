@@ -8262,3 +8262,72 @@ describe("selected negative action groups retain their dose objects", () => {
     }
   });
 });
+
+
+describe("registered coordinated anatomical qualifier ownership", () => {
+  const fixtures = [
+    { source: "Apply 1 g to upper and lower eyelids BID", site: "upper and lower eyelids", high: 1 },
+    { source: "Apply 1 g to upper and lower left eyelid BID", site: "upper and lower left eyelid", high: 1 },
+    { source: "1 g upper and lower eyelids BID", site: "upper and lower eyelids", high: 1 },
+    { source: "Apply 1-2 g to dry and irritated skin BID", site: "dry and irritated skin", high: 2 },
+    { source: "Apply 1 g to dry and itchy skin BID", site: "dry and itchy skin", high: 1 },
+    { source: "Apply 1 g to dry, irritated, and itchy skin BID", site: "dry, irritated, and itchy skin", high: 1 }
+  ];
+  it.each(fixtures)("keeps the complete registered qualifier constituent: $source", fixture => {
+    const parsed = parseBatch(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].site?.text?.replace(/\s*,\s*/gu, ", ")).toBe(fixture.site);
+      expect(rows[0].site?.coding).toBeUndefined();
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      expect(graph?.actions.filter(action => ["open", "clean", "dry"].includes(action.predicate.lemma)) ?? [])
+        .toHaveLength(0);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.toLowerCase().replace(/\s*,\s*/gu, ", ")).toContain(fixture.site);
+      expect(th).not.toMatch(/จากนั้น(?:เปิด|ทำความสะอาด|ทำให้แห้ง)/u);
+      const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] },
+          byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+      expect(nextDueDoses(input, { ...options, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: fixture.high * 4, unit: "g" });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps an exact configured qualifier nominal ahead of inherited head meaning", () => {
+    const source = "Apply 1 g to dry and itchy skin BID";
+    const parsed = parseBatch(source, { siteCodeMap: {
+      "dry and itchy skin": { text: "dry and itchy skin",
+        coding: { system: "urn:test:site", code: "selected", display: "Selected qualified skin" } }
+    } });
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].site?.coding)
+        .toEqual([expect.objectContaining({ system: "urn:test:site", code: "selected" })]);
+    }
+  });
+
+  it.each(["upper or lower eyelids", "dry and mysterious skin", "dry, red, and itchy skin"])(
+    "does not prove an unregistered or disjunctive whole modifier constituent: %s", source => {
+      const resolved = resolveBodySiteLexeme(source, undefined, { allowTerminalModifierInheritance: true });
+      expect(resolved?.coding).toBeUndefined();
+      expect(resolved?.definition).toBeUndefined();
+    }
+  );
+
+  it("keeps a genuinely commanded Dry action separate from the medication site", () => {
+    const parsed = parseBatch("Apply 1 g to skin BID; dry hands");
+    const graph = parsed.meta.canonical.course!.stages[0].administrations[0].syntax?.instructionGraph;
+    expect(graph?.actions.some(action => action.predicate.lemma === "dry")).toBe(true);
+  });
+});

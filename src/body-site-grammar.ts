@@ -6,7 +6,7 @@ import { matchAdviceSiteCoordination } from "./advice-locale-adapter";
 import { registeredBilateralBodySiteDefinition } from "./body-site-target";
 import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "./snomed";
 import { mergeI18nRecords } from "./fhir-translations";
-import { resolveSymptomDefinition } from "./symptom-terminology";
+import { DEFAULT_SYMPTOM_DEFINITIONS, resolveSymptomDefinition } from "./symptom-terminology";
 import { objectEntries } from "./utils/object";
 import { AMBIGUOUS_DIGIT_SITE_KEYS, HAND_CONTEXT_KEYS, FOOT_CONTEXT_KEYS } from "./body-site-context-terminology";
 import { BodySiteCode, BodySiteDefinition, BodySiteSpatialRelation, FhirCoding, RouteCode,
@@ -25,6 +25,7 @@ import {
   EVENT_ARTICLE_TOKENS,
   BODY_SITE_SPATIAL_HEADS, BODY_SITE_PARTITIVE_HEAD_LEMMAS, BODY_SITE_ATTRIBUTIVE_LATERALITY,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
+  BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N,
   BODY_SITE_POSTPOSITIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIXES,
   BODY_SITE_DISPLAY_PENALTY_WORDS,
@@ -128,19 +129,45 @@ export interface BodySitePhraseContext {
   allowTerminalModifierInheritance?: boolean;
 }
 
+/** The existing relation and clinical lexicons own qualified modifiers. They
+ * prove a complete nominal without making it an alias for the bare anatomy. */
+const BODY_SITE_ATTRIBUTIVE_RELATIONS: ReadonlySet<string> = (() => {
+  const modifiers = new Set<string>();
+  for (const definition of listBodySiteRelationDefinitions()) {
+    if (!definition.coding || definition.locative || definition.grammar.qualifierTarget) continue;
+    for (const alias of definition.aliases) modifiers.add(alias);
+  }
+  return modifiers;
+})();
+
+export function isBodySiteNominalModifier(word: string): boolean {
+  return BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word) ||
+    SITE_RESTRICTION_PREDICATES.has(word) || Boolean(DEFAULT_SYMPTOM_DEFINITIONS[word]) ||
+    BODY_SITE_ATTRIBUTIVE_RELATIONS.has(word);
+}
+
+function bodySiteModifierPrefix(words: readonly string[], following?: string): string[] | undefined {
+  if (!words.every((word, index) => isBodySiteNominalModifier(word) ||
+      BODY_SITE_BARE_NOMINAL_PREFIXES.has(word) ||
+      coordinationConnectorKind(word) === "conjunction" && index > 0 &&
+        isBodySiteNominalModifier(words[index - 1]) &&
+        isBodySiteNominalModifier(words[index + 1] ?? following ?? ""))) return undefined;
+  return words.filter(word => coordinationConnectorKind(word) !== "conjunction");
+}
+
 /** Complete registered nominal evidence only. A caller must still license its
  * grammatical role; this lookup does not attach a site or suppress an action. */
 export function bodySiteModifierNominalAt(
   parts: readonly Token[], index: number, customSiteMap?: Record<string, BodySiteDefinition>,
   context?: BodySitePhraseContext, limit = parts.length
 ): { start: number; end: number; site: ResolvedBodySitePhrase } | undefined {
-  if (!parts[index] || !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[index]))) return undefined;
+  if (!parts[index] || !isBodySiteNominalModifier(normalizeTokenLower(parts[index]))) return undefined;
   let start = index;
   while (start > 0) {
     let previous = start - 1;
     if (coordinationConnectorKind(normalizeTokenLower(parts[previous])) === "conjunction") previous--;
     if (previous >= 0 && parts[previous].original === ",") previous--;
-    if (previous >= 0 && BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[previous]))) start = previous;
+    if (previous >= 0 && isBodySiteNominalModifier(normalizeTokenLower(parts[previous]))) start = previous;
     else break;
   }
   let nominalEnd: number | undefined, site: ResolvedBodySitePhrase | undefined, remainingWords = 5;
@@ -152,8 +179,8 @@ export function bodySiteModifierNominalAt(
       const after = part.original === "," && parts[end] &&
         coordinationConnectorKind(normalizeTokenLower(parts[end])) === "conjunction" ? end + 1 : end;
       if (!parts[before] || !parts[after] ||
-          !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[before])) ||
-          !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(parts[after]))) break;
+          !isBodySiteNominalModifier(normalizeTokenLower(parts[before])) ||
+          !isBodySiteNominalModifier(normalizeTokenLower(parts[after]))) break;
     } else {
       if (/^[;.!?:]$/u.test(part.original)) break;
       remainingWords--;
@@ -338,18 +365,24 @@ function modifiedBodySiteDefinition(
   for (let start = 0; start < end; start++) {
     if (start === 0 && end === words.length) continue;
     const prefix = words.slice(0, start);
-    if (!prefix.every((word, index) =>
-      BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word) || BODY_SITE_BARE_NOMINAL_PREFIXES.has(word) ||
-      coordinationConnectorKind(word) === "conjunction" && index > 0 &&
-        BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(words[index - 1]) &&
-        BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(words[index + 1])
-    )) break;
+    const modifiers = bodySiteModifierPrefix(prefix, words[start]);
+    if (!modifiers) break;
     // Focus restrictors preserve their selected anatomy in every lexical
     // entrypoint. Other inherited modifiers retain the caller's existing opt-in.
     if (!allowAttributiveInheritance && !prefix.every(word => BODY_SITE_POSTPOSITIVE_MODIFIERS.has(word))) continue;
     const head = words.slice(start, end).join(" ");
     let definition = lookupDefinitionForCanonical(head, customSiteMap) ??
       coordinatedLateralityDefinition(head, customSiteMap);
+    if (definition && modifiers.some(word =>
+        !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word) && !BODY_SITE_BARE_NOMINAL_PREFIXES.has(word))) {
+      // A clinical or directional qualifier preserves the complete authored
+      // site and the head's route/multiplicity, not the bare head's code.
+      return { canonical, modifiers: [], definition: {
+        text: canonical,
+        internalRouteHint: definition.internalRouteHint ?? definition.routeHint,
+        administrationTargetCount: definition.administrationTargetCount
+      } };
+    }
     if (!definition?.spatialRelation) {
       // Focus modifies the complete anatomical head, including a coded alias;
       // keep the head's relation and target independent of its displayed focus.
@@ -369,7 +402,7 @@ function modifiedBodySiteDefinition(
     if (definition?.coding?.code || definition?.routeHint || definition?.internalRouteHint ||
         definition?.spatialRelation) return {
       canonical: head, definition,
-      modifiers: [...prefix.filter(word => coordinationConnectorKind(word) !== "conjunction"), ...words.slice(end)]
+      modifiers: [...modifiers, ...words.slice(end)]
     };
   }
   return undefined;
@@ -391,8 +424,14 @@ function composeClinicalAttributiveSite(
   for (let start = 1; start < words.length; start += 1) {
     const definition = lookupDefinitionForCanonical(words.slice(start).join(" "), customSiteMap);
     if (!definition?.i18n) continue;
-    const modifiers = words.slice(0, start).map(word =>
-      SITE_RESTRICTION_PREDICATES.get(word)?.i18n ?? resolveSymptomDefinition(word)?.conditionI18n);
+    const prefix = bodySiteModifierPrefix(words.slice(0, start), words[start]);
+    if (!prefix?.some(word => !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word) &&
+        (SITE_RESTRICTION_PREDICATES.has(word) || DEFAULT_SYMPTOM_DEFINITIONS[word]))) continue;
+    const modifiers = prefix.map(word => {
+      const symptom = DEFAULT_SYMPTOM_DEFINITIONS[word];
+      return BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[word] ??
+        SITE_RESTRICTION_PREDICATES.get(word)?.i18n ?? symptom?.conditionI18n ?? symptom?.i18n;
+    });
     if (modifiers.some(value => !value)) continue;
     for (const adapter of registeredInstructionActionLocaleAdapters()) {
       if (result[adapter.locale] !== undefined || !adapter.composeAttributiveSite) continue;
