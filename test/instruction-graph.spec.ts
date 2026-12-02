@@ -13081,3 +13081,60 @@ describe("shared registered temporal directive complements", () => {
       .toMatchObject({ relation: AdviceRelation.After, normalized: "taking medication" });
   });
 });
+
+describe("complete opaque directive source", () => {
+  it.each([
+    "do not refrigerate or freeze",
+    "do not share or reuse needle",
+    "don't refrigerate or freeze",
+    "don’t refrigerate or freeze",
+    "should not refrigerate or freeze",
+    "must not share or reuse needle"
+  ])("retains the registered prefix without inventing the unknown actions: %s", warning => {
+    const source = "Take 1 tablet daily; " + warning;
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const administrations = course.stages.flatMap(stage => stage.administrations);
+      const graphs = administrations.flatMap(member => member.syntax?.instructionGraph ? [member.syntax.instructionGraph] : []);
+      expect(graphs.flatMap(graph => graph.actions)).toEqual([]);
+      expect(graphs.flatMap(graph => graph.opaqueSpans ?? []).map(span => span.text)).toContain(warning);
+      expect(administrations.find(member => member.amounts?.length)?.amounts?.[0].quantity)
+        .toMatchObject({ value: 1, unit: "tab" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect(text.split(warning.toLowerCase()).length - 1).toBe(1);
+      }
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("retains a separate selected action after the opaque directive", () => {
+    const source = "Take 1 tablet daily; do not refrigerate or freeze; wash hands";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const graphs = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph ? [member.syntax.instructionGraph] : []));
+      const actions = graphs.flatMap(graph => graph.actions);
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
+      expect(actions[0].polarity).not.toBe(AdvicePolarity.Negate);
+      expect(actions[0].args.some(argument => argument.role === AdviceArgumentRole.Site)).toBe(true);
+      expect(graphs.flatMap(graph => graph.opaqueSpans ?? []).map(span => span.text))
+        .toContain("do not refrigerate or freeze");
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(text.match(/do not refrigerate or freeze/gu)).toHaveLength(1);
+      expect(text).toContain("wash");
+    }
+  });
+});

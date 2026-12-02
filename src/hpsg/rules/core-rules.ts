@@ -28,6 +28,7 @@ import {
 import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_DIRECTIVE_PREFIXES,
+  NEGATIVE_ACTION_DIRECTIVE_LEADS,
   BODY_SITE_PARTITIVE_CONNECTORS,
   BODY_SITE_PARTITIVE_HEADS,
   CLOCK_LEAD_TOKENS,
@@ -1553,6 +1554,15 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const lower = normalizeTokenLower(token);
+    // A complete registered negative prefix owns its head, including when its
+    // unknown predicate is retained as opaque advice rather than a typed action.
+    if (NEGATIVE_ACTION_DIRECTIVE_LEADS.has(lower) && ACTION_DIRECTIVE_PREFIXES.some(prefix =>
+      prefix.polarity === AdvicePolarity.Negate && prefix.parts.length > 1 && prefix.parts[0] === lower &&
+      prefix.parts.every((part, offset) => {
+        const member = context.tokens[start + offset];
+        return start + offset < context.limit && member && !context.state.consumed.has(member.index) &&
+          normalizeTokenLower(member) === part;
+      }))) return [];
     if (lower === "over" && overBelongsToTypedClinicalQuantity(context, start)) return [];
     if (lower === AdviceRelation.In && isScheduleLead(context, start)) return [];
     const eventRelation = actionEventRelationAt(context, start);
