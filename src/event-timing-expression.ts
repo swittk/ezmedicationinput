@@ -6,7 +6,7 @@ import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES, EVENT_ARTICLE_TOKENS
   DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_QUANTIFIERS,
   MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd } from "./hpsg/lexical-classes";
 import { LexKind, type LexToken } from "./lexer/token-types";
-import { relationHasGrammarFeature, resolveAdviceRelationSurface } from "./relation-terminology";
+import { relationHasGrammarFeature, relationHasSemanticClass, resolveAdviceRelationSurface } from "./relation-terminology";
 import { medicationInstructionActionSpanLimit, resolveMedicationInstructionAction } from "./instruction-action-terminology";
 import { resolveCompoundAdviceNominalAt, resolveCompoundAdviceNominalEndingAt } from "./advice";
 import { AdviceArgumentRole, AdviceRelation, EventTiming, type ParseOptions } from "./types";
@@ -109,6 +109,23 @@ function compoundMealStateCovers(
   return true;
 }
 
+/** Declared PRN leads are independent clauses. A bare FOR reason lead is
+ * ambiguous inside an unknown nominal and needs its ordinary PRN owner. */
+export function isExplicitPrnClauseLead(
+  tokens: readonly LexToken[], index: number, consumed?: ReadonlySet<number>
+): boolean {
+  const token = tokens[index];
+  if (!token || token.kind !== LexKind.Word || consumed?.has(token.index)) return false;
+  const word = normalizeTokenLower(token);
+  if (PRN_LEADS.has(word) ||
+      PRN_STANDALONE_REASON_LEADS.has(word) &&
+        !relationHasSemanticClass(resolveAdviceRelationSurface(word), "purpose")) return true;
+  // The registered PRN construction composes these two-token lead phrases.
+  const next = tokens[index + 1];
+  return Boolean(next && next.kind === LexKind.Word && !consumed?.has(next.index) &&
+    AS_NEEDED_LEAD_PHRASES.has(word + " " + normalizeTokenLower(next)));
+}
+
 /** Registered independent clauses end an accompaniment nominal. Reuse this
  * boundary in the nominal reader and the free-advice body owner. */
 export function isAccompanimentClauseBoundary(
@@ -117,21 +134,21 @@ export function isAccompanimentClauseBoundary(
   const token = tokens[index];
   if (!token || token.kind !== LexKind.Word || consumed?.has(token.index)) return false;
   const word = normalizeTokenLower(token);
-  if (PRN_LEADS.has(word) || PRN_STANDALONE_REASON_LEADS.has(word) ||
+  if (isExplicitPrnClauseLead(tokens, index, consumed) || PRN_STANDALONE_REASON_LEADS.has(word) ||
       MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(word) ||
       CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(word) || isAdviceConditionCue(word) ||
       sequenceConnectorEnd(tokens, index) !== undefined ||
       resolveMedicationInstructionAction(word) ||
       ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.parts[0] === word)) return true;
-  // Complete registered PRN phrases and multiword actions are lexical
-  // boundaries. Bound the vocabulary lookup; never parse the trailing clause.
+  // Complete registered multiword actions are lexical boundaries.
+  // Bound the vocabulary lookup; never parse the trailing clause.
   const end = Math.min(tokens.length, index + medicationInstructionActionSpanLimit(word));
   let surface = word;
   for (let next = index + 1; next < end; next++) {
     const part = tokens[next];
     if (part.kind !== LexKind.Word || consumed?.has(part.index)) break;
     surface += " " + normalizeTokenLower(part);
-    if (AS_NEEDED_LEAD_PHRASES.has(surface) || resolveMedicationInstructionAction(surface)) return true;
+    if (resolveMedicationInstructionAction(surface)) return true;
   }
   return false;
 }

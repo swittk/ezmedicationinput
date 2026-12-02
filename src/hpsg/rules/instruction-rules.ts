@@ -1,5 +1,5 @@
 import { bareSiteHasSign, siteModifierHasSign } from "./site-rules";
-import { isAccompanimentClauseBoundary, isNegatedEventListSeparator } from "../../event-timing-expression";
+import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead, isNegatedEventListSeparator } from "../../event-timing-expression";
 import { frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
@@ -1233,6 +1233,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         guard.alternative.start <= firstBodyToken.sourceStart &&
         firstBodyToken.sourceEnd <= guard.alternative.end) return [];
     const bodyTokens: Token[] = [];
+    let unresolvedNumericNominal = false;
     let completeInstructions: CanonicalAdditionalInstructionExpr[] | undefined;
     for (; cursor < context.limit; cursor += 1) {
       const token = context.tokens[cursor];
@@ -1282,8 +1283,22 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const temporalBoundMember = boundedTemporalNominal &&
         (cursor < boundedTemporalNominal.next || Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
       const opaqueWordContinuation = unresolvedSeparatedBody &&
-        context.tokens[cursor - 1]?.sourceEnd === token.sourceStart;
-      if (!unresolvedCourseBody && !opaqueWordContinuation && !temporalBoundMember && isScheduleLead(context, cursor)) {
+        context.tokens[cursor - 1]?.sourceEnd === token.sourceStart && !(
+          startsEventTimingPhrase(context, cursor) ||
+          MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(token)) && isScheduleLead(context, cursor));
+      // An explicit registered PRN lead or selected maximum ends the unknown
+      // body. A generic action word in its nominal purpose does not suffice.
+      if (unresolvedSeparatedBody && bodyTokens.length &&
+          (maximumCountLeadAt(context, cursor)?.headStart === cursor ||
+            isExplicitPrnClauseLead(context.tokens, cursor, context.state.consumed))) break;
+      // An unclaimed numeric nominal retains its bare unit/event word. A
+      // complete governed event or independently selected cadence still ends
+      // this body; an ambiguous suffix alone cannot donate medication timing.
+      const opaqueNumericComplement = unresolvedSeparatedBody && unresolvedNumericNominal &&
+        (Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]) ||
+          mapIntervalUnit(normalizeTokenLower(token)) !== undefined);
+      if (!unresolvedCourseBody && !opaqueWordContinuation && !opaqueNumericComplement &&
+          !temporalBoundMember && isScheduleLead(context, cursor)) {
         if (!bodyTokens.length) return [];
         break;
       }
@@ -1303,6 +1318,8 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       if (bodyTokens.length && styleInstructionEndsBeforeSite(context, bodyTokens, token)) break;
       bodyTokens.push(token);
+      if (unresolvedSeparatedBody && (token.kind === LexKind.Number || token.kind === LexKind.NumberRange))
+        unresolvedNumericNominal = true;
     }
     if (!bodyTokens.length) {
       return [];
