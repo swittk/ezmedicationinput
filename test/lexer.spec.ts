@@ -39,6 +39,15 @@ describe("surface tokenization", () => {
 });
 
 describe("lex normalization", () => {
+  it("keeps the Thai post-unit half in the unit's source span and the cadence separate", () => {
+    const source = "กิน๑เม็ดครึ่งวันละครั้ง";
+    const [, amount, unit, cadence] = lexInput(source, { locale: "th" });
+    expect(amount).toMatchObject({ value: 1.5, sourceText: "๑" });
+    expect(unit).toMatchObject({ canonical: "tab", sourceText: "เม็ดครึ่ง" });
+    expect(cadence).toMatchObject({ canonical: "daily", sourceText: "วันละครั้ง" });
+    expect(unit.sourceEnd).toBe(cadence.sourceStart);
+  });
+
   it("preserves ambiguous Thai relation surfaces for grammar-level disambiguation", () => {
     const standalone = lexInput("ระหว่าง");
     expect(standalone).toHaveLength(1);

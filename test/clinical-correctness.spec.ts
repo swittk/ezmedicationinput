@@ -10743,3 +10743,26 @@ describe("complete divided-dose count constituents", () => {
     }
   });
 });
+
+
+describe("Thai post-unit mixed medication amounts", () => {
+  it.each([
+    ["กิน๑เม็ดครึ่งวันละครั้ง", 1.5],
+    ["รับประทาน 1 เม็ดครึ่ง วันละครั้ง", 1.5],
+    ["รับประทาน 2 เม็ดครึ่ง วันละครั้ง", 2.5],
+    ["รับประทานหนึ่งเม็ดครึ่งวันละครั้ง", 1.5]
+  ] as const)("preserves the whole measured dose and daily supply: %s", (source, amount) => {
+    const parsed = parseBatch(source, { locale: "th" }), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: amount, unit: "tab" });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+        timeZone: "UTC", durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: amount * 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

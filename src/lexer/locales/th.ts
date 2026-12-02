@@ -16,7 +16,9 @@ import {
   getRelationLocaleLexemeAliases,
   getRelationLocalePhrases,
   getRelationLocaleSuggestionLexemes,
-  getRelationSplitPrefixes
+  getRelationSplitPrefixes,
+  relationHasGrammarFeature,
+  resolveActionRelationSurface
 } from "../../relation-terminology";
 import unitTerminologySource from "../../unit-terminology.json";
 import instructionActionSource from "../../instruction-action-terminology.json";
@@ -26,6 +28,8 @@ import adviceRulesSource from "../../advice-rules.json";
 import meaningTerminologySource from "../meaning-terminology.json";
 import { LexKind, LexToken } from "../token-types";
 import { registerIntlMedicationSurfaceSegmenter } from "../surface-segmenter";
+import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
+  FREQUENCY_ADVERB_UNITS_DATA } from "../../hpsg/lexical-classes";
 
 registerIntlMedicationSurfaceSegmenter("th", /[\u0E00-\u0E7F]/u);
 
@@ -930,6 +934,43 @@ function splitTokensAtRecognizedThaiDateBoundaries(
   return output;
 }
 
+/** Thai permits a fraction after a measured unit. A following unit can
+ * instead select that fraction ("ครึ่งวัน"), and a joined opaque word keeps
+ * its full source without donating a fractional dose. */
+function foldThaiPostunitFraction(
+  tokens: LexToken[], end: number, fraction: LexToken, following: LexToken | undefined, input: string
+): boolean {
+  if (end < 2) return false;
+  const whole = tokens[end - 2], unit = tokens[end - 1];
+  if (!unit.canonical || !DOSE_UNIT_CANONICALS.has(unit.canonical.toLowerCase()) ||
+      !/^\s*$/u.test(input.slice(unit.sourceEnd, fraction.sourceStart))) return false;
+  if (following) {
+    const next = following.canonical ?? following.lower;
+    if (isClinicalNumericUnit(next)) return false;
+    if (fraction.sourceEnd === following.sourceStart && following.kind !== LexKind.Separator &&
+        !FREQUENCY_ADVERB_UNITS_DATA.has(next) && !TIMING_ABBREVIATIONS[next] && !EVENT_TIMING_TOKENS[next]) {
+      const relation = resolveActionRelationSurface(next);
+      if (!relationHasGrammarFeature(relation, "timeComplement") &&
+          !relationHasGrammarFeature(relation, "conditionalTail")) return false;
+    }
+  }
+  const word = whole.canonical ?? whole.lower;
+  const qualified = whole.kind === LexKind.Word
+    ? doseComparatorNumberAt(tokens, end - 2, end - 1, word) : undefined;
+  const cardinal = whole.kind === LexKind.Number ? whole.value : qualified?.value ?? DOSE_NUMBER_WORDS.get(word);
+  const part = DOSE_FRACTION_WORDS.get(fraction.canonical ?? fraction.lower);
+  if (cardinal === undefined || !Number.isInteger(cardinal) || cardinal <= 0 ||
+      qualified?.rawUnit || part === undefined) return false;
+
+  const value = cardinal + part;
+  tokens[end - 2] = { ...whole, kind: qualified ? LexKind.Word : LexKind.Number,
+    canonical: (qualified?.comparator ?? "") + value, value: qualified ? undefined : value, derived: true };
+  const original = input.slice(unit.sourceStart, fraction.sourceEnd);
+  tokens[end - 1] = { ...unit, original, lower: original.toLowerCase(), sourceEnd: fraction.sourceEnd,
+    sourceText: original, surfaceIndices: [...new Set(unit.surfaceIndices.concat(fraction.surfaceIndices))], derived: true };
+  return true;
+}
+
 export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: string): LexToken[] {
   // Only numeric dates with adjoining digits and / or - can need the
   // structural numeric-date token split. Ordinary Thai SIGs skip the date
@@ -1000,14 +1041,18 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     cursor += 1;
   }
 
+  let end = 0;
   for (let index = 0; index < normalized.length; index += 1) {
     const token = normalized[index], dot = normalized[index + 1];
-    token.index = index;
+    if (token.lower === "ครึ่ง" && foldThaiPostunitFraction(normalized, end, token, dot, input)) continue;
+    token.index = end;
     if (/[\u0E00-\u0E7F]/u.test(token.original)) token.compactEventCoordination = true;
     if (dot?.original === "." && token.sourceEnd === dot.sourceStart) {
       const dotted = canonicalLocaleLexeme(token.lower + ".");
       if (dotted) token.dottedCanonical = dotted;
     }
+    normalized[end++] = token;
   }
+  normalized.length = end;
   return normalized;
 }
