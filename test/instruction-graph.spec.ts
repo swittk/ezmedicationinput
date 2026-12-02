@@ -13848,3 +13848,33 @@ describe("bounded relative procedural qualifications", () => {
     } finally { registerAdviceLocaleAdapter(original); }
   });
 });
+
+
+describe("secondary fluid instruction occurrence ownership", () => {
+  it.each([
+    { tail: "drink 1 glass of water", quantity: "1 glass" },
+    { tail: "drink 200 mL of water", quantity: "200" },
+    { tail: "drink plenty of water", quantity: undefined },
+    { tail: "drink milk", quantity: undefined }
+  ])("renders the complete selected secondary instruction once: $tail", fixture => {
+    const source = "Take 1 tablet daily; " + fixture.tail;
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const actions = members[0].syntax?.instructionGraph?.actions ?? [];
+      expect(actions.filter(action => action.predicate.lemma === "drink")).toHaveLength(1);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.match(/\bdrink\b|(?<!น้ำ)ดื่ม/giu)).toHaveLength(1);
+        if (fixture.quantity) expect(text.split(fixture.quantity)).toHaveLength(2);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
