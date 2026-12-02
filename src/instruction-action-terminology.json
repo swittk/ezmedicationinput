@@ -770,7 +770,9 @@
         "stop use",
         "stop using",
         "หยุด",
-        "หยุดใช้"
+        "หยุดใช้",
+        "เว้นยา",
+        "เว้น ยา"
       ],
       "sequenceAliases": [
         "off"

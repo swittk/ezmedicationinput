@@ -10350,3 +10350,42 @@ describe("prepared use keeps independent timing and governed material", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("registered Thai active and rest course repetitions", () => {
+  const orderedAt = "2026-12-01T00:00:00+07:00";
+  const options = { orderedAt, from: "2026-12-20T00:00:00+07:00", timeZone: "Asia/Bangkok", limit: 4 };
+  const activeDates = ["20", "21"].map(day => `2026-12-${day}T09:00:00+07:00`);
+  const recurringDates = [...activeDates, ...["29", "30"].map(day => `2026-12-${day}T09:00:00+07:00`)];
+  it.each([
+    { source: "Take 1 tablet daily for 21 days then stop for 7 days then repeat.", repeat: true },
+    { source: "กินวันละ 1 เม็ด เป็นเวลา 21 วัน เว้นยา 7 วัน แล้วทำซ้ำ", repeat: true },
+    { source: "กินวันละ 1 เม็ด เป็นเวลา 21 วัน เว้น ยา 7 วัน แล้วทำซ้ำ", repeat: true },
+    { source: "กินวันละ 1 เม็ด เป็นเวลา 21 วัน เว้นยา 7 วัน", repeat: false },
+    { source: "กินวันละ 1 เม็ด เป็นเวลา 21 วัน เว้น ยา 7 วัน", repeat: false },
+    { source: "Take 1 tablet daily for 21 days. Hold your breath for 7 seconds, then repeat.", repeat: false }
+  ])("preserves the selected active course and explicit repeat cue: $source", ({ source, repeat }) => {
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      expect(nextDueDoses(input, options)).toEqual(repeat ? recurringDates : activeDates);
+      expect(calculateTotalUnits({ dosage: input, ...options, from: orderedAt,
+        durationValue: 28, durationUnit: "d" })).toMatchObject({ totalUnits: 21, unit: "tab" });
+      expect(calculateTotalUnits({ dosage: input, ...options, from: orderedAt,
+        durationValue: 30, durationUnit: "d" })).toMatchObject({ totalUnits: repeat ? 23 : 21, unit: "tab" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (repeat) {
+        expect(en).toMatch(/1 tablet orally once daily for 21 days/);
+        expect(en).toMatch(/repeat this schedule every 28 days/i);
+        expect(th).toContain("ทุก 28 วัน");
+      } else {
+        expect(en).not.toMatch(/repeat this schedule every 28 days/i);
+      }
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
