@@ -1268,15 +1268,18 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
                 onset.clause.schedule?.phaseStartReference) && !onset.hasDose && !onset.method) end = onsetEnd;
           }
         }
-        // A fronted onset and its comma-separated dose are one right daughter.
-        // Preserve that typed attachment before evaluating the phase boundary.
-        if (site.kind === 'sequence' && nextBoundary?.kind === 'comma') {
+        // A fronted onset and its dose/adjustment are one right daughter.
+        // A synthetic adjustment candidate cannot hide the selected phase head.
+        const adjustmentBoundary = nextBoundary?.kind === 'sequence' && !nextBoundary.surface &&
+          phaseAdjustmentAt(tokens, nextBoundary.rightIndex);
+        if (site.kind === 'sequence' && (nextBoundary?.kind === 'comma' || adjustmentBoundary)) {
           const prefix = evidence.probe(rightStart, end);
           if (!prefix.hasHead && !prefix.hasDose && (prefix.hasSchedule ||
               prefix.clause.schedule?.treatmentStartOffsetDays !== undefined || prefix.clause.schedule?.phaseStartReference)) {
             const administrationEnd = probeEnd(nextBoundary.rightIndex);
             const full = evidence.probe(rightStart, administrationEnd);
-            if (full.complete && full.hasDose) end = administrationEnd;
+            if (full.complete && full.hasDose &&
+                (!adjustmentBoundary || full.clause.regimenAdjustment)) end = administrationEnd;
           }
         }
         // A prepared dose and its following administration form one right
@@ -1349,6 +1352,17 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
                 proposals.push(keep('regimen.procedural-preparation', 900,
                   'whole.selected-administration-after-procedure', true));
               }
+            }
+          }
+        }
+        if (site.kind === 'sequence' && !site.surface) {
+          const prefix = leftValue ?? (leftValue = evidence.probe(start, site.start));
+          if (!prefix.hasHead && !prefix.hasDose && prefix.clause.schedule?.administrationOffsetMinutes !== undefined) {
+            const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
+            if (right.clause.regimenAdjustment) {
+              const full = evidence.probe(start, end);
+              if (full.complete && full.hasDose && full.clause.regimenAdjustment)
+                proposals.push(keep('regimen.fronted-adjustment-interval', 850, 'whole.selected-phase-adjustment', true));
             }
           }
         }

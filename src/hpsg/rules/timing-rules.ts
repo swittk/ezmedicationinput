@@ -2757,6 +2757,7 @@ function relativeAdministrationIntervalSign(
   const tokens = tokensAvailable(context, start, duration.end - start + (hasOriginTail ? 2 : hasLeadingRelation ? 0 : 1));
   if (!tokens) return undefined;
   const schedule: HpsgScheduleFeature = { administrationOffsetMinutes: minutes,
+    relativeAdministrationInterval: { value: duration.value, unit: duration.unit },
     ...(treatmentOrigin ? { treatmentStartOffsetDays: 0 } : {}) };
   return lexicalSign({
     type: "schedule-sign",

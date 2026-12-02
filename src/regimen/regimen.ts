@@ -376,8 +376,25 @@ export function scopeSequentialPhaseSemantics(
 ): InheritanceEvidence[] {
   const applications: InheritanceEvidence[] = [];
   let derivedEnds: Map<NonNullable<CanonicalSigClause["schedule"]>, string> | undefined;
-  for (const state of states) {
-    const clause = state.primaryClause, schedule = clause.schedule;
+  for (let index = 0; index < states.length; index++) {
+    const state = states[index], clause = state.primaryClause, schedule = clause.schedule;
+    const interval = state.relativeAdministrationInterval;
+    // Only a selected continuing phase can turn its interval into an onset.
+    // Retain the lexical day/week quantity; elapsed points keep their minute delay.
+    if (interval && schedule?.administrationOffsetMinutes !== undefined &&
+        schedule.treatmentStartOffsetDays === undefined && !schedule.phaseStartReference &&
+        (clause.regimenAdjustment || hasIndependentRecurrence(schedule, false) || schedule.timingCode) && !clause.prn?.enabled &&
+        (interval.unit === FhirPeriodUnit.Day || interval.unit === FhirPeriodUnit.Week) &&
+        graph.sequences.some(edge => graph.phases[edge.to].members.indexOf(index) >= 0)) {
+      schedule.treatmentStartOffsetDays = interval.value * (interval.unit === FhirPeriodUnit.Week ? 7 : 1);
+      delete schedule.administrationOffsetMinutes;
+      const spans: CanonicalSourceSpan[] = [];
+      for (const item of clause.evidence)
+        if ((item.scheduleFields?.indexOf("administrationOffsetMinutes") ?? -1) >= 0) spans.push(...item.spans);
+      clause.evidence.push({ rule: "hpsg.cx.regimen.relative-phase-onset", spans,
+        scheduleFields: ["treatmentStartOffsetDays"],
+        note: "The selected phase scopes its authored interval over the continuing administration." });
+    }
     const derivedEnd = materializeAnchoredScheduleWindow(schedule);
     if (derivedEnd && schedule) (derivedEnds ??= new Map()).set(schedule, derivedEnd);
     // A typed relative delay locates one future administration unless the

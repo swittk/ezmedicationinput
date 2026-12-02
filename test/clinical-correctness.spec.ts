@@ -8104,3 +8104,103 @@ describe("measured preparatory accompaniments beside an independent dose", () =>
     }
   });
 });
+
+
+describe("selected adjustment phase interval ownership", () => {
+  const start = "2027-01-01T00:00:00Z";
+  const options = { orderedAt: start, from: start, timeZone: "UTC", frequencyDefaults: {
+    byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
+    byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] }
+  } };
+  it.each([
+    { source: "Take 1 tablet daily x7d then after 7 days increase to 2 tablets", frequency: 1, onset: 7, days: 14, total: 21 },
+    { source: "Take 1 tablet BID x1wk then after 1 week increase to 2 tablets", frequency: 2, onset: 7, days: 14, total: 42 },
+    { source: "Take 1 tablet daily then after 7 days increase to 2 tablets", frequency: 1, onset: 7, days: 14, total: 21 },
+    { source: "Take 2 tablets BID then after 2 weeks decrease to 1 tablet", frequency: 2, onset: 14, days: 21, total: 70 },
+    { source: "Take 1 tablet BID x7d then after 7 days take 2 tablets BID", frequency: 2, onset: 7, days: 14, total: 42 },
+    { source: "Take 1 tablet PO at 08:00 daily x7d then after 7 days increase to 2 tablets", frequency: 1, onset: 7, days: 14, total: 21 },
+    { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง 7 วัน แล้วหลังจาก 7 วัน เพิ่มเป็น 2 เม็ด", frequency: 2, onset: 7, days: 14, total: 42 }
+  ])("keeps a selected continuing phase distinct from a delayed point: $source", row => {
+    const parsed = parseBatch(row.source), saved = JSON.stringify(parsed);
+    const successor = parsed.meta.canonical.clauses[1].schedule;
+    expect(successor?.treatmentStartOffsetDays).toBe(row.onset);
+    expect(successor?.administrationOffsetMinutes).toBeUndefined();
+    expect(successor?.count).toBeUndefined();
+    expect(successor).toMatchObject({ frequency: row.frequency, period: 1, periodUnit: "d" });
+    const expected = Array.from({ length: row.days }, (_, day) =>
+      (row.frequency === 2 ? [8, 20] : [8]).map(hour =>
+        new Date(Date.parse(start) + day * 86400000 + hour * 3600000).toISOString())).flat();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const due = nextDueDoses(input, { ...options, limit: expected.length })
+        .map(date => new Date(date).toISOString());
+      expect(due).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: row.days, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: row.total, unit: "tab" });
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).not.toMatch(/minutes later each time/);
+      expect(importCanonicalCourse(input).instruction).toBe(row.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    { interval: "30 minutes", minutes: 30 },
+    { interval: "7 days", minutes: 10080 }
+  ])("retains an actual delayed single administration even for $interval", ({ interval, minutes }) => {
+    const parsed = parseBatch(`Take 1 tablet now then after ${interval} take 1 tablet`);
+    expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({ administrationOffsetMinutes: minutes, count: 1 });
+    expect(parsed.meta.canonical.clauses[1].schedule?.treatmentStartOffsetDays).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(nextDueDoses(input, { ...options, limit: 4 }).map(date => new Date(date).toISOString())).toEqual([
+        new Date(start).toISOString(), new Date(Date.parse(start) + minutes * 60000).toISOString()
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 14, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+  });
+
+  it("retains an explicitly finite administration allowance on the adjustment", () => {
+    const parsed = parseBatch("Take 1 tablet daily x7d then after 7 days increase to 2 tablets for 3 doses");
+    expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({ treatmentStartOffsetDays: 7, count: 3, frequency: 1 });
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(nextDueDoses(input, { ...options, limit: 20 })).toHaveLength(10);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 14, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 13, unit: "tab" });
+    }
+  });
+
+  it("keeps a civil-day adjustment onset and its explicit clock across DST", () => {
+    const parsed = parseBatch("Take 1 tablet at 08:00 daily x7d then after 7 days increase to 2 tablets");
+    const dst = { ...options, orderedAt: "2026-03-06T00:00:00-05:00", from: "2026-03-13T00:00:00-04:00", timeZone: "America/New_York" };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(nextDueDoses(input, { ...dst, limit: 2 })).toEqual([
+        "2026-03-13T08:00:00-04:00", "2026-03-14T08:00:00-04:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...dst, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: 4, unit: "tab" });
+    }
+  });
+
+  it("retains the inherited frequency range without replacing its maximum-supply meaning", () => {
+    const parsed = parseBatch("Take 1 tablet 1-2 times daily at 08:00 x7d then after 7 days increase to 2 tablets");
+    expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({
+      treatmentStartOffsetDays: 7, frequency: 1, frequencyMax: 2, period: 1, periodUnit: "d", timeOfDay: ["08:00:00"]
+    });
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(nextDueDoses(input, { ...options, from: "2027-01-08T00:00:00Z", limit: 2 })).toEqual([
+        "2027-01-08T08:00:00+00:00", "2027-01-09T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 14, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 42, unit: "tab", quantityKind: "maximum" });
+    }
+  });
+
+  it("preserves the already selected indexed-week adjustment", () => {
+    const parsed = parseBatch("Take 1 tablet daily x7d then from week 2 increase to 2 tablets");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 14, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 21, unit: "tab" });
+    }
+  });
+});

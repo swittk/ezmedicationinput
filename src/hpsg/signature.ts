@@ -357,6 +357,8 @@ export interface HpsgScheduleFeature {
   administrationDurationUnit?: FhirPeriodUnit;
   /** Elapsed delay before one administration, not a course duration. */
   administrationOffsetMinutes?: number;
+  /** Selected lexical interval retained until the regimen construction owns its scope. */
+  relativeAdministrationInterval?: { value: number; unit: FhirPeriodUnit };
   boundsStart?: string;
   /** The selected start construction explicitly continues beyond its date. */
   openEndedStart?: true;
@@ -500,7 +502,8 @@ export function lexicalSign(args: {
   } else if (schedule) {
     const fields: CanonicalScheduleSemanticField[] = [];
     for (const key of Object.keys(schedule)) {
-      if (key === "attachmentClass" || key === "sourceRanges" || key === "openEndedStart") continue;
+      if (key === "attachmentClass" || key === "sourceRanges" || key === "openEndedStart" ||
+          key === "relativeAdministrationInterval") continue;
       const field = key as keyof HpsgScheduleFeature;
       // Optional undefined values contribute no feature to the lexical sign.
       if (schedule[field] !== undefined) fields.push(key as CanonicalScheduleSemanticField);

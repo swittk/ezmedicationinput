@@ -49,6 +49,8 @@ export class ParserState {
   prnReasonLookups: PrnReasonLookupDetail[];
   methodVerb?: string;
   productFormKey?: string;
+  /** Internal selected interval; phase composition uses its authored civil unit. */
+  relativeAdministrationInterval?: { value: number; unit: FhirPeriodUnit };
   clauses: CanonicalSigClause[];
   private clause: CanonicalSigClause;
 
