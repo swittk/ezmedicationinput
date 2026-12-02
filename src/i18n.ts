@@ -1,3 +1,4 @@
+import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish } from "./locales/clause/en";
 import { bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
@@ -81,6 +82,7 @@ import {
 import {
   AdviceArgumentRole,
   type AdviceFrame,
+  type FhirCoding,
   AdviceForce,
   AdvicePolarity,
   AdviceRelation,
@@ -1551,7 +1553,12 @@ function appendSiteRestrictionsThai(
   return result;
 }
 
-function formatSiteThai(clause: CanonicalSigClause, grammar: ThaiRouteGrammar, words: CourseLanguage): string | undefined {
+type ThaiRenderedSiteMeaning = { coding?: FhirCoding; spatialRelation?: BodySiteSpatialRelation };
+
+function formatSiteThai(
+  clause: CanonicalSigClause, grammar: ThaiRouteGrammar, words: CourseLanguage,
+  wording?: ThaiRenderedSiteMeaning
+): string | undefined {
   const text = clause.site?.text?.trim() || clause.site?.coding?.display?.trim();
   const lower = text?.toLowerCase();
   const codingCode = clause.site?.coding?.code;
@@ -1588,7 +1595,7 @@ function formatSiteThai(clause: CanonicalSigClause, grammar: ThaiRouteGrammar, w
     resolvedSite?.features.qualifier ||
     resolvedSite?.nominalModifiers?.some(word => BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word))
       ? (text
-        ? translateSiteThai(text, codingCode, clause.site?.spatialRelation)
+        ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, wording)
         : translateSpatialSiteThai(undefined, clause.site?.spatialRelation))
       : undefined;
   const authoredTranslation = clause.site?.i18n?.th ?? clause.site?.coding?.i18n?.th;
@@ -1603,10 +1610,21 @@ function formatSiteThai(clause: CanonicalSigClause, grammar: ThaiRouteGrammar, w
   const perTarget = perTargetSiteThai(clause);
   const translated = perTarget ?? structuralTranslation ??
     selectedTranslation ?? (text
-      ? translateSiteThai(text, codingCode, clause.site?.spatialRelation)
+      ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, wording)
       : translateSpatialSiteThai(undefined, clause.site?.spatialRelation)) ?? codingCode;
   if (!translated) {
     return undefined;
+  }
+  // A following site can share anatomy only when its actual localized words
+  // express that identity. Selected coding cannot prove opaque provider text.
+  if (wording) {
+    if (perTarget) wording.spatialRelation = undefined;
+    else if (!text && clause.site?.spatialRelation) wording.spatialRelation = clause.site.spatialRelation;
+    const registeredTranslation = resolvedSite?.coding?.code
+      ? THAI_SITE_CODE_TRANSLATIONS[resolvedSite.coding.code] : undefined;
+    const resolvedWording = translated === text || translated === registeredTranslation
+      ? resolvedSite : resolveBodySitePhrase(translated);
+    wording.coding = resolvedWording?.features.kind === "locative" ? undefined : resolvedWording?.coding;
   }
   const count = clause.site?.administrationTargetCount;
   const scoped = count !== undefined && count > 1 && count !== resolvedSite?.definition?.administrationTargetCount
@@ -1701,7 +1719,8 @@ function appendBodySiteQualifierThai(
 function translateSiteThai(
   site: string | undefined,
   code?: string,
-  spatialRelation?: BodySiteSpatialRelation
+  spatialRelation?: BodySiteSpatialRelation,
+  wording?: ThaiRenderedSiteMeaning
 ): string | undefined {
   if (!site) {
     if (code) {
@@ -1727,7 +1746,10 @@ function translateSiteThai(
   const sourceSpatial = resolvedPhrase?.spatialRelation &&
     translateSpatialSiteThai(site, resolvedPhrase.spatialRelation);
   if (spatial && (!spatialRelation || sourceSpatial === spatial || sameTarget ||
-      normalized === normalizeBodySiteKey(spatial))) return qualified(spatial);
+      normalized === normalizeBodySiteKey(spatial))) {
+    if (wording) wording.spatialRelation = spatialRelation ?? resolvedPhrase?.spatialRelation;
+    return qualified(spatial);
+  }
   const composed = (value: string): string => qualified(
     spatial && !value.includes(spatial) ? value + spatial : value);
   const nominal = resolvedPhrase?.nominalModifiers?.length ? resolvedPhrase.resolutionCanonical : normalized;
@@ -1894,7 +1916,7 @@ function findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(
   return findPrnReasonDefinitionByCoding(system, code.split(":")[0] ?? code);
 }
 
-function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, renderedSiteText?: string): string | undefined {
+function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, sharedSite?: ThaiRenderedSiteMeaning): string | undefined {
   // A Thai source reason is already a surface proposition (e.g. "มีไข้",
   // "ปวด", "มีอาการปวด"). Preserve it instead of replacing it with a
   // nominal terminology label such as "ไข้". Coded terminology is used when
@@ -1964,6 +1986,8 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, renderedSiteText
     }
   }
   if (!text) return text;
+  if (reason.spatialRelation && sharedSite?.spatialRelation &&
+      sameBodySiteSpatialRelation(reason.spatialRelation, sharedSite.spatialRelation)) return text;
   const spatial = translateSpatialSiteThai(undefined, reason.spatialRelation);
   if (spatial) {
     return text.includes(spatial) ? text : text + spatial;
@@ -1975,16 +1999,18 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, renderedSiteText
     // Exact localized wording is coverage, not identity inferred from a payload.
     const includesTarget = (value: string): boolean => bodySiteWordingIncludesTarget(value, siteCoding) ||
       Boolean(target && value.includes(target));
-    if (target && !includesTarget(text) && !(renderedSiteText && includesTarget(renderedSiteText)))
+    const continuedAtFindingSite = sharedSite?.coding?.code === findingSite.siteCode &&
+      (sharedSite.coding.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM;
+    if (target && !includesTarget(text) && !continuedAtFindingSite)
       return text + "ที่" + target;
   }
   return text;
 }
 
-function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[], ordinaryLead?: string, renderedSiteText?: string): string | undefined {
+function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[], ordinaryLead?: string, sharedSite?: ThaiRenderedSiteMeaning): string | undefined {
   const phrases = reasons
     .map((reason) => {
-      const text = translatePrnReasonThai(reason, renderedSiteText)?.trim();
+      const text = translatePrnReasonThai(reason, sharedSite)?.trim();
       return text && ordinaryLead !== undefined
         ? `${reason.triggerPhase === "onset" ? "เมื่อเริ่ม" : ordinaryLead}${text}` : text;
     })
@@ -1995,7 +2021,7 @@ function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[], ordinary
 function formatAsNeededThai(
   clause: CanonicalSigClause,
   embeddedAfterVerb = false,
-  renderedSiteText?: string
+  sharedSite?: ThaiRenderedSiteMeaning
 ): string | undefined {
   if (!clause.prn?.enabled) {
     return undefined;
@@ -2005,11 +2031,11 @@ function formatAsNeededThai(
     ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
     : clause.prn.reason?.triggerPhase === "onset";
   if (hasOnset) return joinPrnReasonsThai(
-    clause.prn.reasons?.length ? clause.prn.reasons : [clause.prn.reason!], lead, renderedSiteText);
+    clause.prn.reasons?.length ? clause.prn.reasons : [clause.prn.reason!], lead, sharedSite);
   const joined = clause.prn.reasons?.length
-    ? joinPrnReasonsThai(clause.prn.reasons, undefined, renderedSiteText)
+    ? joinPrnReasonsThai(clause.prn.reasons, undefined, sharedSite)
     : undefined;
-  const reason = joined ?? translatePrnReasonThai(clause.prn.reason ?? {}, renderedSiteText);
+  const reason = joined ?? translatePrnReasonThai(clause.prn.reason ?? {}, sharedSite);
   // Thai condition morphology has two realization contexts. With preceding
   // administration material, make the PRN clause explicit ("... ใช้เมื่อปวด").
   // If the administration verb itself is immediately followed by the condition,
@@ -2125,7 +2151,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   const clockWindow = describeClockWindow(schedule, THAI_CLAUSE_TIMING);
   if (clockWindow) parts.push(clockWindow);
   if (administrationTimingNote) parts.push("(" + administrationTimingNote + ")");
-  const asNeeded = formatAsNeededThai(clause, false, site);
+  const asNeeded = formatAsNeededThai(clause, false);
   if (asNeeded) {
     parts.push(asNeeded);
   }
@@ -2194,7 +2220,7 @@ function formatLongThai(
   ) {
     return clause.instructionGraph.sourceText.trim();
   }
-  const hasCanonicalAdministration = canonicalClauseHasAdministrationSemantics(clause);
+  const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const grammar = resolveRouteGrammarThai(clause);
   const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? "");
   const methodLocaleConfig = medicationInstructionActionLocaleRealizerConfig(
@@ -2220,7 +2246,9 @@ function formatLongThai(
   const explicitDosePart = preparationSuppliesDose ? undefined : distributedPerTarget || methodLocaleConfig?.directDose
     ? formatDoseThaiPerTarget(clause.dose)
     : formatDoseThaiLong(clause.dose);
-  const sitePart = formatSiteThai(clause, grammar, words);
+  const siteWording: ThaiRenderedSiteMeaning | undefined =
+    clause.prn?.enabled && options?.realizationMode !== "roundtrip" ? {} : undefined;
+  const sitePart = formatSiteThai(clause, grammar, words, siteWording);
   const usesGenericMedicationObject = shouldUseGenericMedicationObjectThai(
     clause,
     baseVerb,
@@ -2327,24 +2355,6 @@ function formatLongThai(
     segments.push(routePart);
   }
   appendLongAdministrationTiming(segments, timingParts);
-  const prnCanAttachToVerb = segments.length === 0;
-  const prnCanAttachToGenericObject = Boolean(
-    usesGenericMedicationObject && !explicitDosePart &&
-    segments.length === 1 && segments[0] === dosePart
-  );
-  const asNeeded = formatAsNeededThai(
-    clause,
-    prnCanAttachToVerb || prnCanAttachToGenericObject,
-    sitePart
-  );
-  if (asNeeded) {
-    if (prnCanAttachToGenericObject) segments[0] = `${segments[0]}${asNeeded}`;
-    else segments.push(asNeeded);
-  }
-  if (!siteFirst && sitePart) {
-    segments.push(sitePart);
-  }
-  const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   const richPrimaryGraphAction = options?.realizationMode === "roundtrip"
     ? instructionGraphRoundTripPrimaryAction(clause) ?? instructionGraphRichPrimaryAction(clause)
     : instructionGraphRichPrimaryAction(clause);
@@ -2354,6 +2364,27 @@ function formatLongThai(
     ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage)
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
+  const prnCanAttachToVerb = segments.length === 0;
+  const prnCanAttachToGenericObject = Boolean(
+    usesGenericMedicationObject && !explicitDosePart &&
+    segments.length === 1 && segments[0] === dosePart
+  );
+  // A prior site is not a continuation for a bare coded finding. The same
+  // complete typed relation can still scope the Thai conditional on this action.
+  if (siteFirst && siteWording) siteWording.coding = undefined;
+  const asNeeded = formatAsNeededThai(
+    clause,
+    prnCanAttachToVerb || prnCanAttachToGenericObject,
+    !richPrimaryGraphText ? siteWording : undefined
+  );
+  if (asNeeded) {
+    if (prnCanAttachToGenericObject) segments[0] = `${segments[0]}${asNeeded}`;
+    else segments.push(asNeeded);
+  }
+  if (!siteFirst && sitePart) {
+    segments.push(sitePart);
+  }
+  const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   const richPrimaryDefinition = richPrimaryGraphAction
     ? getMedicationInstructionAction(richPrimaryGraphAction.predicate.lemma, options)
     : undefined;
@@ -2428,7 +2459,7 @@ function formatLongThai(
 
   const graphRepresentsDose = instructionGraphMatchesDose(clause);
   const graphCanStandAlone = instructionGraphCanStandAlone(
-    clause, timingText, graphRepresentsDose, richPrimaryGraphAction,
+    clause, timingText ?? administrationTimingNote, graphRepresentsDose, richPrimaryGraphAction,
     wholeGraphInstruction, primaryConditions
   );
   if (graphCanStandAlone && !authoredPrimary && !deferredDirections?.current) {

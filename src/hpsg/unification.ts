@@ -1,3 +1,4 @@
+import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { normalizeLoosePhraseKey } from "../utils/text";
@@ -28,7 +29,7 @@ import {
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { selectHpsgConstruction } from "./constructions";
-import { AdviceArgumentRole, AdviceFrame, BodySiteSpatialRelation, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode } from "../types";
+import { AdviceArgumentRole, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode } from "../types";
 
 export interface HpsgUnificationContext {
   normalizeSiteText(text: string): string;
@@ -73,22 +74,6 @@ function sameCoding(left: FhirCoding | undefined, right: FhirCoding | undefined)
 
 function sameOptionalText(left: string | undefined, right: string | undefined): boolean {
   return (left ?? "") === (right ?? "");
-}
-
-function sameSpatialRelation(
-  left: BodySiteSpatialRelation | undefined,
-  right: BodySiteSpatialRelation | undefined
-): boolean {
-  if (!left || !right) {
-    return left === right;
-  }
-  return (
-    left.relationText === right.relationText &&
-    sameCoding(left.relationCoding, right.relationCoding) &&
-    sameOptionalText(left.targetText, right.targetText) &&
-    sameCoding(left.targetCoding, right.targetCoding) &&
-    sameOptionalText(left.sourceText, right.sourceText)
-  );
 }
 
 function mergeMethod(

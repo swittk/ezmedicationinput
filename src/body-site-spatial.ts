@@ -84,6 +84,27 @@ export function selectPreferredSiteCoding<TCoding extends FhirR6Coding>(
   return defaultedSnomed ?? first;
 }
 
+function sameSpatialCoding(left: FhirCoding | undefined, right: FhirCoding | undefined): boolean {
+  if (!left?.code || !right?.code) return left?.code === right?.code;
+  return left.code === right.code &&
+    (left.system ?? SNOMED_SYSTEM) === (right.system ?? SNOMED_SYSTEM) &&
+    left.version === right.version;
+}
+
+/** Exact typed relation equality shared by unification and realization.
+ * Coding display/translation annotations do not change the relation; authored
+ * relation, target and source text still have to agree completely. */
+export function sameBodySiteSpatialRelation(
+  left: BodySiteSpatialRelation | undefined, right: BodySiteSpatialRelation | undefined
+): boolean {
+  if (!left || !right) return left === right;
+  return left.relationText === right.relationText &&
+    sameSpatialCoding(left.relationCoding, right.relationCoding) &&
+    (left.targetText ?? "") === (right.targetText ?? "") &&
+    sameSpatialCoding(left.targetCoding, right.targetCoding) &&
+    (left.sourceText ?? "") === (right.sourceText ?? "");
+}
+
 export function cloneBodySiteSpatialRelation(
   relation: BodySiteSpatialRelation | undefined
 ): BodySiteSpatialRelation | undefined {

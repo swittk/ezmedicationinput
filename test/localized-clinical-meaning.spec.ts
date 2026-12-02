@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, EventTiming, FhirPeriodUnit, RouteCode,
-  parseSig, formatSig, formatSigBatch, importCanonicalCourse, projectCanonicalCourse,
+  parseSig, parseSigAsync, formatSig, formatSigBatch, importCanonicalCourse, projectCanonicalCourse,
   calculateTotalUnits, nextDueDoses, buildInstructionGraphExtension, parseInstructionGraphExtension,
   realizeInstructionGraph, type CanonicalInstructionGraph, type FhirR6Dosage,
   type FhirR6DosageInstruction
@@ -11,7 +11,7 @@ import { parseClauseState } from "../src/parser";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
 import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
-import { getPrimitiveTranslation } from "../src/fhir-translations";
+import { buildTranslationPrimitiveElement, getPrimitiveTranslation } from "../src/fhir-translations";
 import {
   ADMINISTRATION_OFFSET_EXTENSION_URL, TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL,
   TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL
@@ -484,7 +484,8 @@ describe("reviewf0fd complete clinical wording", () => {
   });
 
   it.each([
-    ["left knee", "82169009", "82169009", "below the left knee", "severe pain", "below", "severe pain at left knee"],
+    ["left knee", "82169009", "82169009", "below the left knee", "severe pain at left knee", "below", "severe pain at left knee"],
+    ["left knee", "82169009", "82169009", "above the left knee", "severe pain at left knee", "above", "severe pain at left knee"],
     ["left knee", "82169009", "82169009", "to the left knee", "severe pain", undefined, "severe pain at left knee"],
     ["left heel", "723606006", "22335008", "to the left heel", "severe pain at left foot", undefined],
     ["foot", "56459004", "22335008", "to the foot", "severe pain at left foot", undefined],
@@ -516,6 +517,11 @@ describe("reviewf0fd complete clinical wording", () => {
         expect(text.split(sitePhrase)).toHaveLength(2);
         if (style === "short") expect(text.split("PRN ")[1]).toBe(expectedReason);
         if (expectedReason === "severe pain") expect(text).not.toContain("severe pain at ");
+        if (relationText) {
+          const thai = normalized(input, "th", style);
+          expect(thai).toContain("severe painที่เข่าซ้าย");
+          expect(thai).toContain(relationText === "below" ? "ใต้เข่าซ้าย" : "เหนือเข่าซ้าย");
+        }
       }
       const projected = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
       expect(projected.site).toEqual(site);
@@ -894,7 +900,8 @@ describe("Thai finding-site and spatial composition", () => {
       for (const style of ["short", "long"] as const) {
         const text = normalized(input, "th", style);
         expect(text).toContain(fixture.expected);
-        expect(text.split(fixture.target)).toHaveLength(2);
+        const independentCompactSite = style === "short" && fixture.siteCode === fixture.finding;
+        expect(text.split(fixture.target)).toHaveLength(independentCompactSite ? 3 : 2);
         if (fixture.site === "left foot") expect(text).toContain("เท้าซ้าย");
       }
       const projected = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].component[0];
@@ -2379,6 +2386,238 @@ describe("administration delay before independent advice", () => {
       } });
       expect(rendered).toBe("Provider owns the complete instruction.");
       expect(calls).toBe(1);
+    }
+  });
+});
+
+describe("delayed advice-only and current clock realization", () => {
+  const offset = { url: ADMINISTRATION_OFFSET_EXTENSION_URL, valueQuantity: { value: 30, code: "min" } };
+  const notes = { en: "30 minutes later each time", th: "ช้ากว่าเวลาเดิมแต่ละครั้ง 30 นาที" };
+  it.each(["additional instruction", "instruction graph"])("retains the administration delay before %s without a dose", kind => {
+    const graph = parseSig("Do not crush").meta.canonical.clauses[0].instructionGraph!;
+    const component: FhirR6Dosage = { modifierExtension: [offset],
+      ...(kind === "instruction graph" ? { extension: [buildInstructionGraphExtension(graph)!] }
+        : { additionalInstruction: [{ text: "Do not crush" }] }) };
+    const source = wire(component), saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const locale of ["en", "th"] as const) {
+        for (const realizationMode of ["normalized", "roundtrip"] as const) {
+          const text = formatSig(input, "long", { locale, realizationMode });
+          const note = notes[locale], warning = locale === "en" ? "Do not crush" : "ห้ามบด";
+          expect(text.split(". ")[0]).toContain("(" + note + ")");
+          expect(text.split(note)).toHaveLength(2);
+          expect(text.split(warning)).toHaveLength(2);
+          expect(text.indexOf(note)).toBeLessThan(text.indexOf(warning));
+          expect(formatSig(input, "short", { locale, realizationMode })).toContain("(" + note + ")");
+        }
+      }
+      const retained = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(retained.modifierExtension).toContainEqual(offset);
+      expect(retained.doseAndRate).toBeUndefined();
+      if (component.additionalInstruction) expect(retained.additionalInstruction).toEqual(component.additionalInstruction);
+      else expect(retained.additionalInstruction).toMatchObject([{ text: "Do not crush" }]);
+      if (component.extension) expect(parseInstructionGraphExtension(retained.extension)).toEqual(graph);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each([
+    { locale: "en", source: "Take 1 tablet at 08:00; do not crush", clocks: ["08:00:00"], shown: "8:30 am", note: undefined },
+    { locale: "en", source: "Take 1 tablet at 23:45; do not crush", clocks: ["23:45:00"], shown: "12:15 am", note: "the following day" },
+    { locale: "th", source: "รับประทาน 1 เม็ด เวลา 08:00 ห้ามบด", clocks: ["08:00:00"], shown: "08:30", note: undefined },
+    { locale: "th", source: "รับประทาน 1 เม็ด เวลา 23:45 ห้ามบด", clocks: ["23:45:00"], shown: "00:15", note: "ในวันถัดไป" }
+  ])("keeps already-current $locale $shown clocks beside a supplied source graph", fixture => {
+    const graph = parseSig(fixture.source, { locale: fixture.locale }).meta.canonical.clauses[0].instructionGraph!;
+    const source = wire({ ...oral, timing: { repeat: { timeOfDay: fixture.clocks } },
+      modifierExtension: [offset], extension: [buildInstructionGraphExtension(graph)!] });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const text = formatSig(input, "long", { locale: fixture.locale, realizationMode });
+        expect(text.split(". ")[0]).toContain(fixture.shown);
+        if (fixture.note) expect(text.split(". ")[0]).toContain("(" + fixture.note + ")");
+        expect(text.split(fixture.locale === "en" ? "Do not crush" : "ห้ามบด")).toHaveLength(2);
+      }
+      const retained = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(retained.timing?.repeat?.timeOfDay).toEqual(fixture.clocks);
+      expect(retained.modifierExtension).toContainEqual(offset);
+      expect(parseInstructionGraphExtension(retained.extension)).toEqual(graph);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it("retains the complete provider callback and original delay context for advice-only input", () => {
+    const source = wire({ modifierExtension: [offset], additionalInstruction: [{ text: "Do not crush" }] });
+    for (const input of views(source)) {
+      let calls = 0;
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "roundtrip", i18n: {
+        formatLong(context) {
+          calls++;
+          expect(context.clause.schedule?.administrationOffsetMinutes).toBe(30);
+          expect(context.clause.additionalInstructions?.[0].text).toBe("Do not crush");
+          expect(context.defaultText).toBe("Use the medication (30 minutes later each time). Do not crush.");
+          expect(context.formatDefault("long")).toBe(context.defaultText);
+          expect(context.formatDefault("short")).toBe("(30 minutes later each time).");
+          return "Provider owns the complete delayed direction.";
+        }
+      } });
+      expect(text).toBe("Provider owns the complete delayed direction.");
+      expect(calls).toBe(1);
+    }
+  });
+});
+
+describe("Thai independent finding-site and administration-target scope", () => {
+  const reasonAt = (text: string, site: string) => ({ text,
+    coding: [{ system: SNOMED, code: "22253000:363698007=" + site }] });
+  it.each([
+    { site: "left knee", code: "82169009", target: "เข่าซ้าย", shared: true },
+    { site: "left knee", code: "72696002", target: "เข่า", shared: false },
+    { site: "right knee", code: "82169009", target: "เข่าซ้าย", shared: false },
+    { site: "left heel", code: "22335008", target: "เท้าซ้าย", shared: false }
+  ])("retains finding $code independently of administration at $site", fixture => {
+    const reason = reasonAt("pain", fixture.code);
+    const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      site: { concept: { text: fixture.site } }, asNeededFor: [reason] });
+    const saved = JSON.stringify(source), expected = "ปวดที่" + fixture.target;
+    for (const input of views(source)) {
+      expect(normalized(input, "th", "short").split("ใช้เมื่อ")[1]).toBe(expected);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "roundtrip" }))
+        .toContain("ใช้เมื่อ" + expected);
+      const long = normalized(input, "th");
+      if (fixture.shared) expect(long).toContain("ใช้เมื่อปวด ที่เข่าซ้าย");
+      else expect(long).toContain("ใช้เมื่อ" + expected + " ");
+      const retained = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(retained.site).toEqual(source.step[0].component[0].site);
+      expect(retained.asNeededFor).toEqual([reason]);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each([false, true])("retains the reason site when washing already places its target first (rich=%s)", rich => {
+    const reason = { text: "itch", coding: [{ system: SNOMED, code: "418363000:363698007=82169009" }] };
+    const graph = rich ? parseSig("Wash the left knee with water").meta.canonical.clauses[0].instructionGraph : undefined;
+    const source = wire({ method: { text: "Wash" }, site: { concept: { text: "left knee" } },
+      asNeededFor: [reason], ...(graph ? { extension: [buildInstructionGraphExtension(graph)!] } : {}) });
+    const saved = JSON.stringify(source);
+    if (rich) expect(graph?.actions.length).toBeGreaterThan(0);
+    for (const input of views(source)) {
+      for (const style of ["short", "long"] as const) {
+        const text = normalized(input, "th", style);
+        expect(text).toContain("คันที่เข่าซ้าย");
+        if (rich && style === "long") {
+          // The rich action retains its selected English site label; its
+          // independently coded PRN reason still needs its own Thai anatomy.
+          expect(text).toContain("left knee");
+          expect(text).toContain("น้ำ");
+          expect(text.split("คันที่เข่าซ้าย")).toHaveLength(2);
+        } else expect(text.split("เข่าซ้าย")).toHaveLength(3);
+      }
+      const retained = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(retained.asNeededFor).toEqual([reason]);
+      if (graph) expect(parseInstructionGraphExtension(retained.extension)).toMatchObject({
+        sourceText: "Wash the left knee with water", sourceLocale: "en", actions: [{
+          predicate: { lemma: "wash" }, relation: "with", args: [
+            { role: AdviceArgumentRole.Site, text: "the left knee", coding: { system: SNOMED, code: "82169009" } },
+            { role: AdviceArgumentRole.Substance, text: "water", relation: "with",
+              coding: { system: SNOMED, code: "11713004" }, i18n: { th: "น้ำ" } },
+          ]
+        }]
+      });
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it("does not infer visible anatomy from a selected code behind opaque provider site wording", () => {
+    const site = { concept: { text: "left knee", coding: [{ system: SNOMED, code: "82169009" }],
+      _text: buildTranslationPrimitiveElement({ th: "บริเวณที่แพทย์ทำเครื่องหมาย" }) } };
+    const reason = reasonAt("pain", "82169009");
+    const source = wire({ ...oral, site, asNeededFor: [reason] }), saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      const text = normalized(input, "th");
+      expect(text).toContain("ปวดที่เข่าซ้าย");
+      expect(text).toContain("บริเวณที่แพทย์ทำเครื่องหมาย");
+      const retained = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(retained.site).toEqual(site);
+      expect(retained.asNeededFor).toEqual([reason]);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it("retains complete provider reason wording and an independently authored spatial relation once", () => {
+    const spatial = buildBodySiteSpatialRelationExtension({ relationText: "below", targetText: "left knee",
+      targetCoding: { system: SNOMED, code: "82169009" } })!;
+    for (const complete of [false, true]) {
+      const reason = { text: "pain", coding: [{ system: SNOMED, code: "22253000:363698007=82169009" }],
+        ...(complete ? { _text: buildTranslationPrimitiveElement({ th: "ปวดมากที่เข่าซ้าย" }) }
+          : { extension: [spatial] }) };
+      const source = wire({ ...oral, site: { concept: { text: "left knee" } }, asNeededFor: [reason] });
+      const saved = JSON.stringify(source);
+      for (const input of views(source)) {
+        const text = normalized(input, "th");
+        const expected = complete ? "ปวดมากที่เข่าซ้าย" : "ปวดใต้เข่าซ้าย";
+        expect(text).toContain(expected);
+        expect(text.split(expected)).toHaveLength(2);
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].asNeededFor).toEqual([reason]);
+      }
+      expect(JSON.stringify(source)).toBe(saved);
+    }
+  });
+});
+
+describe("contextual PRN spatial facts", () => {
+  it.each([
+    { source: "apply to below left knee before sleep and when itchy", relation: "below", target: "left knee",
+      code: "418363000:363698007=82169009", english: "itch below the left knee", thai: "ใต้เข่าซ้าย" },
+    { source: "apply to back of hand prn itchiness", relation: "back", target: "hand",
+      code: "418363000:363698007=731077003", english: "itchiness to the back of the hand", thai: "หลังมือ" }
+  ])("retains the inferred complete $relation relation through native and fresh wire views", async fixture => {
+    for (const parse of [parseSig, parseSigAsync]) {
+      const parsed = await parse(fixture.source);
+      const prn = parsed.meta.canonical.clauses[0].prn!;
+      for (const reason of [prn.reason, prn.reasons?.[0]]) {
+        expect(reason?.coding?.code).toBe(fixture.code);
+        expect(reason?.spatialRelation).toMatchObject({ relationText: fixture.relation, targetText: fixture.target });
+      }
+      const saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const english = normalized(input, "en");
+        expect(english).toContain(fixture.english);
+        expect(english.split(fixture.english)).toHaveLength(2);
+        const thai = normalized(input, "th");
+        expect(thai.split(fixture.thai)).toHaveLength(2);
+        const retained = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+        expect(retained.asNeededFor?.[0].coding?.[0].code).toBe(fixture.code);
+        expect(parseBodySiteSpatialRelationExtension(retained.asNeededFor?.[0]))
+          .toMatchObject({ relationText: fixture.relation, targetText: fixture.target });
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+      expect(parsed.input).toBe(fixture.source);
+    }
+  });
+
+  it("retains an exact provider-selected AT finding independently of the contextual BELOW application", async () => {
+    const source = "apply to below left knee before sleep and when itchy";
+    const selected = { text: "itch", coding: { system: SNOMED, code: "418363000:363698007=82169009",
+      display: "Selected itch at left knee" } };
+    for (const parse of [parseSig, parseSigAsync]) {
+      const parsed = await parse(source, { prnReasonMap: { itch: selected } });
+      const prn = parsed.meta.canonical.clauses[0].prn!;
+      for (const reason of [prn.reason, prn.reasons?.[0]]) {
+        expect(reason?.coding?.code).toBe(selected.coding.code);
+        expect(reason?.spatialRelation).toBeUndefined();
+      }
+      const saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        expect(normalized(input, "en")).toContain("itch at left knee below the left knee");
+        const thai = normalized(input, "th");
+        expect(thai).toContain("ใต้เข่าซ้าย");
+        expect(thai).toContain("คันที่เข่าซ้าย");
+        const retained = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+        expect(retained.asNeededFor?.[0].coding?.[0]).toMatchObject(selected.coding);
+        expect(parseBodySiteSpatialRelationExtension(retained.asNeededFor?.[0])).toBeUndefined();
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
     }
   });
 });

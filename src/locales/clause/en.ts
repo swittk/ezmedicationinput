@@ -1,3 +1,4 @@
+import { sameBodySiteSpatialRelation } from "../../body-site-spatial";
 
 
 import { ROUTE_TEXT, findPrnReasonDefinitionByCoding } from "../../maps";
@@ -695,6 +696,8 @@ interface RenderedBodySite {
   modifierText?: string;
   /** Registered anatomy expressed by these words, not the supplied site code. */
   wordingCoding?: FhirCoding;
+  /** The complete realized location, not an independent spatial modifier. */
+  spatialRelation?: BodySiteSpatialRelation;
 }
 
 interface RenderedSpatialSite extends RenderedBodySite {
@@ -769,6 +772,8 @@ function realizeGeneratedPrnReasonEnglish(
   const text = composed ?? (display ? display.charAt(0).toLowerCase() + display.slice(1) : undefined);
   if (!text) return undefined;
   const spatial = reason.spatialRelation;
+  if (spatial && continuingSite?.spatialRelation &&
+      sameBodySiteSpatialRelation(spatial, continuingSite.spatialRelation)) return text;
   let site = spatial?.sourceText ?? renderSpatialSiteEnglish(spatial, DEFAULT_ROUTE_GRAMMAR, undefined, ENGLISH_COURSE)?.text;
   if (!site && spatial) {
     const relation = resolveActionRelationSurface(spatial.relationText);
@@ -832,7 +837,9 @@ function formatSite(
     visibleSite === renderedSpatialSite.targetObjectText.toLowerCase();
   if (!text || sameTarget || spatialSite && text.toLowerCase() === spatialSite.toLowerCase()) {
     if (spatialSite) {
-      return { text: appendSiteRestrictionsEnglish(clause, spatialSite), wordingCoding: renderedSpatialSite?.wordingCoding };
+      // A spatial target is not the whole administration location. Its code
+      // cannot discharge an independently coded finding at that anatomy.
+      return { text: appendSiteRestrictionsEnglish(clause, spatialSite), spatialRelation: spatial };
     }
   }
   if (!text) {
@@ -884,10 +891,10 @@ function formatSite(
     renderedSpatialSite?.modifierText && lower.includes(renderedSpatialSite.modifierText.toLowerCase()) ||
     spatial?.relationText && targetText && lower.includes(`${spatial.relationText} ${targetText}`.toLowerCase()));
   if (spatialSite && !spatialIncluded) noun += ` ${renderedSpatialSite?.modifierText ?? spatialSite}`;
-  const wordingCoding = resolvedSite?.coding ?? renderedResolvedSpatialSite?.wordingCoding ??
-    (spatialSite && !spatialIncluded ? renderedSpatialSite?.wordingCoding : undefined);
+  const wordingCoding = resolvedSite?.features.kind === "locative" ? undefined : resolvedSite?.coding;
+  const spatialRelation = !spatialSite || spatialIncluded ? resolvedSite?.spatialRelation : undefined;
   if (resolvedSite?.features.kind === "locative" || directObject)
-    return { text: appendSiteRestrictionsEnglish(clause, noun), wordingCoding };
+    return { text: appendSiteRestrictionsEnglish(clause, noun), wordingCoding, spatialRelation };
   const preferredPreposition = resolvedSite?.preferredPreposition;
   const primarySiteRelation = instructionGraphPrimarySiteRelation(clause);
   const sourcePreposition = relationHasSemanticClass(primarySiteRelation, "locative")
@@ -900,7 +907,7 @@ function formatSite(
   if (!preposition) {
     preposition = "at";
   }
-  return { text: appendSiteRestrictionsEnglish(clause, `${preposition} ${noun}`.trim()), wordingCoding };
+  return { text: appendSiteRestrictionsEnglish(clause, `${preposition} ${noun}`.trim()), wordingCoding, spatialRelation };
 }
 
 function formatIsoCalendarDateEnglish(value: string | undefined): string | undefined {
@@ -1218,7 +1225,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const adapterLocale = getInstructionActionLocaleAdapter(requestedLocale).locale;
   const locale = baseLanguageTag(requestedLocale) === baseLanguageTag(adapterLocale) ? requestedLocale : adapterLocale;
   const condition = clause.clinicalAdjuncts?.condition;
-  const hasCanonicalAdministration = canonicalClauseHasAdministrationSemantics(clause);
+  const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const hasCalendarQualifiers = Boolean(clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length);
   const schedule = scheduleOf(clause);
   const grammar = resolveRouteGrammar(clause);
@@ -1432,7 +1439,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       ? formatPatientInstructionSentence(preGraphInstruction)
       : undefined;
   const graphCanStandAlone = instructionGraphCanStandAlone(
-    clause, timingText, graphRepresentsDose, richPrimaryGraphAction,
+    clause, timingText ?? administrationTimingNote, graphRepresentsDose, richPrimaryGraphAction,
     trailingInstructionText, primaryConditions
   );
   if (graphCanStandAlone && !authoredPrimary && !deferredDirections?.current) return condition

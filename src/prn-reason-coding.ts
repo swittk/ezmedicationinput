@@ -1,4 +1,5 @@
 import { collectParsedBodySiteCandidates } from "./body-site-resolution";
+import { parseBodySiteSpatialRelationExtension } from "./body-site-spatial";
 import { cloneExtensions } from "./fhir-translations";
 import {
   buildSnomedFindingSiteCoding,
@@ -224,7 +225,8 @@ function inferSiteSpecificPrnReasonDefinition(
     ...request,
     headCanonical: normalizePrnReasonKey("itch"),
     locativeSiteCanonical: siteCandidates.canonicals[0],
-    locativeSiteCoding: siteCoding
+    locativeSiteCoding: siteCoding,
+    locativeSiteSpatialRelation: internal.siteSpatialRelation ?? internal.siteLookupRequest?.spatialRelation
   };
   return buildPostcoordinatedPrnReasonDefinition(
     syntheticRequest,
@@ -296,6 +298,9 @@ function applyPrnReasonDefinition(
       i18n: definition?.i18n
     }
     : undefined;
+  const spatialRelation = parseBodySiteSpatialRelationExtension(coding);
+  if (spatialRelation && internal.primaryClause.prn?.reason)
+    internal.primaryClause.prn.reason.spatialRelation = spatialRelation;
   if (definition.text && !internal.asNeededReason) {
     internal.asNeededReason = definition.text;
   }
@@ -645,7 +650,7 @@ function runMultiplePrnReasonResolutionSync(
     const existingReason = matchingExistingReason(existingReasons, request);
     reasons.push({
       text: request.text,
-      spatialRelation: request.locativeSiteSpatialRelation,
+      spatialRelation: request.locativeSiteSpatialRelation ?? parseBodySiteSpatialRelationExtension(definition?.coding),
       triggerPhase: existingReason?.triggerPhase ?? primaryTrigger,
       coding: codingFromPrnDefinition(definition)
     });
@@ -656,6 +661,8 @@ function runMultiplePrnReasonResolutionSync(
   internal.asNeededReasonTriggerPhase = reasons[0]?.triggerPhase;
   if (reasons.length === 1) {
     internal.asNeededReasonCoding = reasons[0]?.coding;
+    if (internal.primaryClause.prn?.reason)
+      internal.primaryClause.prn.reason.spatialRelation = reasons[0]?.spatialRelation;
   } else {
     internal.asNeededReasonCoding = undefined;
   }
@@ -676,7 +683,7 @@ async function runMultiplePrnReasonResolutionAsync(
     const existingReason = matchingExistingReason(existingReasons, request);
     reasons.push({
       text: request.text,
-      spatialRelation: request.locativeSiteSpatialRelation,
+      spatialRelation: request.locativeSiteSpatialRelation ?? parseBodySiteSpatialRelationExtension(definition?.coding),
       triggerPhase: existingReason?.triggerPhase ?? primaryTrigger,
       coding: codingFromPrnDefinition(definition)
     });
@@ -687,6 +694,8 @@ async function runMultiplePrnReasonResolutionAsync(
   internal.asNeededReasonTriggerPhase = reasons[0]?.triggerPhase;
   if (reasons.length === 1) {
     internal.asNeededReasonCoding = reasons[0]?.coding;
+    if (internal.primaryClause.prn?.reason)
+      internal.primaryClause.prn.reason.spatialRelation = reasons[0]?.spatialRelation;
   } else {
     internal.asNeededReasonCoding = undefined;
   }
