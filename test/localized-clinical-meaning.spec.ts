@@ -3940,3 +3940,36 @@ describe("registered clinical adjuncts beside an opaque instruction body", () =>
     }
   });
 });
+
+
+describe("unspaced registered bedtime weekday restrictions", () => {
+  it.each([
+    { day: "จันทร์", excludedIndex: 0, separator: "", locale: undefined },
+    { day: "จันทร์", excludedIndex: 0, separator: "", locale: "th" },
+    { day: "จันทร์", excludedIndex: 0, separator: " ", locale: undefined },
+    { day: "พฤหัสบดี", excludedIndex: 3, separator: "", locale: "th" }
+  ])("retains the selected bedtime and weekday: $day/$separator/$locale", fixture => {
+    const source = "รับประทาน 1 เม็ด วันละ 2 ครั้ง เช้า และ ก่อนนอน เป็นเวลา 7 วัน งดยามื้อก่อนนอน" +
+      fixture.separator + "วัน" + fixture.day;
+    const parsed = parseSig(source, fixture.locale ? { locale: fixture.locale } : undefined);
+    const original = JSON.stringify(parsed);
+    const days = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-10"];
+    const expected = days.flatMap((day, index) => (index === fixture.excludedIndex ? ["08:00"] : ["08:00", "22:00"])
+      .map(clock => day + "T" + clock + ":00+00:00"));
+    const options = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+      eventClock: { MORN: "08:00", HS: "22:00" } };
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      expect(nextDueDoses(input, { ...options, limit: 16 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 13, unit: "tab" });
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview).toMatch(locale === "th" ? /งด/iu : /withhold/iu);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

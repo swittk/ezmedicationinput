@@ -298,6 +298,10 @@ for (const term of (unitTerminologySource as UnitTerminologySource).terms ?? [])
 }
 registerKnownThaiTerms(Object.keys(DECLARATIVE_THAI_CANONICAL));
 
+const THAI_EVENT_NOMINAL_PREFIXES = Array.from(KNOWN_THAI_DOMAIN_TERMS)
+  .filter(surface => EVENT_TIMING_TOKENS[canonicalLocaleLexeme(surface) ?? surface])
+  .sort((left, right) => right.length - left.length);
+
 function isKnownThaiDomainTerm(value: string): boolean {
   const normalized = value.toLowerCase();
   if (KNOWN_THAI_DOMAIN_TERMS.has(normalized)) {
@@ -592,6 +596,39 @@ function knownDomainCompoundAt(
     ),
     length: bestEnd - start + 1
   };
+}
+
+/** ICU can join an event nominal to the beginning of a following weekday.
+ * Refine only that complete pair of registered constituents; whole terms and
+ * already selected lexical identities keep their existing precedence. */
+function temporalNominalBeforeWeekdayAt(
+  tokens: readonly LexToken[], start: number, input: string
+): { tokens: LexToken[]; length: number } | undefined {
+  const first = tokens[start];
+  if (!first || first.kind !== LexKind.Word || first.canonical ||
+      isKnownThaiDomainTerm(first.lower)) return undefined;
+  const head = THAI_EVENT_NOMINAL_PREFIXES.find(surface =>
+    first.lower.startsWith(surface) && first.lower.length > surface.length);
+  if (!head) return undefined;
+  const splitAt = first.sourceStart + head.length;
+  const maxEnd = Math.min(tokens.length - 1, start + 7);
+  for (let end = start; end <= maxEnd; end++) {
+    const token = tokens[end];
+    if (token.kind !== LexKind.Word || token.canonical ||
+        end > start && tokens[end - 1].sourceEnd !== token.sourceStart) break;
+    const weekday = input.slice(splitAt, token.sourceEnd).toLowerCase();
+    const canonical = canonicalLocaleLexeme(weekday) ?? weekday;
+    if (!DAY_OF_WEEK_TOKENS[canonical]) continue;
+    const span = mergeSourceSpan(tokens, start, end, input);
+    return {
+      tokens: [
+        { ...fragmentToken(first, input, first.sourceStart, splitAt), canonical: canonicalLocaleLexeme(head) ?? head },
+        { ...fragmentToken(span, input, splitAt, token.sourceEnd), canonical }
+      ],
+      length: end - start + 1
+    };
+  }
+  return undefined;
 }
 
 function phraseMatches(tokens: readonly LexToken[], start: number, phrase: LocalePhrase): boolean {
@@ -912,6 +949,12 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     if (knownCompound) {
       normalized.push(knownCompound.token);
       cursor += knownCompound.length;
+      continue;
+    }
+    const temporalWeekday = temporalNominalBeforeWeekdayAt(prepared, cursor, input);
+    if (temporalWeekday) {
+      normalized.push(...temporalWeekday.tokens);
+      cursor += temporalWeekday.length;
       continue;
     }
 

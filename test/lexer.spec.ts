@@ -724,3 +724,47 @@ describe("shared English relation phrases in the Thai provider", () => {
     } finally { registerBoundedLexerPack(original); }
   });
 });
+
+
+describe("registered temporal weekday constituent boundaries", () => {
+  it.each([
+    { day: "จันทร์", canonical: "จันทร์" },
+    { day: "พฤหัสบดี", canonical: "พฤหัสบดี" },
+    { day: "อาทิตย์", canonical: "อาทิตย์" }
+  ])("keeps the event and complete weekday separate: $day", fixture => {
+    const source = "มื้อก่อนนอนวัน" + fixture.day;
+    for (const options of [undefined, { locale: "th" }]) {
+      const tokens = lexInput(source, options);
+      expect(tokens.map(token => token.canonical ?? token.lower))
+        .toEqual(["มื้อ", "before", "sleep", fixture.canonical]);
+      expect(tokens.map(token => token.original).join("")).toBe(source);
+      for (const token of tokens) {
+        expect(source.slice(token.sourceStart, token.sourceEnd)).toBe(token.original);
+      }
+    }
+  });
+
+  it("keeps exact whole terms and supplied canonical wording authoritative", () => {
+    expect(lexInput("กลางวัน").map(token => token.canonical ?? token.lower)).toEqual(["noon"]);
+    const source = "นอนวันจันทร์";
+    const token = { ...lexInput("nominal")[0], original: source, lower: source,
+      canonical: "selected-complete-nominal", sourceStart: 0, sourceEnd: source.length, sourceText: source };
+    const before = JSON.stringify(token);
+    const result = getBoundedLexerPack("th")!.apply([token], source);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ original: source, canonical: "selected-complete-nominal" });
+    expect(JSON.stringify(token)).toBe(before);
+  });
+
+  it("does not split an unknown calendar-like remainder into a medication event", () => {
+    const source = "นอนวันคลินิก";
+    const token = { ...lexInput("nominal")[0], original: source, lower: source,
+      sourceStart: 0, sourceEnd: source.length, sourceText: source };
+    const before = JSON.stringify(token);
+    const result = getBoundedLexerPack("th")!.apply([token], source);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ original: source, lower: source });
+    expect(result[0].canonical).toBeUndefined();
+    expect(JSON.stringify(token)).toBe(before);
+  });
+});
