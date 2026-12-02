@@ -1,3 +1,4 @@
+import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { primaryActionCoveredByCanonicalClause } from "../src/instruction-graph-ownership";
 import { isNegatedEventListSeparator } from "../src/event-timing-expression";
 import { lexInput } from "../src/lexer/lex";
@@ -13734,4 +13735,116 @@ describe("Without coordination with finite and subordinate action forms", () => 
     }
   });
 
+});
+
+describe("bounded relative procedural qualifications", () => {
+  it.each([
+    { source: "Take 1 tablet daily; do not eat or drink within 30 minutes after taking", count: 2 },
+    { source: "Take 1 tablet daily; should not eat, drink, or lie down within 30 minutes after taking",
+      count: 3, locale: "en", modality: AdviceModality.Should },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทานอาหารหรือดื่มน้ำภายใน 30 นาทีหลังรับประทานยา", count: 2 },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทานอาหารหรือดื่มน้ำหรือนอนราบภายใน 30 นาทีหลังรับประทานยา",
+      count: 3, locale: "th" },
+    { source: "Take 1 tablet daily; do not rinse within 30 minutes after taking", count: 1 },
+    { source: "Take 1 tablet daily; do not lie down within 30 minutes after taking", count: 1 },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง ห้ามนอนราบภายใน 30 นาทีหลังรับประทานยา", count: 1 }
+  ])("retains the upper bound and anchor on every selected daughter: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source, fixture.locale ? { locale: fixture.locale } : undefined);
+    const original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const administrations = course.stages.flatMap(stage => stage.administrations);
+      const warnings = administrations.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .filter(action => action.polarity === AdvicePolarity.Negate);
+      expect(warnings).toHaveLength(fixture.count);
+      for (const warning of warnings) {
+        expect(warning.modality).toBe(fixture.modality);
+        const duration = warning.args.find(arg => arg.role === AdviceArgumentRole.Duration);
+        expect.soft(duration).toMatchObject({ relation: "within", quantity: { value: 30, unit: "min" } });
+        expect.soft(duration?.sourceRelationCoding).toBeUndefined();
+        expect.soft(warning.args.find(arg => arg.role === AdviceArgumentRole.Activity))
+          .toMatchObject({ relation: AdviceRelation.After, normalized: "taking medication" });
+        expect.soft(warning.args.filter(arg => arg.role === AdviceArgumentRole.Object)
+          .some(arg => /within|ภายใน/u.test(arg.text))).toBe(false);
+      }
+      expect(administrations).toHaveLength(1);
+      expect(administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(projectCanonicalCourse(course).fhir[0].timing?.repeat)
+        .toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en.match(/within 30 minutes after taking(?: medication)?/gu)).toHaveLength(fixture.count);
+      expect.soft(th.match(/ภายใน\s*30 นาทีหลัง(?:การ)?รับประทานยา/gu)).toHaveLength(fixture.count);
+      expect.soft(en).not.toContain("for 30 minutes");
+      expect.soft(th).not.toContain("เป็นเวลา 30 นาที");
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("preserves local bounds and anchors instead of replacing them with a trailing shared qualification", () => {
+    const source = "Do not eat within 20 minutes before taking, drink, or lie down within 30 minutes after taking";
+    const actions = parseInstructionActions(source);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["eat-food", "drink", "lie-down"]);
+    for (const [index, action] of actions.entries()) {
+      expect(action.args.find(arg => arg.role === AdviceArgumentRole.Duration))
+        .toMatchObject({ relation: "within", quantity: { value: index ? 30 : 20, unit: "min" } });
+      expect(action.args.find(arg => arg.role === AdviceArgumentRole.Activity))
+        .toMatchObject({ relation: index ? AdviceRelation.After : AdviceRelation.Before, normalized: "taking medication" });
+    }
+  });
+
+  it("keeps explicit directive and positive action boundaries independent", () => {
+    const explicit = parseInstructionActions("Do not eat or do not drink within 30 minutes after taking");
+    expect(explicit[0].args.some(arg => arg.role === AdviceArgumentRole.Duration)).toBe(false);
+    expect(explicit[1].args.find(arg => arg.role === AdviceArgumentRole.Duration)?.relation).toBe("within");
+    const positive = parseInstructionActions("Lie down within 30 minutes after taking; drink water");
+    expect(positive[0].polarity).not.toBe(AdvicePolarity.Negate);
+    expect(positive[0].args.find(arg => arg.role === AdviceArgumentRole.Duration)?.relation).toBe("within");
+    expect(realizeInstructionAction(positive[0], "en")).toBe("Lie down within 30 minutes after taking medication");
+    expect(realizeInstructionAction(positive[0], "th")).toMatch(/นอนราบ\s*ภายใน\s*30 นาทีหลังการรับประทานยา/u);
+    expect(positive[1].polarity).not.toBe(AdvicePolarity.Negate);
+    expect(positive[1].args.some(arg => arg.role === AdviceArgumentRole.Duration)).toBe(false);
+  });
+
+  it("preserves the existing spatial Within alias independently of temporal duration", () => {
+    const within = resolveBodySitePhrase("within the left ear");
+    const inside = resolveBodySitePhrase("inside the left ear");
+    expect(within?.spatialRelation).toBeDefined();
+    for (const key of ["relationText", "relationCoding", "targetText", "targetCoding"] as const)
+      expect(within?.spatialRelation?.[key]).toEqual(inside?.spatialRelation?.[key]);
+    expect(within?.spatialRelation?.relationText).toBe("inside");
+    expect(within?.spatialRelation?.sourceText).toBe("within the left ear");
+    expect(inside?.spatialRelation?.sourceText).toBe("inside the left ear");
+  });
+
+  it("retains the typed uncoded bound through fresh graph wire and complete provider wording", () => {
+    const frame: AdviceFrame = { force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+      predicate: { lemma: "drink", display: "Drink", semanticClass: "ingest" }, span: { start: 0, end: 0 }, sourceText: "",
+      args: [
+        { role: AdviceArgumentRole.Duration, text: "30 minutes", relation: "within" as AdviceRelation,
+          quantity: { value: 30, unit: "min" } },
+        { role: AdviceArgumentRole.Activity, text: "taking medication", normalized: "taking medication",
+          conceptId: "medication-administration", relation: AdviceRelation.After }
+      ] };
+    const extension = buildInstructionGraphExtension({ actions: [frame], sourceText: "" })!;
+    expect(JSON.stringify(extension)).toContain('"valueCode":"within"');
+    const restored = parseInstructionGraphExtension(JSON.parse(JSON.stringify([extension])))!.actions[0];
+    expect(restored.args[0].relation).toBe("within");
+    expect(restored.args[0].sourceRelationCoding).toBeUndefined();
+    const original = getAdviceLocaleAdapter("en");
+    try {
+      registerAdviceLocaleAdapter({ ...original, realize: () => "Clinic complete relative warning" });
+      expect(realizeInstructionAction(restored, "en")).toBe("Clinic complete relative warning");
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
 });

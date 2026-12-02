@@ -31,6 +31,7 @@ import {
   instructionFrameMaterialRelation,
   instructionActionDefinitionForRealization,
   realizeTimeArgument,
+  realizeDurationArgument,
   localizedWeekdayArgument,
   InstructionActionRealizationInput
 } from "./instruction-action-locale-adapter";
@@ -1972,10 +1973,7 @@ const DEFAULT_ACTION_REALIZER = (
     value ? `${base}${base ? profile.quantitySeparator : ""}${value}` : base;
   const appendDuration = (base: string, value: string | undefined): string => {
     if (!value) return base;
-    const relation = c.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.relation;
-    const prefix = relation ? localizeAdviceRelation(relation, c.locale, "duration") ?? relation
-      : profile.durationPrefix || undefined;
-    const phrase = joinLocalizedTokens(c.locale, [prefix, value]);
+    const phrase = realizeDurationArgument(c);
     return `${base}${base ? profile.quantitySeparator : ""}${phrase}`;
   };
 
@@ -2057,7 +2055,7 @@ const RESULT_REALIZER: ActionRealizer = (c) => {
   if (c.duration) {
     text = joinLocalizedTokens(c.locale, [
       text,
-      joinLocalizedTokens(c.locale, [profile.durationPrefix || undefined, c.duration])
+      realizeDurationArgument(c, profile.durationPrefix ? profile.durationPrefix + profile.tokenSeparator : "")
     ]);
   }
   // The selected Site is already realized above. Other nominal companions
@@ -2133,7 +2131,7 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
     destination: destination ? `${profile.tokenSeparator}${destination}` : undefined
   });
   if (c.duration) {
-    const duration = joinLocalizedTokens(c.locale, [profile.durationPrefix || undefined, c.duration]);
+    const duration = realizeDurationArgument(c, profile.durationPrefix ? profile.durationPrefix + profile.tokenSeparator : "");
     text = `${text}${text ? profile.quantitySeparator : ""}${duration}`;
   }
   // A preparation's frame relation may already belong to its material.
