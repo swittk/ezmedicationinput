@@ -10801,6 +10801,20 @@ describe("registered Thai post-unit fraction constituents", () => {
     }
   });
 
+  it("retains both authored endpoints of a fractional dose range", () => {
+    const source = "กิน 1 เม็ดครึ่งถึง 2 เม็ดวันละครั้ง", parsed = parseBatch(source, { locale: "th" });
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.doseAndRate?.[0].doseRange).toMatchObject({
+        low: { value: 1.5, unit: "tab" }, high: { value: 2, unit: "tab" }
+      });
+      expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+        timeZone: "UTC", durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+    }
+  });
+
   it("keeps a following half hour as the event offset rather than part of the medication dose", () => {
     const source = "กิน 1 เม็ด ครึ่งชั่วโมงก่อนอาหาร วันละ 2 ครั้ง", parsed = parseBatch(source, { locale: "th" });
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -10808,6 +10822,74 @@ describe("registered Thai post-unit fraction constituents", () => {
       expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(row.timing?.repeat).toMatchObject({ frequency: 2, when: [EventTiming["Before Meal"]], offset: 30 });
     }
+  });
+});
+
+describe("complete medication ranges with repeated units", () => {
+  it.each([
+    { source: "Take 1 tablet to 2 tablets daily", low: 1, high: 2, unit: "tab" },
+    { source: "Take 1.5 tabs through 2 tablets daily", low: 1.5, high: 2, unit: "tab" },
+    { source: "Take half a tablet to one tablet daily", low: 0.5, high: 1, unit: "tab" },
+    { source: "Take between 1 tablet and 2 tablets daily", low: 1, high: 2, unit: "tab" },
+    { source: "Take 1 mL to 2 milliliters daily", low: 1, high: 2, unit: "mL" },
+    { source: "กิน 1.5 เม็ดถึง 2 เม็ดวันละครั้ง", low: 1.5, high: 2, unit: "tab" },
+    { source: "กิน 1 ช้อนชาครึ่งถึง 2 ช้อนชา วันละครั้ง", low: 1.5, high: 2, unit: "tsp" }
+  ])("shares one complete range across medication and selected Amount readers: $source", ({ source, low, high, unit }) => {
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    const selected = parseInstructionActions(source)[0]?.args.find(argument => argument.role === AdviceArgumentRole.Amount);
+    expect(selected?.quantity).toMatchObject({ range: { low, high }, unit });
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseRange).toMatchObject({
+        low: { value: low, unit }, high: { value: high, unit }
+      });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+        timeZone: "UTC", durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: high * 2, unit });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each(["Take 1 mg to 2 g daily", "Take 1 tablet to 2 mL daily", "Take 1 clinic-unit to 2 clinic-unit daily",
+    "Take 1 tablet and 2 tablets daily"])(
+    "does not invent a shared medication unit for unresolved endpoints: %s", source => {
+      const parsed = parseBatch(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+        expect(rows.every(row => !row.doseAndRate?.some(component => component.doseRange))).toBe(true);
+        expect(course.instruction).toBe(source);
+      }
+    });
+
+  it("keeps the complete range inside its authored phase", () => {
+    const source = "Take 1 tablet to 2 tablets daily for 7 days then 3 tablets daily for 2 days";
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(2);
+      expect(rows[0].doseAndRate?.[0].doseRange).toMatchObject({
+        low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" }
+      });
+      expect(rows[1].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 3, unit: "tab" });
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+        timeZone: "UTC", durationValue: 9, durationUnit: "d" })).toMatchObject({ totalUnits: 20, unit: "tab" });
+    }
+  });
+
+  it("retains independently supplied unequal endpoint units without rewriting their values", () => {
+    const rows = [{ timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseRange: { low: { value: 1, unit: "mg" }, high: { value: 2, unit: "g" } } }] }];
+    const original = JSON.stringify(rows);
+    const course = importCanonicalCourse(rows);
+    for (const input of [rows, course, JSON.parse(JSON.stringify(projectCanonicalCourse(course).fhirNext))]) {
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].doseAndRate?.[0].doseRange).toMatchObject({
+        low: { value: 1, unit: "mg" }, high: { value: 2, unit: "g" }
+      });
+    }
+    expect(JSON.stringify(rows)).toBe(original);
   });
 });
 

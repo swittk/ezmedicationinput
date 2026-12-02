@@ -1085,6 +1085,14 @@ export function parseQuantityArgument(
   for (let index = start; index < numberEndExclusive; index += 1) {
     const valueToken = parts[index];
     if (!valueToken) continue;
+    const amount = medicationAmountAt(quantityContext, index);
+    if (amount?.range && amount.unit) return {
+      role: AdviceArgumentRole.Amount,
+      text: sourceFor(parts, index, amount.end, input),
+      normalized: amount.unit,
+      quantity: { range: amount.range, unit: amount.unit },
+      span: { start: offset + valueToken.sourceStart, end: offset + parts[amount.end - 1].sourceEnd }
+    };
     // Reuse the same bounded qualifier lexeme as scalar/infusion HPSG.
     // The graph keeps the original source span, not an exact-dose rewrite.
     const qualified = valueToken.kind === "NUMBER" ? undefined :

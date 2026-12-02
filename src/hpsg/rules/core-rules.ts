@@ -874,8 +874,8 @@ function explicitScalarDoseLexicalEnd(
   const token = tokens[start];
   if (!token || start < 0 || start >= limit) return undefined;
   const lower = normalizeTokenLower(token).replace(/^[.,;:]+|[.,;:]+$/gu, "");
-  const range = doseRangeNumberAt(tokens, start, limit);
-  if (range) return medicationAmountAt({ tokens, options, limit }, start)?.end;
+  const amount = medicationAmountAt({ tokens, options, limit }, start);
+  if (amount?.range) return amount.end;
   const fraction = DOSE_FRACTION_WORDS.has(lower);
   const numeratorValue = doseNumeratorValue(token, lower);
   const numerator = numeratorValue !== undefined;
@@ -1223,6 +1223,21 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const percentBodyAreaDose = percentBodyAreaDoseAfter(context, start, lower);
     if (percentBodyAreaDose) {
       return percentBodyAreaDose;
+    }
+    const amount = medicationAmountAt(context, start);
+    if (amount?.range && amount.unit) {
+      const rangeTokens = context.tokens.slice(start, amount.end);
+      const signs = [lexicalSign({
+        type: "dose-sign", rule: "hpsg.lex.dose.completeRange",
+        tokens: rangeTokens,
+        synsem: { head: { dose: { range: amount.range, unit: amount.unit } },
+          valence: {}, cont: { clauseKind: "administration" } },
+        score: 12
+      })];
+      const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+      for (const member of rangeTokens) owned.add(member.index);
+      (context.clinicalCache.quantityLookahead ??= new Map()).set(start, signs);
+      return signs;
     }
     const numerator = doseNumeratorValue(token, lower);
     const denominatorToken = context.tokens[start + 1];

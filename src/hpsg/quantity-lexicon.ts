@@ -1,6 +1,6 @@
 import { LexKind } from "../lexer/token-types";
 import type { Token } from "../parser-state";
-import type { ParseOptions } from "../types";
+import type { CanonicalDoseRange, ParseOptions } from "../types";
 import { normalizeUnit } from "../unit-lexicon";
 import { isMedicationAdministrationMethod } from "./method-lexicon";
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
@@ -8,7 +8,7 @@ import {
   normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
   DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_UNIT_CONNECTORS, COMPOUND_DOSE_UNITS,
-  ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, coordinationConnectorKind
+  ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, coordinationConnectorKind, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS
 } from "./lexical-classes";
 
 /** Complete amount morphology is available before grammar construction. The
@@ -148,7 +148,7 @@ export function directDoseUnitAfter(
  * Consumers use the same bounded end before considering another constituent. */
 export function medicationAmountAt(
   context: QuantityLexicalContext, index: number
-): { end: number } | undefined {
+): { end: number; unit?: string; range?: CanonicalDoseRange } | undefined {
   const token = context.tokens[index];
   if (!token || !quantityTokenAvailable(context, index)) return undefined;
   // Reuse an admitted dimensional daughter before ordinary amount morphology.
@@ -157,12 +157,29 @@ export function medicationAmountAt(
     if (sign.synsem.head.dose?.clinicalQuantity?.representation === "dose") return { end: sign.span.end };
   const limit = context.limit ?? context.tokens.length;
   const range = doseRangeNumberAt(context.tokens, index, limit);
-  const number = range ? undefined : plainClinicalNumberAt(context, index);
+  const pairedConnector = range ? undefined : RANGE_HEAD_CONNECTORS.get(normalizeTokenLower(token));
+  const number = range ? undefined : plainClinicalNumberAt(context, pairedConnector ? index + 1 : index);
   if (range || number) {
     const numericIndex = range?.numericIndex ?? number!.numericIndex;
     for (let cursor = index + 1; cursor <= numericIndex; cursor++)
       if (!quantityTokenAvailable(context, cursor)) return undefined;
-    return directDoseUnitAfter(context, numericIndex + 1);
+    const unit = directDoseUnitAfter(context, numericIndex + 1);
+    if (!unit) return undefined;
+    if (range) return { end: unit.end, unit: unit.unit, range: range.range };
+    // Both unit-bearing daughters belong to one range NP. Only matching
+    // registered units license its shared unit; unequal authored units remain
+    // source-backed instead of being converted or silently rewritten.
+    const connector = context.tokens[unit.end];
+    if (connector && quantityTokenAvailable(context, unit.end) && (pairedConnector
+        ? normalizeTokenLower(connector) === pairedConnector
+        : RANGE_CONNECTORS.has(normalizeTokenLower(connector)))) {
+      const high = plainClinicalNumberAt(context, unit.end + 1);
+      const highUnit = high && directDoseUnitAfter(context, high.numericIndex + 1);
+      if (high && highUnit && highUnit.unit === unit.unit && high.value >= number!.value) {
+        return { end: highUnit.end, unit: unit.unit, range: { low: number!.value, high: high.value } };
+      }
+    }
+    return pairedConnector ? undefined : unit;
   }
   if (token.kind !== LexKind.Word) return undefined;
   const lower = normalizeTokenLower(token);
