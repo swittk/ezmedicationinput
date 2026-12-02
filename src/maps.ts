@@ -1111,6 +1111,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["affected ear", "affected ears", "หูข้างที่มีอาการ", "หูที่มีอาการ"],
       definition: {
+        treatmentLocus: true,
         text: "affected ear",
         routeHint: RouteCode["Otic route"],
         i18n: { th: "หูข้างที่มีอาการ" }
@@ -1119,6 +1120,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["affected eye", "affected eyes", "ตาข้างที่มีอาการ", "ตาที่มีอาการ"],
       definition: {
+        treatmentLocus: true,
         text: "affected eye",
         routeHint: RouteCode["Ophthalmic route"],
         i18n: { th: "ตาข้างที่มีอาการ" }
@@ -1132,6 +1134,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         "บริเวณที่มีอาการปวด", "ตรงที่ปวด", "ที่ปวด"
       ],
       definition: {
+        treatmentLocus: true,
         text: "affected area",
         administrationSiteReference: true,
         i18n: { th: "บริเวณที่มีอาการ" },
@@ -1141,6 +1144,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["lesion", "skin lesion", "รอยโรค"],
       definition: {
+        treatmentLocus: true,
         coding: { code: "95324001", display: "Skin lesion" },
         text: "lesion",
         routeHint: RouteCode["Topical route"],
@@ -1150,6 +1154,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["lesions", "skin lesions"],
       definition: {
+        treatmentLocus: true,
         coding: { code: "95324001", display: "Skin lesion" },
         text: "lesions",
         routeHint: RouteCode["Topical route"],
@@ -1159,6 +1164,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["open wound", "open wounds", "แผลเปิด"],
       definition: {
+        treatmentLocus: true,
         coding: { system: "http://snomed.info/sct", code: "59091005", display: "Open wound" },
         text: "open wound",
         i18n: { th: "แผลเปิด" },
@@ -1168,6 +1174,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["wound", "wounds", "แผล"],
       definition: {
+        treatmentLocus: true,
         text: "wound",
         i18n: { th: "แผล" },
         routeHint: RouteCode["Topical route"]
@@ -1176,6 +1183,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["wart", "หูด"],
       definition: {
+        treatmentLocus: true,
         text: "wart",
         i18n: { th: "หูด" },
         routeHint: RouteCode["Topical route"]
@@ -1184,6 +1192,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["warts"],
       definition: {
+        treatmentLocus: true,
         text: "warts",
         i18n: { th: "หูด" },
         routeHint: RouteCode["Topical route"]
@@ -1192,6 +1201,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["spot", "spots", "acne spot", "acne spots", "จุด"],
       definition: {
+        treatmentLocus: true,
         text: "spot",
         i18n: { th: "จุดที่มีอาการ" },
         routeHint: RouteCode["Topical route"]
@@ -1200,6 +1210,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["acne lesion", "acne lesions", "รอยโรคสิว"],
       definition: {
+        treatmentLocus: true,
         text: "acne lesion",
         i18n: { th: "รอยโรคสิว" },
         routeHint: RouteCode["Topical route"]

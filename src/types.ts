@@ -1092,6 +1092,9 @@ export interface BodySiteRestriction {
 }
 
 export interface BodySiteDefinition {
+  /** A named treatment locus may supply the omitted recipient of an immediately
+   * following application after local cleansing; ordinary anatomy alone may not. */
+  treatmentLocus?: true;
   /** A complete unqualified nominal refers to the administration's selected site. */
   administrationSiteReference?: true;
   coding?: BodySiteCode;

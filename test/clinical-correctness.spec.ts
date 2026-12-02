@@ -7,7 +7,7 @@ import { DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL } fro
 import { describe, expect, it } from "vitest";
 import type { FhirR6DosageInstruction, FhirDosage, CanonicalCourse } from "../src";
 import { formatParseBatch, parseInstructionActions, importCanonicalCourse, projectCanonicalCourse, FhirPeriodUnit, FhirDayOfWeek, EventTiming } from "../src";
-import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { retainDraftSteps } from "../src/adapters/canonical-course";
 import { AdviceArgumentRole, AdvicePolarity } from "../src/types";
 import { calculateTotalUnits, formatSig, lintSig, nextDueDoses, parseStrengthComponents, getDosageCondition, getDosageExcludedDates, getDosageExcludedWeekdays, setDosageExcludedWeekdays, toDosageDetails, toFhirR5Dosages, evaluateMedicationCondition, RouteCode } from "../src";
@@ -6657,6 +6657,96 @@ describe("withholding alternative boundary families", () => {
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
         .not.toMatch(/\botherwise\s+take\b/iu);
+    }
+  });
+});
+
+describe("preparatory cleansing and omitted application recipients", () => {
+  it.each([
+    "Wash hands then apply 1 g daily",
+    "Wash hands and dry then apply 1 g daily",
+    "Wash the left arm then apply 1 g daily",
+    "ล้างมือแล้วทา 1 กรัม วันละครั้ง"
+  ])("keeps the preparation site local when application has no recipient: %s", source => {
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].target).toBeUndefined();
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+      const component = projectCanonicalCourse(course).fhirNext.step[0].component[0];
+      const graph = parseInstructionGraphExtension(component.extension)!;
+      const wash = graph.actions.find(action => action.predicate.lemma === "wash")!;
+      expect(wash.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Site }));
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("wash");
+      expect(en).toContain("apply 1 g");
+      expect(en).not.toMatch(/apply[^.;]*to the hands?/u);
+      expect(th).toContain("ล้าง");
+      expect(th).not.toContain("บริเวณมือ");
+      expect(nextDueDoses(input, { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 2, frequencyDefaults: { byCode: { QD: ["08:00"] },
+          byFrequency: { "freq:1/d": ["08:00"] } } })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC" }))
+        .toMatchObject({ totalUnits: 2, unit: "g" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps a qualitative application recipient unspecified after preparation", () => {
+    const parsed = parseBatch("Wash hands then apply a thin layer daily");
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.target).toBeUndefined();
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(en).toContain("wash hands");
+      expect(en).toContain("apply a thin layer");
+      expect(en).not.toContain("to the hands");
+    }
+  });
+
+  it.each([
+    ["Wash hands then apply 1 g to the hands daily", "hands"],
+    ["Wash hands then apply 1 g to the left arm daily", "left arm"],
+    ["ล้างแผลแล้วทา 1 กรัม วันละครั้ง", "wound"],
+    ["Clean wound and dry then apply 1 g daily", "wound"],
+    ["Wash lesion then apply 1 g daily", "lesion"],
+    ["Clean acne lesion then apply 1 g daily", "acne lesion"]
+  ] as const)("preserves the explicit or local treatment target: %s", (source, site) => {
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.target?.text).toBe(site);
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC" }))
+        .toMatchObject({ totalUnits: 2, unit: "g" });
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+describe("registered preparation treatment loci", () => {
+  it.each([true, undefined] as const)("uses the provider's declared treatment locus: %s", treatmentLocus => {
+    const parsed = parseBatch("Wash clinic region then apply 1 g daily", {
+      siteCodeMap: { "clinic region": { text: "clinic region", treatmentLocus,
+        routeHint: RouteCode["Topical route"] } }
+    });
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.target?.text).toBe(treatmentLocus ? "clinic region" : undefined);
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
     }
   });
 });
