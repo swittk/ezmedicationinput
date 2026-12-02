@@ -14131,3 +14131,45 @@ describe("bare and explicitly negative Without daughters", () => {
     });
   });
 });
+
+describe("complete procedural Until result constituents", () => {
+  it.each([
+    { source: "Rinse mouth until clear after inhaling 2 puffs BID", action: "rinse_mouth", result: "clear", value: 2, unit: "puff", total: 8 },
+    { source: "Gargle until clear after inhaling 2 puffs BID", action: "gargle", result: "clear", value: 2, unit: "puff", total: 8 },
+    { source: "เขย่าขวดจนเข้ากันก่อนหยอดตาขวา 1 หยด วันละ 2 ครั้ง", action: "shake", result: "เข้ากัน", value: 1, unit: "drop", total: 4 },
+    { source: "เขย่าขวดจนเข้ากัน ก่อนหยอดตาขวา 1 หยด วันละ 2 ครั้ง", action: "shake", result: "เข้ากัน", value: 1, unit: "drop", total: 4 },
+    { source: "Shake bottle until in suspension before taking 10 mL BID", action: "shake", result: "in suspension", value: 10, unit: "mL", total: 40 },
+    { source: "Shake bottle until mixed before taking 10 mL BID", action: "shake", result: "mixed", value: 10, unit: "mL", total: 40 }
+  ])("retains the full Result and its Until governor: $source", fixture => {
+    const selected = parseInstructionActions(fixture.source).find(frame => frame.predicate.lemma === fixture.action)!;
+    const result = selected.args.find(arg => arg.role === AdviceArgumentRole.Result);
+    expect(result).toMatchObject({ text: fixture.result, relation: AdviceRelation.Until });
+    expect(result?.span).toBeDefined();
+    expect(fixture.source.slice(result!.span!.start, result!.span!.end)).toBe(fixture.result);
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: fixture.value, unit: fixture.unit });
+      const action = members[0].syntax?.instructionGraph?.actions.find(frame => frame.predicate.lemma === fixture.action)!;
+      expect(action.args.find(arg => arg.role === AdviceArgumentRole.Result))
+        .toMatchObject({ text: fixture.result, relation: AdviceRelation.Until });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toMatch(locale === "en" ? /\buntil\b/iu : /จน/u);
+        // These result nouns are retained source, not registered translations.
+        expect(text.toLowerCase().split(fixture.result.toLowerCase())).toHaveLength(2);
+      }
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toHaveLength(2);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.total, unit: fixture.unit });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

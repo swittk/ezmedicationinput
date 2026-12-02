@@ -1469,12 +1469,16 @@ const AMOUNT_MATERIAL_DESTINATION_ARGUMENT_PARSER: ActionArgumentParser = (c) =>
   return { args, tailRelationIndex };
 };
 const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
-  const activity = !c.relationTimes && c.relIndex >= 0 && relationHasGrammarFeature(c.relation, "activityFallback")
-      ? argumentFromParts(
-          c.parts, c.relIndex + 1, c.relationTargetEnd, c.input, AdviceArgumentRole.Activity, c.options
-        )
-      : undefined;
-  return { args: parsedArgs(c.amount, c.duration, c.accompaniment, activity, ...(c.relationTimes ?? [])) };
+  const temporalTarget = !c.relationTimes && c.relIndex >= 0 &&
+      (c.relation === AdviceRelation.Until || relationHasGrammarFeature(c.relation, "activityFallback"))
+    ? argumentFromParts(c.parts, c.relIndex + 1, c.relationTargetEnd, c.input,
+        c.relation === AdviceRelation.Until ? AdviceArgumentRole.Result : AdviceArgumentRole.Activity, c.options)
+    : undefined;
+  if (temporalTarget) {
+    temporalTarget.relation = c.relation;
+    temporalTarget.span = rangeFor(c.parts, c.relIndex + 1, c.relationTargetEnd, c.offset);
+  }
+  return { args: parsedArgs(c.amount, c.duration, c.accompaniment, temporalTarget, ...(c.relationTimes ?? [])) };
 };
 const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relIndex, duration } = c;
@@ -2182,9 +2186,10 @@ function buildActionFrame(
   // temporal relations cannot become arguments of the preceding action.
   let nextRelationIndex = relIndex >= 0 && !conditionalTail
     ? relationIndex(parts, relIndex + 1, segmentEnd, options) : -1;
-  // A governed action owns its locative complements. Continue this relation
-  // walk to the next independent adjunct before bounding the Activity.
-  if (relationHasGrammarFeature(rawRelation, "activityFallback") &&
+  // A governed action or Until result owns its internal locative nominal.
+  // Continue to the next independent adjunct before bounding that constituent;
+  // a relation-looking word at the result's start cannot erase the result.
+  if (rawRelation === AdviceRelation.Until || relationHasGrammarFeature(rawRelation, "activityFallback") &&
       resolveMedicationInstructionAction(key(parts[relIndex + 1]), options)) {
     while (nextRelationIndex >= 0 &&
         relationHasSemanticClass(actionArgumentRelation(key(parts[nextRelationIndex])), "locative")) {
