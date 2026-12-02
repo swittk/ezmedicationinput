@@ -1,6 +1,6 @@
 import { siteModifierHasSign } from "./site-rules";
 import { isAccompanimentClauseBoundary, isNegatedEventListSeparator } from "../../event-timing-expression";
-import { frameActionDefinition, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
+import { frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { parseAdditionalInstructions, realizeAdviceFramesText, composedCodedAdviceActions } from "../../advice";
@@ -165,7 +165,8 @@ export function isProceduralInstructionFrame(context: HpsgClauseContext, frame: 
   const definition = frameActionDefinition(frame, context.options);
   const scopedDirective = frame.polarity === AdvicePolarity.Negate ||
     isConditionalAdviceFrame(context, frame) || definition?.safetyScopeTarget === true ||
-    definition?.procedural && sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) === "procedure";
+    (definition?.procedural || isSupplementalHydrationInstruction(frame, true)) &&
+      sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) === "procedure";
   return !(
     (!definition?.procedural && !scopedDirective) ||
     (definition?.primaryAdministrationHead && !scopedDirective) ||
@@ -195,7 +196,8 @@ function frameDose(
   // positive administration head competing with coordinated prohibitions.
   if (frame.polarity === AdvicePolarity.Negate) return undefined;
   const definition = frameActionDefinition(frame, context.options);
-  if (!definition?.definesDose) return undefined;
+  if (!definition?.definesDose || isSupplementalHydrationInstruction(frame, true) &&
+      sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) === "procedure") return undefined;
   const amount = frame.args.find((arg) => arg.role === AdviceArgumentRole.Amount && arg.quantity);
   if (!amount?.quantity) return undefined;
   return {

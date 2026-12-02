@@ -9,6 +9,7 @@ import { ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, relationH
 import { medicationGuardForContext, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
 import { guardHasMeasurement, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
+import { dottedDoseUnitAt } from "../lexer/lex";
 import { MEAL_TIMING_BY_RELATION, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
 import { isScheduleLead } from "./rules/timing-rules";
@@ -376,8 +377,9 @@ export function sourceRangeAttachmentClass(
         start <= arg.span.start && end === arg.span.end)) return "administration";
   if (definition?.adviceClauseHead) return "procedure";
   if (definition?.semanticClass === "administration_pattern") return "administration";
-  if (definition && !definition.procedural &&
-      !isSupplementalHydrationInstruction(enclosing)) return "administration";
+  const supplementalHydration = isSupplementalHydrationInstruction(enclosing, true) &&
+    (!frameHasQuantifiedAmount(enclosing) || hasAdministrationBefore(context, frames, enclosing.span.start));
+  if (definition && !definition.procedural && !supplementalHydration) return "administration";
 
   const relationCanAttachLocally = relationHasGrammarFeature(enclosing.relation, "activityFallback") ||
     enclosing.args.some(arg => arg.role === AdviceArgumentRole.Activity &&
@@ -491,11 +493,15 @@ export function sourceRangeAttachmentClass(
 export function actionEventRelationAt(context: HpsgClauseContext, index: number) {
   const token = context.tokens[index];
   if (!token) return undefined;
-  const relation = resolveActionRelationSurface(token.lower);
+  const relation = resolveActionRelationSurface(normalizeTokenLower(token));
   if (!relation || !relationHasSemanticClass(relation, "temporal")) return undefined;
   const frames = getProceduralFrames(context);
-  const left = frames.find(frame => frame.span.end <= token.sourceStart &&
-    !context.state.input.slice(frame.span.end, token.sourceStart).trim());
+  // A selected unit's period stays with that measured event. Other punctuation
+  // remains a real boundary; the right daughter must still be a complete event.
+  const leftEnd = dottedDoseUnitAt(context.tokens, index - 2)
+    ? context.tokens[index - 2].sourceEnd : token.sourceStart;
+  const left = frames.find(frame => frame.span.end <= leftEnd &&
+    !context.state.input.slice(frame.span.end, leftEnd).trim());
   const right = frames.find(frame => frame.span.start >= token.sourceEnd &&
     !context.state.input.slice(token.sourceEnd, frame.span.start).trim());
   if (!left) return undefined;

@@ -11,7 +11,7 @@ import type { FhirR6DosageInstruction, FhirDosage, CanonicalCourse, ParseOptions
 import { formatParseBatch, parseInstructionActions, importCanonicalCourse, projectCanonicalCourse, FhirPeriodUnit, FhirDayOfWeek, EventTiming } from "../src";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { retainDraftSteps } from "../src/adapters/canonical-course";
-import { AdviceArgumentRole, AdvicePolarity } from "../src/types";
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation } from "../src/types";
 import { calculateTotalUnits, formatSig, lintSig, nextDueDoses, parseStrengthComponents, getDosageCondition, getDosageExcludedDates, getDosageExcludedWeekdays, setDosageExcludedWeekdays, toDosageDetails, toFhirR5Dosages, evaluateMedicationCondition, RouteCode } from "../src";
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
 import { parseMedicationGuard } from "../src/medication-condition";
@@ -8390,5 +8390,127 @@ describe("typed predicate before non-dose alternative", () => {
       JSON.parse(JSON.stringify(parsed.fhirNext))])
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
         .toContain("unless " + verb + " otherwise");
+  });
+});
+
+
+describe("measured cleansing and supplemental fluid ownership", () => {
+  const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
+      byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    { source: "Clean wound with 15 mL saline then apply 1 g ointment BID", lemma: "clean", nominal: "saline", value: 1, unit: "g" },
+    { source: "Clean wound with 15 mL water then apply 1 g ointment BID", lemma: "clean", nominal: "water", value: 1, unit: "g" },
+    { source: "Wash wound with 15 mL water then apply 1 g ointment BID", lemma: "wash", nominal: "water", value: 1, unit: "g" },
+    { source: "บ้วนปากด้วยน้ำ 15 มล. ก่อนพ่นยา 2 พัฟ วันละ 2 ครั้ง", lemma: "rinse_mouth", nominal: "water", value: 2, unit: "puff" },
+    { source: "บ้วนปากด้วยน้ำ 15 มล ก่อนพ่นยา 2 พัฟ วันละ 2 ครั้ง", lemma: "rinse_mouth", nominal: "water", value: 2, unit: "puff" },
+    { source: "บ้วนปากด้วยน้ำ 15 มล. หลังพ่นยา 2 พัฟ วันละ 2 ครั้ง", lemma: "rinse_mouth", nominal: "water", value: 2, unit: "puff" },
+    { source: "Rinse mouth with water 15 mL. before inhaling 2 puffs BID", lemma: "rinse_mouth", nominal: "water", value: 2, unit: "puff" }
+  ])("retains the preparation measure beside the actual medication: $source", fixture => {
+    const parsed = parseBatch(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: fixture.value, unit: fixture.unit });
+      const preparation = member.syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === fixture.lemma);
+      expect(preparation?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Substance, normalized: fixture.nominal,
+        quantity: { value: 15, unit: "mL" }, relation: AdviceRelation.With
+      }));
+      if (fixture.lemma !== "rinse_mouth") {
+        expect(preparation?.args.find(arg => arg.role === AdviceArgumentRole.Site)?.text).toBe("wound");
+        expect(projectCanonicalCourse(course).fhir[0].site?.text).toBe("wound");
+      }
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.match(/15/gu)).toHaveLength(1);
+      }
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: fixture.value * 4, unit: fixture.unit });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["รับประทาน 1 เม็ด วันละครั้ง ดื่มน้ำตาม 200 มล.", "รับประทาน 1 เม็ด วันละครั้ง ดื่มน้ำ 200 มล."])(
+    "renders one selected fluid quantity in both languages: %s", source => {
+      const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(members[0].syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "drink")).toHaveLength(1);
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(text.match(/200/gu)).toHaveLength(1);
+          expect(text.match(/\bdrink\b|(?<!น้ำ)ดื่ม/giu)).toHaveLength(1);
+        }
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+        expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ]);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  );
+
+  it("retains a measured medicine drink as its own administration", () => {
+    const parsed = parseBatch("Drink 5 mL solution BID");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 20, unit: "mL" });
+    }
+  });
+});
+
+describe("independently timed measured fluid administration", () => {
+  it.each([
+    { source: "Drink 200 mL water at 10:00", total: 400 },
+    { source: "Drink 200 mL water BID", total: 800 }
+  ])("keeps a separately selected fluid dose and cadence: $source", fixture => {
+    const parsed = parseBatch(fixture.source);
+    const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+      frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0]?.quantity)
+        .toMatchObject({ value: 200, unit: "mL" });
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: fixture.total, unit: "mL" });
+      expect(nextDueDoses(input, { ...options, limit: 2 })).toHaveLength(2);
+    }
+  });
+});
+
+describe("measured fluid with independent medication timing", () => {
+  it.each([
+    "Take 1 tablet daily; drink 200 mL water at 10:00",
+    "Take 1 tablet at 08:00 for 2 days then drink 200 mL water BID"
+  ])("keeps an independently timed fluid administration after medication: %s", source => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(2);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[1].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 200, unit: "mL" });
+      expect(rows[1].timing?.repeat).toBeDefined();
+    }
   });
 });

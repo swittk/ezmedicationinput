@@ -1500,7 +1500,7 @@ function bodySiteAdviceArgument(text: string): AdviceArgument | undefined {
   };
 }
 
-function classifyArgument(text: string, completeNominal = false): AdviceArgument {
+export function classifyArgument(text: string, completeNominal = false): AdviceArgument {
   const cleaned = cleanFreeText(text);
   const normalized = normalizeAdditionalInstructionKey(cleaned);
   if (!normalized) {

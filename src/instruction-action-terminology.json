@@ -408,7 +408,7 @@
         "ทำความสะอาด"
       ],
       "procedural": true,
-      "argumentParser": "site"
+      "argumentParser": "site-relation"
     },
     {
       "code": "rinse",

@@ -69,12 +69,17 @@ export function sameArgumentQuantity(left: AdviceArgument, right: AdviceArgument
     left.quantity?.range?.high === right.quantity?.range?.high;
 }
 
+/** The selected nominal and Amount describe the same measured occurrence. */
+export function argumentContainsAmountOccurrence(argument: AdviceArgument, amount: AdviceArgument): boolean {
+  return Boolean(argument !== amount && argument.quantity && argument.span && amount.span &&
+    argument.span.start <= amount.span.start && amount.span.end <= argument.span.end &&
+    sameArgumentQuantity(amount, argument));
+}
+
 /** One source-contained measured companion can also supply a standalone Amount. */
 export function amountSharesMeasuredAccompaniment(frame: AdviceFrame, amount: AdviceArgument): boolean {
-  return Boolean(amount.span && frame.args.some(arg => arg !== amount && arg.quantity && arg.span &&
-    relationHasSemanticClass(arg.relation, "accompaniment") &&
-    arg.span.start <= amount.span!.start && amount.span!.end <= arg.span.end &&
-    sameArgumentQuantity(amount, arg)));
+  return frame.args.some(arg => relationHasSemanticClass(arg.relation, "accompaniment") &&
+    argumentContainsAmountOccurrence(arg, amount));
 }
 
 export function sourceBackedTimeExtension(

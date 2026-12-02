@@ -109,7 +109,7 @@ import {
   inferPrimaryOwnership,
   defaultActionArguments,
   sameArgumentQuantity,
-  amountSharesMeasuredAccompaniment,
+  amountSharesMeasuredAccompaniment, argumentContainsAmountOccurrence,
   inheritedFrameTimeRelation,
   timeArgumentCoversSingleScheduledEvent,
   primaryDoseAmountOwner,
@@ -180,11 +180,15 @@ export function isMedicationAdministrationAdvice(frame: AdviceFrame, options?: P
 const HYDRATION_SUBSTANCE_CONCEPTS = new Set([
   "water", "clean_water", "plenty-of-water"
 ]);
-export function isSupplementalHydrationInstruction(frame: AdviceFrame): boolean {
-  return frame.predicate.lemma === "drink" &&
-    !frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) &&
-    frame.args.some(arg => arg.role === AdviceArgumentRole.Substance &&
-      arg.conceptId !== undefined && HYDRATION_SUBSTANCE_CONCEPTS.has(arg.conceptId));
+export function isSupplementalHydrationInstruction(frame: AdviceFrame, allowMeasured = false): boolean {
+  if (frame.predicate.lemma !== "drink") return false;
+  const amount = frame.args.find(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
+  if (amount && (!allowMeasured || frame.args.some(arg => arg.role === AdviceArgumentRole.Time))) return false;
+  return frame.args.some(arg =>
+    (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Object) &&
+    arg.conceptId !== undefined && HYDRATION_SUBSTANCE_CONCEPTS.has(arg.conceptId) &&
+    (!amount || frame.args.every(candidate => candidate.role !== AdviceArgumentRole.Amount ||
+      !candidate.quantity || argumentContainsAmountOccurrence(arg, candidate))));
 }
 
 function frameIsProcedural(frame: AdviceFrame, options?: ParseOptions): boolean {
@@ -2237,7 +2241,8 @@ function realizeAction(
       (" " + objectSource + " ").includes(" " + amountSource + " ") &&
       (!objectArg.span || !amountArg?.span ||
         objectArg.span.start <= amountArg.span.start && amountArg.span.end <= objectArg.span.end);
-    if (containsAmount) {
+    if (objectText && amountArg && argumentContainsAmountOccurrence(objectArg, amountArg)) amount = undefined;
+    else if (containsAmount) {
       // Source overlap identifies one nominal; only its actual realization can
       // prove that the typed amount is already visible to the reader.
       const objectDisplay = normalizedInstructionSurface(objectText ?? "");

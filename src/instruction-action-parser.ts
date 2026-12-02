@@ -2,7 +2,7 @@ import type { CanonicalSourceSpan } from "./types";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { courseContinuationDurationAt, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
-import { resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt } from "./advice";
+import { classifyArgument, resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt } from "./advice";
 import {
   isBodySiteNominalModifier, bodySiteModifierNominalAt,
   formBodySiteRestriction,
@@ -1298,7 +1298,23 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     objectEnd = start;
     break;
   }
-  const object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options);
+  let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options);
+  // Exact provider and typed nominals stay authoritative. The shared quantity
+  // owner separates an otherwise opaque measured noun from its Amount once.
+  if (c.definition.semanticClass === "ingest" && object?.role === AdviceArgumentRole.Object &&
+      !object.conceptId && !object.coding?.code) {
+    if (c.amount?.quantity) object = quantifiedEntityArgument(
+      parts, argumentStart, objectEnd, input, offset, object.role, options, object) ?? object;
+    // Ingest advice already admits qualified fluid nominals. Reuse that
+    // lexical owner without inventing a dose unit for an authored container.
+    if (!object.conceptId) {
+      const nominal = classifyArgument(parts.slice(argumentStart, objectEnd).map(key).join(" "));
+      if (nominal.role === AdviceArgumentRole.Substance && nominal.conceptId) {
+        object.role = nominal.role;
+        object.conceptId = nominal.conceptId;
+      }
+    }
+  }
   // The typed Amount already owns its exact source phrase and span. A second
   // untyped copy must not turn a recognized qualified quantity into opaque text.
   const amountOnly = object?.role === AdviceArgumentRole.Object && c.amount?.quantity &&
