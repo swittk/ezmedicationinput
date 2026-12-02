@@ -2,7 +2,7 @@ import { isAdviceConditionCue } from "./advice-locale-adapter";
 import { EVENT_TIMING_TOKENS } from "./maps";
 import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES, EVENT_ARTICLE_TOKENS,
   ACTION_DIRECTIVE_PREFIXES, AS_NEEDED_LEAD_PHRASES, CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
-  MAXIMUM_COUNT_LEAD_FIRST_TOKENS, PRN_LEADS, DOSE_FRACTION_ARTICLES, LIST_SEPARATORS,
+  MAXIMUM_COUNT_LEAD_FIRST_TOKENS, PRN_LEADS, PRN_STANDALONE_REASON_LEADS, DOSE_FRACTION_ARTICLES, LIST_SEPARATORS,
   MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd } from "./hpsg/lexical-classes";
 import { LexKind, type LexToken } from "./lexer/token-types";
 import { resolveAdviceRelationSurface } from "./relation-terminology";
@@ -72,7 +72,7 @@ function isOpaqueAccompanimentWord(
   if (!token || token.kind !== LexKind.Word || consumed?.has(token.index)) return false;
   const word = normalizeTokenLower(token);
   if (EVENT_TIMING_TOKENS[word] || resolveAdviceRelationSurface(word) ||
-      PRN_LEADS.has(word) || MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(word) ||
+      PRN_LEADS.has(word) || PRN_STANDALONE_REASON_LEADS.has(word) || MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(word) ||
       CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(word) ||
       isAdviceConditionCue(word) ||
       coordinationConnectorKind(word) !== "unknown" ||

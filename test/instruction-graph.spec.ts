@@ -11841,3 +11841,76 @@ describe("negative accompaniment calendar and provider boundaries", () => {
     }
   );
 });
+
+describe("registered negative accompaniment and PRN ownership", () => {
+  const query = { orderedAt: "2027-01-03T00:00:00Z", from: "2027-01-03T00:00:00Z", timeZone: "UTC" };
+  it.each(["for nausea", "if nauseous", "when nauseous", "whenever nauseous"])(
+    "keeps the registered standalone reason separate: %s", reason => {
+      for (const accompaniment of ["", " without food"]) {
+        const source = "Take 1 tablet daily" + accompaniment + ", " + reason;
+        const parsed = parsePublicSig(source);
+        for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+          JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+          const before = JSON.stringify(input), course = importCanonicalCourse(input);
+          const members = course.stages.flatMap(stage => stage.administrations);
+          expect(members).toHaveLength(1);
+          expect(members[0].asNeeded).toBe(true);
+          expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+          const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+          const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+          expect(en).toContain("as needed for nausea");
+          expect(th).toContain("ใช้เมื่อคลื่นไส้");
+          if (accompaniment) expect(en).toMatch(/Take without food[.;]/u);
+          expect(JSON.stringify(input)).toBe(before);
+        }
+      }
+    }
+  );
+
+  it.each(["ไม่พร้อม", "โดยไม่มี", "โดยไม่พร้อม"].flatMap(surface =>
+    [false, true].map(calendar => ({ surface, calendar }))))(
+    "retains the declared Thai negative complement $surface (calendar=$calendar)", ({ surface, calendar }) => {
+      const tokens = lexInput(surface + "อาหาร");
+      expect(tokens.map(token => token.canonical ?? token.lower)).toEqual(["without", "meal"]);
+      const source = "รับประทาน 1 เม็ด วันละครั้ง " + surface + "อาหาร" +
+        (calendar ? ", ยกเว้นวันอาทิตย์" : "");
+      const parsed = parsePublicSig(source);
+      const dates = calendar ? ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09"]
+        : ["2027-01-03", "2027-01-04"];
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const rows = projectCanonicalCourse(course).fhir;
+        expect(rows).toHaveLength(1);
+        expect(rows[0].timing?.repeat?.when ?? []).not.toContain(EventTiming.Meal);
+        const frames = rows[0].additionalInstruction?.flatMap(instruction =>
+          parseInstructionGraphExtension(instruction.extension)?.actions ?? []) ?? [];
+        expect(frames.some(frame => frame.relation === AdviceRelation.Without ||
+          frame.args.some(arg => arg.relation === AdviceRelation.Without))).toBe(true);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toMatch(/without (?:food|meals?)/u);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toMatch(/โดย(?:ไม่มี|ไม่)\s*อาหาร/u);
+        expect(nextDueDoses(input, { ...query, limit: dates.length }).map(date => date.slice(0, 16)))
+          .toEqual(dates.map(date => date + "T09:00"));
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: calendar ? 6 : 7, unit: "tab" });
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  );
+
+  it.each(["Take 1 tablet daily with food", "รับประทาน 1 เม็ด วันละครั้ง พร้อมอาหาร"])(
+    "preserves affirmative meal accompaniment: %s", source => {
+      const parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+        expect(rows[0].timing?.repeat?.when).toContain(EventTiming.Meal);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("with meals");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("พร้อมอาหาร");
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  );
+});

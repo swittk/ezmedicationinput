@@ -56,6 +56,18 @@
           {
             "surface": "โดยไม่",
             "canonical": "without"
+          },
+          {
+            "surface": "โดยไม่มี",
+            "canonical": "without"
+          },
+          {
+            "surface": "ไม่พร้อม",
+            "canonical": "without"
+          },
+          {
+            "surface": "โดยไม่พร้อม",
+            "canonical": "without"
           }
         ]
       },
