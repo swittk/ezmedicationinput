@@ -530,7 +530,7 @@ class EvidenceContext {
   }
 
   /** A procedural relation is established by action frames and terminology, not connector spelling. */
-  proceduralBridge(range: Range): boolean {
+  proceduralBridge(range: Range, sharedNegativeOnly = false): boolean {
     if (!this.allActions) this.allActions = this.actionProgram(0, this.input.length);
     if (this.allActions.opaqueSpans?.some(span => span.start < range.start && range.end < span.end)) return true;
     let left: AdviceFrame | undefined, right: AdviceFrame | undefined;
@@ -540,11 +540,11 @@ class EvidenceContext {
       } else if (action.span.start >= range.end && (!right || action.span.start < right.span.start)) right = action;
     }
     if (!left || Math.max(0, range.start - left.span.end) > 2) return false;
-    const procedural = frameActionDefinition(left, this.options)?.procedural;
+    const procedural = !sharedNegativeOnly && frameActionDefinition(left, this.options)?.procedural;
     if (right && Math.max(0, right.span.start - range.end) <= 2) return Boolean(procedural ||
       left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate &&
         right.polaritySource === "shared");
-    if (!procedural) return false;
+    if (sharedNegativeOnly || !procedural) return false;
     const doseStart = this.tokens.findIndex(token => token.sourceStart >= range.end);
     return doseStart >= 0 && this.tokens[doseStart].sourceStart - range.end <= 2 &&
       unownedDoseLexicalEnd(this, this.allActions.frames, doseStart) !== undefined;
@@ -1249,7 +1249,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           t.kind === LexKind.Number && parseClockToken(t)));
       const canProbe = site.kind !== 'adjacent-dose' || Boolean(adjacentHead) ||
         hadPriorDoseCandidate && priorTiming;
-      const procedural = site.kind === 'comma' && evidence.proceduralBridge(site);
+      // Retain the selected negative action group before probing a daughter
+      // without its inherited polarity as an independent medication choice.
+      const procedural = (site.kind === 'comma' || site.kind === 'coordination') &&
+        evidence.proceduralBridge(site, site.kind === 'coordination');
       if (procedural) proposals.push(keep('regimen.procedural-coordination', 900, 'actionFrames.bridge', true));
 
       if (!procedural && canProbe && rightStart < end) {

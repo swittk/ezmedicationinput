@@ -8204,3 +8204,61 @@ describe("selected adjustment phase interval ownership", () => {
     }
   });
 });
+
+
+describe("selected negative action groups retain their dose objects", () => {
+  it.each([
+    { source: "Take 1 tablet BID; do not crush or chew 1 tablet", frequency: 2 },
+    { source: "1 tablet; do not crush or chew 1 tablet", frequency: 0 },
+    { source: "1 เม็ด; ห้ามบดหรือเคี้ยว 1 เม็ด", frequency: 0 },
+    { source: "Take 1 tablet daily; do not crush 1 tablet or chew 1 tablet", frequency: 1 },
+    { source: "1 tablet; do not crush or chew", frequency: 0 }
+  ])("retains one medication with the complete warning: $source", ({ source, frequency }) => {
+    const plan = createBoundaryPlan(source);
+    expect(plan.relations.some(relation => relation.kind === "alternative")).toBe(false);
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(actions.find(action => action.predicate.lemma === "crush")?.polarity).toBe(AdvicePolarity.Negate);
+      expect(actions.find(action => action.predicate.lemma === "chew")?.polarity).toBe(AdvicePolarity.Negate);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).not.toContain("Choose one"); expect(th).not.toContain("เลือกอย่างใดอย่างหนึ่ง");
+      expect(en).not.toContain("Suck or chew before swallowing");
+      expect(course.instruction).toBe(source);
+      const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
+          byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] } } };
+      if (frequency) {
+        const clocks = frequency === 2 ? ["08:00:00", "20:00:00"] : ["08:00:00"];
+        expect(nextDueDoses(input, { ...options, limit: frequency * 2 })).toEqual(
+          ["2027-01-01", "2027-01-02"].flatMap(day => clocks.map(clock => `${day}T${clock}+00:00`)));
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: frequency * 2, unit: "tab" });
+      } else {
+        expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+          .toThrow(/frequency|timing|schedule/i);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps independently affirmative dosage choices selectable", () => {
+    const source = "Take 1 tablet daily or chew 2 tablets daily", parsed = parseBatch(source);
+    expect(createBoundaryPlan(source).relations).toContainEqual(expect.objectContaining({ kind: "alternative" }));
+    const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(() => nextDueDoses(input, { ...options, limit: 2 })).toThrow(/alternativeChoices/);
+      expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toThrow(/alternativeChoices/);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d",
+        alternativeChoices: { "choice-1": "branch-2" } })).toMatchObject({ totalUnits: 4, unit: "tab" });
+    }
+  });
+});
