@@ -3290,7 +3290,12 @@ function actionTailIsRegimenModifier(
       if (event) return definition?.semanticClass === "prepare" ||
         Boolean(definition?.argumentParser && definition.argumentParser !== "default") ||
         EVENT_TIMING_TOKENS[key(parts[offset.next + 1 + event.length])] !== EventTiming.Immediate;
-      if (semanticActivityWindowAt({ tokens: parts, options }, offset.next, true)) return true;
+      // A declared duration governor owns this complete qualification. Its
+      // later Activity anchor does not detach the duration from the action.
+      const durationGoverned = relationHasGrammarFeature(actionArgumentRelation(token), "includeDuration") ||
+        relationHasGrammarFeature(actionArgumentRelation(key(parts[index - 1])), "includeDuration");
+      if (!durationGoverned &&
+          semanticActivityWindowAt({ tokens: parts, options }, offset.next, true)) return true;
     }
   }
   const previous = parts[index - 1];
