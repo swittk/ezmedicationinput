@@ -33,7 +33,7 @@ import {
   plainClinicalNumberAt
 } from "./hpsg/rule-context";
 import { resolveSymptomDefinition } from "./symptom-terminology";
-import { resolveJoinedMedicationMethod } from "./hpsg/method-lexicon";
+import { resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { quantityOnlyInstructionArgument } from "./instruction-action-locale-adapter";
@@ -276,7 +276,8 @@ export function actionMatchAt(
   index: number,
   options?: ParseOptions,
   includeGovernedProcedure = false,
-  directivePrefixEnd?: number
+  directivePrefixEnd?: number,
+  productComplement = false
 ): ActionMatch | undefined {
   const current = parts[index];
   const next = parts[index + 1];
@@ -300,7 +301,7 @@ export function actionMatchAt(
           resolveMedicationInstructionAction(candidate, options)
         : resolveMedicationInstructionAction(candidate, options);
       const joined = length === 1 && lexical?.supportVerb && current
-        ? resolveJoinedMedicationMethod(current, next, options) : undefined;
+        ? resolveCompoundMedicationMethod(current, next, options, productComplement) : undefined;
       const definition = joined ?? lexical;
       const headLength = joined ? 2 : length;
       if (definition) {
@@ -2956,7 +2957,8 @@ function prefixedActionAt(
     const complementStart = prefixStart + prefix.parts.length;
     const actionIndex = prefix.complement === "contact-clause"
       ? complementStart + 1 : complementStart;
-    const match = actionMatchAt(parts, actionIndex, options, false, complementStart);
+    const match = actionMatchAt(parts, actionIndex, options, false, complementStart,
+      prefix.polarity === AdvicePolarity.Negate);
     if (prefix.complement === "activity" && (!directivePrefixIsLicensed(parts, prefixStart, prefix) ||
         (match?.definition.activityAliases?.indexOf(normalizeActionSurface(key(parts[actionIndex]))) ?? -1) < 0)) continue;
     if (!match) {

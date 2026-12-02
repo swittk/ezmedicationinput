@@ -81,7 +81,7 @@ import {
   cloneMethodCoding,
   isMedicationAdministrationMethod,
   resolveMedicationAdministrationMethod,
-  resolveJoinedMedicationMethod
+  resolveCompoundMedicationMethod
 } from "../method-lexicon";
 import {
   HpsgClauseContext,
@@ -305,7 +305,7 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (methodTokenBelongsToScopedInstruction(context, first)) return [];
     const following = context.tokens[start + 1];
-    const joined = resolveJoinedMedicationMethod(first, following, context.options);
+    const joined = resolveCompoundMedicationMethod(first, following, context.options);
     const tokens = joined ? tokensAvailable(context, start, 2) : single;
     if (!tokens) return [];
     const token = joined ? tokens[1] : first;

@@ -15328,3 +15328,75 @@ describe("registered product methods retain one selected occurrence", () => {
       argument.conceptId === "applicator"))).toBe(true);
   });
 });
+
+
+describe("registered compound method polarity", () => {
+  it.each(["Do not use shampoo", "Never use shampoo"])("keeps the whole selected %s under its prohibition", source => {
+    const parsed = parsePublicSig(source);
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause.method).toBeUndefined();
+    expect(clause.route).toBeUndefined();
+    expect(clause.dose).toBeUndefined();
+    expect(clause.instructionGraph?.actions).toMatchObject([{
+      predicate: { lemma: "shampoo" }, polarity: AdvicePolarity.Negate,
+      sourceText: source, span: { start: 0, end: source.length }
+    }]);
+    expect(clause.instructionGraph?.actions).toHaveLength(1);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect(row.method).toBeUndefined();
+      expect(row.route).toBeUndefined();
+      expect(row.doseAndRate).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/^(?:Do not|Never) (?:use )?shampoo\.$/u);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/^ห้าม(?:ใช้)?สระ(?:ผม)?\.$/u);
+    }
+  });
+
+  it("keeps the independent affirmative rinse after a prohibited compound method", () => {
+    const parsed = parsePublicSig("Do not use shampoo; rinse with water");
+    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    expect(graph.actions).toHaveLength(2);
+    expect(graph.actions[0]).toMatchObject({ predicate: { lemma: "shampoo" }, polarity: AdvicePolarity.Negate });
+    expect(graph.actions[1]).toMatchObject({ predicate: { lemma: "rinse" },
+      args: [expect.objectContaining({ conceptId: "water", relation: AdviceRelation.With })] });
+    expect(graph.actions[1].polarity).not.toBe(AdvicePolarity.Negate);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/Do not (?:use )?shampoo/u);
+      expect(text).toMatch(/rinse with water/iu);
+      expect(text).not.toContain("Do not rinse");
+      expect(text.toLowerCase().match(/shampoo/gu)).toHaveLength(1);
+    }
+  });
+
+  it("keeps a separate soap prohibition and affirmative shampoo method", () => {
+    const parsed = parsePublicSig("Do not use soap; shampoo daily");
+    expect(parsed.meta.canonical.clauses[0].method?.text).toBe("Shampoo");
+    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    expect(graph.actions).toMatchObject([{ predicate: { lemma: "use" }, polarity: AdvicePolarity.Negate,
+      args: [expect.objectContaining({ text: "soap" })] }]);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Do not use soap. Shampoo once daily.");
+    }
+  });
+
+  it("keeps a prohibited coded device as the Use argument", () => {
+    const parsed = parsePublicSig("Do not use the applicator");
+    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    expect(graph.actions).toMatchObject([{ predicate: { lemma: "use" }, polarity: AdvicePolarity.Negate,
+      args: [expect.objectContaining({ conceptId: "applicator" })] }]);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Do not use the applicator.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("ห้ามใช้อุปกรณ์ทายา.");
+    }
+  });
+});

@@ -17,6 +17,8 @@ import lexicalSource from "./lexical-classes.json";
 
 export type MethodAction = string;
 
+const PRODUCT_METHOD_REALIZATIONS = lexicalSource.productMethodRealizations as
+  Record<string, Partial<Record<string, Record<string, string>>>>;
 const JOINED_METHOD_AUXILIARIES = lexicalSource.joinedMethodAuxiliariesByLocale as Record<string, readonly string[]>;
 const JOINED_METHOD_LOCALES_BY_LEAD = new Map<string, Set<string>>();
 for (const locale of Object.keys(JOINED_METHOD_AUXILIARIES)) {
@@ -79,16 +81,26 @@ export function resolveMedicationAdministrationMethod(
   return definition?.administrationMethod?.code ? definition : undefined;
 }
 
-/** A registered joined auxiliary contributes its source span to the following method. */
-export function resolveJoinedMedicationMethod(
-  lead: LexToken, following: LexToken | undefined, options?: ParseOptions
+/** A licensed support head and method retain one complete source constituent. */
+export function resolveCompoundMedicationMethod(
+  lead: LexToken, following: LexToken | undefined, options?: ParseOptions,
+  productComplement = false
 ): MedicationInstructionActionDefinition | undefined {
-  if (!following || lead.sourceEnd !== following.sourceStart) return undefined;
-  const locales = JOINED_METHOD_LOCALES_BY_LEAD.get(lead.canonical ?? lead.lower);
-  if (!locales) return undefined;
-  const locale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(lead.original, "en");
-  if (!locales.has(locale)) return undefined;
-  const method = resolveMedicationAdministrationMethod(following.canonical ?? following.lower, options);
+  if (!following) return undefined;
+  const leadSurface = lead.canonical ?? lead.lower;
+  const followingSurface = following.canonical ?? following.lower;
+  // A negative directive selects the complete registered product method as
+  // its complement. The positive chart keeps its existing product constituent.
+  const product = productComplement && PRODUCT_METHOD_REALIZATIONS[leadSurface]?.[followingSurface] &&
+    resolveMedicationAdministrationMethod(leadSurface, options)?.supportVerb;
+  if (!product) {
+    if (lead.sourceEnd !== following.sourceStart) return undefined;
+    const locales = JOINED_METHOD_LOCALES_BY_LEAD.get(leadSurface);
+    if (!locales) return undefined;
+    const locale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(lead.original, "en");
+    if (!locales.has(locale)) return undefined;
+  }
+  const method = resolveMedicationAdministrationMethod(followingSurface, options);
   if (method?.supportVerb || (method?.procedural && !method.primaryAdministrationHead)) return undefined;
   return method;
 }
