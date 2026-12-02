@@ -108,6 +108,7 @@ import {
   inferPrimaryOwnership,
   defaultActionArguments,
   sameArgumentQuantity,
+  amountSharesMeasuredAccompaniment,
   inheritedFrameTimeRelation,
   timeArgumentCoversSingleScheduledEvent,
   primaryDoseAmountOwner,
@@ -2197,11 +2198,8 @@ function realizeAction(
   // A dose-defining procedure can use the measured companion as its dose.
   // Its shared source extent and quantity prove one nominal, rendered intact
   // by the accompaniment owner rather than repeated before the duration.
-  if (amount && realizerKey === "amount-duration" && amountArgument?.span &&
-      frame.args.some(arg => arg !== amountArgument && arg.quantity && arg.span &&
-        relationHasSemanticClass(arg.relation, "accompaniment") &&
-        arg.span.start <= amountArgument.span!.start && amountArgument.span!.end <= arg.span.end &&
-        sameArgumentQuantity(amountArgument, arg))) amount = undefined;
+  if (amount && realizerKey === "amount-duration" && amountArgument &&
+      amountSharesMeasuredAccompaniment(frame, amountArgument)) amount = undefined;
   const objectArg = defaultArguments?.objectArg;
   let objectText = objectArg ? argumentText(objectArg) : undefined;
   if (objectArg) {

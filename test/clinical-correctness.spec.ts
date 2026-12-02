@@ -8012,3 +8012,95 @@ describe("conditional finite pause ownership", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("measured preparatory accompaniments beside an independent dose", () => {
+  const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] },
+      byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+  const due = ["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+    "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"];
+  it.each([
+    ["Rinse mouth with 15 mL saline then apply 1 g gel BID", "rinse_mouth", "saline", "g", 1],
+    ["Rinse mouth with 15 mL water then apply 1 g gel BID", "rinse_mouth", "water", "g", 1],
+    ["Rinse mouth with 15 mL saline, apply 1 g gel BID", "rinse_mouth", "saline", "g", 1],
+    ["Rinse mouth with 15 mL water and apply 1 g gel BID", "rinse_mouth", "water", "g", 1],
+    ["Rinse mouth with 15 mL water then 1 g topically BID", "rinse_mouth", "water", "g", 1],
+    ["Rinse mouth with 15 mL water before inhaling 2 puffs BID", "rinse_mouth", "water", "puff", 2]
+  ] as const)("keeps the measured preparation with the selected administration: %s",
+    (source, lemma, nominal, unit, value) => {
+      const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(1);
+        expect(course.stages[0].administrations).toHaveLength(1);
+        const member = course.stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value, unit });
+        const preparation = member.syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === lemma);
+        expect(preparation?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Substance,
+          normalized: nominal, quantity: { value: 15, unit: "mL" } }));
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(text.match(/15/gu)).toHaveLength(1);
+          expect(text).toContain(nominal === "water" && locale === "th" ? "น้ำ" : nominal);
+        }
+        expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual(due);
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: value * 4, unit });
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+    });
+
+  it.each(["Rinse mouth with 15 mL water at 08:00", "Gargle with 15 mL water at 08:00"])(
+    "preserves the same measured nominal as an independently selected standalone dose: %s", source => {
+      const parsed = parseBatch(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(1);
+        expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 15, unit: "mL" });
+        const frame = course.stages[0].administrations[0].syntax?.instructionGraph?.actions[0];
+        expect(frame?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Amount,
+          quantity: { value: 15, unit: "mL" } }));
+        expect(frame?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time,
+          normalized: "08:00:00" }));
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).match(/15/gu))
+          .toHaveLength(1);
+      }
+    });
+
+  it.each([
+    "Gargle with 15 mL water then take 1 tablet BID",
+    "Gargle with 15 mL water at 08:00 for 2 days then take 1 tablet BID"
+  ])("retains a separately selected dose or independent schedule as its own phase: %s", source => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 15, unit: "mL" });
+      expect(course.stages[1].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    }
+  });
+
+  it("retains the selected opaque measured noun once without inventing a translated concept", () => {
+    const source = "Rinse mouth with 15 mL sterile saline at 08:00", parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 15, unit: "mL" });
+      const arg = course.stages[0].administrations[0].syntax?.instructionGraph?.actions[0].args
+        .find(argument => argument.role === AdviceArgumentRole.Substance);
+      expect(arg).toMatchObject({ normalized: "sterile saline", quantity: { value: 15, unit: "mL" } });
+      expect(arg?.conceptId).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.match(/15/gu)).toHaveLength(1);
+        expect(text).toContain("sterile saline");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

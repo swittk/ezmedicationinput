@@ -69,6 +69,14 @@ export function sameArgumentQuantity(left: AdviceArgument, right: AdviceArgument
     left.quantity?.range?.high === right.quantity?.range?.high;
 }
 
+/** One source-contained measured companion can also supply a standalone Amount. */
+export function amountSharesMeasuredAccompaniment(frame: AdviceFrame, amount: AdviceArgument): boolean {
+  return Boolean(amount.span && frame.args.some(arg => arg !== amount && arg.quantity && arg.span &&
+    relationHasSemanticClass(arg.relation, "accompaniment") &&
+    arg.span.start <= amount.span!.start && amount.span!.end <= arg.span.end &&
+    sameArgumentQuantity(amount, arg)));
+}
+
 export function sourceBackedTimeExtension(
   existing: AdviceFrame,
   candidate: AdviceFrame

@@ -37,6 +37,7 @@ import { buildCustomSiteHints, parseClauseState, findUnparsedTokenGroups } from 
 import type { HpsgSigSegment } from '../hpsg/segmenter';
 import type { BoundaryPlan, BoundarySite, CoordinationConnectorKind, PlannerOptions, PlannerMetrics, PlanningInput, Proposal, ProbeSummary, Range, StructuralClaim } from '../hpsg/signature';
 import { frameActionDefinition, isMedicationAdministrationAdvice, instructionGraphPreparationOwnsDose } from '../instruction-graph';
+import { primaryDoseAmountOwner, amountSharesMeasuredAccompaniment } from '../instruction-graph-ownership';
 import { getMedicationInstructionAction, resolveMedicationInstructionAction, isMedicationWithholdingHeadCandidate } from '../instruction-action-terminology';
 import { resolveActionRelationSurface } from '../relation-terminology';
 import { parseAdditionalInstructions } from '../advice';
@@ -1327,6 +1328,28 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           if (canReceivePostposedOnset(left) && !right.hasDose && !right.method) {
             proposals.push(keep('regimen.onset-adjunct-of-unscheduled-dose', 950,
               'right.schedule-modifies-left-dose', true));
+          }
+        }
+        // A measured procedural companion may supply the standalone dose
+        // fallback. Across a local action sequence, keep the selected whole
+        // clause when its actual administration is the later daughter.
+        if (site.kind === 'sequence' || site.kind === 'coordination' &&
+            semanticConnectorKind(site) === 'conjunction') {
+          const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
+          const graph = left.clause.instructionGraph;
+          const owner = graph && canReceivePostposedOnset(left)
+            ? primaryDoseAmountOwner(graph, left.clause, options) : undefined;
+          if (owner && amountSharesMeasuredAccompaniment(owner.action, owner.argument) &&
+              evidence.proceduralBridge(site)) {
+            const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
+            if (right.hasDose) {
+              const full = evidence.probe(start, end);
+              const primary = full.clause.instructionGraph?.primaryAdministrationSpan;
+              if (full.complete && full.hasDose && primary && full.start + primary.start >= rightStart) {
+                proposals.push(keep('regimen.procedural-preparation', 900,
+                  'whole.selected-administration-after-procedure', true));
+              }
+            }
           }
         }
         proposals.push(...grammaticalProposals({
