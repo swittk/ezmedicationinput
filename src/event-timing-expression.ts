@@ -10,7 +10,7 @@ import { relationHasGrammarFeature, relationHasSemanticClass, resolveAdviceRelat
 import { medicationInstructionActionSpanLimit, resolveMedicationInstructionAction } from "./instruction-action-terminology";
 import { resolveCompoundAdviceNominalAt, resolveCompoundAdviceNominalEndingAt } from "./advice";
 import { AdviceArgumentRole, AdviceRelation, EventTiming, type ParseOptions } from "./types";
-import { resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 
 export interface EventTimingExpression {
   timing: EventTiming;
@@ -98,14 +98,38 @@ export function eventTimingExpressionAt(tokens: readonly LexToken[], start: numb
   return resolveEventTimingExpression(parts);
 }
 
+/** The complete registered nominal has the same owner at a relation lead and
+ * at a contained event token. Caller meanings retain their exact precedence. */
+export function qualifiedMealStateNominalEnd(
+  tokens: readonly LexToken[], start: number, options?: ParseOptions, input?: string
+): number | undefined {
+  if (!tokens[start]) return undefined;
+  const nominalStart = INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(tokens[start])) ? start + 1 : start;
+  const nominal = resolveCompoundAdviceNominalAt(tokens, nominalStart);
+  if (options?.instructionConceptMap && tokens[nominalStart]) {
+    for (const first of nominalStart === start ? [start] : [start, nominalStart]) {
+      const limit = Math.min(tokens.length, first +
+        medicationInstructionConceptSpanLimit(normalizeTokenLower(tokens[first]), options));
+      for (let end = limit; end > first; end--) {
+        const canonical = tokens.slice(first, end).map(normalizeTokenLower).join(" ");
+        const source = input?.slice(tokens[first].sourceStart, tokens[end - 1].sourceEnd);
+        const selected = source && resolveMedicationInstructionConcept(source, options) ||
+          resolveMedicationInstructionConcept(canonical, options);
+        if (selected && (!nominal || end >= nominal.end))
+          return selected.role === AdviceArgumentRole.MealState ? end : undefined;
+      }
+    }
+  }
+  return nominal?.argument.role === AdviceArgumentRole.MealState ? nominal.end : undefined;
+}
+
 /** A complete registered meal-state constituent can occupy either list side. */
 function compoundMealStateCovers(
   tokens: readonly LexToken[], start: number, index: number, consumed?: ReadonlySet<number>
 ): boolean {
-  const nominalStart = INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(tokens[start])) ? start + 1 : start;
-  const nominal = resolveCompoundAdviceNominalAt(tokens, nominalStart);
-  if (nominal?.argument.role !== AdviceArgumentRole.MealState || nominal.end <= index) return false;
-  for (let cursor = start; cursor < nominal.end; cursor++) {
+  const end = qualifiedMealStateNominalEnd(tokens, start);
+  if (end === undefined || end <= index) return false;
+  for (let cursor = start; cursor < end; cursor++) {
     if (consumed?.has(tokens[cursor].index)) return false;
   }
   return true;

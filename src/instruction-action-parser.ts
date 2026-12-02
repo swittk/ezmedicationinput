@@ -20,7 +20,7 @@ import { explicitDoseLexicalEnd } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import { durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
-import { eventTimingExpressionAt, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS } from "./event-timing-expression";
+import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS } from "./event-timing-expression";
 import {
   maximumDosePerPeriodAt,
   maximumCountLeadAt,
@@ -3256,7 +3256,8 @@ function actionTailIsRegimenModifier(
   // maximum constituents for the independently authored regimen tail.
   if (regimenTail && (DURATION_LEAD_TOKENS.has(token) && durationNominalAt(parts, index) ||
       maximumDosePerPeriodAt({ tokens: parts, options }, index))) return true;
-  if (PRN_LEADS.has(token) || regimenTail && PRN_STANDALONE_REASON_LEADS.has(token) ||
+  if (PRN_LEADS.has(token) || governedComplement && isExplicitPrnClauseLead(parts, index) ||
+      regimenTail && PRN_STANDALONE_REASON_LEADS.has(token) ||
       actionTailStartsPhrase(parts, index, AS_NEEDED_LEAD_PHRASES)) {
     return true;
   }
@@ -3339,7 +3340,7 @@ function actionTailIsRegimenModifier(
   // action; a mere preceding preposition without a typed complement does
   // not license this boundary.
   for (let cursor = index - 1; cursor > actionStart; cursor -= 1) {
-    const relation = resolveActionRelationSurface(key(parts[cursor]));
+    const relation = actionArgumentRelation(key(parts[cursor]));
     // A selected Time nominal owns its complete registered phrase, including
     // a head such as "each" that can independently start a regimen cadence.
     // Check the nearest relation before releasing an earlier material daughter.
@@ -3377,6 +3378,11 @@ function actionTailIsRegimenModifier(
           definition?.argumentParser === "amount-material-destination") &&
         (relationHasSemanticClass(relation, "locative") ||
           relationHasGrammarFeature(relation, "accompanimentComplement"))) return true;
+    if (relationHasSemanticClass(relation, "accompaniment")) {
+      const times = timeArgumentsFromParts(parts, cursor + 1, index, input, 0, relation, index, options, false, true);
+      if (times?.length && times.every(argument => argument.role === AdviceArgumentRole.Time ||
+          argument.role === AdviceArgumentRole.MealState)) return true;
+    }
     if (!relationHasGrammarFeature(relation, "accompanimentComplement")) continue;
     const complement = argumentFromParts(parts, cursor + 1, index, input, undefined, options);
     if (complement?.role === AdviceArgumentRole.Substance && complement.conceptId) {
@@ -3512,12 +3518,13 @@ export interface InstructionActionProgram {
 }
 
 function isUnregisteredGovernedActivity(
-  parts: Lexeme[], index: number, options?: ParseOptions
+  parts: Lexeme[], index: number, options: ParseOptions | undefined, input: string
 ): boolean {
   return parts[index]?.kind === "WORD" &&
     !ACTION_COORDINATION_CONNECTORS.has(key(parts[index])) && !actionArgumentRelation(key(parts[index])) &&
     relationHasGrammarFeature(resolveActionRelationSurface(key(parts[index - 1])), "activityFallback") &&
     !eventTimingExpressionAt(parts, index) && !clinicalDurationAt({ tokens: parts, options }, index, true) &&
+    qualifiedMealStateNominalEnd(parts, index, options, input) === undefined &&
     explicitDoseLexicalEnd(parts, index, options) === undefined;
 }
 
@@ -3611,7 +3618,7 @@ export function parseInstructionActionProgram(
       if (left && resolveAdviceRelationSurface(key(parts[index])) === AdviceRelation.Without &&
           withinActionDirectiveScope(parts, left.span.end, baseOffset + parts[index].sourceStart, baseOffset))
         unownedWithout = index;
-      if (!match && isUnregisteredGovernedActivity(parts, index, options)) {
+      if (!match && isUnregisteredGovernedActivity(parts, index, options, sourceText)) {
         // Registered event expressions remain owned by timing, including their
         // local relation, coordinated alternatives and following course bound.
         // The governor already licenses an Activity, even when its complete
@@ -3631,6 +3638,8 @@ export function parseInstructionActionProgram(
     const actionStart = prefixed?.actionIndex ?? start;
     const startingMatch = prefixed?.match ?? governedProcedure ?? actionMatchAt(parts, actionStart, options);
     const argumentStart = actionStart + (startingMatch?.length ?? 1);
+    const governedEventNominal = governedActivity
+      ? activityEventNominalAt({ tokens: parts, options }, start) : undefined;
     const precedingCoordinator = ACTION_COORDINATION_CONNECTORS.has(key(parts[start - 1])) || key(parts[start - 1]) === ",";
     const unownedCoordination = unownedWithout !== undefined && !precedingCoordinator
       ? actionListCoordination(parts, start, start, argumentStart, options) : "unknown";
@@ -3732,7 +3741,7 @@ export function parseInstructionActionProgram(
       if (!negative && !scopedWithout && definitionCanRepresentPrimaryAdministration(startingMatch?.definition) &&
           relationHasGrammarFeature(resolveActionRelationSurface(currentKey), "activityFallback")) {
         const governed = actionMatchAt(parts, index + 1, options, true);
-        if (governed?.definition.procedural || !governed && isUnregisteredGovernedActivity(parts, index + 1, options)) {
+        if (governed?.definition.procedural || !governed && isUnregisteredGovernedActivity(parts, index + 1, options, sourceText)) {
           const following = relationIndex(parts, index + 1, parts.length, options);
           const complementEnd = semanticArgumentBounds(parts, index,
             following < 0 ? parts.length : following).endExclusive;
@@ -3747,7 +3756,8 @@ export function parseInstructionActionProgram(
           const materialComplement = following >= 0 &&
             relationHasGrammarFeature(actionArgumentRelation(key(parts[following])), "accompanimentComplement") &&
             !eventTimingExpressionAt(parts, following + 1);
-          const knownMeal = temporal?.some(argument => argument.role === AdviceArgumentRole.MealState);
+          const knownMeal = temporal?.some(argument => argument.role === AdviceArgumentRole.MealState) ||
+            qualifiedMealStateNominalEnd(parts, index + 1, options, sourceText) !== undefined;
           if (!knownTime && !knownMeal && (!knownActivity || materialComplement) &&
               parseQuantityArgument(parts, argumentStart, index, sourceText, baseOffset, options)?.quantity) {
             end = index;
@@ -3825,6 +3835,7 @@ export function parseInstructionActionProgram(
       if (nominalCandidate) nominalComplementOwned = true;
       if (
         nextActionMatch && !nominalCandidate &&
+        !(governedEventNominal && index < governedEventNominal.end) &&
         !actionCandidateIsDoseUnit(parts, index, options) &&
         !actionCandidateIsAnchoredSiteModifier(parts, index, options) &&
         !actionCandidateBelongsToCurrentFrame(parts, index, argumentStart, startingMatch?.definition, sourceText, options)
@@ -3877,7 +3888,7 @@ export function parseInstructionActionProgram(
       }
       if (governedActivity) {
         const nominal = argumentFromParts(parts, start, end, sourceText, undefined, options);
-        const activityEvent = activityEventNominalAt({ tokens: parts, options, limit: end }, start);
+        const activityEvent = governedEventNominal;
         // Complete registered temporal nominals keep their established typed
         // timing owner. Only the unresolved governed constituent is retained.
         if (nominal?.role === AdviceArgumentRole.Time || nominal?.role === AdviceArgumentRole.Activity ||

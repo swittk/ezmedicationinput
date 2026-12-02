@@ -909,12 +909,9 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   const relation = resolveActionRelationSurface(normalizeTokenLower(lead));
   if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
   if (actionEventRelationAt(context, start)) return undefined;
-  let activityStart = start + 1;
-  const article = context.tokens[activityStart];
-  if (article && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(article))) activityStart += 1;
-  const nominal = activityEventNominalAt(context, activityStart);
+  const nominal = activityEventNominalAt(context, start + 1);
   if (!nominal) return undefined;
-  const { activity, hasEventPhase, end: activityEnd } = nominal;
+  const { start: activityStart, activity, hasEventPhase, end: activityEnd } = nominal;
   const tokens = tokensAvailable(context, start, activityEnd - start);
   if (!tokens) return undefined;
   const eventText = context.state.input.slice(

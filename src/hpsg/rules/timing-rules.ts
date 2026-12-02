@@ -23,7 +23,7 @@ import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame, AdviceRelation, E
 import {
   MAX_EVENT_TIMING_EXPRESSION_PARTS,
   resolveEventTimingExpression,
-  isNegatedEventComplement
+  isNegatedEventComplement, qualifiedMealStateNominalEnd
 } from "../../event-timing-expression";
 import {
   EVERY_INTERVAL_TOKENS,
@@ -78,6 +78,7 @@ import {
   EVENT_OFFSET_ARTICLES,
   EVENT_OFFSET_FRACTIONS,
   EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES,
+  DOSE_COMPARATOR_PREFIXES, DOSE_COMPARATOR_SYMBOLS,
   EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES,
   EVENT_PREPOSITIONS,
   TIMING_ANAPHORA_PHRASES,
@@ -1671,6 +1672,13 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
       if (available) return { start, end, frame };
     }
   }
+  if (mealRelationFromToken(lower) || resolveAdviceRelationSurface(lower) === AdviceRelation.Without) {
+    const end = qualifiedMealStateNominalEnd(context.tokens, index + 1, context.options, context.state.input);
+    if (end === undefined || end > context.limit) return undefined;
+    for (let cursor = index; cursor < end; cursor++)
+      if (context.state.consumed.has(context.tokens[cursor].index)) return undefined;
+    return { start: index, end };
+  }
   if (!EVENT_TIMING_TOKENS[lower]) return undefined;
   const nominal = resolveCompoundAdviceNominalEndingAt(context.tokens, index + 1);
   if (nominal?.argument.role !== AdviceArgumentRole.MealState) return undefined;
@@ -1678,7 +1686,9 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
   if (context.tokens[start] && INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(context.tokens[start]))) start--;
   const relation = context.tokens[start];
   if (!relation || !(mealRelationFromToken(normalizeTokenLower(relation)) ||
-      resolveAdviceRelationSurface(normalizeTokenLower(relation)) === AdviceRelation.Without)) return undefined;
+      resolveAdviceRelationSurface(normalizeTokenLower(relation)) === AdviceRelation.Without) ||
+      qualifiedMealStateNominalEnd(context.tokens, start + 1, context.options, context.state.input) !== index + 1)
+    return undefined;
   for (let cursor = start; cursor <= index; cursor++)
     if (context.state.consumed.has(context.tokens[cursor].index)) return undefined;
   return { start, end: index + 1 };
@@ -1974,7 +1984,11 @@ function eventOffsetLeadLength(
 
 const EVENT_OFFSET_BOUND_LEADS = new Set([
   ...EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES.map((sequence) => sequence[0]),
-  ...EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES.map((sequence) => sequence[0])
+  ...EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES.map((sequence) => sequence[0]),
+  ...Array.from(DOSE_COMPARATOR_PREFIXES, ([lead, meanings]) =>
+    meanings.some(meaning => meaning.comparator === ">=" || meaning.comparator === "<=") ? lead : undefined),
+  ...Object.keys(DOSE_COMPARATOR_SYMBOLS).filter(lead =>
+    DOSE_COMPARATOR_SYMBOLS[lead] === ">=" || DOSE_COMPARATOR_SYMBOLS[lead] === "<=")
 ].filter((value): value is string => Boolean(value)));
 
 function eventOffsetMinutes(value: number, unit: FhirPeriodUnit): number | undefined {
@@ -2012,6 +2026,18 @@ export function eventOffsetQuantityAt(
     (first.kind === LexKind.Number && first.value !== undefined) || first.kind === LexKind.NumberRange ||
     FREQUENCY_NUMBER_WORDS[firstLower] !== undefined || EVENT_OFFSET_FRACTIONS.has(firstLower);
   if (!canStartWithValue && !EVENT_OFFSET_BOUND_LEADS.has(firstLower)) return undefined;
+  // Inclusive quantity bounds select the same duration daughter here as in
+  // other clinical quantities. Only their existing minimum/maximum semantics
+  // are executable; range and other qualifier policies remain unchanged.
+  const qualified = !canStartWithValue ? clinicalDurationAt(context, start, true) : undefined;
+  if (qualified && (qualified.comparator === ">=" || qualified.comparator === "<=")) {
+    for (let index = start + 1; index < qualified.end; index++)
+      if (!quantityTokenAvailable(context, index)) return undefined;
+    const minutes = eventOffsetMinutes(qualified.value, qualified.unit);
+    if (minutes === undefined) return undefined;
+    return { value: qualified.value, unit: qualified.unit, minutes,
+      bound: qualified.comparator === ">=" ? "minimum" : "maximum", next: qualified.end };
+  }
 
   const minimumLead = eventOffsetLeadLength(context, start, EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES);
   const maximumLead = minimumLead

@@ -1085,3 +1085,175 @@ describe("quantified Activity ownership against dose and course fallbacks", () =
     }
   });
 });
+
+
+describe("qualified meal and bounded offset constituent boundaries", () => {
+  const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
+      byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] } } };
+  const options: ParseOptions = { instructionConceptMap: {
+    "clinic meal": { code: "clinic-meal", display: "clinic meal", role: AdviceArgumentRole.MealState,
+      i18n: { th: "อาหารของคลินิก" } }
+  } };
+  it.each([
+    { source: "Take 1 tablet 30 minutes before a light meal daily", frequency: 1, phrase: "30 minutes before a light meal" },
+    { source: "Take 1 tablet 30 minutes after a light meal BID", frequency: 2, phrase: "30 minutes after a light meal" },
+    { source: "Take 1 tablet 30 minutes before a light meal daily for 7 days", frequency: 1, phrase: "30 minutes before a light meal", days: 7 },
+    { source: "1 tablet 30 minutes before a light meal daily", frequency: 1, phrase: "30 minutes before a light meal" },
+    { source: "1 tablet 30 minutes before a light meal with water daily", frequency: 1, phrase: "30 minutes before a light meal" },
+    { source: "Take 1 tablet 30 minutes before a light meal with water daily", frequency: 1, phrase: "30 minutes before a light meal" },
+    { source: "Take 1 tablet 30 minutes before the clinic meal daily", frequency: 1, phrase: "30 minutes before the clinic meal", options },
+    { source: "1 tablet 30 minutes before the protocol meal daily", frequency: 1, phrase: "30 minutes before the protocol meal",
+      options: { instructionConceptMap: { "the protocol meal": { code: "protocol-meal", display: "protocol meal",
+        role: AdviceArgumentRole.MealState } } } }
+  ])("keeps a complete qualified offset outside the course: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source, fixture.options), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      const member = course.stages[0].administrations[0], row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: fixture.frequency, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+      expect(member.schedule?.recurrence?.offset).toBeUndefined();
+      expect(member.schedule?.recurrence?.offsetMin).toBeUndefined();
+      expect(member.schedule?.recurrence?.offsetMax).toBeUndefined();
+      if (fixture.days) expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: fixture.days, code: "d" });
+      else expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(text.split(fixture.phrase)).toHaveLength(2);
+      expect(text).not.toContain("with meals");
+      const days = fixture.days ?? 2, count = days * fixture.frequency;
+      expect(nextDueDoses(input, { ...timing, limit: count })).toHaveLength(count);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: days, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: count, unit: "tab" });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each(["without food", "without a light meal", "without a light meal with water"])(
+    "keeps independent cadence after a complete negative accompaniment: %s", phrase => {
+      const source = "Take 1 tablet " + phrase + " daily", parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const saved = JSON.stringify(input), course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+        expect(course.stages).toHaveLength(1);
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(course.stages[0].administrations[0].schedule?.recurrence)
+          .toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(row.timing?.repeat?.when).toBeUndefined();
+        expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain(phrase);
+        expect(nextDueDoses(input, { ...timing, limit: 2 })).toHaveLength(2);
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+        expect(JSON.stringify(input)).toBe(saved);
+      }
+      expect(JSON.stringify(parsed)).toBe(original);
+    });
+
+  it.each(["at least", "at most", "up to", "no less than", "no more than"])("retains an entire %s offset before registered and unknown Activity", bound => {
+    for (const activity of ["dialysis", "unlisted care"]) {
+      const phrase = bound + " 30 minutes before " + activity, source = "Take 1 tablet " + phrase + " BID";
+      const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const saved = JSON.stringify(input), course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
+        expect(course.stages[0].administrations[0].schedule?.recurrence)
+          .toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(course.stages[0].administrations[0].schedule?.recurrence?.activityTiming).toBeUndefined();
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+          expect(text.split(phrase)).toHaveLength(2);
+        }
+        expect(nextDueDoses(input, { ...timing, limit: 4 })).toHaveLength(4);
+        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 4, unit: "tab" });
+        expect(JSON.stringify(input)).toBe(saved);
+      }
+      expect(JSON.stringify(parsed)).toBe(original);
+    }
+  });
+
+  it.each([
+    { bound: "at least", field: "offsetMin" },
+    { bound: "at most", field: "offsetMax" },
+    { bound: "up to", field: "offsetMax" }
+  ])("keeps the registered event's selected $bound bound", fixture => {
+    const parsed = parsePublicSig("Take 1 tablet " + fixture.bound + " 30 minutes before breakfast BID");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), recurrence = course.stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence).toMatchObject({ anchors: ["ACM"], [fixture.field]: 30 });
+      expect(recurrence?.offset).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+        .toContain((fixture.field === "offsetMin" ? "at least" : "at most") + " 30 minutes before breakfast");
+      expect(course.instruction).toBe("Take 1 tablet " + fixture.bound + " 30 minutes before breakfast BID");
+    }
+  });
+
+  it.each(["เดินทาง", "ตรวจพิเศษ", "ฟอกไต"])("keeps a registered Thai PRN clause outside the %s Activity", activity => {
+    const source = "รับประทาน 1 เม็ด 30 นาที ก่อน" + activity + " เมื่อมีอาการ", parsed = parsePublicSig(source);
+    const original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.asNeeded).toBe(true);
+      expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain("30 นาที ก่อน" + activity);
+      expect(text.split("เมื่อมีอาการ")).toHaveLength(2);
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([]);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("registered Activity articles retain complete temporal ownership", () => {
+  it.each(["dialysis", "care review"])("does not retain a separate article fragment before %s", activity => {
+    const options: ParseOptions | undefined = activity === "care review" ? { instructionConceptMap: {
+      "care review": { code: "care-review", display: "care review", role: AdviceArgumentRole.Activity }
+    } } : undefined;
+    const source = "Take 1 tablet before the " + activity;
+    const parsed = parsePublicSig(source, options), control = parsePublicSig("Take 1 tablet before " + activity, options);
+    const original = JSON.stringify(parsed);
+    const inputs = [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))];
+    const controls = [control.meta.canonical.course!, JSON.parse(JSON.stringify(control.fhir)),
+      JSON.parse(JSON.stringify(control.fhirNext))];
+    for (let index = 0; index < inputs.length; index++) {
+      const input = inputs[index], saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(course.stages[0].administrations[0].schedule?.recurrence?.activityTiming)
+        .toEqual(importCanonicalCourse(controls[index]).stages[0].administrations[0].schedule?.recurrence?.activityTiming);
+      for (const locale of ["en", "th"])
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+          .toBe(formatSig(controls[index], "long", { locale, realizationMode: "normalized" }));
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each(["the unlisted care", "the surgery"])("retains the complete unknown article-bearing Activity %s", activity => {
+    const source = "Take 1 tablet before " + activity + " BID", parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(course.stages[0].administrations[0].schedule?.recurrence?.activityTiming).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+        .toContain("before " + activity);
+    }
+  });
+});

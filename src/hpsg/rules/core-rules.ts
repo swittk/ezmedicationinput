@@ -1,5 +1,5 @@
 import lexicalClasses from "../lexical-classes.json";
-import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule } from "./timing-rules";
+import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
@@ -1573,7 +1573,8 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           normalizeTokenLower(member) === part;
       }))) return [];
     if (lower === "over" && overBelongsToTypedClinicalQuantity(context, start)) return [];
-    if (lower === AdviceRelation.In && isScheduleLead(context, start)) return [];
+    if ((lower === AdviceRelation.In || CONNECTORS.has(lower) && eventOffsetQuantityAt(context, start)?.bound) &&
+        isScheduleLead(context, start)) return [];
     const eventRelation = actionEventRelationAt(context, start);
     if (!CONNECTORS.has(lower) && !isPunctuation(lower) && !eventRelation) {
       return [];
