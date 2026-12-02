@@ -13197,3 +13197,76 @@ describe("selected graph relation and opaque source precedence", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("selected structural coverage of opaque residuals", () => {
+  it.each(["dose", "doses", "application", "applications", "time", "times", "ครั้ง"])(
+    "retains an unowned residual independently of the display vocabulary: %s", residual => {
+    const sourceText = "if pain, " + residual + ", stop use";
+    const stop = parseInstructionActions(sourceText).find(action => action.predicate.lemma === "stop")!;
+    const graph: CanonicalInstructionGraph = { sourceText, actions: [stop],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if pain", span: { start: 0, end: 7 } }],
+      opaqueSpans: [{ start: 0, end: stop.span.start, text: sourceText.slice(0, stop.span.start) }] };
+    refreshInstructionGraphDerivedState(graph);
+    const start = sourceText.indexOf(residual);
+    for (const retained of [graph, parseInstructionGraphExtension(JSON.parse(JSON.stringify(
+      [buildInstructionGraphExtension(graph)!])))!]) {
+      expect(retained.opaqueSpans).toEqual([{ start, end: start + residual.length, text: residual }]);
+      expect(retained.coverage).toMatchObject({ complete: false, opaqueCharacters: residual.length });
+      for (const locale of ["en", "th"]) {
+        const text = realizeInstructionGraph(retained, locale).toLowerCase();
+        expect(text.split(residual).length - 1).toBe(1);
+      }
+    }
+    const before = JSON.stringify(graph);
+    refreshInstructionGraphDerivedState(graph);
+    expect(JSON.stringify(graph)).toBe(before);
+  });
+
+  it.each(["and amber signal", "และ amber signal"])(
+    "keeps a cue-looking prefix with its unowned remainder: %s", residual => {
+    const sourceText = "if pain, " + residual + ", stop use";
+    const stop = parseInstructionActions(sourceText).find(action => action.predicate.lemma === "stop")!;
+    const graph: CanonicalInstructionGraph = { sourceText, actions: [stop],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if pain", span: { start: 0, end: 7 } }],
+      opaqueSpans: [{ start: 0, end: stop.span.start, text: sourceText.slice(0, stop.span.start) }] };
+    refreshInstructionGraphDerivedState(graph);
+    expect(graph.opaqueSpans?.map(span => span.text)).toEqual([residual]);
+    expect(realizeInstructionGraph(graph, "en").toLowerCase()).toContain(residual);
+  });
+
+  it.each([
+    { gap: "then", selected: "then", opaque: [] },
+    { gap: "then", selected: undefined, opaque: ["then"] },
+    { gap: "then", selected: "else", opaque: ["then"] },
+    { gap: "then amber signal", selected: "then", opaque: ["then amber signal"] }
+  ])("requires complete source-corresponding connector coverage: $gap / $selected", fixture => {
+    const source = fixture.gap + " Wash hands";
+    const clause: CanonicalSigClause = { kind: "administration", rawText: source,
+      raw: { start: 0, end: source.length, text: source }, leftovers: [], confidence: 1,
+      evidence: [{ rule: "selected.workflow", lexicalCategory: "workflow",
+        spans: [{ start: 0, end: source.length, text: source }] }] };
+    if (fixture.selected) clause.evidence.push({ rule: "selected.connector", lexicalCategory: "connector",
+      spans: [{ start: 0, end: fixture.selected.length, text: fixture.selected }] });
+    const graph = buildInstructionGraph(source, clause, undefined, undefined, parseInstructionActions(source))!;
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
+    expect(graph.opaqueSpans?.map(span => span.text) ?? []).toEqual(fixture.opaque);
+    expect(graph.coverage?.complete).toBe(fixture.opaque.length === 0);
+  });
+
+  it("discharges punctuation and complete selected relation spans without hiding other source", () => {
+    const source = "Wash hands, then cover wound.";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const graphs = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph ? [member.syntax.instructionGraph] : []));
+      expect(graphs).toHaveLength(1);
+      expect(graphs[0].opaqueSpans ?? []).toEqual([]);
+      expect(graphs[0].relations).toContainEqual(expect.objectContaining({
+        kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 1
+      }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Wash the hands; then cover the wound.");
+    }
+  });
+});

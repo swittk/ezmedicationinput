@@ -304,31 +304,10 @@ function semanticSourceSpans(clause: CanonicalSigClause): SemanticSourceSpan[] {
   return ranges;
 }
 
-const REDUNDANT_OPAQUE_TOKENS = new Set([
-  "dose",
-  "doses",
-  "application",
-  "applications",
-  "time",
-  "times"
-]);
-
 function opaqueTextIsMeaningful(text: string): boolean {
-  const trimmed = text.trim();
-  if (!trimmed) return false;
-  const structural = trimmed
-    .toLowerCase()
-    .replace(/[(),.;:\-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!structural) return false;
-  const tokens = lexInput(trimmed).map((token) => key(token)).filter(Boolean);
-  if (tokens.length && tokens.every((token) =>
-    ACTION_SEQUENCE_RELATION_TOKENS.has(token)
-  )) {
-    return false;
-  }
-  return !tokens.length || !tokens.every((token) => REDUNDANT_OPAQUE_TOKENS.has(token));
+  // Words retain authored meaning until a selected constituent owns their
+  // source. Punctuation alone does not create another instruction.
+  return /[^\s(),.;:\-]/u.test(text);
 }
 
 function leadingStructuralConnectorLength(text: string): number {
@@ -346,18 +325,28 @@ function leadingStructuralConnectorLength(text: string): number {
   return consumed;
 }
 
-function trimOpaqueSpan(input: string, start: number, end: number): CanonicalSourceSpan | undefined {
+function selectedConnectorRanges(input: string, evidence: CanonicalSigClause["evidence"]): TextRange[] {
+  const ranges: TextRange[] = [];
+  for (const item of evidence) {
+    if (item.lexicalCategory !== "connector") continue;
+    for (const span of item.spans)
+      if (input.slice(span.start, span.end) === span.text) ranges.push(span);
+  }
+  return ranges;
+}
+
+function trimOpaqueSpan(
+  input: string, start: number, end: number, selectedConnectors?: readonly TextRange[]
+): CanonicalSourceSpan | undefined {
   while (start < end && /[\s,;:.()]/.test(input[start] ?? "")) start += 1;
   while (end > start && /[\s,;:.()]/.test(input[end - 1] ?? "")) end -= 1;
   if (end <= start) return undefined;
-  const leadingLength = leadingStructuralConnectorLength(input.slice(start, end));
-  if (leadingLength > 0) {
-    start += leadingLength;
-    while (start < end && /[\s,;:.()]/.test(input[start] ?? "")) start += 1;
-  }
-  if (end <= start) return undefined;
   const text = input.slice(start, end);
   if (!opaqueTextIsMeaningful(text)) return undefined;
+  // A selected connector can discharge a wholly structural gap. It cannot
+  // strip a cue from an otherwise opaque instruction or qualified phrase.
+  if (selectedConnectors?.length && uncoveredSourceRanges({ start, end }, selectedConnectors).every(part =>
+    !opaqueTextIsMeaningful(input.slice(part.start, part.end)))) return undefined;
   return { start, end, text };
 }
 
@@ -884,7 +873,8 @@ function reconcileOpaqueWithSemanticCoverage(
   opaqueSpans: CanonicalSourceSpan[],
   actions: AdviceFrame[],
   instructions: readonly CanonicalAdditionalInstructionExpr[] | undefined,
-  clinicalRanges: readonly TextRange[] | undefined
+  clinicalRanges: readonly TextRange[] | undefined,
+  evidence: CanonicalSigClause["evidence"]
 ): CanonicalSourceSpan[] {
   const result: CanonicalSourceSpan[] = [];
   if (!opaqueSpans.length) return result;
@@ -898,10 +888,11 @@ function reconcileOpaqueWithSemanticCoverage(
     if (instruction.coding?.code || instruction.frames?.length)
       for (const evidence of instruction.evidence ?? []) understood.push(...evidence.spans);
   }
+  const connectors = selectedConnectorRanges(input, evidence);
   for (const opaque of opaqueSpans) {
     const fragments = uncoveredSourceRanges(opaque, understood);
     for (const fragment of fragments) {
-      const trimmed = trimOpaqueSpan(input, fragment.start, fragment.end);
+      const trimmed = trimOpaqueSpan(input, fragment.start, fragment.end, connectors);
       if (trimmed) pushOpaqueSpan(result, trimmed);
     }
   }
@@ -1577,7 +1568,7 @@ export function buildInstructionGraph(
     }
   }
   const reconciledOpaque = reconcileOpaqueWithSemanticCoverage(
-    input, opaqueSpans, actions, clause.additionalInstructions, clause.clinicalAdjuncts?.localRanges);
+    input, opaqueSpans, actions, clause.additionalInstructions, clause.clinicalAdjuncts?.localRanges, clause.evidence);
   const graph: CanonicalInstructionGraph = {
     actions,
     primaryAdministrationSpan,
@@ -3383,8 +3374,9 @@ function realizeInstructionGraphInternal(
             (relation.fromActionIndex !== undefined ? coveredActions!.has(relation.fromActionIndex)
               : temporalOrder?.primaryRelations?.has(relation))) coveredRanges!.push(relation.span);
       }
+      const connectors = selectedConnectorRanges(graph.sourceText, preview.clause.evidence);
       for (const patientRange of patientRanges) for (const range of uncoveredSourceRanges(patientRange, coveredRanges!)) {
-        const fragment = trimOpaqueSpan(graph.sourceText, range.start, range.end);
+        const fragment = trimOpaqueSpan(graph.sourceText, range.start, range.end, connectors);
         if (fragment) nodes.push({ start: fragment.start, end: fragment.end, text: fragment.text, understood: false });
       }
     }
