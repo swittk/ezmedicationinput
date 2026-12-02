@@ -5,7 +5,6 @@ import { findMedicationDateListSpans } from "./date-interpretation";
 import { applyHpsgDefaultConstraints } from "./hpsg/defaults";
 import { buildTranslationPrimitiveElement, mergeI18nRecords } from "./fhir-translations";
 import { lexInput } from "./lexer/lex";
-import { localeKeys } from "./localization";
 import { annotateLexTokens } from "./lexer/meaning";
 import {
   DEFAULT_BODY_SITE_SNOMED,
@@ -334,6 +333,16 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
     if (!instruction.coding?.code && !instruction.i18n && frames && frames.length > 1 &&
         frames.every(frame => frame.polarity === AdvicePolarity.Negate && frame.modality === undefined) &&
         frames.some(frame => frame.args.length > 0)) {
+      const range = instructionSourceRange(graph, instruction.text);
+      // A selected conditional instruction owns its complete source scope.
+      // Splitting it into action-only labels would discard that constituent and
+      // force each consumer to reconstruct the external condition again.
+      const ownsCondition = range && graph.relations?.some(relation =>
+        relation.fromActionIndex === undefined && relation.span &&
+        range.start <= relation.span.start && relation.span.end <= range.end &&
+        frames.some(frame => frame.span.start === graph.actions[relation.toActionIndex]?.span.start &&
+          frame.span.end === graph.actions[relation.toActionIndex]?.span.end));
+      if (ownsCondition) { expanded?.push(instruction); continue; }
       expanded ??= instructions!.slice(0, index);
       for (const frame of frames) expanded.push({ ...instruction, text: frame.sourceText, frames: [frame] });
     } else expanded?.push(instruction);
@@ -390,12 +399,13 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
     const selected: CanonicalAdditionalInstructionExpr = previous
       ? { ...previous, text, frames: [warning] } : { text, frames: [warning] };
     if (realizeSelected) {
-      let labels: Record<string, string> | undefined;
-      for (const locale of localeKeys(warning.predicate.i18n, ...warning.args.map(argument => argument.i18n))) {
-        const translated = realizeInstructionAction(warning, locale, graph);
-        if (translated) (labels ??= { ...previous?.i18n })[locale] = translated;
-      }
-      if (labels) selected.i18n = labels;
+      // These labels are materialized from this exact selected frame, not loose
+      // authored advice. Existing native and wire ownership consume the proof.
+      selected.evidence = [{ rule: "parser.selected-instruction", lexicalCategory: "instruction",
+        spans: [{ ...warning.span, text: warning.sourceText }] }];
+      // Keep explicit source/provider translations from the selected row.
+      // Generated labels do not acquire their authority: current locale
+      // realization consumes the same selected frame and evidence instead.
     }
     if (previous) instructions![rowIndex] = selected;
     else (instructions ??= clause.additionalInstructions = []).push(selected);

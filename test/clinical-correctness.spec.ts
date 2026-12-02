@@ -1,3 +1,4 @@
+import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { parseAdditionalInstructions } from "../src/advice";
 import { parseMedicationGuards } from "../src/hpsg/constructions";
 import { lexInput } from "../src/lexer/lex";
@@ -7131,5 +7132,176 @@ describe("registered Thai medication withholding heads", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+
+describe("selected warning conditions and terminal condition adverbs", () => {
+  it.each([
+    "Take 1 tablet daily; avoid alcohol unless instructed otherwise, and do not drive if affected",
+    "Take 1 tablet daily unless instructed otherwise, and take with food",
+    "Take 1 tablet daily unless instructed otherwise; take with food"
+  ])("keeps a condition's terminal adverb before independent coordination: %s", source => {
+    const guard = parseMedicationGuard(source);
+    expect(guard?.text).toContain("instructed otherwise");
+    expect(guard?.alternative).toBeUndefined();
+    expect(guard?.otherwiseHold).toBe(false);
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.toLowerCase()).toContain("unless instructed otherwise");
+      expect(en).not.toMatch(/(?:^|[.;])\s*Otherwise\b/u);
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("selects a later real alternative after a predicate's terminal adverb", () => {
+    const source = "Take 1 tablet daily if fever unless instructed otherwise; otherwise hold";
+    const guard = parseMedicationGuard(source);
+    expect(guard?.text).toContain("instructed otherwise");
+    expect(guard?.otherwiseHold).toBe(true);
+    expect(guard?.alternative?.end).toBeLessThan(source.length);
+    expect(source.slice(guard!.alternative!.start, guard!.alternative!.end)).toContain("otherwise");
+    expect(guard!.alternative!.start).toBeGreaterThan(source.indexOf("otherwise"));
+  });
+
+  it.each([
+    { source: "Take 1 tablet daily if pulse < 60; otherwise take 2 tablets", held: false },
+    { source: "Take 1 tablet daily if pulse < 60; otherwise hold", held: true },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง ถ้าชีพจร < 60 มิฉะนั้นงดยา", held: true }
+  ])("retains an actual registered alternative: $source", ({ source, held }) => {
+    const guard = parseMedicationGuard(source);
+    expect(guard?.alternative).toBeDefined();
+    expect(guard?.otherwiseHold).toBe(held);
+  });
+
+  it.each([
+    { tail: "do not drink for 30 minutes unless instructed otherwise", warnings: ["drink"] },
+    { tail: "do not eat or drink for 30 minutes unless instructed otherwise", warnings: ["eat-food", "drink"] },
+    { tail: "do not eat, drink, or lie down for 30 minutes unless instructed otherwise", warnings: ["eat-food", "drink", "lie-down"] },
+    { tail: "should not eat or drink for 30 minutes unless instructed otherwise", warnings: ["eat-food", "drink"] },
+    { tail: "do not drink water unless instructed otherwise", warnings: ["drink"] }
+  ])("keeps a selected warning exception off the standing medication: $tail", ({ tail, warnings }) => {
+    const source = "Take 1 tablet daily; " + tail;
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toBeUndefined();
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const graph = members[0].syntax!.instructionGraph!;
+      const selected = graph.actions.filter(frame => warnings.includes(frame.predicate.lemma));
+      expect(selected.map(frame => frame.predicate.lemma)).toEqual(warnings);
+      for (const frame of selected) {
+        expect(frame.polarity).toBe(AdvicePolarity.Negate);
+        expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "unless",
+          toActionIndex: graph.actions.indexOf(frame), text: "unless instructed otherwise" }));
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.toLowerCase()).not.toContain("only if instructed otherwise");
+      expect(en.toLowerCase()).not.toContain("otherwise unless instructed otherwise");
+      for (const row of projectCanonicalCourse(course).fhir[0].additionalInstruction ?? [])
+        expect((row.text?.match(/unless instructed otherwise/gu) ?? []).length).toBeLessThanOrEqual(1);
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps an explicit daughter directive's condition local", () => {
+    const source = "Take 1 tablet daily; do not eat or do not drink for 30 minutes unless instructed otherwise";
+    const parsed = parseBatch(source);
+    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    const eat = graph.actions.findIndex(frame => frame.predicate.lemma === "eat-food");
+    const drink = graph.actions.findIndex(frame => frame.predicate.lemma === "drink");
+    expect(graph.relations?.some(relation => relation.kind === "unless" && relation.toActionIndex === eat)).toBe(false);
+    expect(graph.relations?.some(relation => relation.kind === "unless" && relation.toActionIndex === drink)).toBe(true);
+  });
+
+  it.each([
+    { source: "Take 1 tablet daily unless instructed otherwise", inverted: true },
+    { source: "Take 1 tablet daily; do not take unless instructed otherwise", inverted: false }
+  ])("retains the medication target's own guard: $source", ({ source, inverted }) => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const predicate = importCanonicalCourse(input).stages[0].administrations[0].predicate;
+      expect(predicate).toMatchObject(inverted ? { kind: "not", condition: { kind: "text", text: "instructed otherwise" } }
+        : { kind: "text", text: "instructed otherwise" });
+    }
+  });
+
+  it("preserves the source locale of an uncoded sibling beside a coded prohibition", () => {
+    const source = "รับประทาน 1 เม็ด วันละ 1 ครั้ง; ห้ามเคี้ยวหรือสัมผัสปลายหลอดหยด";
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("ปลายหลอดหยด");
+      expect(th).not.toContain("tube-tip");
+      expect(th).not.toContain("drop");
+      expect(th.match(/ห้ามเคี้ยว/gu)).toHaveLength(1);
+      expect(th.match(/ห้ามสัมผัส/gu)).toHaveLength(1);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+
+describe("selected instruction wording provider authority", () => {
+  it.each(["complete", "finalize"] as const)("preserves a registered %s wording hook with typed selected evidence", hook => {
+    const parsed = parseBatch("Take 1 tablet daily; should not eat for 30 minutes");
+    const views = [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))];
+    const original = getAdviceLocaleAdapter("th"), label = "คำแนะนำเฉพาะคลินิก";
+    try {
+      registerAdviceLocaleAdapter(hook === "complete" ? { ...original, realize(context) {
+        return context.frame.predicate.lemma === "eat-food" ? label : original.realize(context);
+      } } : { ...original, finalize() { return label; } });
+      for (const input of views) {
+        const before = JSON.stringify(input);
+        const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(text.split(label)).toHaveLength(2);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+
+  it("keeps an explicitly selected complete translation ahead of registered defaults", () => {
+    const source = "Take 1 tablet daily; should not eat for 30 minutes";
+    const course = JSON.parse(JSON.stringify(parseBatch(source).meta.canonical.course!)) as CanonicalCourse;
+    const selected = course.stages[0].administrations[0].syntax!.additionalInstructions![0];
+    selected.i18n = { th: "คำแนะนำของผู้เขียน" };
+    const projected = projectCanonicalCourse(course), original = getAdviceLocaleAdapter("th");
+    try {
+      registerAdviceLocaleAdapter({ ...original, realize() { return "คำแนะนำจากตัวแปล"; } });
+      for (const input of [course, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+        const before = JSON.stringify(input), text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(text.split("คำแนะนำของผู้เขียน")).toHaveLength(2);
+        expect(text).not.toContain("คำแนะนำจากตัวแปล");
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+
+  it("retains an opaque sibling nominal rather than a partial normalized lookup key", () => {
+    const source = "Take 1 tablet daily; do not chew or touch the marked dispenser tip";
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      for (const locale of ["en", "th"])
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain("the marked dispenser tip");
+    }
   });
 });

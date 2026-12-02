@@ -36,7 +36,7 @@ import { buildCustomSiteHints, parseClauseState, findUnparsedTokenGroups } from 
 import type { HpsgSigSegment } from '../hpsg/segmenter';
 import type { BoundaryPlan, BoundarySite, CoordinationConnectorKind, PlannerOptions, PlannerMetrics, PlanningInput, Proposal, ProbeSummary, Range, StructuralClaim } from '../hpsg/signature';
 import { parseInstructionActions, frameActionDefinition, isMedicationAdministrationAdvice, instructionGraphPreparationOwnsDose } from '../instruction-graph';
-import { getMedicationInstructionAction, resolveMedicationInstructionAction } from '../instruction-action-terminology';
+import { getMedicationInstructionAction, resolveMedicationInstructionAction, isMedicationWithholdingHeadCandidate } from '../instruction-action-terminology';
 import { resolveActionRelationSurface } from '../relation-terminology';
 import { parseAdditionalInstructions } from '../advice';
 import { grammaticalProposals, arbitrate, hasAdministrationAdjunct, canReceivePostposedOnset } from './grammar';
@@ -619,9 +619,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         /^\s*,?\s*$/u.test(input.slice(action.span.end, guard.start)));
     const definition = frame && frameActionDefinition(frame, options);
     let withholding = false;
-    if (frame && (definition?.argumentParserConfig?.medicationConditionEffect ||
-        frame.polarity === AdvicePolarity.Negate &&
-          (definition?.primaryAdministrationHead || definition?.definesDose && definition.administrationMethod))) {
+    if (frame && isMedicationWithholdingHeadCandidate(definition, frame.polarity === AdvicePolarity.Negate)) {
       const branchStart = guard.administrationStart !== undefined ? guard.start : frame.span.start;
       const branchEnd = sites.find(site => site.start >= alternative.end &&
         (site.kind === 'hard' || site.kind === 'punctuation' && /^[.;!?]$/u.test(site.surface)))?.start ?? input.length;

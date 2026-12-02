@@ -1,5 +1,5 @@
 import { equalStructuredValues } from "./stable-structure";
-import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
+import { getAdviceLocaleAdapter, hasRegisteredAdviceWording } from "./advice-locale-adapter";
 import {
   composedCodedAdviceActions,
   adviceTemplateRepresentsActions,
@@ -9,7 +9,8 @@ import {
   preservesAdviceFrameFacts,
   adviceCodingNeedsComposedScope,
   composedAdviceCodingDefinition,
-  isStockAdditionalInstructionWording
+  isStockAdditionalInstructionWording,
+  realizeAdviceFramesText
 } from "./advice";
 import { stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles } from "./body-site-grammar";
@@ -1855,11 +1856,15 @@ function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = 
       return display ? display.charAt(0).toLowerCase() + display.slice(1) : arg.text;
     }
   }
-  return arg.normalized ?? arg.text;
+  return translatedArgumentConcept(arg, locale);
 }
 
 function translatedArgumentConcept(arg: AdviceArgument, locale: string): string {
-  return localizedValue(arg.i18n, locale) ?? arg.normalized ?? arg.text;
+  // A normalized opaque nominal is a lookup key, not translated wording.
+  // Only a selected concept licenses its normalized label; unresolved source
+  // remains authored in every locale instead of leaking partial concept keys.
+  return localizedValue(arg.i18n, locale) ??
+    (arg.conceptId ? arg.normalized ?? arg.text : arg.text || arg.normalized || "");
 }
 
 /** Ask the selected provider whether this nominal complement is completely
@@ -3169,7 +3174,10 @@ function realizeInstructionGraphInternal(
       coveredPrimaryAction !== undefined && binding.actionIndices.indexOf(coveredPrimaryAction) >= 0);
     const graphOwnsWording = binding?.graphOwnsWording || composedWithCoveredPrimary || rowAlreadyEmitted;
     let explicitWording = binding && !binding.derivedQualifier && !composedWithCoveredPrimary && !rowAlreadyEmitted
-      ? localizedValue(binding.instruction.i18n, locale) : undefined;
+      ? localizedValue(binding.instruction.i18n, locale) ??
+        (graphOwnsWording && !binding.instruction.coding?.code && binding.instruction.frames?.length === 1 &&
+          hasRegisteredAdviceWording(locale) ? realizeAdviceFramesText(binding.instruction.frames, locale) : undefined)
+      : undefined;
     if (explicitWording && graphOwnsWording && options?.roundtripSafe) {
       const definition = instructionActionDefinitionForRealization(frame);
       const ordinaryLabel = actionLabel(frame, locale, definition);

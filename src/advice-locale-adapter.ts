@@ -50,6 +50,7 @@ function singleConditionMatch(pattern: RegExp): RegExp {
 }
 
 const ADAPTERS = new Map<string, AdviceLocaleAdapter>();
+const STOCK_WORDING_ADAPTERS = new Map<string, AdviceLocaleAdapter>();
 let adapterRevision = 0;
 
 /** Revision of the registered lexical capabilities used by derived caches. */
@@ -124,6 +125,17 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
 export function getAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {
   const key = baseLanguageTag(locale) ?? locale.toLowerCase();
   return ADAPTERS.get(key) ?? ADAPTERS.get("en")!;
+}
+
+/** A registered wording provider keeps its complete advice realization even
+ * when typed graph facts can supply the stock default. Recognition-only
+ * registration does not replace that default; no callback runs for this test. */
+export function hasRegisteredAdviceWording(locale: string): boolean {
+  const adapter = getAdviceLocaleAdapter(locale);
+  const stock = STOCK_WORDING_ADAPTERS.get(adapter.locale);
+  return !stock || adapter.realize !== stock.realize || adapter.realizeModality !== stock.realizeModality ||
+    adapter.siteArgument !== stock.siteArgument || adapter.joinArguments !== stock.joinArguments ||
+    adapter.finalize !== stock.finalize;
 }
 
 /** Recognize a connector independently of the languages of its two nouns. */
@@ -349,5 +361,7 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
   finalize(text) { return text; }
 };
 
-registerAdviceLocaleAdapter(EN_ADAPTER);
-registerAdviceLocaleAdapter(TH_ADAPTER);
+for (const adapter of [EN_ADAPTER, TH_ADAPTER]) {
+  STOCK_WORDING_ADAPTERS.set(adapter.locale, adapter);
+  registerAdviceLocaleAdapter(adapter);
+}

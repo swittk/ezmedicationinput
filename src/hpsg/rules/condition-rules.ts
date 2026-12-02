@@ -21,7 +21,7 @@ import {
   relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import { actionArgumentSpan, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, isConditionalAdviceFrame, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
+import { actionArgumentSpan, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, conditionalAdviceProgramAt, isConditionalAdviceFrame, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_NOMINAL_MODIFIERS } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
@@ -386,7 +386,11 @@ function withholdsMedicationAdministration(
       argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration ||
       argument.role === AdviceArgumentRole.Site && Boolean(argument.coding?.code) &&
         (prohibitedAdministration || action?.semanticClass === "withhold-administration"))) {
-    return effect === "withhold";
+    // A general ingestion head may describe food or drink without an object.
+    // Only a medication head's registered valence licenses an omitted dose;
+    // generic ingestion needs the explicit medication target checked below.
+    return effect === "withhold" && (!prohibitedAdministration ||
+      action?.semanticClass === "administration" || action?.primaryAdministrationHead === true);
   }
   // An explicit supplemental target belongs to a different dose. Its modifier
   // may be retained on the nominal while the typed Amount has a narrower span.
@@ -778,6 +782,9 @@ export function medicationGuardLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
     if (clinical) return [clinical];
     const scoped = discovery.features.find(feature => feature.sourceStart === guard.start);
     const withheld = scoped && withholdingAdjunct(context, scoped, guard.markerEnd, guard);
+    // The selected ordinary advice scope owns this predicate. A generic guard
+    // must not reinterpret it as a condition on the standing medication.
+    if (scoped && !withheld) return [];
     const sign = medicationGuardSign(context, guard, withheld, withheld ? scoped : undefined);
     return sign ? [sign] : [];
   });
@@ -1300,12 +1307,14 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!tokens.length) return [];
     const sourceEnd = Math.max(...tokens.map((token) => token.sourceEnd));
     const text = context.state.input.slice(lead.sourceStart, sourceEnd).trim();
-    const fullText = context.state.input.slice(previous.span.start, sourceEnd).trim();
-    const safety = previous.polarity === AdvicePolarity.Negate ||
-      isSafetyTarget(context, previous, frameActionDefinition(previous, context.options));
+    const program = postfixOwner ? conditionalAdviceProgramAt(context, start)! : [previous];
+    const targetStart = program[0].span.start;
+    const fullText = context.state.input.slice(targetStart, sourceEnd).trim();
+    const safety = program.some(frame => frame.polarity === AdvicePolarity.Negate ||
+      isSafetyTarget(context, frame, frameActionDefinition(frame, context.options)));
     const condition: HpsgConditionFeature = {
       relation, text, fullText, sourceStart: lead.sourceStart, sourceEnd,
-      targetStart: previous.span.start, targetEnd: previous.span.end, safety, frames: [previous]
+      targetStart, targetEnd: previous.span.end, safety, frames: program
     };
     const withheld = withholdingAdjunct(context, condition, markerEnd, guard);
     return [lexicalSign({

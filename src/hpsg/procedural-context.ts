@@ -6,7 +6,7 @@ import { EVENT_TIMING_TOKENS } from "../maps";
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import { ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { medicationGuardForContext, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
-import { guardHasMeasurement } from "./constructions";
+import { guardHasMeasurement, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
 import { MEAL_TIMING_BY_RELATION, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
@@ -210,8 +210,11 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
       if (hasFrontedDose) continue;
     }
     if (procedural || undosedAction) {
-      owners.set(token.index, postfix ? [frame] : proceduralInstructionProgram(context, frames.indexOf(frame), frames,
-        ownsGuardMarker ? guard.alternative?.start : undefined));
+      const frameIndex = frames.indexOf(frame);
+      owners.set(token.index, postfix
+        ? frames.slice(sharedNegativeActionGroupStart(frames, frameIndex) ?? frameIndex, frameIndex + 1)
+        : proceduralInstructionProgram(context, frameIndex, frames,
+          ownsGuardMarker ? guard.alternative?.start : undefined));
     }
   }
   return owners;
@@ -219,11 +222,18 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
 
 /** Return the conditional's existing action owner, if it is advice rather
  * than a newly quantified administration. */
-export function conditionalAdviceOwnerAt(context: HpsgClauseContext, index: number): AdviceFrame | undefined {
+export function conditionalAdviceProgramAt(context: HpsgClauseContext, index: number): AdviceFrame[] | undefined {
   const token = context.tokens[index];
   if (!token || !relationHasGrammarFeature(
       resolveActionRelationSurface(token.canonical ?? token.lower), "conditionalTail")) return undefined;
-  return conditionalAdviceOwners(context).get(index)?.[0];
+  return conditionalAdviceOwners(context).get(index);
+}
+
+export function conditionalAdviceOwnerAt(context: HpsgClauseContext, index: number): AdviceFrame | undefined {
+  const program = conditionalAdviceProgramAt(context, index);
+  if (!program?.length) return undefined;
+  const last = program[program.length - 1];
+  return last.span.end <= context.tokens[index].sourceStart ? last : program[0];
 }
 
 /** Whether this existing action daughter is governed as conditional advice. */

@@ -9,7 +9,7 @@ import { LexKind } from "../lexer/token-types";
 import { resolveSymptomDefinition } from "../symptom-terminology";
 import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
 import type { Token } from "../parser-state";
-import type { MedicationCondition, ParseOptions } from "../types";
+import type { MedicationCondition, ParseOptions, TextRange } from "../types";
 import { actionMatchAt } from "../instruction-action-parser";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
@@ -972,21 +972,30 @@ function parseMedicationGuardAt(
     return index;
   };
   let end = scope?.end ?? source.length, tail = source.slice(lead.end, end);
-  const alternateCue = lexicon.boundaries.alternative.exec(tail);
-  let alternative = alternateCue ? { start: lead.end + alternateCue.index,
-    end: lead.end + alternateCue.index + alternateCue[0].length } : undefined;
-  // The registered cue span includes its optional delimiter, attached or spaced.
-  const alternativeIndex = alternative ? tokens.findIndex(token => token.sourceStart >= alternative!.end) : -1;
-  // An alternative needs a following branch. A terminal adverb in a condition
-  // ("unless instructed otherwise") cannot open an empty ELSE constituent.
-  const alternativeToken = alternativeIndex >= 0 ? tokens[alternativeIndex] : undefined;
-  if (alternative && (!alternativeToken || alternativeToken.sourceStart >= end ||
-      /^[.;!?]$/u.test(alternativeToken.original))) alternative = undefined;
-  const noDose = lexicon.boundaries.noDoseConsequent.exec(tail);
-  // A withholding cue belongs to this branch only when it is the first
-  // alternative. A later independent instruction cannot replace an earlier ELSE.
-  let otherwise = noDose && (!alternateCue || noDose.index <= alternateCue.index)
-    ? { start: lead.end + noDose.index, end: lead.end + noDose.index + noDose[0].length } : undefined;
+  let alternative: TextRange | undefined, otherwise: TextRange | undefined;
+  let alternativeIndex = -1, cueOffset = 0;
+  // A registered alternative selects a following branch, not a terminal
+  // predicate adverb followed by independent coordination or punctuation.
+  // Continue after a rejected cue so a later real ELSE keeps its own scope.
+  while (cueOffset < tail.length) {
+    const cue = lexicon.boundaries.alternative.exec(tail.slice(cueOffset));
+    if (!cue) break;
+    const cueStart = cueOffset + cue.index;
+    const candidate = { start: lead.end + cueStart, end: lead.end + cueStart + cue[0].length };
+    const index = consequentIndexAt(tokens.findIndex(token => token.sourceStart >= candidate.end));
+    const branch = index >= 0 ? tokens[index] : undefined;
+    if (branch && branch.sourceStart < end && !/^[,.;!?]$/u.test(branch.original) &&
+        coordinationConnectorKind(normalizeTokenLower(branch)) === "unknown") {
+      alternative = candidate;
+      alternativeIndex = index;
+      const noDose = lexicon.boundaries.noDoseConsequent.exec(tail.slice(cueStart));
+      if (noDose?.index === 0) otherwise = {
+        start: candidate.start, end: candidate.start + noDose[0].length
+      };
+      break;
+    }
+    cueOffset = cueStart + Math.max(1, cue[0].length);
+  }
   if (otherwise || alternative) end = (otherwise ?? alternative)!.start;
   // A later independently guarded administration owns its own alternative.
   // The first punctuation span can contain a coordinated administration too;

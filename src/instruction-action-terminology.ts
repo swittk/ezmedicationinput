@@ -15,6 +15,16 @@ import {
 
 export const MEDICATION_INSTRUCTION_ACTION_SYSTEM = source.system;
 
+/** Lexical candidate capability only. The selected HPSG target/argument must
+ * still prove medication withholding; a physical object or ordinary drinking
+ * warning cannot become a clinical guard from this preliminary head test. */
+export function isMedicationWithholdingHeadCandidate(
+  definition: MedicationInstructionActionDefinition | undefined, negated: boolean
+): boolean {
+  return Boolean(definition && (definition.argumentParserConfig?.medicationConditionEffect ||
+    negated && (definition.primaryAdministrationHead || definition.definesDose && definition.administrationMethod)));
+}
+
 export interface MedicationInstructionActionCodeSystem {
   resourceType: "CodeSystem";
   url: string;
