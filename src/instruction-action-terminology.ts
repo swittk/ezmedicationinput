@@ -4,6 +4,7 @@ import { shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import {
   AdviceArgument,
+  AdviceArgumentRole,
   CanonicalMethodExpr,
   FhirCoding,
   FhirPeriodUnit,
@@ -23,6 +24,33 @@ export function isMedicationWithholdingHeadCandidate(
 ): boolean {
   return Boolean(definition && (definition.argumentParserConfig?.medicationConditionEffect ||
     negated && (definition.primaryAdministrationHead || definition.definesDose && definition.administrationMethod)));
+}
+
+/** The selected nominal owns the medication/physical distinction. Unknown
+ * qualifiers still require the condition grammar's source proof; a complete
+ * physical noun cannot become a dose merely because its name is also a unit. */
+export function medicationInstructionActionTypedWithholdingTarget(
+  definition: MedicationInstructionActionDefinition,
+  args: readonly AdviceArgument[],
+  prohibitedAdministration = false
+): boolean | undefined {
+  const effect = prohibitedAdministration ? "withhold" : definition.argumentParserConfig?.medicationConditionEffect;
+  if (!effect) return false;
+  if (!args.length || args.every(argument =>
+      argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration ||
+      argument.role === AdviceArgumentRole.Site && Boolean(argument.coding?.code) &&
+        (prohibitedAdministration || definition.semanticClass === "withhold-administration"))) {
+    return effect === "withhold" && (!prohibitedAdministration ||
+      definition.semanticClass === "administration" || definition.primaryAdministrationHead === true);
+  }
+  let medication = false;
+  for (const argument of args) {
+    if (argument.relation || argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme)
+      continue;
+    if (argument.conceptId === "medication-dose" || argument.conceptId === "product") medication = true;
+    else if (argument.conceptId) return false;
+  }
+  return medication || undefined;
 }
 
 export interface MedicationInstructionActionCodeSystem {

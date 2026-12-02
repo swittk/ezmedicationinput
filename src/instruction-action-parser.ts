@@ -92,6 +92,8 @@ import {
 } from "./instruction-concept-terminology";
 import {
   isMedicationWithholdingHeadCandidate,
+  medicationInstructionActionTypedWithholdingTarget,
+  getMedicationInstructionAction,
   cloneMedicationInstructionActionRealizerConfig,
   medicationInstructionActionSemanticComponentsForArgs,
   medicationInstructionActionContextualCodings,
@@ -2537,6 +2539,13 @@ function buildActionFrame(
     });
   }
 
+  // The selected typed target disambiguates the stock physical HOLD sense.
+  // Persist the clinical lexical sense here so all providers and fresh wire
+  // consumers receive the same meaning; caller-authored wording stays owned.
+  const clinicalSense = definition.semanticClass === "retain" &&
+      definition === getMedicationInstructionAction(definition.code) &&
+      medicationInstructionActionTypedWithholdingTarget(definition, args) === true
+    ? getMedicationInstructionAction("withhold-administration") : undefined;
   const codings = [
     ...medicationInstructionActionCodings(definition),
     ...medicationInstructionActionContextualCodings(definition, args)
@@ -2569,13 +2578,13 @@ function buildActionFrame(
     modality,
     predicate: {
       lemma: definition.code,
-      semanticClass: definition.semanticClass,
+      semanticClass: clinicalSense?.semanticClass ?? definition.semanticClass,
       display: definition.display,
-      i18n: definition.i18n ? { ...definition.i18n } : undefined,
+      i18n: (clinicalSense ?? definition).i18n ? { ...(clinicalSense ?? definition).i18n } : undefined,
       realizer: definition.realizer,
       realizerConfig: cloneMedicationInstructionActionRealizerConfig(definition.realizerConfig),
       codings,
-      semanticComponents: medicationInstructionActionSemanticComponentsForArgs(definition, args)
+      semanticComponents: medicationInstructionActionSemanticComponentsForArgs(clinicalSense ?? definition, args)
     },
     relation: frameRelation,
     args,
@@ -3313,6 +3322,15 @@ export function parseInstructionActionProgram(
         break;
       }
       const currentKey = key(parts.slice(index, index + 1)[0]);
+      // A bare object/duration head is already a complete selected action.
+      // Its following connector cannot begin an Object merely because the
+      // coordinated advice has an unregistered head.
+      if (index === argumentStart && ACTION_COORDINATION_CONNECTORS.has(currentKey) &&
+          (startingMatch?.definition.argumentParser === "object-duration" ||
+           startingMatch?.definition.argumentParser === "bare-duration")) {
+        end = index;
+        break;
+      }
       if (!opaqueDirective && actionTailIsRegimenModifier(
         parts, actionStart, index, startingMatch?.definition, sourceText, options, negative || scopedWithout
       )) {

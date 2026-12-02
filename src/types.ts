@@ -2238,6 +2238,9 @@ export interface CanonicalInstructionGraph {
     sourceId?: string;
     sourceExtensions?: FhirExtension[];
   };
+  /** Structural source daughters selected by HPSG. Retained independently of
+   * locale wording so fresh wire consumers do not reinterpret patient text. */
+  connectorSpans?: CanonicalSourceSpan[];
   /** Source fragments the parser deliberately did not assign semantics to. */
   opaqueSpans?: CanonicalSourceSpan[];
   coverage?: CanonicalInstructionCoverage;

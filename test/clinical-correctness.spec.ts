@@ -8884,3 +8884,79 @@ describe("unresolved prohibited groups retain their source scope", () => {
     }
   });
 });
+
+
+describe("guarded withholding with coordinated follow-up", () => {
+  it.each([
+    ...[
+      "หากชีพจร < 60 งดยาและพบแพทย์",
+      "หากชีพจร < 60, งดยา และพบแพทย์",
+      "ถ้าชีพจร < 60 งดยาและพบแพทย์",
+      "หากชีพจร < 60 งดยา"
+    ].map(tail => ({ source: "รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง นาน 2 วัน. " + tail,
+      name: "ชีพจร", follow: tail.includes("พบแพทย์") ? "พบแพทย์" : undefined })),
+    ...[
+      "If pulse < 60, hold dose and call clinic.",
+      "If pulse < 60 hold dose and call clinic.",
+      "If pulse < 60, hold and call clinic.",
+      "If pulse < 60, hold medication.",
+      "If pulse < 60, withhold medication and notify clinic."
+    ].map(tail => ({ source: "Take 1 tablet at 08:00 daily for 2 days. " + tail,
+      name: "pulse", follow: tail.includes("call clinic") ? "call clinic"
+        : tail.includes("notify clinic") ? "notify clinic" : undefined }))
+  ])("keeps the medication target separate from complete follow-up advice: $source", fixture => {
+    const parsed = parseBatch(fixture.source), saved = JSON.stringify(parsed);
+    const native = parsed.meta.canonical.course!;
+    const nativePreview = new Map(["en", "th"].map(locale => [locale,
+      formatSig(native, "long", { locale, realizationMode: "normalized" })]));
+    for (const input of [native, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toMatchObject({ kind: "not",
+        condition: { kind: "measurement", name: fixture.name, operation: "lt", value: 60 } });
+      for (const value of [50, 80]) {
+        const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { [fixture.name]: value }) };
+        expect(nextDueDoses(input, { ...options, limit: 3 })).toEqual(value === 80 ? [
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ] : []);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: value === 80 ? 2 : 0, unit: "tab" });
+      }
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview).toBe(nativePreview.get(locale));
+        expect(preview).not.toMatch(/;\s*(?:and|และ)\s*;/u);
+        if (fixture.follow) expect(preview.toLowerCase().split(fixture.follow)).toHaveLength(2);
+        if (locale === "th") expect(preview).not.toContain("กลั้น");
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["your breath", "the bottle", "the inhaler", "the syringe"])(
+    "keeps the physical hold sense and does not withhold the dose: %s", target => {
+      const source = "Take 1 tablet at 08:00 daily for 2 days. If pulse < 60, hold " + target + " and call clinic.";
+      const parsed = parseBatch(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1); expect(members[0].predicate).toBeUndefined();
+        const hold = members[0].syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === "hold");
+        expect(hold?.predicate.semanticClass).toBe("retain");
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("call clinic");
+        const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { pulse: 50 }) };
+        expect(nextDueDoses(input, { ...options, limit: 3 })).toHaveLength(2);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  );
+});

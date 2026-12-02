@@ -387,6 +387,21 @@ export function buildInstructionCoverageExtension(coverage: CanonicalInstruction
     extension: fields };
 }
 
+function appendGraphSourceSpans(
+  nested: FhirExtension[], url: "opaque" | "connector", spans: readonly CanonicalSourceSpan[] | undefined
+): void {
+  for (const span of spans ?? []) {
+    const fields: FhirExtension[] = [
+      { url: "start", valueInteger: span.start },
+      { url: "end", valueInteger: span.end },
+      { url: "text", valueString: span.text }
+    ];
+    for (const tokenIndex of span.tokenIndices ?? []) fields.push({ url: "tokenIndex", valueInteger: tokenIndex });
+    addFieldSources(fields, span.sourceExtensions);
+    nested.push({ url, ...(span.sourceId !== undefined ? { id: span.sourceId } : {}), extension: fields });
+  }
+}
+
 export function buildInstructionGraphExtension(
   graph: CanonicalInstructionGraph | undefined
 ): FhirExtension | undefined {
@@ -453,19 +468,8 @@ export function buildInstructionGraphExtension(
       extension: relationNested });
   }
   if (graph.coverage) nested.push(buildInstructionCoverageExtension(graph.coverage));
-  for (const opaque of graph.opaqueSpans ?? []) {
-    const opaqueNested: FhirExtension[] = [
-      { url: "start", valueInteger: opaque.start },
-      { url: "end", valueInteger: opaque.end },
-      { url: "text", valueString: opaque.text }
-    ];
-    for (const tokenIndex of opaque.tokenIndices ?? []) {
-      opaqueNested.push({ url: "tokenIndex", valueInteger: tokenIndex });
-    }
-    addFieldSources(opaqueNested, opaque.sourceExtensions);
-    nested.push({ url: "opaque", ...(opaque.sourceId !== undefined ? { id: opaque.sourceId } : {}),
-      extension: opaqueNested });
-  }
+  appendGraphSourceSpans(nested, "opaque", graph.opaqueSpans);
+  appendGraphSourceSpans(nested, "connector", graph.connectorSpans);
   let fieldSources: FhirExtension[] | undefined;
   if (graph.sourceExtensions) for (const field of quantityAnnotationExtensions(graph.sourceExtensions, "r5")) {
     if (field.url === "sourceText") {
@@ -473,7 +477,7 @@ export function buildInstructionGraphExtension(
       const current = { ...annotations, ...(graph.sourceText ? { valueString: graph.sourceText } : {}) };
       if (graph.sourceText) nested[0] = current;
       else nested.push(current);
-    } else if (field.url === "graphRelation" || field.url === "opaque") {
+    } else if (field.url === "graphRelation" || field.url === "opaque" || field.url === "connector") {
       // Uninterpreted repeated children are complete siblings, not annotations
       // on the first recognized occurrence with the same field name.
       nested.push(field);
@@ -936,7 +940,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
     ...(sourceExtensions ? {sourceExtensions} : {}),
     span:start?.valueInteger!==undefined&&end?.valueInteger!==undefined?{start:start.valueInteger,end:end.valueInteger}:undefined};
 }
-function parseOpaqueSpan(extension: FhirExtension): CanonicalSourceSpan | undefined {
+function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | undefined {
   let start: FhirExtension | undefined, end: FhirExtension | undefined, text: FhirExtension | undefined;
   let sourceExtensions: FhirExtension[] | undefined;
   const tokens: number[] = [];
@@ -1024,7 +1028,7 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
   let graph:FhirExtension|undefined;
   for(const item of extensions??[])if(item.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL){graph=item as FhirExtension;break;}
   if(!graph)return undefined;
-  const actions:AdviceFrame[]=[],relations:CanonicalInstructionRelation[]=[],opaque:CanonicalSourceSpan[]=[];
+  const actions:AdviceFrame[]=[],relations:CanonicalInstructionRelation[]=[],opaque:CanonicalSourceSpan[]=[],connectors:CanonicalSourceSpan[]=[];
   let coverage:FhirExtension|undefined,start:FhirExtension|undefined,end:FhirExtension|undefined,
     ownership:FhirExtension|undefined,sourceProjection:FhirExtension|undefined,
     source:FhirExtension|undefined,locale:FhirExtension|undefined,sourceExtensions:FhirExtension[]|undefined;
@@ -1036,9 +1040,9 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
       else (sourceExtensions ??= []).push(field);
       break;
     }
-    case "opaque": {
-      const span = parseOpaqueSpan(field);
-      if (span) opaque.push(span);
+    case "opaque": case "connector": {
+      const span = parseGraphSourceSpan(field);
+      if (span) (field.url === "opaque" ? opaque : connectors).push(span);
       else (sourceExtensions ??= []).push(field);
       break;
     }
@@ -1089,6 +1093,7 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
     primaryAdministrationSpan:start?.valueInteger!==undefined&&end?.valueInteger!==undefined
     ?{start:start.valueInteger,end:end.valueInteger}:undefined,
     relations:relations.length?relations:undefined,opaqueSpans:opaque.length?opaque:undefined,
+    connectorSpans:connectors.length?connectors:undefined,
     coverage:parsedCoverage,sourceText:source?.valueString??"",sourceLocale:locale?.valueCode};
   if(graph.id!==undefined)result.sourceId=graph.id;
   return result;

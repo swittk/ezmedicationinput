@@ -337,8 +337,13 @@ function leadingStructuralConnectorLength(text: string): number {
   return consumed;
 }
 
-function selectedConnectorRanges(input: string, evidence: CanonicalSigClause["evidence"]): TextRange[] {
-  const ranges: TextRange[] = [];
+function selectedConnectorRanges(input: string, evidence: CanonicalSigClause["evidence"],
+  retained?: readonly CanonicalSourceSpan[]): CanonicalSourceSpan[] {
+  const ranges: CanonicalSourceSpan[] = [];
+  if (retained) {
+    for (const span of retained) if (input.slice(span.start, span.end) === span.text) ranges.push(span);
+    return ranges;
+  }
   for (const item of evidence) {
     if (item.lexicalCategory !== "connector") continue;
     for (const span of item.spans)
@@ -1587,10 +1592,12 @@ export function buildInstructionGraph(
   }
   const reconciledOpaque = reconcileOpaqueWithSemanticCoverage(
     input, opaqueSpans, actions, clause.additionalInstructions, clause.clinicalAdjuncts?.localRanges, clause.evidence);
+  const connectorSpans = selectedConnectorRanges(input, clause.evidence).filter(span => opaqueTextIsMeaningful(span.text));
   const graph: CanonicalInstructionGraph = {
     actions,
     primaryAdministrationSpan,
     opaqueSpans: reconciledOpaque.length ? reconciledOpaque : undefined,
+    connectorSpans: connectorSpans.length ? connectorSpans : undefined,
     sourceText: input,
     sourceLocale
   };
@@ -3440,7 +3447,7 @@ function realizeInstructionGraphInternal(
             (relation.fromActionIndex !== undefined ? coveredActions!.has(relation.fromActionIndex)
               : temporalOrder?.primaryRelations?.has(relation))) coveredRanges!.push(relation.span);
       }
-      const connectors = selectedConnectorRanges(graph.sourceText, preview.clause.evidence);
+      const connectors = selectedConnectorRanges(graph.sourceText, preview.clause.evidence, graph.connectorSpans);
       for (const patientRange of patientRanges) for (const range of uncoveredSourceRanges(patientRange, coveredRanges!)) {
         const fragment = trimOpaqueSpan(graph.sourceText, range.start, range.end, connectors);
         if (fragment) nodes.push({ start: fragment.start, end: fragment.end, text: fragment.text, understood: false });

@@ -13,7 +13,7 @@ import {
   MedicationDateListMatch,
   parseMedicationDateListAt
 } from "../../date-interpretation";
-import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
+import { resolveMedicationInstructionAction, medicationInstructionActionTypedWithholdingTarget } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { guardHasMeasurement, parseMedicationGuard, scopeMedicationGuardSign, type ParsedMedicationGuard } from "../constructions";
 import {
@@ -375,23 +375,6 @@ function withholdsMedicationAdministration(
     (action.primaryAdministrationHead || action.definesDose && action.administrationMethod);
   const effect = prohibitedAdministration ? "withhold" : action?.argumentParserConfig?.medicationConditionEffect;
   if (frame.polarity === AdvicePolarity.Negate && !prohibitedAdministration || !effect) return false;
-  // A bare "hold/omit/skip" is an elliptical medication-dose object under
-  // this action's valence. It only becomes executable after the HPSG sign
-  // unifies with a real administration head: applyClinicalAdjunct refuses
-  // orphan predicates without a dose, method, site, or cadence. A physical
-  // "hold your breath" has an explicit, nonmedication object and is excluded.
-  // A medication-withholding head also licenses a coded anatomical modifier
-  // of its omitted dose. The physical retain sense does not gain this valence.
-  if (!frame.args.length || frame.args.every(argument =>
-      argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration ||
-      argument.role === AdviceArgumentRole.Site && Boolean(argument.coding?.code) &&
-        (prohibitedAdministration || action?.semanticClass === "withhold-administration"))) {
-    // A general ingestion head may describe food or drink without an object.
-    // Only a medication head's registered valence licenses an omitted dose;
-    // generic ingestion needs the explicit medication target checked below.
-    return effect === "withhold" && (!prohibitedAdministration ||
-      action?.semanticClass === "administration" || action?.primaryAdministrationHead === true);
-  }
   // An explicit supplemental target belongs to a different dose. Its modifier
   // may be retained on the nominal while the typed Amount has a narrower span.
   for (const argument of frame.args) {
@@ -401,6 +384,9 @@ function withholdsMedicationAdministration(
     if (span && context.tokens.some(token => token.sourceStart >= span.start && token.sourceEnd <= span.end &&
       SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(token)))) return false;
   }
+  const typedTarget = action && medicationInstructionActionTypedWithholdingTarget(
+    action, frame.args, Boolean(prohibitedAdministration));
+  if (typedTarget !== undefined) return typedTarget;
   // A quantity belongs to its direct nominal. An explicit food or beverage
   // object cannot become a medication target merely because it has a measure.
   const hasDirectNominal = frame.args.some(argument => !argument.relation &&
@@ -417,7 +403,6 @@ function withholdsMedicationAdministration(
     const nominalTokens = span ? context.tokens.filter(token =>
       token.sourceStart >= span.start && token.sourceEnd <= span.end) : [];
     const words = nominalTokens.map(normalizeTokenLower);
-    if (argument.conceptId === "medication-dose" || argument.conceptId === "product") return true;
     // A registered withholding predicate can select a temporal noun with an
     // elliptical DOSE head (hold 20:00 / omit PM). Physical objects remain
     // distinct; every token must belong to the temporal nominal constituent.
