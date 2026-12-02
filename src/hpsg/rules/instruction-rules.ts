@@ -483,7 +483,10 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!bodyTokens.length) {
       return [];
     }
-    const qualifiedNominal = qualifiedEventAdviceAt(context, cursor - 1)?.start === bodyStart;
+    const qualified = qualifiedEventAdviceAt(context, cursor - 1);
+    const qualifiedNominal = qualified?.start === bodyStart;
+    const selectedNominal = qualifiedNominal && qualified.frame &&
+      qualified.frame.span.start < context.tokens[bodyStart].sourceStart ? qualified.frame : undefined;
     const range = rangeFromTokens(bodyTokens);
     const text = range
       ? context.state.input.slice(range.start, range.end).trim()
@@ -498,9 +501,14 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       tokens: [...consumed, ...bodyTokens],
       synsem: {
         head: {},
-        // The complete lexical nominal enters the existing typed advice
-        // owner once; ordinary workflow source keeps its opaque fallback.
-        valence: qualifiedNominal && range
+        // Retain the selected primary occurrence, including its exact nominal,
+        // instead of reconstructing an independent default Take instruction.
+        valence: selectedNominal ? { instructions: [{
+          text: realizeInstructionAction(selectedNominal, "en") || selectedNominal.sourceText,
+          frames: [selectedNominal],
+          evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
+            spans: [{ ...selectedNominal.span, text: selectedNominal.sourceText }] }]
+        }] } : qualifiedNominal && range
           ? { instructions: parseInstructionCandidates(text, range) }
           : { patientInstruction: { text } },
         cont: { clauseKind: "administration" }

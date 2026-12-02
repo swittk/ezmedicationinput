@@ -1760,14 +1760,8 @@ function skipLeadingNoise(words: string[]): number {
   ) {
     cursor += 1;
   }
-  if (
-    cursor + 2 < words.length &&
-    /^[0-9]+(?:\.[0-9]+)?$/.test(words[cursor]) &&
-    DURATION_UNIT_WORDS.has(words[cursor + 1]) &&
-    isRelationWord(words[cursor + 2])
-  ) {
-    cursor += 2;
-  }
+  // A quantified temporal prefix contributes authored meaning. Its timing
+  // owner may retain it as opaque; the advice fallback must not discard it.
   return cursor;
 }
 

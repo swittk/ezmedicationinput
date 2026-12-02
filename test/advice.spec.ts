@@ -2638,3 +2638,23 @@ describe("meal advice predicate identity family", () => {
     }
   });
 });
+
+describe("quantified relation source retention", () => {
+  it.each(["30 minutes before a light meal", "1.5 hours after a light meal", "2 days before meals"])(
+    "does not discard a temporal quantity to manufacture relation advice: %s", source => {
+      const instructions = parseAdditionalInstructions(source, { start: 0, end: source.length }, {
+        defaultPredicate: "take", defaultForce: AdviceForce.Instruction, allowFreeTextFallback: true
+      });
+      expect(instructions).toEqual([{ text: source, frames: [] }]);
+      const row = { additionalInstruction: [{ text: source }] }, saved = JSON.stringify(row);
+      for (const locale of ["en", "th"]) expect(formatSig(row, "long", { locale })).toContain(source);
+      expect(JSON.stringify(row)).toBe(saved);
+    });
+  it("keeps complete unquantified relation advice typed", () => {
+    const source = "after a light meal";
+    const instructions = parseAdditionalInstructions(source, { start: 0, end: source.length });
+    expect(instructions[0].frames).toHaveLength(1);
+    expect(instructions[0].frames[0]).toMatchObject({ relation: AdviceRelation.After,
+      args: [{ role: AdviceArgumentRole.MealState, conceptId: "light_meal" }] });
+  });
+});

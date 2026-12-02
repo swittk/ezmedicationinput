@@ -129,7 +129,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, lexicalSign } from "../signature";
-import { getProceduralFrames, sourceRangeAttachmentClass, isConditionalAdviceFrame } from "../procedural-context";
+import { actionArgumentSpan, getProceduralFrames, sourceRangeAttachmentClass, isConditionalAdviceFrame } from "../procedural-context";
 import { listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -1638,12 +1638,40 @@ function mealRelationFromToken(lower: string): "before" | "after" | "with" | und
 
 
 
-/** A relation selecting a declared compound MealState owns its complete
- * nominal, including a final noun which independently names an event. */
+/** A selected MealState owns its complete nominal before a contained generic
+ * event. Reuse the selected argument's provider and occurrence proof; unheaded
+ * stock compounds keep their existing lexical fallback. */
 export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number):
-  { start: number; end: number } | undefined {
+  { start: number; end: number; frame?: AdviceFrame } | undefined {
   const last = context.tokens[index];
-  if (!last || !EVENT_TIMING_TOKENS[normalizeTokenLower(last)]) return undefined;
+  if (!last || context.state.consumed.has(last.index)) return undefined;
+  const lower = normalizeTokenLower(last);
+  if (!EVENT_TIMING_TOKENS[lower] && !mealRelationFromToken(lower) &&
+      resolveAdviceRelationSurface(lower) !== AdviceRelation.Without) return undefined;
+  for (const frame of getProceduralFrames(context)) {
+    if (last.sourceStart < frame.span.start || last.sourceEnd > frame.span.end) continue;
+    for (const argument of frame.args) {
+      if (argument.role !== AdviceArgumentRole.MealState) continue;
+      const span = actionArgumentSpan(context.state.input, frame, argument);
+      if (!span || last.sourceStart > span.end || last.sourceEnd < span.start &&
+          context.tokens[index + 1]?.sourceStart !== span.start) continue;
+      let start = index;
+      while (start >= 0 && context.tokens[start].sourceStart >= span.start) start--;
+      if (start < 0 || context.tokens[start + 1]?.sourceStart !== span.start) continue;
+      let end = Math.max(index + 1, start + 1);
+      while (end < context.limit && context.tokens[end].sourceEnd <= span.end) end++;
+      if (context.tokens[end - 1]?.sourceEnd !== span.end) continue;
+      const relation = resolveAdviceRelationSurface(normalizeTokenLower(context.tokens[start]));
+      if (!relation || relation !== (argument.relation ?? frame.relation) ||
+          !mealRelationFromToken(normalizeTokenLower(context.tokens[start])) &&
+          relation !== AdviceRelation.Without) continue;
+      let available = true;
+      for (let cursor = start; cursor < end; cursor++)
+        if (context.state.consumed.has(context.tokens[cursor].index)) { available = false; break; }
+      if (available) return { start, end, frame };
+    }
+  }
+  if (!EVENT_TIMING_TOKENS[lower]) return undefined;
   const nominal = resolveCompoundAdviceNominalEndingAt(context.tokens, index + 1);
   if (nominal?.argument.role !== AdviceArgumentRole.MealState) return undefined;
   let start = nominal.start - 1;
@@ -2023,10 +2051,11 @@ export function eventOffsetQuantityAt(
 
 /** Preserve an understood event constituent whose quantified bound has no
  * exact execution interpretation. The original wording remains one adjunct. */
-function authoredEventOffsetRange(context: HpsgClauseContext, tokens: Token[]): HpsgSign {
+function authoredEventOffset(context: HpsgClauseContext, tokens: Token[],
+  rule = "hpsg.lex.instruction.eventOffsetRange"): HpsgSign {
   const text = context.state.input.slice(tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd);
   return lexicalSign({
-    type: "instruction-sign", rule: "hpsg.lex.instruction.eventOffsetRange",
+    type: "instruction-sign", rule,
     tokens, synsem: {
       head: {}, valence: { instructions: [{ text }] }, cont: { clauseKind: "administration" }
     }, score: 52 + tokens.length
@@ -2066,7 +2095,7 @@ export function quantityFirstActivityTimingRule(): HpsgLexicalRule<HpsgClauseCon
     const window = semanticActivityWindowAt(context, quantity.next, quantity.ranged === true);
     if (!window) return [];
     const tokens = [...context.tokens.slice(start, quantity.next), ...window.tokens];
-    if (quantity.ranged) return [authoredEventOffsetRange(context, tokens)];
+    if (quantity.ranged) return [authoredEventOffset(context, tokens)];
     const activityKey = window.definition?.activity;
     const relation = window.definition?.relation;
     if (!activityKey || !relation) return [];
@@ -2174,6 +2203,9 @@ export function quantityFirstEventOffsetRule(): HpsgLexicalRule<HpsgClauseContex
     if (!relationToken || context.state.consumed.has(relationToken.index)) return [];
     const relation = mealRelationFromToken(normalizeTokenLower(relationToken));
     if (relation !== "before" && relation !== "after") return [];
+    const qualified = qualifiedEventAdviceAt(context, relationIndex);
+    if (qualified?.start === relationIndex) return [authoredEventOffset(context,
+      context.tokens.slice(start, qualified.end), "hpsg.lex.instruction.eventOffset.qualifiedNominal")];
 
     const relatedExpression = eventExpressionPartsAt(context, relationIndex + 1);
     const resolvedEvent = relatedEventTimingExpression(relatedExpression.parts, relation);
@@ -2189,7 +2221,7 @@ export function quantityFirstEventOffsetRule(): HpsgLexicalRule<HpsgClauseContex
       relationToken,
       ...eventTokens
     ];
-    if (quantity.ranged) return [authoredEventOffsetRange(context, tokens)];
+    if (quantity.ranged) return [authoredEventOffset(context, tokens)];
     const { minutes, bound } = quantity;
     const schedule = bound === "minimum"
       ? { when: timings, offsetMin: minutes }
@@ -2259,7 +2291,7 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
       ...eventTokens,
       ...context.tokens.slice(offsetStart, quantity.next)
     ];
-    if (quantity.ranged) return [authoredEventOffsetRange(context, tokens)];
+    if (quantity.ranged) return [authoredEventOffset(context, tokens)];
     const { minutes } = quantity;
     const schedule = bound === "minimum"
       ? { when: timings, offsetMin: minutes }
