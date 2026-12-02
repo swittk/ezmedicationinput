@@ -10167,3 +10167,64 @@ describe("measured fluid complete selected occurrence and adjuncts", () => {
       .some(frame => frame.predicate.lemma === "warm")).toBe(true);
   });
 });
+
+describe("complete registered dose-slot nominals", () => {
+  const thai = "รับประทาน 1 เม็ด วันละ 2 ครั้ง เช้า และ ";
+  it.each([
+    { source: thai + "ก่อนนอน เป็นเวลา 2 วัน หากชีพจร < 60 ให้งดยามื้อก่อนนอน",
+      name: "ชีพจร", open: ["08:00", "22:00"], blocked: ["08:00"] },
+    { source: thai + "เย็น เป็นเวลา 2 วัน หากชีพจร < 60 ให้งดยามื้อเช้าและมื้อเย็น",
+      name: "ชีพจร", open: ["08:00", "20:00"], blocked: [] },
+    { source: thai + "ก่อนนอน เป็นเวลา 2 วัน หากชีพจร < 60 ห้ามรับประทานยามื้อก่อนนอน",
+      name: "ชีพจร", open: ["08:00", "22:00"], blocked: ["08:00"] },
+    { source: "Take 1 tablet morning and evening for 2 days. If pulse < 60, do not take the evening dose.",
+      name: "pulse", open: ["08:00", "20:00"], blocked: ["08:00"] },
+    { source: thai + "ก่อนนอน เป็นเวลา 2 วัน หากชีพจร < 60 ให้งดยาก่อนนอน",
+      name: "ชีพจร", open: ["08:00", "22:00"], blocked: ["08:00"] },
+    { source: thai + "เย็น เป็นเวลา 2 วัน หากชีพจร < 60 ให้งดยามื้อเช้า",
+      name: "ชีพจร", open: ["08:00", "20:00"], blocked: ["20:00"] },
+    { source: thai + "เย็น เป็นเวลา 2 วัน หากชีพจร < 60 ให้หลีกเลี่ยงอาหารมื้อเย็น",
+      name: "ชีพจร", open: ["08:00", "20:00"], blocked: ["08:00", "20:00"] }
+  ])("keeps the complete selected dose noun and its guard: $source", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      expect(importCanonicalCourse(input).instruction).toBe(fixture.source);
+      for (const value of [50, 80]) {
+        const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          eventClock: { MORN: "08:00", EVE: "20:00", HS: "22:00" },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { [fixture.name]: value }) };
+        const clocks = value === 50 ? fixture.blocked : fixture.open;
+        const due = ["2027-01-01", "2027-01-02"].flatMap(day => clocks.map(clock => day + "T" + clock + ":00+00:00"));
+        expect(nextDueDoses(input, { ...options, limit: 8 })).toEqual(due);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: due.length, unit: "tab" });
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { slot: "เย็น", clock: "20:00", calendarSeparator: "" },
+    { slot: "ก่อนนอน", clock: "22:00", calendarSeparator: " " }
+  ])("keeps the weekday outside the complete Thai $slot dose noun", ({ slot, clock: slotClock, calendarSeparator }) => {
+    const source = "รับประทาน 1 เม็ด วันละ 2 ครั้ง เช้า และ " + slot + " เป็นเวลา 7 วัน งดยามื้อ" + slot + calendarSeparator + "วันจันทร์";
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    const days = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-10"];
+    const expected = days.flatMap((day, index) => (index === 0 ? ["08:00"] : ["08:00", slotClock])
+      .map(clock => day + "T" + clock + ":00+00:00"));
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const options = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+        eventClock: { MORN: "08:00", EVE: "20:00", HS: "22:00" } };
+      expect(nextDueDoses(input, { ...options, limit: 16 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 13, unit: "tab" });
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

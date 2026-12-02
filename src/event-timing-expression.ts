@@ -3,12 +3,14 @@ import { EVENT_TIMING_TOKENS } from "./maps";
 import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES, EVENT_ARTICLE_TOKENS,
   ACTION_DIRECTIVE_PREFIXES, AS_NEEDED_LEAD_PHRASES, CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS, PRN_LEADS, PRN_STANDALONE_REASON_LEADS, DOSE_FRACTION_ARTICLES, LIST_SEPARATORS,
+  DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_QUANTIFIERS,
   MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd } from "./hpsg/lexical-classes";
 import { LexKind, type LexToken } from "./lexer/token-types";
-import { resolveAdviceRelationSurface } from "./relation-terminology";
+import { relationHasGrammarFeature, resolveAdviceRelationSurface } from "./relation-terminology";
 import { medicationInstructionActionSpanLimit, resolveMedicationInstructionAction } from "./instruction-action-terminology";
 import { resolveCompoundAdviceNominalAt, resolveCompoundAdviceNominalEndingAt } from "./advice";
-import { AdviceArgumentRole, AdviceRelation, EventTiming } from "./types";
+import { AdviceArgumentRole, AdviceRelation, EventTiming, type ParseOptions } from "./types";
+import { resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 
 export interface EventTimingExpression {
   timing: EventTiming;
@@ -39,6 +41,50 @@ export function resolveEventTimingExpression(
   return direct ? { timing: direct, length: 1 + articleLength } : undefined;
 }
 
+
+/** A dose head owns its complete registered event modifiers. Return the
+ * selected nominal end so an adjacent calendar daughter can keep its own role. */
+export function medicationDoseSlotNominalEnd(
+  words: readonly string[], options?: ParseOptions
+): number | undefined {
+  let head = false, event = false, pendingMember = false;
+  let completeEnd: number | undefined;
+  for (let index = 0; index < words.length;) {
+    const word = words[index];
+    const concept = resolveMedicationInstructionConcept(word, options);
+    if (DOSE_TARGET_SLOT_HEADS.has(word) || concept?.code === "medication-dose") {
+      head = true;
+      index++;
+    } else if (DOSE_TARGET_NOMINAL_MODIFIERS.has(word) || DOSE_TARGET_QUANTIFIERS.has(word) ||
+        concept?.code === "product") {
+      index++;
+    } else {
+      // A selected food/material noun keeps its role even when its surface is
+      // also an event cue; it is not a modifier of an implicit medication dose.
+      if (concept && concept.role !== AdviceArgumentRole.Time) break;
+      const relation = resolveAdviceRelationSurface(word);
+      const eventStart = relationHasGrammarFeature(relation, "timeComplement") ? index + 1 : index;
+      const selected = resolveEventTimingExpression(words, eventStart);
+      if (selected) {
+        event = true;
+        pendingMember = false;
+        index = eventStart + selected.length;
+      } else if (event && !pendingMember &&
+          (coordinationConnectorKind(word) !== "unknown" || LIST_SEPARATORS.has(word))) {
+        pendingMember = true;
+        index++;
+      } else break;
+    }
+    if (head && event && !pendingMember) completeEnd = index;
+  }
+  return completeEnd;
+}
+
+/** Complete source coverage prevents an unrelated food or opaque noun from
+ * borrowing a contained event as proof of a medication target. */
+export function isMedicationDoseSlotNominal(words: readonly string[], options?: ParseOptions): boolean {
+  return words.length > 0 && medicationDoseSlotNominalEnd(words, options) === words.length;
+}
 
 export function eventTimingExpressionAt(tokens: readonly LexToken[], start: number, consumed?: ReadonlySet<number>): EventTimingExpression | undefined {
   const parts: string[] = [];

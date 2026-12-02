@@ -20,7 +20,7 @@ import { explicitDoseLexicalEnd } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import { durationNominalAt, eventOffsetQuantityAt } from "./hpsg/rules/timing-rules";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
-import { eventTimingExpressionAt, resolveEventTimingExpression } from "./event-timing-expression";
+import { eventTimingExpressionAt, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression } from "./event-timing-expression";
 import {
   maximumDosePerPeriodAt,
   medicationAmountAt,
@@ -61,7 +61,6 @@ import {
   DOSE_NUMBER_WORDS,
   DOSE_UNIT_CONNECTORS,
   DOSE_TARGET_EVENT_MEMBERS,
-  isMedicationDoseSlotNominal,
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
   SUPPLEMENTAL_DOSE_MODIFIERS,
   compactDurationParts,
@@ -907,6 +906,7 @@ function actionArgumentRelation(
 
 function relationIndex(parts: Lexeme[], start: number, endExclusive: number, options?: ParseOptions): number {
   const quantityContext = { tokens: parts, options, limit: endExclusive };
+  let doseSlotEnd: number | undefined;
   for (let index = start; index < endExclusive; index += 1) {
     const amount = medicationAmountAt(quantityContext, index);
     if (amount) { index = amount.end - 1; continue; }
@@ -919,7 +919,16 @@ function relationIndex(parts: Lexeme[], start: number, endExclusive: number, opt
     if (
       Boolean(actionArgumentRelation(lower)) &&
       !tokenBelongsToBodySiteRelationPhrase(parts, index, start, endExclusive)
-    ) return index;
+    ) {
+      // A relation inside the selected dose-slot nominal modifies that dose;
+      // it does not split the action into an opaque head and independent Time.
+      if (index > start) {
+        doseSlotEnd ??= start + (medicationDoseSlotNominalEnd(
+          parts.slice(start, endExclusive).map(key), options) ?? 0);
+        if (index < doseSlotEnd) { index = doseSlotEnd - 1; continue; }
+      }
+      return index;
+    }
   }
   return -1;
 }
@@ -1641,7 +1650,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // Temporal relation daughters belong to the same action. When an opaque
   // day/calendar qualifier is not executable, keep it as an editable Time
   // argument rather than rendering an unconditional withholding directive.
-  const localTime = relIndex >= argumentStart && relIndex + 1 < segmentEnd &&
+  let localTime = relIndex >= argumentStart && relIndex + 1 < segmentEnd &&
     (!duration || durationIndex !== undefined && durationIndex >= c.relationTargetEnd) && !c.conditionalTail &&
     relationHasGrammarFeature(c.relation, "timeComplement")
       ? argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, AdviceArgumentRole.Time, options)
@@ -1649,6 +1658,13 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // The typed local daughter owns its governor even when its registered role
   // is Activity or Result; the preceding nominal does not inherit that relation.
   if (localTime) localTime.relation = c.relation;
+  if (!localTime && c.definition.argumentParserConfig?.medicationConditionEffect) {
+    const trailing = trailingTimeArgument(parts, argumentStart, objectEnd, input, options);
+    if (trailing && isMedicationDoseSlotNominal(parts.slice(argumentStart, trailing.start).map(key), options)) {
+      localTime = { ...trailing.argument, span: rangeFor(parts, trailing.start, objectEnd, offset) };
+      objectEnd = trailing.start;
+    }
+  }
   if (duration && relationHasGrammarFeature(c.relation, "includeDuration")) duration.relation ??= c.relation;
   let object = objectEnd > argumentStart
     ? argumentFromParts(parts, argumentStart, objectEnd, input,
