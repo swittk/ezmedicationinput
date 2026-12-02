@@ -3973,3 +3973,96 @@ describe("unspaced registered bedtime weekday restrictions", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("complete clinical timing after opaque numeric and joined nominals", () => {
+  const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } },
+    eventClock: { MORN: "09:00", HS: "22:00", C: "12:00" } };
+
+  it.each([
+    { source: "Take 1 tablet daily store in refrigerator 2-8 C bedtime for 7 days",
+      body: "store in refrigerator 2-8 C", anchor: EventTiming["Before Sleep"], clock: "22:00" },
+    { source: "รับประทาน 1 เม็ด วันละ 1 ครั้ง เก็บในตู้เย็น 2-8 องศา เช้า เป็นเวลา 7 วัน",
+      body: "เก็บในตู้เย็น 2-8 องศา", anchor: EventTiming.Morning, clock: "09:00" },
+    { source: "Take 1 tablet daily for 7 days store in refrigerator 2-8 C bedtime",
+      body: "store in refrigerator 2-8 C", anchor: EventTiming["Before Sleep"], clock: "22:00" },
+    { source: "Take 1 tablet daily for 7 days store in refrigerator 2-8 C morning",
+      body: "store in refrigerator 2-8 C", anchor: EventTiming.Morning, clock: "09:00" },
+    { source: "Take 1 tablet daily for 7 days store in refrigerator 2-8 degrees C bedtime",
+      body: "store in refrigerator 2-8 degrees C", anchor: EventTiming["Before Sleep"], clock: "22:00" },
+    { source: "รับประทาน 1 เม็ด วันละ 1 ครั้ง เป็นเวลา 7 วัน เก็บในตู้เย็น 2-8 องศา เช้า",
+      body: "เก็บในตู้เย็น 2-8 องศา", anchor: EventTiming.Morning, clock: "09:00" },
+    { source: "รับประทาน 1 เม็ด วันละ 1 ครั้ง เป็นเวลา 7 วัน เก็บในตู้เย็น 2-8 องศา ก่อนนอน",
+      body: "เก็บในตู้เย็น 2-8 องศา", anchor: EventTiming["Before Sleep"], clock: "22:00" }
+  ])("retains a complete later event without reinterpreting the numeric nominal: $source", fixture => {
+    const parsed = parseSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.amounts?.[0]?.quantity.range).toBeUndefined();
+      expect.soft(member.schedule?.recurrence?.anchors).toEqual([fixture.anchor]);
+      expect(member.schedule?.recurrence?.courseLength?.value).toBe(7);
+      expect(projectCanonicalCourse(course).fhir[0].timing?.repeat?.boundsDuration).toMatchObject({ value: 7, code: "d" });
+      expect.soft(nextDueDoses(input, { ...timing, limit: 10 })).toEqual(
+        Array.from({ length: 7 }, (_, day) => "2027-01-0" + (day + 1) + "T" + fixture.clock + ":00+00:00"));
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 10, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 7, unit: "tab" });
+      for (const locale of ["en", "th"]) {
+        const preview = normalized(input, locale).toLowerCase();
+        expect(preview).toContain(fixture.body.toLowerCase());
+        expect(preview.split(fixture.body.toLowerCase())).toHaveLength(2);
+        expect(preview).not.toContain(locale === "en" ? "with meals" : "พร้อมอาหาร");
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { tail: "วันละ 1 ครั้ง", frequency: 1, period: 1, unit: "d", quantity: 7 },
+    { tail: "ทุกวัน", frequency: 1, period: 1, unit: "d", quantity: 7 },
+    { tail: "ทุก 6 ชั่วโมง", frequency: 1, period: 6, unit: "h", quantity: 28 }
+  ])("retains a complete joined cadence after unknown wording: $tail", fixture => {
+    const source = "รับประทาน 1 เม็ด เป็นเวลา 7 วัน เก็บในตู้เย็น" + fixture.tail;
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({
+        period: fixture.period, periodUnit: fixture.unit, courseLength: { value: 7 }
+      });
+      if (fixture.unit === "d") expect(member.schedule?.recurrence?.frequency).toBe(fixture.frequency);
+      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+      expect(projectCanonicalCourse(course).fhir[0].timing?.repeat?.boundsDuration).toMatchObject({ value: 7, code: "d" });
+      expect(nextDueDoses(input, { ...timing, limit: 40 })).toHaveLength(fixture.quantity);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 10, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.quantity, unit: "tab" });
+      for (const locale of ["en", "th"]) {
+        const preview = normalized(input, locale);
+        expect(preview).toContain("เก็บในตู้เย็น");
+        expect(preview.split("เก็บในตู้เย็น")).toHaveLength(2);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("retains an ambiguously attached storage duration without inventing a medication course", () => {
+    const source = "รับประทาน 1 เม็ด วันละ 1 ครั้ง เก็บในตู้เย็นเป็นเวลา 7 วัน";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      for (const locale of ["en", "th"]) expect(normalized(input, locale)).toContain("เก็บในตู้เย็นเป็นเวลา 7 วัน");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

@@ -77,13 +77,17 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
-import { finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, countAndDurationRule, eventTimingPhraseRule } from "./timing-rules";
+import { finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule();
 const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
 const DURATION_COMPLEMENT_RULE = countAndDurationRule();
 const EVENT_COMPLEMENT_RULE = eventTimingPhraseRule();
+const CADENCE_COMPLEMENT_RULES = [
+  timingLexicalRule(), cadenceFirstFrequencyRule(), countFrequencyRule(),
+  separatedIntervalRule(), compactIntervalRule()
+];
 
 const INSTRUCTION_PREDICATES = ["take", "apply", "use"] as const;
 const ADMINISTRATION_WINDOWS_BY_FIRST = new Map<string, typeof ADMINISTRATION_WINDOW_INSTRUCTIONS>();
@@ -1242,10 +1246,17 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // a separate cadence or clock still ends this opaque nominal.
       const temporalBoundMember = boundedTemporalNominal &&
         (cursor < boundedTemporalNominal.next || Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
-      const opaqueWordContinuation = unresolvedSeparatedBody &&
+      const scheduleLead = !unresolvedCourseBody && !temporalBoundMember && isScheduleLead(context, cursor);
+      // A complete recurrence sign ends a joined opaque body; a bare event
+      // spelling inside that body and an attached duration do not prove cadence.
+      const joinedCadence = unresolvedSeparatedBody && scheduleLead &&
+        context.tokens[cursor - 1]?.sourceEnd === token.sourceStart &&
+        CADENCE_COMPLEMENT_RULES.some(rule => rule.match(context, cursor).some(sign =>
+          sign.synsem.head.schedule?.period !== undefined && sign.synsem.head.schedule.periodUnit !== undefined));
+      const opaqueWordContinuation = unresolvedSeparatedBody && !joinedCadence &&
         context.tokens[cursor - 1]?.sourceEnd === token.sourceStart && !(
           startsEventTimingPhrase(context, cursor) ||
-          MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(token)) && isScheduleLead(context, cursor));
+          MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(token)) && scheduleLead);
       // An explicit registered PRN lead or selected maximum ends the unknown
       // body. A generic action word in its nominal purpose does not suffice.
       if (unresolvedSeparatedBody && bodyTokens.length &&
@@ -1254,11 +1265,14 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // An unclaimed numeric nominal retains its bare unit/event word. A
       // complete governed event or independently selected cadence still ends
       // this body; an ambiguous suffix alone cannot donate medication timing.
-      const opaqueNumericComplement = unresolvedSeparatedBody && unresolvedNumericNominal &&
-        (Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]) ||
-          mapIntervalUnit(normalizeTokenLower(token)) !== undefined);
+      const numericIntervalUnit = mapIntervalUnit(normalizeTokenLower(token));
+      const completeTimeNominal = unresolvedSeparatedBody && unresolvedNumericNominal && scheduleLead &&
+        numericIntervalUnit === undefined &&
+        resolveMedicationInstructionConcept(normalizeTokenLower(token), context.options)?.role === AdviceArgumentRole.Time;
+      const opaqueNumericComplement = unresolvedSeparatedBody && unresolvedNumericNominal && !completeTimeNominal &&
+        (Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]) || numericIntervalUnit !== undefined);
       if (!unresolvedCourseBody && !opaqueWordContinuation && !opaqueNumericComplement &&
-          !temporalBoundMember && isScheduleLead(context, cursor)) {
+          !temporalBoundMember && scheduleLead) {
         if (!bodyTokens.length) return [];
         break;
       }
