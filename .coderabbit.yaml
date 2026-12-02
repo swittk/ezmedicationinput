@@ -6,7 +6,7 @@ reviews:
   request_changes_workflow: false
   path_filters:
     # Documentation and low-signal supporting material; production source,
-    # FHIR definitions, and core clinical/HPSG tests stay in the review.
+    # FHIR definitions, and the core clinical oracle suite stay in the review.
     - "!.coderabbit.yaml"
     - "!AGENTS.md"
     - "!CLAUDE.md"
@@ -21,7 +21,7 @@ reviews:
     - "!experiments/boundary-planner/**"
     # This replay runner changes only the imported R6 type name; clinical
     # oracle suites, terminology coverage, and mixed distribution tests remain
-    # selected. Benchmark and measurement artifacts are outside review scope.
+    # in complete local qualification. Benchmark and measurement artifacts are outside review scope.
     - "!test/real-world-fuzz-2026.spec.ts"
     # This legacy first-clause adapter has no assertions; its clinical test
     # suites remain selected, including source and conversion correctness.
@@ -87,6 +87,9 @@ reviews:
     # modules. These locale suites remain in the complete local qualification.
     - "!test/locale-architecture.spec.ts"
     - "!test/localized-clinical-meaning.spec.ts"
+    # The newly changed PRN coding owner also stays in the full review.
+    # Keep all production below 100 paths; this inventory suite remains local.
+    - "!test/terminology-coverage.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |
