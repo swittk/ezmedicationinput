@@ -2,7 +2,7 @@ import { buildAdditionalInstructionFramesFromCoding, matchComposedAdviceCodings,
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
 import { deserializeCanonicalContext, parserStateFromFhir, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, TIMING_EVENT_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL } from "../src/fhir";
 import { courseFromR6 } from "../src/adapters/canonical-course";
-import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type CanonicalSigClause, type CanonicalInstructionGraph, type CanonicalAdditionalInstructionExpr, type FhirExtension, type MedicationCondition, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
+import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type CanonicalSigClause, type CanonicalInstructionRelation, type CanonicalInstructionGraph, type CanonicalAdditionalInstructionExpr, type FhirExtension, type MedicationCondition, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
 import { describe, expect, it } from "vitest";
 import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/index";
@@ -10,7 +10,7 @@ import { buildActionExtension, buildInstructionGraphExtension, parseInstructionG
 import adviceRulesSource from "../src/advice-rules.json";
 import adviceTerminology from "../src/advice-terminology.json";
 import { setDosageCondition, withDosageEditProvenance, getDosageSourceOwnership, DOSAGE_RENDERED_INSTRUCTION_R5_URL } from "../src/dosage-course";
-import { buildInstructionGraph, instructionGraphAdministrationTechnique, realizeInstructionAction, instructionGraphRichPrimaryAction,
+import { buildInstructionGraph, refreshInstructionGraphDerivedState, instructionGraphAdministrationTechnique, realizeInstructionAction, instructionGraphRichPrimaryAction,
   instructionGraphRoundTripPrimaryAction, instructionGraphSourceConflictsWithDose, realizeRichPrimaryWithCanonicalDose
 } from "../src/instruction-graph";
 import { formatCanonicalClause } from "../src/format";
@@ -11363,5 +11363,123 @@ describe("occlusive technique material and recipient ownership", () => {
     const frame = selected(knee, { ...kneeRecipient, i18n: { th: "บริเวณเข่าซ้ายตามที่ระบุ" } })
       .instructionGraph!.actions[0];
     expect(realizeInstructionAction(frame, "th")).toContain("ปิดคลุมบริเวณเข่าซ้ายตามที่ระบุด้วยแผ่นปิดแบบทึบ");
+  });
+});
+
+
+describe("selected condition source authority", () => {
+  const frameAt = (input: string, text: string, lemma: string): AdviceFrame => {
+    const start = input.indexOf(text);
+    return { force: AdviceForce.Sequence, predicate: { lemma }, args: [],
+      sourceText: text, span: { start, end: start + text.length } };
+  };
+  const conditionAt = (input: string, text: string, toActionIndex: number,
+    kind = AdviceRelation.If): CanonicalInstructionRelation => {
+    const start = input.indexOf(text);
+    return { kind, toActionIndex, text, span: { start, end: start + text.length } };
+  };
+
+  it("retains distinct selected source spans whose condition wording contains another", () => {
+    const sourceText = "if pain, if pain persists, stop use";
+    const conditions = [conditionAt(sourceText, "if pain", 0),
+      conditionAt(sourceText, "if pain persists", 0)];
+    const graph: CanonicalInstructionGraph = { sourceText,
+      actions: [frameAt(sourceText, "stop use", "stop")], relations: conditions };
+    refreshInstructionGraphDerivedState(graph);
+    expect(graph.relations).toEqual(conditions);
+    refreshInstructionGraphDerivedState(graph);
+    expect(graph.relations).toEqual(conditions);
+    expect(parseInstructionGraphExtension([buildInstructionGraphExtension(graph)!])?.relations).toHaveLength(2);
+  });
+
+  it.each([undefined, { start: 0, end: 0 }])(
+    "does not equate unlocated imported conditions through missing source identity %s", span => {
+    const sourceText = "";
+    const graph: CanonicalInstructionGraph = { sourceText,
+      actions: [frameAt(sourceText, "", "stop")],
+      relations: [
+        { kind: AdviceRelation.If, toActionIndex: 0, sourceId: "first", span },
+        { kind: AdviceRelation.If, toActionIndex: 0, sourceId: "second", span }
+      ] };
+    const imported = parseInstructionGraphExtension([buildInstructionGraphExtension(graph)!])!;
+    refreshInstructionGraphDerivedState(imported);
+    expect(imported.relations?.map(relation => relation.sourceId)).toEqual(["first", "second"]);
+  });
+
+  it("deduplicates the same located condition owner after remapping action indices", () => {
+    const sourceText = "if pain, stop use, then consult a doctor";
+    const stop = frameAt(sourceText, "stop use", "stop");
+    const consult = frameAt(sourceText, "consult a doctor", "consult");
+    const condition = conditionAt(sourceText, "if pain", 1);
+    const graph: CanonicalInstructionGraph = { sourceText, actions: [consult, stop],
+      relations: [condition, { ...condition, span: { ...condition.span! } }] };
+    refreshInstructionGraphDerivedState(graph);
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["stop", "consult"]);
+    expect(graph.relations?.filter(relation => relation.kind === AdviceRelation.If))
+      .toEqual([{ ...condition, toActionIndex: 0 }]);
+    expect(graph.relations).toContainEqual(expect.objectContaining({
+      kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 1
+    }));
+  });
+
+  it.each([
+    ["then", AdviceRelation.Then],
+    ["before", AdviceRelation.Before],
+    ["after", AdviceRelation.After]
+  ] as const)("preserves an independent %s edge beside a selected condition in one gap", (word, kind) => {
+    const sourceText = "wash hands if irritated, " + word + " cover wound";
+    const condition = conditionAt(sourceText, "if irritated", 0);
+    const graph: CanonicalInstructionGraph = { sourceText,
+      actions: [frameAt(sourceText, "wash hands", "wash"), frameAt(sourceText, "cover wound", "cover")],
+      relations: [condition] };
+    refreshInstructionGraphDerivedState(graph);
+    expect(graph.relations?.filter(relation => relation.fromActionIndex === undefined)).toEqual([condition]);
+    expect(graph.relations).toContainEqual(expect.objectContaining({
+      kind, fromActionIndex: 0, toActionIndex: 1, text: ", " + word
+    }));
+    refreshInstructionGraphDerivedState(graph);
+    expect(graph.relations).toHaveLength(2);
+  });
+
+  it("keeps genuinely unowned opaque conditions beside selected condition source", () => {
+    const sourceText = "if pain, unless dizzy, stop use";
+    const stop = frameAt(sourceText, "stop use", "stop");
+    const condition = conditionAt(sourceText, "if pain", 0);
+    const graph: CanonicalInstructionGraph = { sourceText, actions: [stop], relations: [condition],
+      opaqueSpans: [{ text: sourceText.slice(0, stop.span.start), start: 0, end: stop.span.start }] };
+    refreshInstructionGraphDerivedState(graph);
+    expect(graph.relations?.filter(relation => relation.kind === AdviceRelation.If)).toEqual([condition]);
+    expect(graph.relations).toContainEqual(expect.objectContaining({
+      kind: AdviceRelation.Unless, toActionIndex: 0, text: ", unless dizzy,"
+    }));
+  });
+
+  it("retains the existing opaque fallback when no selected owner is available", () => {
+    const sourceText = "if irritated, wash hands";
+    const condition = conditionAt(sourceText, "if irritated", 0);
+    const graph: CanonicalInstructionGraph = { sourceText,
+      actions: [frameAt(sourceText, "wash hands", "wash")],
+      opaqueSpans: [{ ...condition.span!, text: condition.text! }] };
+    refreshInstructionGraphDerivedState(graph);
+    expect(graph.relations).toEqual([condition]);
+  });
+
+  it.each([["and", false], ["then", true], ["", false]] as const)(
+    "distinguishes registered %s coordination from temporal sequence without changing shared IF scope", (connector, then) => {
+    const source = "Take 1 tablet daily. If dizzy, do not crush," +
+      (connector ? " " + connector : "") + " do not chew.";
+    const parsed = parsePublicSig(source);
+    for (const [input, graph] of [
+      [parsed.meta.canonical.course!, parsed.meta.canonical.clauses[0].instructionGraph!],
+      [parsed.fhir, fromFhirDosage(parsed.fhir[0]).meta.normalized.instructionGraph!],
+      [parsed.fhirNext, fromFhirDosage(toFhirR5Dosages(parsed.fhirNext)[0]).meta.normalized.instructionGraph!]
+    ] as const) {
+      const governed = graph.relations!.filter(relation => relation.kind === AdviceRelation.If &&
+        relation.fromActionIndex === undefined).map(relation => graph.actions[relation.toActionIndex].predicate.lemma);
+      expect(governed).toEqual(["crush", "chew"]);
+      expect(graph.relations?.some(relation => relation.kind === AdviceRelation.Then &&
+        relation.fromActionIndex !== undefined) ?? false).toBe(then);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).includes("then")).toBe(then);
+    }
   });
 });

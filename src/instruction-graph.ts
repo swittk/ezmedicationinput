@@ -469,18 +469,39 @@ export function relationFromSourceText(text: string): AdviceRelation | undefined
   for (const candidate of keys) {
     const relation = resolveActionRelationSurfaceByGrammarFeature(candidate, "detectInActionGap");
     if (relation) return relation;
-    if (ACTION_SEQUENCE_RELATION_TOKENS.has(candidate)) {
+    if (ACTION_SEQUENCE_MARKERS.has(candidate)) {
       return getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation");
     }
   }
   return undefined;
 }
 
+function availableInstructionSourceSpan(span: TextRange | undefined, sourceLength: number): span is TextRange {
+  return Boolean(span && span.start >= 0 && span.end > span.start && span.end <= sourceLength);
+}
+
+/** Return the next existing condition-owned range; no inferred edge is promoted
+ * to grammar provenance and no source-range array is built on ordinary gaps. */
+function nextOwnedConditionSpan(
+  conditions: readonly Pick<CanonicalInstructionRelation, "kind" | "span">[],
+  start: number, end: number, sourceLength: number
+): TextRange | undefined {
+  let next: TextRange | undefined;
+  for (const condition of conditions) {
+    const span = condition.span;
+    if (!relationHasGrammarFeature(condition.kind, "conditionScope") ||
+        !availableInstructionSourceSpan(span, sourceLength) || span.end <= start || end <= span.start) continue;
+    if (!next || span.start < next.start || span.start === next.start && span.end > next.end) next = span;
+  }
+  return next;
+}
+
 function buildInstructionRelations(
   input: string,
   actions: AdviceFrame[],
   opaqueSpans: CanonicalSourceSpan[],
-  primary?: CanonicalInstructionGraph["primaryAdministrationSpan"]
+  primary: CanonicalInstructionGraph["primaryAdministrationSpan"],
+  conditionOwners?: readonly Pick<CanonicalInstructionRelation, "kind" | "span">[]
 ): CanonicalInstructionRelation[] {
   const relations: CanonicalInstructionRelation[] = [];
   for (let index = 1; index < actions.length; index += 1) {
@@ -491,71 +512,93 @@ function buildInstructionRelations(
     // An omitted canonical administration is still an intervening semantic
     // node; a connector across it cannot directly relate these two actions.
     if (primary && gapStart < primary.end && primary.start < gapEnd) continue;
-    const source = gapEnd > gapStart ? input.slice(gapStart, gapEnd) : "";
-    const trimmed = source.trim();
-    const explicitRelation = relationFromSourceText(source);
-    const onlyStructuralGap = !trimmed || /^[,;:.()\-]+$/.test(trimmed);
-    if (!explicitRelation && !onlyStructuralGap) continue;
-    // Whitespace/punctuation can license an implicit procedural sequence, but it
-    // must not turn either independent safety statement into a temporal "then".
-    // Warnings/cautions need an explicit sequence marker to acquire that edge.
-    if (
-      !explicitRelation &&
-      (current.force === AdviceForce.Warning || current.force === AdviceForce.Caution ||
-        previous.force === AdviceForce.Warning || previous.force === AdviceForce.Caution)
-    ) continue;
-    const directEventLink = explicitRelation && relationHasSemanticClass(explicitRelation, "temporal") &&
-      resolveActionRelationSurface(trimmed.replace(/^[,;:.()\-\s]+|[,;:.()\-\s]+$/gu, "")) === explicitRelation;
-    if (explicitRelation && relationHasGrammarFeature(explicitRelation, "conditionScope") &&
-        !directEventLink) {
-      const conditionTargetsCurrent = /^[,;:.()\-]/.test(trimmed);
+    let cursor = gapStart;
+    let owned = conditionOwners?.length
+      ? nextOwnedConditionSpan(conditionOwners, cursor, gapEnd, input.length) : undefined;
+    const hasSelectedCondition = owned !== undefined;
+    do {
+      const start = cursor;
+      const end = owned ? Math.max(start, owned.start) : gapEnd;
+      cursor = owned ? Math.min(gapEnd, owned.end) : gapEnd;
+      owned = conditionOwners && cursor < gapEnd
+        ? nextOwnedConditionSpan(conditionOwners, cursor, gapEnd, input.length) : undefined;
+      if (hasSelectedCondition && end <= start) continue;
+      const source = end > start ? input.slice(start, end) : "";
+      const trimmed = source.trim();
+      const explicitRelation = relationFromSourceText(source);
+      const onlyStructuralGap = !trimmed || /^[,;:.()\-]+$/.test(trimmed);
+      // Removing a selected condition does not invent an implicit sequence.
+      // A separately authored marker in the same gap still owns its edge.
+      if (!explicitRelation && (hasSelectedCondition || !onlyStructuralGap)) continue;
+      // Whitespace/punctuation can license an implicit procedural sequence, but it
+      // must not turn either independent safety statement into a temporal "then".
+      // Warnings/cautions need an explicit sequence marker to acquire that edge.
+      if (
+        !explicitRelation &&
+        (current.force === AdviceForce.Warning || current.force === AdviceForce.Caution ||
+          previous.force === AdviceForce.Warning || previous.force === AdviceForce.Caution)
+      ) continue;
+      const directEventLink = explicitRelation && relationHasSemanticClass(explicitRelation, "temporal") &&
+        resolveActionRelationSurface(trimmed.replace(/^[,;:.()\-\s]+|[,;:.()\-\s]+$/gu, "")) === explicitRelation;
+      if (explicitRelation && relationHasGrammarFeature(explicitRelation, "conditionScope") &&
+          !directEventLink) {
+        const conditionTargetsCurrent = /^[,;:.()\-]/.test(trimmed);
+        relations.push({
+          kind: explicitRelation,
+          toActionIndex: conditionTargetsCurrent ? index : index - 1,
+          text: trimmed || undefined,
+          span: end > start ? { start, end } : undefined
+        });
+        continue;
+      }
       relations.push({
-        kind: explicitRelation,
-        toActionIndex: conditionTargetsCurrent ? index : index - 1,
+        kind: explicitRelation ??
+          getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation") ??
+          (() => { throw new Error("Missing declarative default sequence relation"); })(),
+        fromActionIndex: index - 1,
+        toActionIndex: index,
         text: trimmed || undefined,
-        span: gapEnd > gapStart ? { start: gapStart, end: gapEnd } : undefined
+        span: end > start ? { start, end } : undefined
       });
-      continue;
-    }
-    relations.push({
-      kind: explicitRelation ??
-        getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation") ??
-        (() => { throw new Error("Missing declarative default sequence relation"); })(),
-      fromActionIndex: index - 1,
-      toActionIndex: index,
-      text: trimmed || undefined,
-      span: gapEnd > gapStart ? { start: gapStart, end: gapEnd } : undefined
-    });
+    } while (cursor < gapEnd);
   }
 
   for (const opaque of opaqueSpans) {
-    const kind = relationFromSourceText(opaque.text);
-    if (!kind || !relationHasGrammarFeature(kind, "conditionScope")) continue;
-    const after = actions.findIndex((action) => action.span.start >= opaque.end);
-    let before = -1;
-    for (let index = actions.length - 1; index >= 0; index -= 1) {
-      if (actions[index].span.end <= opaque.start) { before = index; break; }
-    }
-    let target = after;
-    if (before >= 0 && after >= 0) {
-      const beforeDistance = opaque.start - actions[before].span.end;
-      const afterDistance = actions[after].span.start - opaque.end;
-      if (beforeDistance <= afterDistance) target = before;
-    } else if (before >= 0) target = before;
-    if (target < 0) continue;
-    if (relations.some((relation) =>
-      relation.kind === kind &&
-      relation.toActionIndex === target &&
-      relation.fromActionIndex === undefined &&
-      relation.span?.start === opaque.start &&
-      relation.span?.end === opaque.end
-    )) continue;
-    relations.push({
-      kind,
-      toActionIndex: target,
-      text: opaque.text,
-      span: { start: opaque.start, end: opaque.end }
-    });
+    let cursor = opaque.start;
+    let owned = conditionOwners?.length
+      ? nextOwnedConditionSpan(conditionOwners, cursor, opaque.end, input.length) : undefined;
+    const hasSelectedCondition = owned !== undefined;
+    do {
+      const start = cursor;
+      const end = owned ? Math.max(start, owned.start) : opaque.end;
+      cursor = owned ? Math.min(opaque.end, owned.end) : opaque.end;
+      owned = conditionOwners && cursor < opaque.end
+        ? nextOwnedConditionSpan(conditionOwners, cursor, opaque.end, input.length) : undefined;
+      if (hasSelectedCondition && end <= start) continue;
+      const text = hasSelectedCondition ? input.slice(start, end).trim() : opaque.text;
+      const kind = relationFromSourceText(text);
+      if (!kind || !relationHasGrammarFeature(kind, "conditionScope")) continue;
+      const after = actions.findIndex((action) => action.span.start >= end);
+      let before = -1;
+      for (let index = actions.length - 1; index >= 0; index -= 1) {
+        if (actions[index].span.end <= start) { before = index; break; }
+      }
+      let target = after;
+      if (before >= 0 && after >= 0) {
+        const beforeDistance = start - actions[before].span.end;
+        const afterDistance = actions[after].span.start - end;
+        if (beforeDistance <= afterDistance) target = before;
+      } else if (before >= 0) target = before;
+      if (target < 0) continue;
+      if (relations.some((relation) =>
+        relation.kind === kind &&
+        relation.toActionIndex === target &&
+        relation.fromActionIndex === undefined &&
+        relation.span?.start === start &&
+        relation.span?.end === end
+      )) continue;
+      relations.push({ kind, toActionIndex: target, text, span: { start, end } });
+    } while (cursor < opaque.end);
   }
 
   return relations;
@@ -888,29 +931,22 @@ export function refreshInstructionGraphDerivedState(
   const opaqueSpans = graph.opaqueSpans ?? [];
   opaqueSpans.sort((left, right) => left.start - right.start || left.end - right.end);
   graph.opaqueSpans = opaqueSpans.length ? opaqueSpans : undefined;
-  const derived = buildInstructionRelations(graph.sourceText, graph.actions, opaqueSpans, graph.primaryAdministrationSpan);
+  // Remapped grammatical/imported condition owners take precedence before
+  // gap or opaque fallback can select a different target for their source.
   const preserved = (graph.relations ?? []).filter((relation) =>
     relationHasGrammarFeature(relation.kind, "conditionScope") && relation.fromActionIndex === undefined
   );
-  // An existing grammatical or imported condition retains its action owner.
-  // Gap/opaque-span fallback must not attach the same source to a nearer sibling.
-  const relations = derived.filter(candidate => !preserved.some(relation =>
-    candidate.kind === relation.kind && candidate.fromActionIndex === undefined &&
-    candidate.span && relation.span && candidate.span.start < relation.span.end &&
-    relation.span.start < candidate.span.end
-  ));
+  const relations = buildInstructionRelations(
+    graph.sourceText, graph.actions, opaqueSpans, graph.primaryAdministrationSpan, preserved
+  );
   for (const relation of preserved) {
-    const relationText = normalizedInstructionSurface(relation.text ?? "");
-    if (!relations.some((candidate) => {
-      if (candidate.kind !== relation.kind || candidate.toActionIndex !== relation.toActionIndex) return false;
-      const candidateText = normalizedInstructionSurface(candidate.text ?? "");
-      if (relationText && candidateText) {
-        return relationText === candidateText ||
-          relationText.includes(candidateText) ||
-          candidateText.includes(relationText);
-      }
-      return candidate.span?.start === relation.span?.start && candidate.span?.end === relation.span?.end;
-    })) relations.push(relation);
+    if (!relations.some(candidate =>
+      candidate.kind === relation.kind && candidate.fromActionIndex === relation.fromActionIndex &&
+      candidate.toActionIndex === relation.toActionIndex &&
+      availableInstructionSourceSpan(candidate.span, graph.sourceText.length) &&
+      availableInstructionSourceSpan(relation.span, graph.sourceText.length) &&
+      candidate.span.start === relation.span.start && candidate.span.end === relation.span.end
+    )) relations.push(relation);
   }
   graph.relations = relations.length ? relations : undefined;
   const relationOwnedOpaque = (span: CanonicalSourceSpan): boolean => relations.some((relation) =>
@@ -1252,7 +1288,9 @@ export function buildInstructionGraph(
     };
   })();
   const temporalEndpoints = new Set<AdviceFrame>();
-  for (const relation of buildInstructionRelations(input, fullInputFrames, [], primaryAdministrationSpan)) {
+  for (const relation of buildInstructionRelations(
+    input, fullInputFrames, [], primaryAdministrationSpan, clause.instructionScopes
+  )) {
     if (relation.fromActionIndex === undefined || !relationHasSemanticClass(relation.kind, "temporal")) continue;
     temporalEndpoints.add(fullInputFrames[relation.fromActionIndex]);
     temporalEndpoints.add(fullInputFrames[relation.toActionIndex]);
