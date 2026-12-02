@@ -267,11 +267,11 @@ export function getQuantityDurationUnit(
   // familiar UCUM symbol. Keep unknown durations available without guessing.
   if (quantity?.code && quantity.system && quantity.system !== "http://unitsofmeasure.org") return undefined;
   let candidate = quantity?.code
-    ? stripUcumAnnotations(quantity.code.trim())
+    ? stripUcumAnnotations(quantity.code.trim(), true)
     : quantity?.unit?.trim();
-  // A singleton UCUM group has the same duration dimension as its member.
-  // Composite expressions still fall through without assigning a time unit.
-  if (candidate?.startsWith("(") && candidate.endsWith(")"))
+  // Preserve the existing parenthesized plain-label fallback separately from
+  // coded UCUM annotation semantics.
+  if (!quantity?.code && candidate?.startsWith("(") && candidate.endsWith(")"))
     candidate = candidate.replace(/^\(([^()]+)\)$/u, "$1");
   // Explicit UCUM codes are case-sensitive (S is conductance; s is time).
   // Uncoded labels and the supported systemless shorthand remain permissive.

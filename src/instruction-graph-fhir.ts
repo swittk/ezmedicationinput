@@ -1,5 +1,5 @@
 import { equalStructuredValues } from "./stable-structure";
-import { DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, QUANTITY_OPERATOR_SOURCE_URL, quantityCodingForWire, quantityFromWire, simpleQuantityForR5 } from "./fhir-quantity-operator";
+import { DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, QUANTITY_OPERATOR_SOURCE_URL, quantityCodingForWire, quantityFromWire, quantityPrimitiveForR5, simpleQuantityForR5 } from "./fhir-quantity-operator";
 import {
   AdviceArgument,
   AdviceArgumentRole,
@@ -197,7 +197,12 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
         ["value", argument.quantity.value], ["low", argument.quantity.range?.low],
         ["high", argument.quantity.range?.high], ["unit", argument.quantity.unit]
       ] as const) {
-        const metadata = argument.quantity.fieldMetadata[name];
+        let metadata = argument.quantity.fieldMetadata[name];
+        if (metadata) {
+          const field = name === "unit" ? "_valueString" : "_valueDecimal";
+          const primitive = quantityPrimitiveForR5(metadata[field]);
+          if (primitive !== metadata[field]) metadata = { ...metadata, [field]: primitive };
+        }
         if (value === undefined) {
           if (metadata) {
             const { _valueDecimal, _valueString, extension, ...annotations } = metadata;

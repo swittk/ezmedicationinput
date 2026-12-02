@@ -130,7 +130,7 @@ export function normalizeQuantityCapUnit(unit: string): string {
 export function quantityUnitIdentityCode(quantity: QuantityUnit): string | undefined {
     const code = quantity.code;
     return code && quantity.system === "http://unitsofmeasure.org"
-        ? stripUcumAnnotations(code) || code : code;
+        ? stripUcumAnnotations(code, true) || code : code;
 }
 
 /** Exact coding compares quantities without assigning an opaque code a dimension. */
@@ -138,7 +138,7 @@ export function sameCodedQuantityUnit(left: QuantityUnit | undefined, right: Qua
     if (!left?.system || !left.code || left.system !== right?.system || !right.code) return false;
     if (left.system !== "http://unitsofmeasure.org") return left.code === right.code;
     if (left.code === right.code && left.code !== "1" && !left.code.includes("{")) return true;
-    const leftCode = stripUcumAnnotations(left.code), rightCode = stripUcumAnnotations(right.code);
+    const leftCode = stripUcumAnnotations(left.code, true), rightCode = stripUcumAnnotations(right.code, true);
     // Unity counts can carry a medication presentation. Its registered label
     // distinguishes tablets from drops without changing either wire quantity.
     if ((!leftCode || leftCode === "1") && (!rightCode || rightCode === "1")) {
@@ -161,7 +161,7 @@ export function getQuantityComparisonUnit(quantity: QuantityUnit | undefined): s
     if (quantity?.system === "http://unitsofmeasure.org" && quantity.code) {
         // Explicit UCUM codes retain their identity. Lexical aliases such as U
         // are licensed for authored unit labels, not for coded quantities.
-        const code = stripUcumAnnotations(quantity.code);
+        const code = stripUcumAnnotations(quantity.code, true);
         // Annotation-only or unity UCUM counts may use a registered presentation label.
         // A substantive UCUM expression still owns its case-sensitive identity.
         const presentation = (!code || code === "1") && supported && supported.system !== quantity.system;

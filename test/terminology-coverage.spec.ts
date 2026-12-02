@@ -1,3 +1,5 @@
+import { convertQuantityValue } from "../src/utils/units";
+import { getQuantityDurationUnit } from "../src/unit-lexicon";
 import { bodySiteSelectionIncludes, BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
 import { calculateTotalUnits, nextDueDoses, importCanonicalCourse, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages, parseSig as parsePublicSig, buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension, lookupBodySite, getBodySiteCode } from "../src/index";
 import { describe, expect, it } from "vitest";
@@ -1513,4 +1515,63 @@ describe("whole-expression UCUM rate grouping", () => {
     expect(stripUcumAnnotations("(mg)")).toBe("(mg)");
     expect(stripUcumAnnotations("(mg.{dose})")).toBe("(mg)");
   });
+});
+
+
+describe("annotation-only operands after whole UCUM rate groups", () => {
+  it.each([
+    ["(mL/h)/{infusion}", 10, "mL"], ["(mL/h).{infusion}", 10, "mL"],
+    ["({dose}.mL/h)/{infusion}.{route}", 10, "mL"], ["(mL/h)", 10, "mL"],
+    ["(mg/h).{infusion}", 5, "mg"], ["(mg/h)/{infusion}", 5, "mg"]
+  ] as const)("uses the existing hourly dimension without changing %s", (code, value, unit) => {
+    expect(stripUcumAnnotations(code)).toBe(unit + "/h");
+    const rate = { value, unit: "selected infusion", system: "http://unitsofmeasure.org", code };
+    const row: FhirDosage = { doseAndRate: [{ rateQuantity: rate }],
+      timing: { repeat: { count: 1, duration: 2, durationUnit: FhirPeriodUnit.Hour } } };
+    for (const dosage of [row, toDosageDetails([row]), importCanonicalCourse(row)]) {
+      expect(calculateTotalUnits({ dosage, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: value * 2, unit });
+      const output = projectCanonicalCourse(importCanonicalCourse(dosage));
+      expect(output.fhir[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
+      expect(output.fhirNext.step[0].component[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
+    }
+  });
+  it.each(["(mL/h)/kg", "(mL/h).g", "(mL/h)2", "mg/(kg.h)"])(
+    "preserves substantive operands and grouped dimensions in %s", code => {
+    expect(stripUcumAnnotations(code)).toBe(code);
+  });
+});
+
+describe("singleton UCUM quantity cap comparison", () => {
+  it.each(["(mL)", "((mL))", "(mL.{solution})", "mL"])(
+    "enforces the same rolling volume cap for %s while retaining authored fields", code => {
+    const dose = { value: 5, unit: "mL", system: "http://unitsofmeasure.org", code,
+      extension: [{ url: "urn:clinic:quantity-note", valueString: "retain" }] };
+    const limit = { numerator: { value: 5, unit: "mL", system: "http://unitsofmeasure.org", code: "mL" },
+      denominator: { value: 48, system: "http://unitsofmeasure.org", code: "h" } };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: dose }], maxDosePerPeriod: [limit],
+      timing: { repeat: { timeOfDay: ["08:00:00"], frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+    for (const dosage of [row, toDosageDetails([row]), importCanonicalCourse(row)]) {
+      const query = { dosage, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+      expect(nextDueDoses(dosage, { ...query, limit: 3 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-03T08:00:00+00:00", "2027-01-05T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(10);
+      const output = projectCanonicalCourse(importCanonicalCourse(dosage));
+      expect(output.fhir[0].doseAndRate?.[0].doseQuantity).toEqual(dose);
+      expect(output.fhir[0].maxDosePerPeriod).toEqual([limit]);
+    }
+  });
+});
+
+
+it("keeps singleton comparison case-sensitive and compound dimensions distinct", () => {
+  const system = "http://unitsofmeasure.org";
+  const millilitres = { system, code: "mL", unit: "mL" };
+  for (const code of ["(ML)", "(mL/h)", "(mL.h)"])
+    expect(convertQuantityValue(5, { system, code, unit: "mL" }, millilitres)).toBeNull();
+  for (const code of ["(h)", "((h))", "(h.{elapsed})"])
+    expect(getQuantityDurationUnit({ system, code })).toBe(FhirPeriodUnit.Hour);
+  expect(getQuantityDurationUnit({ system, code: "(H)" })).toBeUndefined();
+  expect(getQuantityDurationUnit({ system, code: "(h.d)" })).toBeUndefined();
 });

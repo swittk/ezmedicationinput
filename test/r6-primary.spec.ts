@@ -1,3 +1,4 @@
+import { MEDICATION_INSTRUCTION_CONCEPT_SYSTEM } from "../src/instruction-concept-terminology";
 import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
 import type { CanonicalCourse, CanonicalAdministration } from "../src/canonical/course";
 import { parseAdditionalInstructions } from "../src/advice";
@@ -9320,7 +9321,7 @@ describe("grouped UCUM annotation factors in quantity limits", () => {
     { dose: "(mg.{dose})", cap: "(mg.{dose})" },
     { dose: "mg.{dose}", cap: "mg" },
     { dose: "{dose}.mg", cap: "mg" },
-    { dose: "(mg)", cap: "(g)", unresolved: true },
+    { dose: "(mg)", cap: "(g)", total: 6 },
     { dose: "(Mg.{dose})", cap: "(mg)", unresolved: true },
     { dose: "(mg){dose})", cap: "(mg)", unresolved: true },
     { dose: "(mg.{dose})", cap: "(mg)", system: "urn:clinic:local-units", unresolved: true }
@@ -9338,7 +9339,7 @@ describe("grouped UCUM annotation factors in quantity limits", () => {
     for (const input of [source, native, r6]) {
       const before = JSON.stringify(input);
       const supply = calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" });
-      expect(supply).toMatchObject({ totalUnits: fixture.unresolved ? 6 : 4, quantityKind: "maximum" });
+      expect(supply).toMatchObject({ totalUnits: fixture.total ?? (fixture.unresolved ? 6 : 4), quantityKind: "maximum" });
       expect(/unevaluable/i.test(supply.explanation ?? "")).toBe(Boolean(fixture.unresolved));
       expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
         "2026-01-05T09:00:00+00:00", "2026-01-06T09:00:00+00:00"
@@ -10342,5 +10343,175 @@ describe("agreed member directions across typed source owners", () => {
     expect(preview).toContain("original directions: " + source);
     expect(preview).toContain("2 administrations");
     expect(JSON.stringify(input)).toBe(before);
+  });
+});
+
+
+describe("fresh FHIR selected site and valued range ownership", () => {
+  it.each(["systemless local", "annotated unknown", "explicit local", "systemless fallback"])(
+    "prefers explicit SNOMED anatomy while preserving %s coding", variant => {
+    const unknown = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };
+    const selected = { system: "http://snomed.info/sct", code: "40638003" };
+    const coding = variant === "systemless fallback" ? [{ code: "40638003" }] : [
+      { code: "clinic-ou", ...(variant === "explicit local" ? { system: "urn:clinic:anatomy" } : {}),
+        ...(variant === "annotated unknown" ? { _system: unknown } : {}) }, selected
+    ];
+    const row: FhirDosage = { method: { text: "Instill" }, site: { coding },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{
+      ...row, site: { concept: { coding } }
+    }] }] };
+    const before = JSON.stringify([row, r6]);
+    for (const input of [row, r6]) {
+      const native = importCanonicalCourse(input);
+      expect(formatSig(native, "long", { locale: "en", realizationMode: "normalized" })).toContain("both eyes");
+      expect(calculateTotalUnits({ dosage: native, orderedAt: "2027-01-01T00:00:00Z",
+        from: "2027-01-01T00:00:00Z", durationValue: 2, durationUnit: FhirPeriodUnit.Day, timeZone: "UTC" }).totalUnits).toBe(4);
+      const wire = projectCanonicalCourse(native);
+      expect(wire.fhir[0].site?.coding).toEqual(coding);
+      expect(wire.fhirNext.step[0].component[0].site?.concept?.coding).toEqual(coding);
+    }
+    expect(JSON.stringify([row, r6])).toBe(before);
+  });
+
+  it.each(["upper unlabelled", "lower unlabelled", "upper labelled", "lower labelled"])(
+    "uses only a valued endpoint's unit for %s", variant => {
+    const upper = variant.startsWith("upper"), labelled = variant.endsWith(" labelled");
+    const valued = { value: 2, ...(labelled ? { unit: "mL" } : {}) };
+    const unvalued = { unit: "mL" };
+    const range = upper ? { low: unvalued, high: valued } : { low: valued, high: unvalued };
+    const row: FhirDosage = { doseAndRate: [{ doseRange: range }] };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ doseAndRate: [{ doseRange: range }] }] }] };
+    for (const input of [row, source, importCanonicalCourse(source)]) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized",
+        i18n: { formatLong(context) {
+          expect(context.clause.dose?.unit).toBe(labelled ? "mL" : undefined);
+          return context.defaultText;
+        } } });
+      expect(text).toContain(upper ? "up to 2" : "at least 2");
+      if (labelled) expect(text).toContain("mL");
+      else expect(text).not.toContain("mL");
+      const output = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(output.fhir[0].doseAndRate?.[0].doseRange).toEqual(range);
+      expect(output.fhirNext.step[0].component[0].doseAndRate?.[0].doseRange).toEqual(range);
+    }
+  });
+});
+
+
+describe("fresh FHIR method translation and registered activity labels", () => {
+  it.each([undefined, "Swallow", "Inject"])("retains compatible method primitive translations for %s", text => {
+    const primitive = mergeTranslationPrimitiveElement(undefined, { th: "กลืนทั้งเม็ด" });
+    const method = { ...(text ? { text } : {}), _text: primitive,
+      coding: [{ system: "http://snomed.info/sct", code: "738995006" }] };
+    const row: FhirDosage = { method, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+    const before = JSON.stringify(row);
+    let calls = 0;
+    const rendered = formatSig(row, "long", { locale: "th", realizationMode: "normalized",
+      i18n: { formatLong(context) {
+        calls++;
+        expect(context.clause.method?.text).toBe("Swallow");
+        return getPrimitiveTranslation(context.clause.method?._text, "th") ?? "No compatible translation";
+      } } });
+    expect(calls).toBe(1);
+    expect(rendered).toBe(text === "Inject" ? "No compatible translation" : "กลืนทั้งเม็ด");
+    expect(toDosageDetails([row]).step[0].component[0].method).toEqual(method);
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it.each(["registered", "authored", "unknown"])("retains %s activity-window meaning without inventing clocks", variant => {
+    const activity = { ...(variant === "authored" ? { text: "driving a long distance" } : {}),
+      coding: [{ system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM,
+        code: variant === "unknown" ? "clinic-unknown-event" : "driving-activity" }] };
+    const marker: FhirExtension = { url: TIMING_ACTIVITY_WINDOW_EXTENSION_URL, extension: [
+      { url: "relation", valueCode: "before" }, { url: "activity", valueCodeableConcept: activity },
+      { url: "offset", valueQuantity: { value: 30, system: "http://unitsofmeasure.org", code: "min" } }
+    ] };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { extension: [marker] } } };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: row.doseAndRate, timing: row.timing
+    }] }] };
+    for (const input of [row, r6]) {
+      const native = importCanonicalCourse(input);
+      const text = formatSig(native, "long", { locale: "en", realizationMode: "normalized" });
+      if (variant === "registered") {
+        const thai = formatSig(native, "long", { locale: "th", realizationMode: "normalized" });
+        expect(thai).toContain("30");
+        expect(thai).toContain("การขับรถ");
+      }
+      if (variant === "unknown") expect(text).not.toContain("driving");
+      else expect(text).toContain("30 minutes before " + (variant === "authored" ? "driving a long distance" : "driving"));
+      const timing = projectCanonicalCourse(native).fhir[0].timing;
+      expect(timing?.event).toBeUndefined();
+      expect(timing?.repeat?.timeOfDay).toBeUndefined();
+      expect(timing?.repeat?.extension).toContainEqual(marker);
+    }
+  });
+});
+
+
+describe("fresh R6 Quantity-derived extension choices", () => {
+  for (const approximate of [false, true]) it.each(["valueAge", "valueCount", "valueDistance"] as const)(
+    "retains %s across strict R5 with approximate=" + approximate, kind => {
+    const quantity = { value: kind === "valueAge" ? 65 : 2,
+      system: "http://unitsofmeasure.org", code: kind === "valueAge" ? "a" : kind === "valueDistance" ? "m" : "1",
+      ...(approximate ? { comparator: "~" as const } : {}),
+      _value: { id: "authored-measure" }, extension: [{ url: "urn:clinic:note", valueString: "retain" }] };
+    const marker: FhirR6Extension = { url: "urn:clinic:quantity-choice", [kind]: quantity };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      extension: [marker], doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    }] }] };
+    const before = JSON.stringify(source);
+    const rows = toFhirR5Dosages(source);
+    const strict = rows[0].extension!.find(field => field.url === marker.url)![kind];
+    expect(strict).not.toHaveProperty("comparator");
+    expect(strict).toMatchObject({ value: quantity.value, code: quantity.code, _value: quantity._value });
+    if (approximate) expect(strict).toMatchObject({ extension: expect.arrayContaining([
+      expect.objectContaining({ url: EMA_QUANTITY_COMPARATOR_EXTENSION_URL })
+    ]) });
+    else expect(strict).toEqual(quantity);
+    expect(toDosageDetails(rows).step[0].component[0].extension).toContainEqual(marker);
+    expect(JSON.stringify(source)).toBe(before);
+  });
+});
+
+describe("fresh graph amount primitive quantity annotations", () => {
+  for (const valued of [false, true]) it.each(["value", "low", "high", "unit"] as const)(
+    "converts nested approximate quantities on %s with value=" + valued, name => {
+    const annotation: FhirR6Extension = { url: "urn:clinic:measurement",
+      valueQuantity: { value: 2, comparator: "~", system: "http://unitsofmeasure.org", code: "mg" } };
+    const field: FhirR6Extension = { url: name, id: "authored-" + name,
+      ...(name === "unit" ? { _valueString: { extension: [annotation] }, ...(valued ? { valueString: "mL" } : {}) }
+        : { _valueDecimal: { extension: [annotation] }, ...(valued ? { valueDecimal: 2 } : {}) }) };
+    const marker: FhirR6Extension = { url: MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, extension: [
+      { url: "action", extension: [
+        { url: "predicateLemma", valueString: "rinse" }, { url: "predicateDisplay", valueString: "Rinse" },
+        { url: "spanStart", valueInteger: 0 }, { url: "spanEnd", valueInteger: 5 },
+        { url: "sourceText", valueString: "Rinse" }, { url: "force", valueCode: AdviceForce.Instruction },
+        { url: "argument", extension: [
+          { url: "role", valueCode: "amount" }, { url: "text", valueString: "authored amount" },
+          { url: "quantity", extension: [field] }
+        ] }
+      ] }
+    ] };
+    const before = JSON.stringify(marker);
+    const decoded = parseInstructionGraphExtension([marker])!;
+    expect(decoded?.actions).toHaveLength(1);
+    const rebuilt = buildInstructionGraphExtension(decoded)!;
+    const rebuiltField = rebuilt.extension!.find(item => item.url === "action")!.extension!
+      .find(item => item.url === "argument")!.extension!.find(item => item.url === "quantity")!.extension!
+      .find(item => item.url === name)!;
+    const primitive = name === "unit" ? rebuiltField._valueString : rebuiltField._valueDecimal;
+    const quantity = primitive!.extension![0].valueQuantity!;
+    expect(quantity.comparator).toBeUndefined();
+    expect(getEmaQuantityComparator(quantity)).toBe("~");
+    expect(rebuiltField.id).toBe(field.id);
+    expect(name === "unit" ? rebuiltField.valueString : rebuiltField.valueDecimal).toBe(valued ? name === "unit" ? "mL" : 2 : undefined);
+    const restored = quantityAnnotationExtensions([rebuiltField], "r6")[0];
+    expect(name === "unit" ? restored._valueString : restored._valueDecimal).toEqual(
+      name === "unit" ? field._valueString : field._valueDecimal);
+    expect(JSON.stringify(marker)).toBe(before);
   });
 });

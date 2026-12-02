@@ -74,13 +74,14 @@ function bodySiteCodingToFhir(coding: BodySiteCode | undefined): FhirCoding | un
 export function selectPreferredSiteCoding<TCoding extends FhirR6Coding>(
   site: { coding?: TCoding[] } | undefined
 ): TCoding | undefined {
-  let first: TCoding | undefined;
+  let first: TCoding | undefined, defaultedSnomed: TCoding | undefined;
   for (const coding of site?.coding ?? []) {
     if (!coding.code) continue;
-    if (codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM) return coding;
+    if (coding.system === SNOMED_SYSTEM) return coding;
+    if (codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM) defaultedSnomed ??= coding;
     first ??= coding;
   }
-  return first;
+  return defaultedSnomed ?? first;
 }
 
 export function cloneBodySiteSpatialRelation(

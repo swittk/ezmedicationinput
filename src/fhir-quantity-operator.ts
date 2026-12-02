@@ -286,6 +286,9 @@ export function quantityAnnotationExtensions(
     }
     const quantity = target === "r5" ? quantityForR5(item.valueQuantity) : quantityFromWire(item.valueQuantity);
     const duration = target === "r5" ? quantityForR5(item.valueDuration) : quantityFromWire(item.valueDuration);
+    const age = target === "r5" ? quantityForR5(item.valueAge) : quantityFromWire(item.valueAge);
+    const count = target === "r5" ? quantityForR5(item.valueCount) : quantityFromWire(item.valueCount);
+    const distance = target === "r5" ? quantityForR5(item.valueDistance) : quantityFromWire(item.valueDistance);
     let ratio = item.valueRatio;
     if (ratio) {
       const numerator = target === "r5" ? quantityForR5(ratio.numerator) : quantityFromWire(ratio.numerator);
@@ -322,12 +325,16 @@ export function quantityAnnotationExtensions(
     const children = item.extension ? item.url === DOSAGE_DETAILS_R5_URL
       ? retainedTimingOffsetAnnotations(item.extension, target)
       : quantityAnnotationExtensions(item.extension, target) : undefined;
-    let current = quantity === item.valueQuantity && duration === item.valueDuration && ratio === item.valueRatio &&
+    let current = quantity === item.valueQuantity && duration === item.valueDuration &&
+      age === item.valueAge && count === item.valueCount && distance === item.valueDistance && ratio === item.valueRatio &&
       range === item.valueRange && ratioRange === item.valueRatioRange && timing === item.valueTiming && period === item.valuePeriod && coding === item.valueCoding && concept === item.valueCodeableConcept &&
       directReference === item.valueReference && identifier === item.valueIdentifier && expression === item.valueExpression &&
       reference === item.valueCodeableReference && children === item.extension ? item : {
       ...item, ...(quantity !== item.valueQuantity ? { valueQuantity: quantity } : {}),
       ...(duration !== item.valueDuration ? { valueDuration: duration } : {}),
+      ...(age !== item.valueAge ? { valueAge: age } : {}),
+      ...(count !== item.valueCount ? { valueCount: count } : {}),
+      ...(distance !== item.valueDistance ? { valueDistance: distance } : {}),
       ...(ratio !== item.valueRatio ? { valueRatio: ratio } : {}),
       ...(range !== item.valueRange ? { valueRange: range } : {}),
       ...(ratioRange !== item.valueRatioRange ? { valueRatioRange: ratioRange } : {}),

@@ -1,4 +1,5 @@
 import { resolveCourseLanguage } from "./i18n";
+import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
 import {
@@ -1071,9 +1072,11 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
     const child = (url: string) => extension.extension?.find((candidate) => candidate.url === url);
     const relation = child("relation")?.valueCode;
     const activityConcept = child("activity")?.valueCodeableConcept;
-    const text = activityConcept?.text ?? activityConcept?.coding?.[0]?.display;
-    if ((relation !== "before" && relation !== "after") || !text) continue;
     const coding = activityConcept?.coding?.find((candidate) => Boolean(candidate.code));
+    const definition = coding?.code ? getMedicationInstructionConcept(coding.code, coding.system) : undefined;
+    const text = activityConcept?.text ?? coding?.display ?? activityConcept?.coding?.[0]?.display ??
+      (definition?.role === "activity" ? definition.display : undefined);
+    if ((relation !== "before" && relation !== "after") || !text) continue;
     const i18n = getPrimitiveTranslations(activityConcept?._text) ?? {};
     result.push({
       relation,
@@ -2206,7 +2209,7 @@ export function deserializeCanonicalContext(
     clause.method = {
       text: methodText,
       // Wire primitive metadata is immutable and can be retained intact.
-      _text: methodText === dosage.method?.text ? dosage.method?._text : undefined,
+      _text: authoredText === undefined || methodText === authoredText ? dosage.method?._text : undefined,
       coding: methodCoding?.code
         ? {
           code: methodCoding.code,

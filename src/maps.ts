@@ -2018,7 +2018,7 @@ const SNOMED_UNIT_BY_CODE = new Map<string, string>(
 
 /** Remove non-dimensional UCUM annotations for comparison only.
  * Callers retain their own terminology, supported-unit and case rules. */
-export function stripUcumAnnotations(code: string): string {
+export function stripUcumAnnotations(code: string, ungroupSingletons = false): string {
   if (code.indexOf("{") < 0 && code.indexOf("(") < 0) return code;
   let index = 0;
   const stripGroup = (denominator = false): string => {
@@ -2036,14 +2036,16 @@ export function stripUcumAnnotations(code: string): string {
         const groupedDenominator = denominator || code[index - 1] === "/";
         index++;
         const group = stripGroup(groupedDenominator);
-        // A complete outer rate group is redundant. Retain its body only
-        // while no substantive adjacent factor, operator or exponent follows.
-        wholeRateGroup = !denominator && !units.length && !factor && group.includes("/") ? group : undefined;
-        // A singleton denominator such as (h) shares the bare rate dimension.
-        // Scalar groups keep their existing comparison identity, while products
-        // and quotients retain their substantive dimensional boundaries.
-        if (group) factor += groupedDenominator && code[index] === ")" && !group.includes(".") && !group.includes("/")
-          ? group : "(" + group + (code[index] === ")" ? ")" : "");
+        if (group) {
+          // A complete outer rate group is redundant until another substantive
+          // factor or exponent survives; annotation-only operands are unity.
+          wholeRateGroup = !denominator && !units.length && !factor && group.includes("/") ? group : undefined;
+          // Dimensional comparison may also remove singleton scalar groups.
+          // Products, quotients and opaque suffixes retain their boundaries.
+          factor += (groupedDenominator || ungroupSingletons) && code[index] === ")" &&
+            !group.includes(".") && !group.includes("/")
+            ? group : "(" + group + (code[index] === ")" ? ")" : "");
+        }
         continue;
       }
       if (index === code.length || char === ")" || char === "/" || char === ".") {
@@ -2065,7 +2067,6 @@ export function stripUcumAnnotations(code: string): string {
         factorStart = index + 1;
         if (index === code.length || char === ")") return units.length === 1 && wholeRateGroup !== undefined
           ? wholeRateGroup : units.join("");
-        wholeRateGroup = undefined;
         operator = char;
       } else {
         wholeRateGroup = undefined;
@@ -2093,7 +2094,7 @@ export function getDoseQuantityUnit(
   let code = quantity.code;
   if (!includeOpaqueCode && code && (!quantity.system || quantity.system === "http://unitsofmeasure.org")) {
     // Keep the authored code and display untouched.
-    code = stripUcumAnnotations(code);
+    code = stripUcumAnnotations(code, true);
   }
   const fallbackCode = includeOpaqueCode || !quantity.system || quantity.system === "http://unitsofmeasure.org"
     ? code : undefined;

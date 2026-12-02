@@ -44,8 +44,8 @@ export interface FhirR6CodeableConcept extends Omit<FhirCodeableConcept,
  * Declared interpreted choices below keep their destination-specific types. */
 type FhirOpaqueExtensionValues = Partial<Record<
   "valueBase64Binary" | "valueId" | "valueInteger64" | "valueOid" | "valueUuid" |
-  "valueAddress" | "valueAge" | "valueAnnotation" | "valueAttachment" |
-  "valueCount" | "valueDistance" | "valueHumanName" | "valueMoney" |
+  "valueAddress" | "valueAnnotation" | "valueAttachment" |
+  "valueHumanName" | "valueMoney" |
   "valueRatioRange" | "valueSampledData" | "valueSignature" | "valueContactDetail" |
   "valueDataRequirement" | "valueParameterDefinition" | "valueRelatedArtifact" |
   "valueTriggerDefinition" | "valueUsageContext" | "valueAvailability" |
@@ -70,6 +70,9 @@ export interface FhirExtension extends FhirOpaqueExtensionValues {
   valueDecimal?: number;
   _valueDecimal?: FhirPrimitiveElement;
   valueQuantity?: FhirQuantity;
+  valueAge?: FhirQuantity;
+  valueCount?: FhirQuantity;
+  valueDistance?: FhirQuantity;
   valueDuration?: FhirQuantity;
   valueCoding?: FhirCoding;
   valueCodeableConcept?: FhirCodeableConcept;
@@ -107,7 +110,7 @@ export interface FhirExtension extends FhirOpaqueExtensionValues {
 }
 
 /** R6 Extension values retain their native datatype contracts. */
-export interface FhirR6Extension extends Omit<FhirExtension, "extension" | "valueQuantity" | "valueDuration" | "valueRatio" | "valueTiming" | "valueReference" | "valueCodeableReference" |
+export interface FhirR6Extension extends Omit<FhirExtension, "extension" | "valueQuantity" | "valueAge" | "valueCount" | "valueDistance" | "valueDuration" | "valueRatio" | "valueTiming" | "valueReference" | "valueCodeableReference" |
   "valueCoding" | "valueCodeableConcept" | "valueRange" | "valueExpression" | "valuePeriod" | "valueIdentifier" |
   "_valueCode" | "_valueString" | "_valueMarkdown" | "_valueDecimal" | "_valueDate" | "_valueTime" | "_valueInteger" | "_valueBoolean" |
   "_valueUri" | "_valueUrl" | "_valueCanonical" | "_valueDateTime" | "_valueInstant" | "_valuePositiveInt" | "_valueUnsignedInt" |
@@ -134,6 +137,9 @@ export interface FhirR6Extension extends Omit<FhirExtension, "extension" | "valu
   _valueUuid?: FhirR6PrimitiveElement;
   extension?: FhirR6Extension[];
   valueQuantity?: FhirR6Quantity;
+  valueAge?: FhirR6Quantity;
+  valueCount?: FhirR6Quantity;
+  valueDistance?: FhirR6Quantity;
   valueDuration?: FhirR6Quantity;
   valueCoding?: FhirR6Coding;
   valueCodeableConcept?: FhirR6CodeableConcept;
