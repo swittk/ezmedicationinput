@@ -5704,6 +5704,7 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
       "Provide timeZone to resolve the preceding treatment stage.");
     const anchor = coerceDate(options.orderedAt ?? options.from, options.orderedAt === undefined ? "from" : "orderedAt");
     const rootClock = getTimeParts(anchor, zone);
+    let preludeConfig: NextDueDoseConfig | undefined;
     let previous: Prelude | undefined, previousIndex = -1;
     for (const { index, stage, window } of treatmentStepWindows(course, anchor, zone, undefined, options, false, undefined, undefined, lastNeededStage)) {
       if (needed.has(index)) {
@@ -5726,7 +5727,7 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
         let usesOriginClock = true;
         for (const member of window.administrations) {
           const dosage = member.administration;
-          const cadence = executionRecurrence(dosage.schedule, resolveExecutionConfig(options, zone));
+          const cadence = executionRecurrence(dosage.schedule, preludeConfig ??= resolveExecutionConfig(options, zone));
           // Only a common, resolved cadence can position this accepted point.
           // Absolute events and independently anchored members keep their owner.
           if (!member.completionPoint || member.recurrenceOrigin.getTime() !== window.start.getTime() ||
