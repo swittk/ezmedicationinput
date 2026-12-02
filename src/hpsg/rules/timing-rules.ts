@@ -105,6 +105,7 @@ import {
 } from "../lexical-classes";
 import {
   HpsgClauseContext,
+  activityConceptAt,
   nextDayOnsetAt,
   isEndBoundDaypartAt,
   courseEndClockAt,
@@ -2032,9 +2033,10 @@ function authoredEventOffsetRange(context: HpsgClauseContext, tokens: Token[]): 
   });
 }
 
-function semanticActivityWindowAt(
-  context: HpsgClauseContext,
-  start: number
+export function semanticActivityWindowAt(
+  context: QuantityLexicalContext,
+  start: number,
+  includeRegisteredRange = false
 ) {
   for (const definition of ADMINISTRATION_WINDOW_INSTRUCTIONS) {
     if (!definition.relation || !definition.activity) continue;
@@ -2043,22 +2045,33 @@ function semanticActivityWindowAt(
     if (!tokens.every((token, index) => normalizeTokenLower(token) === definition.parts[index])) continue;
     return { definition, tokens };
   }
-  return undefined;
+  // Generic registered Activity nouns are admitted here only for an opaque
+  // ranged offset. Scalar executable windows retain their declared templates.
+  if (!includeRegisteredRange || !quantityTokenAvailable(context, start)) return undefined;
+  const relation = resolveActionRelationSurface(normalizeTokenLower(context.tokens[start]));
+  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
+  let activityStart = start + 1;
+  if (quantityTokenAvailable(context, activityStart) &&
+      EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[activityStart]))) activityStart++;
+  const activity = activityConceptAt(context, activityStart);
+  if (!activity) return undefined;
+  const tokens = tokensAvailable(context, start, activityStart + activity.length - start);
+  return tokens ? { definition: undefined, tokens } : undefined;
 }
 
 export function quantityFirstActivityTimingRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.activityTiming.quantityFirst", (context, start) => {
     const quantity = eventOffsetQuantityAt(context, start);
     if (!quantity) return [];
-    const window = semanticActivityWindowAt(context, quantity.next);
+    const window = semanticActivityWindowAt(context, quantity.next, quantity.ranged === true);
     if (!window) return [];
-    const activityKey = window.definition.activity;
-    const relation = window.definition.relation;
+    const tokens = [...context.tokens.slice(start, quantity.next), ...window.tokens];
+    if (quantity.ranged) return [authoredEventOffsetRange(context, tokens)];
+    const activityKey = window.definition?.activity;
+    const relation = window.definition?.relation;
     if (!activityKey || !relation) return [];
     const activity = resolveMedicationInstructionConcept(activityKey, context.options);
     if (!activity) return [];
-    const tokens = [...context.tokens.slice(start, quantity.next), ...window.tokens];
-    if (quantity.ranged) return [authoredEventOffsetRange(context, tokens)];
     const { minutes, bound } = quantity;
     const activityTiming = {
       relation,

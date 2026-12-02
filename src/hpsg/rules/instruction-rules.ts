@@ -6,7 +6,7 @@ import { EVENT_TIMING_TOKENS } from "../../maps";
 import { parseAdditionalInstructions, realizeAdviceFramesText, composedCodedAdviceActions } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
-import { listMedicationInstructionConcepts, medicationInstructionConceptCodings, normalizeConceptSurface, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import {
   getAdviceRelationRealizations,
   resolveActionRelationSurface,
@@ -31,8 +31,7 @@ import {
   AdviceFrame,
   AdvicePolarity,
   AdviceRelation,
-  CanonicalAdditionalInstructionExpr,
-  FhirCoding
+  CanonicalAdditionalInstructionExpr
 } from "../../types";
 import { mapIntervalUnit } from "../timing-lexicon";
 import {
@@ -63,6 +62,7 @@ import {
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import {
   HpsgClauseContext,
+  activityConceptAt,
   maximumCountLeadAt,
   medicationAmountAt,
   medicationGuardForContext,
@@ -735,76 +735,6 @@ function styleInstructionEndsBeforeSite(
 }
 
 
-const ACTIVITY_NOUN_PREFIXES = new Set<string>();
-for (const concept of listMedicationInstructionConcepts()) {
-  if (concept.role !== AdviceArgumentRole.Activity) continue;
-  const surfaces = [concept.code, concept.display, ...(concept.aliases ?? [])];
-  for (const locale of Object.keys(concept.localeAliases ?? {})) {
-    surfaces.push(...concept.localeAliases![locale]);
-  }
-  for (const surface of surfaces) {
-    const normalized = normalizeConceptSurface(surface);
-    for (let end = 1; end <= normalized.length; end += 1) {
-      ACTIVITY_NOUN_PREFIXES.add(normalized.slice(0, end));
-    }
-  }
-}
-
-/** Stop noun matching as soon as neither the built-in nor caller lexicon
- * can extend the observed source prefix.
- * @param surface Source-preserving or canonicalized candidate noun text.
- * @param context Clause containing the optional caller concept dictionary.
- */
-function isRegisteredActivityPrefix(surface: string, context: HpsgClauseContext): boolean {
-  const prefix = normalizeConceptSurface(surface);
-  if (ACTIVITY_NOUN_PREFIXES.has(prefix)) return true;
-  const custom = context.options?.instructionConceptMap;
-  for (const key of Object.keys(custom ?? {})) {
-    const concept = custom![key];
-    if (concept.role !== AdviceArgumentRole.Activity) continue;
-    const surfaces = [key, concept.code ?? "", concept.display ?? "", ...(concept.aliases ?? [])];
-    for (const locale of Object.keys(concept.localeAliases ?? {})) {
-      surfaces.push(...concept.localeAliases![locale]);
-    }
-    if (surfaces.some(value => normalizeConceptSurface(value).startsWith(prefix))) return true;
-  }
-  return false;
-}
-
-/** Read the longest registered activity noun while retaining original tokens.
- * @param context Shared clause and caller vocabulary.
- * @param start First noun token, after any separate nominal modifier.
- * @param prefixLength Length of a source-attached lexical modifier already interpreted by its construction.
- */
-function activityConceptAt(
-  context: HpsgClauseContext,
-  start: number,
-  prefixLength = 0
-): { length: number; display: string; i18n?: Record<string, string>; coding?: FhirCoding } | undefined {
-  let match: { length: number; display: string; i18n?: Record<string, string>; coding?: FhirCoding } | undefined;
-  for (let length = 1; start + length <= context.limit; length += 1) {
-    const tokens = tokensAvailable(context, start, length);
-    if (!tokens || tokens[tokens.length - 1].kind === LexKind.Separator) break;
-    // Registered nouns may span several Thai lexical tokens without spaces.
-    // Reuse the source-aware join instead of translating each morpheme first.
-    const sourceSurface = joinTokenText(tokens).slice(prefixLength);
-    const canonicalSurface = tokens.map(normalizeTokenLower).join(" ").slice(prefixLength);
-    if (!isRegisteredActivityPrefix(sourceSurface, context) &&
-        !isRegisteredActivityPrefix(canonicalSurface, context)) break;
-    const concept = resolveMedicationInstructionConcept(sourceSurface, context.options)
-      ?? resolveMedicationInstructionConcept(canonicalSurface, context.options);
-    if (concept?.role !== AdviceArgumentRole.Activity) continue;
-    match = {
-      length,
-      display: concept.display,
-      i18n: concept.i18n ? { ...concept.i18n } : undefined,
-      // Activity timing carries one concept, so prefer its registered exact
-      // external equivalent over the local registry identifier.
-      coding: concept.coding ?? concept.externalCodings?.[0] ?? medicationInstructionConceptCodings(concept)[0]
-    };
-  }
-  return match;
-}
 
 function coordinatedAdministrationWindowInstructionAt(
   context: HpsgClauseContext,

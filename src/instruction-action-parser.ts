@@ -18,7 +18,7 @@ import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { durationNominalAt, eventOffsetQuantityAt, relatedEventTimingExpression } from "./hpsg/rules/timing-rules";
+import { durationNominalAt, eventOffsetQuantityAt, relatedEventTimingExpression, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS } from "./event-timing-expression";
 import {
@@ -3232,7 +3232,8 @@ function actionTailIsRegimenModifier(
     if (offset && (definition?.semanticClass === "prepare" || offset.ranged &&
         (relation === AdviceRelation.Before || relation === AdviceRelation.After)) &&
         relationHasGrammarFeature(relation, "timeComplement") &&
-        eventTimingExpressionAt(parts, offset.next + 1)) return true;
+        (eventTimingExpressionAt(parts, offset.next + 1) ||
+         offset.ranged && semanticActivityWindowAt({ tokens: parts, options }, offset.next, true))) return true;
   }
   const previous = parts[index - 1];
   const previousValue = previous

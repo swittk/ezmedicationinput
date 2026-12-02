@@ -12,7 +12,7 @@ import {
   toFhirR5Dosages
 } from "../src";
 import { parseSig } from "./helpers/r5-parser";
-import { RouteCode } from "../src/types";
+import { AdviceArgumentRole, RouteCode, type ParseOptions } from "../src/types";
 
 describe("relative event-offset grammar", () => {
   it.each([
@@ -812,6 +812,52 @@ describe("typed adjuncts after opaque event sources", () => {
         expect.soft(preview.split(fixture.opaque)).toHaveLength(2);
         if (locale === "th" && fixture.thai) expect.soft(preview).toContain(fixture.thai);
       }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+describe("registered and unknown Activity range boundaries", () => {
+  const cases: Array<{ source: string; phrase: string; fragments?: string[]; options?: ParseOptions }> = [
+    { source: "Take 1 tablet within 1-2 hours before care review BID",
+      phrase: "within 1-2 hours before care review", options: { instructionConceptMap: {
+        "care review": { code: "care-review", display: "care review", role: AdviceArgumentRole.Activity,
+          coding: { system: "https://example.test/activity", code: "review" } }
+      } } },
+    { source: "Take 1 tablet within 1-2 hours before unlisted care BID",
+      phrase: "within 1-2 hours before unlisted care", fragments: ["within 1-2 hours", "before unlisted care"] }
+  ];
+  it.each(cases)("preserves the complete authored range without inventing an executable Activity: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source, fixture.options), original = JSON.stringify(parsed);
+    const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+      frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      const member = course.stages[0].administrations[0], row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.site).toBeUndefined();
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.activityTiming).toBeUndefined();
+      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+      expect(member.schedule?.recurrence?.offset).toBeUndefined();
+      expect(member.schedule?.recurrence?.offsetMin).toBeUndefined();
+      expect(member.schedule?.recurrence?.offsetMax).toBeUndefined();
+      expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        for (const fragment of fixture.fragments ?? [fixture.phrase])
+          expect(preview.split(fragment)).toHaveLength(2);
+      }
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(before);
     }

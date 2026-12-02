@@ -6,13 +6,14 @@ export {
   quantityTokenAvailable, doseNumberValue, plainClinicalNumberAt, doseUnitIndexAfter,
   compoundDoseUnitAt, directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount
 } from "./quantity-lexicon";
+import { listMedicationInstructionConcepts, medicationInstructionConceptCodings, normalizeConceptSurface, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { FIXED_TIMING_PERIOD_SECONDS } from "../timing-summary";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
 import { shouldJoinAdjacentSourceTokens } from "../locale-detection";
-import { AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type MedicationInstructionActionDefinition } from "../types";
+import { AdviceArgumentRole, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type MedicationInstructionActionDefinition } from "../types";
 import { LexKind } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
@@ -230,23 +231,95 @@ export function isPostMeridiemLower(lower: string): boolean {
 }
 
 export function tokensAvailable(
-  context: HpsgClauseContext,
+  context: QuantityLexicalContext,
   start: number,
   span: number
 ): Token[] | undefined {
-  if (start + span > context.limit) {
+  if (start + span > (context.limit ?? context.tokens.length)) {
     return undefined;
   }
   const tokens: Token[] = [];
   for (let offset = 0; offset < span; offset += 1) {
     const token = context.tokens[start + offset];
-    if (!token || context.state.consumed.has(token.index)) {
+    if (!token || context.state?.consumed.has(token.index)) {
       return undefined;
     }
     tokens.push(token);
   }
   return tokens;
 }
+
+const ACTIVITY_NOUN_PREFIXES = new Set<string>();
+for (const concept of listMedicationInstructionConcepts()) {
+  if (concept.role !== AdviceArgumentRole.Activity) continue;
+  const surfaces = [concept.code, concept.display, ...(concept.aliases ?? [])];
+  for (const locale of Object.keys(concept.localeAliases ?? {})) {
+    surfaces.push(...concept.localeAliases![locale]);
+  }
+  for (const surface of surfaces) {
+    const normalized = normalizeConceptSurface(surface);
+    for (let end = 1; end <= normalized.length; end += 1) {
+      ACTIVITY_NOUN_PREFIXES.add(normalized.slice(0, end));
+    }
+  }
+}
+
+/** Stop noun matching as soon as neither the built-in nor caller lexicon
+ * can extend the observed source prefix.
+ * @param surface Source-preserving or canonicalized candidate noun text.
+ * @param context Clause containing the optional caller concept dictionary.
+ */
+function isRegisteredActivityPrefix(surface: string, context: QuantityLexicalContext): boolean {
+  const prefix = normalizeConceptSurface(surface);
+  if (ACTIVITY_NOUN_PREFIXES.has(prefix)) return true;
+  const custom = context.options?.instructionConceptMap;
+  for (const key of Object.keys(custom ?? {})) {
+    const concept = custom![key];
+    if (concept.role !== AdviceArgumentRole.Activity) continue;
+    const surfaces = [key, concept.code ?? "", concept.display ?? "", ...(concept.aliases ?? [])];
+    for (const locale of Object.keys(concept.localeAliases ?? {})) {
+      surfaces.push(...concept.localeAliases![locale]);
+    }
+    if (surfaces.some(value => normalizeConceptSurface(value).startsWith(prefix))) return true;
+  }
+  return false;
+}
+
+/** Read the longest registered activity noun while retaining original tokens.
+ * @param context Shared clause and caller vocabulary.
+ * @param start First noun token, after any separate nominal modifier.
+ * @param prefixLength Length of a source-attached lexical modifier already interpreted by its construction.
+ */
+export function activityConceptAt(
+  context: QuantityLexicalContext,
+  start: number,
+  prefixLength = 0
+): { length: number; display: string; i18n?: Record<string, string>; coding?: FhirCoding } | undefined {
+  let match: { length: number; display: string; i18n?: Record<string, string>; coding?: FhirCoding } | undefined;
+  for (let length = 1; start + length <= (context.limit ?? context.tokens.length); length += 1) {
+    const tokens = tokensAvailable(context, start, length);
+    if (!tokens || tokens[tokens.length - 1].kind === LexKind.Separator) break;
+    // Registered nouns may span several Thai lexical tokens without spaces.
+    // Reuse the source-aware join instead of translating each morpheme first.
+    const sourceSurface = joinTokenText(tokens).slice(prefixLength);
+    const canonicalSurface = tokens.map(normalizeTokenLower).join(" ").slice(prefixLength);
+    if (!isRegisteredActivityPrefix(sourceSurface, context) &&
+        !isRegisteredActivityPrefix(canonicalSurface, context)) break;
+    const concept = resolveMedicationInstructionConcept(sourceSurface, context.options)
+      ?? resolveMedicationInstructionConcept(canonicalSurface, context.options);
+    if (concept?.role !== AdviceArgumentRole.Activity) continue;
+    match = {
+      length,
+      display: concept.display,
+      i18n: concept.i18n ? { ...concept.i18n } : undefined,
+      // Activity timing carries one concept, so prefer its registered exact
+      // external equivalent over the local registry identifier.
+      coding: concept.coding ?? concept.externalCodings?.[0] ?? medicationInstructionConceptCodings(concept)[0]
+    };
+  }
+  return match;
+}
+
 
 export function rangeFromTokens(tokens: Token[]): { start: number; end: number } | undefined {
   if (!tokens.length) {
