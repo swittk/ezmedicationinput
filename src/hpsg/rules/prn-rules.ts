@@ -9,7 +9,8 @@ import { medicationConditionLexicalFeatures } from "../../medication-condition";
 import {
   normalizeSymptomKey,
   resolveSymptomDefinition,
-  matchPrnReasonSelection
+  matchPrnReasonSelection,
+  buildCombinedPrnReasonCanonical
 } from "../../symptom-terminology";
 import { LexKind } from "../../lexer/token-types";
 import { medicationInstructionActionIsSafetyScopeTarget, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
@@ -287,9 +288,12 @@ function selectedPrnReasonEnd(
     const atom = parseLocatedPrnAtom(context, parts, undefined, { predicative: true });
     if (!atom) continue;
     const selection = matchPrnReasonSelection(selections, atom.request);
-    if (selection && (selection.range ||
-        normalizeSymptomKey(selection.canonical ?? selection.text ?? "") === atom.request.canonical)) {
-      return cursor + 1;
+    if (selection) {
+      const key = normalizeSymptomKey(selection.canonical ?? selection.text ?? "");
+      // Both full authored and site-plus-head keys select the indication;
+      // the shared matcher's head-only fallback still cannot choose its extent.
+      if (selection.range || key === atom.request.canonical ||
+          key === buildCombinedPrnReasonCanonical(atom.request)) return cursor + 1;
     }
   }
   return undefined;

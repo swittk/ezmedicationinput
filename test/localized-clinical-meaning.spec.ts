@@ -2856,6 +2856,12 @@ describe("selected PRN indication extent and administration sites", () => {
     { name: "selected head within a complete source range", options: source => ({ prnReasonSelections: {
       canonical: "pain", range: { start: source.indexOf(phrase), end: source.indexOf(phrase) + phrase.length },
       resolution: selected
+    } }) },
+    { name: "selected combined canonical", options: () => ({ prnReasonSelections: {
+      canonical: "left knee pain", resolution: selected
+    } }) },
+    { name: "selected combined text", options: () => ({ prnReasonSelections: {
+      text: "left knee pain", resolution: selected
     } }) }
   ];
   it.each(choices)("retains a complete indication selected by $name", fixture => {
@@ -2896,6 +2902,8 @@ describe("selected PRN indication extent and administration sites", () => {
     { name: "stock ambiguity", options: {} },
     { name: "head-only vocabulary", options: { prnReasonMap: { pain: { text: "pain", coding: { system: SNOMED, code: "22253000" } } } } },
     { name: "head-only selection", options: { prnReasonSelections: { canonical: "pain", resolution: {
+      text: "pain", coding: { system: SNOMED, code: "22253000" } } } } },
+    { name: "head-only selected text", options: { prnReasonSelections: { text: "pain", resolution: {
       text: "pain", coding: { system: SNOMED, code: "22253000" } } } } },
     { name: "nonmatching selected range", options: { prnReasonSelections: { text: phrase,
       range: { start: 0, end: phrase.length }, resolution: selected } } }
