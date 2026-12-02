@@ -3660,3 +3660,54 @@ describe("opaque nominal wording cannot donate a dosing event", () => {
     }
   });
 });
+
+
+describe("resolved anatomy wording inside spatial targets", () => {
+  it.each([
+    { target: "dry and irritated skin", thai: "ผิวหนังที่แห้งและระคายเคือง" },
+    { target: "dry and itchy skin", thai: "ผิวหนังที่แห้งและคัน" }
+  ])("retains all resolved target modifiers under the relation: $target", fixture => {
+    const source = "Apply 1 g around " + fixture.target + " BID", parsed = parseSig(source), saved = JSON.stringify(parsed);
+    const concept = { text: "around " + fixture.target,
+      extension: [buildBodySiteSpatialRelationExtension({ relationText: "around", targetText: fixture.target })!] };
+    const fields = { doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      route: { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] },
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+    const r5 = { ...fields, site: concept };
+    const r6 = wire({ ...fields, site: { concept } });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext), r5, r6]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect.soft(row.site?.text).toBe("around " + fixture.target);
+      expect.soft(parseBodySiteSpatialRelationExtension(row.site)).toMatchObject({
+        relationText: "around", targetText: fixture.target
+      });
+      for (const style of ["short", "long"] as const) {
+        const th = normalized(input, "th", style);
+        expect.soft(th).toContain("รอบ" + fixture.thai);
+        expect.soft(th.split(fixture.thai)).toHaveLength(2);
+        expect.soft(th).not.toContain(fixture.target);
+      }
+      expect.soft(normalized(input, "en")).toContain(fixture.target);
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z",
+        from: "2027-01-01T00:00:00Z", timeZone: "UTC", durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "g" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("retains explicit complete translation above composed anatomy", () => {
+    const concept = { text: "around dry and irritated skin",
+      _text: buildTranslationPrimitiveElement({ th: "บริเวณที่คลินิกกำหนด" }),
+      extension: [buildBodySiteSpatialRelationExtension({ relationText: "around", targetText: "dry and irritated skin" })!] };
+    const fields = { doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+      route: { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] } };
+    for (const input of [{ ...fields, site: concept }, wire({ ...fields, site: { concept } })]) {
+      const before = JSON.stringify(input);
+      expect(normalized(input, "th")).toContain("บริเวณที่คลินิกกำหนด");
+      expect(normalized(input, "th")).not.toContain("ผิวหนังที่แห้ง");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].site).toEqual(concept);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

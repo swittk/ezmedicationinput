@@ -1596,14 +1596,6 @@ function formatSiteThai(
   // the spatial relation itself, rather than an independent primary nominal.
   const renderedMeaning: ThaiRenderedSiteMeaning | undefined = wording ??
     (count !== undefined && count > 1 && clause.site?.spatialRelation ? {} : undefined);
-  const structuralTranslation =
-    clause.site?.spatialRelation ||
-    resolvedSite?.features.qualifier ||
-    resolvedSite?.nominalModifiers?.some(word => BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word))
-      ? (text
-        ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
-        : translateSpatialSiteThai(undefined, clause.site?.spatialRelation))
-      : undefined;
   const authoredTranslation = clause.site?.i18n?.th ?? clause.site?.coding?.i18n?.th;
   const selectedLaterality = text ? splitBodySiteLaterality(resolvedSite?.canonical ?? normalizeBodySiteKey(text)) : undefined;
   const baseTranslation = selectedLaterality
@@ -1627,9 +1619,20 @@ function formatSiteThai(
     ? applyBodySiteNominalModifiersThai(authoredTranslation, resolvedSite?.nominalModifiers)
     : authoredTranslation && unqualifiedBaseTranslation === authoredTranslation && selectedLaterality &&
       !authoredTranslation.endsWith(selectedSuffix) ? authoredTranslation + selectedSuffix : authoredTranslation;
+  // A supplied complete translation owns this concept's visible wording.
+  // Derive structure only when no selected wording was supplied, so an unused
+  // derivation cannot claim that opaque authored words express its location.
+  const structuralTranslation = selectedTranslation === undefined && (
+    clause.site?.spatialRelation ||
+    resolvedSite?.features.qualifier ||
+    resolvedSite?.nominalModifiers?.some(word => BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word)))
+      ? (text
+        ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
+        : translateSpatialSiteThai(undefined, clause.site?.spatialRelation))
+      : undefined;
   const perTarget = perTargetSiteThai(clause);
-  const translated = perTarget ?? structuralTranslation ??
-    selectedTranslation ?? resolvedSite?.siteI18n?.th ?? (text
+  const translated = perTarget ?? selectedTranslation ?? structuralTranslation ??
+    resolvedSite?.siteI18n?.th ?? (text
       ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
       : translateSpatialSiteThai(undefined, clause.site?.spatialRelation)) ?? codingCode;
   if (!translated) {
@@ -1809,7 +1812,7 @@ function translateSiteThai(
       }
     }
   }
-  const resolvedDefinitionTranslation = resolvedPhrase?.definition?.i18n?.th;
+  const resolvedDefinitionTranslation = resolvedPhrase?.siteI18n?.th ?? resolvedPhrase?.definition?.i18n?.th;
   if (resolvedDefinitionTranslation) {
     return composed(applyBodySiteNominalModifiersThai(
       resolvedDefinitionTranslation, resolvedPhrase?.nominalModifiers

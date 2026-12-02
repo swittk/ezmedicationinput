@@ -1180,6 +1180,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // independent directive merely because the author omitted punctuation.
       if (negativeAccompaniment && bodyTokens.length > 1 &&
           isAccompanimentClauseBoundary(context.tokens, cursor, context.state.consumed)) break;
+      // A bounded opaque event owns its temporal quantity and unresolved
+      // nominal, not a later independently licensed clinical adjunct.
+      if (boundedTemporalNominal && cursor >= boundedTemporalNominal.next &&
+          (isAccompanimentClauseBoundary(context.tokens, cursor, context.state.consumed) ||
+            SITE_ANCHORS.has(normalizeTokenLower(token)))) break;
       // The selected guard owns an elided positive alternative. Its typed
       // dose must stay available to the quantity rule, not free advice.
       if (token.sourceStart === alternativeDoseStart) break;

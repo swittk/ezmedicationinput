@@ -1965,13 +1965,12 @@ function eventOffsetMinutes(value: number, unit: FhirPeriodUnit): number | undef
   return roundedSeconds / 60;
 }
 
-interface EventOffsetQuantity {
+type EventOffsetQuantity = {
   value: number;
   unit: FhirPeriodUnit;
-  minutes: number;
   bound: "minimum" | "maximum" | undefined;
   next: number;
-}
+} & ({ ranged?: false; minutes: number } | { ranged: true; minutes?: never });
 
 export function eventOffsetQuantityAt(
   context: QuantityLexicalContext,
@@ -1992,6 +1991,13 @@ export function eventOffsetQuantityAt(
   const cursor = start + (minimumLead || maximumLead);
   const valueToken = context.tokens[cursor];
   if (!valueToken || !quantityTokenAvailable(context, cursor)) return undefined;
+  // The existing complete duration range owns its source. A bound on a range
+  // does not establish an exact offset or an inferred minimum window.
+  const ranged = minimumLead || maximumLead ? clinicalDurationAt(context, cursor, true) : undefined;
+  if (ranged?.range) return {
+    value: ranged.value, unit: ranged.unit, ranged: true,
+    bound: minimumLead ? "minimum" : "maximum", next: ranged.end
+  };
   const value = valueToken.kind === LexKind.Number && valueToken.value !== undefined
     ? valueToken.value
     : FREQUENCY_NUMBER_WORDS[normalizeTokenLower(valueToken)] ??
@@ -2014,6 +2020,18 @@ export function eventOffsetQuantityAt(
   };
 }
 
+/** Preserve an understood event constituent whose quantified bound has no
+ * exact execution interpretation. The original wording remains one adjunct. */
+function authoredEventOffsetRange(context: HpsgClauseContext, tokens: Token[]): HpsgSign {
+  const text = context.state.input.slice(tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd);
+  return lexicalSign({
+    type: "instruction-sign", rule: "hpsg.lex.instruction.eventOffsetRange",
+    tokens, synsem: {
+      head: {}, valence: { instructions: [{ text }] }, cont: { clauseKind: "administration" }
+    }, score: 52 + tokens.length
+  });
+}
+
 function semanticActivityWindowAt(
   context: HpsgClauseContext,
   start: number
@@ -2032,8 +2050,6 @@ export function quantityFirstActivityTimingRule(): HpsgLexicalRule<HpsgClauseCon
   return lexicalRule("hpsg.lex.schedule.activityTiming.quantityFirst", (context, start) => {
     const quantity = eventOffsetQuantityAt(context, start);
     if (!quantity) return [];
-    const { minutes, bound } = quantity;
-
     const window = semanticActivityWindowAt(context, quantity.next);
     if (!window) return [];
     const activityKey = window.definition.activity;
@@ -2041,6 +2057,9 @@ export function quantityFirstActivityTimingRule(): HpsgLexicalRule<HpsgClauseCon
     if (!activityKey || !relation) return [];
     const activity = resolveMedicationInstructionConcept(activityKey, context.options);
     if (!activity) return [];
+    const tokens = [...context.tokens.slice(start, quantity.next), ...window.tokens];
+    if (quantity.ranged) return [authoredEventOffsetRange(context, tokens)];
+    const { minutes, bound } = quantity;
     const activityTiming = {
       relation,
       activity: {
@@ -2050,7 +2069,6 @@ export function quantityFirstActivityTimingRule(): HpsgLexicalRule<HpsgClauseCon
       },
       ...(bound === "minimum" ? { offsetMin: minutes } : bound === "maximum" ? { offsetMax: minutes } : { offset: minutes })
     };
-    const tokens = [...context.tokens.slice(start, quantity.next), ...window.tokens];
     return [lexicalSign({
       type: "schedule-sign",
       rule: "hpsg.lex.schedule.activityTiming.quantityFirst",
@@ -2137,8 +2155,6 @@ export function quantityFirstEventOffsetRule(): HpsgLexicalRule<HpsgClauseContex
     if (zero) return [zero];
     const quantity = eventOffsetQuantityAt(context, start);
     if (!quantity) return [];
-    const { minutes, bound } = quantity;
-
     const relationIndex = quantity.next;
     const relationToken = context.tokens[relationIndex];
     if (!relationToken || context.state.consumed.has(relationToken.index)) return [];
@@ -2159,6 +2175,8 @@ export function quantityFirstEventOffsetRule(): HpsgLexicalRule<HpsgClauseContex
       relationToken,
       ...eventTokens
     ];
+    if (quantity.ranged) return [authoredEventOffsetRange(context, tokens)];
+    const { minutes, bound } = quantity;
     const schedule = bound === "minimum"
       ? { when: timings, offsetMin: minutes }
       : bound === "maximum"
@@ -2215,7 +2233,7 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const quantity = eventOffsetQuantityAt(context, offsetStart);
     if (!quantity) return [];
-    const { value, unit, minutes, bound } = quantity;
+    const { value, unit, bound } = quantity;
     // A whole-day constituent following a recurring meal anchor is an
     // ordinary course adjunct, not a displacement from every meal.
     // Fractional-day and quantity-first offsets retain day-scale support.
@@ -2226,6 +2244,8 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
       ...eventTokens,
       ...context.tokens.slice(offsetStart, quantity.next)
     ];
+    if (quantity.ranged) return [authoredEventOffsetRange(context, tokens)];
+    const { minutes } = quantity;
     const schedule = bound === "minimum"
       ? { when: timings, offsetMin: minutes }
       : bound === "maximum"
