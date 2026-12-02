@@ -589,6 +589,8 @@ export interface ParsedMedicationGuard {
   otherwiseHold: boolean;
   otherwise?: { start: number; end: number };
   alternative?: { start: number; end: number };
+  /** A positive typed dose begins an alternative with its administration verb elided. */
+  alternativeDoseStart?: number;
   /** Authoritative typed derivation reused by the main clause chart. */
   sign: HpsgSign;
 }
@@ -1150,9 +1152,18 @@ function parseMedicationGuardAt(
   const predicate = scopedGuard ? undefined : guardPredicateConstituent(context, tokens, lead.end, end);
   const sign = scopedGuard ?? (predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate));
   const condition = sign?.synsem.cont.clinicalAdjunct?.condition;
+  // The same quantity owner used by explicit consequents licenses a bare-dose
+  // alternative. Scope and advice consumers reuse this fact, not a reparsed tail.
+  const alternativeEnd = consequentWithholdsAdministration || withholdingConsequent ? alternative?.end : undefined;
+  const alternativeIndex = alternativeEnd !== undefined
+    ? tokens.findIndex(token => token.sourceStart >= alternativeEnd) : -1;
+  const alternativeDoseStart = alternativeIndex >= 0 &&
+    contextualDoseLexicalEnd(tokens, alternativeIndex, options) !== undefined
+    ? tokens[alternativeIndex].sourceStart : undefined;
   return sign && condition ? { condition, start: lead.start, markerEnd: lead.end, end, text: source.slice(lead.start, end),
     ...(administrationStart !== undefined ? { administrationStart } : {}),
     ...(consequentWithholdsAdministration ? { withholdingConsequent: true } : {}),
     otherwiseHold: Boolean(otherwise), ...(otherwise ? { otherwise } : {}),
-    ...(alternative ? { alternative } : {}), sign } : { markerEnd: lead.end };
+    ...(alternative ? { alternative } : {}),
+    ...(alternativeDoseStart !== undefined ? { alternativeDoseStart } : {}), sign } : { markerEnd: lead.end };
 }

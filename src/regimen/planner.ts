@@ -1099,7 +1099,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           const alternative = leadingGuard.alternative;
           const fallback = evidence.actions(0, input.length).find(frame => frame.span.start >= alternative.end);
           const action = fallback && frameActionDefinition(fallback, options);
-          if (fallback && fallback.polarity !== AdvicePolarity.Negate &&
+          if (leadingGuard.alternativeDoseStart !== undefined ||
+              fallback && fallback.polarity !== AdvicePolarity.Negate &&
               (action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod) &&
               !isMedicationAdministrationAdvice(fallback, options)) {
             const left = evidence.probe(start, site.start);

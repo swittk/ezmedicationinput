@@ -61,6 +61,7 @@ import {
   HpsgClauseContext,
   maximumCountLeadAt,
   medicationAmountAt,
+  medicationGuardForContext,
   hasPrecedingMedicationAmount,
   sourceRangeOverlapsContextDate,
   joinTokenText,
@@ -1057,6 +1058,13 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // unrelated activity's duration as medication timing.
     const unresolvedCourseBody = firstBodyAction?.semanticClass === "course" &&
       !getProceduralFrames(context).some(frame => frame.span.start === firstBodyToken?.sourceStart);
+    const guard = medicationGuardForContext(context);
+    const alternativeDoseStart = guard?.alternativeDoseStart;
+    // A selected bare-dose alternative leaves no free instruction at its
+    // marker. Its condition and dose are already separate typed daughters.
+    if (alternativeDoseStart !== undefined && guard?.alternative && firstBodyToken &&
+        guard.alternative.start <= firstBodyToken.sourceStart &&
+        firstBodyToken.sourceEnd <= guard.alternative.end) return [];
     const bodyTokens: Token[] = [];
     let completeInstructions: CanonicalAdditionalInstructionExpr[] | undefined;
     for (; cursor < context.limit; cursor += 1) {
@@ -1067,6 +1075,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (isInstructionSeparator(context, cursor) && bodyTokens.length) {
         break;
       }
+      // The selected guard owns an elided positive alternative. Its typed
+      // dose must stay available to the quantity rule, not free advice.
+      if (token.sourceStart === alternativeDoseStart) break;
       // Selected procedural daughters keep their complete arguments. Only
       // genuinely unowned text reaches the free-advice parser below.
       if (sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure") break;

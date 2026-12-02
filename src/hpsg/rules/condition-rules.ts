@@ -703,6 +703,7 @@ function withholdingAdjunct(
   const dayInvariant = guard.sign.synsem.cont.clinicalAdjunct?.calendarDayCondition;
   const target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> =
     targets.length === 1 ? targets[0] : { members: targets };
+  const localRanges = [range];
   if (guard.alternative) {
     const alternative = guard.alternative;
     const fallback = getProceduralFrames(context).find(frame => frame.span.start >= alternative.end);
@@ -710,20 +711,37 @@ function withholdingAdjunct(
       guard.start <= token.sourceStart && token.sourceStart < guard.markerEnd);
     // A selected positive fallback owns its own guard alongside the
     // withheld sibling's target predicate. A procedural ELSE does not.
-    if (fallback && marker >= 0 && targetHasClinicalCondition(context, marker, fallback, guard))
+    if (guard.alternativeDoseStart !== undefined ||
+        fallback && marker >= 0 && targetHasClinicalCondition(context, marker, fallback, guard)) {
       target.condition = condition;
+      // The selected positive fallback also owns its alternative marker;
+      // the intervening procedure and the dose retain their own ranges.
+      localRanges.push(alternative);
+    }
   }
   return {
     condition,
     ...(dayInvariant ? { calendarDayCondition: condition } : {}),
     conditionTarget: target,
-    localRanges: [range],
+    localRanges,
     evidence: [{
       rule: "hpsg.cx.medication-withholding-conditional",
       kind: "condition",
-      ranges: [range]
+      ranges: localRanges
     }]
   };
+}
+
+/** Consume only the exact discontinuous ranges owned by the clinical sign. */
+function clinicalRangeTokens(
+  context: HpsgClauseContext,
+  ranges: NonNullable<HpsgClinicalAdjunctFeature["localRanges"]>
+) {
+  return overlappingAvailableTokens(context,
+    Math.min(...ranges.map(range => range.start)),
+    Math.max(...ranges.map(range => range.end))
+  ).filter(token => ranges.some(range =>
+    token.sourceStart < range.end && range.start < token.sourceEnd));
 }
 
 /** Preserve the selected guard derivation and its independently typed scope. */
@@ -735,15 +753,9 @@ function medicationGuardSign(
 ): HpsgSign | undefined {
   const tokens = overlappingAvailableTokens(context, guard.start, guard.end);
   if (!tokens.length) return undefined;
-  const localRanges = [{ start: guard.start, end: guard.end }];
-  if (guard.otherwise) localRanges.push({ ...guard.otherwise });
-  const consumedTokens = overlappingAvailableTokens(
-    context,
-    Math.min(...localRanges.map((range) => range.start)),
-    Math.max(...localRanges.map((range) => range.end))
-  ).filter((token) => localRanges.some((range) =>
-    token.sourceStart < range.end && range.start < token.sourceEnd
-  ));
+  let localRanges = withheld?.localRanges ?? [{ start: guard.start, end: guard.end }];
+  if (guard.otherwise) localRanges = [...localRanges, guard.otherwise];
+  const consumedTokens = clinicalRangeTokens(context, localRanges);
   const scope = clinicalAdjunctSign("hpsg.lex.clinical.condition", context, tokens, {
     condition: withheld?.condition ?? guard.condition,
     ...(withheld ? { conditionTarget: withheld.conditionTarget } : {}),
@@ -1262,6 +1274,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         type: "conditional-sign",
         rule: "hpsg.lex.condition",
         tokens,
+        consumedTokenIndices: withheld?.localRanges
+          ? clinicalRangeTokens(context, withheld.localRanges).map(token => token.index) : undefined,
         synsem: {
           head: {},
           valence: {},
@@ -1304,6 +1318,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       type: "conditional-sign",
       rule: "hpsg.lex.condition",
       tokens,
+      consumedTokenIndices: withheld?.localRanges
+        ? clinicalRangeTokens(context, withheld.localRanges).map(token => token.index) : undefined,
       synsem: {
         head: {},
         valence: {},

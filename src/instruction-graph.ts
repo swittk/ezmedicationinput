@@ -854,15 +854,19 @@ function uncoveredSourceRanges(range: TextRange, covered: readonly TextRange[]):
   return fragments;
 }
 
-function reconcileOpaqueWithActionCoverage(
+function reconcileOpaqueWithSemanticCoverage(
   input: string,
   opaqueSpans: CanonicalSourceSpan[],
   actions: AdviceFrame[],
-  instructions: readonly CanonicalAdditionalInstructionExpr[] | undefined
+  instructions: readonly CanonicalAdditionalInstructionExpr[] | undefined,
+  clinicalRanges: readonly TextRange[] | undefined
 ): CanonicalSourceSpan[] {
   const result: CanonicalSourceSpan[] = [];
   if (!opaqueSpans.length) return result;
   const understood = actions.map(action => action.span);
+  // Selected clinical constituents own their exact source too. Their markers
+  // must not be recovered again as opaque advice after graph finalization.
+  if (clinicalRanges?.length) understood.push(...clinicalRanges);
   for (const instruction of instructions ?? []) {
     for (const evidence of instruction.evidence ?? []) understood.push(...evidence.spans);
   }
@@ -1475,7 +1479,8 @@ export function buildInstructionGraph(
       floor = Math.max(floor, action.span.end);
     }
   }
-  const reconciledOpaque = reconcileOpaqueWithActionCoverage(input, opaqueSpans, actions, clause.additionalInstructions);
+  const reconciledOpaque = reconcileOpaqueWithSemanticCoverage(
+    input, opaqueSpans, actions, clause.additionalInstructions, clause.clinicalAdjuncts?.localRanges);
   const graph: CanonicalInstructionGraph = {
     actions,
     primaryAdministrationSpan,

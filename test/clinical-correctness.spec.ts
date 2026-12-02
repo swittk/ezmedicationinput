@@ -6515,6 +6515,9 @@ describe("withholding target boundary interactions", () => {
     { name: "no fallback", source: standing + ". " + hold, low: 2, high: 3, bedtime: false },
     { name: "period boundary", source: standing + ". " + hold + fallback, low: 2, high: 4, bedtime: true },
     { name: "semicolon boundary", source: standing + "; " + hold + fallback, low: 2, high: 4, bedtime: true },
+    { name: "elided verb after period", source: standing + ". " + hold + "; otherwise 1 tablet at bedtime", low: 2, high: 4, bedtime: true },
+    { name: "elided verb after semicolon", source: standing + "; " + hold + "; otherwise 1 tablet at bedtime", low: 2, high: 4, bedtime: true },
+    { name: "elided verb with partitioned anchors", source: "Take 1 tablet in the morning and evening. " + hold + "; otherwise 1 tablet at bedtime", low: 1, high: 3, bedtime: true },
     { name: "partitioned anchors", source: "Take 1 tablet in the morning and evening. " + hold + fallback, low: 1, high: 3, bedtime: true }
   ])("retains the evening target with $name", fixture => {
     const parsed = parseBatch(fixture.source);
@@ -6526,6 +6529,15 @@ describe("withholding target boundary interactions", () => {
       expect(evening).toBeDefined();
       expect(morning.predicate).toBeUndefined();
       expect(evening.predicate).toMatchObject({ kind: "not", condition: { kind: "measurement", name: "pulse", operation: "lt", value: 60 } });
+      for (const locale of ["en", "th"] as const) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+          .not.toMatch(/\botherwise[.;]/iu);
+      }
+      if (fixture.bedtime) {
+        const bedtime = members.find(m => m.schedule?.recurrence?.anchors?.includes(EventTiming["Before Sleep"]));
+        expect(bedtime).toMatchObject({ amounts: [{ quantity: { value: 1, unit: "tab" } }],
+          predicate: { kind: "not", condition: { kind: "measurement", name: "pulse", operation: "lt", value: 60 } } });
+      }
       for (const pulse of [50, 80]) {
         const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
           eventClock: { MORN: "08:00", EVE: "18:00", HS: "22:00" },
@@ -6536,8 +6548,8 @@ describe("withholding target boundary interactions", () => {
       }
     }
   });
-  it("does not cross an earlier unrelated independent dose", () => {
-    const parsed = parseBatch("Take 5 tablets in the evening. " + standing + ". " + hold + fallback);
+  it.each(["take ", ""])("does not cross an earlier unrelated independent dose with fallback verb %s", verb => {
+    const parsed = parseBatch("Take 5 tablets in the evening. " + standing + ". " + hold + "; otherwise " + verb + "1 tablet at bedtime");
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
       const earlier = members.find(m => m.amounts?.[0].quantity?.value === 5)!;
