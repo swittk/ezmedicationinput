@@ -1,12 +1,14 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 # EZMedInput is a clinician-reviewed SIG suggester, NOT a prescribing safety gate.
-# Review all production source, FHIR definitions and substantive clinical oracle tests.
+# Review every changed production source and handwritten FHIR definition.
+# Per owner6088, all substantive tests remain in the repo and complete local
+# and independent clinical/regression qualification, outside this provider pass.
 reviews:
   profile: "chill"
   request_changes_workflow: false
   path_filters:
-    # Documentation and low-signal supporting material; production source,
-    # FHIR definitions, and the core clinical oracle suite stay in the review.
+    # Documentation and supporting material are excluded; every changed
+    # production source and handwritten FHIR definition stays in the review.
     - "!.coderabbit.yaml"
     - "!AGENTS.md"
     - "!CLAUDE.md"
@@ -24,10 +26,10 @@ reviews:
     # in complete local qualification. Benchmark and measurement artifacts are outside review scope.
     - "!test/real-world-fuzz-2026.spec.ts"
     # This legacy first-clause adapter has no assertions; its clinical test
-    # suites remain selected, including source and conversion correctness.
+    # suites remain in complete local and independent qualification.
     - "!test/helpers/r5-parser.ts"
-    # Large aggregate suites remain in the full local test run. Focused
-    # clinical, terminology and distribution suites stay selected here.
+    # Aggregate, focused clinical, terminology and distribution suites remain
+    # in complete local and independent qualification.
     - "!test/generation-roundtrip.spec.ts"
     - "!test/instruction-graph.spec.ts"
     - "!test/r6-primary.spec.ts"
@@ -36,13 +38,13 @@ reviews:
     - "!test/hpsg-clinical-quantity.spec.ts"
     - "!test/hpsg-coordination-scope.spec.ts"
     # Unchanged state-adapter checks remain in the complete local suite;
-    # current clinical import/export suites remain selected.
+    # clinical import/export suites remain in complete local qualification.
     - "!test/parser-state.spec.ts"
     # This aggregate exceeds the service per-file limit; its full local
     # clinical qualification remains required.
     - "!test/opd-dogfood.spec.ts"
     # Pinned upstream reference data; handwritten FHIR definitions, public
-    # types and the suites checking this contract remain selected.
+    # types remain selected; contract suites remain in local qualification.
     - "!fhir/r6/official-snapshot1-20261113-contract.json"
     # Release metadata only: package.json changes only version.
     # Dependencies, scripts, exports and published-file rules are unchanged.
@@ -70,7 +72,7 @@ reviews:
     - "!test/lexer.spec.ts"
     - "!test/suggest.spec.ts"
     - "!test/date-interpretation.spec.ts"
-    # Route synonym inventory overlaps the selected locale and clinical suites;
+    # Route synonym inventory remains in locale and clinical qualification;
     # its complete assertions remain in normal and strict local qualification.
     - "!test/routes.spec.ts"
     # Keep the shared terminology owner within the single full review limit.
@@ -90,6 +92,12 @@ reviews:
     # The newly changed PRN coding owner also stays in the full review.
     # Keep all production below 100 paths; this inventory suite remains local.
     - "!test/terminology-coverage.spec.ts"
+    # Owner6088 authorizes test exclusions to keep one full review below100
+    # paths. These three substantive suites retain all unique assertions and
+    # complete local/independent execution; no redundant-coverage claim.
+    - "!test/clinical-correctness.spec.ts"
+    - "!test/event-offset.spec.ts"
+    - "!test/workflow-composition.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |

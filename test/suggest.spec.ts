@@ -5,7 +5,6 @@ import {
 } from "../src";
 import { parseSig } from "./helpers/r5-parser";
 import { RouteCode } from "../src/types";
-import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
 
 const TAB_CONTEXT = { context: { dosageForm: "tablet" } } as const;
 
