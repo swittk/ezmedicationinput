@@ -14277,3 +14277,79 @@ describe("opaque warning endpoints before independent coordination", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("opaque procedural nominal qualifications", () => {
+  it.each([
+    { primary: "รับประทาน 5 มล. วันละ 2 ครั้ง", instruction: "ทิ้งยาที่เหลือภายใน 7 วันหลังเปิดขวด", value: 5, unit: "mL", total: 20, separator: " " },
+    { primary: "Take 1 tablet BID", instruction: "Discard product on marked shelf within 7 days after opening", value: 1, unit: "tab", total: 4 },
+    { primary: "Take 1 tablet BID", instruction: "Do not crush or discard product on marked shelf within 7 days after opening", value: 1, unit: "tab", total: 4 },
+    { primary: "Take 1 tablet BID", instruction: "Discard product on marked shelf within 7 days after opening", value: 1, unit: "tab", total: 4, suffix: "; do not drive" }
+  ])("preserves the complete unproved nominal and its qualification: $instruction", fixture => {
+    const source = fixture.primary + (fixture.separator ?? "; ") + fixture.instruction + (fixture.suffix ?? "");
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: fixture.value, unit: fixture.unit });
+      const graph = members[0].syntax?.instructionGraph;
+      expect(graph?.actions.some(action => action.predicate.lemma === "discard")).toBe(false);
+      if (fixture.suffix) expect(graph?.actions.some(action =>
+        action.predicate.lemma === "drive" && action.polarity === AdvicePolarity.Negate)).toBe(true);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.toLowerCase()).toContain(fixture.instruction.toLowerCase());
+        expect(text.toLowerCase().split(fixture.instruction.toLowerCase())).toHaveLength(2);
+        expect(text).not.toMatch(/discard on product|ทิ้งบนผลิตภัณฑ์/iu);
+      }
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toHaveLength(2);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.total, unit: fixture.unit });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { source: "รับประทาน 5 มล. วันละ 2 ครั้ง ทิ้งยาภายใน 7 วันหลังเปิดขวด" },
+    { source: "Take 5 mL BID; discard clinic leftovers within 7 days after opening" },
+    { source: "Take 5 mL BID; discard clinic leftovers within 7 days after opening", configured: true }
+  ])("keeps ordinary, opaque plain, and provider-owned nominals typed beside local bounds: $source", fixture => {
+    const options: ParseOptions | undefined = fixture.configured ? { instructionConceptMap: {
+      "clinic leftovers": { code: "clinic-leftovers", role: AdviceArgumentRole.Theme, display: "clinic retained portion",
+        i18n: { th: "ส่วนที่คลินิกให้เก็บ" }, coding: { system: "urn:clinic:nominal", code: "retained-portion" } }
+    } } : undefined;
+    const parsed = parsePublicSig(fixture.source, options);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const action = importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.actions
+        .find(frame => frame.predicate.lemma === "discard");
+      expect(action).toBeDefined();
+      expect(action?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Duration, relation: AdviceRelation.Within, quantity: { value: 7, unit: "d" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Activity, relation: AdviceRelation.After })
+      ]));
+      if (fixture.configured) {
+        expect(action?.args).toContainEqual(expect.objectContaining({
+          conceptId: "clinic-leftovers", coding: expect.objectContaining({ system: "urn:clinic:nominal", code: "retained-portion" })
+        }));
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ส่วนที่คลินิกให้เก็บ");
+      }
+    }
+  });
+
+  it.each([
+    { source: "Avoid clinic lotion on the left arm", role: AdviceArgumentRole.Site },
+    { source: "หลีกเลี่ยงครีมพิเศษที่แขนซ้าย", role: AdviceArgumentRole.Site },
+    { source: "Discard clinic remnants in bottle", role: AdviceArgumentRole.Container }
+  ])("retains an unknown object beside a genuinely selected locative complement: $source", fixture => {
+    const frames = parseInstructionActions(fixture.source);
+    expect(frames).toHaveLength(1);
+    expect(frames[0].args).toContainEqual(expect.objectContaining({ role: fixture.role }));
+    expect(frames[0].sourceText).toBe(fixture.source);
+  });
+});

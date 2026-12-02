@@ -1244,6 +1244,10 @@ interface ActionArgumentParseContext {
 }
 interface ParsedActionArguments { args: AdviceArgument[]; semanticEnd?: number; tailRelationIndex?: number; }
 type ActionArgumentParser = (context: ActionArgumentParseContext) => ParsedActionArguments;
+function unresolvedObjectArgument(argument: AdviceArgument): boolean {
+  return argument.role === AdviceArgumentRole.Object && !argument.conceptId &&
+    !argument.coding?.code && !argument.i18n && !argument.quantity;
+}
 function parsedArgs(...values: Array<AdviceArgument | undefined>): AdviceArgument[] {
   const args: AdviceArgument[] = [];
   for (const value of values) pushArgument(args, value);
@@ -1355,6 +1359,10 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         relationHasGrammarFeature(relation, "timeComplement") ||
         (argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result) &&
           relationHasSemanticClass(relation, "temporal"))) argument.relation = relation;
+    if (argument?.role === AdviceArgumentRole.Object && relationHasSemanticClass(relation, "locative")) {
+      argument.relation = relation;
+      argument.span = rangeFor(parts, relIndex + 1, relationTargetEnd, offset);
+    }
     pushArgument(args, argument);
   }
   return { args, semanticEnd };
@@ -3392,6 +3400,21 @@ export function parseInstructionActionProgram(
       // positive antecedent predicate is not emitted as a commanded action.
       const requiredPolarity = startingMatch?.definition.argumentParserConfig?.requiredDirectivePolarity;
       if (!requiredPolarity || (frame.polarity ?? AdvicePolarity.Affirm) === requiredPolarity) {
+        const defaultValence = !startingMatch?.definition.argumentParser ||
+          startingMatch.definition.argumentParser === "default";
+        const unresolvedLocative = defaultValence && startingMatch?.definition.procedural &&
+          !frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)
+          ? frame.args.find(arg => unresolvedObjectArgument(arg) &&
+            relationHasSemanticClass(arg.relation, "locative")) : undefined;
+        if (!pendingOpaque && unresolvedLocative?.span) {
+          // An unproved locative-looking Object cannot certify a complete
+          // procedural nominal. Reuse the opaque group owner so its original
+          // qualification and any inherited prohibition stay together.
+          const firstFrame = frame.polaritySource === "shared"
+            ? sharedNegativeActionGroupStart(frames) ?? frames.length : frames.length;
+          pendingOpaque = { firstFrame, start: frames[firstFrame]?.span.start ?? frame.span.start,
+            tailStart: unresolvedLocative.span.start };
+        }
         frames.push(frame);
         sequenceIndex += 1;
         withoutComplementEnd = scopedWithout || continuesWithout && activityForm ? frame.span.end : undefined;
@@ -3399,8 +3422,7 @@ export function parseInstructionActionProgram(
           // The existing argument parser marks a complete registered nominal
           // with its identity/localization. An untyped Object is its opaque
           // fallback; a selected administration Amount remains independently owned.
-          const unresolvedObject = frame.args.some(arg => arg.role === AdviceArgumentRole.Object &&
-            !arg.conceptId && !arg.coding?.code && !arg.i18n && !arg.quantity);
+          const unresolvedObject = frame.args.some(unresolvedObjectArgument);
           const ownsAmount = frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
           const tailText = trimSemanticText(sourceText.slice(pendingOpaque.tailStart - baseOffset, frame.span.end - baseOffset));
           const nominalTail = unresolvedObject && !ownsAmount
