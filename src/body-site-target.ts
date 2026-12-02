@@ -108,6 +108,13 @@ function bodySiteSelectionIdentity(site: {
     : undefined;
 }
 
+/** Intrinsic multiplicity of a registered anatomical identity, independent of
+ * an additionally supplied count or its provider-owned surface. */
+export function bodySiteCodingTargetCount(coding: Pick<FhirCoding, "system" | "code"> | undefined): number | undefined {
+  return bodySiteSelectionIdentity({ coding })?.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE
+    ? 2 : undefined;
+}
+
 function bodySiteSelectionBase(code: string): string {
   const refinement = BODY_SITE_REFINEMENTS[code];
   return refinement?.selectionEquivalentToBroader ? refinement.broader : code;
@@ -523,8 +530,7 @@ function inferredBodySiteTargetCount(
       bodySiteContext: options?.bodySiteContext
     });
     count = normalizeAdministrationTargetCount(resolved?.definition?.administrationTargetCount);
-    if (count === undefined && bodySiteSelectionIdentity({ coding: resolved?.definition?.coding })?.lateralityCode ===
-        SNOMED_CT_BILATERAL_QUALIFIER_CODE) count = 2;
+    if (count === undefined) count = bodySiteCodingTargetCount(resolved?.definition?.coding);
     if (key !== undefined) {
       if (defaultTargetCounts.size >= TARGET_COUNT_CACHE_LIMIT)
         defaultTargetCounts.delete(defaultTargetCounts.keys().next().value!);
@@ -538,8 +544,5 @@ function inferredBodySiteTargetCount(
   const coding = Array.isArray(codings)
     ? selectPreferredSiteCoding(site as FhirR6CodeableConcept)
     : codings;
-  if (codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM &&
-      bodySiteSelectionIdentity({ coding: coding as BodySiteCode })?.lateralityCode ===
-        SNOMED_CT_BILATERAL_QUALIFIER_CODE) return 2;
-  return undefined;
+  return bodySiteCodingTargetCount(coding);
 }

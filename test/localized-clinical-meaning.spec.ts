@@ -2293,6 +2293,9 @@ describe("independent finding-site and administration-target scope", () => {
   it.each([
     { site: "both heels", unit: "pump", scope: true, total: 4 },
     { site: "both soles", unit: "pump", scope: true, total: 4 },
+    { site: "both eyes", unit: "drop", scope: false, total: 4 },
+    { site: "both ears", unit: "drop", scope: false, total: 4 },
+    { site: "both knees", unit: "pump", scope: false, total: 4 },
     { site: "both heels", unit: "g", scope: false, total: 2 },
     { site: "both nostrils", unit: "pump", scope: false, total: 4 }
   ])("retains one $unit per target at $site when its catalog already knows the count", fixture => {
@@ -2316,6 +2319,29 @@ describe("independent finding-site and administration-target scope", () => {
     }
     expect(JSON.stringify(source)).toBe(saved);
   });
+
+  it.each([
+    { text: "both eyes", count: 3 },
+    { text: "clinician-marked area", count: 2 }
+  ])("keeps independent scope explicit for $text with $count targets", fixture => {
+    const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      site: { concept: { text: fixture.text, coding: [{ system: SNOMED, code: "40638003" }],
+        extension: [{ url: "urn:ezmedicationinput:body-site-administration-target-count", valueInteger: fixture.count }] } },
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } });
+    const saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const style of ["short", "long"] as const) {
+        const text = normalized(input, "en", style);
+        expect(text).toContain(fixture.text + " (per administration target; across " + fixture.count + " sites)");
+      }
+      expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(2 * fixture.count);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0].component![0].site)
+        .toEqual(source.step[0].component[0].site);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
 });
 
 describe("administration delay before independent advice", () => {

@@ -24,7 +24,7 @@ import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../l
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction } from "../../body-site-grammar";
-import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "../../body-site-target";
+import { bodySiteCodingTargetCount, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
@@ -876,8 +876,13 @@ function formatSite(
   let noun = perTargetNoun ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
   if (perTargetNoun && resolvedSite?.nominalModifiers?.length) noun += " " + resolvedSite.nominalModifiers.join(" ");
   const count = clause.site?.administrationTargetCount;
-  const needsPerTargetQualifier = perTargetDose && !perTargetNoun && count !== undefined && count > 1;
-  if (count !== undefined && count > 1 && count !== resolvedSite?.definition?.administrationTargetCount)
+  // Intrinsically bilateral anatomy already carries its registered two-target
+  // meaning. A separate multiplicity still needs an explicit dose-scope qualifier.
+  const intrinsicCount = bodySiteCodingTargetCount(resolvedSite?.coding);
+  const definitionCount = resolvedSite?.definition?.administrationTargetCount ?? intrinsicCount;
+  const needsPerTargetQualifier = perTargetDose && !perTargetNoun && count !== undefined && count > 1 &&
+    count !== intrinsicCount;
+  if (count !== undefined && count > 1 && count !== definitionCount)
     noun += " (" + (needsPerTargetQualifier ? "per administration target; " : "") + words.applicationSites(count) + ")";
   else if (needsPerTargetQualifier)
     noun += " (per administration target)";
