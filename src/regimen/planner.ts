@@ -41,7 +41,7 @@ import { primaryDoseAmountOwner, amountSharesMeasuredAccompaniment } from '../in
 import { getMedicationInstructionAction, resolveMedicationInstructionAction, isMedicationWithholdingHeadCandidate } from '../instruction-action-terminology';
 import { resolveActionRelationSurface } from '../relation-terminology';
 import { parseAdditionalInstructions } from '../advice';
-import { grammaticalProposals, arbitrate, hasAdministrationAdjunct, canReceivePostposedOnset } from './grammar';
+import { grammaticalProposals, arbitrate, hasAdministrationAdjunct, canReceivePostposedOnset, hasContinuingRelativePhase } from './grammar';
 import type { RejectedConstruction } from './grammar';
 
 /** Use the existing locale normalizer; grammar never maintains Thai connector spellings. */
@@ -500,6 +500,7 @@ class EvidenceContext {
           : [])
       ]
     };
+    if (state.relativeAdministrationInterval) summary.relativeAdministrationInterval = state.relativeAdministrationInterval;
     if (this.cacheEnabled) this.cache.set(key, summary);
     return summary;
   }
@@ -1040,19 +1041,20 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   // A fronted onset and its selected dose/adjustment are one right daughter.
   // Reuse this bounded chart proof for explicit sequence and punctuation seams.
   const frontedAdministrationEnd = (
-    rightStart: number, end: number, nextBoundary: BoundarySite | undefined, requireAdjustment: boolean
+    rightStart: number, end: number, nextBoundary: BoundarySite | undefined, requireContinuation: boolean
   ): number => {
     if (!nextBoundary) return end;
     const adjustmentBoundary = nextBoundary.kind === 'sequence' &&
       phaseAdjustmentAt(tokens, nextBoundary.rightIndex);
     if (nextBoundary.kind !== 'comma' && !adjustmentBoundary) return end;
     const prefix = evidence.probe(rightStart, end);
-    if (prefix.hasHead || prefix.hasDose || !(prefix.hasSchedule ||
+    if (prefix.hasHead || prefix.hasDose || !(prefix.prn || prefix.hasSchedule ||
         prefix.clause.schedule?.treatmentStartOffsetDays !== undefined || prefix.clause.schedule?.phaseStartReference)) return end;
     const administrationEnd = probeEnd(nextBoundary.rightIndex);
     const full = evidence.probe(rightStart, administrationEnd);
     return full.complete && full.hasDose &&
-      (!(requireAdjustment || adjustmentBoundary) || full.clause.regimenAdjustment) ? administrationEnd : end;
+      (!(requireContinuation || adjustmentBoundary) || prefix.prn || full.clause.regimenAdjustment ||
+        hasContinuingRelativePhase(full.clause, full.relativeAdministrationInterval)) ? administrationEnd : end;
   };
   const hasUnit = (a: number, b: number) => tokens.some((t, i) => i >= a && t.sourceStart < b && Boolean(normalizeUnit(lexeme(t), options)));
   const keep = (rule: string, priority: number, feature: string, value: string | boolean): Proposal =>
@@ -1212,7 +1214,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
               left.hasDose && (left.method || left.hasTargets) ||
               left.hasSchedule && (left.method || left.hasDose || inheritedAdministration);
             if (establishedLeft) {
-              const phaseChange = followingCourse || right.clause.regimenAdjustment;
+              const phaseChange = followingCourse || right.clause.regimenAdjustment ||
+                hasContinuingRelativePhase(right.clause, right.relativeAdministrationInterval);
               proposals.push({ action: 'split', rule: phaseChange
                   ? 'regimen.fronted-course-continuation' : 'regimen.separate-administration',
                 priority: 720, relation: phaseChange ? 'sequence' : (rightAdjunct || right.clause.schedule?.timingReference) && !right.method ? 'coordination' : 'independent',
@@ -1290,7 +1293,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
                 onset.clause.schedule?.phaseStartReference) && !onset.hasDose && !onset.method) end = onsetEnd;
           }
         }
-        if (site.kind === 'sequence' || site.kind === 'comma')
+        if (site.kind === 'sequence' || site.kind === 'comma' || site.kind === 'coordination')
           end = frontedAdministrationEnd(rightStart, end, nextBoundary, site.kind !== 'sequence');
         // A prepared dose and its following administration form one right
         // daughter. The ordinary short probe stops at their internal connector;
@@ -1447,7 +1450,17 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             // A fronted adjunct belongs to its complete administration, even
             // when a later phase makes the broad one-clause probe incomplete.
             const bounded = fronted ? evidence.probe(start, probeEnd(site.rightIndex)) : undefined;
-            const full = bounded?.complete && bounded.hasHead ? bounded : evidence.probe(start, broadEnd);
+            let full = bounded?.complete && bounded.hasHead ? bounded : evidence.probe(start, broadEnd);
+            if (prefix.prn && !full.complete) {
+              // A registered procedural alternative can leave the broad chart
+              // incomplete. Its already complete PRN administration still owns
+              // this fronted comma; the later advice keeps its ordinary scope.
+              const alternative = guardLexicon.boundaries.alternative.exec(input.slice(right.sourceStart, broadEnd));
+              if (alternative) {
+                const administration = evidence.probe(start, right.sourceStart + alternative.index);
+                if (administration.complete && administration.hasDose && administration.prn) full = administration;
+              }
+            }
             if (full.complete && full.hasHead &&
                 (fronted || full.conditionStarts.some(offset => offset < site.start))) {
               proposals.push(keep('regimen.fronted-adjunct', 850, 'whole.completeWithFrontedAdjunct', true));

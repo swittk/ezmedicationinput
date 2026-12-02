@@ -1,7 +1,7 @@
 import { DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
 import { hasRecurringSchedule } from "../hpsg/projection";
 import { equalStructuredValues } from "../stable-structure";
-import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type CanonicalSigClause } from "../types";
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type CanonicalSigClause } from "../types";
 import type {
   BoundaryDecision,
   BoundarySite,
@@ -29,6 +29,18 @@ export function hasAdministrationAdjunct(clause: CanonicalSigClause): boolean {
       frame.args.some(arg => arg.role !== AdviceArgumentRole.Amount && Boolean(arg.text.trim()))
     )
   ));
+}
+
+/** A selected civil interval locates an independently continuing phase. */
+export function hasContinuingRelativePhase(
+  clause: CanonicalSigClause, interval: ProbeSummary["relativeAdministrationInterval"]
+): boolean {
+  const schedule = clause.schedule;
+  return Boolean(interval && schedule?.administrationOffsetMinutes !== undefined &&
+    schedule.treatmentStartOffsetDays === undefined && !schedule.phaseStartReference &&
+    (clause.regimenAdjustment || hasRecurringSchedule(schedule, false) || schedule.timingCode) &&
+    !clause.prn?.enabled &&
+    (interval.unit === FhirPeriodUnit.Day || interval.unit === FhirPeriodUnit.Week));
 }
 
 /** Typed boundary facts are a separate signature from the production clause grammar. */
@@ -494,7 +506,8 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     semanticLicense: 'dose-continuation', constraints: [
       constraint('connector.sequence-or-comma', f => f.site.kind === 'sequence' || f.site.kind === 'comma'),
       constraint('left.established-dose', f => f.left.hasDose && f.left.hasSchedule),
-      constraint('right.typed-adjustment', f => Boolean(f.right.clause.regimenAdjustment)),
+      constraint('right.typed-continuation', f => Boolean(f.right.clause.regimenAdjustment) ||
+        hasContinuingRelativePhase(f.right.clause, f.right.relativeAdministrationInterval)),
       constraint('right.complete', f => f.right.complete),
       constraint('right.timed', f => f.right.hasSchedule)
     ] },

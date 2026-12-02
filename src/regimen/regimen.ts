@@ -1,6 +1,6 @@
 import { isPreviousPhaseAnchor } from "../canonical/course";
 import { DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
-import { hasImplicitSingleCount, singleClockWithoutRecurrence, terminalAdministrationDelay, localTerminalPostAdministrationAction } from "./grammar";
+import { hasImplicitSingleCount, singleClockWithoutRecurrence, terminalAdministrationDelay, localTerminalPostAdministrationAction, hasContinuingRelativePhase } from "./grammar";
 import { applyAdministrationDurationSemantics } from "../hpsg/defaults";
 import { hasRecurringSchedule as hasIndependentRecurrence } from "../hpsg/projection";
 import { EventTiming as SequenceEventTiming, FhirPeriodUnit } from '../types';
@@ -381,10 +381,7 @@ export function scopeSequentialPhaseSemantics(
     const interval = state.relativeAdministrationInterval;
     // Only a selected continuing phase can turn its interval into an onset.
     // Retain the lexical day/week quantity; elapsed points keep their minute delay.
-    if (interval && schedule?.administrationOffsetMinutes !== undefined &&
-        schedule.treatmentStartOffsetDays === undefined && !schedule.phaseStartReference &&
-        (clause.regimenAdjustment || hasIndependentRecurrence(schedule, false) || schedule.timingCode) && !clause.prn?.enabled &&
-        (interval.unit === FhirPeriodUnit.Day || interval.unit === FhirPeriodUnit.Week) &&
+    if (interval && schedule && hasContinuingRelativePhase(clause, interval) &&
         graph.sequences.some(edge => graph.phases[edge.to].members.indexOf(index) >= 0)) {
       schedule.treatmentStartOffsetDays = interval.value * (interval.unit === FhirPeriodUnit.Week ? 7 : 1);
       delete schedule.administrationOffsetMinutes;

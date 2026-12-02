@@ -8960,3 +8960,108 @@ describe("guarded withholding with coordinated follow-up", () => {
     }
   );
 });
+
+
+describe("fronted constituents retain their administration boundaries", () => {
+  const start = "2027-01-01T00:00:00Z";
+  const timing = { orderedAt: start, from: start, timeZone: "UTC", frequencyDefaults: {
+    byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
+    byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] }
+  } };
+  const twoDays = ["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"];
+
+  it.each([
+    "Take 1 tablet daily; or if pain is severe, take 2 tablets daily",
+    "Take 1 tablet daily. Or if pain is severe, take 2 tablets daily",
+    "Take 1 tablet daily or if pain is severe, take 2 tablets daily",
+    "รับประทาน 1 เม็ด วันละครั้ง; หรือหากปวดมาก รับประทาน 2 เม็ด วันละครั้ง"
+  ])("keeps a fronted reason on the selected alternative daughter: %s", source => {
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    expect(createBoundaryPlan(source).relations.filter(relation => relation.kind === "alternative")).toHaveLength(1);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].asNeeded).not.toBe(true);
+      expect(members[1].asNeeded).toBe(true);
+      expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(() => nextDueDoses(input, { ...timing, limit: 2 })).toThrow(/alternativeChoices/u);
+      expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" })).toThrow(/alternativeChoices/u);
+      for (const [branch, total] of [["branch-1", 2], ["branch-2", 4]] as const) {
+        const options = { ...timing, alternativeChoices: { "choice-1": branch } };
+        expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual(twoDays);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: total, unit: "tab" });
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Choose one");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { source: "If fasting, take 1 tablet at 08:00 daily for 2 days otherwise, call clinic", prn: true },
+    { source: "If fasting, take 1 tablet at 08:00 daily for 2 days otherwise: call clinic", prn: true },
+    { source: "If pain persists, take 1 tablet at 08:00 daily for 2 days otherwise, call clinic", prn: true },
+    { source: "ถ้าปวด, รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง นาน 2 วัน มิฉะนั้น, พบแพทย์", prn: true },
+    { source: "If fasting, take 1 tablet at 08:00 daily for 2 days; otherwise, call clinic", prn: true },
+    { source: "Only if fasting, take 1 tablet at 08:00 daily for 2 days otherwise, call clinic", prn: false }
+  ])("keeps a fronted adjunct and later procedural alternative in one medication: $source", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    const previews: Array<{ en: string; th: string }> = [];
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].asNeeded === true).toBe(fixture.prn);
+      expect(Boolean(members[0].predicate)).toBe(!fixture.prn);
+      for (const allowed of [true, false]) {
+        const options = { ...timing, evaluateCondition: () => allowed };
+        expect(nextDueDoses(input, { ...options, limit: 4 })).toEqual(allowed || fixture.prn ? twoDays : []);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: allowed || fixture.prn ? 2 : 0, unit: "tab" });
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).not.toContain("Use the medication");
+      expect(en).not.toContain("Choose one");
+      previews.push({ en, th });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(previews[1]).toEqual(previews[0]); expect(previews[2]).toEqual(previews[0]);
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { source: "Take 1 tablet daily for 7 days; after 7 days, 2 tablets daily for 7 days", frequency: 1, days: 7 },
+    { source: "Take 1 tablet daily for 7 days; after 7 days, take 2 tablets daily for 7 days", frequency: 1, days: 7 },
+    { source: "Take 1 tablet daily for 7 days, after 7 days take 2 tablets daily for 7 days", frequency: 1, days: 7 },
+    { source: "Take 1 tablet daily for 7 days. After 1 week, take 2 tablets BID for 7 days", frequency: 2, days: 7 },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง 7 วัน; หลัง 7 วัน, รับประทาน 2 เม็ด วันละครั้ง 7 วัน", frequency: 1, days: 7 },
+    { source: "Take 1 tablet daily for 7 days; after 7 days, take 2 tablets daily for 3 doses", frequency: 1, days: 3 }
+  ])("keeps the explicitly repeated successor cadence after its fronted civil interval: $source", fixture => {
+    const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses).toHaveLength(2);
+    expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({
+      treatmentStartOffsetDays: 7, frequency: fixture.frequency, period: 1, periodUnit: "d"
+    });
+    expect(parsed.meta.canonical.clauses[1].schedule?.administrationOffsetMinutes).toBeUndefined();
+    const expected = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(start) + (i * 24 + 8) * 3600000).toISOString())
+      .concat(Array.from({ length: fixture.days }, (_, i) => (fixture.frequency === 2 ? [8, 20] : [8])
+        .map(hour => new Date(Date.parse(start) + ((i + 7) * 24 + hour) * 3600000).toISOString())).flat());
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      expect(course.stages.map(stage => stage.administrations[0].amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(nextDueDoses(input, { ...timing, limit: 30 }).map(date => new Date(date).toISOString())).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 14, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 7 + fixture.frequency * fixture.days * 2, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).not.toContain("minutes later each time");
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

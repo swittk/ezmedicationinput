@@ -30,7 +30,7 @@ import {
   SiteCodeLookupRequest,
   TextRange
 } from "../types";
-import { Token } from "../parser-state";
+import { Token, type ParserState } from "../parser-state";
 import { signFeatureStructure } from "./feature-structure";
 import type { HpsgFeatureNode } from "./type-system";
 
@@ -594,6 +594,7 @@ export interface ProbeSummary extends Range {
     coordination: 'conjunction' | 'disjunction' | 'mixed';
   }>;
   clause: CanonicalSigClause;
+  relativeAdministrationInterval?: ParserState["relativeAdministrationInterval"];
 }
 export interface PlannerMetrics {
   lexicalPasses: number;
