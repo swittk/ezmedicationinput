@@ -10702,3 +10702,44 @@ describe("withholding weekday phrase completeness in selected realization", () =
     }
   });
 });
+
+
+describe("complete divided-dose count constituents", () => {
+  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    { base: "Take 600 mg/day", division: "in 3 equal divided doses", frequency: 3, amount: 200, daily: 600 },
+    { base: "Take 600 mg daily", division: "in 3 equal divided doses", frequency: 3, amount: 200, daily: 600 },
+    { base: "Take 1000 mg daily", division: "in 2 equal divided doses", frequency: 2, amount: 500, daily: 1000 },
+    { base: "Take 600 mg daily", division: "in three equal divided doses", frequency: 3, amount: 200, daily: 600 },
+    { base: "Take 600 mg/day", division: "divided into 3 equal doses", frequency: 3, amount: 200, daily: 600 }
+  ])("retains the complete scalar division: $base $division", ({ base, division, frequency, amount, daily }) => {
+    const source = base + " " + division, parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const original = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: amount, unit: "mg" });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency, period: 1, periodUnit: "d" });
+      expect(rows[0].route?.coding?.[0].code).toBe("26643006");
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: daily * 3, unit: "mg" });
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(original);
+    }
+  });
+  it.each(["2-3", "2 to 3", "two to three"])("retains an unresolved ranged division without replacing the medication amount: %s", range => {
+    const source = "Take 600 mg daily in " + range + " divided doses", parsed = parseBatch(source);
+    const reference = parseBatch("Take 600 mg daily").fhir[0];
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const original = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate).toEqual(reference.doseAndRate);
+      expect(rows[0].timing).toEqual(reference.timing);
+      expect(rows[0].route).toEqual(reference.route);
+      expect(formatSig(rows, "long", { locale: "en" }).toLowerCase()).toContain("in " + range + " divided doses");
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 1800, unit: "mg" });
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(original);
+    }
+  });
+});
