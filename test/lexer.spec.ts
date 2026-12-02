@@ -661,3 +661,34 @@ describe("typographic apostrophe lexical equivalence", () => {
     } finally { registerBoundedLexerPack(original); }
   });
 });
+
+describe("registered complete temporal relation lexemes", () => {
+  it.each([
+    ["prior to", "en", "before"], ["PRIOR TO", "en", "before"],
+    ["prior   to", "en", "before"], ["หลังจาก", "th", "after"]
+  ])("retains the complete %s source while selecting %s relation meaning", (surface, locale, canonical) => {
+    const source = surface + " 1 tablet", tokens = lexInput(source, { locale });
+    const relation = tokens[0];
+    expect(relation).toMatchObject({ original: surface, canonical, sourceStart: 0, sourceEnd: surface.length });
+    expect(relation.sourceText).toBe(surface);
+    expect(tokens.slice(1).map(token => token.original)).toEqual(["1", "tablet"]);
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+
+  it.each(["prior medication", "prior, to use"])("retains an incomplete or interrupted relation phrase: %s", source => {
+    const tokens = lexInput(source, { locale: "en" });
+    expect(tokens.some(token => token.canonical === "before")).toBe(false);
+    expect(tokens[0].original).toBe("prior");
+  });
+
+  it("retains the selected provider's canonical head before stock completion", () => {
+    const original = getBoundedLexerPack("en")!;
+    registerBoundedLexerPack({ ...original, apply: tokens => tokens
+      .map(token => token.lower === "prior" ? { ...token, canonical: "clinic-prior" } : token) });
+    try {
+      const tokens = lexInput("prior to use", { locale: "en" });
+      expect(tokens[0]).toMatchObject({ original: "prior", canonical: "clinic-prior" });
+      expect(tokens[1].original).toBe("to");
+    } finally { registerBoundedLexerPack(original); }
+  });
+});

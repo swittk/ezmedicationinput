@@ -1,5 +1,5 @@
 import { isWhitespaceChar } from "../utils/text";
-import { SurfaceToken, SurfaceTokenKind } from "./token-types";
+import { LexKind, SurfaceToken, SurfaceTokenKind, type LexToken } from "./token-types";
 import { splitMedicationScriptRuns } from "./surface-segmenter";
 
 const SEPARATOR_CHARS = new Set([",", ";", "(", ")"]);
@@ -177,4 +177,40 @@ export function scanSurfaceTokens(input: string): SurfaceToken[] {
   }
 
   return tokens;
+}
+
+/** Preserve the complete original source when a registered locale phrase is one lexeme. */
+export function mergeLexicalSourceSpan(
+  tokens: readonly LexToken[],
+  start: number,
+  endInclusive: number,
+  input: string,
+  canonical?: string
+): LexToken {
+  const parts = tokens.slice(start, endInclusive + 1);
+  const first = parts[0];
+  const last = parts[parts.length - 1];
+  const sourceStart = first.sourceStart;
+  const sourceEnd = last.sourceEnd;
+  const sourceText = input.slice(sourceStart, sourceEnd);
+  const surfaceIndices: number[] = [];
+  for (const part of parts) {
+    for (const surfaceIndex of part.surfaceIndices) {
+      if (surfaceIndices.indexOf(surfaceIndex) === -1) {
+        surfaceIndices.push(surfaceIndex);
+      }
+    }
+  }
+  return {
+    original: sourceText,
+    lower: sourceText.toLowerCase(),
+    canonical,
+    index: -1,
+    kind: LexKind.Word,
+    sourceStart,
+    sourceEnd,
+    surfaceIndices,
+    sourceText,
+    derived: true
+  };
 }

@@ -97,6 +97,9 @@
         "before"
       ],
       "localeLexemes": {
+        "en": [
+          { "surface": "prior to", "canonical": "before" }
+        ],
         "th": [
           {
             "surface": "ก่อน",
@@ -137,6 +140,11 @@
         "th": [
           {
             "surface": "หลัง",
+            "canonical": "after",
+            "splitPrefix": true
+          },
+          {
+            "surface": "หลังจาก",
             "canonical": "after",
             "splitPrefix": true
           }

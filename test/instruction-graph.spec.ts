@@ -13433,3 +13433,46 @@ describe("selected dose occurrence in graph-only preview", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("registered before and after alias ownership", () => {
+  it.each([
+    { source: "Shake well prior to 1 drop OD BID", control: "Shake well before 1 drop OD BID",
+      value: 1, relation: AdviceRelation.Before },
+    { source: "Shake well prior to instilling 1 drop OD BID", control: "Shake well before instilling 1 drop OD BID",
+      value: 1, relation: AdviceRelation.Before },
+    { source: "บ้วนปากหลังจาก 2 พัฟ วันละ 2 ครั้ง", control: "บ้วนปากหลัง 2 พัฟ วันละ 2 ครั้ง",
+      value: 2, relation: AdviceRelation.After }
+  ])("keeps the existing complete dose-led/procedural meaning for $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), control = parsePublicSig(fixture.control);
+    const original = JSON.stringify(parsed);
+    for (const [input, counterpart] of [
+      [parsed.meta.canonical.course!, control.meta.canonical.course!],
+      [JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(control.fhir))],
+      [JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(control.fhirNext))]
+    ]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), projection = projectCanonicalCourse(course);
+      const reference = projectCanonicalCourse(importCanonicalCourse(counterpart));
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity.value).toBe(fixture.value);
+      for (const key of ["doseAndRate", "site", "route", "timing"] as const)
+        expect(projection.fhir[0][key]).toEqual(reference.fhir[0][key]);
+      expect(projection.fhir[0].timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.syntax?.instructionGraph?.relations?.some(relation => relation.kind === fixture.relation)).toBe(true);
+      for (const locale of ["en", "th"]) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+          .toBe(formatSig(counterpart, "long", { locale, realizationMode: "normalized" }));
+      }
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits)
+        .toBe(4 * fixture.value);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

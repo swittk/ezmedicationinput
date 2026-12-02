@@ -1,3 +1,4 @@
+import { mergeLexicalSourceSpan as mergeSourceSpan } from "../surface";
 import { englishCompactClockLexeme } from "./en";
 import { findMedicationDateListSpans } from "../../date-interpretation";
 import type { ParseOptions } from "../../types";
@@ -368,40 +369,6 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   { parts: ["วัน", "ละ"], canonical: "daily" }
 ];
 
-function mergeSourceSpan(
-  tokens: readonly LexToken[],
-  start: number,
-  endInclusive: number,
-  input: string,
-  canonical?: string
-): LexToken {
-  const parts = tokens.slice(start, endInclusive + 1);
-  const first = parts[0];
-  const last = parts[parts.length - 1];
-  const sourceStart = first.sourceStart;
-  const sourceEnd = last.sourceEnd;
-  const sourceText = input.slice(sourceStart, sourceEnd);
-  const surfaceIndices: number[] = [];
-  for (const part of parts) {
-    for (const surfaceIndex of part.surfaceIndices) {
-      if (surfaceIndices.indexOf(surfaceIndex) === -1) {
-        surfaceIndices.push(surfaceIndex);
-      }
-    }
-  }
-  return {
-    original: sourceText,
-    lower: sourceText.toLowerCase(),
-    canonical,
-    index: -1,
-    kind: LexKind.Word,
-    sourceStart,
-    sourceEnd,
-    surfaceIndices,
-    sourceText,
-    derived: true
-  };
-}
 
 const THAI_GRAMMAR_PREFIXES = getRelationSplitPrefixes("th");
 
