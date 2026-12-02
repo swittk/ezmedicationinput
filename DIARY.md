@@ -17791,3 +17791,10 @@ Actual corrected-fixture baseline had 8 failures and 7 passes. The final bounded
 The existing registered compound-advice catalog now supplies first-word and last-word resolution of the same nominal definitions. Negative accompaniment uses that shared identity for the current conjunct as well as its predecessor, including article-led and comma-coordinated compounds. Consumed tokens and independent timing boundaries cannot donate the negative relation.
 
 The source-only S18 witnesses were reproduced as five failures with three prior controls passing. All eight then passed; the bounded owner selection has 129 passes, including consumed-compound and independent-event oppositions, and exact project strict passes. Native and fresh parser R5/R6 keep one tablet administration with no positive meal anchor. This completes the supported negative compound-list family at its semantic owners without new phrase aliases or renderer repairs.
+
+
+### PR14 — constrain the complete affirmative meal-advice family
+
+After-food, with-or-after-food and before-food coding now require the same registered administration or ingest predicate as empty-stomach coding. Existing affirmative and elliptical administration meanings keep their positive codes; avoidance and independently typed activities cannot acquire opposite administration coding. This is a three-rule declarative correction with no new phrase grammar.
+
+S21's admitted shared-owner baseline has seven failures and twelve passes. All 287 advice-owner tests and exact project strict now pass. Full public native/fresh R5/R6 avoidance examples were already correct and remain opposing controls. The reported standalone Lie down source is not admitted by the advice parser; its initial exploratory assertion failure is retained, and a valid typed activity directly proves the coding-owner defect. I2 likewise had a residual direct shared-advice mismatch, not a newly broken full public parse. Attribution follows actual evidence rather than unchanged-file or reviewer-title assumptions.

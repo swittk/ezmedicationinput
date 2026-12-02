@@ -216,6 +216,7 @@
         "allOf": [
           {
             "frame": {
+              "predicateSemanticClasses": ["administration", "ingest"],
               "relations": [
                 "after"
               ],
@@ -269,6 +270,7 @@
         "allOf": [
           {
             "frame": {
+              "predicateSemanticClasses": ["administration", "ingest"],
               "relations": [
                 "with",
                 "after"
@@ -323,6 +325,7 @@
         "allOf": [
           {
             "frame": {
+              "predicateSemanticClasses": ["administration", "ingest"],
               "relations": [
                 "before"
               ],

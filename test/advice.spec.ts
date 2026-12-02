@@ -2587,3 +2587,53 @@ describe("negated meal compound ownership boundaries", () => {
     expect(isNegatedEventComplement(tokens, tokens.findIndex(token => token.original === word))).toBe(false);
   });
 });
+
+
+describe("meal advice predicate identity family", () => {
+  const positiveCodes = ["225758001", "311504000", "311500009", "717154004"];
+  const avoidance = ["with", "after", "before"].flatMap(relation =>
+    ["food", "meals"].flatMap(meal => ["", "taking "].map(action => "Avoid " + action + relation + " " + meal)));
+  it.each(avoidance)("keeps %s as avoidance", source => {
+    const rows = parseAdditionalInstructions(source, { start: 0, end: source.length });
+    expect(rows).toHaveLength(1);
+    expect(positiveCodes).not.toContain(rows[0].coding?.code);
+    expect(rows[0].frames[0].predicate.semanticClass).toBe("avoidance");
+    expect(rows[0].text.toLowerCase()).toContain("avoid");
+  });
+  it.each([
+    ["with", "311504000"], ["after", "225758001"], ["before", "311500009"]
+  ])("retains affirmative administration %s food", (relation, code) => {
+    for (const verb of ["", "Take ", "Swallow "]) {
+      const source = verb + relation + " food";
+      const rows = parseAdditionalInstructions(source, { start: 0, end: source.length });
+      expect(rows[0].coding?.code).toBe(code);
+      expect(["administration", "ingest"]).toContain(rows[0].frames[0].predicate.semanticClass);
+    }
+  });
+  it("keeps an independently meal-relative activity as activity", () => {
+    const source = "Lie down after meals";
+    const rows = parseAdditionalInstructions(source, { start: 0, end: source.length });
+    // This standalone source is not admitted by the advice parser. The typed
+    // activity nevertheless must not match an affirmative administration code.
+    expect(rows).toEqual([]);
+    const template = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "225758001")![0];
+    const activity: AdviceFrame = { ...template,
+      predicate: { lemma: "lie down", semanticClass: "activity" } };
+    expect(matchComposedAdviceCodings([activity]).map(definition => definition.coding?.code))
+      .not.toContain("225758001");
+  });
+  it.each(["with", "after", "before"])("preserves independent avoidance %s food across public views", relation => {
+    const parsed = parsePublicSig("Take 1 tablet daily; avoid taking " + relation + " food");
+    for (const input of [parsed.meta.canonical.course,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(new RegExp("avoid.*" + relation + ".*food", "i"));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
