@@ -13400,3 +13400,36 @@ describe("cross-locale emitted action coverage", () => {
     expect(JSON.stringify(input)).toBe(original);
   });
 });
+
+
+describe("selected dose occurrence in graph-only preview", () => {
+  it.each([
+    ["1 tablet", { value: 1, unit: "tab" }],
+    ["2 tablets", { value: 2, unit: "tab" }],
+    ["1-2 tablets", { range: { low: 1, high: 2 }, unit: "tab" }]
+  ] as const)("retains the administration beside an equal-valued prohibited Amount: %s", (quantity, expected) => {
+    const source = quantity + "; do not chew " + quantity;
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses[0].dose).toMatchObject(expected);
+    expect(parsed.meta.canonical.clauses[0].instructionGraph?.primaryOwnership?.dose).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/^Use [0-9]/u);
+      expect(en).toContain("Do not chew");
+      expect(en.split(".")[0]).toMatch(/tablet/u);
+      expect(th).toMatch(/^ใช้ครั้งละ/u);
+      expect(th).toContain("ห้ามเคี้ยว");
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      if ("range" in expected) expect(row.doseAndRate?.[0].doseRange).toMatchObject({
+        low: { value: expected.range.low, unit: expected.unit },
+        high: { value: expected.range.high, unit: expected.unit }
+      });
+      else expect(row.doseAndRate?.[0].doseQuantity).toMatchObject(expected);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

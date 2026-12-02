@@ -13,6 +13,7 @@ import { getMedicationInstructionAction, resolveMedicationInstructionActionForMe
 import { quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition } from "./instruction-graph";
+import { primaryDoseAmountOwner, quantityCoveredByDose } from "./instruction-graph-ownership";
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
@@ -552,16 +553,10 @@ export function richGraphAdministrationTail(
 }
 
 export function instructionGraphMatchesDose(clause: CanonicalSigClause): boolean {
-  return !clause.dose || Boolean(clause.instructionGraph?.actions.some((action) =>
-    action.args.some((arg) =>
-      arg.role === AdviceArgumentRole.Amount &&
-      arg.quantity?.value === clause.dose?.value &&
-      arg.quantity?.range?.low === clause.dose?.range?.low &&
-      arg.quantity?.range?.high === clause.dose?.range?.high &&
-      arg.quantity?.unit === clause.dose?.unit &&
-      arg.quantity?.comparator === clause.dose?.comparator
-    )
-  ));
+  if (!clause.dose) return true;
+  const graph = clause.instructionGraph;
+  const owner = graph && primaryDoseAmountOwner(graph, clause);
+  return Boolean(owner && quantityCoveredByDose(owner.argument, clause.dose));
 }
 
 export function instructionGraphActionHasSequenceSuccessor(
