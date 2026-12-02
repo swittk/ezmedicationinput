@@ -1214,7 +1214,8 @@ function preferredRinseRole(relation: AdviceRelation | undefined): AdviceArgumen
   if (relation === undefined) return undefined;
   return relationHasGrammarFeature(relation, "rinseTimeComplement")
     ? AdviceArgumentRole.Time
-    : AdviceArgumentRole.Substance;
+    : relationHasSemanticClass(relation, "temporal")
+      ? AdviceArgumentRole.Result : AdviceArgumentRole.Substance;
 }
 
 interface ActionArgumentParseContext {
@@ -1343,15 +1344,20 @@ const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     relIndex >= 0 ? relIndex : segmentEnd, input, AdviceArgumentRole.Container, options));
   let semanticEnd: number | undefined;
   if (relIndex >= 0) {
-    let activityEnd = segmentEnd;
-    for (let index = relIndex + 1; index < segmentEnd; index += 1) {
+    let activityEnd = c.relationTargetEnd;
+    for (let index = relIndex + 1; index < activityEnd; index += 1) {
       const current = key(parts[index]);
       if (ACTION_COORDINATION_CONNECTORS.has(current) && index > relIndex + 1) {
         activityEnd = index; semanticEnd = index; break;
       }
     }
-    pushArgument(args, argumentFromParts(
-      parts, relIndex + 1, activityEnd, input, AdviceArgumentRole.Activity, options));
+    const target = argumentFromParts(parts, relIndex + 1, activityEnd, input,
+      c.relation === AdviceRelation.Until ? AdviceArgumentRole.Result : AdviceArgumentRole.Activity, options);
+    if (target && relationHasSemanticClass(c.relation, "temporal")) {
+      target.relation = c.relation;
+      target.span = rangeFor(parts, relIndex + 1, activityEnd, c.offset);
+    }
+    pushArgument(args, target);
   }
   return { args, semanticEnd };
 };
@@ -1905,10 +1911,18 @@ const RESULT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { definition, parts, argumentStart, segmentEnd, input, options } = c;
   // A temporal result boundary is its own typed daughter. "Until finished"
   // must not become an opaque Object containing the word "until".
-  const resultStart = c.relIndex >= argumentStart && c.relation === AdviceRelation.Until
-    ? c.relIndex + 1 : argumentStart;
+  const governedResult = c.relIndex >= argumentStart && c.relation === AdviceRelation.Until;
+  const resultStart = governedResult ? c.relIndex + 1 : argumentStart;
+  const resultEnd = governedResult ? c.relationTargetEnd : segmentEnd;
   const resultIndex = configuredConceptIndex(
-    parts, resultStart, segmentEnd, definition.argumentParserConfig?.primaryConcepts);
+    parts, resultStart, resultEnd, definition.argumentParserConfig?.primaryConcepts);
+  const retainResultGovernor = (argument: AdviceArgument | undefined): AdviceArgument | undefined => {
+    if (argument && governedResult) {
+      argument.relation = c.relation;
+      argument.span = rangeFor(parts, resultStart, resultEnd, c.offset);
+    }
+    return argument;
+  };
   if (resultIndex < 0 && definition.applicationVerb) {
     // A licensed application predicate can select a Manner and Site instead
     // of a Result. The same action family still selects an explicit Result
@@ -1956,9 +1970,9 @@ const RESULT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (resultIndex < 0) {
     // A quantified Duration and an explicit medication target are separate
     // valence daughters; neither is an opaque procedural Result.
-    const args = c.duration?.quantity ? [c.duration] : parsedArgs(argumentFromParts(
-      parts, resultStart, segmentEnd, input, AdviceArgumentRole.Result, options
-    ));
+    const args = c.duration?.quantity ? [c.duration] : parsedArgs(retainResultGovernor(argumentFromParts(
+      parts, resultStart, resultEnd, input, AdviceArgumentRole.Result, options
+    )));
     if (definition.semanticClass === "course" && c.duration?.span) {
       const durationStart = partIndexForAbsoluteSourceStart(parts, c.duration.span.start, c.offset);
       if (durationStart !== undefined && durationStart > argumentStart)
@@ -1967,7 +1981,8 @@ const RESULT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     return { args };
   }
   const part = parts[resultIndex];
-  return { args: parsedArgs(internalArgument(key(part), part.sourceText ?? part.original, options)) };
+  return { args: parsedArgs(retainResultGovernor(
+    internalArgument(key(part), part.sourceText ?? part.original, options))) };
 };
 const SITE_ARGUMENT_PARSER: ActionArgumentParser = (c) => ({
   args: parsedArgs(argumentFromParts(
@@ -2018,7 +2033,9 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       input, role, options);
     if (target?.role === AdviceArgumentRole.Site && relationHasSemanticClass(relation, "locative"))
       target.relation = relation;
-    if (target?.role === AdviceArgumentRole.Activity && relationHasGrammarFeature(relation, "activityFallback")) {
+    if (target && (target.role === AdviceArgumentRole.Activity &&
+        relationHasGrammarFeature(relation, "activityFallback") ||
+        target.role === AdviceArgumentRole.Result && relationHasSemanticClass(relation, "temporal"))) {
       target.relation = relation;
       target.span = rangeFor(parts, relIndex + 1, Math.min(c.relationTargetEnd, semanticEnd), c.offset);
     }
@@ -2413,14 +2430,13 @@ function buildActionFrame(
       pushArgument(args, time);
     }
   }
-  const materialAttached = args.some((arg) =>
-    arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material
-  );
   const coordinatedActivities = relationTimes && relationTimes.length > 1 &&
     relationTimes.every(arg => arg.role === AdviceArgumentRole.Activity && arg.relation) &&
     relationTimes.some(arg => arg.relation !== relationTimes[0].relation);
+  // Each later temporal daughter retains its own governor. It cannot replace
+  // the relation already selected for the head's first complement.
   const frameRelation = coordinatedActivities || parsed.tailRelationIndex === relIndex ? undefined
-    : relation && materialAttached ? relation : secondaryActivityRelation ?? relation;
+    : relation ?? secondaryActivityRelation;
   if (definition.argumentParser === "preposed-duration" &&
       !args.some((arg) => arg.role === AdviceArgumentRole.Duration)) {
     return undefined;

@@ -13571,3 +13571,86 @@ describe("selected instruction-row source completeness", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("selected procedural result governors", () => {
+  it.each([
+    { source: "Apply to skin BID; do not rinse or wash until dry", count: 2 },
+    { source: "Apply to skin BID; do not wash or rinse until dry", count: 2 },
+    { source: "Apply to skin BID; do not wash until dry", count: 1 },
+    { source: "Apply to skin BID; do not touch or rub until dry", count: 2 }
+  ])("keeps the complete Until result on every selected daughter: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    const control = parsePublicSig("Apply to skin BID");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const warnings = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? [])).filter(action => action.polarity === AdvicePolarity.Negate);
+      expect(warnings).toHaveLength(fixture.count);
+      for (const warning of warnings) {
+        expect.soft(warning.args.find(arg => arg.role === AdviceArgumentRole.Result))
+          .toMatchObject({ text: "dry", relation: AdviceRelation.Until });
+        expect.soft(warning.args.some(arg => arg.role === AdviceArgumentRole.Substance)).toBe(false);
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en.match(/until dry/gu)).toHaveLength(fixture.count);
+      expect.soft(th.match(/จนกว่า/gu)).toHaveLength(fixture.count);
+      expect.soft(en).not.toContain("with dry");
+      expect.soft(th).not.toContain("ด้วยdry");
+      const projected = projectCanonicalCourse(course).fhir[0];
+      for (const key of ["doseAndRate", "method", "site", "route", "timing"] as const)
+        expect(projected[key]).toEqual(control.fhir[0][key]);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { tail: "shake well until uniform suspension forms before use",
+      lemma: "shake", result: "uniform suspension forms", relation: AdviceRelation.Before, en: "before use", th: "ก่อนใช้" },
+    { tail: "shake well until uniform suspension forms after use",
+      lemma: "shake", result: "uniform suspension forms", relation: AdviceRelation.After, en: "after use", th: "หลังใช้" },
+    { tail: "rub until dry before use",
+      lemma: "rub", result: "dry", relation: AdviceRelation.Before, en: "before use", th: "ก่อนใช้" },
+    { tail: "rinse until clear before use",
+      lemma: "rinse", result: "clear", relation: AdviceRelation.Before, en: "before use", th: "ก่อนใช้" }
+  ])("bounds the criterion before an independent later governor: $tail", fixture => {
+    const source = "Take 10 mL BID; " + fixture.tail;
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const action = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? [])).find(frame => frame.predicate.lemma === fixture.lemma)!;
+      const criterion = action.args.find(arg => arg.role === AdviceArgumentRole.Result);
+      expect.soft(criterion).toMatchObject({ text: fixture.result, relation: AdviceRelation.Until });
+      const event = action.args.find(arg => arg.role === AdviceArgumentRole.Activity);
+      expect.soft(event).toMatchObject({ text: "use", relation: fixture.relation });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en.match(new RegExp("until " + fixture.result, "gu"))).toHaveLength(1);
+      expect.soft(en.split(fixture.en).length - 1).toBe(1);
+      expect.soft(th.match(/จนกว่า/gu)).toHaveLength(1);
+      expect.soft(th.split(fixture.th).length - 1).toBe(1);
+      expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(40);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps a physical formation Result separate from its independent event", () => {
+    const action = parseInstructionActions("Rub to foam before use")[0];
+    expect(action.args.find(arg => arg.role === AdviceArgumentRole.Result)?.normalized).toBe("foam");
+    expect(realizeInstructionAction(action, "en")).toBe("Rub to form foam before use");
+    expect(realizeInstructionAction(action, "en")).not.toContain("until");
+  });
+});
