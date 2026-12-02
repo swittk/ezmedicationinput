@@ -13270,3 +13270,66 @@ describe("selected structural coverage of opaque residuals", () => {
     }
   });
 });
+
+describe("selected opaque warning qualifier ownership", () => {
+  const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+  it.each([
+    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if dizzy", next: "wash hands" },
+    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery unless dizzy", next: "wash hands" },
+    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if amber signal", next: "wash hands" },
+    { dose: "รับประทาน 1 เม็ด วันละครั้ง", warning: "ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักรถ้าเวียนศีรษะ", next: "ล้างมือ" }
+  ])("retains the complete unresolved warning and qualifier: $warning", fixture => {
+    const source = `${fixture.dose}; ${fixture.warning}; ${fixture.next}`;
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses[0].asNeeded).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].asNeeded).toBeUndefined();
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
+      expect(graph.relations?.some(relation => relation.kind === "if" || relation.kind === "unless")).not.toBe(true);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(rows[0].additionalInstruction?.filter(row => row.text?.replace(/[.!?]+$/u, "") === fixture.warning)).toHaveLength(1);
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview.split(fixture.warning)).toHaveLength(2);
+      }
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("preserves a medication's independently authored PRN before the opaque warning", () => {
+    const warning = "Do not drive, drink alcohol or operate machinery";
+    const parsed = parsePublicSig(`Take 1 tablet daily as needed for pain; ${warning}; wash hands`);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.asNeeded).toBeTruthy();
+      expect(member.syntax?.instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual([warning]);
+    }
+  });
+
+  it("keeps a separately delimited conditional procedure outside the opaque warning", () => {
+    const warning = "Do not drive, drink alcohol or operate machinery";
+    const parsed = parsePublicSig(`Take 1 tablet daily; ${warning}; wash hands if dizzy`);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0], graph = member.syntax!.instructionGraph!;
+      expect(member.asNeeded).toBeUndefined();
+      expect(graph.opaqueSpans?.map(span => span.text)).toEqual([warning]);
+      expect(graph.relations?.some(relation => relation.kind === "if" &&
+        graph.actions[relation.toActionIndex].predicate.lemma === "wash")).toBe(true);
+    }
+  });
+});

@@ -3331,9 +3331,13 @@ export function parseInstructionActionProgram(
             ? internalArgument(tailText, tailText, options) ??
               resolveAdviceNominalArgument(normalizeActionSurface(tailText), tailText) : undefined;
           if (unresolvedObject && !ownsAmount && !nominalTail) {
+            // A typed action stops before its conditional daughter. The opaque
+            // group instead retains that whole already-bounded constituent;
+            // its unresolved qualifier cannot attach to the standing dose.
+            const opaqueEnd = baseOffset + parts[end - 1].sourceEnd;
             (opaqueSpans ??= []).push({
-              start: pendingOpaque.start, end: frame.span.end,
-              text: sourceText.slice(pendingOpaque.start - baseOffset, frame.span.end - baseOffset)
+              start: pendingOpaque.start, end: opaqueEnd,
+              text: sourceText.slice(pendingOpaque.start - baseOffset, opaqueEnd - baseOffset)
             });
             frames.length = pendingOpaque.firstFrame;
             sequenceIndex = frames.length;
