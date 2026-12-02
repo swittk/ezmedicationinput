@@ -12953,3 +12953,131 @@ describe("finite instructions after a selected Without activity", () => {
     expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Activity)?.text).toBe("eating");
   });
 });
+
+describe("shared registered temporal directive complements", () => {
+  it.each([
+    { source: "Take 1 tablet daily; do not eat or drink after taking", count: 2,
+      role: AdviceArgumentRole.Activity, relation: AdviceRelation.After, normalized: "taking medication",
+      en: "after taking medication", th: "หลังการรับประทานยา" },
+    { source: "Take 1 tablet daily; do not eat, drink, or lie down after taking", count: 3, locale: "en",
+      role: AdviceArgumentRole.Activity, relation: AdviceRelation.After, normalized: "taking medication",
+      en: "after taking medication", th: "หลังการรับประทานยา" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทานอาหารหรือดื่มน้ำหลังรับประทานยา", count: 2,
+      role: AdviceArgumentRole.Activity, relation: AdviceRelation.After, normalized: "taking medication",
+      en: "after taking medication", th: "หลังการรับประทานยา" },
+    { source: "Take 1 tablet daily; do not eat or drink before bedtime", count: 2,
+      role: AdviceArgumentRole.Time, relation: AdviceRelation.Before, normalized: "HS",
+      en: "before sleep", th: "ก่อนนอน" },
+    { source: "Take 1 tablet daily; should not eat or drink before meals", count: 2, modality: AdviceModality.Should,
+      role: AdviceArgumentRole.Time, relation: AdviceRelation.Before, normalized: "C",
+      en: "before food", th: "ก่อนอาหาร" },
+    { source: "Take 1 tablet daily; do not eat or drink after meals", count: 2,
+      role: AdviceArgumentRole.Time, relation: AdviceRelation.After, normalized: "C",
+      en: "after food", th: "หลังอาหาร" },
+    { source: "Take 1 tablet daily; do not eat or drink with meals", count: 2,
+      role: AdviceArgumentRole.Time, relation: AdviceRelation.With, normalized: "C",
+      en: "with food", th: "พร้อมอาหาร" },
+    { source: "Take 1 tablet daily; do not chew or swallow until dissolved", count: 2,
+      role: AdviceArgumentRole.Result, relation: AdviceRelation.Until, normalized: "dissolved",
+      en: "until dissolved", th: "จนกว่า" }
+  ])("retains complete selected relation and target for every daughter: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source, fixture.locale ? { locale: fixture.locale } : undefined);
+    const saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const administrations = course.stages.flatMap(stage => stage.administrations);
+      const warnings = administrations.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .filter(action => action.polarity === AdvicePolarity.Negate);
+      expect(warnings).toHaveLength(fixture.count);
+      for (const warning of warnings) {
+        expect(warning.modality).toBe(fixture.modality);
+        const target = warning.args.find(arg => arg.role === fixture.role);
+        expect(target?.normalized).toBe(fixture.normalized);
+        expect(target?.relation ?? warning.relation).toBe(fixture.relation);
+      }
+      expect(administrations.find(member => member.amounts?.length)?.amounts?.[0].quantity)
+        .toMatchObject({ value: 1, unit: "tab" });
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect.soft(text.split(fixture[locale]).length - 1).toBe(fixture.count);
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("retains the same selected Result governor on an uncoordinated warning", () => {
+    const parsed = parsePublicSig("Take 1 tablet daily; do not swallow until dissolved");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const action = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? [])).find(frame => frame.predicate.lemma === "swallow")!;
+      expect(action.args.find(arg => arg.role === AdviceArgumentRole.Result))
+        .toMatchObject({ relation: AdviceRelation.Until, normalized: "dissolved" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("Do not swallow until dissolved");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/ห้ามกลืน\s*จนกว่า\s*ละลายหมด/u);
+    }
+  });
+
+  it("keeps positive temporal Results and physical formation Results distinct", () => {
+    const temporal = parseInstructionActions("Swallow until dissolved")[0];
+    expect(realizeInstructionAction(temporal, "en")).toBe("Swallow until dissolved");
+    expect(realizeInstructionAction(temporal, "th")).toMatch(/กลืน\s*จนกว่า\s*ละลายหมด/u);
+    const physical = parseInstructionActions("Rub to foam")[0];
+    expect(physical.args.find(arg => arg.role === AdviceArgumentRole.Result)?.normalized).toBe("foam");
+    expect(realizeInstructionAction(physical, "en")).toBe("Rub to form foam");
+    expect(realizeInstructionAction(physical, "en")).not.toContain("until");
+  });
+
+  it("keeps a bare Duration distinct from its following Activity relation", () => {
+    const source = "Take 1 tablet daily; do not eat or lie down 30 minutes after taking";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const actions = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? [])).filter(action => action.polarity === AdvicePolarity.Negate);
+      expect(actions).toHaveLength(2);
+      for (const action of actions) {
+        const duration = action.args.find(arg => arg.role === AdviceArgumentRole.Duration);
+        expect(duration?.quantity).toEqual({ value: 30, unit: "min" });
+        expect(duration?.relation).toBeUndefined();
+        const activity = action.args.find(arg => arg.role === AdviceArgumentRole.Activity);
+        expect(activity?.normalized).toBe("taking medication");
+        expect(activity?.relation ?? action.relation).toBe(AdviceRelation.After);
+      }
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })
+        .match(/for 30 minutes after taking medication/gu)).toHaveLength(2);
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })
+        .match(/เป็นเวลา\s*30 นาทีหลังการรับประทานยา/gu)).toHaveLength(2);
+    }
+  });
+
+  it("preserves explicit local event scope and explicit right-directive boundaries", () => {
+    const source = "Take 1 tablet daily; do not eat before breakfast, drink, or lie down after taking";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const actions = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? [])).filter(action => action.polarity === AdvicePolarity.Negate);
+      expect(actions).toHaveLength(3);
+      expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Time))
+        .toMatchObject({ relation: AdviceRelation.Before, normalized: "CM" });
+      expect(actions[0].args.some(arg => arg.role === AdviceArgumentRole.Activity)).toBe(false);
+      for (const action of actions.slice(1)) {
+        const activity = action.args.find(arg => arg.role === AdviceArgumentRole.Activity);
+        expect(activity?.normalized).toBe("taking medication");
+        expect(activity?.relation ?? action.relation).toBe(AdviceRelation.After);
+      }
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })
+        .match(/after taking medication/gu)).toHaveLength(2);
+    }
+    const explicit = parseInstructionActions("Do not eat or do not drink after taking");
+    expect(explicit[0].args.some(arg => arg.role === AdviceArgumentRole.Activity)).toBe(false);
+    expect(explicit[1].args.find(arg => arg.role === AdviceArgumentRole.Activity))
+      .toMatchObject({ relation: AdviceRelation.After, normalized: "taking medication" });
+  });
+});

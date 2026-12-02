@@ -1330,7 +1330,9 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           AdviceArgumentRole.Substance, options) : undefined;
     const argument = accompanyingQuantity?.quantity ? accompanyingQuantity : complement;
     if (argument && (accompaniment || argument.role === AdviceArgumentRole.Time &&
-        relationHasGrammarFeature(relation, "timeComplement"))) argument.relation = relation;
+        relationHasGrammarFeature(relation, "timeComplement") ||
+        (argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Result) &&
+          relationHasSemanticClass(relation, "temporal"))) argument.relation = relation;
     pushArgument(args, argument);
   }
   return { args, semanticEnd };

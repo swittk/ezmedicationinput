@@ -1,5 +1,5 @@
 import { inferMedicationLocale } from "../locale-detection";
-import { relationHasSemanticClass } from "../relation-terminology";
+import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import {
   medicationGuardLeadLexeme, medicationConditionAtomLexeme, conditionSourceLexemes, conditionNegationPrefixLength,
   medicationGuardClauseBoundary, medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures
@@ -549,8 +549,8 @@ function directiveTemporalArgument(argument: AdviceArgument, frame: AdviceFrame)
 
 /**
  * The existing typed coordination owns one directive's polarity and modality.
- * A trailing Duration and its temporal companions qualify every daughter of
- * that selected group. Explicit local temporal scope remains local; material
+ * A trailing temporal qualification applies to every daughter of that selected
+ * group. Explicit local temporal scope remains local; material
  * and Amount arguments never become shared temporal qualifications.
  */
 export function composeCoordinatedActionDirective(
@@ -564,8 +564,16 @@ export function composeCoordinatedActionDirective(
     return right;
   const scopedRight: AdviceFrame = { ...right, polarity: AdvicePolarity.Negate,
     polaritySource: "shared", force: AdviceForce.Warning, modality: right.modality ?? left.modality };
-  if (right.args.some(argument => argument.role === AdviceArgumentRole.Duration)) {
-    const qualification = right.args.filter(argument => directiveTemporalArgument(argument, right));
+  const qualification = right.args.filter(argument => directiveTemporalArgument(argument, right))
+    .map(argument => {
+      // A copied temporal target keeps the governor owned by its source frame.
+      // A bare Duration has its own default, not the following event's relation.
+      const inherited = !argument.relation && argument.role !== AdviceArgumentRole.Duration &&
+        (relationHasSemanticClass(right.relation, "temporal") ||
+          argument.role === AdviceArgumentRole.Time && relationHasGrammarFeature(right.relation, "timeComplement"));
+      return inherited ? { ...argument, relation: right.relation } : argument;
+    });
+  if (qualification.length) {
     const groupStart = sharedNegativeActionGroupStart(frames)!;
     for (let index = groupStart; index < frames.length; index++) {
       const daughter = frames[index];
