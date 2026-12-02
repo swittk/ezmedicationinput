@@ -364,7 +364,8 @@ export function quantityOnlyInstructionArgument(arg: AdviceArgument | undefined)
  * argument separately; its source text cannot override the current quantity. */
 export function instructionArgumentNeedsAuthoredDirections(arg: AdviceArgument, locale: string): boolean {
   const nominal = arg.role === AdviceArgumentRole.Destination || arg.role === AdviceArgumentRole.Substance ||
-    arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Material;
+    arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Material ||
+    arg.role === AdviceArgumentRole.Container;
   return nominal && arg.quantity !== undefined &&
     (arg.quantity.value !== undefined || arg.quantity.range?.low !== undefined || arg.quantity.range?.high !== undefined) &&
     arg.normalized === undefined && !localizedValue(arg.i18n, locale) && !quantityOnlyInstructionArgument(arg);

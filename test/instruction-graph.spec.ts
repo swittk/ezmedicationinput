@@ -5665,6 +5665,36 @@ describe("round74 independent material and time owners", () => {
     return [[row], r6, fresh(toFhirR5Dosages(r6))] as const;
   };
 
+  it.each([false, true])("keeps measured mixing container wording with separate noun=%s", separateNoun => {
+    const container: AdviceFrame["args"][number] = {
+      role: AdviceArgumentRole.Container, relation: AdviceRelation.In,
+      text: "a 100 mL bottle", quantity: { value: 100, unit: "mL" },
+      ...(separateNoun ? { normalized: "bottle" } : {})
+    };
+    const frame: AdviceFrame = { ...fresh(parseInstructionActions("Mix the tablet")[0]), sourceText: "",
+      args: [{ role: AdviceArgumentRole.Theme, text: "the tablet" }, container] };
+    for (const input of views(frame)) {
+      const before = JSON.stringify(input);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const [current, original] = text.split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ");
+        expect(current.match(/[0-9]+/gu)).toEqual(["100"]);
+        expect(current).toContain(locale === "en" ? "100 mL" : "100 มิลลิลิตร");
+        if (separateNoun) {
+          expect(original).toBeUndefined();
+          expect(current).toContain("bottle");
+        } else {
+          expect(original).toBe("a 100 mL bottle.");
+          expect(current).not.toContain("bottle");
+        }
+      }
+      const rows = Array.isArray(input) ? input : toFhirR5Dosages(input);
+      expect(parseInstructionGraphExtension(rows[0].extension)?.actions[0].args
+        .find(argument => argument.role === AdviceArgumentRole.Container)).toMatchObject(container);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it.each(["Dilute", "Mix"])("separates opaque measured material from current quantities for %s", action => {
     const frame: AdviceFrame = { ...fresh(parseInstructionActions(action + " with water")[0]), sourceText: "",
       args: [{ role: AdviceArgumentRole.Material, relation: AdviceRelation.With,
