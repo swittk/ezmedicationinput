@@ -532,9 +532,12 @@ class EvidenceContext {
         if (!left || action.span.end > left.span.end) left = action;
       } else if (action.span.start >= range.end && (!right || action.span.start < right.span.start)) right = action;
     }
-    if (!left || !frameActionDefinition(left, this.options)?.procedural ||
-        Math.max(0, range.start - left.span.end) > 2) return false;
-    if (right && Math.max(0, right.span.start - range.end) <= 2) return true;
+    if (!left || Math.max(0, range.start - left.span.end) > 2) return false;
+    const procedural = frameActionDefinition(left, this.options)?.procedural;
+    if (right && Math.max(0, right.span.start - range.end) <= 2) return Boolean(procedural ||
+      left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate &&
+        right.polaritySource === "shared");
+    if (!procedural) return false;
     const doseStart = this.tokens.findIndex(token => token.sourceStart >= range.end);
     return doseStart >= 0 && this.tokens[doseStart].sourceStart - range.end <= 2 &&
       unownedDoseLexicalEnd(this, this.allActions, doseStart) !== undefined;

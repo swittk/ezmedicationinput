@@ -2987,26 +2987,42 @@ function actionListCoordination(
   // sufficient to inherit the previous prohibition.
   if (bridge.length && bridge.indexOf(",") < 0) return "unknown";
 
-  // Bounded lookahead inside the existing local list. A final connector
-  // immediately after a complete bare action retains that known daughter's
-  // polarity even when the following content stays opaque. It does not type
-  // an unknown action or borrow a conjunction from the known action's object.
+  // Bounded lookahead inside the existing local list. Registered action
+  // daughters and a direct object's final clause comma retain the known
+  // prohibition before an opaque tail. Argument relations and internal
+  // nominal commas keep their conjunction at the object owner.
   const end = Math.min(parts.length, actionStart + 24);
-  let bareHead = true;
+  let bareHead = true, directObject = true, afterComma = false;
   for (let cursor = actionHeadEnd; cursor < end; cursor += 1) {
     const token = key(parts[cursor]);
-    if (/^[;.!?]$/u.test(token) || ACTION_SEQUENCE_MARKERS.has(token)) break;
+    if (/^[;.!?:]$/u.test(token) || ACTION_SEQUENCE_MARKERS.has(token) ||
+        relationHasGrammarFeature(resolveActionRelationSurface(token), "conditionalTail")) break;
+    if (token === ",") { afterComma = true; continue; }
     if (!ACTION_COORDINATION_CONNECTORS.has(token)) {
-      if (token !== ",") bareHead = false;
+      if (prefixedActionAt(parts, cursor, options)) break;
+      const head = bareHead || afterComma ? actionMatchAt(parts, cursor, options) : undefined;
+      if (head) {
+        // A further registered action is another daughter of this same list,
+        // not an object word that removes the previous daughter's license.
+        cursor += head.length - 1;
+        bareHead = directObject = true;
+      } else {
+        // An accompaniment or an internal nominal comma owns its following
+        // conjunction. A single direct object may instead close before , AND/OR.
+        if (afterComma || actionArgumentRelation(token)) directObject = false;
+        bareHead = false;
+      }
+      afterComma = false;
       continue;
     }
     let daughter = cursor + 1;
     while (daughter < end && key(parts[daughter]) === ",") daughter += 1;
-    if (daughter >= end || /^[;.!?]$/u.test(key(parts[daughter])) ||
+    if (daughter >= end || /^[;.!?:]$/u.test(key(parts[daughter])) ||
         ACTION_SEQUENCE_MARKERS.has(key(parts[daughter])) || prefixedActionAt(parts, daughter, options)) continue;
-    if (bareHead || actionMatchAt(parts, daughter, options)) {
+    if (bareHead || directObject && afterComma || actionMatchAt(parts, daughter, options)) {
       return coordinationConnectorKind(token);
     }
+    directObject = afterComma = false;
   }
   return "unknown";
 }

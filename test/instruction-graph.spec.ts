@@ -12299,3 +12299,69 @@ describe("registered compact negative directive prefixes", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("complete warning action lists before opaque tails", () => {
+  it.each([
+    { warning: "Do not crush, chew, cut, or break.", known: ["crush", "chew", "cut"], opaque: "break" },
+    { warning: "Do not crush, chew, open, and break.", known: ["crush", "chew", "open"], opaque: "break" },
+    { warning: "Do not crush, chew, open, dissolve, or break.", known: ["crush", "chew", "open", "dissolve"], opaque: "break" },
+    { warning: "ห้ามบด เคี้ยว กลืน หรือหัก", known: ["crush", "chew", "swallow"], opaque: "หัก" },
+    { warning: "Do not drive, drink alcohol, or operate machinery.", known: ["drive", "drink"], opaque: "operate machinery" },
+    { warning: "Do not crush, chew the tablet, or break.", known: ["crush", "chew"], opaque: "break" },
+    { warning: "Do not crush, chew the tablet, open the capsule, or break.", known: ["crush", "chew", "open"], opaque: "break" },
+    { warning: "Do not crush, chew it, or break it.", known: ["crush", "chew"], opaque: "break it" },
+    { warning: "Do not take with milk, drink alcohol, or operate machinery.", known: ["take", "drink"], opaque: "operate machinery" }
+  ])("retains every selected prohibition and authored tail: $warning", fixture => {
+    const source = "Take 1 tablet daily. " + fixture.warning;
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    expect(resolvePublicAction("break")).toBeUndefined();
+    expect(resolvePublicAction("operate")).toBeUndefined();
+    for (const row of [...parsed.fhir, ...toFhirR5Dosages(parsed.fhirNext)]) expect(
+      row.additionalInstruction?.flatMap(item => item.coding?.map(coding => coding.code) ?? []) ?? []
+    ).not.toContain("418991002");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1]);
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      for (const lemma of fixture.known) expect(actions.filter(action => action.predicate.lemma === lemma))
+        .toContainEqual(expect.objectContaining({ polarity: AdvicePolarity.Negate }));
+      expect(actions.some(action => action.predicate.lemma === "break" || action.predicate.lemma === "operate")).toBe(false);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain(fixture.opaque);
+      expect(th).toContain(fixture.opaque);
+      if (fixture.known.includes("chew")) {
+        expect(en).toMatch(/do not chew/iu);
+        expect(th).toContain("ห้ามเคี้ยว");
+      }
+      if (fixture.known.includes("drink")) {
+        expect(en).toMatch(/do not drink|avoid alcoholic/iu);
+        expect(en).not.toMatch(/(?:^|[.;])\s*Drink alcohol/iu);
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    "Do not crush, chew with water, milk, or juice.",
+    "Do not crush, chew water, milk, or juice.",
+    "Do not crush, chew, should open, or break.",
+    "Do not crush, chew : open, or break."
+  ])("keeps internal object lists and explicit directives separate: %s", source => {
+    const actions = parseInstructionActions(source);
+    expect(actions.find(action => action.predicate.lemma === "crush")?.polarity).toBe(AdvicePolarity.Negate);
+    expect(actions.find(action => action.predicate.lemma === "chew")).toBeDefined();
+    expect(actions.find(action => action.predicate.lemma === "chew")?.polarity).not.toBe(AdvicePolarity.Negate);
+  });
+
+  it.each([
+    "Do not crush, chew, open, or dissolve.",
+    "Do not crush, chew, cut, or swallow."
+  ])("keeps the existing all-known list prohibition: %s", source => {
+    for (const action of parseInstructionActions(source)) expect(action.polarity).toBe(AdvicePolarity.Negate);
+  });
+});
