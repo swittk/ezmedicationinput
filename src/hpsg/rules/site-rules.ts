@@ -1,4 +1,4 @@
-import { monthlyOrdinalWeekdayParts } from "./timing-rules";
+import { monthlyOrdinalWeekdayParts, eventOffsetQuantityAt } from "./timing-rules";
 import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
@@ -41,6 +41,7 @@ import {
   BODY_SITE_POSTPOSITIVE_MODIFIERS,
   BODY_SITE_FEATURE_SCORE_BONUS,
   DURATION_LEAD_TOKENS,
+  DURATION_ARGUMENT_LEAD_TOKENS,
   DOSE_COMPARATOR_PREFIXES,
   doseComparatorNumberAt,
   EVENT_ARTICLE_TOKENS,
@@ -243,7 +244,7 @@ function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMar
     BODY_SITE_POSTPOSITIVE_MODIFIERS.has(lower) && isMedicationGuardMarker(context, token.index) ||
     PRN_LEADS.has(lower) ||
     PRN_STANDALONE_REASON_LEADS.has(lower) ||
-    DURATION_LEAD_TOKENS.has(lower) ||
+    (DURATION_LEAD_TOKENS.has(lower) || DURATION_ARGUMENT_LEAD_TOKENS.has(lower)) ||
     SITE_TRAILING_INSTRUCTION_WORDS.has(lower) ||
     (!allowRelativeMarker && SITE_RELATIVE_MARKERS.has(lower)) ||
     SITE_SCOPE_BOUNDARY_WORDS.has(lower) ||
@@ -614,6 +615,9 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     if (!SITE_ANCHORS.has(lower) && !SITE_SELF_DISPLAY_ANCHORS.has(lower)) {
       return signs;
     }
+    // A selected temporal quantity owns its governor even when the following
+    // event complement is unknown. WITHIN plus anatomy remains a site.
+    if (DURATION_ARGUMENT_LEAD_TOKENS.has(lower) && eventOffsetQuantityAt(context, start)) return signs;
     // A recognized quantity owns an overlapping word such as AROUND.
     // Anatomical complements still use the ordinary locative rule below.
     if (DOSE_COMPARATOR_PREFIXES.has(lower)) {
@@ -802,7 +806,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
               text: displayText,
               i18n: !resolved?.coding && resolved?.definition?.text === "affected area"
                 ? withMedicationSourceI18n(sourceText, resolved?.definition?.i18n)
-                : resolved?.definition?.i18n,
+                : resolved?.siteI18n ?? resolved?.definition?.i18n,
               source: "text",
               coding: resolved?.coding,
               spatialRelation: resolved?.spatialRelation,

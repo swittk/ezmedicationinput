@@ -76,7 +76,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
-import { finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt } from "./timing-rules";
+import { finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt } from "./timing-rules";
 import { productLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule();
@@ -1056,7 +1056,13 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         cursor += 1;
       }
     }
-    if (!instructionStartIsLicensed(context, cursor, consumed.length > 0)) {
+    const firstBodyToken = context.tokens[cursor];
+    const firstBodyLower = firstBodyToken ? normalizeTokenLower(firstBodyToken) : "";
+    const bodyRelation = resolveActionRelationSurface(firstBodyLower);
+    const boundedTemporalNominal = relationHasGrammarFeature(bodyRelation, "includeDuration") &&
+      !relationHasGrammarFeature(bodyRelation, "durationLead") && eventOffsetQuantityAt(context, cursor);
+    if (boundedTemporalNominal && isScheduleLead(context, cursor)) return [];
+    if (!boundedTemporalNominal && !instructionStartIsLicensed(context, cursor, consumed.length > 0)) {
       return [];
     }
     // A separator alone does not turn a typed medication complement into advice.
@@ -1067,12 +1073,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // connector itself can still join the resulting chart daughters.
     if (consumed.length > 0 && maximumCountLeadAt(context, cursor)?.headStart === cursor) return [];
     if (consumed.length > 0 && startsEventTimingPhrase(context, cursor)) return [];
-    const firstBodyToken = context.tokens[cursor];
-    const firstBodyLower = firstBodyToken ? normalizeTokenLower(firstBodyToken) : "";
     // A temporal marker plus a typed schedule daughter is not free advice
     // consisting of the marker alone (e.g. ". On" before Sundays). Leave
     // the complete temporal/conditional construction to its lexical owner.
-    const bodyRelation = resolveActionRelationSurface(firstBodyLower);
     const negativeAccompaniment = resolveAdviceRelationSurface(firstBodyLower) === AdviceRelation.Without;
     if (bodyRelation && relationHasGrammarFeature(bodyRelation, "timeComplement") &&
         isScheduleLead(context, cursor + 1)) return [];
@@ -1187,7 +1190,12 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // may still consume the complete phrase; free advice must not swallow it.
       if (context.clinicalCache.quantityTokenIndices?.has(token.index) ||
           context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) break;
-      if (!unresolvedCourseBody && isScheduleLead(context, cursor)) {
+      // An unregistered complement of a selected temporal quantity stays
+      // whole source text. Its known event noun is not an independent anchor;
+      // a separate cadence or clock still ends this opaque nominal.
+      const temporalBoundMember = boundedTemporalNominal &&
+        (cursor < boundedTemporalNominal.next || Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
+      if (!unresolvedCourseBody && !temporalBoundMember && isScheduleLead(context, cursor)) {
         if (!bodyTokens.length) return [];
         break;
       }
@@ -1233,10 +1241,10 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const selectedInstruction: CanonicalAdditionalInstructionExpr | undefined = selectedFrame && range.start === selectedFrame.span.start &&
       range.end === selectedFrame.span.end
       ? { text: realizeInstructionAction(selectedFrame, "en") || text, frames: [selectedFrame] } : undefined;
-    const adviceInstructions = completeInstructions ?? (selectedInstruction
+    const adviceInstructions = boundedTemporalNominal ? [{ text }] : completeInstructions ?? (selectedInstruction
       ? [selectedInstruction] : parseInstructionCandidates(text, range));
     const hasCodedAdvice = adviceInstructions.some((instruction) => Boolean(instruction.coding?.code));
-    const typedInstruction = hasCodedAdvice || selectedInstruction
+    const typedInstruction = boundedTemporalNominal || hasCodedAdvice || selectedInstruction
       ? undefined
       : parseTypedConceptInstruction(text, range, predicate, context);
     const instructions = typedInstruction ? [typedInstruction] : adviceInstructions;
@@ -1249,7 +1257,8 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const explicitFreeTextDirective = FREE_TEXT_DIRECTIVE_STARTS.has(
       normalizeTokenLower(bodyTokens[0])
     );
-    if (!hasStructuredInstruction && !consumed.length && !explicitFreeTextDirective && !noDoseAlternative) {
+    if (!hasStructuredInstruction && !consumed.length && !explicitFreeTextDirective && !noDoseAlternative &&
+        !boundedTemporalNominal) {
       return [];
     }
     return [

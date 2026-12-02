@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   formatSig,
+  parseSig as parsePublicSig, importCanonicalCourse, projectCanonicalCourse,
   calculateTotalUnits,
   fromFhirDosage,
   getDosageAlternativeChoice,
@@ -406,6 +407,113 @@ describe("weekday exclusions are stable at sentence boundaries", () => {
       expect(dates).not.toContain("2026-11-08");
       expect(dates).not.toContain("2026-11-15");
       expect(dates[0]).toBe("2026-11-09");
+    }
+  });
+});
+
+describe("upper event bound constituent ownership", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    eventClock: { AC: "08:00", PC: "08:30", PCM: "08:30", HS: "22:00", WAKE: "07:00" },
+    frequencyDefaults: { byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
+      byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    { source: "Take 1 tablet within 30 minutes before meals BID", anchor: "AC", offset: 30, frequency: 2 },
+    { source: "Take 1 tablet within 30 minutes after meals BID", anchor: "PC", offset: 30, frequency: 2 },
+    { source: "รับประทาน 1 เม็ด ภายใน 30 นาทีหลังอาหาร วันละ 2 ครั้ง", anchor: "PC", offset: 30, frequency: 2 },
+    { source: "Take 1 tablet within 1 hour before bedtime daily", anchor: "HS", offset: 60, frequency: 1 },
+    { source: "Take 1 tablet daily within 30 minutes after breakfast", anchor: "PCM", offset: 30, frequency: 1 },
+    { source: "Take 1 tab. within 30 minutes after meals BID", anchor: "PC", offset: 30, frequency: 2 },
+    { source: "Take 1 tablet within 30 minutes before meals BID for 7 days", anchor: "AC", offset: 30, frequency: 2, days: 7 },
+    { source: "รับประทาน 1 เม็ด ภายใน 30 นาทีหลังอาหาร วันละ 2 ครั้ง นาน 7 วัน", anchor: "PC", offset: 30, frequency: 2, days: 7 }
+  ])("keeps the full upper bound outside site and course nouns: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const recurrence = members[0].schedule?.recurrence;
+      expect.soft(recurrence).toMatchObject({ offsetMax: fixture.offset, anchors: [fixture.anchor], frequency: fixture.frequency });
+      expect.soft(recurrence?.offset).toBeUndefined();
+      expect.soft(recurrence?.offsetMin).toBeUndefined();
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect.soft(row.site).toBeUndefined();
+      if (fixture.days) expect.soft(row.timing?.repeat?.boundsDuration).toMatchObject({ value: fixture.days, code: "d" });
+      else expect.soft(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en).toContain("at most ");
+      expect.soft(th).toContain("ไม่เกิน ");
+      expect.soft(en).not.toContain("at the within");
+      expect.soft(th).not.toMatch(/ที่\s*(?:within|ภายใน)/u);
+      expect.soft(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(() => nextDueDoses(input, { ...timing, limit: 2 }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
+      expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    ["pain", "22253000"], ["fever", "386661006"], ["headache", "25064002"]
+  ])("preserves the registered PRN head before a bound: %s", (symptom, code) => {
+    const source = "Take 1 tablet PRN for " + symptom + " within 30 minutes after meals";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect.soft(row.site).toBeUndefined();
+      expect.soft(row.asNeededFor?.[0]).toMatchObject({ text: symptom, coding: [{ code }] });
+      expect.soft(course.stages[0].administrations[0].schedule?.recurrence).toMatchObject({ anchors: ["PC"], offsetMax: 30 });
+      expect.soft(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("as needed for " + symptom);
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("within");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([["skin", "181469002"], ["affected area", undefined]])(
+    "preserves the complete site before a bounded activity: %s", (site, code) => {
+      const source = "Apply 1 g to " + site + " within 30 minutes after bathing BID";
+      const parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const row = projectCanonicalCourse(course).fhir[0];
+        expect.soft(row.site?.text).toBe(site);
+        expect.soft(row.site?.coding?.[0]?.code).toBe(code);
+        expect.soft(course.stages[0].administrations[0].schedule?.recurrence?.activityTiming)
+          .toMatchObject([{ relation: "after", offsetMax: 30, activity: { text: "bathing" } }]);
+        expect.soft(row.timing?.repeat?.boundsDuration).toBeUndefined();
+        expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("at most 30 minutes after bathing");
+        expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("within");
+        expect.soft(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 4, unit: "g" });
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+
+  it("retains an unregistered event-anchor connector without making its bound a course", () => {
+    const source = "Take 1 tablet within 30 minutes of waking daily", parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect.soft(row.site).toBeUndefined();
+      expect.soft(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      expect.soft(course.stages[0].administrations[0].schedule?.recurrence?.offsetMax).toBeUndefined();
+      expect.soft(course.stages[0].administrations[0].schedule?.recurrence?.anchors).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        const display = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect(display).toContain("within 30 minutes of waking");
+        expect(display.split("within 30 minutes of waking")).toHaveLength(2);
+      }
+      expect.soft(nextDueDoses(input, { ...timing, limit: 2 })).toHaveLength(2);
+      expect.soft(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
     }
   });
 });

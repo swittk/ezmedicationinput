@@ -511,6 +511,8 @@ export const CALENDAR_MONTH_DAY_FRAMES = source.calendarMonthDayFrames;
 export const RANGE_CONNECTORS = setOf(source.rangeConnectors);
 const RANGE_HEAD_CONNECTORS = new Map<string, string>(objectEntries(source.rangeHeadConnectors));
 export const DURATION_LEAD_TOKENS = getAdviceRelationCanonicalSetByGrammarFeature("durationLead");
+/** Temporal quantity governors bound their own nominal, independently of course admission. */
+export const DURATION_ARGUMENT_LEAD_TOKENS = getAdviceRelationCanonicalSetByGrammarFeature("includeDuration");
 
 /** Compact count-per-period notation, distinct from a compound dose unit.
  * Canonical lexer aliases and the schedule rule use this same lexical fact. */

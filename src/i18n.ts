@@ -1629,7 +1629,7 @@ function formatSiteThai(
       !authoredTranslation.endsWith(selectedSuffix) ? authoredTranslation + selectedSuffix : authoredTranslation;
   const perTarget = perTargetSiteThai(clause);
   const translated = perTarget ?? structuralTranslation ??
-    selectedTranslation ?? (text
+    selectedTranslation ?? resolvedSite?.siteI18n?.th ?? (text
       ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
       : translateSpatialSiteThai(undefined, clause.site?.spatialRelation)) ?? codingCode;
   if (!translated) {

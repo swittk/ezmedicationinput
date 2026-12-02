@@ -3575,3 +3575,47 @@ describe("qualified anatomy beside stock Thai primitive translations", () => {
     }
   });
 });
+
+describe("resolved coordinated anatomy translation plumbing", () => {
+  it.each([
+    { site: "dry and irritated skin", thai: "ผิวหนังที่แห้งและระคายเคือง" },
+    { site: "dry and itchy skin", thai: "ผิวหนังที่แห้งและคัน" },
+    { site: "dry, irritated, and itchy skin", display: "dry , irritated , and itchy skin", thai: "ผิวหนังที่แห้งและระคายเคืองและคัน" }
+  ])("retains resolved complete wording with and without an anchor: $site", fixture => {
+    for (const prefix of ["1 g ", "Apply 1 g to "]) {
+      const source = prefix + fixture.site + " BID", parsed = parseSig(source), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const row = projectCanonicalCourse(course).fhir[0];
+        expect.soft(row.site?.text).toBe(fixture.display ?? fixture.site);
+        expect.soft(row.site?.coding).toBeUndefined();
+        for (const style of ["short", "long"] as const) {
+          const th = normalized(input, "th", style);
+          expect.soft(th).toContain(fixture.thai);
+          expect.soft(th.split(fixture.thai)).toHaveLength(2);
+        }
+        expect.soft(normalized(input, "en")).toContain(fixture.display ?? fixture.site);
+        expect.soft(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z",
+          from: "2027-01-01T00:00:00Z", timeZone: "UTC", durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 4, unit: "g" });
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  });
+
+  it.each(["dry and irritated skin", "unfamiliar and irritated skin"])(
+    "preserves an explicitly supplied whole translation and opaque source: %s", site => {
+      const concept = { text: site, _text: buildTranslationPrimitiveElement({ th: "บริเวณที่แพทย์ระบุ" }) };
+      const input = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+        site: { concept }, route: { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] } });
+      for (const current of views(input)) {
+        const before = JSON.stringify(current);
+        expect(normalized(current, "th")).toContain("บริเวณที่แพทย์ระบุ");
+        expect(normalized(current, "th")).not.toContain("ผิวหนังที่แห้ง");
+        expect(projectCanonicalCourse(importCanonicalCourse(current)).fhir[0].site).toEqual(concept);
+        expect(JSON.stringify(current)).toBe(before);
+      }
+    });
+});

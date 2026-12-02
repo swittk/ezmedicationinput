@@ -13951,24 +13951,30 @@ describe("bounded duration semantic owner admission", () => {
     frequencyDefaults: { byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
       byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] } } };
   it.each([
-    ["Take 1 tablet within 30 minutes before meals BID", 4],
-    ["Take 1 tablet within 30 minutes after meals BID", 4],
-    ["รับประทาน 1 เม็ด ภายใน 30 นาทีหลังอาหาร วันละ 2 ครั้ง", 4],
-    ["Take 1 tablet within 1 hour before bedtime daily", 2],
-    ["Take 1 tablet daily within 30 minutes after breakfast", 2],
-    ["Take 1 tab. within 30 minutes after meals BID", 4]
-  ] as const)("does not convert an upper temporal bound to a course duration: %s", (source, total) => {
+    ["Take 1 tablet within 30 minutes before meals BID", 4, 30],
+    ["Take 1 tablet within 30 minutes after meals BID", 4, 30],
+    ["รับประทาน 1 เม็ด ภายใน 30 นาทีหลังอาหาร วันละ 2 ครั้ง", 4, 30],
+    ["Take 1 tablet within 1 hour before bedtime daily", 2, 60],
+    ["Take 1 tablet daily within 30 minutes after breakfast", 2, 30],
+    ["Take 1 tab. within 30 minutes after meals BID", 4, 30]
+  ] as const)("does not convert an upper temporal bound to a course duration: %s", (source, total, upperBound) => {
     const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
       expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
-      for (const row of rows) expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
-      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: total, unit: "tab" });
+      for (const row of rows) {
+        expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
+        expect(row.site).toBeUndefined();
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(row.timing?.repeat?.frequency).toBe(total / 2);
+      }
+      expect(course.stages[0].administrations[0].schedule?.recurrence).toMatchObject({ offsetMax: upperBound });
+      expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en).not.toMatch(/for (?:30 minutes|1 hour)/u);
-      expect(en).toMatch(/within|ภายใน/u);
+      expect(en).toContain("at most ");
       expect(course.instruction).toBe(source);
     }
     expect(JSON.stringify(parsed)).toBe(saved);

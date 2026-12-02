@@ -59,6 +59,7 @@ import {
   DOSE_FRACTION_ARTICLES,
   doseRangeNumberAt,
   DURATION_LEAD_TOKENS,
+  DURATION_ARGUMENT_LEAD_TOKENS,
   INSTRUCTION_DURATION_UNITS,
   COURSE_DURATION_UNITS,
   NEXT_DAY_MODIFIERS,
@@ -3090,7 +3091,12 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         (EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(previous)) ||
          RANGE_CONNECTORS.has(normalizeTokenLower(previous)));
       const activityOwned = bare && semanticActivityWindowAt(context, duration.span.end);
-      if (!intervalOwned && !activityOwned &&
+      // A bounded temporal nominal is not a course merely because its event
+      // complement is unregistered. Its source remains available as advice.
+      const boundedNominalOwned = bare && previous &&
+        DURATION_ARGUMENT_LEAD_TOKENS.has(normalizeTokenLower(previous)) &&
+        !DURATION_LEAD_TOKENS.has(normalizeTokenLower(previous));
+      if (!intervalOwned && !activityOwned && !boundedNominalOwned &&
           duration.tokens.every(member => !context.state.consumed.has(member.index)) &&
           !timingRangeIsProcedureLocalDuration(
             context, token.sourceStart, duration.tokens[duration.tokens.length - 1].sourceEnd
@@ -3353,6 +3359,11 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
   if (EVENT_TIMING_TOKENS[lower]) return !isNegatedEventComplement(context.tokens, index, context.state.consumed) &&
     !qualifiedEventAdviceAt(context, index);
   if (monthlyOrdinalWeekdaySign(context, index)) return true;
+  // Keep a complete bounded event constituent with timing after punctuation;
+  // its governor alone must not become an independent advice fragment.
+  if (EVENT_OFFSET_BOUND_LEADS.has(lower) &&
+      (quantityFirstEventOffsetRule().match(context, index).length ||
+       quantityFirstActivityTimingRule().match(context, index).length)) return true;
   // A licensed leading relative interval locates the administration.
   // The existing timing sign still excludes procedure-owned durations.
   if ((lower === AdviceRelation.In || lower === AdviceRelation.After) &&
