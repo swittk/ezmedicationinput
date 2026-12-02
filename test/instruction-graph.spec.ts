@@ -1,3 +1,4 @@
+import { parseInstructionActionProgram } from "../src/instruction-action-parser";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { primaryActionCoveredByCanonicalClause } from "../src/instruction-graph-ownership";
 import { isNegatedEventListSeparator } from "../src/event-timing-expression";
@@ -14014,6 +14015,12 @@ describe("bounded duration semantic owner admission", () => {
 
 describe("complete governed preparation source ownership", () => {
   it.each([
+    { primary: "Apply 1 g gel BID", preparation: "after washing hands with soap and water", unit: "g" },
+    { primary: "Apply 1 g gel BID", preparation: "after cleaning wound with saline", unit: "g" },
+    { primary: "Apply 1 g gel BID", preparation: "after washing face with mild soap", unit: "g" },
+    { primary: "Apply 1 g gel BID", preparation: "after cleansing skin with water", unit: "g" },
+    { primary: "Apply 1 g gel BID", preparation: "before cleaning wound with saline", unit: "g" },
+    { primary: "Take 1 tablet BID", preparation: "after cleaning wound with saline", unit: "tab", suffix: "; do not drive" },
     { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with 15 mL water", unit: "g" },
     { primary: "Apply 1 g gel BID", preparation: "before rinsing mouth with 15 mL water", unit: "g" },
     { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with water", unit: "g" },
@@ -14482,5 +14489,63 @@ describe("selected Without prefixes and opaque complements", () => {
     const take = actions.find(action => action.predicate.lemma === "take");
     expect(take?.polarity).not.toBe(AdvicePolarity.Negate);
     expect(take?.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(2);
+  });
+});
+
+
+describe("selected quantified preparation nominal ownership", () => {
+  it.each([
+    { source: "Rinse mouth with 15 mL warm water after inhaling 2 puffs BID", value: 2, unit: "puff", total: 8, material: "warm water" },
+    { source: "Clean wound with 15 mL warm saline then apply 1 g ointment BID", value: 1, unit: "g", total: 4, material: "warm saline" },
+    { source: "Gargle with 15 mL warm water BID", value: 15, unit: "mL", total: 60, material: "warm water" }
+  ])("retains the complete measured nominal in $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
+    expect(parseInstructionActions(fixture.source).some(frame => frame.predicate.lemma === "warm")).toBe(false);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: fixture.value, unit: fixture.unit });
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(actions.some(frame => frame.predicate.lemma === "warm")).toBe(false);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(fixture.material);
+        expect(text.match(/15/g)).toHaveLength(1);
+      }
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toHaveLength(4);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.total, unit: fixture.unit });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    "Rinse mouth with 15 mL water; warm the bottle",
+    "Rinse mouth with 15 mL water then warm the bottle",
+    "Warm the bottle before use"
+  ])("keeps an explicitly selected Warm command: %s", source => {
+    const actions = parseInstructionActions(source);
+    expect(actions.some(frame => frame.predicate.lemma === "warm")).toBe(true);
+  });
+});
+
+
+describe("governed Activity source boundaries", () => {
+  it.each([
+    "Take 1 tablet daily before breakfast",
+    "Take 1 tablet daily after washing",
+    "Take 1 tablet daily before each dose",
+    "Take 1 tablet daily after 2 days",
+    "Take 1 tablet daily after 2027-01-02",
+    "Take 1 tablet daily after January 2, 2027",
+    "Take 1 tablet daily before and after breakfast",
+    "Take 1 tablet daily after two tablets"
+  ])("does not replace a registered temporal or date owner with opaque activity: %s", source => {
+    expect(parseInstructionActionProgram(source).opaqueSpans ?? []).toEqual([]);
   });
 });

@@ -1,4 +1,5 @@
 import type { CanonicalSourceSpan } from "./types";
+import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { courseContinuationDurationAt, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
@@ -1312,7 +1313,11 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     // Ingest advice already admits qualified fluid nominals. Reuse that
     // lexical owner without inventing a dose unit for an authored container.
     if (!object.conceptId) {
-      const nominal = classifyArgument(parts.slice(argumentStart, objectEnd).map(key).join(" "));
+      // A single qualified fluid nominal can retain an authored container
+      // measure. An unresolved coordination cannot borrow one member's material
+      // identity as proof of its complete meaning.
+      const coordinated = argumentCoordinationMembers(parts, argumentStart, objectEnd).length > 1;
+      const nominal = classifyArgument(parts.slice(argumentStart, objectEnd).map(key).join(" "), coordinated);
       if (nominal.role === AdviceArgumentRole.Substance && nominal.conceptId) {
         object.role = nominal.role;
         object.conceptId = nominal.conceptId;
@@ -2694,7 +2699,6 @@ function actionCandidateBelongsToCurrentFrame(
   input: string,
   options?: ParseOptions
 ): boolean {
-  if (!current) return false;
   const candidateSurface = key(parts[index]);
   const candidateDefinition = resolveMedicationInstructionAction(candidateSurface, options);
   const candidateCode = candidateDefinition?.code ?? candidateSurface;
@@ -2716,10 +2720,10 @@ function actionCandidateBelongsToCurrentFrame(
       const quantity = parseQuantityArgument(parts, cursor + 1, index, input, 0, options);
       if (quantity?.span && quantity.span.start === parts[cursor + 1].sourceStart) {
         const quantityEnd = partIndexAfterAbsoluteSourceEnd(parts, quantity.span.end, 0);
-        if (quantityEnd !== undefined && quantityEnd < index &&
+        if (quantityEnd !== undefined && quantityEnd <= index &&
             instructionQuantityNominalStart(parts, quantityEnd, index) === index) return true;
       }
-      const prefix = qualitativeAmountPrefix(parts, cursor + 1, index, index,
+      const prefix = current && qualitativeAmountPrefix(parts, cursor + 1, index, index,
         input, 0, current, options);
       if (prefix?.nominalStart === index) return true;
     }
@@ -2731,6 +2735,7 @@ function actionCandidateBelongsToCurrentFrame(
     break;
   }
 
+  if (!current) return false;
   // The selected action can take a declared Amount directly before its material.
   const initialAmount = qualitativeAmountPrefix(parts, argumentStart, index, index,
     input, 0, current, options);
@@ -3035,16 +3040,26 @@ function actionTailIsRegimenModifier(
   }
   if (definition?.argumentParser === "object-time") return false;
   if (!actionHasLocalRelationBefore(parts, actionStart, index)) return true;
-  // A recognized material/object complement is complete before the next
-  // cadence; do not consume the cadence inside the material argument. Other
-  // uses of "with" (notably negated food safety) retain their own scope.
-  if (definition?.argumentParser === "object-amount-material") return true;
   // A completed typed WITH-material constituent cannot consume a following
   // regimen cadence. This is the same argument unifier used to build the
   // action; a mere preceding preposition without a typed complement does
   // not license this boundary.
-  for (let cursor = actionStart + 1; cursor < index - 1; cursor += 1) {
+  for (let cursor = index - 1; cursor > actionStart; cursor -= 1) {
     const relation = resolveActionRelationSurface(key(parts[cursor]));
+    // A selected Time nominal owns its complete registered phrase, including
+    // a head such as "each" that can independently start a regimen cadence.
+    // Check the nearest relation before releasing an earlier material daughter.
+    if (relationHasGrammarFeature(relation, "timeComplement")) {
+      const start = cursor + 1;
+      const limit = Math.min(parts.length,
+        start + medicationInstructionConceptSpanLimit(key(parts[start]), options));
+      for (let end = index + 1; end <= limit; end++) {
+        const nominal = resolveMedicationInstructionConcept(parts.slice(start, end).map(key).join(" "), options);
+        if (nominal?.role === AdviceArgumentRole.Time) return false;
+      }
+      if (timeArgumentFromParts(parts, start, index + 1, input, true, options)) return false;
+    }
+    if (cursor + 1 >= index) continue;
     // A complete clock daughter also ends before a separate regimen cadence.
     // Reuse the shared clock reader within this existing local-valence walk.
     if (!negatedAction && relationHasGrammarFeature(relation, "timeComplement") &&
@@ -3066,6 +3081,9 @@ function actionTailIsRegimenModifier(
       return true;
     }
   }
+  // A recognized material/object complement is complete before the next
+  // cadence, after its independently governed Time daughter was considered.
+  if (definition?.argumentParser === "object-amount-material") return true;
   return actionHasResolvedSiteBefore(parts, actionStart, index, options);
 }
 
@@ -3191,6 +3209,7 @@ export function parseInstructionActionProgram(
     let selectedPrefix: ActionDirectiveSelection | undefined;
     let left = frames[frames.length - 1];
     let unownedWithout: number | undefined;
+    let governedActivity = false;
     for (let index = cursor; index < parts.length; index += 1) {
       const coordinatedPrefix = Boolean(left && key(parts[index - 1]) === "," &&
         (left.relation === AdviceRelation.Without || withoutComplementEnd === left.span.end ||
@@ -3222,6 +3241,17 @@ export function parseInstructionActionProgram(
       if (left && resolveAdviceRelationSurface(key(parts[index])) === AdviceRelation.Without &&
           withinActionDirectiveScope(parts, left.span.end, baseOffset + parts[index].sourceStart, baseOffset))
         unownedWithout = index;
+      if (!match && parts[index].kind === "WORD" &&
+          !ACTION_COORDINATION_CONNECTORS.has(key(parts[index])) && !actionArgumentRelation(key(parts[index])) &&
+          relationHasGrammarFeature(resolveActionRelationSurface(key(parts[index - 1])), "activityFallback") &&
+          explicitDoseLexicalEnd(parts, index, options) === undefined) {
+        // The governor already licenses an Activity, even when its complete
+        // source head is not a registered imperative. Reuse the same bounded
+        // complement walk; do not promote its later anatomy or material.
+        start = index;
+        governedActivity = true;
+        break;
+      }
     }
     if (start < 0) break;
 
@@ -3356,7 +3386,20 @@ export function parseInstructionActionProgram(
       }
     }
 
-    if (governedProcedure) {
+    if (governedProcedure || governedActivity) {
+      if (governedActivity) {
+        const nominal = argumentFromParts(parts, start, end, sourceText, undefined, options);
+        // Complete registered temporal nominals keep their established typed
+        // timing owner. Only the unresolved governed constituent is retained.
+        if (nominal?.role === AdviceArgumentRole.Time || nominal?.role === AdviceArgumentRole.Activity ||
+            timeArgumentFromParts(parts, start, end, sourceText, true, options) ||
+            knownTemporalActivity(parts, start, end, sourceText, options) ||
+            durationArgumentAt(parts, start, end, sourceText, 0) ||
+            parseMedicationDateListAt(sourceText, parts[start].sourceStart, options, true)) {
+          cursor = end;
+          continue;
+        }
+      }
       // A detached temporal preparation is not a new imperative. Its complete
       // existing valence still owns the site and material complements; retain
       // that bounded source as one opaque constituent instead of admitting a
@@ -3527,16 +3570,16 @@ export function parseInstructionActionProgram(
         sequenceIndex += 1;
         withoutComplementEnd = scopedWithout || continuesWithout && activityForm ? frame.span.end : undefined;
         if (pendingOpaque && frame.span.end > pendingOpaque.tailStart) {
-          // The existing argument parser marks a complete registered nominal
-          // with its identity/localization. An untyped Object is its opaque
-          // fallback; a selected administration Amount remains independently owned.
-          const unresolvedObject = frame.args.some(unresolvedObjectArgument);
+          // The selected opaque tail needs its own complete nominal proof.
+          // A contained material concept identifies only that nominal's head;
+          // it cannot certify an unrecognized coordinated action or qualifier.
+          // A selected administration Amount remains independently owned.
           const ownsAmount = frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
           const tailText = trimSemanticText(sourceText.slice(pendingOpaque.tailStart - baseOffset, frame.span.end - baseOffset));
-          const nominalTail = unresolvedObject && !ownsAmount
+          const nominalTail = !ownsAmount
             ? internalArgument(tailText, tailText, options) ??
               resolveAdviceNominalArgument(normalizeActionSurface(tailText), tailText) : undefined;
-          if (pendingOpaque.unresolvedLink || unresolvedObject && !ownsAmount && !nominalTail) {
+          if (pendingOpaque.unresolvedLink || !ownsAmount && !nominalTail) {
             // A typed action stops before its conditional daughter. The opaque
             // group instead retains that whole already-bounded constituent;
             // its unresolved qualifier cannot attach to the standing dose.
