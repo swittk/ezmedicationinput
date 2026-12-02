@@ -2704,9 +2704,9 @@ function collectGraphInstructionOwnership(
       (graph.relations ?? []).filter(relation => relation.fromActionIndex === undefined)) };
     let { actionIndices, codingProved } = instructionGraphAdviceAssociation(definition && stockWording ? codingGraph! : graph, instruction);
     const stockComposite = Boolean(definition && stockWording && codingProved && actionIndices.length > 1);
-    const stockFrames = stockWording && actionIndices.length
-      ? actionIndices.map(index => (definition ? codingGraph! : graph).actions[index]) : undefined;
-    const localizedStock = Boolean(stockFrames && localizedValue(wordingDefinition?.i18n, locale));
+    const stockFrames = instruction.coding?.code && actionIndices.length
+      ? actionIndices.map(index => (definition && stockWording ? codingGraph! : graph).actions[index]) : undefined;
+    const localizedStock = Boolean(stockWording && stockFrames && localizedValue(wordingDefinition?.i18n, locale));
     const derivedQualifier = codingProved && actionIndices.every(index =>
       !isInstructionGraphDisplayWarning(graph.actions[index]));
     const completeFrames = instructionHasCompleteFrameEvidence(instruction);
@@ -3179,7 +3179,7 @@ function realizeInstructionGraphInternal(
     // source phrase. Understood arguments and scoped prohibitions keep the
     // existing compositional realizer. Whole-advice translations win above.
     const actionLocale = sourceScopedActions?.has(actionIndex) ? sourceLocale : locale;
-    const sourceFaithful = !registeredAdviceWording && !editedPrimary && (
+    const sourceFaithful = !registeredAdviceWording && !editedPrimary && frame.modality === undefined && (
       options?.preferSourceText || secondaryAdministration ||
       frame.polarity === AdvicePolarity.Negate
     ) && frame.polaritySource !== "shared" &&
@@ -3219,11 +3219,13 @@ function realizeInstructionGraphInternal(
     // range owns those actions once; their typed relations remain in the graph.
     const rowAlreadyEmitted = Boolean(binding && binding.actionIndices.length > 1 &&
       renderedRows!.has(binding.rowIndex));
-    // An authored row without a source range is still one wording occurrence.
-    // Its association alone cannot suppress another action's independent facts.
-    const rowCoversAction = Boolean(rowAlreadyEmitted && binding?.range && directRanges &&
-      directRanges.indexOf(binding.range) >= 0 &&
-      binding.range.start <= frame.span.start && frame.span.end <= binding.range.end);
+    // A spanless authored row needs complete selected-frame or coding-template
+    // proof for each member; association alone does not cover independent facts.
+    const rowCoversAction = Boolean(rowAlreadyEmitted && binding && (
+      binding.range && directRanges && directRanges.indexOf(binding.range) >= 0 &&
+        binding.range.start <= frame.span.start && frame.span.end <= binding.range.end ||
+      !binding.range && (stockAdviceRepresentsActions(binding, locale) ||
+        binding.instruction.frames?.some(selected => sameTypedWarning(selected, frame)))));
     if (rowCoversAction && !graph.relations?.some(relation => relation.fromActionIndex === undefined &&
         relation.toActionIndex === actionIndex && !directRowCoversRelation!(binding!, relation))) {
       coveredActions?.add(actionIndex);
