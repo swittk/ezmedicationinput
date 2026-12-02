@@ -7,7 +7,7 @@ import { getRouteMeaning, hasPrnMeaning, hasTimingAbbreviationMeaning } from "..
 import { FhirPeriodUnit, RouteCode, type EventTiming, type CanonicalDoseRange } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
 import {
-  HpsgClauseContext, lexicalRule, maximumDosePerPeriodAt, normalizeTokenLower,
+  HpsgClauseContext, lexicalRule, maximumCountLeadAt, maximumDosePerPeriodAt, normalizeTokenLower,
   quantityTokenAvailable as available, doseNumberValue, plainClinicalNumberAt, doseUnitIndexAfter,
   directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount, clinicalDurationNumber, clinicalDurationAt, infusionDurationAt, selectedMethodOwnsAdministrationDuration, precedingMedicationInstructionAction
 } from "../rule-context";
@@ -656,13 +656,15 @@ export function clinicalRateHeadAt(
   const cue = context.tokens[cueIndex];
   const marker = separateRateMarker(context, phraseStart);
   const afterIndex = end + (context.tokens[end]?.original === "," ? 1 : 0);
-  // A route cannot turn the maximum head or its numeric daughter into a rate.
+  // A trailing route cannot reinterpret a registered maximum. Independently
+  // preceding rate heads retain their existing qualified-flow ownership.
   const maximum = MAXIMUM_COUNT_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[phraseStart])) ||
     cue && MAXIMUM_COUNT_LEAD_TOKENS.has(normalizeTokenLower(cue));
   const markedRate = marker !== undefined || context.tokens[phraseStart].lower.startsWith("@") ||
     !maximum && (rateRouteCode(context, cueIndex, true) === RouteCode["Intravenous route"] &&
       (period <= 1 || allowPrecedingDose || !hasPrecedingMedicationAmount(context, phraseStart)) ||
-      rateRouteCode(context, afterIndex) === RouteCode["Intravenous route"]);
+      !maximumCountLeadAt(context, phraseStart) &&
+        rateRouteCode(context, afterIndex) === RouteCode["Intravenous route"]);
   // A unit-denominator maximum can constrain the selected infusion's flow.
   // The dimensional caller excludes authored cumulative windows; only an
   // infusion-specific head may share this constraint with its preceding dose.

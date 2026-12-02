@@ -1,3 +1,5 @@
+import { parseInstructionTokenSegments } from "../src/clause-tail-grammar";
+import { lexInput } from "../src/lexer/lex";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { describe, expect, it } from "vitest";
 import { parseSig } from "./helpers/r5-parser";
@@ -2523,5 +2525,46 @@ describe("selected next-day persistence wording", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(current)).toBe(saved);
+  });
+});
+
+
+describe("empty-stomach instruction polarity and action ownership", () => {
+  it.each([
+    ["Avoid taking on an empty stomach", "avoid", AdvicePolarity.Affirm],
+    ["Avoid an empty stomach", "avoid", AdvicePolarity.Affirm],
+    ["Do not take on an empty stomach", "take", AdvicePolarity.Negate]
+  ] as const)("does not turn %s into positive empty-stomach advice", (source, lemma, polarity) => {
+    const rows = parseAdditionalInstructions(source, { start: 0, end: source.length });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].coding?.code).not.toBe("717154004");
+    expect(rows[0].frames[0].predicate.lemma).toBe(lemma);
+    expect(rows[0].frames[0].polarity ?? AdvicePolarity.Affirm).toBe(polarity);
+    expect(rows[0].text).not.toBe("Take on an empty stomach");
+  });
+  it.each(["Take on an empty stomach", "On an empty stomach"])("retains the positive instruction %s", source => {
+    const rows = parseAdditionalInstructions(source, { start: 0, end: source.length });
+    expect(rows[0].coding?.code).toBe("717154004");
+    expect(rows[0].frames[0]).toMatchObject({
+      predicate: { lemma: "take", semanticClass: "administration" }, relation: AdviceRelation.On
+    });
+  });
+});
+
+describe("coordinated instruction source coordinates", () => {
+  it.each([" ", "  ", "\t", " \t  "])("retains authored offsets across %j whitespace", whitespace => {
+    const source = "do not crush" + whitespace + "or" + whitespace + "chew";
+    const segments = parseInstructionTokenSegments(source, lexInput(source), {});
+    expect(segments).toHaveLength(1);
+    expect(segments[0].segment.text).toBe("do not crush or chew");
+    const frames = segments.flatMap(segment => segment.instructions.flatMap(row => row.frames));
+    expect(frames.map(frame => frame.predicate.lemma)).toEqual(["crush", "chew"]);
+    for (const frame of frames) {
+      expect(frame.polarity).toBe(AdvicePolarity.Negate);
+      expect(frame.span).toBeDefined();
+      expect(source.slice(frame.span!.start, frame.span!.end)).toBe(frame.sourceText);
+    }
+    expect(frames[1].sourceText).toBe("chew");
+    expect(frames[1].span).toEqual({ start: source.lastIndexOf("chew"), end: source.length });
   });
 });

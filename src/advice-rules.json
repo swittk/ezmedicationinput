@@ -460,6 +460,8 @@
       "matcher": {
         "frame": {
           "polarity": "affirm",
+          "predicateSemanticClasses": ["administration", "ingest"],
+          "relations": ["on"],
           "argConcepts": [
             {
               "role": "meal_state",

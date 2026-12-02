@@ -13,6 +13,8 @@ export interface TailTokenSegment {
   tokens: Token[];
   leadingSeparatorTokens: Token[];
   range: TextRange;
+  /** Original coordinates belong to this text; display text may normalize whitespace. */
+  sourceText: string;
   text: string;
 }
 
@@ -59,15 +61,15 @@ function computeSegmentRange(tokens: Token[]): TextRange | undefined {
   return { start, end };
 }
 
-function buildSegmentText(
+function buildSegmentSourceText(
   input: string,
   tokens: Token[],
   range: TextRange | undefined
 ): string {
   if (range) {
-    return input.slice(range.start, range.end).replace(/\s+/g, " ").trim();
+    return input.slice(range.start, range.end);
   }
-  return tokens.map((token) => token.original).join(" ").replace(/\s+/g, " ").trim();
+  return tokens.map((token) => token.original).join(" ");
 }
 
 export function splitTailTokenSegments(
@@ -85,13 +87,15 @@ export function splitTailTokenSegments(
       return;
     }
     const computedRange = computeSegmentRange(currentTokens);
-    const text = buildSegmentText(input, currentTokens, computedRange);
+    const sourceText = buildSegmentSourceText(input, currentTokens, computedRange);
+    const text = sourceText.replace(/\s+/g, " ").trim();
     if (text) {
       segments.push({
         startOffset: currentStartOffset,
         tokens: currentTokens,
         leadingSeparatorTokens: currentLeadingSeparators,
-        range: computedRange ?? { start: 0, end: text.length },
+        range: computedRange ?? { start: 0, end: sourceText.length },
+        sourceText,
         text
       });
     }
@@ -136,7 +140,7 @@ export function findStructuredInstructionTailOffset(
 ): number | undefined {
   const segments = splitTailTokenSegments(input, tokens);
   for (const segment of segments) {
-    const instructions = parseAdditionalInstructions(segment.text, segment.range, {
+    const instructions = parseAdditionalInstructions(segment.sourceText, segment.range, {
       ...context,
       allowFreeTextFallback: false
     });
@@ -180,7 +184,7 @@ export function parseInstructionTokenSegments(
   const results: ParsedInstructionTokenSegment[] = [];
   let firstSegment = true;
   for (const segment of segments) {
-    const instructions = parseAdditionalInstructions(segment.text, segment.range, {
+    const instructions = parseAdditionalInstructions(segment.sourceText, segment.range, {
       ...context,
       allowFreeTextFallback:
         firstSegment ? context.allowFreeTextFallback : true

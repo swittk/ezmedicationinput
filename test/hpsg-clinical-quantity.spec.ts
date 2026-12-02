@@ -8671,3 +8671,35 @@ describe("daypart infusion amount ownership", () => {
     }
   });
 });
+
+
+describe("comparative flow maximum ownership beside routes", () => {
+  it.each(["maximum", "no more than", "at most", "up to", "not greater than"])(
+    "keeps %s as the authored constraint with or without IV", head => {
+      for (const route of ["", " IV"]) {
+        const source = "Infuse 100 mL, " + head + " 50 mL/hr" + route;
+        const parsed = parsePublicSig(source);
+        for (const view of [parsed.meta.canonical.course,
+          JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+          const course = importCanonicalCourse(view);
+          const members = course.stages.flatMap(stage => stage.administrations);
+          expect(members).toHaveLength(1);
+          expect(members[0].amounts[0].quantity).toMatchObject({ value: 100, unit: "mL" });
+          for (const amount of members[0].amounts ?? []) {
+            expect(amount.rate).toBeUndefined();
+            expect(amount.rateRatio).toBeUndefined();
+            expect(amount.rateRange).toBeUndefined();
+          }
+          const text = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+          expect(text).toContain("50 mL/hr");
+          expect(text.toLowerCase()).toMatch(/maximum|no more than|at most|up to|not greater than/);
+        }
+      }
+    }
+  );
+  it("retains an explicitly administered IV flow", () => {
+    const parsed = parsePublicSig("Infuse 100 mL at 50 mL/hr IV");
+    expect(parsed.fhir[0].doseAndRate?.[0].rateQuantity?.value).toBe(50);
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(100);
+  });
+});
