@@ -396,6 +396,10 @@ export function sourceRangeAttachmentClass(
   }
   if (enclosing.polarity === AdvicePolarity.Negate || isConditionalAdviceFrame(context, enclosing) ||
       isFixedClockMealCounsel(context, enclosing, frames)) return "procedure";
+  // An independently measured first-dose offset keeps its local adjuncts
+  // with the follow-up action, outside the standing administration's schedule.
+  if (enclosing.args.some(argument => argument.role === AdviceArgumentRole.Time &&
+      argument.conceptId === "after-first-administration" && argument.quantity)) return "procedure";
   const definition = frameActionDefinition(enclosing, context.options);
   // This is one selected use of the existing preparation, including its
   // complete local Time argument, rather than a second STAT administration.

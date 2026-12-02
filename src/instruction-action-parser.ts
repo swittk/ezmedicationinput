@@ -1282,6 +1282,59 @@ function parsedArgs(...values: Array<AdviceArgument | undefined>): AdviceArgumen
   for (const value of values) pushArgument(args, value);
   return args;
 }
+function canonicalTokenRange(parts: readonly Lexeme[], start: number, end: number): string {
+  if (start >= end) return "";
+  let value = key(parts[start]);
+  for (let index = start + 1; index < end; index++) value += " " + key(parts[index]);
+  return value;
+}
+
+
+function doseHeadCoversPrefix(c: ActionArgumentParseContext, endExclusive: number): boolean {
+  const span = c.amount?.span;
+  const { parts, argumentStart, offset } = c;
+  if (!span || endExclusive <= argumentStart || span.end !== offset + parts[endExclusive - 1].sourceEnd)
+    return false;
+  const start = OCCURRENCE_COUNT_MODIFIERS.has(key(parts[argumentStart])) ? argumentStart + 1 : argumentStart;
+  return span.start === offset + parts[start].sourceStart;
+}
+
+/** Bind the selected measurement to its adjacent, registered Time anchor.
+ * Any following complement starts outside that Time's source span. */
+function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArguments | undefined {
+  const { parts, argumentStart, segmentEnd, input, offset, options, duration } = c;
+  if (!duration?.span || !duration.quantity || duration.relation || !c.amount?.span) return undefined;
+  const durationStart = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
+  if (durationStart === undefined || durationStart <= argumentStart) return undefined;
+  const endsBeforeAnchor = doseHeadCoversPrefix(c, durationStart);
+  const anchorStart = endsBeforeAnchor
+    ? partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset)
+    : partIndexAfterAbsoluteSourceEnd(parts, c.amount.span.end, offset);
+  if (anchorStart === undefined || anchorStart >= segmentEnd ||
+      !endsBeforeAnchor && (anchorStart >= durationStart || !doseHeadCoversPrefix(c, anchorStart))) return undefined;
+  const last = endsBeforeAnchor
+    ? Math.min(segmentEnd, anchorStart + medicationInstructionConceptSpanLimit(key(parts[anchorStart]), options))
+    : durationStart;
+  for (let anchorEnd = last; anchorEnd > anchorStart; anchorEnd--) {
+    const anchor = resolveMedicationInstructionConcept(canonicalTokenRange(parts, anchorStart, anchorEnd), options);
+    if (!anchor && endsBeforeAnchor) continue;
+    if (anchor?.role !== AdviceArgumentRole.Time || anchor.code !== "after-first-administration") return undefined;
+    const start = endsBeforeAnchor ? durationStart : anchorStart;
+    const end = endsBeforeAnchor ? anchorEnd : partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset);
+    if (end === undefined) return undefined;
+    const tail = semanticArgumentBounds(parts, end, segmentEnd);
+    const tailRelation = tail.start < tail.endExclusive ? actionArgumentRelation(key(parts[tail.start])) : undefined;
+    if (tail.start < tail.endExclusive &&
+        !relationHasGrammarFeature(tailRelation, "timeComplement") &&
+        !relationHasGrammarFeature(tailRelation, "accompanimentComplement")) return undefined;
+    const time = argumentFromConceptDefinition(anchor, sourceFor(parts, start, end, input));
+    time.span = rangeFor(parts, start, end, offset);
+    time.quantity = duration.quantity;
+    return { args: [time], ownsFrameRelation: true, tailRelationIndex: tailRelation ? tail.start : -1 };
+  }
+  return undefined;
+}
+
 const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relation, relIndex,
     relationTargetEnd, conditionalTail, duration, separableParticleIndex } = c;
@@ -1289,27 +1342,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     parts, argumentStart, segmentEnd, input, options, relIndex
   );
   if (qualifiedSite) return { args: [qualifiedSite] };
-  // The measured Time owns both the exact interval and its registered anchor.
-  const amount = c.amount?.span;
-  if (relation === AdviceRelation.After && relIndex > argumentStart && relationTargetEnd === segmentEnd &&
-      amount && duration?.span && duration.quantity?.value !== undefined && !duration.quantity.comparator &&
-      !duration.relation && duration.span.end === offset + parts[relIndex - 1].sourceEnd) {
-    const durationStart = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
-    const doseStart = OCCURRENCE_COUNT_MODIFIERS.has(key(parts[argumentStart])) ? argumentStart + 1 : argumentStart;
-    if (durationStart !== undefined && durationStart > doseStart &&
-        amount.start === offset + parts[doseStart].sourceStart &&
-        amount.end === offset + parts[durationStart - 1].sourceEnd) {
-      const end = semanticArgumentBounds(parts, relIndex, segmentEnd).endExclusive;
-      let anchor = key(parts[relIndex]);
-      for (let index = relIndex + 1; index < end; index++) anchor += " " + key(parts[index]);
-      const time = internalArgument(anchor, sourceFor(parts, durationStart, end, input), options);
-      if (time?.role === AdviceArgumentRole.Time && time.conceptId === "after-first-administration") {
-        time.span = rangeFor(parts, durationStart, end, offset);
-        time.quantity = duration.quantity;
-        return { args: [time], ownsFrameRelation: true };
-      }
-    }
-  }
+  const measuredTime = measuredFirstDoseTime(c);
+  if (measuredTime) return measuredTime;
   // This valence owns one nominal complement. An unparsed negative tail must
   // remain source-backed rather than inherit the recognized action's coverage.
   const semanticEnd = relationTargetEnd < segmentEnd &&
@@ -3507,9 +3541,14 @@ export function parseInstructionActionProgram(
         const governed = actionMatchAt(parts, index + 1, options, true);
         if (governed?.definition.procedural || !governed && isUnregisteredGovernedActivity(parts, index + 1, options)) {
           const following = relationIndex(parts, index + 1, parts.length, options);
-          const knownActivity = knownTemporalActivity(parts, index + 1,
-            following < 0 ? parts.length : following, sourceText, options);
-          if (!knownActivity &&
+          const complementEnd = semanticArgumentBounds(parts, index,
+            following < 0 ? parts.length : following).endExclusive;
+          const knownActivity = knownTemporalActivity(parts, index + 1, complementEnd, sourceText, options);
+          // A complete registered Time already owns this governor and nominal.
+          // It cannot become an unregistered procedural activity boundary.
+          const knownTime = resolveMedicationInstructionConcept(
+            canonicalTokenRange(parts, index, complementEnd), options)?.role === AdviceArgumentRole.Time;
+          if (!knownActivity && !knownTime &&
               parseQuantityArgument(parts, argumentStart, index, sourceText, baseOffset, options)?.quantity) {
             end = index;
             break;

@@ -9890,3 +9890,81 @@ describe("civil month intervals on selected continuing phases", () => {
     }
   });
 });
+
+
+describe("first-dose offsets beside separate temporal and material complements", () => {
+  it.each([
+    { tail: " with food", adjunct: { role: AdviceArgumentRole.Time, normalized: EventTiming.Meal },
+      wording: "with food" },
+    { tail: " with water", adjunct: { role: AdviceArgumentRole.Substance, conceptId: "water" },
+      wording: "with water" },
+    { tail: " at bedtime", adjunct: { role: AdviceArgumentRole.Time, normalized: EventTiming["Before Sleep"] },
+      wording: "at bedtime" },
+    { tail: " after breakfast", adjunct: { role: AdviceArgumentRole.Time, text: "breakfast" },
+      wording: "after breakfast" },
+    { tail: "", adjunct: undefined, wording: undefined, displacement: "7 to 14 days" },
+    { tail: "", adjunct: undefined, wording: undefined, displacement: "7-14 days" }
+  ])("keeps the follow-up dose and its offset: $displacement $tail", fixture => {
+    const displacement = fixture.displacement ?? "7 days";
+    const anchor = displacement + " after the first dose";
+    const source = "Take 2 tablets once, then take 1 tablet " + anchor + fixture.tail + ".";
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    const quantity = fixture.displacement
+      ? { range: { low: 7, high: 14 }, unit: "d" } : { value: 7, unit: "d" };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(rows[0].timing?.repeat?.boundsDuration).toBeUndefined();
+      expect(rows[0].timing?.repeat?.when).toBeUndefined();
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      const secondary = graph?.actions.find(action => action.sourceText.includes(anchor));
+      expect(secondary?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" }
+      }));
+      expect(secondary?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, conceptId: "after-first-administration", text: anchor, quantity,
+        span: { start: source.indexOf(anchor), end: source.indexOf(anchor) + anchor.length }
+      }));
+      if (fixture.adjunct) expect(secondary?.args).toContainEqual(expect.objectContaining(fixture.adjunct));
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(english).toContain("take 1 tablet");
+      expect(english).toMatch(/after the first (?:administration|dose)/u);
+      expect(thai).toContain("หลังครั้งแรก");
+      if (fixture.wording) expect(english).toContain(fixture.wording);
+      if (fixture.displacement) {
+        expect(english).toContain(fixture.displacement);
+        expect(thai).toContain("7-14 วัน");
+      }
+      expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 }))
+        .toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps a Thai bedtime on the follow-up dose after its selected anchor", () => {
+    const source = "รับประทาน 2 เม็ด ครั้งเดียว แล้วรับประทาน 1 เม็ด หลังครั้งแรก 7 วัน ก่อนนอน";
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(rows[0].timing?.repeat).toEqual({ count: 1 });
+      const followUp = course.stages[0].administrations[0].syntax?.instructionGraph?.actions
+        .find(action => action.sourceText.includes("หลังครั้งแรก"));
+      expect(followUp?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "after-first-administration",
+          quantity: { value: 7, unit: "d" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: EventTiming["Before Sleep"] })
+      ]));
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/หลังครั้งแรก 7 วัน\s*ก่อนนอน/u);
+      expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 }))
+        .toEqual(["2027-01-01T00:00:00+00:00"]);
+    }
+  });
+});

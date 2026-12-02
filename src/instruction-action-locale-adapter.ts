@@ -334,7 +334,7 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   const rendered = adapter?.directTime?.(c.time, c.selectedTime, relation, c.locale);
   const text = rendered ?? (relation
     ? joinLocalizedTokens(c.locale, [localizeAdviceRelation(relation, c.locale, "temporal") ?? relation, c.time])
-    : c.selectedTime?.conceptId === "after-first-administration" && c.selectedTime.quantity?.value !== undefined
+    : c.selectedTime?.conceptId === "after-first-administration" && (c.selectedTime.quantity?.value !== undefined || c.selectedTime.quantity?.range)
       ? c.selectedTime.text || c.time : c.time);
   if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
   return text;
@@ -550,7 +550,7 @@ function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | un
 }
 
 function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
-  if (!relation && selected?.conceptId === "after-first-administration" && selected.quantity?.value !== undefined) {
+  if (!relation && selected?.conceptId === "after-first-administration" && (selected.quantity?.value !== undefined || selected.quantity?.range)) {
     const anchor = localizedValue(selected.i18n, locale);
     return anchor ? time + " " + anchor : selected.text || time;
   }
@@ -730,7 +730,7 @@ function renderThaiRelationDuration(c: InstructionActionRealizationInput): strin
 }
 
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
-  if (!relation && selected?.conceptId === "after-first-administration" && selected.quantity?.value !== undefined) {
+  if (!relation && selected?.conceptId === "after-first-administration" && (selected.quantity?.value !== undefined || selected.quantity?.range)) {
     const anchor = localizedValue(selected.i18n, locale);
     return anchor ? anchor + thaiAsciiSeparated(time) : selected.text || time;
   }
