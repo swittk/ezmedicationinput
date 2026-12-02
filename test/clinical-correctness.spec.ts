@@ -6,7 +6,7 @@ import { administrationHasDatedSelectedStart } from "../src/canonical/course";
 import { canonicalToFhir, getTimingClocks } from "../src/fhir";
 import { DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL } from "../src/dosage-course";
 import { describe, expect, it } from "vitest";
-import type { FhirR6DosageInstruction, FhirDosage, CanonicalCourse } from "../src";
+import type { FhirR6DosageInstruction, FhirDosage, CanonicalCourse, ParseOptions } from "../src";
 import { formatParseBatch, parseInstructionActions, importCanonicalCourse, projectCanonicalCourse, FhirPeriodUnit, FhirDayOfWeek, EventTiming } from "../src";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { retainDraftSteps } from "../src/adapters/canonical-course";
@@ -7553,4 +7553,101 @@ describe("shared local post-administration terminal action", () => {
         expect(course.instruction).toBe(source);
       }
     });
+});
+
+describe("selected anatomy in generic PRN itch coding", () => {
+  const snomed = "http://snomed.info/sct";
+  function expectReason(parsed: ReturnType<typeof parseBatch>, code: string, system = snomed) {
+    const saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const reason = projectCanonicalCourse(course).fhir[0].asNeededFor?.[0];
+      expect(reason?.coding).toContainEqual(expect.objectContaining({ system, code }));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  }
+
+  it.each([
+    ["eyebrow", "392262008"], ["left eyebrow", "722011002"], ["right eyebrow", "722012009"],
+    ["brow", "392262008"], ["left brow", "722011002"]
+  ])("keeps the exact %s anatomy in sync and async resolution", async (site, siteCode) => {
+    const source = "Apply 1 g to " + site + " prn itch";
+    for (const parsed of [parseBatch(source), await parseBatchAsync(source)]) {
+      expect(parsed.fhir[0].route?.coding?.[0]?.code).toBe(RouteCode["Topical route"]);
+      expect(parsed.fhir[0].site?.coding?.[0]?.code).toBe(siteCode);
+      expectReason(parsed, "418363000:363698007=" + siteCode);
+      const en = formatSig(parsed.meta.canonical.course, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(en).toContain("eyebrow");
+      expect(en).not.toContain("itching of eye");
+    }
+  });
+
+  it.each(["sync", "async"])("uses the same selected anatomy for %s lookup suggestions", async mode => {
+    const source = "Apply 1 g to left eyebrow prn {itch}";
+    const parsed = mode === "async" ? await parseBatchAsync(source) : parseBatch(source);
+    expectReason(parsed, "418363000:363698007=722011002");
+    const suggestions = parsed.meta.prnReasonLookups?.flatMap(lookup => lookup.suggestions) ?? [];
+    expect(suggestions.some(suggestion => suggestion.coding?.code === "418363000:363698007=722011002")).toBe(true);
+    // The inferred selected indication leads the lookup. The unchanged
+    // vocabulary completions may still offer explicitly authored eye itching.
+    expect(suggestions[0]?.coding?.code).toBe("418363000:363698007=722011002");
+  });
+
+  it.each(["1 drop to eye prn itch", "1 drop oph prn itch", "Apply 1 g to lesion prn itch"])(
+    "preserves declared ocular-route and exact lesion controls: %s", source => {
+      expectReason(parseBatch(source), source.includes("lesion") ? "445329008" : "74776002");
+    }
+  );
+
+  it("keeps the anatomical inference local to its member of a coordinated reason group", async () => {
+    const source = "Apply 1 g to left eyebrow prn itch or pain";
+    for (const parsed of [parseBatch(source), await parseBatchAsync(source)]) {
+      expectReason(parsed, "418363000:363698007=722011002");
+      for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const reasons = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor;
+        expect(reasons?.map(reason => reason.coding?.[0]?.code)).toEqual([
+          "418363000:363698007=722011002", "22253000"
+        ]);
+      }
+    }
+  });
+
+  it("keeps explicit symptom and custom reason selection ahead of anatomical inference", () => {
+    expectReason(parseBatch("Apply 1 g to eyebrow prn eye itch"), "74776002");
+    const options: ParseOptions = { prnReasonMap: {
+      itch: { text: "Selected local indication", coding: { system: "urn:test:reason", code: "local-itch" } }
+    } };
+    expectReason(parseBatch("Apply 1 g to eyebrow prn itch", options), "local-itch", "urn:test:reason");
+  });
+
+  it("does not use a selected coding display as anatomical identity", () => {
+    const options: ParseOptions = { siteCodeMap: { eyebrow: {
+      text: "eyebrow", routeHint: RouteCode["Topical route"],
+      coding: { system: snomed, code: "392262008", display: "Eye" }
+    } } };
+    expectReason(parseBatch("Apply 1 g to eyebrow prn itch", options), "418363000:363698007=392262008");
+  });
+
+  it("keeps a foreign namespace collision out of the registered ocular identity", () => {
+    const options: ParseOptions = { siteCodeMap: { "eye treatment zone": {
+      text: "eye treatment zone", routeHint: RouteCode["Topical route"],
+      coding: { system: "urn:test:anatomy", code: "81745001", display: "Eye" }
+    } } };
+    const parsed = parseBatch("Apply 1 g to eye treatment zone prn itch", options);
+    expect(parsed.fhir[0].site?.coding).toContainEqual(expect.objectContaining({
+      system: "urn:test:anatomy", code: "81745001"
+    }));
+    expectReason(parsed, "418363000");
+  });
+
+  it("uses the registered selected ocular code despite unrelated provider wording", () => {
+    const options: ParseOptions = { siteCodeMap: { "treatment zone": {
+      text: "treatment zone", routeHint: RouteCode["Topical route"],
+      coding: { system: snomed, code: "81745001", display: "Selected organ" }
+    } } };
+    expectReason(parseBatch("Apply 1 g to treatment zone prn itch", options), "74776002");
+  });
 });
