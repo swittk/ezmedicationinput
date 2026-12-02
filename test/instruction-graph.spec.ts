@@ -11914,3 +11914,56 @@ describe("registered negative accompaniment and PRN ownership", () => {
     }
   );
 });
+
+describe("grouped modal directive wording", () => {
+  it.each([
+    ["Must not", AdviceModality.Must, "and"],
+    ["Must not", AdviceModality.Must, "or"],
+    ["Can not", AdviceModality.Can, "and"],
+    ["Can not", AdviceModality.Can, "or"]
+  ] as const)("retains the complete %s (%s) directive across %s", (prefix, modality, connector) => {
+    const warning = prefix + " crush " + connector + " chew the tablet";
+    const parsed = parsePublicSig("Take 1 tablet daily. " + warning + ".");
+    const clause = parsed.meta.canonical.clauses[0];
+    const instruction = clause.additionalInstructions?.find(item => item.frames?.length === 2)!;
+    expect(instruction?.text).toBe(warning);
+    expect(instruction.frames?.map(frame => frame.predicate.lemma)).toEqual(["crush", "chew"]);
+    expect(instruction.frames?.[0]).toMatchObject({ modality, polarity: AdvicePolarity.Negate });
+    expect(instruction.frames?.[1]).toMatchObject({
+      polarity: AdvicePolarity.Negate, polaritySource: "shared"
+    });
+    const before = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const imported = importCanonicalCourse(input);
+      const retained = imported.stages[0].administrations[0].syntax?.additionalInstructions
+        ?.find(item => item.frames?.length === 2);
+      expect(retained?.text).toBe(warning);
+      expect(retained?.frames?.map(frame => frame.predicate.lemma)).toEqual(["crush", "chew"]);
+      const projection = projectCanonicalCourse(imported);
+      for (const row of [projection.fhir[0], toFhirR5Dosages(projection.fhirNext)[0]]) {
+        expect(row.additionalInstruction?.some(item => item.text === warning)).toBe(true);
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      }
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(preview).toContain("crush");
+      expect(preview).toContain("chew");
+    }
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+
+  it.each([
+    ["Must not crush the tablet", "Must not crush tablet"],
+    ["Can not crush the tablet", "Cannot crush tablet"]
+  ])("keeps the existing single-frame modal realization: %s", (source, expected) => {
+    const parsed = parsePublicSig("Take 1 tablet daily. " + source + ".");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      expect(projected.fhir[0].additionalInstruction?.some(item => item.text === expected)).toBe(true);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain(expected);
+    }
+  });
+});

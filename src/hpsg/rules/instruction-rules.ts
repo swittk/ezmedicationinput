@@ -262,10 +262,11 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         // Uncoded wording belongs to this complete selected source occurrence;
         // the legacy advice parser may normalize away meaningful punctuation.
         // Retain its selected initial casing without replacing the source body.
-        // Typed modal polarity keeps its registered compositional realization.
+        // A single modal frame keeps its registered realization; coordinated
+        // directives retain the complete source wording of all selected daughters.
         if (!instruction.coding?.code) {
           const initial = instruction.text?.charAt(0) ?? text.charAt(0);
-          instruction.text = frame.modality ? realizeInstructionAction(frame, "en")
+          instruction.text = frame.modality && directiveFrames.length === 1 ? realizeInstructionAction(frame, "en")
             : initial.toLowerCase() === text.charAt(0).toLowerCase()
               ? initial + text.slice(1) : text;
         }
