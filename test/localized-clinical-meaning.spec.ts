@@ -3144,3 +3144,64 @@ describe("S36 complete spatial wording count scope", () => {
     }
   });
 });
+
+
+describe("S41 complete Thai laterality wording", () => {
+  const fixtures = [
+    ["both shoulders", "ไหล่ทั้งสองข้าง"],
+    ["both cheeks", "แก้มทั้งสองข้าง"],
+    ["both thighs", "ต้นขาทั้งสองข้าง"],
+    ["both buttocks", "สะโพกทั้งสองข้าง"],
+    ["both arms", "แขนทั้งสองข้าง"],
+    ["both knees", "เข่าทั้งสองข้าง"],
+    ["left shoulder", "ไหล่ซ้าย"],
+    ["right thigh", "ต้นขาขวา"]
+  ];
+  const doseAndRate = [{ doseQuantity: { value: 1, unit: "pump" } }];
+  const route = { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] };
+  const timing = { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } };
+  it.each(fixtures)("renders one complete selected site: %s", (site, thai) => {
+    const parsed = parseSig("Apply 1 pump to " + site + " daily");
+    const r5 = { doseAndRate, route, timing, site: { text: site } };
+    const r6 = wire({ doseAndRate, route, timing, site: { concept: { text: site } } });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext),
+      r5, r6, importCanonicalCourse(r5), importCanonicalCourse(r6)]) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        const en = normalized(input, "en", style), th = normalized(input, "th", style);
+        expect(en).toContain(site);
+        expect(th).toContain(thai);
+        expect(th.split("ทั้งสองข้าง")).toHaveLength(site.startsWith("both ") ? 2 : 1);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each(["ไหล่ทั้งสองข้าง", "บริเวณที่แพทย์ทำเครื่องหมาย"])(
+    "retains complete provider wording without adding a side: %s", thai => {
+      const concept = { text: "both shoulders", _text: buildTranslationPrimitiveElement({ th: thai }) };
+      const r5 = { doseAndRate, route, timing, site: concept };
+      const r6 = wire({ doseAndRate, route, timing, site: { concept } });
+      for (const input of [r5, r6, importCanonicalCourse(r5), importCanonicalCourse(r6)]) {
+        for (const style of ["short", "long"] as const) {
+          expect(normalized(input, "en", style)).toContain("both shoulders");
+          const th = normalized(input, "th", style);
+          expect(th).toContain(thai);
+          expect(th.split("ทั้งสองข้าง")).toHaveLength(thai === "ไหล่ทั้งสองข้าง" ? 2 : 1);
+        }
+        const projected = projectCanonicalCourse(importCanonicalCourse(input));
+        expect(projected.fhir[0].site).toEqual(concept);
+        expect(projected.fhirNext.step[0].component[0].site).toEqual({ concept });
+      }
+    });
+  it("keeps complete registered anatomy wording when a procedural site adds focus", () => {
+    const parsed = parseSig("Clean both shoulders only", {
+      siteCodeMap: { shoulders: { text: "shoulders", i18n: { th: "ไหล่ทั้งสองข้าง" } } }
+    });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(normalized(input, "en")).toContain("both shoulders only");
+      const th = normalized(input, "th");
+      expect(th).toContain("ทำความสะอาดไหล่ทั้งสองข้างเท่านั้น");
+      expect(th).not.toContain("ทั้งสองข้างทั้งสองข้าง");
+    }
+  });
+});

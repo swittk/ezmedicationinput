@@ -1611,8 +1611,9 @@ function formatSiteThai(
     : undefined;
   // A stock translation of the unqualified anatomy leaves the typed side to
   // this owner. Complete or opaque authored translations retain priority.
-  const selectedTranslation = authoredTranslation && baseTranslation === authoredTranslation && selectedLaterality
-    ? authoredTranslation + (selectedLaterality.localeSuffixes.th?.[0] ?? "") : authoredTranslation;
+  const selectedSuffix = selectedLaterality?.localeSuffixes.th?.[0] ?? "";
+  const selectedTranslation = authoredTranslation && baseTranslation === authoredTranslation && selectedLaterality &&
+    !authoredTranslation.endsWith(selectedSuffix) ? authoredTranslation + selectedSuffix : authoredTranslation;
   const perTarget = perTargetSiteThai(clause);
   const translated = perTarget ?? structuralTranslation ??
     selectedTranslation ?? (text
@@ -1772,8 +1773,9 @@ function translateSiteThai(
   const lateralized = exactTranslation ? undefined : splitBodySiteLaterality(nominal);
   const baseTranslation = lateralized
     ? THAI_SITE_DEFINITION_TRANSLATIONS[lateralized.baseText] ?? THAI_SITE_TRANSLATIONS[lateralized.baseText] : undefined;
+  const lateralSuffix = lateralized?.localeSuffixes.th?.[0] ?? "";
   const definitionTranslation = exactTranslation ?? (baseTranslation
-    ? baseTranslation + (lateralized!.localeSuffixes.th?.[0] ?? "") : undefined);
+    ? baseTranslation + (baseTranslation.endsWith(lateralSuffix) ? "" : lateralSuffix) : undefined);
   if (definitionTranslation && (!code || !bodySiteTextConflictsWithCoding(nominal, { code }))) {
     return composed(applyBodySiteNominalModifiersThai(
       definitionTranslation, resolvedPhrase?.nominalModifiers

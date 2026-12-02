@@ -1032,7 +1032,9 @@ export function applyBodySiteNominalModifiersThai(
       const laterality = BODY_SITE_LATERALITIES.find(value => value.textPrefix === word);
       const translated = laterality?.localeSuffixes.th[0] ?? BODY_SITE_BARE_NOMINAL_PREFIX_I18N[word]?.th;
       if (!translated) return translatedBase;
-      (laterality ? sides : prefixes).push(translated);
+      if (!laterality || !translatedBase.endsWith(translated)) {
+        (laterality ? sides : prefixes).push(translated);
+      }
     } else if (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word)) {
       const translated = BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[word]?.th;
       if (!translated) return translatedBase;
