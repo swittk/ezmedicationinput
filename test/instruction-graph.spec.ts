@@ -13476,3 +13476,69 @@ describe("registered before and after alias ownership", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("unowned source relation recovery admission", () => {
+  it.each([
+    ["shake well", "do not operate heavy machinery until you know how this medicine affects you", ""],
+    ["wash hands", "store in refrigerator until ready to use", ""],
+    ["wash hands", "do not operate heavy machinery before driving", "; dry hands"],
+    ["wash hands", "do not operate heavy machinery prior to driving", "; dry hands"]
+  ])("retains an independent opaque directive after %s: %s", (first, opaque, tail) => {
+    const source = "Take 1 tablet daily; " + first + "; " + opaque + tail;
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.relations?.some(relation => relation.text?.includes(opaque)) ?? false).toBe(false);
+      expect(graph.opaqueSpans?.some(span => span.text.includes(opaque))).toBe(true);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect(text.split(opaque.toLowerCase())).toHaveLength(2);
+      }
+      expect(calculateTotalUnits({ dosage: input, from: "2027-01-01T00:00:00Z",
+        orderedAt: "2027-01-01T00:00:00Z", durationValue: 2, durationUnit: "d", timeZone: "UTC" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+  it.each([false, true])("retains unresolved prose between sequence markers for its resolver (%s)", resolve => {
+    const source = "Take 1 tablet daily; wash hands then local procedure then dry hands";
+    const requests: string[] = [];
+    const parsed = parsePublicSig(source, { instructionSemanticResolvers: request => {
+      requests.push(request.sourceText);
+      const start = request.sourceText.indexOf("local procedure");
+      return resolve && start >= 0 ? { actions: [{
+        action: "cover", range: { start, end: start + "local procedure".length },
+        args: [{ role: AdviceArgumentRole.Object, concept: "occlusive dressing",
+          range: { start, end: start + "local procedure".length } }]
+      }] } : undefined;
+    } });
+    expect(requests.some(text => text.includes("local procedure"))).toBe(true);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(resolve ? ["wash", "cover", "dry"] : ["wash", "dry"]);
+      expect(graph.relations?.some(relation => relation.text?.includes("local procedure")) ?? false).toBe(false);
+      if (!resolve) expect(graph.opaqueSpans?.some(span => span.text.includes("local procedure"))).toBe(true);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        if (!resolve) expect(text.toLowerCase().split("local procedure")).toHaveLength(2);
+        expect(text).toContain(locale === "en" ? "Wash" : "ล้าง");
+      }
+    }
+  });
+  it("keeps genuine fronted unowned conditions available to imported graph recovery", () => {
+    const sourceText = "if dizzy, wash hands";
+    const graph: CanonicalInstructionGraph = { sourceText, sourceLocale: "en",
+      actions: parseInstructionActions(sourceText),
+      opaqueSpans: [{ start: 0, end: 8, text: "if dizzy" }] };
+    refreshInstructionGraphDerivedState(graph);
+    expect(graph.relations).toContainEqual(expect.objectContaining({
+      kind: AdviceRelation.If, toActionIndex: 0, text: "if dizzy"
+    }));
+    expect(graph.opaqueSpans).toBeUndefined();
+    expect(realizeInstructionGraph(graph, "en").toLowerCase()).toContain("if dizzy");
+  });
+});

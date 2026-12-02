@@ -351,12 +351,11 @@ function trimOpaqueSpan(
   return { start, end, text };
 }
 
-function workflowOpaqueGaps(
+function actionSourceGaps(
   input: string,
-  range: SemanticSourceSpan,
+  range: TextRange,
   frames: AdviceFrame[]
 ): CanonicalSourceSpan[] {
-  if (range.kind !== "workflow") return [];
   const within = frames
     .filter((frame) => frame.span.end > range.start && frame.span.start < range.end)
     .slice()
@@ -458,15 +457,22 @@ function attachDoseToNearestAction(
 }
 
 export function relationFromSourceText(text: string): AdviceRelation | undefined {
-  const keys = lexInput(text).map((token) => key(token)).filter(Boolean);
-  for (const candidate of keys) {
-    const relation = resolveActionRelationSurfaceByGrammarFeature(candidate, "detectInActionGap");
-    if (relation) return relation;
-    if (ACTION_SEQUENCE_MARKERS.has(candidate)) {
-      return getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation");
-    }
+  let relation: AdviceRelation | undefined;
+  for (const token of lexInput(text)) {
+    const candidate = key(token);
+    if (!candidate || /^[,;:.()\-\s]+$/u.test(candidate) || ACTION_COORDINATION_CONNECTORS.has(candidate)) continue;
+    const selected = resolveActionRelationSurfaceByGrammarFeature(candidate, "detectInActionGap") ??
+      (ACTION_SEQUENCE_MARKERS.has(candidate)
+        ? getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation") : undefined);
+    // A cue inside opaque prose does not introduce a qualifier. A leading
+    // condition can retain an unknown body; sequence links must own the gap.
+    if (!selected) return undefined;
+    if (!relation) {
+      relation = selected;
+      if (relationHasGrammarFeature(relation, "conditionScope")) return relation;
+    } else if (selected !== relation) return undefined;
   }
-  return undefined;
+  return relation;
 }
 
 function availableInstructionSourceSpan(span: TextRange | undefined, sourceLength: number): span is TextRange {
@@ -1449,17 +1455,16 @@ export function buildInstructionGraph(
       }
       if (pushActionIfUnique(actions, frame)) accepted.push(frame);
     }
-    for (const opaque of workflowOpaqueGaps(input, range, accepted)) {
-      pushOpaqueSpan(opaqueSpans, opaque);
-    }
-    if (range.kind === "instruction" && accepted.length === 0) {
-      const opaque = trimOpaqueSpan(input, range.start, range.end);
-      if (opaque && (
-        actions.some(action => action.span.start < range.end && range.start < action.span.end) ||
-        (clause.additionalInstructions ?? []).some(instruction =>
-          !instruction.coding?.code && !instruction.frames?.length &&
-          instruction.text?.trim().toLocaleLowerCase("en") === opaque.text.toLocaleLowerCase("en"))
-      )) pushOpaqueSpan(opaqueSpans, opaque);
+    const instructionSource = range.kind === "instruction" ? trimOpaqueSpan(input, range.start, range.end) : undefined;
+    const opaqueInstruction = instructionSource && (clause.additionalInstructions ?? []).some(instruction =>
+      !instruction.coding?.code && !instruction.frames?.length &&
+      instruction.text?.trim().toLocaleLowerCase("en") === instructionSource.text.toLocaleLowerCase("en"));
+    // Recovering one action does not make the rest of an opaque row understood.
+    if (range.kind === "workflow" || opaqueInstruction) {
+      for (const opaque of actionSourceGaps(input, range, accepted)) pushOpaqueSpan(opaqueSpans, opaque);
+    } else if (instructionSource && accepted.length === 0 &&
+        actions.some(action => action.span.start < range.end && range.start < action.span.end)) {
+      pushOpaqueSpan(opaqueSpans, instructionSource);
     }
   }
   let recoveryLeftovers = clause.leftovers;
@@ -1487,7 +1492,7 @@ export function buildInstructionGraph(
         end: span.end,
         kind: "workflow"
       };
-      for (const opaque of workflowOpaqueGaps(input, synthetic, accepted)) {
+      for (const opaque of actionSourceGaps(input, synthetic, accepted)) {
         pushOpaqueSpan(opaqueSpans, opaque);
       }
     } else if (opaqueTextIsMeaningful(span.text)) {
