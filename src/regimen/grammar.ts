@@ -1,7 +1,7 @@
 import { DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
 import { hasRecurringSchedule } from "../hpsg/projection";
 import { equalStructuredValues } from "../stable-structure";
-import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type CanonicalSigClause } from "../types";
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type CanonicalSigClause } from "../types";
 import type {
   BoundaryDecision,
   BoundarySite,
@@ -448,15 +448,25 @@ export function grammaticalTrailingInstructionScope(
   };
 }
 
-/** Exact elapsed interval on a terminal wait action, already composed by HPSG. */
-export function terminalAdministrationDelay(clause: CanonicalSigClause): number | undefined {
-  const actions = clause.instructionGraph?.actions ?? [];
+/** Select the local terminal action after the medication, regardless of its
+ * action-specific meaning. A local non-wait remains a terminal barrier. */
+export function localTerminalPostAdministrationAction(clause: CanonicalSigClause): AdviceFrame | undefined {
+  const graph = clause.instructionGraph;
+  const actions = graph?.actions;
+  if (!actions?.length) return undefined;
   // Inherited instructions retain source spans outside this clause. They do
   // not replace its locally authored terminal action during regimen composition.
   let terminal = actions.length - 1;
   while (terminal >= 0 && (actions[terminal].span.start < 0 ||
       actions[terminal].span.end > clause.rawText.length)) terminal--;
   const last = actions[terminal];
+  return last && (!graph?.primaryAdministrationSpan ||
+    last.span.start >= graph.primaryAdministrationSpan.end) ? last : undefined;
+}
+
+/** Exact elapsed interval on a terminal wait action, already composed by HPSG. */
+export function terminalAdministrationDelay(clause: CanonicalSigClause): number | undefined {
+  const last = localTerminalPostAdministrationAction(clause);
   if (!last || last.predicate.semanticClass !== "wait" || last.polarity === AdvicePolarity.Negate) return undefined;
   const quantity = last.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity;
   if (!quantity || quantity.value === undefined || quantity.range || !quantity.unit) return undefined;

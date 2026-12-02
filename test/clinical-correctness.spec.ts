@@ -7492,3 +7492,65 @@ describe("typed procedural quantities beside medication events", () => {
     }
   });
 });
+
+
+describe("shared local post-administration terminal action", () => {
+  const start = "2026-10-01T00:00:00Z";
+  it.each([
+    { pause: "STOP for 7 days", warning: "do not crush" },
+    { pause: "HOLD for 7 days", warning: "do not drink alcohol", normalizedWarning: "avoid alcoholic drinks" },
+    { pause: "HOLD x1wk", warning: "do not chew" }
+  ])("retains the selected treatment pause before inherited advice: $pause / $warning", fixture => {
+    const source = `1 tab PO at 08:00 and 20:00 x7d, then ${fixture.pause}, then 1 tab PO at 08:00 and 20:00 x7d; ${fixture.warning}`;
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses[1].schedule?.treatmentStartOffsetDays).toBe(14);
+    const expected = [0, 14].flatMap(phase => Array.from({ length: 7 }, (_, day) =>
+      [8, 20].map(hour => new Date(Date.parse(start) + (phase + day) * 86400000 + hour * 3600000).toISOString()))).flat();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(nextDueDoses(input, { from: start, orderedAt: start, timeZone: "UTC", limit: 40 })
+        .map(date => new Date(date).toISOString())).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, from: start, orderedAt: start, timeZone: "UTC",
+        durationValue: 14, durationUnit: "d" })).toMatchObject({ totalUnits: 14, unit: "tab" });
+      expect(calculateTotalUnits({ dosage: input, from: start, orderedAt: start, timeZone: "UTC",
+        durationValue: 28, durationUnit: "d" })).toMatchObject({ totalUnits: 28, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain(fixture.normalizedWarning ?? fixture.warning);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    "Wait 5 minutes before 1 drop in right eye at 08:00, then 1 drop in left eye",
+    "Wait 5 minutes before 1 drop in right eye at 08:00, then 1 drop in left eye; do not touch the tip to either eye",
+    "รอ 5 นาที ก่อน 1 หยด ตาขวา เวลา 08:00 แล้ว 1 หยด ตาซ้าย"
+  ])("does not turn a leading preparation into a delay between administrations: %s", source => {
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    const query = { orderedAt: "2026-10-23T07:00:00+07:00", from: "2026-10-23T07:00:00+07:00", timeZone: "Asia/Bangkok" };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 1]);
+      expect(members.every(member => member.delayMinutes === undefined)).toBe(true);
+      expect(nextDueDoses(input, { ...query, limit: 4 }).filter(date => date.startsWith("2026-10-23")))
+        .toEqual(["2026-10-23T08:00:00+07:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 1, unit: "drop", explanation: expect.stringContaining("without a stated cutover") });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each(["do not wait 5 minutes", "wait 5 minutes, close eyes for 1 minute"])(
+    "does not skip the selected negative or non-wait terminal action: %s", terminal => {
+      const source = `Put 1 drop in right eye at 08:00, ${terminal}, then put 1 drop in left eye; do not touch the tip to either eye`;
+      const parsed = parseBatch(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const course = importCanonicalCourse(input);
+        expect(course.stages.flatMap(stage => stage.administrations).every(member => member.delayMinutes === undefined)).toBe(true);
+        expect(course.instruction).toBe(source);
+      }
+    });
+});

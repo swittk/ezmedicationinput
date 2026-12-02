@@ -1,6 +1,6 @@
 import { isPreviousPhaseAnchor } from "../canonical/course";
 import { DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
-import { hasImplicitSingleCount, singleClockWithoutRecurrence, terminalAdministrationDelay } from "./grammar";
+import { hasImplicitSingleCount, singleClockWithoutRecurrence, terminalAdministrationDelay, localTerminalPostAdministrationAction } from "./grammar";
 import { applyAdministrationDurationSemantics } from "../hpsg/defaults";
 import { hasRecurringSchedule as hasIndependentRecurrence } from "../hpsg/projection";
 import { EventTiming as SequenceEventTiming, FhirPeriodUnit } from '../types';
@@ -291,13 +291,10 @@ function hasRecurringSchedule(schedule: CanonicalSigClause['schedule']): boolean
 /** Consume the HPSG pause only at the end of its administration program. */
 function terminalTreatmentPauseDays(clause: CanonicalSigClause): number | undefined {
   const pause = clause.clinicalAdjuncts?.treatmentPause;
-  const graph = clause.instructionGraph;
-  const actions = graph?.actions;
-  const last = actions?.[actions.length - 1];
-  if (!pause || !last || last.span.start !== pause.range.start ||
-      last.span.end !== pause.range.end ||
-      (graph?.primaryAdministrationSpan &&
-        last.span.start < graph.primaryAdministrationSpan.end)) return undefined;
+  if (!pause) return undefined;
+  const last = localTerminalPostAdministrationAction(clause);
+  if (!last || last.span.start !== pause.range.start ||
+      last.span.end !== pause.range.end) return undefined;
   return pause.durationDays;
 }
 
