@@ -1,9 +1,12 @@
+import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
 import { EVENT_TIMING_TOKENS } from "./maps";
 import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES, EVENT_ARTICLE_TOKENS,
-  ACTION_DIRECTIVE_PREFIXES, DOSE_FRACTION_ARTICLES, LIST_SEPARATORS, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd } from "./hpsg/lexical-classes";
+  ACTION_DIRECTIVE_PREFIXES, AS_NEEDED_LEAD_PHRASES, CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
+  MAXIMUM_COUNT_LEAD_FIRST_TOKENS, PRN_LEADS, DOSE_FRACTION_ARTICLES, LIST_SEPARATORS,
+  MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd } from "./hpsg/lexical-classes";
 import { LexKind, type LexToken } from "./lexer/token-types";
 import { resolveAdviceRelationSurface } from "./relation-terminology";
-import { resolveMedicationInstructionAction } from "./instruction-action-terminology";
+import { medicationInstructionActionSpanLimit, resolveMedicationInstructionAction } from "./instruction-action-terminology";
 import { resolveCompoundAdviceNominalAt, resolveCompoundAdviceNominalEndingAt } from "./advice";
 import { AdviceArgumentRole, AdviceRelation, EventTiming } from "./types";
 
@@ -68,11 +71,25 @@ function isOpaqueAccompanimentWord(
   const token = tokens[index];
   if (!token || token.kind !== LexKind.Word || consumed?.has(token.index)) return false;
   const word = normalizeTokenLower(token);
-  return !EVENT_TIMING_TOKENS[word] && !resolveAdviceRelationSurface(word) &&
-    coordinationConnectorKind(word) === "unknown" &&
-    sequenceConnectorEnd(tokens, index) === undefined &&
-    !resolveMedicationInstructionAction(word) &&
-    !ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.parts[0] === word);
+  if (EVENT_TIMING_TOKENS[word] || resolveAdviceRelationSurface(word) ||
+      PRN_LEADS.has(word) || MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(word) ||
+      CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(word) ||
+      getAdviceLocaleAdapter("en").medicationConditions?.tokenCue.test(word) ||
+      coordinationConnectorKind(word) !== "unknown" ||
+      sequenceConnectorEnd(tokens, index) !== undefined ||
+      resolveMedicationInstructionAction(word) ||
+      ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.parts[0] === word)) return false;
+  // Complete registered PRN phrases and multiword actions are lexical
+  // boundaries. Bound the vocabulary lookup; never parse the trailing clause.
+  const end = Math.min(tokens.length, index + medicationInstructionActionSpanLimit(word));
+  let surface = word;
+  for (let next = index + 1; next < end; next++) {
+    const part = tokens[next];
+    if (part.kind !== LexKind.Word || consumed?.has(part.index)) break;
+    surface += " " + normalizeTokenLower(part);
+    if (AS_NEEDED_LEAD_PHRASES.has(surface) || resolveMedicationInstructionAction(surface)) return false;
+  }
+  return true;
 }
 
 /** A negative accompaniment owns its event noun as advice, not a positive

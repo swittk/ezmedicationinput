@@ -1,3 +1,5 @@
+import { isNegatedEventListSeparator } from "../src/event-timing-expression";
+import { lexInput } from "../src/lexer/lex";
 import { buildAdditionalInstructionFramesFromCoding, matchComposedAdviceCodings, parseAdditionalInstructions } from "../src/advice";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
 import { deserializeCanonicalContext, parserStateFromFhir, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, TIMING_EVENT_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL } from "../src/fhir";
@@ -11590,6 +11592,102 @@ describe("selected condition source authority", () => {
       expect(graph.relations?.some(relation => relation.kind === AdviceRelation.Then &&
         relation.fromActionIndex !== undefined) ?? false).toBe(then);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).includes("then")).toBe(then);
+    }
+  });
+});
+
+
+describe("negative accompaniment registered clause boundaries", () => {
+  it.each([
+    "as needed for pain", "prn for pain", "max 4 tablets daily", "maximum 4 tablets daily",
+    "at most 4 tablets daily", "only if SBP > 100", "if dizzy stop use", "unless instructed stop use",
+    "when dizzy stop use", "sit upright for 30 minutes", "stay upright for 30 minutes",
+    "lie down for 30 minutes", "let dissolve"
+  ])("ends a nominal list before the registered clause %s", tail => {
+    const tokens = lexInput("without food, " + tail);
+    expect(isNegatedEventListSeparator(tokens, tokens.findIndex(token => token.original === ","))).toBe(false);
+  });
+
+  it("keeps an instruction modifier inside an otherwise opaque noun phrase", () => {
+    const tokens = lexInput("without food, thin liquids");
+    expect(isNegatedEventListSeparator(tokens, tokens.findIndex(token => token.original === ","))).toBe(true);
+  });
+
+  it.each(["black coffee", "black coffee or breakfast", "hot tea and breakfast"])(
+    "retains an actual opaque nominal list: %s", tail => {
+      const tokens = lexInput("without food, " + tail);
+      expect(isNegatedEventListSeparator(tokens, tokens.findIndex(token => token.original === ","))).toBe(true);
+      const parsed = parsePublicSig("Take 1 tablet daily without food, " + tail);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toContain("without food, " + tail);
+      }
+    }
+  );
+
+  it.each(["", " without food"])("retains independent PRN meaning after%s", accompaniment => {
+    const parsed = parsePublicSig("Take 1 tablet daily" + accompaniment + ", as needed for pain");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].asNeeded).toBe(true);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview, preview).toContain("as needed for pain");
+      if (accompaniment) expect(preview, preview).toMatch(/Take without food[.;]/u);
+      expect(preview, preview).not.toContain("without food, as needed");
+    }
+  });
+
+  it.each(["", " without food"])("retains the typed maximum after%s", accompaniment => {
+    const parsed = parsePublicSig("Take 1 tablet daily" + accompaniment + ", max 4 tablets daily");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].limits).toEqual(expect.arrayContaining([
+        expect.objectContaining({ scope: "period", amount: expect.objectContaining({ value: 4, unit: "tab" }),
+          period: expect.objectContaining({ value: 1, unit: "d" }) })
+      ]));
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      if (accompaniment) expect(preview, preview).toMatch(/Take without food[.;]/u);
+      expect(preview, preview).not.toContain("without food, max");
+    }
+  });
+
+  it.each(["", " without food"])("retains the selected condition on Stop after%s", accompaniment => {
+    const parsed = parsePublicSig("Take 1 tablet daily" + accompaniment + ", if dizzy stop use");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const projection = projectCanonicalCourse(importCanonicalCourse(input));
+      const graph = parseInstructionGraphExtension(projection.fhir[0].extension)!;
+      const stop = graph.actions.findIndex(frame => frame.predicate.lemma === "stop");
+      expect(stop).toBeGreaterThanOrEqual(0);
+      expect(graph.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: AdviceRelation.If, toActionIndex: stop })
+      ]));
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview, preview).toMatch(/\bif dizzy, stop use\./iu);
+      expect(preview, preview).not.toContain("then stop use");
+      if (accompaniment) expect(preview, preview).toMatch(/Take without food[.;]/u);
+    }
+  });
+
+  it.each(["", " without food"])("keeps a registered multiword action independent after%s", accompaniment => {
+    const parsed = parsePublicSig("Take 1 tablet daily" + accompaniment + ", sit upright for 30 minutes");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const projection = projectCanonicalCourse(importCanonicalCourse(input));
+      const graph = parseInstructionGraphExtension(projection.fhir[0].extension)!;
+      expect(graph.actions.filter(frame => frame.predicate.lemma === "remain-upright")).toHaveLength(1);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview, preview).toContain("remain upright for 30 minutes");
+      expect(preview, preview).not.toContain("sit upright");
+      if (accompaniment) expect(preview, preview).toMatch(/Take without food[.;]/u);
     }
   });
 });
