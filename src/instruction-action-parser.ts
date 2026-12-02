@@ -484,6 +484,12 @@ function timeArgumentFromParts(
   // single-complement path retains its existing event search.
   let first = 0;
   while (EVENT_ARTICLE_TOKENS.has(canonicalParts[first])) first++;
+  // Exact caller nominals keep the same precedence as registered stock
+  // compounds; a contained generic event cannot replace their selected role.
+  const declared = options?.instructionConceptMap &&
+    (resolveMedicationInstructionConcept(canonicalParts.join(" "), options) ??
+      (first ? resolveMedicationInstructionConcept(canonicalParts.slice(first).join(" "), options) : undefined));
+  if (declared?.role === AdviceArgumentRole.MealState) return undefined;
   const weekday = canonicalParts.length - first === 1
     ? DAY_OF_WEEK_TOKENS[canonicalParts[first].replace(/[.]/g, "")] : undefined;
   if (weekday) return {
@@ -2586,8 +2592,8 @@ function buildActionFrame(
     let event = courseCompanion ?? argumentFromParts(
       parts, eventStart, semanticEnd, input, AdviceArgumentRole.Activity, options
     );
-    if ((event?.role !== AdviceArgumentRole.Activity && event?.role !== AdviceArgumentRole.Time) ||
-        !event.conceptId) {
+    if ((event?.role !== AdviceArgumentRole.Activity && event?.role !== AdviceArgumentRole.Time &&
+         event?.role !== AdviceArgumentRole.MealState) || !event.conceptId) {
       const target = resolveMedicationInstructionAction(key(parts[eventStart]), options);
       // Only an EXPLICIT declared event-activity concept licenses semantic
       // normalization. A method-coded verb is insufficient evidence:
@@ -2598,7 +2604,8 @@ function buildActionFrame(
         ? internalArgument(implicit, sourceEvent, options) : undefined;
       if (declared?.role === AdviceArgumentRole.Activity) {
         event = declared;
-      } else if (event?.role !== AdviceArgumentRole.Activity && event?.role !== AdviceArgumentRole.Time) {
+      } else if (event?.role !== AdviceArgumentRole.Activity && event?.role !== AdviceArgumentRole.Time &&
+          event?.role !== AdviceArgumentRole.MealState) {
         event = undefined;
       }
     }
@@ -3664,7 +3671,11 @@ export function parseInstructionActionProgram(
           const materialComplement = following >= 0 &&
             relationHasGrammarFeature(actionArgumentRelation(key(parts[following])), "accompanimentComplement") &&
             !eventTimingExpressionAt(parts, following + 1);
-          if (!knownTime && (!knownActivity || materialComplement) &&
+          // A complete declared meal nominal owns this same temporal governor.
+          // Preserve its qualifier rather than infer an unregistered procedure.
+          const knownMeal = !knownActivity && !knownTime &&
+            argumentFromParts(parts, index + 1, complementEnd, sourceText, undefined, options)?.role === AdviceArgumentRole.MealState;
+          if (!knownTime && !knownMeal && (!knownActivity || materialComplement) &&
               parseQuantityArgument(parts, argumentStart, index, sourceText, baseOffset, options)?.quantity) {
             end = index;
             break;

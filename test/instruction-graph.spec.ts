@@ -4737,6 +4737,9 @@ describe("round62 review: instruction argument ownership", () => {
   it.each([
     ["after a light meal with water", "with water after a light meal", "ร่วมกับน้ำหลังa light meal"],
     ["after a light meal", "after a light meal", "หลังa light meal"],
+    ["before a light meal with water", "with water before a light meal", "ร่วมกับน้ำก่อนa light meal"],
+    ["with water after a light meal", "with water after a light meal", "ร่วมกับน้ำหลังa light meal"],
+    ["with water before a light meal", "with water before a light meal", "ร่วมกับน้ำก่อนa light meal"],
     ["with water", "with water", "ร่วมกับน้ำ"]
   ])("keeps each independently governed meal and water complement once: %s", (tail, enTail, thTail) => {
     const source = "Swallow 1 tablet " + tail;
@@ -4755,6 +4758,35 @@ describe("round62 review: instruction argument ownership", () => {
       expect(JSON.stringify(input)).toBe(saved);
     }
     expect(JSON.stringify(graph)).toBe(before);
+  });
+
+  it.each([
+    ["a clinic meal", "a clinic meal"],
+    ["the clinic meal", "clinic meal"]
+  ])("retains a caller-selected meal nominal before its separate water complement: %s", (nominal, alias) => {
+    const source = "Swallow 1 tablet after " + nominal + " with water";
+    const options: ParseOptions = { instructionConceptMap: {
+      [alias]: { code: "clinic-meal", role: AdviceArgumentRole.MealState,
+        display: "clinic meal", i18n: { th: "อาหารของคลินิก" } }
+    } };
+    const graph = { sourceText: source, actions: parseInstructionActions(source, 0, options) };
+    expect(graph.actions).toHaveLength(1);
+    expect(graph.actions[0].sourceText).toBe(source);
+    expect(graph.actions[0].args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.MealState, conceptId: "clinic-meal"
+    }));
+    expect(graph.actions[0].args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Substance, conceptId: "water", relation: AdviceRelation.With
+    }));
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension(graph)!] };
+    for (const input of [importCanonicalCourse(row), ...views(row)]) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Swallow 1 tablet with water after clinic meal.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("กลืน 1 เม็ดร่วมกับน้ำหลังอาหารของคลินิก.");
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 
   it("retires a neutral edited clock while preserving a directional clock constraint", () => {
