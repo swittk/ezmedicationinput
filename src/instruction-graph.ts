@@ -1040,12 +1040,24 @@ function canonicalPrimaryAdministrationSpan(
     }
     return best ?? { start: semantic.span.start, end: semantic.span.end };
   }
-  for (const evidence of clause.evidence) {
+  if (clause.method) for (const evidence of clause.evidence) {
     if (evidence.lexicalCategory !== "method") continue;
     const span = evidence.spans[0];
     if (span) return { start: span.start, end: span.end };
   }
-  return undefined;
+  // An omitted administration head still has its selected HPSG dose range.
+  // Keep separate preparation before that range without assigning its action
+  // or Site as the medication's primary owner.
+  let doseSpan: TextRange | undefined;
+  if (clause.dose) for (const evidence of clause.evidence) {
+    if (evidence.lexicalCategory !== "dose") continue;
+    for (const span of evidence.spans) {
+      if (frames.some(frame => frame.span.start < span.end && span.start < frame.span.end)) continue;
+      if (doseSpan && (doseSpan.start !== span.start || doseSpan.end !== span.end)) return undefined;
+      doseSpan = span;
+    }
+  }
+  return doseSpan ? { start: doseSpan.start, end: doseSpan.end } : undefined;
 }
 
 /** Record the owner after HPSG/action promotion established the live dose. */

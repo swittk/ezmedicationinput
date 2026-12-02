@@ -54,6 +54,46 @@ export function proceduralInstructionProgram(
   return result;
 }
 
+/** A written dose outside an already selected action can supply an omitted
+ * administration head. The quantity rule remains its semantic owner. */
+function unownedDoseLexicalEnd(
+  context: HpsgClauseContext, frames: AdviceFrame[], start: number, limit = context.limit
+): number | undefined {
+  const end = explicitDoseLexicalEnd(context.tokens, start, context.options, limit);
+  if (end === undefined) return undefined;
+  const sourceStart = context.tokens[start].sourceStart;
+  const sourceEnd = context.tokens[end - 1].sourceEnd;
+  return frames.some(frame => frame.span.start < sourceEnd && sourceStart < frame.span.end)
+    ? undefined : end;
+}
+
+/** Quantified heads and their already supported dose-led counterpart prove
+ * the preceding medication without borrowing a procedure's material amount. */
+function hasQuantifiedAdministrationBefore(
+  context: HpsgClauseContext, frames: AdviceFrame[], before: number
+): boolean {
+  if (frames.some(previous => {
+    if (previous.span.end > before || previous.polarity === AdvicePolarity.Negate ||
+        !previous.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)) return false;
+    const definition = frameActionDefinition(previous, context.options);
+    return definition && (!definition.procedural || definition.primaryAdministrationHead);
+  })) return true;
+  const boundary = context.tokens.findIndex(token => token.sourceStart >= before);
+  const limit = boundary < 0 ? context.limit : Math.min(boundary, context.limit);
+  for (let index = 0; index < limit; index += 1) {
+    if (unownedDoseLexicalEnd(context, frames, index, limit) !== undefined) return true;
+  }
+  return false;
+}
+
+function undosedProcedureAfterMedication(
+  context: HpsgClauseContext, frames: AdviceFrame[], frame: AdviceFrame, conditionStart: number
+): boolean {
+  return Boolean(frameActionDefinition(frame, context.options)?.procedural &&
+    !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
+    hasQuantifiedAdministrationBefore(context, frames, Math.min(conditionStart, frame.span.start)));
+}
+
 const CONDITIONAL_ADVICE_CACHE = new WeakMap<object, Map<number, AdviceFrame[]>>();
 
 /** One source ownership map shared by PRN, timing and conditional-advice
@@ -80,7 +120,8 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
       const definition = frameActionDefinition(candidate, context.options);
       if (candidate.polarity !== AdvicePolarity.Negate &&
           !definition?.adviceClauseHead &&
-          !(definition?.procedural && !definition.primaryAdministrationHead)) continue;
+          !(definition?.procedural && !definition.primaryAdministrationHead) &&
+          !undosedProcedureAfterMedication(context, frames, candidate, token.sourceStart)) continue;
       if (!frame || candidate.span.end > frame.span.end) {
         frame = candidate;
         postfix = true;
@@ -106,16 +147,9 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     const definition = frameActionDefinition(frame, context.options);
     // A primary-capable procedure can also be the undosed consequent of
     // advice about an already selected medication administration.
-    const undosedProcedureAfterMedication = definition?.procedural &&
-      !frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
-      frames.some(previous => {
-        if (previous.span.end > token.sourceStart || previous.polarity === AdvicePolarity.Negate ||
-            !previous.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)) return false;
-        const previousDefinition = frameActionDefinition(previous, context.options);
-        return previousDefinition && (!previousDefinition.procedural || previousDefinition.primaryAdministrationHead);
-      });
     const procedural = frame.polarity === AdvicePolarity.Negate || definition?.adviceClauseHead ||
-      definition?.procedural && !definition.primaryAdministrationHead || undosedProcedureAfterMedication;
+      definition?.procedural && !definition.primaryAdministrationHead ||
+      undosedProcedureAfterMedication(context, frames, frame, token.sourceStart);
     // A registered rate administration owns its duration even when the action
     // graph has no scalar Amount daughter. The rate quantity is selected by HPSG.
     const undosedAction = definition && !definition.administrationDurationIntroducers?.length &&
@@ -350,6 +384,18 @@ export function sourceRangeAttachmentClass(
         const followingDefinition = frameActionDefinition(following, context.options);
         if (followingDefinition && !followingDefinition.procedural) return "procedure";
       }
+      // A dose-led daughter has no action frame. Admit only its existing typed
+      // quantity after the same local connectors; cadence or other text stops it.
+      let followingIndex = context.tokens.findIndex(token => token.sourceStart >= enclosing!.span.end);
+      while (followingIndex >= 0 && followingIndex < context.limit) {
+        const token = context.tokens[followingIndex];
+        if (!/^[,;.!?:]$/u.test(token.original) &&
+            !ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(token)) &&
+            coordinationConnectorKind(normalizeTokenLower(token)) !== "conjunction") break;
+        followingIndex += 1;
+      }
+      if (followingIndex >= 0 && followingIndex < context.limit &&
+          unownedDoseLexicalEnd(context, frames, followingIndex) !== undefined) return "procedure";
     }
   }
   if (definition?.primaryAdministrationHead && definition.semanticClass === "cleanse") {

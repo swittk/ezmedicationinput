@@ -12,6 +12,7 @@ import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
 import { hasRouteMeaning } from "./lexer/meaning";
 import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
+import { explicitDoseLexicalEnd } from "./hpsg/rules/core-rules";
 import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import { resolveEventTimingExpression } from "./event-timing-expression";
 import {
@@ -3073,6 +3074,18 @@ export function parseInstructionActions(
       if (actionTailIsRegimenModifier(
         parts, actionStart, index, startingMatch?.definition, sourceText, options, negative
       )) {
+        end = index;
+        break;
+      }
+      // A complete selected site and a following typed dose are separate
+      // conjuncts. Measured/material complements and opaque nominals retain
+      // their existing valence instead of being split at an arbitrary number.
+      if (startingMatch?.definition.procedural &&
+          startingMatch.definition.argumentParser === "site-relation" &&
+          coordinationConnectorKind(currentKey) === "conjunction" &&
+          explicitDoseLexicalEnd(parts, index + 1, options) !== undefined &&
+          index > argumentStart && codingFromSite(sourceText.slice(
+            parts[argumentStart].sourceStart, parts[index].sourceStart).trim(), options)) {
         end = index;
         break;
       }

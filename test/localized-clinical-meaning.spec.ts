@@ -3205,3 +3205,112 @@ describe("S41 complete Thai laterality wording", () => {
     }
   });
 });
+
+
+describe("typed dose-led procedural ownership", () => {
+  it.each([
+    { source: "1 tablet daily. If irritated, wash hands.", unit: "tab", frequency: 1,
+      route: undefined, site: undefined, condition: true },
+    { source: "1 tablet daily. Wash hands if irritated.", unit: "tab", frequency: 1,
+      route: undefined, site: undefined, condition: true },
+    { source: "Take 1 tablet daily. Wash hands if irritated.", unit: "tab", frequency: 1,
+      route: RouteCode["Oral route"], site: undefined, condition: true },
+    { source: "Apply 1 g to the left knee twice daily. Wash hands if irritated.", unit: "g", frequency: 2,
+      route: RouteCode["Topical route"], site: "82169009", condition: true },
+    { source: "1 drop OD BID. If irritated, wash hands.", unit: "drop", frequency: 2,
+      route: RouteCode["Ophthalmic route"], site: "1290032005", condition: true },
+    { source: "Wash hands, then 1 drop OD BID.", unit: "drop", frequency: 2,
+      route: RouteCode["Ophthalmic route"], site: "1290032005", condition: false },
+    { source: "Wash hands and 1 drop OD BID.", unit: "drop", frequency: 2,
+      route: RouteCode["Ophthalmic route"], site: "1290032005", condition: false },
+    { source: "Wash hands, then 1 tablet daily.", unit: "tab", frequency: 1,
+      route: undefined, site: undefined, condition: false },
+    { source: "ล้างมือแล้ว 1 เม็ด วันละ 1 ครั้ง", unit: "tab", frequency: 1,
+      route: undefined, site: undefined, condition: false }
+  ])("keeps the administration and procedure independently owned: $source", fixture => {
+    const parsed = parseSig(fixture.source), clause = parsed.meta.canonical.clauses[0];
+    const parsedBefore = JSON.stringify(parsed);
+    expect(clause.dose).toMatchObject({ value: 1, unit: fixture.unit });
+    expect(clause.route?.code).toBe(fixture.route);
+    expect(clause.site?.coding?.code).toBe(fixture.site);
+    expect(clause.prn?.enabled).not.toBe(true);
+    const execution = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      const row = projected.fhir[0], component = projected.fhirNext.step[0].component[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: fixture.unit });
+      if (fixture.route) expect(row.route?.coding)
+        .toContainEqual(expect.objectContaining({ system: SNOMED, code: fixture.route }));
+      else expect(row.route).toBeUndefined();
+      expect(row.site?.coding?.[0]?.code).toBe(fixture.site);
+      expect(component.asNeeded).not.toBe(true);
+      expect(component.timing?.repeat).toMatchObject({ frequency: fixture.frequency, period: 1, periodUnit: "d" });
+      const graph = parseInstructionGraphExtension(component.extension)!;
+      expect(graph).toBeDefined();
+      const washes = graph.actions.filter(action => action.predicate.lemma === "wash");
+      expect(washes).toHaveLength(1);
+      expect(washes[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Site, coding: expect.objectContaining({ system: SNOMED, code: "85562004" })
+      }));
+      const conditions = graph.relations?.filter(relation => relation.kind === "if" &&
+        graph.actions[relation.toActionIndex].predicate.lemma === "wash") ?? [];
+      expect(conditions).toHaveLength(fixture.condition ? 1 : 0);
+      const en = normalized(input, "en").toLowerCase(), th = normalized(input, "th");
+      expect(en.match(/wash (?:the )?hands?\b/gu)).toHaveLength(1);
+      expect(th.split("ล้างมือ")).toHaveLength(2);
+      expect(en).not.toContain("to the hands");
+      expect(th).not.toContain("บริเวณมือ");
+      expect(en).toContain(fixture.frequency === 2 ? "twice daily" : "once daily");
+      if (!fixture.condition) {
+        expect(en.indexOf("wash")).toBeLessThan(en.indexOf(fixture.unit === "drop" ? "instill" : "use 1"));
+        expect(th.indexOf("ล้างมือ")).toBeLessThan(th.indexOf(fixture.unit === "drop" ? "หยอด" : "ใช้ครั้งละ"));
+      }
+      if (fixture.condition) {
+        expect(en.split("if irritated")).toHaveLength(2);
+        expect(th.split("ระคายเคือง")).toHaveLength(2);
+      }
+      if (fixture.site === "1290032005") {
+        expect(en).toContain("right eye");
+        expect(th).toContain("ตาขวา");
+      }
+      expect(nextDueDoses(input, { ...execution, limit: fixture.frequency * 2 + 1 })
+        .filter(time => Date.parse(time) < Date.parse("2026-01-07T00:00:00Z"))).toHaveLength(fixture.frequency * 2);
+      expect(calculateTotalUnits({ dosage: input, ...execution, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.frequency * 2, unit: fixture.unit, quantityKind: "scheduled" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(parsedBefore);
+  });
+
+
+  it.each([
+    { source: "Wash hands and 1 to 2 drops OD BID.", unit: "drop", low: 1, high: 2,
+      frequency: 2, procedure: "wash", site: "85562004" },
+    { source: "Rinse the skin, then half a tablet daily.", unit: "tab", low: 0.5, high: 0.5,
+      frequency: 1, procedure: "rinse", site: "181469002" }
+  ])("reuses the existing complete quantity constituent: $source", fixture => {
+    const parsed = parseSig(fixture.source), before = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      const row = projected.fhir[0], component = projected.fhirNext.step[0].component[0];
+      if (fixture.low !== fixture.high) {
+        expect(row.doseAndRate?.[0].doseRange).toMatchObject({
+          low: { value: fixture.low, unit: fixture.unit }, high: { value: fixture.high, unit: fixture.unit }
+        });
+      } else expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: fixture.low, unit: fixture.unit });
+      const graph = parseInstructionGraphExtension(component.extension)!;
+      const procedure = graph.actions.find(action => action.predicate.lemma === fixture.procedure)!;
+      expect(procedure.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Site, coding: expect.objectContaining({ code: fixture.site, system: SNOMED })
+      }));
+      expect(graph.primaryAdministrationSpan!.start).toBeGreaterThanOrEqual(procedure.span.end);
+      const execution = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+      expect(nextDueDoses(input, { ...execution, limit: fixture.frequency * 2 + 1 })
+        .filter(time => Date.parse(time) < Date.parse("2026-01-07T00:00:00Z"))).toHaveLength(fixture.frequency * 2);
+      expect(calculateTotalUnits({ dosage: input, ...execution, durationValue: 2, durationUnit: "d" }).totalUnits)
+        .toBe(fixture.high * fixture.frequency * 2);
+    }
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+});

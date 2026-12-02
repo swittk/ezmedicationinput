@@ -3,6 +3,7 @@ import { frameActionDefinition, isMedicationAdministrationAdvice, realizeInstruc
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { parseAdditionalInstructions, realizeAdviceFramesText } from "../../advice";
+import { getAdviceLocaleAdapter } from "../../advice-locale-adapter";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { listMedicationInstructionConcepts, medicationInstructionConceptCodings, normalizeConceptSurface, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -160,7 +161,8 @@ function startsScheduledAdministration(context: HpsgClauseContext, index: number
 export function isProceduralInstructionFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {
   const definition = frameActionDefinition(frame, context.options);
   const scopedDirective = frame.polarity === AdvicePolarity.Negate ||
-    isConditionalAdviceFrame(context, frame) || definition?.safetyScopeTarget === true;
+    isConditionalAdviceFrame(context, frame) || definition?.safetyScopeTarget === true ||
+    definition?.procedural && sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) === "procedure";
   return !(
     (!definition?.procedural && !scopedDirective) ||
     (definition?.primaryAdministrationHead && !scopedDirective) ||
@@ -235,7 +237,7 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         instruction.frames = [frame];
         // Uncoded wording belongs to this complete selected source occurrence;
         // the legacy advice parser may normalize away meaningful punctuation.
-        if (!instruction.coding?.code) instruction.text = text;
+        if (!instruction.coding?.code) instruction.text = getAdviceLocaleAdapter("en").finalize(text);
       }
       let sign: HpsgSign = lexicalSign({
         type: "instruction-sign",
