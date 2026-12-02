@@ -2772,11 +2772,12 @@ function actionCandidateIsNominalComplement(
   const candidate = actionMatchAt(parts, index, options);
   if (candidate?.definition.argumentParser !== "object-duration") return false;
   const next = parts[index + candidate.length];
-  // This candidate has no direct object of its own. Keep both a relational
-  // noun and a terminal compound head under the selected nominal governor.
+  // This candidate has no direct object of its own. Its registered argument
+  // relation can qualify the complete nominal just as a terminal boundary can;
+  // it does not supply a recipient for an independent command.
   return !next || isPunctuation(key(next)) ||
     ACTION_COORDINATION_CONNECTORS.has(key(next)) || ACTION_SEQUENCE_MARKERS.has(key(next)) ||
-    relationHasGrammarFeature(resolveActionRelationSurface(key(next)), "accompanimentComplement");
+    Boolean(actionArgumentRelation(key(next)));
 }
 
 function prefixedActionAt(parts: Lexeme[], index: number, options?: ParseOptions,

@@ -15096,3 +15096,57 @@ describe("opaque and Without constituent boundaries retain independent meaning",
     }
   });
 });
+
+
+describe("qualified avoidance nominals retain their temporal complements", () => {
+  const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+  it.each([
+    ["avoid eye contact for 2 hours", "eye contact"],
+    ["avoid eye contact after application", "eye contact"],
+    ["avoid skin contact during treatment", "skin contact"],
+    ["avoid skin contact until dry", "skin contact"],
+    ["avoid eye contact before bedtime", "eye contact"],
+    ["avoid eye contact while using this cream", "eye contact"]
+  ])("retains the whole qualified nominal without inventing Call: %s", (warning, nominal) => {
+    const source = "Apply 1 g cream BID; " + warning, parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    expect(parseInstructionActionProgram(source).frames.some(frame => frame.predicate.lemma === "call")).toBe(false);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1); expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.actions.some(frame => frame.predicate.lemma === "call")).toBe(false);
+      const retained = [...(graph.opaqueSpans?.map(span => span.text) ?? []), ...graph.actions.map(frame => frame.sourceText ?? "")];
+      expect(retained.some(text => text.toLowerCase() === warning)).toBe(true);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.toLowerCase()).toContain(warning);
+      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })
+        .toLowerCase().split(nominal)).toHaveLength(2);
+      const repeat = projectCanonicalCourse(course).fhir[0].timing?.repeat;
+      expect(repeat?.when).toBeUndefined(); expect(repeat?.boundsDuration).toBeUndefined();
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00", "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "g" });
+      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each([
+    { warning: "avoid skin contact and contact your doctor", action: "call", negative: false },
+    { warning: "avoid eye contact and wash hands", action: "wash", negative: false },
+    { warning: "contact your doctor", action: "call", negative: false },
+    { warning: "do not contact your doctor", action: "call", negative: true }
+  ])("preserves an independently selected command and its own recipient: $warning", fixture => {
+    const source = "Apply 1 g cream BID; " + fixture.warning, parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      const actions = graph.actions.filter(frame => frame.predicate.lemma === fixture.action);
+      expect(actions).toHaveLength(1);
+      expect(actions[0].polarity === AdvicePolarity.Negate).toBe(fixture.negative);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(4);
+      expect(course.instruction).toBe(source);
+    }
+  });
+});
