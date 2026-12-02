@@ -14005,3 +14005,64 @@ describe("bounded duration semantic owner admission", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("complete governed preparation source ownership", () => {
+  it.each([
+    { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with 15 mL water", unit: "g" },
+    { primary: "Apply 1 g gel BID", preparation: "before rinsing mouth with 15 mL water", unit: "g" },
+    { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with water", unit: "g" },
+    { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with clinic solution", unit: "g" },
+    { primary: "Take 1 tablet BID", preparation: "after rinsing mouth with 15 mL water", unit: "tab" },
+    { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with 15 mL water", unit: "g", locale: "th" },
+    { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with 15 mL water", unit: "g", suffix: "; do not drive" }
+  ])("retains the complete preparation without inventing an administration: $primary $preparation", fixture => {
+    const source = fixture.primary + " " + fixture.preparation + (fixture.suffix ?? "");
+    const parsed = parsePublicSig(source, fixture.locale ? { locale: fixture.locale } : undefined);
+    const original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: fixture.unit });
+      const projected = projectCanonicalCourse(course).fhir[0];
+      expect(projected.method?.coding?.[0]?.code).toBe(fixture.unit === "g" ? "738991002" : "738990001");
+      const actions = members[0].syntax?.instructionGraph?.actions ?? [];
+      expect(actions.some(action => action.predicate.lemma === "take" && action.relation === AdviceRelation.With)).toBe(false);
+      if (fixture.suffix) expect(actions.some(action =>
+        action.predicate.lemma === "drive" && action.polarity === AdvicePolarity.Negate)).toBe(true);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.toLowerCase()).toContain(fixture.preparation.toLowerCase());
+        expect(text.toLowerCase().split(fixture.preparation.toLowerCase())).toHaveLength(2);
+        expect(text).not.toMatch(/take with|รับประทาน\s*พร้อม/iu);
+      }
+      const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toHaveLength(2);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: fixture.unit });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("preserves an independent accompaniment and an explicitly selected preparation", () => {
+    const parsed = parsePublicSig("Take 1 tablet BID with water; rinse mouth with 15 mL water");
+    const original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      const actions = member.syntax?.instructionGraph?.actions ?? [];
+      expect(actions.some(action => action.predicate.lemma === "rinse_mouth")).toBe(true);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toMatch(locale === "en" ? /take with water/iu : /รับประทาน\s*พร้อม\s*น้ำ/u);
+        expect(text).toMatch(locale === "en" ? /rinse mouth/iu : /บ้วนปาก/u);
+        expect(text.match(/15/g)).toHaveLength(1);
+      }
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

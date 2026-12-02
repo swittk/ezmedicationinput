@@ -233,7 +233,8 @@ function actionCandidateIsPerPeriodGrammar(parts: Lexeme[], index: number): bool
 export function actionMatchAt(
   parts: Lexeme[],
   index: number,
-  options?: ParseOptions
+  options?: ParseOptions,
+  includeGovernedProcedure = false
 ): ActionMatch | undefined {
   const current = parts[index];
   const next = parts[index + 1];
@@ -269,7 +270,8 @@ export function actionMatchAt(
               nominal?.role === AdviceArgumentRole.Site ||
               resolveSymptomDefinition(phrase, options?.prnReasonMap, options?.symptomMap)) continue;
         }
-        if (governingRelation) {
+        if (governingRelation && !(includeGovernedProcedure && definition.procedural &&
+            relationHasGrammarFeature(governingRelation, "activityFallback"))) {
           const argument = parts[index + length];
           const unit = parts[index + length + 1];
           let explicitAdministration = Boolean(!definition.procedural && definition.acceptsAmount &&
@@ -3108,6 +3110,7 @@ export function parseInstructionActionProgram(
   while (cursor < parts.length) {
     let start = -1;
     let negative = false;
+    let governedProcedure: ActionMatch | undefined;
     for (let index = cursor; index < parts.length; index += 1) {
       const prefixed = prefixedActionAt(parts, index, options);
       if (prefixed) {
@@ -3115,12 +3118,12 @@ export function parseInstructionActionProgram(
         negative = prefixed.polarity === AdvicePolarity.Negate;
         break;
       }
-      if (
-        actionMatchAt(parts, index, options) &&
-        !actionCandidateIsDoseUnit(parts, index, options) &&
-        !actionCandidateIsAnchoredSiteModifier(parts, index, options)
-      ) {
+      const match = actionMatchAt(parts, index, options, true);
+      if (match && !actionCandidateIsDoseUnit(parts, index, options) &&
+          !actionCandidateIsAnchoredSiteModifier(parts, index, options)) {
         start = index;
+        if (match.definition.procedural && relationHasGrammarFeature(
+            resolveActionRelationSurface(key(parts[index - 1])), "activityFallback")) governedProcedure = match;
         break;
       }
     }
@@ -3135,7 +3138,7 @@ export function parseInstructionActionProgram(
     const scopedWithout = Boolean(left && !prefixed && complementRelation === AdviceRelation.Without &&
       withinActionDirectiveScope(parts, left.span.end, baseOffset + complementLead.sourceStart, baseOffset));
     const actionStart = prefixed?.actionIndex ?? start;
-    const startingMatch = prefixed?.match ?? actionMatchAt(parts, actionStart, options);
+    const startingMatch = prefixed?.match ?? governedProcedure ?? actionMatchAt(parts, actionStart, options);
     const argumentStart = actionStart + (startingMatch?.length ?? 1);
     const argumentSourceStart = parts[argumentStart]?.sourceStart ?? sourceText.length;
     const alternative = startingMatch && isMedicationWithholdingHeadCandidate(startingMatch.definition, negative)
@@ -3227,6 +3230,23 @@ export function parseInstructionActionProgram(
           ? index - 1 : index;
         break;
       }
+    }
+
+    if (governedProcedure) {
+      // A detached temporal preparation is not a new imperative. Its complete
+      // existing valence still owns the site and material complements; retain
+      // that bounded source as one opaque constituent instead of admitting a
+      // later WITH fragment as an unrelated administration instruction.
+      const sourceStart = parts[start - 1].sourceStart;
+      const sourceEnd = parts[end - 1].sourceEnd;
+      (opaqueSpans ??= []).push({
+        start: baseOffset + sourceStart, end: baseOffset + sourceEnd,
+        text: sourceText.slice(sourceStart, sourceEnd)
+      });
+      cursor = end;
+      if (ACTION_SEQUENCE_MARKERS.has(key(parts[cursor]))) cursor += 1;
+      if (cursor <= start) cursor = start + 1;
+      continue;
     }
 
     let frame = buildActionFrame(parts, start, end, sourceText, baseOffset, sequenceIndex, options);
