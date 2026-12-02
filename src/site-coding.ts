@@ -259,6 +259,7 @@ function pickSiteSelection(
 }
 
 function applySiteDefinition(internal: ParserState, definition: BodySiteDefinition): void {
+  const priorSiteText = internal.siteText;
   const coding = definition.coding;
   internal.siteCoding = coding?.code
     ? {
@@ -284,6 +285,11 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
     internal.siteText = selectedText;
   } else if (internal.siteLookupRequest?.text) {
     internal.siteText = internal.siteLookupRequest.text;
+  }
+  // A selected anatomy replaces the source-derived wording for that nominal.
+  // Its authored modifiers and spatial relation remain with their own owners.
+  if (normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
+    internal.siteI18n = undefined;
   }
   if (definition.administrationTargetCount !== undefined) {
     internal.siteAdministrationTargetCount = definition.administrationTargetCount;

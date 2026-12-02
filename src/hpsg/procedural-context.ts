@@ -356,7 +356,7 @@ export function sourceRangeAttachmentClass(
   context: HpsgClauseContext,
   start: number,
   end: number,
-  selectedQuantity = false
+  selectedNominal = false
 ): HpsgAttachmentClass {
   const program = getProceduralActionProgram(context);
   if (program.opaqueSpans?.some(span => span.start <= start && end <= span.end)) return "procedure";
@@ -442,8 +442,8 @@ export function sourceRangeAttachmentClass(
   // a word inside the remaining noun cannot independently schedule the dose.
   // An unresolved temporal complement or a nominal overlapping the selected
   // medication Amount is not proof of an unmeasured procedural object. A typed
-  // HPSG quantity likewise takes precedence over this untyped nominal fallback.
-  if (!selectedQuantity && enclosing.args.some(arg => {
+  // HPSG quantity or site likewise takes precedence over this untyped nominal fallback.
+  if (!selectedNominal && enclosing.args.some(arg => {
     if (arg.role !== AdviceArgumentRole.Object || arg.quantity ||
         relationHasGrammarFeature(arg.relation, "timeComplement") ||
         relationHasSemanticClass(arg.relation, "temporal") ||

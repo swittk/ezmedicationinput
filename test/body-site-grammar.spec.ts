@@ -930,6 +930,33 @@ describe("review5564 selected anatomy and localized focus", () => {
 });
 
 
+describe("selected anatomical wording replaces source-derived translations", () => {
+  it("retains complete selected provider wording with the authored focus and source", () => {
+    const source = "Apply 1 g to entire left hand twice daily";
+    const selectedThai = "บริเวณมือขวาทั้งหมดตามคำแนะนำ";
+    const parsed = bodySitePublic.parseSig(source, { siteCodeSelections: {
+      text: "entire left hand", resolution: { text: "right hand",
+        coding: { system: "http://snomed.info/sct", code: "78791008" }, i18n: { th: selectedThai } }
+    } });
+    const original = JSON.stringify(parsed);
+    const translatedRow = canonicalToFhir(parsed.meta.canonical.clauses[0], undefined,
+      { includeTranslationExtensions: true });
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify([translatedRow])),
+      JSON.parse(JSON.stringify(toDosageDetails([translatedRow])))]) {
+      const row = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(input)).fhir[0];
+      expect(row.site?.text).toBe("entire right hand");
+      expect(row.site?.coding?.[0]).toMatchObject({ system: "http://snomed.info/sct", code: "78791008" });
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+      expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toContain(selectedThai);
+      expect(thai).not.toContain("มือซ้าย");
+    }
+    expect(parsed.input).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
 describe("shared-head complementary anatomical sites", () => {
   it.each([
     ["left and right eyes", "40638003"],

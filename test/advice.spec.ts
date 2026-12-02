@@ -420,6 +420,31 @@ describe("additional instruction rule inventory", () => {
     }
   });;
 
+  it("keeps a complete registered administration style ahead of a coarse object", () => {
+    const source = "Apply clinic gently to lesion twice daily";
+    const parsed = parsePublicSig(source, { instructionConceptMap: {
+      "clinic gently": { code: "clinic-style", role: AdviceArgumentRole.Manner,
+        display: "clinic gently", i18n: { th: "ตามวิธีคลินิก" } }
+    } });
+    const original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
+      expect(row.site?.coding?.[0].code).toBe("95324001");
+      expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("ตามวิธีคลินิก");
+      expect(course.stages[0].administrations[0].syntax?.additionalInstructions?.some(instruction =>
+        instruction.coding?.code === "clinic-style")).toBe(true);
+    }
+    expect(parsed.meta.canonical.clauses[0].additionalInstructions?.some(instruction =>
+      instruction.frames?.some(frame => frame.args.some(argument =>
+        argument.role === AdviceArgumentRole.Manner && argument.conceptId === "clinic-style")))).toBe(true);
+    expect(parsed.input).toBe(source);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
   it("localizes advice relations in both positive and negated Thai realization", () => {
     const base = {
       force: AdviceForce.Warning,

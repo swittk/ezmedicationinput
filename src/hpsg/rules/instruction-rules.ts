@@ -6,7 +6,7 @@ import { EVENT_TIMING_TOKENS } from "../../maps";
 import { parseAdditionalInstructions, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
-import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import {
   getAdviceRelationRealizations,
   resolveActionRelationSurface,
@@ -731,6 +731,26 @@ function parseInstructionCandidates(
   return best;
 }
 
+/** A complete registered style owns its nominal before coarse Object fallback. */
+function administrationStyleNominalEnd(context: HpsgClauseContext, start: number): number | undefined {
+  const first = context.tokens[start];
+  if (!first) return undefined;
+  const spanLimit = Math.max(
+    medicationInstructionConceptSpanLimit(first.original.toLowerCase(), context.options),
+    medicationInstructionConceptSpanLimit(normalizeTokenLower(first), context.options)
+  );
+  for (let end = Math.min(context.limit, start + spanLimit); end > start; end--) {
+    const tokens = tokensAvailable(context, start, end - start);
+    if (!tokens) continue;
+    const text = context.state.input.slice(first.sourceStart, tokens[tokens.length - 1].sourceEnd);
+    const concept = resolveMedicationInstructionConcept(text, context.options) ??
+      resolveMedicationInstructionConcept(tokens.map(normalizeTokenLower).join(" "), context.options);
+    if (concept) return concept.role === AdviceArgumentRole.Amount || concept.role === AdviceArgumentRole.Manner
+      ? end : undefined;
+  }
+  return SITE_TRAILING_INSTRUCTION_WORDS.has(normalizeTokenLower(first)) ? start + 1 : undefined;
+}
+
 function styleInstructionEndsBeforeSite(
   context: HpsgClauseContext,
   bodyTokens: Token[],
@@ -1201,6 +1221,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (alternativeDoseStart !== undefined && guard?.alternative && firstBodyToken &&
         guard.alternative.start <= firstBodyToken.sourceStart &&
         firstBodyToken.sourceEnd <= guard.alternative.end) return [];
+    const styleNominalEnd = licensedBody ? administrationStyleNominalEnd(context, cursor) : undefined;
     const bodyTokens: Token[] = [];
     let unresolvedNumericNominal = false;
     let completeInstructions: CanonicalAdditionalInstructionExpr[] | undefined;
@@ -1236,7 +1257,8 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (noDoseAlternativeEnd !== undefined && token.sourceStart >= noDoseAlternativeEnd) break;
       // Selected procedural daughters keep their complete arguments. Only
       // genuinely unowned text reaches the free-advice parser below.
-      if (sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure" &&
+      if (sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd,
+          styleNominalEnd !== undefined && cursor < styleNominalEnd) === "procedure" &&
           !(noDoseAlternativeEnd !== undefined && token.sourceEnd <= noDoseAlternativeEnd)) break;
       // A separator may precede a rate whose own chart position is later.
       // Resolve that typed owner once before admitting its tokens as advice.

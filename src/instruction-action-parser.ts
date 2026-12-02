@@ -952,8 +952,14 @@ function relationIndex(parts: Lexeme[], start: number, endExclusive: number, opt
     const quantity = DOSE_COMPARATOR_PREFIXES.has(lower)
       ? doseComparatorNumberAt(parts, index, endExclusive, lower) : undefined;
     if (quantity) { index = quantity.numericIndex; continue; }
+    const relation = actionArgumentRelation(lower);
+    // A bounded temporal relation requires its selected duration. Its
+    // unquantified spatial homograph remains with the anatomical nominal.
+    if (relationHasGrammarFeature(relation, "includeDuration") &&
+        !relationHasGrammarFeature(relation, "durationLead") &&
+        !clinicalDurationAt(quantityContext, index + 1)) continue;
     if (
-      Boolean(actionArgumentRelation(lower)) &&
+      Boolean(relation) &&
       !tokenBelongsToBodySiteRelationPhrase(parts, index, start, endExclusive)
     ) {
       // A relation inside the selected dose-slot nominal modifies that dose;

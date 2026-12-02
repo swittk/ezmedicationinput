@@ -86,7 +86,7 @@ function withScopeRequirements(
           )) merged.push(requirement);
         }
         const attachmentClass = sourceRangeAttachmentClass(
-          context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose));
+          context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site));
         if (sign.synsem.head.schedule && attachmentClass === "administration" && sign.tokens.length > 1) {
           const owned = context.clinicalCache.scheduleTokenIndices ??= new Set<number>();
           for (const token of sign.tokens) owned.add(token.index);
