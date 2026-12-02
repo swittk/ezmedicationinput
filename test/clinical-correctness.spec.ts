@@ -7718,3 +7718,63 @@ describe("typed wording keeps individual registered hooks", () => {
     } finally { registerAdviceLocaleAdapter(original); }
   });
 });
+
+
+describe("selected finite treatment-pause duration order", () => {
+  const start = "2027-01-01T00:00:00Z";
+  const options = { from: start, orderedAt: start, timeZone: "UTC", frequencyDefaults: {
+    byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] }
+  } };
+  it.each([
+    "1 tab PO at 08:00 x7d, then 7 days off, then 1 tab PO at 08:00 x7d",
+    "1 tab PO at 08:00 x7d, then 7 days off, then 1 tab PO at 08:00 x7d; do not crush",
+    "1 tab PO at 08:00 x7d, then 1 week off, then 1 tab PO at 08:00 x7d",
+    "รับประทาน 1 เม็ด วันละครั้ง 7 วัน แล้วหยุดยา 7 วัน แล้วรับประทาน 1 เม็ด วันละครั้ง 7 วัน"
+  ])("keeps the selected seven-day drug-free interval: %s", source => {
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.treatmentPause?.durationDays).toBe(7);
+    expect(parsed.meta.canonical.clauses[1].schedule?.treatmentStartOffsetDays).toBe(14);
+    const expected = [0, 14].flatMap(phase => Array.from({ length: 7 }, (_, day) =>
+      new Date(Date.parse(start) + (phase + day) * 86400000 + 8 * 3600000).toISOString()));
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(nextDueDoses(input, { ...options, limit: 30 }).map(date => new Date(date).toISOString())).toEqual(expected);
+      expect(nextDueDoses(input, { ...options, from: "2027-01-08T00:00:00Z", limit: 1 })
+        .map(date => new Date(date).toISOString())).toEqual(["2027-01-15T08:00:00.000Z"]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 14, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 7, unit: "tab" });
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 21, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 14, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/(?:pause use|stop) for (?:7 days|1 week)/i);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("หยุดใช้");
+      if (source.endsWith("do not crush")) expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/do not crush/i);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps a day-first rest interval after a twenty-one-day course", () => {
+    const source = "Take 1 tablet daily for 21 days, then 7 days off, then 1 tablet daily for 21 days";
+    const parsed = parseBatch(source);
+    expect(parsed.meta.canonical.clauses[1].schedule?.treatmentStartOffsetDays).toBe(28);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 30, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 23, unit: "tab" });
+      expect(nextDueDoses(input, { ...options, from: "2027-01-22T00:00:00Z", limit: 2 })
+        .map(date => new Date(date).toISOString())).toEqual(["2027-01-29T08:00:00.000Z", "2027-01-30T08:00:00.000Z"]);
+      expect(importCanonicalCourse(input).instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each(["do not stop for 7 days", "hold your breath for 7 days", "stop for 7 to 9 days", "stop after 7 days"])(
+    "does not turn a nonfinite or non-medication pause into an exact gap: %s", pause => {
+      const parsed = parseBatch(`1 tab PO at 08:00 x7d, then ${pause}, then 1 tab PO at 08:00 x7d`);
+      expect(parsed.meta.canonical.clauses.some(clause => clause.clinicalAdjuncts?.treatmentPause)).toBe(false);
+      expect(parsed.meta.canonical.clauses.some(clause => clause.schedule?.treatmentStartOffsetDays === 14)).toBe(false);
+    });
+});

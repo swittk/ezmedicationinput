@@ -3684,28 +3684,69 @@ function courseActionEnd(
 }
 
 /** A registered withholding head selects one complete finite duration NP.
- * Objects such as breath, conditional tails, and negative directives cannot
- * satisfy this medication-pause valence. Both daughters remain in the chart. */
+ * Selected Duration arguments retain their registered head/complement order;
+ * objects, conditional tails, and negative directives are not medication pauses. */
 export function finiteTreatmentPauseAt(
   context: HpsgClauseContext, frame: AdviceFrame, start: number
-): { actionEnd: number; duration: HpsgSign; pause: { durationDays: number; range: { start: number; end: number } } } | undefined {
+): { headTokens: Token[]; headSide: "left" | "right"; duration: HpsgSign;
+  pause: { durationDays: number; range: { start: number; end: number } } } | undefined {
   if (frame.polarity === AdvicePolarity.Negate) return undefined;
   const definition = frameActionDefinition(frame, context.options);
   if (definition?.semanticClass !== "stop" &&
       definition?.argumentParserConfig?.medicationConditionEffect !== "withhold") return undefined;
-  const actionEnd = courseActionEnd(context.state.input, context.tokens, start, "stop", context.options);
-  if (actionEnd === undefined || actionEnd >= context.limit) return undefined;
-  const duration = durationNominalAt(context.tokens, actionEnd, context.limit);
-  if (!duration) return undefined;
-  const last = duration.tokens[duration.tokens.length - 1];
-  if (!last || last.sourceEnd > frame.span.end ||
-      !/^[\s,;.]*$/u.test(context.state.input.slice(last.sourceEnd, frame.span.end))) return undefined;
+  const selected = frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Duration
+    ? frame.args[0] : undefined;
+  let duration: HpsgSign | undefined;
+  let headTokens: Token[];
+  let headSide: "left" | "right" = "left";
+  if (selected?.span && selected.quantity) {
+    const quantity = selected.quantity;
+    const relation = selected.relation ?? frame.relation;
+    if (quantity.range || quantity.comparator || relation && relation !== AdviceRelation.For) return undefined;
+    const unit = quantity.unit === FhirPeriodUnit.Day || quantity.unit === FhirPeriodUnit.Week
+      ? quantity.unit : undefined;
+    const schedule = buildDurationScheduleFeature(quantity.value, unit);
+    if (!schedule) return undefined;
+    let first = start;
+    while (first < context.limit && context.tokens[first].sourceStart < selected.span.start) first++;
+    let end = first;
+    while (end < context.limit && context.tokens[end].sourceEnd <= selected.span.end) end++;
+    if (first === end || context.tokens[first].sourceStart !== selected.span.start ||
+        context.tokens[end - 1].sourceEnd !== selected.span.end) return undefined;
+    if (first === start) {
+      if (definition?.argumentParser !== "preposed-duration") return undefined;
+      const headEnd = courseActionEnd(context.state.input, context.tokens, end, "stop", context.options);
+      if (headEnd === undefined || !/^[\s,;.]*$/u.test(
+          context.state.input.slice(context.tokens[headEnd - 1].sourceEnd, frame.span.end))) return undefined;
+      headTokens = context.tokens.slice(end, headEnd);
+      headSide = "right";
+    } else {
+      if (!/^[\s,;.]*$/u.test(context.state.input.slice(selected.span.end, frame.span.end))) return undefined;
+      headTokens = context.tokens.slice(start, first);
+    }
+    duration = lexicalSign({
+      type: "schedule-sign", rule: "hpsg.lex.schedule.duration.selectedProcedure",
+      tokens: context.tokens.slice(first, end),
+      synsem: { head: { schedule }, valence: {}, cont: { clauseKind: "administration" } }
+    });
+  } else {
+    // The existing compact-duration daughter also licenses HOLD x1wk, whose
+    // action frame has not selected a Duration argument of its own.
+    const actionEnd = courseActionEnd(context.state.input, context.tokens, start, "stop", context.options);
+    if (actionEnd === undefined || actionEnd >= context.limit) return undefined;
+    duration = durationNominalAt(context.tokens, actionEnd, context.limit);
+    if (!duration) return undefined;
+    const last = duration.tokens[duration.tokens.length - 1];
+    if (!last || last.sourceEnd > frame.span.end ||
+        !/^[\s,;.]*$/u.test(context.state.input.slice(last.sourceEnd, frame.span.end))) return undefined;
+    headTokens = context.tokens.slice(start, actionEnd);
+  }
   const quantity = durationQuantity(duration);
   const days = quantity?.value === undefined ? undefined :
     quantity.code === FhirPeriodUnit.Day ? quantity.value :
     quantity.code === FhirPeriodUnit.Week ? quantity.value * 7 : undefined;
   if (days === undefined || !Number.isInteger(days) || days <= 0) return undefined;
-  return { actionEnd, duration, pause: { durationDays: days, range: { ...frame.span } } };
+  return { headTokens, headSide, duration, pause: { durationDays: days, range: { ...frame.span } } };
 }
 
 function durationQuantity(sign: HpsgSign): FhirQuantity | undefined {

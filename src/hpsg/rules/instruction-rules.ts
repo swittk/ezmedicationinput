@@ -325,7 +325,7 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       });
       const pause = finiteTreatmentPauseAt(context, frame, frameStart);
       if (pause) {
-        const headTokens = context.tokens.slice(start, pause.actionEnd);
+        const headTokens = pause.headTokens;
         const head = lexicalSign({
           type: "instruction-sign", rule: "hpsg.lex.instruction.withholdingHead", tokens: headTokens,
           synsem: { head: {}, valence: { patientInstruction: {
@@ -336,10 +336,12 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           treatmentPause: pause.pause, localRanges: [pause.pause.range],
           evidence: [{ rule: "hpsg.cx.treatmentPause", kind: "treatment-pause" as const, ranges: [pause.pause.range] }]
         } } };
-        const fs = combineSignFeatureStructures(head.fs, pause.duration.fs, "head-complement-phrase", "left", synsem);
+        const left = pause.headSide === "left" ? head : pause.duration;
+        const right = pause.headSide === "left" ? pause.duration : head;
+        const fs = combineSignFeatureStructures(left.fs, right.fs, "head-complement-phrase", pause.headSide, synsem);
         if (fs) sign = { ...sign, type: "head-complement-phrase", synsem, fs,
-          construction: { kind: "head-complement", operation: "scope", headSide: "left",
-            leftType: head.type, rightType: pause.duration.type },
+          construction: { kind: "head-complement", operation: "scope", headSide: pause.headSide,
+            leftType: left.type, rightType: right.type },
           evidence: [...sign.evidence, { rule: "hpsg.cx.treatmentPause", tokenIndices: tokens.map(token => token.index) }]
         };
       }
