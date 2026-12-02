@@ -7953,3 +7953,43 @@ describe("review8bf event and daily frequency precedence", () => {
     }
   });
 });
+
+
+describe("inherited warning relation presence", () => {
+  it.each([
+    {
+      source: "1 drop OD BID for 7 days then 1 drop OD daily; do not touch the dropper tip or wear contact lenses.",
+      words: ["dropper tip", "contact lenses"]
+    },
+    {
+      source: "1 tablet twice daily for 7 days then 1 tablet daily; do not crush or chew.",
+      words: ["crush", "chew"]
+    }
+  ])("renders shared warnings once across the taper: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source);
+    const before = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      expect(course.stages.flatMap(stage => stage.administrations)
+        .map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 1]);
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      for (const word of fixture.words) expect(english.split(word).length - 1).toBe(1);
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect((thai.match(/ห้าม/gu) ?? []).length).toBe(2);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+  it("keeps separately authored warning occurrences on their own phases", () => {
+    const parsed = parsePublicSig("1 tablet twice daily for 7 days. Do not crush. Then 1 tablet daily. Do not crush.");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(importCanonicalCourse(input).stages).toHaveLength(2);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(text.split("crush").length - 1).toBe(2);
+    }
+  });
+});

@@ -1328,17 +1328,18 @@ export function formatCanonicalCourse(
     (sharedLabels ??= new Map()).set(groupId, label);
     sharedPreambles.push(formatSharedAdministration("(" + label + ")", group.shared, environment.localization) + ".");
   }
+  // Each standalone/default callback view stays complete. The ordinary course
+  // display shares only the same selected warning occurrence across its members.
+  const sharedInstructions = style === "long" && !customFormatter && oneOrCourse.instruction &&
+    (oneOrCourse.stages.length > 1 || oneOrCourse.stages.some(stage => stage.administrations.length > 1)) &&
+    !oneOrCourse.stages.some(stage => stage.administrations.some(member => member.choice))
+    ? [] as Array<NonNullable<ReturnType<typeof sharedInstructionDisplayView>>> : undefined;
   const { windows, activeWindows, hasTimedStages, gapAnchor, mixedGapOrigins } = previewCourseWindows(oneOrCourse, groups);
   for (let index = 0; index < oneOrCourse.stages.length; index++) {
     const step = oneOrCourse.stages[index];
     const stageSharedLabels = stageRepeatsSharedAllowance(step) ? undefined : sharedLabels;
     const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = windows[index];
     const displayEnd = datedEnd ? undefined : step.end;
-    // Each standalone/default callback view stays complete. Only this ordinary
-    // parallel course display can share one already selected warning occurrence.
-    const sharedInstructions = style === "long" && !customFormatter && oneOrCourse.instruction &&
-      step.administrations.length > 1 && !step.administrations.some(member => member.choice)
-      ? [] as Array<NonNullable<ReturnType<typeof sharedInstructionDisplayView>>> : undefined;
     let rendered = formatCourseChoices(
       step.administrations,
       (component, sharedCountAlreadyDisplayed) => {

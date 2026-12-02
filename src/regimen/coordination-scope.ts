@@ -807,7 +807,9 @@ function inheritInstructionRelations(
     }
     indices.set(donorIndex, index);
   }
-  const targetRelations = graph.relations ?? (graph.relations = []);
+  // An optional relation field is established only by selected relations.
+  const targetRelations = graph.relations ?? [];
+  if (relations.length) graph.relations = targetRelations;
   for (const relation of relations) {
     targetRelations.push({
       ...relation,
