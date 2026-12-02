@@ -12856,3 +12856,100 @@ describe("selected canonical argument coverage", () => {
     })).toContain("prescribed");
   });
 });
+
+
+describe("finite instructions after a selected Without activity", () => {
+  it.each([
+    { source: "Take 1 tablet daily; do not take without eating and wash hands", action: "wash", en: /wash.*hands/iu, th: /ล้าง.*มือ/u },
+    { source: "Take 1 tablet daily; do not take without eating and drink plenty of water", action: "drink", en: /drink.*water/iu, th: /ดื่ม.*น้ำ/u },
+    { source: "Take 1 tablet daily without chewing and wash hands", action: "wash", en: /wash.*hands/iu, th: /ล้าง.*มือ/u }
+  ])("retains a finite positive instruction outside the subordinate activity: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      const independent = actions.find(action => action.predicate.lemma === fixture.action || action.predicate.semanticClass === fixture.action);
+      expect(independent).toBeDefined();
+      expect(independent?.polarity).not.toBe(AdvicePolarity.Negate);
+      expect(actions.flatMap(action => action.args).filter(arg => arg.relation === AdviceRelation.Without)
+        .every(arg => !arg.span || !independent || arg.span.end <= independent.span.start)).toBe(true);
+      expect(members.find(member => member.amounts?.length)?.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(fixture.en);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(fixture.th);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("keeps an unregistered imperative tail as complete authored Activity wording", () => {
+    const source = "Take 1 tablet daily; do not take without eating and store in refrigerator";
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? []));
+      expect(actions.some(action => action.predicate.semanticClass === "storage")).toBe(false);
+      expect(actions.flatMap(action => action.args).find(arg => arg.relation === AdviceRelation.Without))
+        .toMatchObject({ text: "eating and store in refrigerator", normalized: "eating and store in refrigerator" });
+      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+        .toContain("store in refrigerator");
+      expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    { source: "Do not take without eating and drinking and swallowing", tail: "eating and drinking and swallowing" },
+    { source: "Do not take without chewing or crushing", tail: "chewing or crushing" },
+    { source: "ห้ามรับประทานโดยไม่เคี้ยวหรือบด", tail: "เคี้ยวหรือบด" }
+  ])("retains registered subordinate forms throughout the selected complement: $source", fixture => {
+    const actions = parseInstructionActions(fixture.source);
+    expect(actions).toHaveLength(1);
+    expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+    expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Activity))
+      .toMatchObject({ text: fixture.tail, relation: AdviceRelation.Without });
+  });
+
+  it.each(["swallowing whole", "drinking 100 mL of water"])(
+    "retains the complete known or measured argument on a governed Activity: %s", tail => {
+      const source = `Do not take without ${tail}`;
+      const actions = parseInstructionActions(source);
+      expect(actions).toHaveLength(1);
+      expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+      expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Activity))
+        .toMatchObject({ text: tail, normalized: tail, relation: AdviceRelation.Without });
+      expect(actions[0].sourceText).toBe(source);
+    });
+
+  it.each(["swishing", "swish"])("uses the caller's declared Activity form without changing directive admission: %s", form => {
+    const options = { instructionActionMap: { swish: { code: "swish", semanticClass: "rinse", display: "Swish",
+      aliases: ["swish", "swishing"], activityAliases: ["SWISHING"], procedural: true } } };
+    const actions = parseInstructionActions(`Do not take without chewing and ${form}`, 0, options);
+    if (form === "swishing") {
+      expect(actions).toHaveLength(1);
+      expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Activity)?.text).toBe("chewing and swishing");
+    } else {
+      expect(actions).toHaveLength(2);
+      expect(actions[1].predicate.lemma).toBe("swish");
+      expect(actions[1].polarity).not.toBe(AdvicePolarity.Negate);
+    }
+    expect(parseInstructionActions(form, 0, options)[0].predicate.lemma).toBe("swish");
+  });
+
+  it("retains an explicitly quantified finite administration outside the complement", () => {
+    const actions = parseInstructionActions("Do not take without eating and take 2 tablets at 20:00");
+    const administering = actions.find(action => action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity?.value === 2));
+    expect(administering).toBeDefined();
+    expect(administering?.polarity).not.toBe(AdvicePolarity.Negate);
+    expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Activity)?.text).toBe("eating");
+  });
+});

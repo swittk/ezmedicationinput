@@ -1564,6 +1564,8 @@ export interface MedicationInstructionActionDefinition {
   roundtripI18n?: Record<string, string>;
   /** Surface forms that should resolve to this action. */
   aliases?: string[];
+  /** Already registered action forms licensed as a subordinate Activity after coordination. */
+  activityAliases?: string[];
   /** Ambiguous aliases licensed only at a directive boundary or after an explicit directive. */
   directiveOnlyAliases?: string[];
   /** Surface forms licensed only when immediately sequence-scoped (e.g. `then off`). */

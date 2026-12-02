@@ -3079,6 +3079,9 @@ export function parseInstructionActionProgram(
   const frames: AdviceFrame[] = [];
   let opaqueSpans: CanonicalSourceSpan[] | undefined;
   let pendingOpaque: { firstFrame: number; start: number; tailStart: number } | undefined;
+  // The current selected Without constituent can be realized as an Activity
+  // under a prohibition or as subordinate prohibitions under a positive head.
+  let withoutComplementEnd: number | undefined;
   let cursor = 0;
   let sequenceIndex = 0;
 
@@ -3213,11 +3216,29 @@ export function parseInstructionActionProgram(
       // A local coordination extends that same Activity complement.
       const previousActivity = left?.polarity === AdvicePolarity.Negate && !prefixed
         ? left.args[left.args.length - 1] : undefined;
-      const activityCoordination = previousActivity?.role === AdviceArgumentRole.Activity &&
-        previousActivity.relation === AdviceRelation.Without && previousActivity.span?.end === left!.span.end &&
-        withinActionDirectiveScope(parts, left!.span.end, frame.span.start, baseOffset)
+      const previousWithoutActivity = previousActivity?.role === AdviceArgumentRole.Activity &&
+        previousActivity.relation === AdviceRelation.Without && previousActivity.span?.end === left!.span.end;
+      const activityCoordination = left && !prefixed &&
+        (previousWithoutActivity || withoutComplementEnd === left.span.end) &&
+        withinActionDirectiveScope(parts, left.span.end, frame.span.start, baseOffset)
         ? actionListCoordination(parts, cursor, start, argumentStart, options) : "unknown";
-      const coordinatedWithout = activityCoordination === "conjunction" || activityCoordination === "disjunction";
+      const continuesWithout = activityCoordination === "conjunction" || activityCoordination === "disjunction";
+      let activityForm = false;
+      if (continuesWithout) for (const candidate of actionPhraseCandidates(parts, actionStart, argumentStart - actionStart)) {
+        const surface = normalizeActionSurface(candidate);
+        if ((startingMatch?.definition.activityAliases?.indexOf(surface) ?? -1) >= 0) {
+          activityForm = true;
+          break;
+        }
+        const nominal = resolveMedicationInstructionConcept(surface, options);
+        if (nominal?.role === AdviceArgumentRole.Activity &&
+            (nominal.verbalAliases?.indexOf(surface) ?? -1) < 0) {
+          activityForm = true;
+          break;
+        }
+      }
+      const independentAfterWithout = continuesWithout && !activityForm;
+      const coordinatedWithout = previousWithoutActivity && continuesWithout && activityForm;
       if (left && (scopedWithout || coordinatedWithout) &&
           left.polarity === AdvicePolarity.Negate && !prefixed) {
         const activityStart = coordinatedWithout ? previousActivity!.span!.start : frame.span.start;
@@ -3226,9 +3247,9 @@ export function parseInstructionActionProgram(
           role: AdviceArgumentRole.Activity,
           relation: AdviceRelation.Without,
           text: activityText,
-          // One constituent retains its complete connective and authored
-          // activity meanings; a single predicate must not label the list.
-          normalized: coordinatedWithout ? activityText : frame.predicate.lemma,
+          // A bare predicate labels only a complete bare activity. Its own
+          // arguments or coordinated daughters retain the whole authored meaning.
+          normalized: coordinatedWithout || frame.args.length ? activityText : frame.predicate.lemma,
           span: { start: activityStart, end: frame.span.end }
         };
         const joined = {
@@ -3241,6 +3262,7 @@ export function parseInstructionActionProgram(
           sourceText: sourceText.slice(left.span.start - baseOffset, frame.span.end - baseOffset)
         };
         frames[frames.length - 1] = joined;
+        withoutComplementEnd = joined.span.end;
         cursor = end;
         if (ACTION_SEQUENCE_MARKERS.has(key(parts[cursor]))) cursor += 1;
         if (cursor <= start) cursor = start + 1;
@@ -3261,7 +3283,7 @@ export function parseInstructionActionProgram(
           sourceText: sourceText.slice(lead.sourceStart, frame.span.end - baseOffset)
         };
       }
-      if (left &&
+      if (left && !independentAfterWithout &&
           withinActionDirectiveScope(parts, left.span.end, frame.span.start, baseOffset) &&
           (connector.length || left.polarity === AdvicePolarity.Negate ||
             left.predicate.semanticClass === "avoidance")) {
@@ -3294,6 +3316,7 @@ export function parseInstructionActionProgram(
       if (!requiredPolarity || (frame.polarity ?? AdvicePolarity.Affirm) === requiredPolarity) {
         frames.push(frame);
         sequenceIndex += 1;
+        withoutComplementEnd = scopedWithout || continuesWithout && activityForm ? frame.span.end : undefined;
         if (pendingOpaque && frame.span.end > pendingOpaque.tailStart) {
           // The existing argument parser marks a complete registered nominal
           // with its identity/localization. An untyped Object is its opaque
