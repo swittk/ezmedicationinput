@@ -719,6 +719,24 @@ function knownTemporalActivity(
   return undefined;
 }
 
+/** Resolve only a complete declared meal nominal, preserving caller authority. */
+function knownMealState(
+  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions
+): AdviceArgument | undefined {
+  if (start >= end) return undefined;
+  if (options?.instructionConceptMap) {
+    const selected = argumentFromParts(parts, start, end, input, undefined, options);
+    return selected?.role === AdviceArgumentRole.MealState ? selected : undefined;
+  }
+  const nominal = resolveCompoundAdviceNominalEndingAt(parts, end);
+  if (nominal?.argument.role !== AdviceArgumentRole.MealState) return undefined;
+  let nominalStart = start;
+  while (nominalStart < nominal.start && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[nominalStart]))) nominalStart++;
+  if (nominalStart !== nominal.start) return undefined;
+  return resolveAdviceNominalArgument(canonicalTokenRange(parts, start, end),
+    trimSemanticText(sourceFor(parts, start, end, input)));
+}
+
 function timeArgumentsFromParts(
   parts: Lexeme[], start: number, endExclusive: number, input: string,
   offset: number, relation: AdviceRelation | undefined, singleEnd = endExclusive, options?: ParseOptions,
@@ -752,65 +770,51 @@ function timeArgumentsFromParts(
     break;
   }
   const alternative = members.some(member => coordinationConnectorKind(member.connector) === "disjunction");
-  if (members.length > 1) {
-    const times: AdviceArgument[] = [];
-    let inheritedRelation = relation;
-    // Activity governors license an opaque temporal choice as one complete
-    // daughter; a covered later relation must not add a second obligation.
-    if (!alternative || !relationHasGrammarFeature(relation, "activityFallback")) for (const member of members) {
-      let begin = member.start;
-      const overt = resolveActionRelationSurfaceByGrammarFeature(key(parts[begin]), "timeComplement");
-      if (overt) { inheritedRelation = overt; begin++; }
-      const bounds = semanticArgumentBounds(parts, begin, member.end);
-      const time = timeArgumentFromParts(parts, bounds.start, bounds.endExclusive, input, true, options) ??
-        (relationHasGrammarFeature(inheritedRelation, "activityFallback")
-          ? knownTemporalActivity(parts, bounds.start, bounds.endExclusive, input, options) : undefined);
-      if (!time) {
-        // A later independently marked complement belongs to the caller's
-        // next relation, not to this already complete temporal conjunction.
-        return !alternative && member.start >= singleEnd && times.length ? times : undefined;
-      }
-      times.push({ ...time, relation: inheritedRelation,
-        span: { start: offset + parts[bounds.start].sourceStart,
-          end: offset + parts[bounds.endExclusive - 1].sourceEnd } });
+  const multiple = members.length > 1;
+  const times: AdviceArgument[] = [];
+  let inheritedRelation = relation;
+  // One owner selects complete daughters in both single and coordinated forms.
+  // A trailing Immediate has its own span and never inherits the event governor.
+  if (!alternative || !relationHasGrammarFeature(relation, "activityFallback")) for (const member of members) {
+    let begin = member.start;
+    const overt = multiple
+      ? resolveActionRelationSurfaceByGrammarFeature(key(parts[begin]), "timeComplement") : undefined;
+    if (overt) { inheritedRelation = overt; begin++; }
+    const bounds = semanticArgumentBounds(parts, begin, multiple ? member.end : Math.min(member.end, singleEnd));
+    const immediateStart = bounds.endExclusive - 1;
+    const trailingImmediate = immediateStart > bounds.start &&
+      EVENT_TIMING_TOKENS[key(parts[immediateStart])] === EventTiming.Immediate;
+    const preceding = trailingImmediate
+      ? timeArgumentFromParts(parts, bounds.start, immediateStart, input, true, options, nominalComplement) ??
+        knownMealState(parts, bounds.start, immediateStart, input, options)
+      : undefined;
+    const daughterEnd = preceding ? immediateStart : bounds.endExclusive;
+    const time = preceding ??
+      timeArgumentFromParts(parts, bounds.start, daughterEnd, input, multiple || complete, options, nominalComplement) ??
+      (relationHasGrammarFeature(inheritedRelation, "activityFallback")
+        ? knownTemporalActivity(parts, bounds.start, daughterEnd, input, options) : undefined) ??
+      knownMealState(parts, bounds.start, daughterEnd, input, options);
+    if (!time) {
+      // A later independently marked complement belongs to the caller's next
+      // relation, not to this already complete temporal conjunction.
+      return multiple && !alternative && member.start >= singleEnd && times.length ? times : undefined;
     }
-    // A licensed choice is one complete temporal complement, never a list
-    // of conjunctive event obligations. Keep its original connective.
-    if (alternative) {
-      const bounds = semanticArgumentBounds(parts, start, coordinatedEnd);
-      const complete = argumentFromParts(parts, bounds.start, bounds.endExclusive,
-        input, AdviceArgumentRole.Time, options);
-      return complete ? [{ ...complete, role: AdviceArgumentRole.Time, relation,
-        span: { start: offset + parts[bounds.start].sourceStart,
-          end: offset + parts[bounds.endExclusive - 1].sourceEnd } }] : undefined;
+    times.push({ ...time, relation: inheritedRelation,
+      span: rangeFor(parts, bounds.start, daughterEnd, offset) });
+    if (preceding) {
+      const local = timeArgumentFromParts(parts, immediateStart, bounds.endExclusive, input, true, options, true)!;
+      times.push({ ...local, span: rangeFor(parts, immediateStart, bounds.endExclusive, offset) });
     }
-    // Every daughter in this relation scope was consumed completely.
-    return times;
   }
-  const member = members[0];
-  if (!member) return undefined;
-  const bounds = semanticArgumentBounds(parts, member.start, Math.min(member.end, singleEnd));
-  // A clock and the existing Immediate adverb remain separate Time daughters
-  // in either order. The clock's governor cannot qualify the local Immediate.
-  const clock = parseClockAt(parts, bounds.start, bounds.endExclusive);
-  const clockEnd = bounds.start + (clock?.tokens.length ?? 0);
-  const immediate = clock && eventTimingExpressionAt(parts, clockEnd);
-  if (immediate?.timing === EventTiming.Immediate && clockEnd + immediate.length === bounds.endExclusive) {
-    const clockArgument = clockArgumentFromParts(parts, bounds.start, clockEnd, input)!;
-    const local = timeArgumentFromParts(parts, clockEnd, bounds.endExclusive, input, true, options, true)!;
-    return [
-      { ...clockArgument, relation, span: rangeFor(parts, bounds.start, clockEnd, offset) },
-      { ...local, span: rangeFor(parts, clockEnd, bounds.endExclusive, offset) }
-    ];
+  // A licensed choice remains one complete temporal complement.
+  if (alternative) {
+    const bounds = semanticArgumentBounds(parts, start, coordinatedEnd);
+    const complete = argumentFromParts(parts, bounds.start, bounds.endExclusive,
+      input, AdviceArgumentRole.Time, options);
+    return complete ? [{ ...complete, role: AdviceArgumentRole.Time, relation,
+      span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) }] : undefined;
   }
-  const single = timeArgumentFromParts(parts, bounds.start, bounds.endExclusive,
-    input, complete, options, nominalComplement) ??
-    (relationHasGrammarFeature(relation, "activityFallback")
-      ? knownTemporalActivity(parts, bounds.start, bounds.endExclusive, input, options) : undefined);
-  return single ? [{ ...single, relation, span: {
-    start: offset + parts[bounds.start].sourceStart,
-    end: offset + parts[bounds.endExclusive - 1].sourceEnd
-  } }] : undefined;
+  return times.length ? times : undefined;
 }
 
 function coordinatedTypedArgumentFromParts(
@@ -3227,9 +3231,9 @@ function actionTailIsRegimenModifier(
       definitionCanRepresentPrimaryAdministration(definition))) {
     const offset = eventOffsetQuantityAt({ tokens: parts, options }, index);
     const relation = offset && resolveActionRelationSurface(key(parts[offset.next]));
-    // A ranged event offset keeps the existing complete authored timing
-    // constituent. A selected bare Time must not replace it with an exact event.
-    if (offset && (definition?.semanticClass === "prepare" || offset.ranged &&
+    // A complete measured event offset is a regimen daughter, not a local
+    // action Duration. Preserve scalar and ranged intervals at the same owner.
+    if (offset && (definition?.semanticClass === "prepare" ||
         (relation === AdviceRelation.Before || relation === AdviceRelation.After)) &&
         relationHasGrammarFeature(relation, "timeComplement") &&
         (eventTimingExpressionAt(parts, offset.next + 1) ||
@@ -3271,12 +3275,15 @@ function actionTailIsRegimenModifier(
   // A meridiem already selected by the clock reader belongs to that clock;
   // it cannot become a fresh event/cadence boundary inside a preparation.
   if (timing && previousValue && parseClockToken(previous, parts[index])?.tokens.length === 2) return false;
+  let temporalEnd = index + 1;
   if (!timing) {
     if (!previous || !/^[,;:]$/u.test(previous.original.trim())) return false;
     const relation = resolveActionRelationSurface(token);
     if (!relation) return false;
     const eventTail = parts.slice(index + 1, Math.min(parts.length, index + 4));
     if (!eventTail.some((part) => Boolean(EVENT_TIMING_TOKENS[key(part)]))) return false;
+    const event = eventTimingExpressionAt(parts, index + 1);
+    if (event) temporalEnd = index + 1 + event.length;
   }
   if (definition?.argumentParser === "object-time") return false;
   if (!actionHasLocalRelationBefore(parts, actionStart, index)) return true;
@@ -3297,7 +3304,10 @@ function actionTailIsRegimenModifier(
         const nominal = resolveMedicationInstructionConcept(parts.slice(start, end).map(key).join(" "), options);
         if (nominal?.role === AdviceArgumentRole.Time) return false;
       }
-      if (timeArgumentFromParts(parts, start, index + 1, input, true, options)) return false;
+      // A complete coordinated daughter stays under its governing relation;
+      // its event token cannot also start an independent regimen here.
+      if (timeArgumentsFromParts(parts, start, temporalEnd, input, 0, relation,
+          temporalEnd, options, false, true)?.length) return false;
     }
     if (cursor + 1 >= index) continue;
     // A complete clock daughter also ends before a separate regimen cadence.
@@ -3309,7 +3319,8 @@ function actionTailIsRegimenModifier(
     }
     if (!negatedAction && relationHasGrammarFeature(relation, "timeComplement")) {
       const times = timeArgumentsFromParts(parts, cursor + 1, index, input, 0, relation, index, options, false, true);
-      if (times?.length && times.every(argument => argument.role === AdviceArgumentRole.Time)) return true;
+      if (times?.length && times.every(argument => argument.role === AdviceArgumentRole.Time ||
+          argument.role === AdviceArgumentRole.MealState)) return true;
     }
     // These valences already select a complete medium/destination nominal,
     // including source-backed names and qualitative amounts. Its following
@@ -3664,18 +3675,18 @@ export function parseInstructionActionProgram(
           const following = relationIndex(parts, index + 1, parts.length, options);
           const complementEnd = semanticArgumentBounds(parts, index,
             following < 0 ? parts.length : following).endExclusive;
-          const knownActivity = knownTemporalActivity(parts, index + 1, complementEnd, sourceText, options);
-          // A complete registered Time already owns this governor and nominal.
-          // It cannot become an unregistered procedural activity boundary.
-          const knownTime = resolveMedicationInstructionConcept(
-            canonicalTokenRange(parts, index, complementEnd), options)?.role === AdviceArgumentRole.Time;
+          // Reuse the complete temporal constituent, including its selected
+          // coordination, before inferring an unregistered procedure boundary.
+          const temporal = timeArgumentsFromParts(parts, index + 1, parts.length,
+            sourceText, baseOffset, resolveActionRelationSurface(currentKey), complementEnd, options, false, true);
+          const knownActivity = temporal?.some(argument => argument.role === AdviceArgumentRole.Activity);
+          const knownTime = temporal?.some(argument => argument.role === AdviceArgumentRole.Time) ||
+            resolveMedicationInstructionConcept(
+              canonicalTokenRange(parts, index, complementEnd), options)?.role === AdviceArgumentRole.Time;
           const materialComplement = following >= 0 &&
             relationHasGrammarFeature(actionArgumentRelation(key(parts[following])), "accompanimentComplement") &&
             !eventTimingExpressionAt(parts, following + 1);
-          // A complete declared meal nominal owns this same temporal governor.
-          // Preserve its qualifier rather than infer an unregistered procedure.
-          const knownMeal = !knownActivity && !knownTime &&
-            argumentFromParts(parts, index + 1, complementEnd, sourceText, undefined, options)?.role === AdviceArgumentRole.MealState;
+          const knownMeal = temporal?.some(argument => argument.role === AdviceArgumentRole.MealState);
           if (!knownTime && !knownMeal && (!knownActivity || materialComplement) &&
               parseQuantityArgument(parts, argumentStart, index, sourceText, baseOffset, options)?.quantity) {
             end = index;

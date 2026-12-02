@@ -50,7 +50,8 @@ function isImmediateTime(context: HpsgClauseContext, argument: AdviceFrame["args
  * second dose; an independent object, action, or opaque span still does. */
 export function isPreparedMedicationUse(context: HpsgClauseContext, frame: AdviceFrame): boolean {
   if (!frame.args.length || frame.polarity === AdvicePolarity.Negate || frame.modality ||
-      frame.args.some(arg => arg.role !== AdviceArgumentRole.Time || !arg.span) ||
+      frame.args.some(arg => (arg.role !== AdviceArgumentRole.Time &&
+        arg.role !== AdviceArgumentRole.MealState) || !arg.span) ||
       !frame.args.some(arg => isImmediateTime(context, arg)) ||
       !definitionCanRepresentPrimaryAdministration(frameActionDefinition(frame, context.options))) return false;
   const program = getProceduralActionProgram(context);

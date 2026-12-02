@@ -10252,7 +10252,23 @@ describe("prepared use keeps independent timing and governed material", () => {
     { source: "ละลาย 1 เม็ดในน้ำ แล้วดื่มทันทีก่อนอาหารเช้า วันละครั้ง",
       when: EventTiming["Before Breakfast"], frequency: 1, clocks: ["08:00"] },
     { source: "ละลาย 1 เม็ดในน้ำ แล้วดื่มทันที เวลา 08:00 และ 20:00",
-      frequency: 2, clocks: ["08:00", "20:00"] }
+      frequency: 2, clocks: ["08:00", "20:00"] },
+    { source: "Dissolve 1 tablet in water and drink immediately 30 minutes before breakfast daily",
+      when: EventTiming["Before Breakfast"], offset: 30, frequency: 1, clocks: ["07:30"] },
+    { source: "ละลาย 1 เม็ดในน้ำ แล้วดื่มทันที 30 นาทีก่อนอาหารเช้า วันละครั้ง",
+      when: EventTiming["Before Breakfast"], offset: 30, frequency: 1, clocks: ["07:30"] },
+    { source: "Dissolve 1 tablet in water and drink at 08:00 and 20:00 immediately",
+      frequency: 2, clocks: ["08:00", "20:00"] },
+    { source: "Dissolve 1 tablet in water and drink at 8 am and 8 pm immediately",
+      frequency: 2, clocks: ["08:00", "20:00"] },
+    { source: "ละลาย 1 เม็ดในน้ำ แล้วดื่มเวลา 08:00 และ 20:00 ทันที",
+      frequency: 2, clocks: ["08:00", "20:00"] },
+    { source: "Dissolve 1 tablet in water and drink before breakfast immediately daily",
+      when: EventTiming["Before Breakfast"], frequency: 1, clocks: ["08:00"] },
+    { source: "ละลาย 1 เม็ดในน้ำ แล้วดื่มก่อนอาหารเช้าทันที วันละครั้ง",
+      when: EventTiming["Before Breakfast"], frequency: 1, clocks: ["08:00"] },
+    { source: "Dissolve 1 tablet in water and drink immediately on an empty stomach daily",
+      meal: true, frequency: 1, clocks: ["09:00"] }
   ])("keeps one prepared dose with local Immediate and authored cadence: $source", fixture => {
     const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
     const timing = { ...query, eventClock: fixture.eventClock ?? query.eventClock };
@@ -10265,9 +10281,10 @@ describe("prepared use keeps independent timing and governed material", () => {
       const row = projectCanonicalCourse(course).fhir[0];
       expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(row.timing?.repeat?.when ?? []).not.toContain(EventTiming.Immediate);
-      expect(row.timing?.repeat?.offset).toBeUndefined();
+      expect(row.timing?.repeat?.offset).toBe(fixture.offset);
       if (fixture.when) expect(row.timing?.repeat?.when).toContain(fixture.when);
-      else expect(row.timing?.repeat?.timeOfDay).toEqual(fixture.clocks.map(clock => clock + ":00"));
+      else if (!fixture.meal) expect(row.timing?.repeat?.timeOfDay).toEqual(fixture.clocks.map(clock => clock + ":00"));
+      if (fixture.meal) expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       expect(nextDueDoses(input, { ...timing, limit: expected.length })).toEqual(expected);
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: fixture.frequency * 2, unit: "tab" });
@@ -10276,6 +10293,7 @@ describe("prepared use keeps independent timing and governed material", () => {
       expect(en.match(/\bimmediately\b/giu) ?? []).toHaveLength(1);
       expect(th.match(/ทันที/gu) ?? []).toHaveLength(1);
       expect(th).not.toMatch(/ก่อนทันที|หลังทันที/u);
+      if (fixture.meal) expect(en.toLowerCase()).toContain("empty stomach");
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(before);
     }
