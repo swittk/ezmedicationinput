@@ -483,17 +483,14 @@ function availableInstructionSourceSpan(span: TextRange | undefined, sourceLengt
   return Boolean(span && span.start >= 0 && span.end > span.start && span.end <= sourceLength);
 }
 
-/** Return the next existing condition-owned range; no inferred edge is promoted
- * to grammar provenance and no source-range array is built on ordinary gaps. */
-function nextOwnedConditionSpan(
-  conditions: readonly Pick<CanonicalInstructionRelation, "kind" | "span">[],
-  start: number, end: number, sourceLength: number
+/** Selected relations and opaque constituents precede raw gap recovery.
+ * Source ranges are derived only when an existing selection owns source. */
+function nextOwnedInstructionSpan(
+  owners: readonly TextRange[], start: number, end: number, sourceLength: number
 ): TextRange | undefined {
   let next: TextRange | undefined;
-  for (const condition of conditions) {
-    const span = condition.span;
-    if (!relationHasGrammarFeature(condition.kind, "conditionScope") ||
-        !availableInstructionSourceSpan(span, sourceLength) || span.end <= start || end <= span.start) continue;
+  for (const span of owners) {
+    if (!availableInstructionSourceSpan(span, sourceLength) || span.end <= start || end <= span.start) continue;
     if (!next || span.start < next.start || span.start === next.start && span.end > next.end) next = span;
   }
   return next;
@@ -514,7 +511,7 @@ function buildInstructionRelations(
   actions: AdviceFrame[],
   opaqueSpans: CanonicalSourceSpan[],
   primary: CanonicalInstructionGraph["primaryAdministrationSpan"],
-  conditionOwners?: readonly Pick<CanonicalInstructionRelation, "kind" | "span">[]
+  sourceOwners?: readonly TextRange[]
 ): CanonicalInstructionRelation[] {
   const relations: CanonicalInstructionRelation[] = [];
   for (let index = 1; index < actions.length; index += 1) {
@@ -526,23 +523,23 @@ function buildInstructionRelations(
     // node; a connector across it cannot directly relate these two actions.
     if (primary && gapStart < primary.end && primary.start < gapEnd) continue;
     let cursor = gapStart;
-    let owned = conditionOwners?.length
-      ? nextOwnedConditionSpan(conditionOwners, cursor, gapEnd, input.length) : undefined;
-    const hasSelectedCondition = owned !== undefined;
+    let owned = sourceOwners?.length
+      ? nextOwnedInstructionSpan(sourceOwners, cursor, gapEnd, input.length) : undefined;
+    const hasSelectedSource = owned !== undefined;
     do {
       const start = cursor;
       const end = owned ? Math.max(start, owned.start) : gapEnd;
       cursor = owned ? Math.min(gapEnd, owned.end) : gapEnd;
-      owned = conditionOwners && cursor < gapEnd
-        ? nextOwnedConditionSpan(conditionOwners, cursor, gapEnd, input.length) : undefined;
-      if (hasSelectedCondition && end <= start) continue;
+      owned = sourceOwners && cursor < gapEnd
+        ? nextOwnedInstructionSpan(sourceOwners, cursor, gapEnd, input.length) : undefined;
+      if (hasSelectedSource && end <= start) continue;
       const source = end > start ? input.slice(start, end) : "";
       const trimmed = source.trim();
       const explicitRelation = relationFromSourceText(source);
       const onlyStructuralGap = !trimmed || /^[,;:.()\-]+$/.test(trimmed);
-      // Removing a selected condition does not invent an implicit sequence.
+      // Removing selected source does not invent an implicit sequence.
       // A separately authored marker in the same gap still owns its edge.
-      if (!explicitRelation && (hasSelectedCondition || !onlyStructuralGap)) continue;
+      if (!explicitRelation && (hasSelectedSource || !onlyStructuralGap)) continue;
       // Whitespace/punctuation can license an implicit procedural sequence, but it
       // must not turn either independent safety statement into a temporal "then".
       // Warnings/cautions need an explicit sequence marker to acquire that edge.
@@ -583,8 +580,8 @@ function buildInstructionRelations(
     for (let index = 0; index < actions.length; index++) {
       const action = actions[index];
       const kind = directPrimaryEventRelation(input, action, primary);
-      if (!kind || conditionOwners?.some(owner => owner.span &&
-          owner.span.start < primary.start && action.span.end < owner.span.end)) continue;
+      if (!kind || sourceOwners?.some(span =>
+          span.start < primary.start && action.span.end < span.end)) continue;
       relations.push({ kind, toActionIndex: index,
         text: input.slice(action.span.end, primary.start).trim(),
         span: { start: action.span.end, end: primary.start } });
@@ -593,17 +590,17 @@ function buildInstructionRelations(
 
   for (const opaque of opaqueSpans) {
     let cursor = opaque.start;
-    let owned = conditionOwners?.length
-      ? nextOwnedConditionSpan(conditionOwners, cursor, opaque.end, input.length) : undefined;
-    const hasSelectedCondition = owned !== undefined;
+    let owned = sourceOwners?.length
+      ? nextOwnedInstructionSpan(sourceOwners, cursor, opaque.end, input.length) : undefined;
+    const hasSelectedSource = owned !== undefined;
     do {
       const start = cursor;
       const end = owned ? Math.max(start, owned.start) : opaque.end;
       cursor = owned ? Math.min(opaque.end, owned.end) : opaque.end;
-      owned = conditionOwners && cursor < opaque.end
-        ? nextOwnedConditionSpan(conditionOwners, cursor, opaque.end, input.length) : undefined;
-      if (hasSelectedCondition && end <= start) continue;
-      const text = hasSelectedCondition ? input.slice(start, end).trim() : opaque.text;
+      owned = sourceOwners && cursor < opaque.end
+        ? nextOwnedInstructionSpan(sourceOwners, cursor, opaque.end, input.length) : undefined;
+      if (hasSelectedSource && end <= start) continue;
+      const text = hasSelectedSource ? input.slice(start, end).trim() : opaque.text;
       const kind = relationFromSourceText(text);
       if (!kind || !relationHasGrammarFeature(kind, "conditionScope")) continue;
       const after = actions.findIndex((action) => action.span.start >= end);
@@ -935,7 +932,7 @@ function conditionRelationsFromHpsgScopes(
 }
 
 export function refreshInstructionGraphDerivedState(
-  graph: CanonicalInstructionGraph
+  graph: CanonicalInstructionGraph, selectedOpaqueSpans?: readonly CanonicalSourceSpan[]
 ): void {
   const previousActions = graph.relations?.length || graph.primaryOwnership ? graph.actions.slice() : undefined;
   graph.actions.sort((left, right) =>
@@ -966,13 +963,16 @@ export function refreshInstructionGraphDerivedState(
   const opaqueSpans = graph.opaqueSpans ?? [];
   opaqueSpans.sort((left, right) => left.start - right.start || left.end - right.end);
   graph.opaqueSpans = opaqueSpans.length ? opaqueSpans : undefined;
-  // Remapped grammatical/imported condition owners take precedence before
-  // gap or opaque fallback can select a different target for their source.
-  const preserved = (graph.relations ?? []).filter((relation) =>
-    relationHasGrammarFeature(relation.kind, "conditionScope") && relation.fromActionIndex === undefined
-  );
+  // Keep the supplied typed relation and its remapped endpoints. Normal
+  // parsing also carries selected opaque proof, which is not an unowned gap.
+  const preserved = graph.relations ?? [];
+  let sourceOwners: TextRange[] | undefined;
+  for (const relation of preserved)
+    if (availableInstructionSourceSpan(relation.span, graph.sourceText.length))
+      (sourceOwners ??= []).push(relation.span);
+  if (selectedOpaqueSpans?.length) (sourceOwners ??= []).push(...selectedOpaqueSpans);
   const relations = buildInstructionRelations(
-    graph.sourceText, graph.actions, opaqueSpans, graph.primaryAdministrationSpan, preserved
+    graph.sourceText, graph.actions, opaqueSpans, graph.primaryAdministrationSpan, sourceOwners
   );
   for (const relation of preserved) {
     if (!relations.some(candidate =>
@@ -1391,9 +1391,11 @@ export function buildInstructionGraph(
       owner
     };
   })();
+  let selectedSourceOwners: TextRange[] | undefined = clause.instructionScopes?.map(scope => scope.span);
+  if (selectedOpaqueSpans?.length) (selectedSourceOwners ??= []).push(...selectedOpaqueSpans);
   const temporalEndpoints = new Set<AdviceFrame>();
   for (const relation of buildInstructionRelations(
-    input, fullInputFrames, [], primaryAdministrationSpan, clause.instructionScopes
+    input, fullInputFrames, [], primaryAdministrationSpan, selectedSourceOwners
   )) {
     if (relation.fromActionIndex === undefined || !relationHasSemanticClass(relation.kind, "temporal")) continue;
     temporalEndpoints.add(fullInputFrames[relation.fromActionIndex]);
@@ -1585,7 +1587,7 @@ export function buildInstructionGraph(
   };
   const hpsgConditionRelations = conditionRelationsFromHpsgScopes(clause, input, actions);
   graph.relations = hpsgConditionRelations.length ? hpsgConditionRelations : undefined;
-  refreshInstructionGraphDerivedState(graph);
+  refreshInstructionGraphDerivedState(graph, selectedOpaqueSpans);
   // Selected advice already owns its complete typed action occurrence. A
   // separate patient-text projection is still needed for an unowned action
   // or a related program; supplied patient instructions remain unchanged.

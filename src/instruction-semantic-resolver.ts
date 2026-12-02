@@ -314,15 +314,19 @@ function applyValidatedActions(
   if (!actions.length) return;
   graph.actions.push(...actions);
   const remaining: CanonicalSourceSpan[] = [];
+  let retainedOpaque: CanonicalSourceSpan[] | undefined;
   for (const existing of graph.opaqueSpans ?? []) {
     if (existing.start === opaque.start && existing.end === opaque.end) {
       remaining.push(...subtractResolvedActionsFromOpaque(graph.sourceText, existing, actions));
     } else {
       remaining.push(existing);
+      (retainedOpaque ??= []).push(existing);
     }
   }
   graph.opaqueSpans = remaining.length ? remaining : undefined;
-  refreshInstructionGraphDerivedState(graph);
+  // Resolving one source span does not reinterpret another retained opaque
+  // selection. Newly uncovered residuals still use ordinary relation recovery.
+  refreshInstructionGraphDerivedState(graph, retainedOpaque);
 }
 
 function requestForOpaque(

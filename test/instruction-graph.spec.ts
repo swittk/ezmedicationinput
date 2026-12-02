@@ -13138,3 +13138,62 @@ describe("complete opaque directive source", () => {
     }
   });
 });
+
+describe("selected graph relation and opaque source precedence", () => {
+  it.each(["before", "after"] as const)("retains a supplied nonadjacent %s relation through refresh and wire import", word => {
+    const sourceText = "wash hands, dry hands " + word + " apply cream";
+    const actions: AdviceFrame[] = ["wash hands", "dry hands", "apply cream"].map((text, index) => {
+      const start = sourceText.indexOf(text);
+      return { force: AdviceForce.Sequence, predicate: { lemma: ["wash", "dry", "apply"][index] },
+        args: [], sourceText: text, span: { start, end: start + text.length } };
+    });
+    const start = sourceText.indexOf(word);
+    const selected = { kind: word === "before" ? AdviceRelation.Before : AdviceRelation.After,
+      fromActionIndex: 1, toActionIndex: 0, text: word, span: { start, end: start + word.length } };
+    const graph: CanonicalInstructionGraph = { sourceText,
+      actions: [actions[2], actions[0], actions[1]], relations: [selected] };
+    refreshInstructionGraphDerivedState(graph);
+    const expected = { ...selected, fromActionIndex: 0, toActionIndex: 2 };
+    expect(graph.relations?.filter(relation => relation.kind === selected.kind)).toEqual([expected]);
+    const imported = parseInstructionGraphExtension(JSON.parse(JSON.stringify([buildInstructionGraphExtension(graph)!])))!;
+    for (const input of [graph, imported]) {
+      refreshInstructionGraphDerivedState(input);
+      expect(input.relations?.filter(relation => relation.kind === selected.kind)).toMatchObject([expected]);
+    }
+  });
+
+  it.each([
+    { before: true, suffix: " before driving", resolved: false },
+    { before: false, suffix: " before driving", resolved: false },
+    { before: true, suffix: "", resolved: false },
+    { before: true, suffix: " before driving", resolved: true }
+  ])("keeps a selected opaque warning out of neighboring relation recovery: %s", ({ before, suffix, resolved }) => {
+    const warning = "Do not drive, drink alcohol or operate machinery" + suffix;
+    const source = "Take 1 tablet daily; " + (resolved ? "local procedure; " : "") +
+      (before ? "wash hands; " + warning : warning + "; wash hands");
+    const parsed = parsePublicSig(source, resolved ? {
+      instructionSemanticResolvers: request => request.sourceText === "local procedure" ? {
+        actions: [{ action: "cover", range: { start: 0, end: request.sourceText.length },
+          args: [{ role: AdviceArgumentRole.Object, concept: "occlusive dressing",
+            range: { start: 0, end: request.sourceText.length } }] }]
+      } : undefined
+    } : undefined), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(resolved ? ["cover", "wash"] : ["wash"]);
+      expect(graph.opaqueSpans?.map(span => span.text)).toContain(warning);
+      expect(graph.relations?.some(relation => relation.text?.includes("operate machinery")) ?? false).toBe(false);
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.split(warning)).toHaveLength(2);
+      }
+      expect(course.stages[0].administrations[0].predicate).toBeUndefined();
+      expect(calculateTotalUnits({ dosage: input, from: "2027-01-01T00:00:00Z",
+        orderedAt: "2027-01-01T00:00:00Z", durationValue: 2, durationUnit: "d", timeZone: "UTC" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
