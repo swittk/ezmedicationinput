@@ -2125,6 +2125,8 @@ export interface CanonicalScheduleExpr {
   /** Independently authored occurrence endpoints, distinct from scalar duration. */
   administrationDurationRange?: import("./canonical/course").CanonicalRange;
   frequency?: number;
+  /** All divided administrations occur on the first day of each whole civil-day interval. */
+  frequencyWithinDay?: true;
   frequencyMax?: number;
   period?: number;
   periodMax?: number;

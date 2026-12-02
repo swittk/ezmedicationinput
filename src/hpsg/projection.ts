@@ -132,6 +132,10 @@ function applySchedule(
   if (schedule.frequencyMax !== undefined) {
     state.frequencyMax = schedule.frequencyMax;
   }
+  if (schedule.frequencyWithinDay) {
+    const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
+    target.frequencyWithinDay = true;
+  }
   if (schedule.period !== undefined) {
     state.period = schedule.period;
   }

@@ -114,6 +114,8 @@ export interface CanonicalRecurrence {
   countMax?: number;
   sharedCount?: CanonicalScheduleExpr["sharedCount"];
   frequency?: number;
+  /** All divided administrations occur on the first day of each whole civil-day interval. */
+  frequencyWithinDay?: true;
   frequencyMax?: number;
   period?: number;
   periodMax?: number;

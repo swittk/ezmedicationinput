@@ -91,6 +91,7 @@ import {
   FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS,
   matchesDailyCodeCadence,
   dailyCodeFitsRecurrenceRange,
+  isSpecificMealTimingEvent,
   FHIR_GTS_TIMING_SYSTEM as GTS_TIMING_SYSTEM,
   FHIR_GTS_TIMING_CODES as GTS_TIMING_CODES,
   SIG_TIMING_SHORTHAND_SYSTEM,
@@ -1448,6 +1449,20 @@ function executionRecurrence(timing: CanonicalTiming | undefined, config: NextDu
     // Normalize only the execution copy so equivalent civil-day units use
     // the same clinic clock. The authored recurrence keeps its original unit.
     repeat = { ...repeat, frequency: 1, period: 1, periodUnit: DurationUnit.Day };
+  if (repeat?.frequencyWithinDay) {
+    if (!positiveInteger(repeat.frequency) || repeat.periodUnit !== DurationUnit.Day ||
+        !positiveInteger(repeat.period) || repeat.period! <= 1 ||
+        repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
+        repeat.periodMax !== undefined && repeat.periodMax !== repeat.period)
+      throw new MedicationQuantityCalculationError("timing-required",
+        "Divided treatment-day frequency requires an exact whole civil-day interval and administration count.");
+    if (!repeat.clocks?.length && !repeat.anchors?.length && !timing?.explicitEvents?.length) {
+      // Only the execution copy receives ordinary daily clinic clocks. The
+      // authored interval, occurrence allowance and course bounds stay intact.
+      const daily: CanonicalRecurrence = { frequency: repeat.frequency, period: 1, periodUnit: DurationUnit.Day };
+      repeat = { ...repeat, clocks: resolveFrequencyCadence({ recurrence: daily }, daily, config).clocks };
+    }
+  }
   if (!repeat || !timing?.code || repeat.clocks?.length || repeat.anchors?.length ||
       timing.explicitEvents?.length) return repeat;
   const coding = executionTimingCoding(timing);
@@ -10281,7 +10296,10 @@ function resolveExplicitClockEntries(
     clocks = repeat.clocks ?? [];
   if (when.some(code => code !== TimingEvent.Immediate) && resolvedEventOffsetMinutes(repeat) === null &&
       (requireComplete || !clocks.length)) unresolvedEventOffset();
-  const allowFallback = !clocks.length && (dayFiltered || !repeat.frequency || !repeat.period || !repeat.periodUnit);
+  // A named meal or measured event offset retains its existing event clock.
+  // Coarse dayparts without an offset keep the ordinary frequency-round policy.
+  const allowFallback = !clocks.length && (dayFiltered || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
+    resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
   const entries = expandWhenCodes(when, config, repeat, allowFallback);
   // An unspecific meal anchor supplies eligible opportunities. The authored
   // daily frequency selects evenly across those existing clocks, retaining

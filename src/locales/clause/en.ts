@@ -373,6 +373,7 @@ function describeFrequency(schedule: CanonicalScheduleExpr | undefined, words: C
     case "daily-maximum": return `up to ${stripTrailingZero(frequencyMax!)} times daily`;
     case "period-maximum":
       return `${countPrefix}every up to ${stripTrailingZero(periodMax!)} ${words.timeUnit(periodUnit!, periodMax) ?? periodUnit}`;
+    case "treatment-day-count": return `${countPrefix.trim()} on each treatment day, every ${stripTrailingZero(period!)} ${words.timeUnit(periodUnit!, period) ?? periodUnit}`;
     case "alternate-days": return "every other day";
     case "period": {
       const interval = rangeEnd !== undefined

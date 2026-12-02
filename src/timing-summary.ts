@@ -258,6 +258,11 @@ const MEAL_TIMING_DETAILS: Partial<Record<EventTiming, { relation: MealRelation;
   [EventTiming.Dinner]: { relation: "with", meal: "dinner" }
 };
 
+/** A named meal is an event anchor, distinct from a coarse morning/evening daypart. */
+export function isSpecificMealTimingEvent(code: EventTiming): boolean {
+  return MEAL_TIMING_DETAILS[code] !== undefined;
+}
+
 const MEAL_ORDER: Record<MealName, number> = {
   breakfast: 0,
   lunch: 1,

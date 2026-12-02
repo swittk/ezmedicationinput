@@ -70,7 +70,7 @@ export function hasDailyRecurrenceAcrossClocks(schedule: CanonicalScheduleExpr |
 
 type FrequencyDisplayMode =
   | "daily" | "daily-count" | "daily-range" | "daily-maximum"
-  | "period" | "period-maximum" | "alternate-days"
+  | "period" | "period-maximum" | "alternate-days" | "treatment-day-count"
   | "calendar-count" | "calendar-range" | "calendar-maximum"
   | "code" | "code-period" | "count" | "count-bounds";
 
@@ -130,7 +130,9 @@ export function frequencyDisplay(
   let rangeEnd: number | undefined;
   let codePeriod: FrequencyDisplay["codePeriod"];
 
-  if (period === undefined && periodMax !== undefined && periodUnit) {
+  if (schedule?.frequencyWithinDay && frequency !== undefined && period !== undefined) {
+    mode = "treatment-day-count";
+  } else if (period === undefined && periodMax !== undefined && periodUnit) {
     mode = "period-maximum";
   } else if (timingCode?.toUpperCase() === "QOD" && !rangedPeriod &&
       (frequencyMax === undefined || frequencyMax === frequency) && timingCodeMatchesRecurrence(schedule!)) {

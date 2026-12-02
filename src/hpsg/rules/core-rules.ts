@@ -879,7 +879,13 @@ function explicitScalarDoseLexicalEnd(
   const numerator = numeratorValue !== undefined;
   if (!fraction && !numerator && token.kind !== LexKind.NumberRange) {
     const qualified = doseComparatorNumberAt(tokens, start, limit, lower);
-    if (!qualified) return undefined;
+    if (!qualified) {
+      const lexicalWord = token.canonical ?? token.lower;
+      const millionValue = compactMillionDoseNumber(lexicalWord.startsWith(".")
+        ? lexicalWord.replace(/\.+$/gu, "") : lower);
+      return millionValue !== undefined
+        ? directDoseUnitAfter({ tokens, options, limit }, start + 1)?.end : undefined;
+    }
     if (qualified.rawUnit) return normalizeUnit(qualified.rawUnit, options) ? qualified.numericIndex + 1 : undefined;
     return directDoseUnitAfter({ tokens, options, limit }, qualified.numericIndex + 1)?.end;
   }

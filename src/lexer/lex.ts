@@ -550,10 +550,11 @@ function tryNumericSlashToken(
       const quantity = (amount?.kind === LexKind.Number || amount?.kind === LexKind.NumberRange) &&
         (Boolean(directDoseUnitAfter({ tokens: amountTokens, options }, 1)) ||
           hasAdjacentDoseUnit(surfaces, index + 2, input, locale, options));
-      const clock = quantity ? undefined :
-        parseClockToken(token) ?? parseClockToken(boundedLocaleToken(token, input, locale));
+      const rawClock = quantity ? undefined : parseClockToken(token);
+      const clockToken = quantity ? undefined : rawClock ? token : boundedLocaleToken(token, input, locale);
+      const clock = rawClock ?? parseClockToken(clockToken);
       if (!quantity && !clock) return undefined;
-      if (clock && token.kind === LexKind.TimeLike) explicitClockCount++;
+      if (clock && clockToken?.kind === LexKind.TimeLike) explicitClockCount++;
       else onlyExplicitClocks = false;
     }
     for (let operand = parts[0] ? 0 : 1; operand < parts.length; operand++) {
@@ -564,10 +565,11 @@ function tryNumericSlashToken(
       // emitted tokens retain their exact positions in the original source.
       const quantity = token.kind === LexKind.Number && operand === parts.length - 1 &&
         hasAdjacentDoseUnit(surfaces, index + 1, input, locale, options);
-      const clock = quantity ? undefined :
-        parseClockToken(token) ?? parseClockToken(boundedLocaleToken(token, input, locale));
+      const rawClock = quantity ? undefined : parseClockToken(token);
+      const clockToken = quantity ? undefined : rawClock ? token : boundedLocaleToken(token, input, locale);
+      const clock = rawClock ?? parseClockToken(clockToken);
       if (!quantity && !clock) return undefined;
-      if (clock && token.kind === LexKind.TimeLike) explicitClockCount++;
+      if (clock && clockToken?.kind === LexKind.TimeLike) explicitClockCount++;
       else onlyExplicitClocks = false;
       tokens.push(quantity ? token : { ...token, kind: LexKind.TimeLike });
       start += part.length;

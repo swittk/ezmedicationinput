@@ -217,6 +217,9 @@ export function cycleDayConstraintExtension(
 }
 
 export const TIMING_FREQUENCY_MIN_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-timing-frequency-min";
+/** Divided administrations share the active treatment day of a civil-day interval. */
+export const TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL =
+  "urn:ezmedicationinput:StructureDefinition:medication-timing-frequency-within-day";
 /** Qualified per-administration duration, independent of a scalar rate denominator. */
 export const TIMING_ADMINISTRATION_DURATION_EXTENSION_URL =
   "urn:ezmedicationinput:StructureDefinition:timing-administration-duration";
@@ -1758,6 +1761,13 @@ export function serializeCanonicalSchedule(
     ];
     hasRepeat = true;
   }
+  if (schedule?.frequencyWithinDay) {
+    repeat.extension = [
+      ...(repeat.extension ?? []),
+      { url: TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL, valueBoolean: true }
+    ];
+    hasRepeat = true;
+  }
   if (schedule?.count !== undefined) {
     repeat.count = schedule.count;
     hasRepeat = true;
@@ -2318,6 +2328,8 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
   const frequencyMinExtension = repeat?.extension?.find(
     (extension) => extension.url === TIMING_FREQUENCY_MIN_EXTENSION_URL
   )?.valueInteger;
+  const frequencyWithinDay = repeat?.extension?.some(extension =>
+    extension.url === TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL && extension.valueBoolean === true) ? true : undefined;
   const offsetExactExtension = timingOffsetExtensionValue(
     repeat,
     TIMING_OFFSET_EXACT_EXTENSION_URL
@@ -2360,6 +2372,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     repeat?.durationUnit !== undefined ||
     repeat?.frequency !== undefined ||
     frequencyMinExtension !== undefined ||
+    frequencyWithinDay !== undefined ||
     repeat?.frequencyMax !== undefined ||
     repeat?.period !== undefined ||
     repeat?.periodMax !== undefined ||
@@ -2399,6 +2412,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       administrationDurationComparator: administrationDuration?.comparator,
       frequency: repeat?.frequency ?? frequencyMinExtension,
       frequencyMax: repeat?.frequencyMax,
+      ...(frequencyWithinDay ? { frequencyWithinDay } : {}),
       period: repeat?.period,
       periodMax: repeat?.periodMax,
       periodUnit: repeat?.periodUnit,
@@ -2529,6 +2543,9 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
   state.frequency = repeat?.frequency ?? repeat?.extension?.find(
     extension => extension.url === TIMING_FREQUENCY_MIN_EXTENSION_URL)?.valueInteger;
   state.frequencyMax = dosage.timing?.repeat?.frequencyMax;
+  if (repeat?.extension?.some(extension =>
+      extension.url === TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL && extension.valueBoolean === true))
+    (state.primaryClause.schedule ??= {}).frequencyWithinDay = true;
   state.period = dosage.timing?.repeat?.period;
   state.periodMax = dosage.timing?.repeat?.periodMax;
   state.periodUnit = dosage.timing?.repeat?.periodUnit;

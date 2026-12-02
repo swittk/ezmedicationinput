@@ -166,7 +166,7 @@ type ScheduleFeatureGroup = keyof typeof SCHEDULE_FEATURE_GROUPS;
  */
 const SCHEDULE_FEATURE_GROUPS = {
   recurrence: [
-    'timingCode', 'timingText', 'count', 'countMax', 'sharedCount', 'frequency', 'frequencyMax',
+    'timingCode', 'timingText', 'count', 'countMax', 'sharedCount', 'frequency', 'frequencyWithinDay', 'frequencyMax',
     'period', 'periodMax', 'periodUnit', 'dayOfWeek', 'dayOfMonth', 'timeOfDay',
     'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration', 'eventWindow', 'clockWindow', 'weekdayOrdinal'
   ],
@@ -187,6 +187,9 @@ const SCHEDULE_FEATURE_GROUPS = {
 
 // The feature inventory is static; don't allocate its keys for every scope probe.
 const SCHEDULE_GROUP_NAMES = Object.keys(SCHEDULE_FEATURE_GROUPS) as ScheduleFeatureGroup[];
+const ADMINISTRATION_ALLOWANCE_FIELDS: readonly ScheduleSemanticField[] = [
+  'count', 'countMax', 'sharedCount', 'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration'
+];
 
 type GroupedScheduleField = (typeof SCHEDULE_FEATURE_GROUPS)[ScheduleFeatureGroup][number];
 const scheduleFeatureCoverage: Exclude<ScheduleSemanticField, GroupedScheduleField> extends never
@@ -200,7 +203,7 @@ const COORDINATED_ANCHOR_CONTEXT_FIELDS = [
   'dayOfWeek', 'dayOfMonth', 'weekdayOrdinal', 'calendarEvents', 'cycleDayConstraint'
 ] as const satisfies readonly ScheduleSemanticField[];
 const NON_ANCHOR_SCHEDULE_FIELDS = [
-  'timingCode', 'timingText', 'count', 'countMax', 'sharedCount', 'frequency', 'frequencyMax',
+  'timingCode', 'timingText', 'count', 'countMax', 'sharedCount', 'frequency', 'frequencyWithinDay', 'frequencyMax',
   'period', 'periodMax', 'periodUnit', 'offset', 'offsetMin', 'offsetMax',
   'activityTiming', 'eventWindow', 'clockWindow', 'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration', 'administrationOffsetMinutes',
   'timingReference', 'treatmentStartOffsetDays', 'phaseStartReference', 'repeatCycle', 'repeatCount'
@@ -269,7 +272,8 @@ interface ScheduleMergeResult {
 function mergeScheduleFeatureGroups(
   recipient: CanonicalScheduleExpr | undefined,
   donor: CanonicalScheduleExpr | undefined,
-  eligibleGroups: readonly ScheduleFeatureGroup[] = SCHEDULE_GROUP_NAMES
+  eligibleGroups: readonly ScheduleFeatureGroup[] = SCHEDULE_GROUP_NAMES,
+  excludedFields?: readonly ScheduleSemanticField[]
 ): ScheduleMergeResult {
   if (!scheduleHasSemantics(donor)) {
     return { schedule: recipient, fields: [], groups: new Set() };
@@ -282,7 +286,7 @@ function mergeScheduleFeatureGroups(
   for (const group of eligibleGroups) {
     const groupFields = SCHEDULE_FEATURE_GROUPS[group];
     const donorFields = groupFields.filter(field =>
-      hasSemanticValue(scheduleFieldValue(donor, field))
+      (!excludedFields || excludedFields.indexOf(field) < 0) && hasSemanticValue(scheduleFieldValue(donor, field))
     );
     if (!donorFields.length) continue;
     const recipientFields = groupFields.filter(field =>
@@ -1471,8 +1475,7 @@ function clearPartitionedConditionTarget(
 }
 
 function hasAdministrationAllowance(schedule: CanonicalScheduleExpr): boolean {
-  return Boolean(schedule.sharedCount || schedule.count !== undefined || schedule.countMax !== undefined ||
-    schedule.occurrenceCap || schedule.maxDosePerPeriod?.length || schedule.maxDosePerAdministration?.length);
+  return ADMINISTRATION_ALLOWANCE_FIELDS.some(field => hasSemanticValue(schedule[field]));
 }
 
 /** Timing daughters retain one original administration's finite allowance and
@@ -2226,14 +2229,26 @@ export function applyCoordinatedCadenceScopes(
       : leading
       ? isFrontedEvidence(donorClause, 'schedule')
       : isTrailingEvidence(donorClause, 'schedule'));
+    const localAllowances = eventEllipsis && targetClause.schedule && donorClause.schedule &&
+      hasAdministrationAllowance(targetClause.schedule) && hasAdministrationAllowance(donorClause.schedule)
+      ? ADMINISTRATION_ALLOWANCE_FIELDS : undefined;
     const scheduleMerge = copySchedule
       ? mergeScheduleFeatureGroups(
           targetClause.schedule,
           donorClause.schedule,
-          courseDurationOnly ? ['courseBounds'] : SCHEDULE_GROUP_NAMES
+          courseDurationOnly ? ['courseBounds'] : SCHEDULE_GROUP_NAMES, localAllowances
         )
       : { schedule: targetClause.schedule, fields: [], groups: new Set<ScheduleFeatureGroup>() };
-    const inheritedEvidence = sourceScheduleEvidence(donorClause, scheduleMerge.groups).map(item =>
+    let scheduleEvidence = sourceScheduleEvidence(donorClause, scheduleMerge.groups);
+    if (localAllowances) {
+      const eligibleEvidence: CanonicalEvidence[] = [];
+      for (const item of scheduleEvidence) {
+        const scheduleFields = item.scheduleFields?.filter(field => localAllowances.indexOf(field) < 0);
+        if (scheduleFields?.length) eligibleEvidence.push({ ...item, scheduleFields });
+      }
+      scheduleEvidence = eligibleEvidence;
+    }
+    const inheritedEvidence = scheduleEvidence.map(item =>
       shiftEvidenceToRecipient(item, donor.start, recipient.start)
     );
     const copyPrn = donorClause.prn?.enabled === true && (leading

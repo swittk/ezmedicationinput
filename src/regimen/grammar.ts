@@ -561,7 +561,7 @@ export const CONSTRUCTIONS: readonly Construction[] = [
         schedule.administrationDurationUnit === undefined && schedule.administrationDurationComparator === undefined &&
         schedule.administrationDurationRange === undefined &&
         schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
-        !schedule.maxDosePerPeriod?.length && !schedule.maxDosePerAdministration?.length;
+        !schedule.maxDosePerPeriod?.length;
     }),
     constraint('targets.distinct', f => targetSetsDiffer(f.left.targets, f.right.targets)),
     constraint('right.complete', f => f.right.complete)

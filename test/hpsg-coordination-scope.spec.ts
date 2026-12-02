@@ -7875,3 +7875,81 @@ describe("single locative preserves independent withholding sites", () => {
     }
   });
 });
+
+
+describe("review8bf bounded administration inheritance", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [parsed.meta.canonical.course!,
+    JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  it.each(["", " maximum 2 drops per dose"])("preserves a delayed counted recipient with its local cap: %s", maximum => {
+    const parsed = parsePublicSig("Instill 1 drop right eye at 08:00 daily for 2 days, wait 5 minutes, then 2 drops left eye for 2 doses" + maximum);
+    for (const input of views(parsed)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[1].delayMinutes).toBe(5);
+      expect(members[1].schedule?.recurrence?.count).toBe(2);
+      expect(nextDueDoses(input, { ...query, limit: 8 })).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-05T08:05:00+00:00", "2026-01-06T08:00:00+00:00", "2026-01-06T08:05:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 6, unit: "drop" });
+      if (maximum) expect(members[1].limits).toEqual([expect.objectContaining({ scope: "administration", amount: expect.objectContaining({ value: 2, unit: "drop" }) })]);
+    }
+  });
+  it.each(["days", "doses"])("retains the one-time NEXT same-time recipient after finite %s", bound => {
+    const parsed = parsePublicSig("Take 1 tablet at 08:00 daily for 2 " + bound + ", then take 2 tablets at the same time the next morning");
+    for (const input of views(parsed)) {
+      expect(nextDueDoses(input, { ...query, limit: 8 })).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-06T08:00:00+00:00", "2026-01-07T09:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 5, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 4, unit: "tab" });
+    }
+  });
+});
+
+
+describe("review8bf event allowance isolation", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+  it.each(["", " daily"])("keeps independent allowance fields local while sharing cadence: %s", cadence => {
+    const parsed = parsePublicSig("Inject 5 units 15 minutes before breakfast maximum 5 units per dose and immediately after lunch" + cadence + " maximum 10 units per 24 hours");
+    const first = parsed.meta.canonical.clauses[0];
+    expect(first.schedule?.maxDosePerPeriod).toBeUndefined();
+    expect(first.evidence.some(item => item.scheduleFields?.includes("maxDosePerPeriod"))).toBe(false);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].limits).toEqual([expect.objectContaining({ scope: "administration", amount: expect.objectContaining({ value: 5, unit: "U" }) })]);
+      expect(members[1].limits).toEqual([expect.objectContaining({ scope: "period", amount: expect.objectContaining({ value: 10, unit: "U" }), period: expect.objectContaining({ value: 24 }) })]);
+      if (cadence) expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual(["2026-01-05T07:45:00+00:00", "2026-01-05T12:30:00+00:00", "2026-01-06T07:45:00+00:00", "2026-01-06T12:30:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 30 });
+    }
+  });
+  it("retains one shared original count when only the trailing event owns an allowance", () => {
+    const parsed = parsePublicSig("Inject 5 units 15 minutes before breakfast and immediately after lunch for 3 doses maximum 5 units per dose");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(nextDueDoses(input, { ...query, limit: 5 })).toEqual(["2026-01-05T07:45:00+00:00", "2026-01-05T12:30:00+00:00", "2026-01-06T07:45:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 15 });
+    }
+  });
+});
+
+
+describe("review8bf event and daily frequency precedence", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC", limit: 2 };
+  it.each([
+    ["Take 1 tablet daily", "09:00"],
+    ["Take 1 tablet daily in the morning", "09:00"],
+    ["Take 1 tablet daily with breakfast", "08:00"],
+    ["Take 1 tablet daily at 10:30", "10:30"],
+    ["Take 1 tablet daily 15 minutes before breakfast", "07:45"]
+  ])("retains the existing owner for %s", (source, clock) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(nextDueDoses(input, query)).toEqual([`2026-01-05T${clock}:00+00:00`, `2026-01-06T${clock}:00+00:00`]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+  });
+  it("keeps configured event clocks ahead of frequency-only clinic rounds", () => {
+    const parsed = parsePublicSig("Take 1 tablet daily 15 minutes before breakfast");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(nextDueDoses(input, { ...query, eventClock: { CM: "07:00" }, config: { frequencyDefaults: { byFrequency: { "freq:1/d": ["11:00"] } } } }))
+        .toEqual(["2026-01-05T06:45:00+00:00", "2026-01-06T06:45:00+00:00"]);
+    }
+  });
+});

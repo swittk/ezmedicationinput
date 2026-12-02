@@ -710,6 +710,7 @@ export function scopeSequentialPhaseSemantics(
     // of whether the predecessor members happen to share their clock anchors.
     const cadence = {
       frequency: shared?.frequency, frequencyMax: shared?.frequencyMax,
+      ...(shared?.frequencyWithinDay ? { frequencyWithinDay: true as const } : undefined),
       period: shared?.period, periodMax: shared?.periodMax, periodUnit: shared?.periodUnit,
       timingCode: shared?.timingCode, dayOfWeek: shared?.dayOfWeek,
       dayOfMonth: shared?.dayOfMonth, weekdayOrdinal: shared?.weekdayOrdinal

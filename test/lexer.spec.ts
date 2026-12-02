@@ -585,3 +585,43 @@ describe("compact clinical number and clock boundaries", () => {
     }
   });
 });
+
+
+describe("review8bf provider compact clock operands", () => {
+  it.each(["@8am/8pm", "8am/8pm", "8am/ 8pm", "08:00/20:00"])(
+    "retains provider-recognized clocks without a separate clock head: %s", list => {
+      const source = "Take 1 tablet " + list, tokens = lexInput(source);
+      for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+      const parsed = parseClockRegressionSig(source);
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+      }
+    });
+  it.each(["1/2 tablet", "1/2 mL"])("retains the quantity denominator in %s", amount => {
+    const parsed = parseClockRegressionSig("Take " + amount + " daily");
+    const member = parsed.meta.canonical.course!.stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity?.value).toBe(0.5);
+    expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+  });
+  it("uses a registered provider's clock facts without another full lexical pass", () => {
+    const saved = getBoundedLexerPack("en")!, inputs: string[] = [];
+    registerBoundedLexerPack({ ...saved, apply: (tokens, input) => {
+      inputs.push(input);
+      return saved.apply(tokens, input).map(token => token.lower === "clinicfirst" || token.lower === "cliniclast"
+        ? { ...token, canonical: token.lower === "clinicfirst" ? "07:15" : "19:15", kind: LexKind.TimeLike } : token);
+    } });
+    try {
+      const source = "Take 1 tablet clinicfirst/cliniclast";
+      for (const token of lexInput(source)) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+      expect(inputs.filter(input => input === source)).toHaveLength(1);
+      const parsed = parseClockRegressionSig(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))])
+        expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.clocks).toEqual(["07:15:00", "19:15:00"]);
+    } finally { registerBoundedLexerPack(saved); }
+  });
+
+});

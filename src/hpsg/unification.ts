@@ -716,6 +716,7 @@ function mergeSchedule(
     openEndedStart: left.openEndedStart ?? right.openEndedStart,
     boundsEnd: mergeOptionalScalar(left.boundsEnd, right.boundsEnd),
     frequency: mergeOptionalScalar(left.frequency, right.frequency),
+    ...(left.frequencyWithinDay || right.frequencyWithinDay ? { frequencyWithinDay: true as const } : undefined),
     frequencyMax: mergeOptionalScalar(left.frequencyMax, right.frequencyMax),
     period: mergeOptionalScalar(left.period, right.period),
     periodMax: mergeOptionalScalar(left.periodMax, right.periodMax),
@@ -967,7 +968,13 @@ export function unifySynsem(
         } } : {})
       };
     }
-    schedule = { ...schedule, frequency: divisionCount, timingCode: undefined };
+    // A civil-day interval names treatment days; its divided total belongs
+    // within each such day, not across the intervening untreated days.
+    const frequencyWithinDay = schedule.periodUnit === FhirPeriodUnit.Day &&
+      schedule.period > 1 && Number.isInteger(schedule.period) &&
+      (schedule.periodMax === undefined || schedule.periodMax === schedule.period);
+    schedule = { ...schedule, frequency: divisionCount, timingCode: undefined,
+      ...(frequencyWithinDay ? { frequencyWithinDay: true as const } : {}) };
   }
   // An independently owned rate may already have divided the separate dose.
   // Its count applies to the authored total's schedule, never the rate period.

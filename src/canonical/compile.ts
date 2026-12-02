@@ -171,6 +171,7 @@ export function administrationFromClause(
       count: s.count,
       countMax: s.countMax,
       frequency: s.frequency,
+      ...(s.frequencyWithinDay ? { frequencyWithinDay: true as const } : {}),
       frequencyMax: s.frequencyMax,
       period: s.period,
       periodMax: s.periodMax,
@@ -676,6 +677,8 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     if(r?.sharedCount)schedule.sharedCount=r.sharedCount;
     else if(schedule.sharedCount)delete schedule.sharedCount;
     schedule.frequency=r?.frequency;schedule.frequencyMax=r?.frequencyMax;
+    if(r?.frequencyWithinDay)schedule.frequencyWithinDay=true;
+    else if(schedule.frequencyWithinDay)delete schedule.frequencyWithinDay;
     schedule.period=r?.period;schedule.periodMax=r?.periodMax;schedule.periodUnit=r?.periodUnit;
     schedule.administrationDuration=r?.occurrenceDuration;schedule.administrationDurationMax=r?.occurrenceDurationMax;
     schedule.administrationDurationUnit=r?.occurrenceDurationUnit;

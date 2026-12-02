@@ -125,6 +125,7 @@ import {
   parseActivityTimingExtensions,
   TIMING_EVENT_CALENDAR_SOURCE_EXTENSION_URL,
   TIMING_FREQUENCY_MIN_EXTENSION_URL,
+  TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL,
   TIMING_ADMINISTRATION_DURATION_EXTENSION_URL,
   parseTimingAdministrationDuration,
   TIMING_OFFSET_EXACT_EXTENSION_URL,
@@ -269,6 +270,7 @@ function timingAnnotations(
   | "clockWindow"
   | "eventWindow"
   | "frequency"
+  | "frequencyWithinDay"
   | "occurrenceDuration"
   | "occurrenceDurationMax"
   | "occurrenceDurationUnit"
@@ -289,6 +291,7 @@ function timingAnnotations(
     | "clockWindow"
     | "eventWindow"
     | "frequency"
+    | "frequencyWithinDay"
     | "occurrenceDuration"
     | "occurrenceDurationMax"
     | "occurrenceDurationUnit"
@@ -326,6 +329,9 @@ function timingAnnotations(
         break;
       case TIMING_FREQUENCY_MIN_EXTENSION_URL:
         if (out.frequency === undefined) out.frequency = e.valueInteger;
+        break;
+      case TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL:
+        if (e.valueBoolean === true) out.frequencyWithinDay = true;
         break;
       case TIMING_OFFSET_EXACT_EXTENSION_URL:
         if (!exact) exact = e;
@@ -396,6 +402,7 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
       countMax: r.countMax,
       frequency: r.frequency ?? annotations?.frequency,
       frequencyMax: r.frequencyMax,
+      ...(annotations?.frequencyWithinDay ? { frequencyWithinDay: true as const } : {}),
       period: r.period,
       periodMax: r.periodMax,
       // Wire literals and enum members have the same bounded period codes.
@@ -1305,6 +1312,7 @@ function updateNativeTimingAnnotations(
     !live?.sharedCount &&
     !live?.clockWindow &&
     !live?.eventWindow &&
+    !live?.frequencyWithinDay &&
     !live?.occurrenceDurationRange &&
     !live?.occurrenceDurationComparator &&
     live?.offset === original?.offset &&
@@ -1361,6 +1369,10 @@ function updateNativeTimingAnnotations(
     );
     changed(TIMING_OCCURRENCE_CAP_EXTENSION_URL, getTimingOccurrenceCap(oldMarkers), live?.occurrenceCap);
     changed(TIMING_SHARED_COUNT_EXTENSION_URL, getTimingSharedCount(oldMarkers), live?.sharedCount);
+    changed(TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL,
+      oldMarkers?.extension?.some(extension =>
+        extension.url === TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL && extension.valueBoolean === true) ? true : undefined,
+      live?.frequencyWithinDay);
     changed(TIMING_OFFSET_EXACT_EXTENSION_URL, getExactTimingOffsetMinutes(oldMarkers), live?.offset);
     changed(
       TIMING_OFFSET_MIN_EXTENSION_URL,

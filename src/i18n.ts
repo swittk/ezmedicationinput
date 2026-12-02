@@ -1267,6 +1267,7 @@ function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, word
     case "daily-maximum": return `วันละไม่เกิน ${stripTrailingZero(frequencyMax!)} ครั้ง`;
     case "period-maximum":
       return `${countPrefix}ทุกไม่เกิน ${stripTrailingZero(periodMax!)} ${words.timeUnit(periodUnit!, periodMax) ?? periodUnit}`;
+    case "treatment-day-count": return `วันละ ${stripTrailingZero(frequency!)} ครั้งในวันที่ใช้ยา ทุก ${stripTrailingZero(period!)} ${words.timeUnit(periodUnit!, period) ?? periodUnit}`;
     case "alternate-days": return "วันเว้นวัน";
     case "period": {
       const interval = rangeEnd !== undefined

@@ -362,6 +362,8 @@ export interface HpsgScheduleFeature {
   openEndedStart?: true;
   boundsEnd?: string;
   frequency?: number;
+  /** All divided administrations occur on the first day of each whole civil-day interval. */
+  frequencyWithinDay?: true;
   frequencyMax?: number;
   period?: number;
   periodMax?: number;

@@ -26,7 +26,7 @@ import {
 import {
   canonicalFromFhir, canonicalToFhir, parserStateFromFhir, BODY_SITE_RESTRICTION_EXTENSION_URL, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL, TIMING_DAY_OF_MONTH_EXTENSION_URL, getTimingClocks,
   toFhir as parserStateToFhir, getAdministrationOffsetMinutes, ADMINISTRATION_OFFSET_EXTENSION_URL,
-  buildInfusionCarrierMaterialStructureDefinition, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL
+  buildInfusionCarrierMaterialStructureDefinition, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL
 } from "../src/fhir";
 import { parseMedicationGuard } from "../src/medication-condition";
 import { courseToR6 } from "../src/adapters/canonical-course";
@@ -10705,5 +10705,37 @@ describe("fresh FHIR boundary identities and retained annotations", () => {
       expect(canonicalToFhir(clause).asNeededFor?.[0].coding?.[0].system).toBeUndefined();
     }
     expect(JSON.stringify(input)).toBe(before);
+  });
+});
+
+describe("divided treatment-day cadence wire annotations", () => {
+  it.each(["true", "false", "primitive-only", "uninterpreted"] as const)(
+    "retains the %s marker without changing the authored cadence or annotations", kind => {
+    const marker: FhirExtension = { url: TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL, id: "authored-grouping",
+      ...(kind === "true" || kind === "false" ? { valueBoolean: kind === "true", _valueBoolean: { id: "grouping-value" } } :
+        kind === "primitive-only" ? { _valueBoolean: { extension: [
+          { url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }
+        ] } } : { valueString: "clinic grouping pending" }) };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 20, unit: "mg" } }],
+      timing: { repeat: { frequency: 2, period: 2, periodUnit: FhirPeriodUnit.Day, extension: [marker] } } };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{ doseAndRate: row.doseAndRate, timing: row.timing }] }] };
+    const before = JSON.stringify([row, r6]), expected = kind === "true" ? true : undefined;
+    expect(canonicalFromFhir(row).schedule?.frequencyWithinDay).toBe(expected);
+    expect(parserStateFromFhir(row).primaryClause.schedule?.frequencyWithinDay).toBe(expected);
+    if (kind === "true") expect(canonicalToFhir(canonicalFromFhir(row)).timing?.repeat?.extension)
+      .toContainEqual({ url: TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL, valueBoolean: true });
+    for (const source of [row, r6]) {
+      const native = importCanonicalCourse(source), recurrence = native.stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.frequencyWithinDay).toBe(expected);
+      expect(recurrence).toMatchObject({ frequency: 2, period: 2, periodUnit: FhirPeriodUnit.Day });
+      expect(recurrence?.clocks).toBeUndefined();
+      const projected = projectCanonicalCourse(native);
+      for (const component of [projected.fhir[0], projected.fhirNext.step[0].component[0], toFhirR5Dosages(projected.fhirNext)[0]]) {
+        expect(component.timing?.repeat).toMatchObject(row.timing!.repeat!);
+        expect(component.timing?.repeat?.extension).toContainEqual(marker);
+        expect(component.timing?.repeat?.timeOfDay).toBeUndefined();
+      }
+    }
+    expect(JSON.stringify([row, r6])).toBe(before);
   });
 });

@@ -8703,3 +8703,108 @@ describe("comparative flow maximum ownership beside routes", () => {
     expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(100);
   });
 });
+
+
+describe("review8bf temporal quantity ownership", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [parsed.meta.canonical.course!,
+    JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  it.each(["Infuse 100 mL IV at 08:00 for 30 minutes daily", "Infuse 100 mL IV for 30 minutes at 08:00 daily"])(
+    "keeps runtime before an independently trailing cadence: %s", source => {
+      for (const input of views(parsePublicSig(source))) {
+        const repeat = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+        expect(repeat).toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min", frequency: 1, period: 1, periodUnit: "d" });
+        expect(repeat?.courseLength).toBeUndefined();
+        expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-06T08:00:00+00:00", "2026-01-07T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 300, unit: "mL" });
+      }
+    });
+  it.each(["Infuse 100 mL IV daily at 08:00 for 3 days", "Infuse 100 mL IV at 08:00 daily for 3 days"])(
+    "keeps FOR after an independently authored recurrence as course: %s", source => {
+      for (const input of views(parsePublicSig(source))) {
+        const repeat = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+        expect(repeat?.courseLength).toMatchObject({ value: 3 });
+        expect(repeat?.occurrenceDuration).toBeUndefined();
+        expect(nextDueDoses(input, { ...query, limit: 5 })).toHaveLength(3);
+      }
+    });
+});
+
+
+describe("review8bf retained rate and compact million behavior", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [parsed.meta.canonical.course!,
+    JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  it.each([{ tail: "in 2 hours over 30 minutes", delay: 120, runtime: 30, unit: "min", volume: 50, date: "2026-01-05T02:00:00+00:00" },
+    { tail: "in 1 hour", delay: undefined, runtime: 1, unit: "h", volume: 100, date: "2026-01-05T00:00:00+00:00" }])(
+    "keeps the existing rate onset/runtime distinction: $tail", ({ tail, delay, runtime, unit, volume, date }) => {
+      for (const input of views(parsePublicSig("Infuse at 100 mL/hr " + tail))) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        if (delay !== undefined) expect(importCanonicalCourse(input).stages[0].start).toMatchObject({ anchor: "treatment-start", displacement: { value: delay / 60 } });
+        expect(member.schedule?.recurrence).toMatchObject({ count: 1, occurrenceDuration: runtime, occurrenceDurationUnit: unit });
+        expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+        expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual([date]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: volume, unit: "mL" });
+      }
+    });
+  it.each(["2m", "2.5m", ".5m"])("retains the complete public compact million administration: %s", amount => {
+    for (const input of views(parsePublicSig("Inject 1 million units in the morning " + amount + " units at night"))) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1000000, parseFloat(amount) * 1000000]);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([[EventTiming.Morning], [EventTiming.Night]]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe((1 + parseFloat(amount)) * 1000000);
+    }
+  });
+});
+
+
+describe("review8bf divided treatment-day cadence", () => {
+  const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+  const views = (parsed: ReturnType<typeof parsePublicSig>) => [parsed.meta.canonical.course!,
+    JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))];
+  it.each([
+    { source: "Take 2 tablets every other day in 2 divided doses", period: 2, next: "07" },
+    { source: "Take 2 tablets in 2 divided doses every other day", period: 2, next: "07" },
+    { source: "Take 2 tablets every 3 days in 2 divided doses", period: 3, next: "08" }
+  ])("keeps divided doses on each treatment day: $source", ({ source, period, next }) => {
+    for (const input of views(parsePublicSig(source))) {
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00", `2026-01-${next}T08:00:00+00:00`, `2026-01-${next}T20:00:00+00:00`]);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period, periodUnit: "d", frequencyWithinDay: true });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: period + 1, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("on each treatment day");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ในวันที่ใช้ยา");
+    }
+  });
+  it.each([{ tail: "for 3 doses", count: 3 }, { tail: "for 3 days", count: 4 }])(
+    "preserves an independent finite administration/course bound: $tail", ({ tail, count }) => {
+      for (const input of views(parsePublicSig("Take 2 tablets every other day in 2 divided doses " + tail))) {
+        expect(nextDueDoses(input, { ...query, limit: 8 })).toEqual(["2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00", "2026-01-07T08:00:00+00:00", "2026-01-07T20:00:00+00:00"].slice(0, count));
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 5, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: count, unit: "tab" });
+      }
+    });
+  it.each([false, true])("retains ordinary clinic defaults or authored clocks (explicit=%s)", explicit => {
+    const source = "Take 2 tablets every other day in 2 divided doses" + (explicit ? " at 08:30 and 20:30" : "");
+    const options = { ...query, config: { frequencyDefaults: { byFrequency: { "freq:2/d": ["07:00", "19:00"] } } } };
+    const clocks = explicit ? ["08:30", "20:30"] : ["07:00", "19:00"];
+    for (const input of views(parsePublicSig(source))) {
+      expect(nextDueDoses(input, { ...options, limit: 4 })).toEqual([5, 7].flatMap(day => clocks.map(clock => `2026-01-0${day}T${clock}:00+00:00`)));
+      expect(nextDueDoses(input, { ...options, from: "2026-01-06T00:00:00Z", limit: 2 })).toEqual(clocks.map(clock => `2026-01-07T${clock}:00+00:00`));
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.clocks)
+        .toEqual(explicit ? ["08:30:00", "20:30:00"] : undefined);
+    }
+  });
+  it("keeps the global finite count when the query begins on an untreated day", () => {
+    for (const input of views(parsePublicSig("Take 2 tablets every other day in 2 divided doses for 3 doses"))) {
+      expect(nextDueDoses(input, { ...query, from: "2026-01-06T00:00:00Z", limit: 5 }))
+        .toEqual(["2026-01-07T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, from: "2026-01-06T00:00:00Z", durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+    }
+  });
+
+});

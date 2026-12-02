@@ -530,7 +530,8 @@ function durationFollowsRecurrence(state: ParserState, start: number): boolean {
     item.scheduleFields.forEach(<Field extends keyof CanonicalScheduleExpr>(field: Field) => {
       contributed[field] = recurrence[field];
     });
-    return hasRecurringSchedule(contributed);
+    // A clock locates the run; only an independent cadence before FOR owns a course.
+    return hasRecurringSchedule(contributed, false);
   });
 }
 
