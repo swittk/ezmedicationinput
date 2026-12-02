@@ -1,3 +1,4 @@
+import { thaiNegatedModalityPrefix } from "./instruction-action-locale-adapter";
 import meaningVocabulary from "./lexer/meaning-terminology.json";
 import lexicalSource from "./hpsg/lexical-classes.json";
 import type { MedicationConditionLexicalFeatures } from "./medication-condition";
@@ -327,7 +328,7 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
   },
   realize({ frame, predicate, realizerProfile, argText, modalityText, relationText }) {
     if (frame.polarity === AdvicePolarity.Negate) {
-      let text = `ห้าม${predicate}`;
+      let text = `${thaiNegatedModalityPrefix(frame)}${predicate}`;
       if (relationText) text += ` ${relationText}`;
       if (argText) text += ` ${argText}`;
       return text;

@@ -1314,3 +1314,27 @@ describe("inherited header and registered advice prefixes", () => {
     } finally { registerMedicationLexerLocalePack(original); }
   });
 });
+
+describe("registered modal advice wording authority", () => {
+  it("keeps the provider complete advice realization beside compact negative modality", () => {
+    const parsed = parseSig("Take 1 tablet daily. Cannot crush the tablet.");
+    const input = JSON.parse(JSON.stringify(parsed.fhirNext));
+    const before = JSON.stringify(input), original = getAdviceLocaleAdapter("th");
+    let calls = 0;
+    try {
+      registerAdviceLocaleAdapter({ ...original, realize(context) {
+        if (context.frame.modality === "can") {
+          calls++;
+          return "คำแนะนำตามคลินิก";
+        }
+        return original.realize(context);
+      } });
+      const display = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(display).toContain("คำแนะนำตามคลินิก");
+      expect(display.split("คำแนะนำตามคลินิก")).toHaveLength(2);
+      expect(display).not.toContain("ไม่สามารถบด");
+      expect(calls).toBeGreaterThan(0);
+      expect(JSON.stringify(input)).toBe(before);
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+});

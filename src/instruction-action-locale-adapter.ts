@@ -678,6 +678,13 @@ const TH_NEGATED_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.Might]: "อาจไม่", [AdviceModality.Could]: "อาจไม่",
   [AdviceModality.Should]: "ไม่ควร", [AdviceModality.Must]: "ห้าม"
 };
+/** Shared stock wording; registered advice/action callbacks keep their own output. */
+export function thaiNegatedModalityPrefix(frame: AdviceFrame): string {
+  // Descriptive effects express possibility; a directed negation denies permission.
+  return frame.modality === AdviceModality.May && frame.predicate.semanticClass !== "effect"
+    ? "ห้าม" : (frame.modality && TH_NEGATED_MODALITY_PREFIX[frame.modality]) ?? "ห้าม";
+}
+
 export const TH_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "อาจ", [AdviceModality.Can]: "สามารถ",
   [AdviceModality.Might]: "อาจ", [AdviceModality.Could]: "อาจ",
@@ -1095,9 +1102,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   renderNegated(c, completeAction) {
     let object = c.site ?? c.theme ?? c.substance ?? c.material;
     const relationTarget = c.activity ?? c.time;
-    // Descriptive effects express possibility; a directed negation denies permission.
-    const prefix = c.frame.modality === AdviceModality.May && c.frame.predicate.semanticClass !== "effect"
-      ? "ห้าม" : (c.frame.modality && TH_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "ห้าม";
+    const prefix = thaiNegatedModalityPrefix(c.frame);
     if (completeAction) return prefix + completeAction;
     const objectRelation = object ? instructionFrameSiteRelation(c.frame) : undefined;
     if (objectRelation && relationHasGrammarFeature(objectRelation, "negatedObjectAttachment")) {

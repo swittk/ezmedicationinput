@@ -12245,3 +12245,57 @@ describe("dose-led primary relation residual coverage", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("registered compact negative directive prefixes", () => {
+  it.each([
+    { prefix: "Cannot", modality: AdviceModality.Can, english: /cannot/iu, thai: "ไม่สามารถ" },
+    { prefix: "Can't", modality: AdviceModality.Can, english: /cannot|can't/iu, thai: "ไม่สามารถ" },
+    { prefix: "Shouldn't", modality: AdviceModality.Should, english: /should not|shouldn't/iu, thai: "ไม่ควร" },
+    { prefix: "Mustn't", modality: AdviceModality.Must, english: /must not|mustn't/iu, thai: "ห้าม" }
+  ])("retains $prefix negativity for single and coordinated selected actions", fixture => {
+    for (const tail of ["crush the tablet", "crush and chew the tablet", "crush or chew the tablet"]) {
+      const source = "Take 1 tablet daily. " + fixture.prefix + " " + tail + ".";
+      const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+          member.syntax?.instructionGraph?.actions ?? []))
+          .filter(action => action.predicate.lemma === "crush" || action.predicate.lemma === "chew");
+        expect(actions.map(action => action.predicate.lemma)).toEqual(tail.includes("chew") ? ["crush", "chew"] : ["crush"]);
+        expect(actions[0].modality).toBe(fixture.modality);
+        expect(actions.every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
+        const projected = projectCanonicalCourse(course);
+        expect(projected.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(projected.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(projected.fhir.flatMap(row => row.additionalInstruction ?? []).some(instruction =>
+          instruction.coding?.some(coding => coding.code === "418991002"))).toBe(false);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(fixture.english);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(fixture.thai);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+  });
+
+  it.each(["ต้องไม่บด", "ต้องไม่บดหรือเคี้ยวยา"])("retains the registered Thai must-not prefix: %s", directive => {
+    const parsed = parsePublicSig("รับประทาน 1 เม็ด วันละครั้ง " + directive), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
+        member.syntax?.instructionGraph?.actions ?? []))
+        .filter(action => action.predicate.lemma === "crush" || action.predicate.lemma === "chew");
+      expect(actions.map(action => action.predicate.lemma)).toEqual(directive.includes("เคี้ยว") ? ["crush", "chew"] : ["crush"]);
+      expect(actions[0]).toMatchObject({ modality: AdviceModality.Must, polarity: AdvicePolarity.Negate });
+      expect(actions.every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Must not");
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toMatch(/ห้าม|ต้องไม่/u);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

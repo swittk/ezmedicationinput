@@ -2354,6 +2354,24 @@
     },
     {
       "parts": [
+        "cannot"
+      ],
+      "polarity": "negate",
+      "modality": "can",
+      "force": "warning",
+      "requiresDirectiveBoundary": true
+    },
+    {
+      "parts": [
+        "can't"
+      ],
+      "polarity": "negate",
+      "modality": "can",
+      "force": "warning",
+      "requiresDirectiveBoundary": true
+    },
+    {
+      "parts": [
         "could",
         "not"
       ],
@@ -2372,8 +2390,30 @@
     },
     {
       "parts": [
+        "shouldn't"
+      ],
+      "polarity": "negate",
+      "modality": "should"
+    },
+    {
+      "parts": [
         "must",
         "not"
+      ],
+      "polarity": "negate",
+      "modality": "must"
+    },
+    {
+      "parts": [
+        "mustn't"
+      ],
+      "polarity": "negate",
+      "modality": "must"
+    },
+    {
+      "parts": [
+        "must",
+        "ไม่"
       ],
       "polarity": "negate",
       "modality": "must"
