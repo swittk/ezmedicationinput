@@ -2,7 +2,7 @@ import { equalStructuredValues } from "./stable-structure";
 import { getAdviceLocaleAdapter, getDefaultAdviceLocaleAdapter, hasRegisteredAdviceWording } from "./advice-locale-adapter";
 import {
   composedCodedAdviceActions,
-  adviceTemplateRepresentsActions,
+  adviceTemplateRepresentedActions,
   findAdditionalInstructionDefinitionByCoding,
   buildAdditionalInstructionFramesFromCoding,
   matchComposedAdviceCodings,
@@ -2674,7 +2674,7 @@ interface InstructionAdviceBinding {
   stockComposite: boolean;
   stockWording: boolean;
   stockFrames?: readonly AdviceFrame[];
-  stockRepresentation?: boolean;
+  stockRepresentedFrames?: readonly AdviceFrame[];
   localizedStock: boolean;
   alreadyRendered: boolean;
 }
@@ -2762,10 +2762,20 @@ function collectGraphInstructionOwnership(
   });
 }
 
-// Bindings belong to one realization; retain both successful and failed proofs.
+// Bindings belong to one realization; prove each selected occurrence once.
+function stockAdviceRepresentedFrames(binding: InstructionAdviceBinding, locale: string): readonly AdviceFrame[] {
+  return binding.stockRepresentedFrames ??= binding.stockFrames
+    ? adviceTemplateRepresentedActions(binding.stockFrames, binding.instruction.coding!, locale) : [];
+}
+
 function stockAdviceRepresentsActions(binding: InstructionAdviceBinding, locale: string): boolean {
-  return binding.stockRepresentation ??= Boolean(binding.stockFrames &&
-    adviceTemplateRepresentsActions(binding.stockFrames, binding.instruction.coding!, locale));
+  return Boolean(binding.stockFrames?.length &&
+    stockAdviceRepresentedFrames(binding, locale).length === binding.stockFrames.length);
+}
+
+function stockAdviceRepresentsAction(binding: InstructionAdviceBinding, actionIndex: number, locale: string): boolean {
+  const frame = binding.stockFrames?.[binding.actionIndices.indexOf(actionIndex)];
+  return Boolean(frame && stockAdviceRepresentedFrames(binding, locale).indexOf(frame) >= 0);
 }
 
 function selectLocalizedInstructionAdviceOwners(
@@ -3221,13 +3231,17 @@ function realizeInstructionGraphInternal(
       renderedRows!.has(binding.rowIndex));
     // A spanless authored row needs complete selected-frame or coding-template
     // proof for each member; association alone does not cover independent facts.
+    const spanlessMemberRepresented = Boolean(binding && !binding.range && (
+      stockAdviceRepresentsAction(binding, actionIndex, locale) ||
+      binding.instruction.frames?.some(selected => sameTypedWarning(selected, frame))));
+    const uncoveredExternalRelation = Boolean(binding && graph.relations?.some(relation =>
+      relation.fromActionIndex === undefined && relation.toActionIndex === actionIndex &&
+      !directRowCoversRelation!(binding, relation)));
     const rowCoversAction = Boolean(rowAlreadyEmitted && binding && (
       binding.range && directRanges && directRanges.indexOf(binding.range) >= 0 &&
         binding.range.start <= frame.span.start && frame.span.end <= binding.range.end ||
-      !binding.range && (stockAdviceRepresentsActions(binding, locale) ||
-        binding.instruction.frames?.some(selected => sameTypedWarning(selected, frame)))));
-    if (rowCoversAction && !graph.relations?.some(relation => relation.fromActionIndex === undefined &&
-        relation.toActionIndex === actionIndex && !directRowCoversRelation!(binding!, relation))) {
+      spanlessMemberRepresented));
+    if (rowCoversAction && !uncoveredExternalRelation) {
       coveredActions?.add(actionIndex);
       continue;
     }
@@ -3253,8 +3267,17 @@ function realizeInstructionGraphInternal(
       if (explicitWording === ordinaryLabel && actionLabel(frame, locale, definition, true) !== ordinaryLabel)
         explicitWording = undefined;
     }
-    const direct = explicitWording ?? (binding && !graphOwnsWording
+    let direct = explicitWording ?? (binding && !graphOwnsWording
       ? preview!.render(binding.instruction) : undefined);
+    if (direct && binding && !binding.range && binding.actionIndices.length > 1 &&
+        (!spanlessMemberRepresented || uncoveredExternalRelation)) {
+      // The authored row remains intact. A qualifier not represented by that
+      // row belongs to this member's own typed node, including the first member.
+      renderedRows!.add(binding.rowIndex);
+      nodes.push({ start: frame.span.start, end: frame.span.end,
+        text: direct.trim().replace(/[.!?]+$/u, ""), understood: false, rowIndex: binding.rowIndex });
+      direct = undefined;
+    }
     let graphText = direct ? undefined : sourceFaithful || realizeAction(frame, actionLocale, options?.roundtripSafe === true);
     if (graphText && !sourceFaithful) {
       const inline = inlineInstructionCondition(frame, sourceLocale, actionLocale, graph.relations, actionIndex);
@@ -3269,7 +3292,7 @@ function realizeInstructionGraphInternal(
       // A successfully realized typed action represents that member in every
       // locale. Direct authored rows still require their own wording proof.
       if (!direct ||
-          direct && (binding && stockAdviceRepresentsActions(binding, locale) ||
+          direct && (binding && stockAdviceRepresentsAction(binding, actionIndex, locale) ||
           binding && !binding.instruction.coding?.code && binding.instruction.frames?.some(selected => sameTypedWarning(selected, frame)) ||
           targetLanguage === sourceLanguage && binding?.range &&
           binding.range.start <= frame.span.start && frame.span.end <= binding.range.end &&

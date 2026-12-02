@@ -14173,3 +14173,68 @@ describe("complete procedural Until result constituents", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("order-independent authored composite coverage", () => {
+  const fixtures = [
+    "Take 1 tablet daily; swallow whole; do not crush or chew",
+    "Take 1 tablet daily; do not crush or chew; swallow whole"
+  ].flatMap(source => (["swallow", "chew"] as const).flatMap(lemma =>
+    (["modality", "condition"] as const).flatMap(qualifier =>
+      [true, false].flatMap(translated => (["r5", "r6"] as const).map(version =>
+        ({ source, lemma, qualifier, translated, version }))))));
+
+  it.each(fixtures)("retains $lemma $qualifier and each unmodified member in $version, translated=$translated: $source", fixture => {
+    const graph = parsePublicSig(fixture.source).meta.canonical.course!.stages[0].administrations[0].syntax!.instructionGraph!;
+    const index = graph.actions.findIndex(action => action.predicate.lemma === fixture.lemma);
+    expect(index).toBeGreaterThanOrEqual(0);
+    const condition = fixture.lemma === "swallow" ? "if swallowing is comfortable" : "if chewing is allowed";
+    if (fixture.qualifier === "modality") graph.actions[index].modality = AdviceModality.Must;
+    else graph.relations = [...(graph.relations ?? []), { kind: AdviceRelation.If, toActionIndex: index, text: condition }];
+    const authored = "กลืนทั้งเม็ด ห้ามเคี้ยว และปรึกษาคลินิกก่อนเปลี่ยนวิธีใช้";
+    const instruction = { id: "clinic-qualified-composite", text: "Swallow whole; do not chew. Ask the clinic before altering tablets.",
+      coding: [{ system: "http://snomed.info/sct", code: "418693002" }],
+      ...(fixture.translated ? { _text: { extension: [{
+        url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+          { url: "lang", valueCode: "th" }, { url: "content", valueString: authored }
+        ]
+      }] } } : {}) };
+    const row: FhirDosage = { text: fixture.source, extension: [buildInstructionGraphExtension(graph)!],
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      additionalInstruction: [instruction] };
+    const wire = JSON.parse(JSON.stringify(fixture.version === "r5" ? [row] :
+      { renderedInstruction: fixture.source, step: [{ component: [row] }] }));
+    const original = JSON.stringify(wire), native = importCanonicalCourse(wire);
+    for (const input of [wire, native]) {
+      const before = JSON.stringify(input);
+      const selected = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+      if (fixture.qualifier === "modality")
+        expect(selected.actions.find(action => action.predicate.lemma === fixture.lemma)?.modality).toBe(AdviceModality.Must);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.split("Ask the clinic before altering tablets")).toHaveLength(2);
+      if (fixture.translated) expect(th.split(authored)).toHaveLength(2);
+      else expect(th.split("Ask the clinic before altering tablets")).toHaveLength(2);
+      if (fixture.qualifier === "modality") {
+        expect(en.toLowerCase()).toContain(fixture.lemma === "swallow" ? "must swallow whole" : "must not chew");
+        expect(th).toMatch(fixture.lemma === "swallow" ? /ต้องกลืนทั้งเม็ด/u : /ห้ามเคี้ยว/u);
+      } else {
+        expect(en).toContain(condition);
+        expect(th).toContain(condition.replace(/^if /u, ""));
+      }
+      expect(en.match(/swallow whole/giu) ?? []).toHaveLength(fixture.lemma === "swallow" ? 2 : 1);
+      expect(en.match(/\bchew\b/giu) ?? []).toHaveLength(fixture.lemma === "chew" ? 2 : 1);
+      expect(en.match(/do not crush/giu) ?? []).toHaveLength(1);
+      expect(th.match(/กลืนทั้งเม็ด/gu) ?? []).toHaveLength(Number(fixture.translated) + Number(fixture.lemma === "swallow"));
+      expect(th.match(/เคี้ยว/gu) ?? []).toHaveLength(Number(fixture.translated) + Number(fixture.lemma === "chew"));
+      const projection = projectCanonicalCourse(importCanonicalCourse(input));
+      for (const dosage of [projection.fhir[0], projection.fhirNext.step![0].component[0]]) {
+        expect(dosage.additionalInstruction!.find(item => item.id === instruction.id)).toMatchObject(instruction);
+        expect(dosage.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(dosage.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(wire)).toBe(original);
+  });
+});

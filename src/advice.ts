@@ -1046,17 +1046,18 @@ export function composedAdviceCodingDefinition(
     !adviceMatcherHasPositiveLexicalEvidence(rule.matcher) ? rule.definition : undefined;
 }
 
-/** The existing matcher has already selected these occurrences. A stock wording
- * may replace them only when its complete template represents every qualifier;
+/** Retain the selected occurrences whose complete qualifiers are represented by
+ * the coding template. One unrepresented member does not invalidate its siblings;
  * source locations and registered lexical enrichment are not additional meaning. */
-export function adviceTemplateRepresentsActions(
+export function adviceTemplateRepresentedActions(
   frames: readonly AdviceFrame[], coding: Pick<FhirCoding, "system" | "code">, locale: string
-): boolean {
+): AdviceFrame[] {
   const rule = coding.code && findRuleByCoding(coding.system ?? SNOMED_SYSTEM, coding.code);
-  if (!rule || frames.length !== rule.frames.length) return false;
+  if (!rule || frames.length !== rule.frames.length) return [];
   const remaining = rule.frames.slice();
+  const represented: AdviceFrame[] = [];
   for (const frame of frames) {
-    if (frame.predicate.semanticComponents?.length) return false;
+    if (frame.predicate.semanticComponents?.length) continue;
     const selectedLabel = localizedValue(frame.predicate.i18n, locale);
     const index = remaining.findIndex(template =>
       frame.predicate.lemma === template.predicate.lemma &&
@@ -1076,10 +1077,11 @@ export function adviceTemplateRepresentsActions(
             actual.conceptId !== expected.conceptId) return false;
         return preservesAdviceArgumentFacts(actual, expected);
       }));
-    if (index < 0) return false;
+    if (index < 0) continue;
     remaining.splice(index, 1);
+    represented.push(frame);
   }
-  return true;
+  return represented;
 }
 
 function findRuleByCoding(system: string, code: string): AdviceCodingRule | undefined {
