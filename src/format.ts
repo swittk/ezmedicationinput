@@ -488,6 +488,7 @@ export interface LongAdministrationTimingParts {
   administrationDuration?: string;
   duration?: string;
   occurrenceCap?: string;
+  administrationNote?: string;
 }
 
 interface RichAdministrationParts {
@@ -531,6 +532,7 @@ export function appendLongAdministrationTiming(
   if (timing.administrationDuration) parts.push(timing.administrationDuration);
   if (timing.duration) parts.push(timing.duration);
   if (timing.occurrenceCap) parts.push(timing.occurrenceCap);
+  if (timing.administrationNote) parts.push("(" + timing.administrationNote + ")");
 }
 
 export function richGraphAdministrationTail(
@@ -734,7 +736,8 @@ export function formatNativeCanonicalClause(
   options?: TimingSummaryOptions,
   authoredPrimary?: string,
   deferredDirections?: { text?: string; current?: string },
-  sharedCountAlreadyDisplayed = false
+  sharedCountAlreadyDisplayed = false,
+  administrationTimingNote?: string
 ): string {
   // Per-call vocabulary can declare method identities beyond the built-in
   // compiler dictionary. Resolve that head for every locale's display view
@@ -807,24 +810,23 @@ export function formatNativeCanonicalClause(
         // Mixed-day clocks cannot safely be displayed as an unqualified
         // same-day list. Retain their original times and state the actual
         // elapsed offset once, without fabricating an event chronology.
-        const original = formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options, authoredPrimary, deferredDirections);
-        return original.replace(/[.。]$/u, "") + " (" + offsetNote + ").";
+        return formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options,
+          authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, offsetNote);
       }
       schedule.timeOfDay = clocks.map(value => value.clock);
-      const rendered = formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options, authoredPrimary, deferredDirections);
-      if (sameDayShift === 0) return rendered;
-      const note = native.timing.dayShift(sameDayShift);
-      return rendered.replace(/[.。]$/u, "") + " (" + note + ").";
+      return formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options,
+        authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed,
+        sameDayShift === 0 ? undefined : native.timing.dayShift(sameDayShift));
     }
-    const rendered = formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options, authoredPrimary, deferredDirections);
-    return rendered.replace(/[.。]$/u, "") + " (" + offsetNote + ").";
+    return formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options,
+      authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, offsetNote);
   }
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);
   const longOptions = options?.realizationMode === "roundtrip" && options.sitePlacement === undefined
     ? { ...options, sitePlacement: resolvedSitePlacement(options) } : options;
   const rendered = style === "short"
-    ? native.short(clause, words, resolvedMethod, localization?.locale)
-    : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale);
+    ? native.short(clause, words, resolvedMethod, localization?.locale, administrationTimingNote)
+    : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale, administrationTimingNote);
   const schedule = clause.schedule;
   const authoredTiming = !schedule?.timingTextIsLiteral &&
     authoredCountTimingText(schedule?.timingText ?? schedule?.timingCode, schedule);

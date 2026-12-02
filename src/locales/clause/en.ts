@@ -1041,7 +1041,7 @@ function realizeTriggeredPrnReasonEnglish(
   return text ? "as needed for " + text : undefined;
 }
 
-export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, resolvedMethod?: SigLongContext["resolvedMethod"], locale = "en"): string {
+export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, resolvedMethod?: SigLongContext["resolvedMethod"], locale = "en", administrationTimingNote?: string): string {
   const schedule = scheduleOf(clause);
   const previewCode = schedule.timingCode && timingPreviewCadenceCode(schedule.timingCode, schedule);
   const codeText = independentTimingText(schedule.timingCode, schedule);
@@ -1184,6 +1184,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   if (occurrenceCap) parts.push(occurrenceCap);
   const clockWindow = describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING);
   if (clockWindow) parts.push(clockWindow);
+  if (administrationTimingNote) parts.push("(" + administrationTimingNote + ")");
   if (clause.prn?.enabled) {
     const hasOnset = clause.prn.reasons?.length
       ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
@@ -1198,7 +1199,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
     }
   }
   if (!parts.length && clause.method) parts.push(resolveMethodVerb(clause, resolveRouteGrammar(clause), resolvedMethod));
-  return parts.filter(Boolean).join(" ");
+  return parts.filter(Boolean).join(" ") + (administrationTimingNote ? "." : "");
 }
 
 const SPREAD_THINLY_INSTRUCTION_CODE = "420162004";
@@ -1212,7 +1213,8 @@ function applyEnglishAdministrationModality(verb: string, clause: CanonicalSigCl
 
 export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOptions | undefined, words: CourseLanguage,
   resolvedMethod?: SigLongContext["resolvedMethod"], authoredPrimary?: string,
-  deferredDirections?: { text?: string; current?: string }, requestedLocale = "en"): string {
+  deferredDirections?: { text?: string; current?: string }, requestedLocale = "en",
+  administrationTimingNote?: string): string {
   const adapterLocale = getInstructionActionLocaleAdapter(requestedLocale).locale;
   const locale = baseLanguageTag(requestedLocale) === baseLanguageTag(adapterLocale) ? requestedLocale : adapterLocale;
   const condition = clause.clinicalAdjuncts?.condition;
@@ -1313,7 +1315,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   // source cannot stand in for its independently structured cadence.
   const needsCurrentPrimary = Boolean(primaryGraphAction && (
     !graphSourceMatchesLocale || !primaryGraphAction.sourceText.trim() || clause.sourceProjectionVerified === false ||
-    schedule.clockWindow ||
+    schedule.clockWindow || administrationTimingNote ||
     !graphRepresentsDose && instructionGraphSourceConflictsWithDose(clause, options)
   ));
   const richPrimaryGraphAction = !roundTrip || !primaryGraphAction
@@ -1341,7 +1343,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     activities: formatActivityTimingEnglish(schedule, locale), calendarEvents: calendarEventPart,
     dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
     count: countPart, administrationDuration: administrationDurationPart,
-    duration: durationPart, occurrenceCap: occurrenceCapPart
+    duration: durationPart, occurrenceCap: occurrenceCapPart,
+    administrationNote: administrationTimingNote
   };
 
   const segments: string[] = [];

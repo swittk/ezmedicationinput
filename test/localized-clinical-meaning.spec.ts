@@ -13,7 +13,7 @@ import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExte
 import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
 import { getPrimitiveTranslation } from "../src/fhir-translations";
 import {
-  TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL,
+  ADMINISTRATION_OFFSET_EXTENSION_URL, TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL,
   TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL
 } from "../src/fhir";
 
@@ -2308,5 +2308,77 @@ describe("independent finding-site and administration-target scope", () => {
       expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].doseAndRate![0].doseQuantity).toEqual(quantity);
     }
     expect(JSON.stringify(source)).toBe(saved);
+  });
+});
+
+describe("administration delay before independent advice", () => {
+  const warning = { text: "Do not crush" };
+  const cases = [
+    { name: "elapsed delay", minutes: 30, clocks: undefined, shownClocks: { en: [], th: [] },
+      en: "30 minutes later each time", th: "ช้ากว่าเวลาเดิมแต่ละครั้ง 30 นาที" },
+    { name: "next-day clock", minutes: 30, clocks: ["23:45:00"], shownClocks: { en: ["12:15 am"], th: ["00:15"] },
+      en: "the following day", th: "ในวันถัดไป" },
+    { name: "previous-day clock", minutes: -30, clocks: ["00:15:00"], shownClocks: { en: ["11:45 pm"], th: ["23:45"] },
+      en: "the previous day", th: "ในวันก่อนหน้า" },
+    { name: "mixed-day clocks", minutes: 30, clocks: ["08:00:00", "23:45:00"], shownClocks: { en: ["8:00 am", "11:45 pm"], th: ["08:00", "23:45"] },
+      en: "30 minutes later each time", th: "ช้ากว่าเวลาเดิมแต่ละครั้ง 30 นาที" },
+    { name: "same-day clock", minutes: 30, clocks: ["08:00:00"], shownClocks: { en: ["8:30 am"], th: ["08:30"] }, en: undefined, th: undefined }
+  ];
+  it.each(cases)("keeps $name on the administration across native and fresh projections", fixture => {
+    for (const advice of [false, true]) {
+      const offset = { url: ADMINISTRATION_OFFSET_EXTENSION_URL, valueQuantity: { value: fixture.minutes, code: "min" } };
+      const source = wire({ ...oral, modifierExtension: [offset],
+        ...(fixture.clocks ? { timing: { repeat: { timeOfDay: fixture.clocks } } } : {}),
+        ...(advice ? { additionalInstruction: [warning] } : {}) });
+      const before = JSON.stringify(source);
+      for (const input of views(source)) {
+        for (const locale of ["en", "th"] as const) {
+          const long = normalized(input, locale);
+          const note = fixture[locale];
+          const primary = long.split(". ")[0];
+          if (note) {
+            expect(primary).toContain("(" + note + ")");
+            expect(long.split(note)).toHaveLength(2);
+            expect(normalized(input, locale, "short")).toContain("(" + note + ")");
+          } else {
+            expect(long).not.toContain("each time");
+            expect(long).not.toContain("แต่ละครั้ง");
+          }
+          for (const clock of fixture.shownClocks[locale]) expect(primary).toContain(clock);
+          if (advice) {
+            expect(long).toMatch(/\. (?:Do not crush|ห้ามบด)\.$/);
+            expect(long.split(/Do not crush|ห้ามบด/)).toHaveLength(2);
+          }
+        }
+        const projected = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+        expect(projected.modifierExtension).toContainEqual(offset);
+        expect(projected.doseAndRate).toEqual(oral.doseAndRate);
+        expect(projected.additionalInstruction).toEqual(advice ? [warning] : undefined);
+        expect(projected.timing?.repeat?.timeOfDay).toEqual(fixture.clocks);
+      }
+      expect(JSON.stringify(source)).toBe(before);
+    }
+  });
+
+  it("keeps the complete custom long callback and its default/context contract", () => {
+    const source = wire({ ...oral, additionalInstruction: [warning], modifierExtension: [{
+      url: ADMINISTRATION_OFFSET_EXTENSION_URL, valueQuantity: { value: 30, code: "min" }
+    }] });
+    for (const input of views(source)) {
+      let calls = 0;
+      const rendered = formatSig(input, "long", { locale: "en", i18n: {
+        formatLong(context) {
+          calls++;
+          expect(context.clause.schedule?.administrationOffsetMinutes).toBe(30);
+          expect(context.clause.additionalInstructions).toEqual([expect.objectContaining({ text: "Do not crush" })]);
+          expect(context.defaultText).toBe("Use 1 tablet (30 minutes later each time). Do not crush.");
+          expect(context.formatDefault("long")).toBe(context.defaultText);
+          expect(context.formatDefault("short")).toBe("1 tab (30 minutes later each time).");
+          return "Provider owns the complete instruction.";
+        }
+      } });
+      expect(rendered).toBe("Provider owns the complete instruction.");
+      expect(calls).toBe(1);
+    }
   });
 });

@@ -2029,7 +2029,8 @@ function formatAdministrationClockThai(time: string): string | undefined {
 }
 
 function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THAI_COURSE,
-  resolvedMethod?: MedicationInstructionActionDefinition): string {
+  resolvedMethod?: MedicationInstructionActionDefinition, _requestedLocale = "th",
+  administrationTimingNote?: string): string {
   const schedule = scheduleOf(clause);
   const parts: string[] = [];
   const dose = formatDoseThaiShort(clause.dose);
@@ -2123,13 +2124,14 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (occurrenceCap) parts.push(occurrenceCap);
   const clockWindow = describeClockWindow(schedule, THAI_CLAUSE_TIMING);
   if (clockWindow) parts.push(clockWindow);
+  if (administrationTimingNote) parts.push("(" + administrationTimingNote + ")");
   const asNeeded = formatAsNeededThai(clause, false, site);
   if (asNeeded) {
     parts.push(asNeeded);
   }
   if (!parts.length && clause.method)
     parts.push(resolveThaiMethodVerb(clause, resolveRouteGrammarThai(clause), resolvedMethod));
-  return parts.filter(Boolean).join(" ");
+  return parts.filter(Boolean).join(" ") + (administrationTimingNote ? "." : "");
 }
 
 function makeThaiRoundTripSurface(text: string): string {
@@ -2179,11 +2181,13 @@ function formatLongThai(
   words: CourseLanguage = THAI_COURSE,
   resolvedMethod?: MedicationInstructionActionDefinition,
   authoredPrimary?: string,
-  deferredDirections?: { text?: string; current?: string }
+  deferredDirections?: { text?: string; current?: string },
+  _requestedLocale = "th",
+  administrationTimingNote?: string
 ): string {
   const schedule = scheduleOf(clause);
   if (
-    !authoredPrimary && !schedule.clockWindow && options?.realizationMode === "roundtrip" &&
+    !authoredPrimary && !administrationTimingNote && !schedule.clockWindow && options?.realizationMode === "roundtrip" &&
     clause.instructionGraph?.sourceLocale?.toLowerCase().startsWith("th") &&
     clause.instructionGraph.sourceText.trim() && !instructionGraphSourceConflictsWithDose(clause, options) &&
     (!clause.clinicalAdjuncts?.condition || clause.sourceProjectionVerified !== false)
@@ -2291,7 +2295,8 @@ function formatLongThai(
     activities: formatActivityTimingThai(schedule), calendarEvents: calendarEventPart,
     dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
     count: countPart, administrationDuration: administrationDurationPart,
-    duration: durationPart, occurrenceCap: occurrenceCapPart
+    duration: durationPart, occurrenceCap: occurrenceCapPart,
+    administrationNote: administrationTimingNote
   };
 
   const segments: string[] = [];
