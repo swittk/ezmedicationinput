@@ -4050,3 +4050,35 @@ describe("review 5682 generated warning language", () => {
     }
   });
 });
+
+
+describe("symptom onset advice remains separate from a standing dose", () => {
+  it.each([
+    { source: "When pain begins, call your doctor", standing: false },
+    { source: "Take 1 tablet daily; when pain begins, call your doctor", standing: true }
+  ])("retains the fronted warning owner: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.some(member => member.asNeeded)).toBe(false);
+      const call = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .find(action => action.predicate.lemma === "call");
+      expect(call?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object, text: "your doctor" }));
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(english).toContain("when pain begins");
+      expect(english).toContain("call your doctor");
+      if (fixture.standing) {
+        expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+        expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", frequencyDefaults: { byCode: { QD: ["09:00"] },
+            byFrequency: { "freq:1/d": ["09:00"] } }, limit: 2 }))
+          .toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

@@ -15,7 +15,7 @@ import { dottedDoseUnitAt } from "../lexer/lex";
 import { MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
 import { isScheduleLead, maximumOccurrenceAt, isIndependentMaximum } from "./rules/timing-rules";
-import { prnEndsBeforeMaximum } from "./rules/prn-rules";
+import { hasSymptomOnsetPrnAt, prnEndsBeforeMaximum } from "./rules/prn-rules";
 
 type OpaqueSpans = NonNullable<InstructionActionProgram["opaqueSpans"]>;
 type ProceduralProgram = InstructionActionProgram & { frontedConditionSpans?: OpaqueSpans };
@@ -246,10 +246,22 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
   const owners = new Map<number, AdviceFrame[]>();
   CONDITIONAL_ADVICE_CACHE.set(context.state, owners);
   let frames: AdviceFrame[] | undefined;
-  for (const token of context.tokens) {
+  for (let index = 0; index < context.tokens.length; index++) {
+    const token = context.tokens[index];
     const relation = resolveActionRelationSurface(token.canonical ?? token.lower);
     if (!relationHasGrammarFeature(relation, "conditionalTail")) continue;
     frames ??= getProceduralFrames(context);
+    // A recognized onset directly after a quantified administration modifies
+    // that dose. This shared source owner must release it for both the PRN
+    // production and conditional advice, even before an independent action.
+    if (relationHasGrammarFeature(relation, "symptomOnsetPrnLead") && hasSymptomOnsetPrnAt(context, index) &&
+        frames.some(previous => {
+          if (previous.polarity === AdvicePolarity.Negate || previous.span.end > token.sourceStart ||
+              context.state.input.slice(previous.span.end, token.sourceStart).trim()) return false;
+          const definition = frameActionDefinition(previous, context.options);
+          return (definition?.primaryAdministrationHead ||
+            definition?.definesDose && definition.administrationMethod) && frameHasQuantifiedAmount(previous);
+        })) continue;
     const guard = medicationGuardForContext(context);
     const ownsGuardMarker = guard && guard.start <= token.sourceStart && token.sourceStart < guard.markerEnd;
     const predicateEnd = ownsGuardMarker ? guard.end : token.sourceEnd;

@@ -1216,19 +1216,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ? AdviceRelation.If : resolveActionRelationSurface(normalizeTokenLower(lead));
     if (!relation || !relationHasGrammarFeature(relation, "conditionalTail")) return [];
     const selectedOwner = conditionalAdviceOwnerAt(context, start);
-    if (relationHasGrammarFeature(relation, "symptomOnsetPrnLead") && hasSymptomOnsetPrnAt(context, start)) {
-      // A recognized onset directly after a quantified administration modifies
-      // that dose. A later action cannot take it as its own fronted condition.
-      const followsAdministration = getProceduralFrames(context).some(frame => {
-        if (frame === selectedOwner || frame.polarity === AdvicePolarity.Negate || frame.span.end > lead.sourceStart ||
-            context.state.input.slice(frame.span.end, lead.sourceStart).trim()) return false;
-        const definition = frameActionDefinition(frame, context.options);
-        return (definition?.primaryAdministrationHead ||
-          definition?.definesDose && definition.administrationMethod) &&
-          frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity);
-      });
-      if (followsAdministration || !selectedOwner) return [];
-    }
+    if (!selectedOwner && relationHasGrammarFeature(relation, "symptomOnsetPrnLead") &&
+        hasSymptomOnsetPrnAt(context, start)) return [];
 
     const frames = getProceduralFrames(context).slice().sort((a, b) =>
       a.span.start - b.span.start || a.span.end - b.span.end
