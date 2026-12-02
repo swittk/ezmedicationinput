@@ -45,6 +45,7 @@ import {
 } from "./relation-terminology";
 import {
   ACTION_COORDINATION_CONNECTORS,
+  ACTION_COORDINATION_CONNECTOR_I18N,
   ACTION_DISCOURSE_CONNECTORS,
   coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
@@ -3399,7 +3400,22 @@ function realizeInstructionGraphInternal(
         const coordinated = explicitRelation?.text && (!node.understood || previous.warning && node.warning) &&
           coordinationConnectorKind(normalizedInstructionSurface(explicitRelation.text)) === "conjunction" &&
           !lexInput(explicitRelation.text).some(part => ACTION_SEQUENCE_MARKERS.has(key(part)));
-        if (previous.understood && node.understood && node.warning &&
+        let actionConnector: string | undefined;
+        if (!explicitRelation && previous.understood && node.understood &&
+            !previous.warning && !node.warning && previous.actionIndex !== undefined && ownerIndex !== undefined) {
+          const left = graph.actions[previous.actionIndex], right = graph.actions[ownerIndex];
+          const gap = left.span.end <= right.span.start ? graph.sourceText.slice(left.span.end, right.span.start) : "";
+          if (!/[.;!?]/u.test(gap)) {
+            const kind = coordinationConnectorKind(normalizedInstructionSurface(gap));
+            const connector = kind === "conjunction" ? "and" : kind === "disjunction" ? "or" : undefined;
+            if (connector) actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[connector], locale) ?? connector;
+          }
+        }
+        if (actionConnector) {
+          // Plain authored coordination has no temporal edge. Preserve its
+          // registered connective so realization cannot manufacture THEN.
+          output += " " + actionConnector + " " + localeAdapter.continuationText(node.text, true);
+        } else if (previous.understood && node.understood && node.warning &&
             (!explicitRelation || previous.warning && coordinated)) {
           const text = presentSentence
             ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "") : node.text;

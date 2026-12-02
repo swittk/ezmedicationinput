@@ -367,7 +367,7 @@ describe("nextDueDoses", () => {
     ]);
   });
 
-  it("falls back to frequency defaults when when anchors cannot be resolved", () => {
+  it("uses the named meal fallback clocks before generic frequency defaults", () => {
     const dosage: FhirDosage = {
       timing: {
         code: { coding: [{ code: "BID" }] },
@@ -388,14 +388,14 @@ describe("nextDueDoses", () => {
     });
 
     expect(results).toEqual([
-      "2024-01-01T08:00:00+00:00",
-      "2024-01-01T20:00:00+00:00",
-      "2024-01-02T08:00:00+00:00",
-      "2024-01-02T20:00:00+00:00"
+      "2024-01-01T08:30:00+00:00",
+      "2024-01-01T19:00:00+00:00",
+      "2024-01-02T08:30:00+00:00",
+      "2024-01-02T19:00:00+00:00"
     ]);
   });
 
-  it("derives prior count from frequency defaults when when anchors cannot be resolved", () => {
+  it("derives prior count from the same named meal fallback clocks", () => {
     const dosage: FhirDosage = {
       timing: {
         code: { coding: [{ code: "BID" }] },
@@ -417,9 +417,9 @@ describe("nextDueDoses", () => {
     });
 
     expect(results).toEqual([
-      "2024-01-03T20:00:00+00:00",
-      "2024-01-04T08:00:00+00:00",
-      "2024-01-04T20:00:00+00:00"
+      "2024-01-03T19:00:00+00:00",
+      "2024-01-04T08:30:00+00:00",
+      "2024-01-04T19:00:00+00:00"
     ]);
   });
 

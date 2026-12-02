@@ -772,7 +772,6 @@ function inheritInstructionRelations(
   offset: number,
   sourceText: string
 ): void {
-  if (!donor.relations?.length) return;
   const selected = new Map<number, AdviceFrame>();
   for (const instruction of inherited) {
     for (const frame of instruction.frames ?? []) {
@@ -780,11 +779,13 @@ function inheritInstructionRelations(
       if (index >= 0) selected.set(index, frame);
     }
   }
-  const relations = donor.relations.filter(relation =>
+  // Inherited actions retain their source scope even without a temporal
+  // edge. Plain coordination does not acquire an invented THEN relation.
+  if (!selected.size) return;
+  const relations = (donor.relations ?? []).filter(relation =>
     selected.has(relation.toActionIndex) &&
     (relation.fromActionIndex === undefined || selected.has(relation.fromActionIndex))
   );
-  if (!relations.length) return;
   const graph = target.instructionGraph ?? (target.instructionGraph = {
     actions: [], sourceText, sourceLocale: donor.sourceLocale, primaryOwnership: {}
   });

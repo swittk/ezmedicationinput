@@ -66,6 +66,7 @@ import {
   hasPrecedingMedicationAmount,
   sourceRangeOverlapsContextDate,
   joinTokenText,
+  isPunctuation,
   lexicalRule,
   normalizeTokenLower,
   rangeFromTokens,
@@ -205,13 +206,37 @@ function frameDose(
 
 export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.patientInstruction.procedure", (context, start) => {
-    const startToken = context.tokens[start];
+    let frameStart = start;
+    // Existing punctuation signs retain their connector evidence and scope.
+    // Only an otherwise unowned instruction separator joins this daughter.
+    while (frameStart < context.limit && isInstructionSeparator(context, frameStart) &&
+        !isPunctuation(normalizeTokenLower(context.tokens[frameStart]))) {
+      if (context.state.consumed.has(context.tokens[frameStart].index)) return [];
+      frameStart++;
+    }
+    const startToken = context.tokens[frameStart];
     if (!startToken || context.state.consumed.has(startToken.index)) return [];
     const signs = [];
-    for (const frame of proceduralFrames(context)) {
+    const selectedFrames = proceduralFrames(context);
+    for (let frameIndex = 0; frameIndex < selectedFrames.length; frameIndex++) {
+      const frame = selectedFrames[frameIndex];
       if (frame.span.start !== startToken.sourceStart) continue;
-      let tokens = frameTokens(context, frame);
+      // Shared polarity already identifies one coordinated directive. Keep
+      // its selected daughters together rather than replacing the instruction
+      // with one head and discarding the remaining prohibition.
+      const directiveFrames = [frame];
+      if (frame.polarity === AdvicePolarity.Negate && frame.polaritySource !== "shared") {
+        for (let index = frameIndex + 1; index < selectedFrames.length; index++) {
+          const next = selectedFrames[index];
+          if (next.polaritySource !== "shared") break;
+          directiveFrames.push(next);
+        }
+      }
+      const directiveRange = { start: frame.span.start, end: directiveFrames[directiveFrames.length - 1].span.end };
+      let tokens = directiveFrames.length === 1 ? frameTokens(context, frame)
+        : context.tokens.filter(token => directiveRange.start <= token.sourceStart && token.sourceEnd <= directiveRange.end);
       if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
+      if (frameStart > start) tokens = [...context.tokens.slice(start, frameStart), ...tokens];
       // Keep a selected course Time as an ordinary event/clock daughter.
       // The instruction retains its complete authored frame/text, while its
       // head tokens no longer hide the independently scoped temporal sign.
@@ -225,16 +250,16 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           break;
         }
       }
-      const text = context.state.input.slice(frame.span.start, frame.span.end).trim();
+      const text = context.state.input.slice(directiveRange.start, directiveRange.end).trim();
       if (!text) continue;
       const directiveInstructions = frame.polarity === AdvicePolarity.Negate
-        ? parseInstructionCandidates(text, frame.span)
-        : frame.modality ? [{ text, frames: [frame] }] : [];
+        ? parseInstructionCandidates(text, directiveRange)
+        : frame.modality ? [{ text, frames: directiveFrames }] : [];
       // The action definition has already selected this directive's complete
       // frame. Advice coding and wording must not create a competing argument
       // interpretation for the same action occurrence.
       for (const instruction of directiveInstructions) {
-        instruction.frames = [frame];
+        instruction.frames = directiveFrames;
         // Uncoded wording belongs to this complete selected source occurrence;
         // the legacy advice parser may normalize away meaningful punctuation.
         if (!instruction.coding?.code) instruction.text = getAdviceLocaleAdapter("en").finalize(text);
@@ -246,13 +271,13 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         synsem: {
           head: { dose: frameDose(context, frame) },
           valence: frame.polarity === AdvicePolarity.Negate || directiveInstructions.length
-            ? { instructions: directiveInstructions.length ? directiveInstructions : [{ text, frames: [frame] }] }
+            ? { instructions: directiveInstructions.length ? directiveInstructions : [{ text, frames: directiveFrames }] }
             : { patientInstruction: { text } },
           cont: { clauseKind: "administration" }
         },
         score: 18 + tokens.length + frame.args.length * 2
       });
-      const pause = finiteTreatmentPauseAt(context, frame, start);
+      const pause = finiteTreatmentPauseAt(context, frame, frameStart);
       if (pause) {
         const headTokens = context.tokens.slice(start, pause.actionEnd);
         const head = lexicalSign({
@@ -967,8 +992,14 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const sequenceLead = context.tokens[cursor];
     // Conjunction and the following scheduled administration remain chart
     // daughters; they are not the beginning of a detached prose fragment.
-    if (sequenceLead && coordinationConnectorKind(normalizeTokenLower(sequenceLead)) === "conjunction" &&
-        startsScheduledAdministration(context, cursor + 1)) return [];
+    if (sequenceLead && coordinationConnectorKind(normalizeTokenLower(sequenceLead)) === "conjunction") {
+      if (startsScheduledAdministration(context, cursor + 1)) return [];
+      // The selected procedural daughter owns its conjunction. Admitting the
+      // connector alone as free advice duplicates a complete conditional program.
+      const following = context.tokens[cursor + 1];
+      if (following && proceduralFrames(context).some(frame =>
+          frame.span.start === following.sourceStart)) return [];
+    }
     if (
       consumed.length > 0 &&
       sequenceLead &&

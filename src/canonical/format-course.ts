@@ -825,12 +825,12 @@ function sharedInstructionDisplayView(clause: CanonicalSigClause, source: string
     if (selected.representedActionIndices.length !== row.frames.length) return undefined;
   }
   const instructions = clause.additionalInstructions?.map(({ evidence: _evidence, ...row }) => row);
-  // Replay proof does not change a warning's wording or source occurrence.
-  // Remove it only from this detached comparison view, never the live graph.
+  // Replay proof and an external administration span do not change these
+  // selected warnings. Exclude them only from this detached comparison view.
   if (origin === 0) {
-    if (graph.sourceText === source && graph.sourceProjectionVerified !== false)
+    if (graph.sourceText === source && graph.sourceProjectionVerified !== false && !graph.primaryAdministrationSpan)
       return { graph, instructions };
-    const { sourceProjectionVerified: _sourceProof, ...displayGraph } = graph;
+    const { sourceProjectionVerified: _sourceProof, primaryAdministrationSpan: _primarySpan, ...displayGraph } = graph;
     displayGraph.sourceText = source;
     return { graph: displayGraph, instructions };
   }
@@ -844,6 +844,7 @@ function sharedInstructionDisplayView(clause: CanonicalSigClause, source: string
   shiftCanonicalSigClauses([selected], origin);
   selected.instructionGraph!.sourceText = source;
   delete selected.instructionGraph!.sourceProjectionVerified;
+  delete selected.instructionGraph!.primaryAdministrationSpan;
   return { graph: selected.instructionGraph, instructions: selected.additionalInstructions };
 }
 

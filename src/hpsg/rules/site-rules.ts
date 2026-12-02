@@ -341,17 +341,18 @@ function shouldUseSiteRouteHint(sourceText: string, routeHint: RouteCode | undef
 }
 
 function hasSystemicCueBeforeSiteAbbreviation(
-  context: HpsgClauseContext, start: number, governorStart: number
+  context: HpsgClauseContext, start: number, governorStart: number | undefined
 ): boolean {
   let sawNonOcularDose = false;
-  for (let index = governorStart; index < start; index += 1) {
+  for (let index = governorStart ?? 0; index < start; index += 1) {
     const token = context.tokens[index];
     if (!token) {
       continue;
     }
     const route = getRouteMeaning(token);
     if (route) {
-      if (sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure") continue;
+      if (governorStart === undefined &&
+          sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure") continue;
       if (OCULAR_ROUTE_CODES.has(route.code)) {
         return false;
       }
@@ -368,7 +369,8 @@ function hasSystemicCueBeforeSiteAbbreviation(
     }
     const unit = normalizeUnit(normalizeTokenLower(token), context.options);
     if (unit && NON_OCULAR_DOSE_UNITS.has(unit) &&
-        sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) !== "procedure") {
+        (governorStart !== undefined ||
+          sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) !== "procedure")) {
       sawNonOcularDose = true;
     }
   }
@@ -411,7 +413,7 @@ function shouldSuppressEyeSiteAbbreviation(
   context: HpsgClauseContext,
   start: number,
   lower: string,
-  governorStart: number
+  governorStart: number | undefined
 ): boolean {
   return EYE_SITE_ABBREVIATIONS.has(lower) && (
     hasSystemicCueBeforeSiteAbbreviation(context, start, governorStart) ||
@@ -525,8 +527,9 @@ const NON_SITE_ANCHORED_PARTS = Array.from(
   NON_SITE_ANCHORED_PHRASES, (surface) => surface.split(" ")
 );
 
-/** A selected argument governor may bound abbreviation context to its own action. */
-export function siteLexicalRule(governorStart = 0): HpsgLexicalRule<HpsgClauseContext> {
+/** An explicit selected argument governor owns its site constituent. Without
+ * one, procedure-owned anatomy cannot become the medication site. */
+export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.site", (context, start) => {
     const token = tokensAvailable(context, start, 1)?.[0];
     if (!token) {
@@ -561,7 +564,8 @@ export function siteLexicalRule(governorStart = 0): HpsgLexicalRule<HpsgClauseCo
       : undefined;
     if (
       siteCandidate &&
-      sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) !== "procedure" &&
+      (governorStart !== undefined ||
+        sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) !== "procedure") &&
       !(previousRoutePhrase && DEFAULT_ROUTE_SYNONYMS[previousRoutePhrase]) &&
       !shouldSuppressEyeSiteAbbreviation(context, start, lower, governorStart)
     ) {

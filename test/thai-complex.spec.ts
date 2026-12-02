@@ -126,7 +126,7 @@ describe("Thai clinician free-text parsing", () => {
       "ห้ามสวนล้างช่องคลอด"
     );
     expect(result.fhir.patientInstruction).toBe(
-      "เขย่าขวดก่อนใช้ เทผลิตภัณฑ์ลงฝ่ามือ; " +
+      "เขย่าขวดก่อนใช้; เทผลิตภัณฑ์ลงฝ่ามือ 1-2 มิลลิลิตร; " +
       "ผสมน้ำเล็กน้อยถูให้เกิดฟอง ทำความสะอาดบริเวณภายนอกจุดซ่อนเร้น จากนั้นล้างด้วยน้ำสะอาด"
     );
     expect(result.meta.leftoverText).toBeUndefined();

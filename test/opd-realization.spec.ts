@@ -452,7 +452,7 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
     expect(formatSig(upward.fhir, "long", { locale: "th" })).toContain("ให้หูข้างที่หยอดอยู่ด้านบน 5 นาที");
 
     const dry = parseSig("3 drops affected ear tid x7d then keep ear dry");
-    expect(dry.longText).toContain("Keep ear dry");
+    expect(dry.longText).toContain("; then keep ear dry");
     expect(formatSig(dry.fhir, "long", { locale: "th" })).toContain("รักษาหูให้แห้ง");
   });
 
