@@ -1129,188 +1129,186 @@ export function singleOccurrencePhraseRule(): HpsgLexicalRule<HpsgClauseContext>
   });
 }
 
-export function countFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.schedule.frequency", (context, start) => {
-    const token = tokensAvailable(context, start, 1)?.[0];
-    if (!token) {
-      return [];
+/** Complete declared cardinal/cadence nominal, shared with local action
+ * boundaries. HPSG's contextual ownership guards remain at its lexical rule. */
+export function countFrequencyNominalAt(context: QuantityLexicalContext, start: number): HpsgSign | undefined {
+  if (!quantityTokenAvailable(context, start)) return undefined;
+  const token = context.tokens[start];
+  const lower = normalizeTokenLower(token);
+  // "Every four hours" is one occurrence per four-hour interval, not
+  // four occurrences each hour. Only the interval construction may own it.
+  const previous = context.tokens[start - 1];
+  const following = context.tokens[start + 1];
+  if (previous && EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(previous)) &&
+      following && mapIntervalUnit(normalizeTokenLower(following)) &&
+      (FREQUENCY_NUMBER_WORDS[lower] !== undefined || token.kind === LexKind.Number)) {
+    return undefined;
+  }
+  const frequencyRange = token.kind === LexKind.NumberRange ? parseNumericRange(lower) : undefined;
+  const value =
+    FREQUENCY_SIMPLE_WORDS[lower] ??
+    FREQUENCY_NUMBER_WORDS[lower] ??
+    (token.kind === LexKind.Number ? token.value : frequencyRange?.low);
+  const valueMax = frequencyRange?.high;
+  if (value === undefined || value < 0 || (value === 0 && valueMax === undefined)) {
+    return undefined;
+  }
+  if (valueMax !== undefined && (valueMax <= 0 || valueMax < value)) return undefined;
+  const consumed = [token];
+  let cursor = start + 1;
+  let sawCue = lower in FREQUENCY_SIMPLE_WORDS;
+  let sawCadenceContinuation = false;
+  let period = 1;
+  let periodUnit: FhirPeriodUnit | undefined;
+  let recurringEvent: EventTiming | undefined;
+  while (quantityTokenAvailable(context, cursor)) {
+    const candidate = context.tokens[cursor];
+    if (!candidate) {
+      break;
     }
-    // A numeric complement after the multiplication marker completes a
-    // dose-frequency constituent, not a shorter "1 x" total-count phrase.
-    if (token.kind === LexKind.Number && separatedDoseFrequencyAt(context, start)) return [];
-    // A complete leading relation + interval sign owns its cardinal and unit.
-    // The suffix must not also become a recurring frequency (for example,
-    // `after twelve hours` must not mean twelve times per hour).
-    if (precedingLeadingRelativeAdministrationInterval(context, start)) return [];
-    const lower = normalizeTokenLower(token);
-    // "Every four hours" is one occurrence per four-hour interval, not
-    // four occurrences each hour. Only the interval construction may own it.
-    const previous = context.tokens[start - 1];
-    const following = context.tokens[start + 1];
-    if (previous && EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(previous)) &&
-        following && mapIntervalUnit(normalizeTokenLower(following)) &&
-        (FREQUENCY_NUMBER_WORDS[lower] !== undefined || token.kind === LexKind.Number)) {
-      return [];
-    }
-    const frequencyRange = token.kind === LexKind.NumberRange ? parseNumericRange(lower) : undefined;
-    const value =
-      FREQUENCY_SIMPLE_WORDS[lower] ??
-      FREQUENCY_NUMBER_WORDS[lower] ??
-      (token.kind === LexKind.Number ? token.value : frequencyRange?.low);
-    const valueMax = frequencyRange?.high;
-    if (value === undefined || value < 0 || (value === 0 && valueMax === undefined)) {
-      return [];
-    }
-    if (valueMax !== undefined && (valueMax <= 0 || valueMax < value)) return [];
-    const consumed = [token];
-    let cursor = start + 1;
-    let sawCue = lower in FREQUENCY_SIMPLE_WORDS;
-    let sawCadenceContinuation = false;
-    let period = 1;
-    let periodUnit: FhirPeriodUnit | undefined;
-    let recurringEvent: EventTiming | undefined;
-    while (cursor < context.limit) {
-      const candidate = context.tokens[cursor];
-      if (!candidate || context.state.consumed.has(candidate.index)) {
-        break;
-      }
-      const candidateLower = normalizeTokenLower(candidate);
-      if (SCHEDULE_UNIT_SEPARATOR_TOKENS.has(candidateLower)) {
-        const unitToken = context.tokens[cursor + 1];
-        const unitLower = unitToken && !context.state.consumed.has(unitToken.index)
-          ? normalizeTokenLower(unitToken)
-          : undefined;
-        const unit = unitLower ? mapFrequencyAdverb(unitLower) ?? mapIntervalUnit(unitLower) : undefined;
-        if (unit) {
-          sawCue = true;
-          sawCadenceContinuation = true;
-          consumed.push(candidate, unitToken);
-          periodUnit = unit;
-          break;
-        }
-      }
-      if (
-        FREQUENCY_TIMES_WORDS.has(candidateLower) ||
-        (
-          FREQUENCY_CONNECTOR_WORDS.has(candidateLower) &&
-          !EVERY_INTERVAL_TOKENS.has(candidateLower)
-        )
-      ) {
-        sawCue = true;
-        sawCadenceContinuation = true;
-        consumed.push(candidate);
-        cursor += 1;
-        continue;
-      }
-      if (EVERY_INTERVAL_TOKENS.has(candidateLower)) {
-        sawCue = true;
-        sawCadenceContinuation = true;
-        consumed.push(candidate);
-        const quantity = context.tokens[cursor + 1];
-        const quantityLower = quantity && !context.state.consumed.has(quantity.index)
-          ? normalizeTokenLower(quantity)
-          : undefined;
-        const directUnit = quantityLower ? mapIntervalUnit(quantityLower) : undefined;
-        if (quantity && directUnit) {
-          consumed.push(quantity);
-          period = 1;
-          periodUnit = directUnit;
-          break;
-        }
-        const unit = context.tokens[cursor + 2];
-        const mappedUnit = unit && !context.state.consumed.has(unit.index)
-          ? mapIntervalUnit(normalizeTokenLower(unit))
-          : undefined;
-        if (quantity && quantityLower && mappedUnit && /^[0-9]+(?:\.[0-9]+)?$/.test(quantityLower)) {
-          consumed.push(quantity, unit);
-          period = parseFloat(quantity.original);
-          periodUnit = mappedUnit;
-          break;
-        }
-        cursor += 1;
-        continue;
-      }
-      const event = EVENT_TIMING_TOKENS[candidateLower];
-      if (sawCue && event && event !== EventTiming.Immediate) {
-        // A cardinality modifying a recurring daily event is frequency,
-        // not the total number of administrations in the course.
-        recurringEvent = event;
-        periodUnit = FhirPeriodUnit.Day;
-        consumed.push(candidate);
-        break;
-      }
-      const adverbUnit = mapFrequencyAdverb(candidateLower);
-      if (adverbUnit) {
-        sawCadenceContinuation = true;
-        consumed.push(candidate);
-        periodUnit = adverbUnit;
-        break;
-      }
-      const unit = mapIntervalUnit(candidateLower);
+    const candidateLower = normalizeTokenLower(candidate);
+    if (SCHEDULE_UNIT_SEPARATOR_TOKENS.has(candidateLower)) {
+      const unitToken = context.tokens[cursor + 1];
+      const unitLower = unitToken && quantityTokenAvailable(context, cursor + 1)
+        ? normalizeTokenLower(unitToken)
+        : undefined;
+      const unit = unitLower ? mapFrequencyAdverb(unitLower) ?? mapIntervalUnit(unitLower) : undefined;
       if (unit) {
-        if (!sawCue && (token.kind === LexKind.Number || token.kind === LexKind.NumberRange)) {
-          return [];
-        }
+        sawCue = true;
         sawCadenceContinuation = true;
-        consumed.push(candidate);
+        consumed.push(candidate, unitToken);
         periodUnit = unit;
         break;
       }
+    }
+    if (
+      FREQUENCY_TIMES_WORDS.has(candidateLower) ||
+      (
+        FREQUENCY_CONNECTOR_WORDS.has(candidateLower) &&
+        !EVERY_INTERVAL_TOKENS.has(candidateLower)
+      )
+    ) {
+      sawCue = true;
+      sawCadenceContinuation = true;
+      consumed.push(candidate);
+      cursor += 1;
+      continue;
+    }
+    if (EVERY_INTERVAL_TOKENS.has(candidateLower)) {
+      sawCue = true;
+      sawCadenceContinuation = true;
+      consumed.push(candidate);
+      const quantity = context.tokens[cursor + 1];
+      const quantityLower = quantity && quantityTokenAvailable(context, cursor + 1)
+        ? normalizeTokenLower(quantity)
+        : undefined;
+      const directUnit = quantityLower ? mapIntervalUnit(quantityLower) : undefined;
+      if (quantity && directUnit) {
+        consumed.push(quantity);
+        period = 1;
+        periodUnit = directUnit;
+        break;
+      }
+      const unit = context.tokens[cursor + 2];
+      const mappedUnit = unit && quantityTokenAvailable(context, cursor + 2)
+        ? mapIntervalUnit(normalizeTokenLower(unit))
+        : undefined;
+      if (quantity && quantityLower && mappedUnit && /^[0-9]+(?:\.[0-9]+)?$/.test(quantityLower)) {
+        consumed.push(quantity, unit);
+        period = parseFloat(quantity.original);
+        periodUnit = mappedUnit;
+        break;
+      }
+      cursor += 1;
+      continue;
+    }
+    const event = EVENT_TIMING_TOKENS[candidateLower];
+    if (sawCue && event && event !== EventTiming.Immediate) {
+      // A cardinality modifying a recurring daily event is frequency,
+      // not the total number of administrations in the course.
+      recurringEvent = event;
+      periodUnit = FhirPeriodUnit.Day;
+      consumed.push(candidate);
       break;
     }
-    if (!periodUnit) {
-      if (valueMax !== undefined) return [];
-      if (sawCue && sawCadenceContinuation && lower in FREQUENCY_SIMPLE_WORDS) {
-        periodUnit = FhirPeriodUnit.Day;
-      } else if (lower in FREQUENCY_SIMPLE_WORDS || sawCue) {
-        // The complete range owns its low cardinal; only a competing scalar
-        // count needs this check ("once or twice ...").
-        if (frequencyRangeConnector(context.tokens[start + 1]) && separatedFrequencyRangeAt(context, start)) return [];
-        return [
-          lexicalSign({
-            type: "schedule-sign",
-            rule: "hpsg.lex.schedule.singleOccurrence",
-            tokens: consumed,
-            synsem: {
-              head: { schedule: { count: value } },
-              valence: {},
-              cont: { clauseKind: "administration" }
-            },
-            score: 10
-          })
-        ];
-      } else {
-        return [];
-      }
+    const adverbUnit = mapFrequencyAdverb(candidateLower);
+    if (adverbUnit) {
+      sawCadenceContinuation = true;
+      consumed.push(candidate);
+      periodUnit = adverbUnit;
+      break;
     }
-    const normalizedPeriod = normalizePeriodValue(period, periodUnit);
-    return [
-      lexicalSign({
-        type: "schedule-sign",
-        rule: "hpsg.lex.schedule.frequency",
-        tokens: consumed,
-        synsem: {
-          head: {
-            schedule: {
-              frequency: value,
-              frequencyMax: valueMax,
-              period: normalizedPeriod.value,
-              periodUnit: normalizedPeriod.unit,
-              when: recurringEvent ? [recurringEvent] : undefined,
-              timingCode:
-                valueMax === undefined &&
-                value > 0 &&
-                normalizedPeriod.value === 1 && normalizedPeriod.unit === FhirPeriodUnit.Day
-                  ? timingCodeForDailyFrequency(value)
-                  : undefined
-            }
+    const unit = mapIntervalUnit(candidateLower);
+    if (unit) {
+      if (!sawCue && (token.kind === LexKind.Number || token.kind === LexKind.NumberRange)) {
+        return undefined;
+      }
+      sawCadenceContinuation = true;
+      consumed.push(candidate);
+      periodUnit = unit;
+      break;
+    }
+    break;
+  }
+  if (!periodUnit) {
+    if (valueMax !== undefined) return undefined;
+    if (sawCue && sawCadenceContinuation && lower in FREQUENCY_SIMPLE_WORDS) {
+      periodUnit = FhirPeriodUnit.Day;
+    } else if (lower in FREQUENCY_SIMPLE_WORDS || sawCue) {
+      return lexicalSign({
+          type: "schedule-sign",
+          rule: "hpsg.lex.schedule.singleOccurrence",
+          tokens: consumed,
+          synsem: {
+            head: { schedule: { count: value } },
+            valence: {},
+            cont: { clauseKind: "administration" }
           },
-          valence: {},
-          cont: { clauseKind: "administration" }
+          score: 10
+        });
+    } else {
+      return undefined;
+    }
+  }
+  const normalizedPeriod = normalizePeriodValue(period, periodUnit);
+  return lexicalSign({
+      type: "schedule-sign",
+      rule: "hpsg.lex.schedule.frequency",
+      tokens: consumed,
+      synsem: {
+        head: {
+          schedule: {
+            frequency: value,
+            frequencyMax: valueMax,
+            period: normalizedPeriod.value,
+            periodUnit: normalizedPeriod.unit,
+            when: recurringEvent ? [recurringEvent] : undefined,
+            timingCode:
+              valueMax === undefined &&
+              value > 0 &&
+              normalizedPeriod.value === 1 && normalizedPeriod.unit === FhirPeriodUnit.Day
+                ? timingCodeForDailyFrequency(value)
+                : undefined
+          }
         },
-        score: 10
-      })
-    ];
+        valence: {},
+        cont: { clauseKind: "administration" }
+      },
+      score: 10
+    });
+}
+
+export function countFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
+  return lexicalRule("hpsg.lex.schedule.frequency", (context, start) => {
+    const token = tokensAvailable(context, start, 1)?.[0];
+    if (!token) return [];
+    // Multiplication and relative-interval constituents retain their ownership.
+    if (token.kind === LexKind.Number && separatedDoseFrequencyAt(context, start)) return [];
+    if (precedingLeadingRelativeAdministrationInterval(context, start)) return [];
+    // The complete range owns its low cardinal before a scalar count.
+    if (frequencyRangeConnector(context.tokens[start + 1]) && separatedFrequencyRangeAt(context, start)) return [];
+    const nominal = countFrequencyNominalAt(context, start);
+    return nominal ? [nominal] : [];
   });
 }
 
