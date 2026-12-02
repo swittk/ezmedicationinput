@@ -492,7 +492,7 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     ] },
   { id: 'regimen.explicit-phase-adjustment', priority: 810, relation: 'sequence',
     semanticLicense: 'dose-continuation', constraints: [
-      constraint('connector.sequence', f => f.site.kind === 'sequence'),
+      constraint('connector.sequence-or-comma', f => f.site.kind === 'sequence' || f.site.kind === 'comma'),
       constraint('left.established-dose', f => f.left.hasDose && f.left.hasSchedule),
       constraint('right.typed-adjustment', f => Boolean(f.right.clause.regimenAdjustment)),
       constraint('right.complete', f => f.right.complete),

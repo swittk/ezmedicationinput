@@ -8514,3 +8514,82 @@ describe("measured fluid with independent medication timing", () => {
     }
   });
 });
+
+
+describe("punctuated selected regimen boundaries", () => {
+  const start = "2027-01-01T00:00:00Z";
+  const timing = { orderedAt: start, from: start, timeZone: "UTC", frequencyDefaults: {
+    byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] }
+  } };
+  it.each([
+    "Take 1 tablet daily x7d; after 7 days increase to 2 tablets",
+    "Take 1 tablet daily x7d. After 7 days increase to 2 tablets",
+    "Take 1 tablet daily x7d, after 7 days increase to 2 tablets",
+    "Take 1 tablet daily x7d then after 7 days, increase to 2 tablets",
+    "Take 1 tablet daily x7d; after 1 week, increase to 2 tablets",
+    "รับประทาน 1 เม็ด วันละครั้ง 7 วัน; หลังจาก 7 วัน เพิ่มเป็น 2 เม็ด"
+  ])("retains the whole fronted interval and selected adjustment: %s", source => {
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    expect(parsed.meta.canonical.clauses).toHaveLength(2);
+    expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({
+      treatmentStartOffsetDays: 7, frequency: 1, period: 1, periodUnit: "d"
+    });
+    expect(parsed.meta.canonical.clauses[1].schedule?.administrationOffsetMinutes).toBeUndefined();
+    expect(parsed.meta.canonical.clauses[1].schedule?.count).toBeUndefined();
+    const expected = Array.from({ length: 14 }, (_, day) =>
+      new Date(Date.parse(start) + day * 86400000 + 8 * 3600000).toISOString());
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      expect(course.stages.map(stage => stage.administrations[0].amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect(nextDueDoses(input, { ...timing, limit: 14 }).map(date => new Date(date).toISOString())).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 14, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 21, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).not.toContain("minutes later each time");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    "Take 1 tablet daily; or take 2 tablets daily",
+    "Take 1 tablet daily. Or take 2 tablets daily",
+    "Take 1 tablet daily; or 2 tablets daily",
+    "Take 1 tablet daily; do not crush or chew 1 tablet; or take 2 tablets daily",
+    "รับประทาน 1 เม็ด วันละครั้ง; หรือรับประทาน 2 เม็ด วันละครั้ง",
+    "รับประทาน 1 เม็ด วันละครั้ง; ห้ามบดหรือเคี้ยว 1 เม็ด; หรือรับประทาน 2 เม็ด วันละครั้ง"
+  ])("lets the explicit disjunction own its punctuated boundary: %s", source => {
+    const plan = createBoundaryPlan(source), parsed = parseBatch(source), saved = JSON.stringify(parsed);
+    expect(plan.relations.filter(relation => relation.kind === "alternative")).toHaveLength(1);
+    expect(plan.relations.some(relation => relation.kind === "independent")).toBe(false);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(2);
+      expect(() => nextDueDoses(input, { ...timing, limit: 2 })).toThrow(/alternativeChoices/);
+      expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" })).toThrow(/alternativeChoices/);
+      for (const [branch, total] of [["branch-1", 2], ["branch-2", 4]] as const) {
+        const selected = { ...timing, alternativeChoices: { "choice-1": branch } };
+        expect(nextDueDoses(input, { ...selected, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: total, unit: "tab" });
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Choose one");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    { source: "Take 1 tablet daily; take 2 tablets daily", days: 2, relation: "independent" },
+    { source: "Take 1 tablet daily; and take 2 tablets daily", days: 2, relation: "coordination" },
+    { source: "Take 1 tablet daily x2d; then take 2 tablets daily x2d", days: 4, relation: "sequence" }
+  ])("retains independently selected conjunction and sequence: $source", ({ source, days, relation }) => {
+    const parsed = parseBatch(source);
+    expect(createBoundaryPlan(source).relations).toContainEqual(expect.objectContaining({ kind: relation }));
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: days, durationUnit: "d" })).toMatchObject({ totalUnits: 6, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).not.toContain("Choose one");
+    }
+  });
+});

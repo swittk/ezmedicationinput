@@ -266,12 +266,11 @@ function candidateSites(input: string, tokens: Token[], options?: ParseOptions):
     }
     let kind = connectorKind(token);
     const followingConnector = connectorKind(tokens[i + 1]);
-    // A strong punctuation mark followed by an explicit sequencing head is
-    // one source relation, just as ", then" is. Never let a preliminary
-    // independent-punctuation decision consume the THEN construction.
+    // Punctuation and its explicit connector form one source relation.
+    // The selected connector owns conjunction, disjunction or sequence;
+    // a preliminary punctuation split must not discard that meaning.
     if (followingConnector && (token.original === ',' ||
-        ((token.original === ';' || token.original === '.') &&
-          followingConnector === 'sequence'))) {
+        token.original === ';' || token.original === '.')) {
       const coordination = followingConnector === 'coordination' ? coordinationAt(tokens, i + 1) : undefined;
       const rightIndex = coordination?.end ?? i + 2;
       const end = tokens[rightIndex - 1].sourceEnd;
@@ -1037,6 +1036,23 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   };
   const probeEnd = (rightIndex: number, broad = false) =>
     probeBoundary(rightIndex, broad)?.start ?? input.length;
+  // A fronted onset and its selected dose/adjustment are one right daughter.
+  // Reuse this bounded chart proof for explicit sequence and punctuation seams.
+  const frontedAdministrationEnd = (
+    rightStart: number, end: number, nextBoundary: BoundarySite | undefined, requireAdjustment: boolean
+  ): number => {
+    if (!nextBoundary) return end;
+    const adjustmentBoundary = nextBoundary.kind === 'sequence' &&
+      phaseAdjustmentAt(tokens, nextBoundary.rightIndex);
+    if (nextBoundary.kind !== 'comma' && !adjustmentBoundary) return end;
+    const prefix = evidence.probe(rightStart, end);
+    if (prefix.hasHead || prefix.hasDose || !(prefix.hasSchedule ||
+        prefix.clause.schedule?.treatmentStartOffsetDays !== undefined || prefix.clause.schedule?.phaseStartReference)) return end;
+    const administrationEnd = probeEnd(nextBoundary.rightIndex);
+    const full = evidence.probe(rightStart, administrationEnd);
+    return full.complete && full.hasDose &&
+      (!(requireAdjustment || adjustmentBoundary) || full.clause.regimenAdjustment) ? administrationEnd : end;
+  };
   const hasUnit = (a: number, b: number) => tokens.some((t, i) => i >= a && t.sourceStart < b && Boolean(normalizeUnit(lexeme(t), options)));
   const keep = (rule: string, priority: number, feature: string, value: string | boolean): Proposal =>
     ({ action: 'keep', rule, priority, evidence: [{ feature, value }] });
@@ -1156,7 +1172,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         const frontedAdministration = leadingGuard?.administrationStart === undefined ? undefined
           : tokens.find(token => token.sourceStart === leadingGuard.administrationStart);
         const conditionalHeadEnd = frontedAdministration?.index ?? frontedConditionalHeaders?.get(rightStart);
-        const rightEnd = probeEnd(conditionalHeadEnd ?? followingCourse?.tokenEnd ?? site.rightIndex);
+        const rightIndex = conditionalHeadEnd ?? followingCourse?.tokenEnd ?? site.rightIndex;
+        const nextBoundary = probeBoundary(rightIndex);
+        const rightEnd = frontedAdministrationEnd(rightStart, nextBoundary?.start ?? input.length, nextBoundary, true);
         // A separately dosed administration must have both dose and timing
         // evidence. Pure procedure/precaution continuations may mention
         // quantities ("re-prime with 2 sprays") without a repeat schedule;
@@ -1271,20 +1289,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
                 onset.clause.schedule?.phaseStartReference) && !onset.hasDose && !onset.method) end = onsetEnd;
           }
         }
-        // A fronted onset and its dose/adjustment are one right daughter.
-        // A synthetic adjustment candidate cannot hide the selected phase head.
-        const adjustmentBoundary = nextBoundary?.kind === 'sequence' && !nextBoundary.surface &&
-          phaseAdjustmentAt(tokens, nextBoundary.rightIndex);
-        if (site.kind === 'sequence' && (nextBoundary?.kind === 'comma' || adjustmentBoundary)) {
-          const prefix = evidence.probe(rightStart, end);
-          if (!prefix.hasHead && !prefix.hasDose && (prefix.hasSchedule ||
-              prefix.clause.schedule?.treatmentStartOffsetDays !== undefined || prefix.clause.schedule?.phaseStartReference)) {
-            const administrationEnd = probeEnd(nextBoundary.rightIndex);
-            const full = evidence.probe(rightStart, administrationEnd);
-            if (full.complete && full.hasDose &&
-                (!adjustmentBoundary || full.clause.regimenAdjustment)) end = administrationEnd;
-          }
-        }
+        if (site.kind === 'sequence' || site.kind === 'comma')
+          end = frontedAdministrationEnd(rightStart, end, nextBoundary, site.kind !== 'sequence');
         // A prepared dose and its following administration form one right
         // daughter. The ordinary short probe stops at their internal connector;
         // extend by that one constituent only when selected HPSG ownership
@@ -1358,7 +1364,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             }
           }
         }
-        if (site.kind === 'sequence' && !site.surface) {
+        if (site.kind === 'sequence' && phaseAdjustmentAt(tokens, site.rightIndex)) {
           const prefix = leftValue ?? (leftValue = evidence.probe(start, site.start));
           if (!prefix.hasHead && !prefix.hasDose && prefix.clause.schedule?.administrationOffsetMinutes !== undefined) {
             const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
