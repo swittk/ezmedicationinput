@@ -830,6 +830,7 @@
       "activityAliases": ["crushing", "บด"],
       "dualUseActivityAliases": ["บด"],
       "procedural": true,
+      "acceptsAmount": true,
       "externalCodings": [
         {
           "system": "http://snomed.info/sct",

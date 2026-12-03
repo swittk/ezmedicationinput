@@ -237,12 +237,19 @@ export function instructionHasCompleteFrameEvidence(
 ): boolean {
   const frames = instruction.frames;
   const evidence = instruction.evidence;
-  return Boolean(frames?.length && evidence?.length &&
-    evidence.every(item => item.lexicalCategory === "instruction" && item.spans.length &&
-      item.spans.every(span => frames.some(frame =>
-        frame.span.start === span.start && frame.span.end === span.end))) &&
-    frames.every(frame => evidence.some(item => item.spans.some(span =>
-      span.start === frame.span.start && span.end === frame.span.end))));
+  if (!frames?.length || !evidence?.length) return false;
+  // Regimen and condition evidence also records where an instruction applies.
+  // The lexical instruction spans alone prove which actions supply its wording.
+  let lexicalEvidence = false;
+  for (const item of evidence) {
+    if (item.lexicalCategory !== "instruction") continue;
+    if (!item.spans.length || item.spans.some(span => !frames.some(frame =>
+        frame.span.start === span.start && frame.span.end === span.end))) return false;
+    lexicalEvidence = true;
+  }
+  return lexicalEvidence && frames.every(frame => evidence.some(item =>
+    item.lexicalCategory === "instruction" && item.spans.some(span =>
+      span.start === frame.span.start && span.end === frame.span.end)));
 }
 
 /** Exact source-backed discourse connector that introduces the first action

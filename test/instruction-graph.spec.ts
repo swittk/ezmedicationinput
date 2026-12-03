@@ -6376,13 +6376,17 @@ describe("independent primary graph rendering owners", () => {
   it.each([
     ["Rinse the mouth at breakfast", [EventTiming.Breakfast]],
     ["Rinse the mouth at 08:00 and at 20:00", ["08:00:00", "20:00:00"]],
-    ["Rinse the mouth at breakfast and at bedtime", [EventTiming.Breakfast, EventTiming["Before Sleep"]]]
+    ["Rinse the mouth at breakfast and at bedtime", [EventTiming.Breakfast, "bedtime"]]
   ] as const)("keeps event and clock relations off the direct Site: %s", (source, times) => {
     const action = parseInstructionActions(source)[0];
     expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Time).map(arg => arg.normalized)).toEqual(times);
     expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Time)
       .every(arg => (arg.relation ?? action.relation) === AdviceRelation.On)).toBe(true);
     const parsed = parsePublicSig(source);
+    if (times.some(time => time === "bedtime")) {
+      expect(action.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "bedtime" }));
+      expect(parsed.meta.canonical.clauses[0].schedule?.when).toEqual([EventTiming.Breakfast, EventTiming["Before Sleep"]]);
+    }
     for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext])
       for (const locale of ["en", "th"]) {
         const before = JSON.stringify(input);
@@ -15516,6 +15520,31 @@ describe("selected whole-dose warnings and clinician objects", () => {
       const course = importCanonicalCourse(input);
       expect(course.stages[0].administrations[0].syntax?.instructionGraph?.actions[0].args[0].coding).toBeUndefined();
       for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toBe(source);
+    }
+  });
+});
+
+
+describe("measured Crush remains an instruction amount", () => {
+  it.each([
+    ["Crush 2 tablets", false],
+    ["Take 1 tablet daily; do not crush 2 tablets or chew 2 tablets", true]
+  ] as const)("retains the local quantity without changing the standing dose: %s", (source, standing) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      expect(course.instruction).toBe(source);
+      expect(members).toHaveLength(1);
+      if (standing) expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      else expect(members[0].amounts?.length ?? 0).toBe(0);
+      const actions = members[0].syntax?.instructionGraph?.actions ?? [];
+      const crush = actions.find(action => action.predicate.lemma === "crush");
+      expect(crush?.polarity ?? "affirm").toBe(standing ? "negate" : "affirm");
+      expect(crush?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Amount,
+        quantity: { value: 2, unit: "tab" } }));
+      if (standing) expect(actions.find(action => action.predicate.lemma === "chew")?.polarity).toBe("negate");
+      else expect(nextDueDoses(input, { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 })).toEqual([]);
     }
   });
 });

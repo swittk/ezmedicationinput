@@ -251,6 +251,7 @@
     "via",
     "do"
   ],
+  "routeGovernors": ["via"],
   "routeSitePrepositions": [
     "per"
   ],

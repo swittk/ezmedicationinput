@@ -753,9 +753,23 @@ function buildAdviceCodingRule(source: AdviceCodingRuleSource): AdviceCodingRule
 }
 
 const ADDITIONAL_INSTRUCTION_RULES: AdviceCodingRule[] = [];
+const REGISTERED_ADVICE_BY_TEXT = new Map<string, AdviceCodingRule>();
+
+function registerAdviceTexts(rule: AdviceCodingRule, matcher: AdviceMatcher): void {
+  if ("normalizedTexts" in matcher) {
+    for (const text of matcher.normalizedTexts) {
+      if (!REGISTERED_ADVICE_BY_TEXT.has(text) && matchesAdviceMatcher([], text, rule.matcher))
+        REGISTERED_ADVICE_BY_TEXT.set(text, rule);
+    }
+  } else if ("anyOf" in matcher || "allOf" in matcher) {
+    for (const child of "anyOf" in matcher ? matcher.anyOf : matcher.allOf) registerAdviceTexts(rule, child);
+  }
+}
 
 for (const sourceRule of ADVICE_RULES.rules) {
-  ADDITIONAL_INSTRUCTION_RULES.push(buildAdviceCodingRule(sourceRule));
+  const rule = buildAdviceCodingRule(sourceRule);
+  ADDITIONAL_INSTRUCTION_RULES.push(rule);
+  registerAdviceTexts(rule, rule.matcher);
 }
 
 function frameHasArgConcept(frame: AdviceFrame, matcher: AdviceArgConceptMatcher): boolean {
@@ -2518,6 +2532,20 @@ export function isStockAdditionalInstructionWording(
     .replace(/,/gu, ";").toLowerCase();
   const wording = normalize(text);
   return !wording || wording === normalize(definition.text) || wording === normalize(definition.coding?.display);
+}
+
+/** Exact registered advice remains one lexical constituent before a generic
+ * action frame can split its nominal or relation-shaped words. */
+export function resolveRegisteredAdditionalInstruction(
+  sourceText: string,
+  span: TextRange
+): ParsedAdditionalInstruction | undefined {
+  const rule = REGISTERED_ADVICE_BY_TEXT.get(normalizeAdditionalInstructionKey(cleanFreeText(sourceText)));
+  return rule ? {
+    text: rule.definition.text ?? sourceText,
+    coding: cloneDefinitionCoding(rule.definition.coding, rule.definition.i18n),
+    frames: instantiateTemplateFrames(rule.frames, sourceText, span)
+  } : undefined;
 }
 
 export function findAdditionalInstructionDefinitionByCoding(

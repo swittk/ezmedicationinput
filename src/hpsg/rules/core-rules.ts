@@ -74,6 +74,7 @@ import {
   coordinationConnectorKind,
   ROUTE_BLOCKED_BY_FOLLOWING_PARTITIVE_HEADS,
   ROUTE_SITE_PREPOSITIONS,
+  ROUTE_GOVERNORS,
   SITE_ANCHORS,
   SITE_FILLERS
 } from "../lexical-classes";
@@ -544,13 +545,32 @@ function routeFromSitePrepositionPhrase(
 
 function routePhraseCandidates(phrase: string): string[] {
   const normalized = phrase.replace(/\s+/g, " ").trim();
-  if (!normalized) {
-    return [];
-  }
+  if (!normalized) return [];
   const withoutHyphen = normalized.replace(/-/g, " ");
-  return withoutHyphen === normalized
+  const candidates = withoutHyphen === normalized
     ? [normalized, `${normalized}.`]
     : [normalized, `${normalized}.`, withoutHyphen, `${withoutHyphen}.`];
+  const boundary = normalized.indexOf(" ");
+  if (boundary > 0 && ROUTE_GOVERNORS.has(normalized.slice(0, boundary)))
+    candidates.push(...routePhraseCandidates(normalized.slice(boundary + 1)));
+  return candidates;
+}
+
+/** Complete governed route boundary; the route lexical rule still owns its value. */
+export function governedRouteLexicalEnd(
+  tokens: readonly Token[], start: number, options?: ParseOptions, limit = tokens.length
+): number | undefined {
+  if (!tokens[start] || !ROUTE_GOVERNORS.has(normalizeTokenLower(tokens[start]))) return undefined;
+  let phrase = "";
+  let selectedEnd: number | undefined;
+  for (let end = start; end < Math.min(limit, start + 24); end += 1) {
+    const part = normalizeTokenLower(tokens[end]);
+    if (isPunctuation(part)) break;
+    phrase += (phrase ? " " : "") + part;
+    if (end > start && routePhraseCandidates(phrase).some(candidate =>
+        options?.routeMap?.[candidate] || DEFAULT_ROUTE_SYNONYMS[candidate])) selectedEnd = end + 1;
+  }
+  return selectedEnd;
 }
 
 export function fillerLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {

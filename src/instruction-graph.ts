@@ -3238,7 +3238,11 @@ function realizeInstructionGraphInternal(
     // use the requested language; otherwise compose their registered labels.
     const secondarySource = secondaryAdministration && !frame.args.some(argument => {
       const localized = localizedValue(argument.i18n, actionLocale);
-      return localized !== undefined && localized !== argument.text && localized !== argument.normalized;
+      // A measured Time already contains its selected anchor label beside
+      // the quantity; that composition alone does not request a new wording.
+      const measuredLabel = argument.role === AdviceArgumentRole.Time && argument.quantity &&
+        localized !== undefined && argument.text.includes(localized);
+      return localized !== undefined && localized !== argument.text && localized !== argument.normalized && !measuredLabel;
     });
     const sourceFaithful = !registeredAdviceWording && !editedPrimary && frame.modality === undefined && (
       options?.preferSourceText || secondarySource ||

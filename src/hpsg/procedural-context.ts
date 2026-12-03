@@ -346,7 +346,8 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     // graph has no scalar Amount daughter. The rate quantity is selected by HPSG.
     const undosedAction = definition && !definition.administrationDurationIntroducers?.length &&
       frame.args.length > 0 && !frame.args.some(argument =>
-        argument.role === AdviceArgumentRole.Amount || argument.role === AdviceArgumentRole.Site);
+        argument.role === AdviceArgumentRole.Amount && (argument.quantity || argument.conceptId) ||
+        argument.role === AdviceArgumentRole.Site);
     if (undosedAction && !procedural) {
       // A dose nominal can precede its verb in a fronted conditional. It is
       // still an administration daughter, not part of the condition/advice.
@@ -412,8 +413,11 @@ export function conditionalAdviceOwnerAt(context: HpsgClauseContext, index: numb
 
 /** Whether this existing action daughter is governed as conditional advice. */
 export function isConditionalAdviceFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {
+  // An unquantified registered style (such as sparingly) is advice; it does
+  // not prove a new dose. Typed scalar and qualitative Amounts keep that proof.
   if (frame.polarity !== AdvicePolarity.Negate &&
-      frame.args.some(argument => argument.role === AdviceArgumentRole.Amount) &&
+      frame.args.some(argument => argument.role === AdviceArgumentRole.Amount &&
+        (argument.quantity || argument.conceptId)) &&
       !hasMeasuredFirstAdministrationReference(frame)) return false;
   // A selected procedure's Site is its target, not a newly quantified
   // administration. Keep the conditional owner already selected above.

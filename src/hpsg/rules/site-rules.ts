@@ -570,10 +570,12 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     const previousRoutePhrase = previous && !context.state.consumed.has(previous.index)
       ? `${normalizeTokenLower(previous)} ${normalizeTokenLower(token)}`
       : undefined;
+    // The selected lexical abbreviation proves a Site even when the action
+    // parser retained the same source as an otherwise untyped object.
     if (
       siteCandidate &&
       (governorStart !== undefined ||
-        sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) !== "procedure") &&
+        sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd, true) !== "procedure") &&
       !(previousRoutePhrase && DEFAULT_ROUTE_SYNONYMS[previousRoutePhrase]) &&
       !shouldSuppressEyeSiteAbbreviation(context, start, lower, governorStart)
     ) {

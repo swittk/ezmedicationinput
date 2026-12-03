@@ -1413,13 +1413,13 @@ describe("shared prohibition duration with event-relative anchoring", () => {
         const action=actions.find(x=>x.predicate.lemma===lemma);
         expect(action?.polarity).toBe("negate");
         expect(action?.args).toEqual(expect.arrayContaining([
-          expect.objectContaining({role:AdviceArgumentRole.Duration,quantity:{value:30,unit:"min"}})
+          expect.objectContaining({role:AdviceArgumentRole.Duration,relation:AdviceRelation.For,quantity:{value:30,unit:"min"}})
         ]));
       }
       const spit=actions.find(x=>x.predicate.lemma==="spit");
-      expect(spit?.relation).toBe(AdviceRelation.After);
+      expect(spit?.relation).toBe(AdviceRelation.For);
       expect(spit?.args).toEqual(expect.arrayContaining([
-        expect.objectContaining({role:AdviceArgumentRole.Activity,text:expect.stringMatching(/placing.*tablet.*tongue/i)})
+        expect.objectContaining({role:AdviceArgumentRole.Activity,relation:AdviceRelation.After,text:expect.stringMatching(/placing.*tablet.*tongue/i)})
       ]));
       expect(result.meta.canonical.clauses[0].schedule?.duration).toBeUndefined();
     }

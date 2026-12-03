@@ -1499,3 +1499,40 @@ describe("prepared use with only an Immediate time", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("qualified first-administration follow-up measurements", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    "Take 2 tablets once, then take 1 tablet at least 1 week after the first dose",
+    "Take 2 tablets once, then take 1 tablet after the first dose at least 1 week",
+    "รับประทาน 2 เม็ด ครั้งเดียว แล้วรับประทานอีก 1 เม็ดหลังครั้งแรกอย่างน้อย 1 สัปดาห์"
+  ])("retains the complete bound on the secondary action: %s", source => {
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const initial = members[0];
+      expect(initial.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(initial.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(initial.schedule?.recurrence?.frequency).toBeUndefined();
+      const followUp = initial.syntax?.instructionGraph?.actions.find(action => action.args.some(argument =>
+        argument.conceptId === "after-first-administration"));
+      expect(followUp?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" }
+      }));
+      expect(followUp?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, conceptId: "after-first-administration",
+        quantity: { value: 1, unit: "wk", comparator: ">=" }
+      }));
+      expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }).totalUnits).toBe(2);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("at least 1 week");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("อย่างน้อย 1 สัปดาห์");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

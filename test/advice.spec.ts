@@ -2859,3 +2859,49 @@ describe("compiled doseless default directions", () => {
     expect(renderingCalls).toBe(1);
   });
 });
+
+
+describe("complete registered advice before generic action fallback", () => {
+  it.each(["use minimal", "use little at a time", "apply minimal"])(
+    "keeps the declared sparing qualifier beside the selected regimen: %s", tail => {
+      const source = "Apply 1 g daily; " + tail, parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+        expect(rows).toHaveLength(1);
+        expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+        expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        const qualifiers = rows[0].additionalInstruction?.filter(instruction =>
+          instruction.coding?.some(coding => coding.code === "420883007"));
+        expect(qualifiers).toHaveLength(1);
+        const normalized = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(normalized).toContain("Apply sparingly");
+        expect(normalized.toLowerCase()).not.toContain("use minimal");
+        expect(normalized.toLowerCase()).not.toContain("a time a small amount");
+        expect(course.instruction).toBe(source);
+      }
+    });
+
+  it.each(["1 g", "a small amount"])("retains the typed dose proof in a fronted condition: %s", amount => {
+    const source = "If rash, apply " + amount, parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].asNeededFor?.[0].coding?.[0].code).toBe("271807003");
+      if (amount === "1 g") expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+      else expect(rows[0].additionalInstruction?.some(instruction =>
+        instruction.coding?.some(coding => coding.code === "769398002"))).toBe(true);
+      expect(course.instruction).toBe(source);
+    }
+  });
+
+  it.each(["do not use minimal", "use minimal force", "if rash develops, use minimal"])(
+    "does not convert a negative, extended or conditional source to unqualified sparing advice: %s", tail => {
+      const source = "Apply 1 g daily; " + tail, parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+        expect(rows.some(row => row.additionalInstruction?.some(instruction =>
+          instruction.coding?.some(coding => coding.code === "420883007")))).toBe(false);
+        expect(course.instruction).toBe(source);
+      }
+    });
+});

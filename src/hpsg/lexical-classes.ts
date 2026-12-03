@@ -263,6 +263,7 @@ export function methodAuxiliaryVerbsForLocale(locale: string): ReadonlySet<strin
 export const COORDINATED_NOUN_METHOD_VERBS = setOf(source.coordinatedNounMethodVerbs);
 export const METHOD_NOUN_LEFT_CONTEXT = stringSetMap(source.methodNounLeftContext);
 export const PRODUCT_EXTERNAL_MODIFIERS = setOf(source.productExternalModifiers);
+export const ROUTE_GOVERNORS = setOf(source.routeGovernors);
 export const ROUTE_SITE_PREPOSITIONS = setOf(source.routeSitePrepositions);
 export const SITE_DISPLAY_FILLERS = SITE_FILLERS;
 export const SITE_MULTIPLICITY_WORDS = setOf(["both", "each", "bilateral"]);

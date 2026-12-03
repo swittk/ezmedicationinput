@@ -6972,11 +6972,24 @@ describe("typed dose-led events after procedural heads", () => {
       expect(importCanonicalCourse(input).stages[0].administrations[0].amounts ?? []).toHaveLength(0);
   });
 
-  it("keeps an opaque site argument complete across its nominal conjunction", () => {
-    const actions = parseInstructionActions("Clean the marked crease and 1 pump");
+  it("keeps an unresolved cleaning object complete across its nominal conjunction", () => {
+    const source = "Clean the marked crease and 1 pump";
+    const actions = parseInstructionActions(source);
     expect(actions).toHaveLength(1);
-    expect(actions[0].args).toContainEqual(expect.objectContaining({
-      role: AdviceArgumentRole.Site, text: "the marked crease and 1 pump" }));
+    // The complete unknown object has no selected anatomical or amount meaning.
+    // A cleaning predicate alone cannot supply either of those missing proofs.
+    expect(actions[0].args).toEqual([expect.objectContaining({
+      role: AdviceArgumentRole.Object, text: "the marked crease and 1 pump" })]);
+    expect(actions[0].args[0].coding).toBeUndefined();
+    expect(actions[0].args[0].quantity).toBeUndefined();
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].amounts ?? []).toEqual([]);
+      expect(course.stages[0].administrations[0].target).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source + ".");
+    }
   });
 
   it("keeps a numeric duration in its temporal argument", () => {
@@ -9345,14 +9358,32 @@ describe("selected exact amount before the first-dose anchor", () => {
     expect(parsed.fhir[0]?.timing?.repeat?.when).toContain("PCM");
   });
 
-  it("retains a previously unresolved lower bound as authored source", () => {
+  it("retains the understood lower bound without executing it as an exact follow-up date", () => {
     const source = "Take 2 tablets once. Take another 1 tablet at least 1 week after the first dose.";
-    const parsed = parseBatch(source);
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 };
     expect(parsed.input).toBe(source);
-    expect(parsed.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? [])
-      .some(action => action.args.some(arg => arg.conceptId === "after-first-administration" && arg.quantity)))
-      .toBe(false);
-    expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" })).toContain("at least 1 week");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      const followUp = members[0].syntax?.instructionGraph?.actions.find(action =>
+        action.args.some(arg => arg.conceptId === "after-first-administration"));
+      expect(followUp?.args).toContainEqual(expect.objectContaining({
+        role: "amount", quantity: { value: 1, unit: "tab" }
+      }));
+      expect(followUp?.args).toContainEqual(expect.objectContaining({
+        role: "time", conceptId: "after-first-administration", quantity: { value: 1, unit: "wk", comparator: ">=" }
+      }));
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(nextDueDoses(input, { ...query, from: "2027-01-08T00:00:00Z" })).toEqual([]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("at least 1 week");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 });
 

@@ -7,6 +7,9 @@ reviews:
   profile: "chill"
   request_changes_workflow: false
   path_filters:
+    - "!test/selected-ocular-abbreviation.spec.ts"
+    - "!test/positive-procedural-complements.spec.ts"
+    - "!test/governed-route-ownership.spec.ts"
     - "!test/selected-site-adjuncts.spec.ts"
     # Documentation and supporting material are excluded; every changed
     # production source and handwritten FHIR definition stays in the review.

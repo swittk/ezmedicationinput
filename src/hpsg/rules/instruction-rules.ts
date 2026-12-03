@@ -3,7 +3,7 @@ import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead, isNegatedEventL
 import { actionMatchAt, frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { parseAdditionalInstructions, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
+import { parseAdditionalInstructions, resolveRegisteredAdditionalInstruction, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -1165,13 +1165,19 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       isMedicationAdministrationMethod(firstBodyLower, context.options) && isScheduleLead(context, cursor + 1));
     const selectedFrame = firstBodyToken && getProceduralFrames(context).find(frame =>
       frame.span.start === firstBodyToken.sourceStart);
+    // A complete registered nominal takes precedence over generic Object/Time
+    // splitting. Bare method heads retain their existing administration owner.
+    const registeredAdvice = selectedFrame?.args.length
+      ? resolveRegisteredAdditionalInstruction(selectedFrame.sourceText, selectedFrame.span) : undefined;
     const adviceFrame = selectedFrame &&
-      (frameActionDefinition(selectedFrame, context.options)?.adviceClauseHead ||
+      (registeredAdvice || frameActionDefinition(selectedFrame, context.options)?.adviceClauseHead ||
         !headedTimingComplement && consumed.length > 0 && isMedicationAdministrationAdvice(selectedFrame, context.options) &&
         hasPrecedingMedicationAmount({ tokens: context.tokens, limit: start, options: context.options }, start))
       ? selectedFrame : undefined;
     if (adviceFrame) {
-      if (isProceduralInstructionFrame(context, adviceFrame)) return [];
+      if (registeredAdvice
+          ? sourceRangeAttachmentClass(context, adviceFrame.span.start, adviceFrame.span.end, true) === "procedure"
+          : isProceduralInstructionFrame(context, adviceFrame)) return [];
       const frame = adviceFrame;
       const tokens = frameTokens(context, frame);
       if (!tokens.length || tokens.some(token => context.state.consumed.has(token.index))) return [];
@@ -1180,7 +1186,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         tokens: [...consumed, ...tokens],
         synsem: {
           head: {},
-          valence: { instructions: [{
+          valence: { instructions: [registeredAdvice ?? {
             text: realizeInstructionAction(frame, "en") || frame.sourceText,
             frames: [frame]
           }] },
