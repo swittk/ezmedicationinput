@@ -4122,9 +4122,9 @@ function actionActivityForm(
 export function parseInstructionActionProgram(
   sourceText: string,
   baseOffset = 0,
-  options?: ParseOptions
+  options?: ParseOptions,
+  parts = lexInput(sourceText, options)
 ): InstructionActionProgram {
-  const parts = lexInput(sourceText, options);
   const frames: AdviceFrame[] = [];
   let opaqueSpans: CanonicalSourceSpan[] | undefined;
   let openOpaqueDirective: CanonicalSourceSpan | undefined;

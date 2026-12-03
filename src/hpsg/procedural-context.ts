@@ -68,11 +68,13 @@ function attachFrontedOpaqueConditions(
  * the HPSG context avoids independently parsing the same action program.
  */
 export function getProceduralActionProgram(
-  context: Pick<HpsgClauseContext, "state" | "options">
+  context: Pick<HpsgClauseContext, "state" | "options" | "rawTokens">
 ): ProceduralProgram {
   const cached = PROCEDURAL_FRAME_CACHE.get(context.state);
   if (cached) return cached;
-  const program: ProceduralProgram = parseInstructionActionProgram(context.state.input, 0, context.options);
+  const program: ProceduralProgram = parseInstructionActionProgram(
+    context.state.input, 0, context.options, context.rawTokens
+  );
   if (program.opaqueSpans) {
     const selected = attachFrontedOpaqueConditions(context, program.frames, program.opaqueSpans);
     if (selected) program.frontedConditionSpans = selected;
@@ -109,7 +111,7 @@ export function resolveOpaquePrnNominals(context: HpsgClauseContext): Procedural
 }
 
 export function getProceduralFrames(
-  context: Pick<HpsgClauseContext, "state" | "options">
+  context: Pick<HpsgClauseContext, "state" | "options" | "rawTokens">
 ): AdviceFrame[] {
   return getProceduralActionProgram(context).frames;
 }

@@ -14,7 +14,7 @@ import { licensesAdministrationDuration, resolveMedicationInstructionAction } fr
 import { Token, ParserState } from "../parser-state";
 import { shouldJoinAdjacentSourceTokens } from "../locale-detection";
 import { AdviceArgumentRole, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type MedicationInstructionActionDefinition } from "../types";
-import { LexKind } from "../lexer/token-types";
+import { LexKind, type LexToken } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
 import { FREQUENCY_NUMBER_WORDS, mapFrequencyAdverb, mapIntervalUnit } from "./timing-lexicon";
@@ -73,6 +73,8 @@ import { HpsgUnificationContext } from "./unification";
 export interface HpsgClauseContext {
   state: ParserState;
   tokens: Token[];
+  /** Completed lexical tokens for the same clause, before semantic annotation. */
+  rawTokens?: LexToken[];
   options?: ParseOptions;
   dateSpans: MedicationDateListMatch[];
   limit: number;

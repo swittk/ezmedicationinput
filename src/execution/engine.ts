@@ -3197,20 +3197,21 @@ function resolveAdministrationWindow(
       }
     }
   }
-  return {
+  const window: ResolvedAdministrationWindow = {
     administration,
     recurrenceOrigin: cadence.origin,
     clockOrigin: implicitWindow.clockOrigin,
     eligibleFrom,
     endExclusive,
     completionPoint,
-    ...(finiteCandidates !== undefined ? { finiteCandidates } : {}),
-    countEligibilityStart,
-    allowanceStart,
-    priorCount,
-    capClock: cadence.capClock,
-    ...(deferCount ? { completionPending: true } : {}),
   };
+  if (finiteCandidates !== undefined) window.finiteCandidates = finiteCandidates;
+  window.countEligibilityStart = countEligibilityStart;
+  window.allowanceStart = allowanceStart;
+  window.priorCount = priorCount;
+  window.capClock = cadence.capClock;
+  if (deferCount) window.completionPending = true;
+  return window;
 }
 /** Publish actual/known completion and wake only its explicit same-track
  * successors. Each edge is visited once; ordinary stages allocate no graph. */
@@ -3413,7 +3414,7 @@ function treatmentStepWindow(
   // backward/uncertain dependencies retain the unrestricted completion path.
   const queryEnd = (options as PhaseCountOptions | undefined)?.completionSearchEnd;
   const completionOptions = options && end && boundFiniteCompletion && (!queryEnd || end < queryEnd)
-    ? { ...options, completionSearchEnd: end } as PhaseCountOptions : options;
+    ? Object.assign({}, options, { completionSearchEnd: end }) as PhaseCountOptions : options;
   const capClock = repetitionWindow ? repetitionWindow.capClock
     : stageCalendarClock(course, index, start, anchor, timeZone, sourceClock, predecessorClock, previousEnd);
   const administrations: ResolvedAdministrationWindow[] = [];
@@ -4200,7 +4201,7 @@ function scheduleTreatmentRelativeCourse(
         const nominalEnd = effectiveEnd && originalRepeat && (collect || rollingUsage)
           ? new Date(effectiveEnd.getTime() - (getAdministrationOffsetMinutes(original) ?? 0) * 60000 - 1).toISOString()
           : undefined;
-        const execution: CanonicalAdministration = { ...original };
+        const execution: CanonicalAdministration = Object.assign({}, original);
         execution.phaseOrigin = undefined;
         execution.phaseStart = undefined;
         execution.phaseEnd = undefined;
@@ -4232,7 +4233,7 @@ function scheduleTreatmentRelativeCourse(
             from: eventQueryFrom && eventQueryFrom > effectiveFrom ? eventQueryFrom : effectiveFrom,
             end: earlierDate(effectiveEnd ?? null, eventQueryEnd ?? null) ?? undefined }
           : undefined;
-        const localOptions = { ...options } as PhaseCountOptions;
+        const localOptions = Object.assign({}, options) as PhaseCountOptions;
         localOptions.from = effectiveFrom;
         localOptions.orderedAt = member.recurrenceOrigin;
         localOptions.clockOrigin = member.clockOrigin;
@@ -4306,7 +4307,7 @@ function scheduleTreatmentRelativeCourse(
         // The resolved member already owns this exact source-prefix search.
         // A later query selects its suffix without re-spending the source count.
         const times = (!collect && !rollingUsage ? member.finiteCandidates : undefined) ??
-          nextDueDoses(execution, { ...localOptions, limit });
+          nextDueDoses(execution, Object.assign({}, localOptions, { limit }));
         // Register even an all-partial list so history can exhaust its quota.
         if (eventStatus) collect!(undefined, key, original, quota);
         let history = rollingUsage?.get(key), emitted = 0;
@@ -9863,7 +9864,7 @@ function calculateCourseTotalUnits(
   unitResult?: SupplyUnitResult
 ): TotalUnitsResult {
   if (!(options as PhaseCountOptions).quantityEstimation)
-    options = { ...options, quantityEstimation: true } as CanonicalSupplyOptions & PhaseCountOptions;
+    options = Object.assign({}, options, { quantityEstimation: true }) as CanonicalSupplyOptions & PhaseCountOptions;
   // Choice validation belongs to the complete group before local repetition.
   if (course.trackCycles?.length) course = selectedAlternativeCourse(course, options);
   if (course.trackCycles?.length) requireExecutableCourseContext(course, "calculating", options);
@@ -10143,14 +10144,14 @@ function calculateCourseTotalUnits(
       // A delayed member may open at or after the actual query cutoff.
       // Clip that empty nominal window before constructing local bounds.
       if (nominalEnd <= member.recurrenceOrigin.getTime()) continue;
-      const bounded: CanonicalAdministration = { ...dosage };
+      const bounded: CanonicalAdministration = Object.assign({}, dosage);
       bounded.phaseOrigin = undefined;
       bounded.phaseStart = undefined;
       bounded.phaseEnd = undefined;
       bounded.phaseOriginIssue = undefined;
       bounded.phasePredecessors = undefined;
-      bounded.schedule = { ...dosage.schedule };
-      const boundedRepeat: CanonicalRecurrence = { ...dosage.schedule.recurrence };
+      bounded.schedule = Object.assign({}, dosage.schedule);
+      const boundedRepeat: CanonicalRecurrence = Object.assign({}, dosage.schedule.recurrence);
       // The resolved plan already owns the cap. This local copy
       // clips accounting without changing the recurrence origin.
       boundedRepeat.courseLength = undefined;
@@ -10168,7 +10169,7 @@ function calculateCourseTotalUnits(
           (hasPeriodLimits(dosage) || getTimingOccurrenceCap(dosage.schedule?.recurrence))
         ? [] : undefined;
       const measuredUnit: SupplyUnitResult = {};
-      const memberOptions = { ...options } as CanonicalSupplyOptions & PhaseCountOptions & {
+      const memberOptions = Object.assign({}, options) as CanonicalSupplyOptions & PhaseCountOptions & {
         dosage: CanonicalAdministration;
       };
       memberOptions.dosage = bounded;

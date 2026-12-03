@@ -6,6 +6,7 @@ import { findMedicationDateListSpans } from "./date-interpretation";
 import { applyHpsgDefaultConstraints } from "./hpsg/defaults";
 import { buildTranslationPrimitiveElement, mergeI18nRecords } from "./fhir-translations";
 import { lexInput } from "./lexer/lex";
+import type { LexToken } from "./lexer/token-types";
 import { localeKeys } from "./localization";
 import { annotateLexTokens } from "./lexer/meaning";
 import {
@@ -533,16 +534,19 @@ function seedKnownSiteCoding(state: ParserState): void {
 
 function parseTypedClauseSign(
   state: ParserState,
-  tokens: Token[],
+  rawTokens: LexToken[],
   options: ParseOptions | undefined,
   project: boolean
 ) {
   return parseHpsgClause({
     state,
-    tokens,
+    tokens: state.tokens,
+    // An explicit empty locale remains eligible for the legacy inferred-locale
+    // procedural pass. The default and defined locale share lexical selection.
+    rawTokens: options?.locale === "" ? undefined : rawTokens,
     options,
     dateSpans: findMedicationDateListSpans(state.input, options),
-    limit: tokens.length,
+    limit: state.tokens.length,
     clinicalCache: {},
     deps: {
       addDayOfWeekList,
@@ -561,9 +565,9 @@ function parseTypedClauseSign(
 
 /** Raw typed analysis for grammar/treebank tests; no canonical or FHIR projection. */
 export function parseClauseSign(input: string, options?: ParseOptions) {
-  const tokens = tokenize(input, options);
-  const state = new ParserState(input, tokens, buildCustomSiteHints(options?.siteCodeMap));
-  return parseTypedClauseSign(state, tokens, options, false);
+  const rawTokens = lexInput(input, options);
+  const state = new ParserState(input, annotateLexTokens(rawTokens), buildCustomSiteHints(options?.siteCodeMap));
+  return parseTypedClauseSign(state, rawTokens, options, false);
 }
 
 export function parseClauseState(
@@ -571,10 +575,11 @@ export function parseClauseState(
   options?: ParseOptions,
   customSiteHints = buildCustomSiteHints(options?.siteCodeMap)
 ): ParserState {
-  const tokens = tokenize(input, options);
+  const rawTokens = lexInput(input, options);
+  const tokens = annotateLexTokens(rawTokens);
   const state = new ParserState(input, tokens, customSiteHints);
 
-  const sign = parseTypedClauseSign(state, tokens, options, true);
+  const sign = parseTypedClauseSign(state, rawTokens, options, true);
 
   applyHpsgDefaultConstraints(state, tokens, options, { setRoute });
   seedKnownRouteFromSurface(state);
