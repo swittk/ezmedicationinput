@@ -7767,6 +7767,24 @@ describe("review73ba mixed exclusion and member calendar scope", () => {
     }
   });
   it.each([
+    ["Sundays, 5/10 and 7/10/2027", ["sun"], ["2027-10-04", "2027-10-06", "2027-10-08"], 2],
+    ["5/10 and 7/10/2027", [], ["2027-10-03", "2027-10-04", "2027-10-06"], 3]
+  ] as const)("retains a contiguous exclusion list's explicit year: %s", (exclusion, weekdays, dueDays, total) => {
+    const source = "Take 1 tablet daily at 08:00 except " + exclusion;
+    const query = { orderedAt: "2027-10-01T00:00:00Z", from: "2027-10-03T00:00:00Z", timeZone: "UTC", limit: 3 };
+    for (const dosage of forms(source)) {
+      const before = structuredClone(dosage), course = importCanonicalCourse(dosage);
+      const admin = course.stages[0].administrations[0];
+      expect(admin.excludedWeekdays ?? []).toEqual([...weekdays]);
+      expect(admin.excludedDates).toEqual(["2027-10-05", "2027-10-07"]);
+      expect(nextDueDoses(dosage, query)).toEqual(dueDays.map(day => day + "T08:00:00+00:00"));
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 5, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: total, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(dosage).toEqual(before);
+    }
+  });
+  it.each([
     ["Fridays", "2026-12-04", "2026-12-05"]
   ])("applies the shared %s exclusion to each named site", (exclusion, held, clear) => {
     const source = `Instill 1 drop in both eyes at 08:00 and 20:00; omit the 1 drop doses in the left and right eyes on ${exclusion}`;

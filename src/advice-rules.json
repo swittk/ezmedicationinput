@@ -249,50 +249,12 @@
         "text": "Take with or after food",
         "thai": "รับประทานพร้อมหรือหลังอาหาร"
       },
-      "frames": [
-        {
-          "force": "instruction",
-          "predicate": {
-            "lemma": "take",
-            "semanticClass": "administration"
-          },
-          "relation": "with",
-          "args": [
-            {
-              "role": "meal_state",
-              "text": "food",
-              "conceptId": "food"
-            }
-          ]
-        }
-      ],
+      "frames": [],
       "matcher": {
-        "allOf": [
-          {
-            "frame": {
-              "predicateSemanticClasses": ["administration", "ingest"],
-              "relations": [
-                "with",
-                "after"
-              ],
-              "argConcepts": [
-                {
-                  "conceptIds": [
-                    "food",
-                    "meal"
-                  ],
-                  "role": "meal_state"
-                }
-              ]
-            }
-          },
-          {
-            "not": {
-              "frame": {
-                "polarity": "negate"
-              }
-            }
-          }
+        "normalizedTexts": [
+          "Take with or after food",
+          "With or after food",
+          "รับประทานพร้อมหรือหลังอาหาร"
         ]
       }
     },

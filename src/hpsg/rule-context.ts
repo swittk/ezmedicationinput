@@ -82,8 +82,10 @@ export interface HpsgClauseContext {
   clinicalCache: {
     /** Existing lexical matches requested early by instruction body lookahead. */
     quantityLookahead?: Map<number, HpsgSign[]>;
-    /** PRN daughters requested early by conditional target ownership. */
+    /** PRN daughters after final conditional-owner admission. */
     prnLookahead?: Map<number, HpsgSign[]>;
+    /** Nominal PRN daughters retained independently of final admission. */
+    prnNominalLookahead?: Map<number, HpsgSign[]>;
     /** Route ownership is shared by chart admission and adjacent lexical consumers. */
     routeLookahead?: Map<number, HpsgSign[]>;
     /** Product signs requested early by a competing instruction head. */

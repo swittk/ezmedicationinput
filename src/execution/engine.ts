@@ -705,6 +705,12 @@ function calendarScanLimit(
   const spanDays = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / 86400000));
   return Math.max(minimum, spanDays + 3);
 }
+/** An authored weekday owns a date inside a whole civil-week period. */
+function weekdayWholeWeekPeriod(repeat: CanonicalRecurrence, dayFiltered: boolean): number | undefined {
+  if (!dayFiltered || repeat.periodUnit !== DurationUnit.Day || !repeat.period) return undefined;
+  const weeks = repeat.period / 7;
+  return weeks > 0 && Number.isInteger(weeks) ? weeks : undefined;
+}
 function resolveDayFilteredSeriesRepeat(
   repeat: CanonicalRecurrence,
   enforceDayFilter: boolean
@@ -716,6 +722,10 @@ function resolveDayFilteredSeriesRepeat(
     return undefined;
   }
   switch (repeat.periodUnit) {
+    case DurationUnit.Day:
+      // A whole-week civil period uses the existing weekday selector even
+      // when no clock was supplied. Keep the authored recurrence unchanged.
+      return weekdayWholeWeekPeriod(repeat, enforceDayFilter) !== undefined ? repeat : undefined;
     case DurationUnit.Week:
     case DurationUnit.Month:
     case DurationUnit.Year:
@@ -6926,11 +6936,10 @@ function derivePriorCountFromHistory(
     orderedAt, from, timeZone, normalizedCount ?? 100000, dayFilter,
     enforceDayFilter, calendarDays, { clockOrigin, calendarEligibility });
   if (waking) return waking.length;
-  const elapsedOrigin = clockAnchoredElapsedOrigin(
-    repeat,
-    resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt,
-    timeZone
-  );
+  // The caller has already selected the later order/bounds origin, exactly
+  // as future interval enumeration does. Earlier bounds cannot spend slots
+  // on a different historical clock grid.
+  const elapsedOrigin = clockAnchoredElapsedOrigin(repeat, orderedAt, timeZone);
   if (elapsedOrigin) {
     return generateIntervalSeries(
       elapsedOrigin,
@@ -7519,7 +7528,7 @@ function isDayFilteredIntervalSupported(repeat: CanonicalRecurrence, enforceDayF
     repeat.periodUnit === "s" ||
     repeat.periodUnit === "min" ||
     repeat.periodUnit === "h" ||
-    repeat.periodUnit === "d" ||
+    (repeat.periodUnit === "d" && weekdayWholeWeekPeriod(repeat, enforceDayFilter) === undefined) ||
     (repeat.periodUnit === "wk" && repeat.period !== undefined && !Number.isInteger(repeat.period))
   );
 }
@@ -10415,6 +10424,12 @@ function clockCadenceEligible(
   dayFiltered: boolean
 ): boolean {
   if (!repeat.period || !repeat.periodUnit || (repeat.periodUnit === "d" && repeat.period <= 1)) return true;
+  const weekdayWeeks = weekdayWholeWeekPeriod(repeat, dayFiltered);
+  if (weekdayWeeks !== undefined) {
+    // Without a weekday, the ordinary order-anchored q7d grid stays intact.
+    const delta = getLocalDayNumber(day, timeZone) - getLocalDayNumber(anchor, timeZone);
+    return delta >= 0 && Math.floor(delta / 7) % weekdayWeeks === 0;
+  }
   if (repeat.periodUnit === "wk" && !dayFiltered) {
     const delta = getLocalDayNumber(day, timeZone) - getLocalDayNumber(anchor, timeZone);
     return delta >= 0 && delta % (7 * repeat.period) === 0;

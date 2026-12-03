@@ -2152,6 +2152,40 @@ describe("later counseling never changes an earlier selective withholding guard"
   );
 });
 
+describe("whole-week civil cadence with an authored weekday", () => {
+  it.each([
+    { name: "seven days and Monday", period: 7, periodUnit: FhirPeriodUnit.Day, weekday: true, clock: true,
+      dates: ["2026-01-12", "2026-01-19"], total: 2 },
+    { name: "fourteen days and Monday", period: 14, periodUnit: FhirPeriodUnit.Day, weekday: true, clock: true,
+      dates: ["2026-01-12", "2026-01-26"], total: 1 },
+    { name: "one week and Monday", period: 1, periodUnit: FhirPeriodUnit.Week, weekday: true, clock: true,
+      dates: ["2026-01-12", "2026-01-19"], total: 2 },
+    { name: "seven days and Monday without a clock", period: 7, periodUnit: FhirPeriodUnit.Day, weekday: true, clock: false,
+      dates: ["2026-01-12", "2026-01-19"], total: 2 },
+    { name: "seven days without a weekday", period: 7, periodUnit: FhirPeriodUnit.Day, weekday: false, clock: true,
+      dates: ["2026-01-06", "2026-01-13"], total: 2 }
+  ])("keeps the selected dates for $name", ({ period, periodUnit, weekday, clock, dates, total }) => {
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period, periodUnit,
+        ...(weekday ? { dayOfWeek: [FhirDayOfWeek.Monday] } : {}),
+        ...(clock ? { timeOfDay: ["09:00:00"] } : {}) } }
+    };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [JSON.parse(JSON.stringify(row))] }] };
+    const query = { orderedAt: "2026-01-06T00:00:00Z", from: "2026-01-06T00:00:00Z",
+      timeZone: "UTC", limit: 2 };
+    for (const input of [row, r6, importCanonicalCourse(row)]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const expected = dates.map(date => date + (clock ? "T09:00:00+00:00" : "T00:00:00+00:00"));
+      expect(nextDueDoses(input, query)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: total, unit: "tab" });
+      expect(course.stages[0].administrations[0].schedule?.recurrence).toMatchObject({ period, periodUnit });
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+});
+
 describe("elapsed intervals retain a single explicit clock as their phase anchor", () => {
   const start = "2026-11-02T00:00:00+07:00";
   const base = { orderedAt: start, from: start, timeZone: "Asia/Bangkok", limit: 40 };
@@ -2186,6 +2220,34 @@ describe("elapsed intervals retain a single explicit clock as their phase anchor
     const options = { ...base, from: "2026-11-03T00:00:00+07:00" };
     expect(nextDueDoses(dosage, options)).toEqual(["2026-11-03T08:00:00+07:00"]);
     expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
+  });
+
+  it.each([
+    { boundsStart: "2026-01-01T00:00:00Z", firstDay: "2026-01-03" },
+    { boundsStart: "2026-01-03T09:00:00Z", firstDay: "2026-01-04" }
+  ])("uses one elapsed count origin after order and bounds: $boundsStart", ({ boundsStart, firstDay }) => {
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { count: 2, period: 8, periodUnit: FhirPeriodUnit.Hour,
+        timeOfDay: ["08:00:00"], boundsPeriod: { start: boundsStart } } }
+    };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [JSON.parse(JSON.stringify(row))] }] };
+    const expected = [firstDay + "T08:00:00+00:00", firstDay + "T16:00:00+00:00"];
+    const query = { orderedAt: "2026-01-02T09:00:00Z", from: "2026-01-02T09:00:00Z",
+      timeZone: "UTC", limit: 4 };
+    for (const input of [row, r6, importCanonicalCourse(row)]) {
+      const saved = JSON.stringify(input);
+      expect(nextDueDoses(input, query)).toEqual(expected);
+      const opening = { ...query, from: firstDay + "T08:00:00Z" };
+      expect(nextDueDoses(input, opening)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...opening, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      const later = { ...query, from: firstDay + "T09:00:00Z" };
+      expect(nextDueDoses(input, later)).toEqual([expected[1]]);
+      expect(calculateTotalUnits({ dosage: input, ...later, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(JSON.stringify(input)).toBe(saved);
+    }
   });
 
   it("starts a new explicit-clock interval at each finite phase boundary", () => {

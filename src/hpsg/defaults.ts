@@ -525,7 +525,10 @@ function durationFollowsRecurrence(state: ParserState, start: number): boolean {
     duration: undefined, durationMax: undefined, durationUnit: undefined };
   if (!hasRecurringAdministrationSchedule(recurrence)) return false;
   return state.primaryClause.evidence.some(item => {
-    if (!item.scheduleFields?.length || !item.spans.length || item.spans.some(span => span.end > start)) return false;
+    // A weekday selector carries its own default weekly cadence; it locates
+    // the runs without independently making a licensed duration a course.
+    if (!item.scheduleFields?.length || item.scheduleFields.indexOf("dayOfWeek") >= 0 ||
+        !item.spans.length || item.spans.some(span => span.end > start)) return false;
     const contributed: CanonicalScheduleExpr = {};
     item.scheduleFields.forEach(<Field extends keyof CanonicalScheduleExpr>(field: Field) => {
       contributed[field] = recurrence[field];

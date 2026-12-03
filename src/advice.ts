@@ -2546,9 +2546,11 @@ export function resolveRegisteredAdditionalInstruction(
 ): ParsedAdditionalInstruction | undefined {
   // Templates describe stock actions. A caller-selected definition retains
   // its own predicate and arguments even when its surface completes stock advice.
-  if (!selectedAction || selectedAction !== getMedicationInstructionAction(selectedAction.code)) return undefined;
+  if (selectedAction && selectedAction !== getMedicationInstructionAction(selectedAction.code)) return undefined;
   const rule = REGISTERED_ADVICE_BY_TEXT.get(normalizeAdditionalInstructionKey(cleanFreeText(sourceText)));
-  return rule ? {
+  // A complete registered literal needs no synthetic action. A template still
+  // requires the selected stock head before it can supply predicate/arguments.
+  return rule && (selectedAction || !rule.frames.length) ? {
     text: rule.definition.text ?? sourceText,
     coding: cloneDefinitionCoding(rule.definition.coding, rule.definition.i18n),
     frames: instantiateTemplateFrames(rule.frames, sourceText, span)

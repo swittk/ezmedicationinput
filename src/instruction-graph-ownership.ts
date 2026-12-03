@@ -549,13 +549,6 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
           i18n = { ...i18n, ...currentTranslations };
           break;
         }
-      } else if (i18n) {
-        const defaults = codingFromSite(text)?.i18n;
-        for (const locale of Object.keys(i18n)) if (i18n[locale] !== defaults?.[locale]) {
-          if (i18n === arg.i18n) i18n = { ...i18n };
-          if (defaults?.[locale] !== undefined) i18n[locale] = defaults[locale];
-          else delete i18n[locale];
-        }
       }
       if (i18n !== arg.i18n) {
         changed = true;

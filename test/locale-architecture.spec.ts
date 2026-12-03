@@ -2,6 +2,7 @@ import { parseAdditionalInstructions } from "../src/advice";
 import { lexInput } from "../src/lexer/lex";
 import { LexKind } from "../src/lexer/token-types";
 import { parseClauseSign, parseClauseState } from "../src/parser";
+import { resolveCompoundMedicationMethod } from "../src/hpsg/method-lexicon";
 import { medicationGuardLeadLexeme } from "../src/medication-condition";
 import { containsCalendarExclusionCue, matchCalendarExclusion } from "../src/hpsg/rules/condition-rules";
 import { planBoundaries } from "../src/regimen/planner";
@@ -294,6 +295,49 @@ describe("locale-extensible language architecture", () => {
     const fallbackSuggest = getSuggestLocaleAdapter("unknown-locale");
     registerSuggestLocaleAdapter({ ...fallbackSuggest, locale: "xy" });
     expect(getSuggestLocaleAdapter("xy-XY").locale).toBe("xy");
+  });
+
+  it("uses a registered pack to license adjacent support and medication method tokens", () => {
+    const locale = "qj";
+    const english = getMedicationLexerLocalePack("en")!;
+    const original = getMedicationLexerLocalePack(locale);
+    const source = "useapply";
+    const provider: typeof english = {
+      locale,
+      joinedMethodAuxiliaries: ["use"],
+      apply(tokens, input) {
+        const token = tokens[0];
+        if (!token || input !== source) return english.apply(tokens, input);
+        return [
+          { ...token, original: "use", lower: "use", sourceText: "use", sourceEnd: 3, index: 0 },
+          { ...token, original: "apply", lower: "apply", sourceText: "apply", sourceStart: 3, index: 1 }
+        ];
+      }
+    };
+    const options = { locale: "qj-Clinic" };
+    try {
+      registerMedicationLexerLocalePack(provider);
+      const [lead, following] = lexInput(source, options);
+      expect([lead.index, following.index]).toEqual([0, 1]);
+      expect(resolveCompoundMedicationMethod(lead, following, options)?.code).toBe("apply");
+      expect(parseClauseSign(source, options)?.evidence).toContainEqual(expect.objectContaining({
+        rule: "hpsg.lex.method", tokenIndices: [0, 1]
+      }));
+      expect(parseInstructionActions(source, 0, options)[0]).toMatchObject({
+        predicate: { lemma: "apply" }, sourceText: source, span: { start: 0, end: source.length }
+      });
+      expect(resolveCompoundMedicationMethod(lead, following, { locale: "en" })).toBeUndefined();
+
+      const [spacedLead, spacedMethod] = lexInput("use apply", options);
+      expect(resolveCompoundMedicationMethod(spacedLead, spacedMethod, options)).toBeUndefined();
+
+      registerMedicationLexerLocalePack({ ...provider, joinedMethodAuxiliaries: [] });
+      expect(resolveCompoundMedicationMethod(lead, following, options)).toBeUndefined();
+    } finally {
+      registerMedicationLexerLocalePack(original ?? {
+        locale, apply: english.apply, joinedMethodAuxiliaries: []
+      });
+    }
   });
 
   it("joins adjacent source tokens only inside the same no-space locale script", () => {

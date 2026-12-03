@@ -350,6 +350,38 @@ describe("practical quantities with conventional clock and slash coordination", 
 
 
 describe("review65 quantity-wire numeric boundary ownership", () => {
+  it.each(["0.25 - 0.50 mg", "0.25-0.50mg", "0.25- 0.50mg", "0.25 -0.50mg"])(
+    "keeps the complete medication range after a clock in %s", amount => {
+      const source = "Take 1 mg at 08:00, " + amount + " at bedtime";
+      expect(lexInput(source).filter(token => token.kind === LexKind.NumberRange))
+        .toMatchObject([{ low: 0.25, high: 0.5 }]);
+      const parsed = parseClockRegressionSig(source);
+      for (const input of [parsed.meta.canonical.course!,
+        JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(2);
+        expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg" });
+        expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+        expect(members[1].amounts?.[0].range).toMatchObject({
+          low: { value: 0.25, unit: "mg" }, high: { value: 0.5, unit: "mg" }
+        });
+        expect(members[1].schedule?.recurrence?.anchors).toEqual(["HS"]);
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+  it("retains a genuine clock list without a medication range", () => {
+    const parsed = parseClockRegressionSig("Take 1 mg at 08:00, 20:00");
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg" });
+      expect(members[0].amounts?.[0].range).toBeUndefined();
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+    }
+  });
   it.each(["Take 1 tablet at 08.30, 12.30 /20.30", "Take 1 tablet at 08.30, 12.30 / 20.30"])
   ("preserves clock-list operands in %s", source => {
     const tokens = lexInput(source);

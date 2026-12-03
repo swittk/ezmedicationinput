@@ -8,6 +8,7 @@ import {
 } from "../src/index";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { parseClauseState } from "../src/parser";
+import { applyPrnReasonCoding, applyPrnReasonCodingAsync } from "../src/prn-reason-coding";
 import { parseInstructionActions } from "../src/instruction-action-parser";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension, sameBodySiteSpatialRelation } from "../src/body-site-spatial";
@@ -118,6 +119,46 @@ describe("typed dose and timing localization", () => {
     } finally { registerSigLocalization(original); }
     expect(projectCanonicalCourse(importCanonicalCourse(source)).fhirNext.step[0].component[0].doseAndRate?.[0].doseRange)
       .toEqual(range);
+  });
+
+  it.each([
+    { name: "scalar spray", amount: { doseQuantity: { value: 1, unit: "spray" } },
+      short: "1 spray (each nostril)", long: "1 spray (each nostril)", perTarget: true },
+    { name: "spray range", amount: { doseRange: {
+      low: { value: 1, unit: "spray" }, high: { value: 2, unit: "spray" }
+    } }, short: "1-2 spray (each nostril)", long: "1 to 2 sprays (each nostril)", perTarget: true },
+    { name: "metric total", amount: { doseQuantity: { value: 1, unit: "mg" } },
+      short: "1 mg", long: "1 mg", perTarget: false }
+  ])("retains native dose scope when the override declines a labelled $name", fixture => {
+    const doseAndRate = [{
+      type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] },
+      ...fixture.amount
+    }];
+    const source = wire({ doseAndRate, site: { concept: { text: "both nostrils" } } });
+    const saved = fresh(source);
+    const calls: Array<{ dose: unknown; scope: unknown }> = [];
+    for (const input of views(source)) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        const text = formatSig(input, style, { locale: "en", realizationMode: "normalized", i18n: {
+          formatDose: (dose, _style, scope) => { calls.push({ dose, scope }); return undefined; }
+        } });
+        expect(text).toContain("Ordered dose: " + fixture[style]);
+        expect(text.includes("each nostril")).toBe(fixture.perTarget);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].doseAndRate)
+        .toEqual(doseAndRate);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(calls).toHaveLength(8);
+    for (const call of calls) {
+      if (fixture.perTarget) expect(call.scope).toMatchObject({ targetCount: 2 });
+      else expect(call.scope).toBeUndefined();
+    }
+    const thai = formatSig(source, "long", { locale: "th", realizationMode: "normalized",
+      i18n: { formatDose: () => undefined } });
+    expect(thai.includes("รูจมูกข้างละ")).toBe(fixture.perTarget);
+    expect(source).toEqual(saved);
   });
 
   it.each([
@@ -343,6 +384,36 @@ describe("specific instruction sites and PRN reasons", () => {
     expect(realizeInstructionGraph(graph, "th")).toBe(expected);
     expect(realizeInstructionGraph(parseInstructionGraphExtension(source.step[0].component[0].extension)!, "th")).toBe(expected);
     for (const input of views(source)) expect(normalized(input, "th")).toContain(expected);
+  });
+
+  it.each([undefined, "ตาซ้ายตามคำแนะนำที่ให้ไว้"])(
+    "retains graph-only Site wording beside a matching structured site (override %s)", structuredTranslation => {
+    const graphTranslation = "ตาซ้ายตามแพทย์ระบุ";
+    const coding = { system: SNOMED, code: "1290031003", display: "Left eye" };
+    const graph: CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en", actions: [{
+      force: AdviceForce.Sequence, predicate: { lemma: "instill" }, span: { start: 0, end: 0 }, sourceText: "", args: [
+        { role: AdviceArgumentRole.Amount, text: "1 drop", quantity: { value: 1, unit: "drop" } },
+        { role: AdviceArgumentRole.Site, text: "left eye", normalized: "left eye", coding,
+          i18n: { th: graphTranslation } },
+        { role: AdviceArgumentRole.Manner, text: "slowly", normalized: "slowly",
+          i18n: { en: "slowly", th: "ช้าๆ" } }
+      ]
+    }] };
+    const source = wire({ doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      method: { text: "Instill" }, site: { concept: { text: "left eye", coding: [coding],
+        ...(structuredTranslation ? { _text: buildTranslationPrimitiveElement({ th: structuredTranslation }) } : {})
+      } }, extension: [buildInstructionGraphExtension(graph)!] });
+    const saved = fresh(source);
+    for (const input of views(source)) {
+      const before = JSON.stringify(input);
+      expect(normalized(input, "th")).toContain(structuredTranslation ?? graphTranslation);
+      const english = normalized(input).toLowerCase();
+      expect(english).toContain("1 drop");
+      expect(english).toContain("left eye");
+      expect(english).toContain("slowly");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(source).toEqual(saved);
   });
 
   it.each([
@@ -605,6 +676,50 @@ describe("reviewf0fd complete clinical wording", () => {
 });
 
 describe("retained authored clinical details", () => {
+  it("preserves a complete food alternative from fresh graphless coded advice", () => {
+    const instruction = { text: "Take with or after food",
+      coding: [{ system: SNOMED, code: "311504000", display: "With or after food" }] };
+    const source = wire({ ...oral, additionalInstruction: [instruction] }), before = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const english = formatSig(input, "long", { locale: "en", realizationMode }).toLowerCase();
+        expect(english.split("with or after food")).toHaveLength(2);
+        const thai = formatSig(input, "long", { locale: "th", realizationMode });
+        expect(thai.split("พร้อมหรือหลังอาหาร")).toHaveLength(2);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].additionalInstruction)
+        .toEqual([instruction]);
+    }
+    expect(JSON.stringify(source)).toBe(before);
+  });
+
+  it.each([
+    { text: undefined, translated: undefined, display: undefined, expected: "slowly" },
+    { text: "Slowly", translated: undefined, display: "Slowly", expected: "slowly" },
+    { text: "Swallow slowly with a full glass of water", translated: undefined, display: "Slowly",
+      expected: "swallow slowly with a full glass of water" },
+    { text: "Swallow slowly with a full glass of water", translated: "Swallow slowly with a full glass of warm water",
+      display: "Slowly", expected: "swallow slowly with a full glass of warm water" },
+    { text: undefined, translated: undefined, display: "Swallow slowly with a full glass of water",
+      expected: "swallow slowly with a full glass of water" }
+  ])("preserves effective English wording beside Slowly coding: $expected ($text, $display)", fixture => {
+    const instruction = { ...(fixture.text ? { text: fixture.text } : {}),
+      coding: [{ system: SNOMED, code: "419443000", ...(fixture.display ? { display: fixture.display } : {}) }],
+      ...(fixture.translated ? { _text: buildTranslationPrimitiveElement({ en: fixture.translated }) } : {})
+    };
+    const source = wire({ ...oral, additionalInstruction: [instruction] }), before = JSON.stringify(source);
+    for (const input of views(source)) {
+      for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const text = formatSig(input, "long", { locale: "en", realizationMode }).toLowerCase();
+        expect(text).toContain(fixture.expected);
+        expect(text.split(fixture.expected)).toHaveLength(2);
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].additionalInstruction)
+        .toEqual([instruction]);
+    }
+    expect(JSON.stringify(source)).toBe(before);
+  });
+
   it.each([
     [undefined, undefined, "ช้าๆ"],
     ["Slowly", undefined, "ช้าๆ"],
@@ -1118,6 +1233,122 @@ describe("composition F7 current-row source scope", () => {
 
 
 describe("composed PRN wording without coded anatomy", () => {
+  it.each([
+    { label: "complete Thai source", text: "คันบริเวณที่ทำเครื่องหมายไว้", translated: undefined,
+      codingTranslation: undefined, system: "urn:clinic:reasons", code: "ITCH", display: "Clinic itch",
+      expected: "คันบริเวณที่ทำเครื่องหมายไว้" },
+    { label: "complete Thai source beside a translated focus", text: "คันบริเวณที่ทำเครื่องหมายไว้", translated: undefined,
+      codingTranslation: "Clinic itch", system: "urn:clinic:reasons", code: "ITCH", display: "Clinic itch",
+      expected: "คันบริเวณที่ทำเครื่องหมายไว้" },
+    { label: "explicit complete English translation", text: "คันบริเวณที่ทำเครื่องหมายไว้", translated: "itching around the marked area",
+      codingTranslation: undefined, system: "urn:clinic:reasons", code: "ITCH", display: "Clinic itch",
+      expected: "itching around the marked area" },
+    { label: "code-only clinic reason", text: undefined, translated: undefined,
+      codingTranslation: undefined, system: "urn:clinic:reasons", code: "ITCH", display: "Clinic itch",
+      expected: "Clinic itch" },
+    { label: "matching complete stock reason", text: "ปวด", translated: undefined,
+      codingTranslation: undefined, system: SNOMED, code: "22253000", display: "Pain", expected: "Pain" }
+  ])("keeps the complete reason extent in an English preview: $label", fixture => {
+    const reason = { ...(fixture.text ? { text: fixture.text } : {}),
+      coding: [{ system: fixture.system, code: fixture.code, display: fixture.display,
+        ...(fixture.codingTranslation ? { _display: buildTranslationPrimitiveElement({ en: fixture.codingTranslation }) } : {}) }],
+      ...(fixture.translated ? { _text: buildTranslationPrimitiveElement({ en: fixture.translated }) } : {})
+    };
+    const source = wire({ ...oral, asNeeded: true, asNeededFor: [reason] }), saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        const text = normalized(input, "en", style).toLowerCase();
+        expect(text).toContain(fixture.expected.toLowerCase());
+        expect(text.split(fixture.expected.toLowerCase())).toHaveLength(2);
+        if (fixture.text && fixture.expected !== fixture.display)
+          expect(text).not.toContain(fixture.display.toLowerCase());
+      }
+      const retained = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].asNeededFor;
+      expect(retained).toEqual([reason]);
+      expect(retained![0].coding![0].code).toBe(fixture.code);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+
+  it.each([
+    { label: "clinic namespace", system: "urn:clinic:reasons", code: "ITCH", phrase: "itch at treated crease" },
+    { label: "clinic label on a stock code", system: SNOMED, code: "418363000", phrase: "itch at treated crease" },
+    { label: "clinic focus beside recognized anatomy", system: "urn:clinic:reasons", code: "ITCH", phrase: "itch around the left knee" }
+  ])("preserves caller focus metadata and the complete location for $label", async fixture => {
+    const phrase = fixture.phrase;
+    const selected = { text: "itch", i18n: { th: "อาการคันของคลินิก" },
+      coding: { system: fixture.system, code: fixture.code, display: "Clinic itch",
+        _display: { ...buildTranslationPrimitiveElement({ th: "คันของคลินิก" }), id: "clinic-focus-label" },
+        i18n: { en: "Clinic itch", th: "คันของคลินิก" } }
+    };
+    const options: ParseOptions = { locale: "en", prnReasonMap: { itch: selected } };
+    const savedSelection = JSON.stringify(selected);
+    for (const parse of [parseSig, parseSigAsync]) for (const suffix of ["", " or nausea"]) {
+      const parsed = await parse("1 tab po prn " + phrase + suffix, options);
+      const prn = parsed.meta.canonical.clauses[0].prn!;
+      const nativeReason = prn.reasons?.find(reason => reason.text === phrase) ?? prn.reason;
+      expect(nativeReason?.text).toBe(phrase);
+      expect(nativeReason?.coding).toMatchObject(selected.coding);
+      expect(nativeReason?.i18n).toBeUndefined();
+      const reason = parsed.fhir[0].asNeededFor!.find(reason => reason.text === phrase)!;
+      expect(reason.text).toBe(phrase);
+      expect(reason.coding![0]).toMatchObject({
+        code: fixture.code, system: fixture.system, display: "Clinic itch", _display: { id: "clinic-focus-label" }
+      });
+      expect(reason.coding![0].code).not.toContain(":363698007=");
+      expect(getPrimitiveTranslation(reason.coding![0]._display, "en")).toBe("Clinic itch");
+      expect(getPrimitiveTranslation(reason.coding![0]._display, "th")).toBe("คันของคลินิก");
+      expect(getPrimitiveTranslation(reason._text, "en")).toBeUndefined();
+      expect(getPrimitiveTranslation(reason._text, "th")).toBeUndefined();
+      const graphless = wire({ ...oral, asNeeded: true,
+        asNeededFor: fresh(parsed.fhirNext.step[0].component[0].asNeededFor!) });
+      const saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, ...views(graphless)]) {
+        const before = JSON.stringify(input);
+        for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
+          const text = normalized(input, locale, style);
+          expect(text).toContain(phrase);
+          expect(text.split(phrase)).toHaveLength(2);
+        }
+        const retained = projectCanonicalCourse(importCanonicalCourse(input), {
+          locale: "en"
+        }).fhirNext.step[0].component[0].asNeededFor!.find(item => item.text === phrase);
+        expect(retained).toEqual(reason);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+    }
+    expect(JSON.stringify(selected)).toBe(savedSelection);
+  });
+
+  it.each(["PRN map", "symptom map", "selection", "resolver"] as const)(
+    "retains caller Coding provenance on the primary request path from %s", async provider => {
+      const phrase = "itch at treated crease", source = "1 tab po prn " + phrase;
+      const selected = { text: "itch", coding: { system: SNOMED, code: "418363000", display: "Clinic itch",
+        _display: { ...buildTranslationPrimitiveElement({ th: "คันของคลินิก" }), id: "clinic-focus-label" },
+        i18n: { en: "Clinic itch", th: "คันของคลินิก" } } };
+      const options: ParseOptions = provider === "PRN map" ? { prnReasonMap: { itch: selected } }
+        : provider === "symptom map" ? { symptomMap: { itch: selected } }
+        : provider === "selection" ? { prnReasonSelections: { text: phrase, resolution: selected } }
+        : { prnReasonResolvers: () => selected };
+      const saved = JSON.stringify(selected);
+      for (const apply of [applyPrnReasonCoding, applyPrnReasonCodingAsync]) {
+        const state = parseClauseState(source);
+        expect(state.prnReasonLookupRequest?.text).toBe(phrase);
+        // Exercise the retained single-request entry with the same grammar-owned
+        // request; the public single/coordinated inputs above cover request lists.
+        state.prnReasonLookupRequests = [];
+        state.asNeededReasons = undefined;
+        await apply(state, options);
+        expect(state.primaryClause.prn?.reason).toMatchObject({ text: phrase, coding: selected.coding });
+        expect(state.primaryClause.prn?.reason?.i18n).toBeUndefined();
+      }
+      expect(JSON.stringify(selected)).toBe(saved);
+    }
+  );
+
   it.each([
     ["รับประทาน 1 เม็ด ทุก 6 ชั่วโมง เมื่อปวดที่เข่าซ้าย", "ปวดที่เข่าซ้าย", "22253000"],
     ["รับประทาน 1 เม็ด เมื่อปวดรอบเข่าซ้าย", "ปวดรอบเข่าซ้าย", "22253000"],

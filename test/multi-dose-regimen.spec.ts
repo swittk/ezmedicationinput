@@ -3195,6 +3195,29 @@ describe("round60 typed meaning and interchange ownership", () => {
     });
   });
 
+  it.each(["nominal-first", "final-first"] as const)(
+    "keeps nominal PRN boundary evidence separate from conditional-advice admission: %s", async order => {
+    const [{ conditionalAdviceOwnerAt }, { prnAt, prnEndsBeforeMaximum, prnLexicalRule }] = await Promise.all([
+      import("../src/hpsg/procedural-context"),
+      import("../src/hpsg/rules/prn-rules")
+    ]);
+    const source = "Take 1 tablet daily. If nausea, contact the doctor, maximum 2 doses per day.";
+    const tokens = tokenize(source);
+    const context: HpsgClauseContext = { state: new ParserState(source, tokens), tokens,
+      limit: tokens.length, dateSpans: [], clinicalCache: {}, deps: {} as HpsgClauseContext["deps"] };
+    const start = tokens.findIndex(token => token.lower === "if");
+    const maximum = tokens.find(token => token.lower === "maximum")!;
+    const nominalBoundary = () => prnEndsBeforeMaximum(context, start, maximum.sourceStart);
+    if (order === "nominal-first") expect(nominalBoundary()).toBe(true);
+    else expect(prnAt(context, start)).toEqual([]);
+
+    expect(conditionalAdviceOwnerAt(context, start)?.span.start).toBe(source.indexOf("contact"));
+    expect(nominalBoundary()).toBe(true);
+    expect(prnAt(context, start)).toEqual([]);
+    expect(prnLexicalRule().match(context, start)).toEqual([]);
+    expect(nominalBoundary()).toBe(true);
+  });
+
   it.each(["8.30", "08:30", "8 AM"])("keeps an UNTIL next-day clock as an end complement: %s", clock => {
     return import("../src/hpsg/rule-context").then(({ nextDayOnsetAt, isEndBoundDaypartAt }) => {
       for (const lead of ["until", "by"]) {

@@ -5218,6 +5218,30 @@ describe("round67 review timing and graph preservation", () => {
     expect(row).toEqual(before);
   });
 
+  it.each(["dilute", "mix", "dissolve"].flatMap(action =>
+    ["coding", "authored", "translated"].map(wording => ({ action, wording }))))(
+    "retains supplied argument wording before the Coding fallback: $action ($wording)", ({ action, wording }) => {
+    const coding = { system: "urn:clinic:materials", code: "water", display: "Water" };
+    const expected = wording === "authored" ? "sterile water" : wording === "translated" ? "sterile diluent" : "water";
+    const frame: AdviceFrame = { force: AdviceForce.Sequence, predicate: { lemma: action },
+      span: { start: 0, end: 0 }, sourceText: "", relation: AdviceRelation.With, args: [{
+        role: AdviceArgumentRole.Substance, relation: AdviceRelation.With, coding,
+        text: wording === "authored" ? "sterile water" : "",
+        ...(wording === "translated" ? { i18n: { en: "sterile diluent" } } : {})
+      }] };
+    const row: FhirDosage = { extension: [graphMarker(frame)] };
+    const before = fresh(row);
+    expect(parseInstructionGraphExtension(row.extension)?.actions[0].args[0].coding).toEqual(coding);
+    for (const input of savedViews(row)) {
+      const snapshot = JSON.stringify(input);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(text).toContain(action);
+      expect(text).toContain("with " + expected);
+      expect(JSON.stringify(input)).toBe(snapshot);
+    }
+    expect(row).toEqual(before);
+  });
+
   it.each(["quantity", "named", "partial"] as const)("renders an additional mixing material once: %s", variant => {
     const frame = fresh(parseInstructionActions("Mix the medication with water")[0]);
     frame.sourceText = "";

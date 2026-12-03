@@ -1,4 +1,4 @@
-import { isNegatedEventComplement } from "../src/event-timing-expression";
+import { isNegatedEventComplement, isNegatedEventListSeparator } from "../src/event-timing-expression";
 import { parseInstructionTokenSegments } from "../src/clause-tail-grammar";
 import { lexInput } from "../src/lexer/lex";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
@@ -2626,6 +2626,50 @@ describe("coordinated instruction source coordinates", () => {
 
 
 describe("negated meal compound ownership boundaries", () => {
+  const options: ParseOptions = { instructionConceptMap: {
+    "recovery meal": { code: "clinic-recovery-meal", role: AdviceArgumentRole.MealState, display: "recovery meal" }
+  } };
+
+  it.each([
+    ["breakfast, a recovery meal", "meal"],
+    ["a recovery meal, breakfast", "breakfast"]
+  ] as const)("retains caller meal-state scope in both list positions: %s", (list, lastWord) => {
+    const source = "Take 1 tablet daily without " + list;
+    const tokens = lexInput(source, options);
+    const separator = tokens.findIndex(token => token.original === ",");
+    const last = tokens.findIndex(token => token.original === lastWord);
+    const consumed = new Set([tokens.find(token => token.original === "recovery")!.index]);
+    expect(isNegatedEventListSeparator(tokens, separator, undefined, options, source)).toBe(true);
+    expect(isNegatedEventComplement(tokens, last, undefined, options, source)).toBe(true);
+    expect(isNegatedEventComplement(tokens, last, consumed, options, source)).toBe(false);
+
+    const parsed = parsePublicSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(course.instruction).toBe(source);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toMatch(/without[^.]*breakfast/iu);
+      expect(preview).toMatch(/without[^.]*recovery meal/iu);
+    }
+  });
+
+  it("respects a caller reclassification of a stock meal compound", () => {
+    const source = "without a light meal";
+    const override: ParseOptions = { instructionConceptMap: {
+      "light meal": { code: "clinic-light-meal", role: AdviceArgumentRole.Substance, display: "light meal" }
+    } };
+    const tokens = lexInput(source);
+    const last = tokens.findIndex(token => token.original === "meal");
+    expect(isNegatedEventComplement(tokens, last)).toBe(true);
+    expect(isNegatedEventComplement(tokens, last, undefined, override, source)).toBe(false);
+  });
+
   it.each(["light", "meal", "breakfast"])("does not inherit through consumed %s", consumed => {
     const tokens = lexInput("without breakfast or a light meal");
     const last = tokens.findIndex(token => token.original === "meal");
@@ -2655,13 +2699,59 @@ describe("meal advice predicate identity family", () => {
     expect(rows[0].text.toLowerCase()).toContain("avoid");
   });
   it.each([
-    ["with", "311504000"], ["after", "225758001"], ["before", "311500009"]
+    ["with", undefined], ["after", "225758001"], ["before", "311500009"]
   ])("retains affirmative administration %s food", (relation, code) => {
     for (const verb of ["", "Take ", "Swallow "]) {
       const source = verb + relation + " food";
       const rows = parseAdditionalInstructions(source, { start: 0, end: source.length });
       expect(rows[0].coding?.code).toBe(code);
       expect(["administration", "ingest"]).toContain(rows[0].frames[0].predicate.semanticClass);
+      if (relation === "with") {
+        expect(rows[0].frames[0].relation).toBe(AdviceRelation.With);
+        expect(rows[0].text.toLowerCase()).not.toContain("or after");
+        expect(matchComposedAdviceCodings(rows[0].frames).map(definition => definition.coding?.code))
+          .not.toContain("311504000");
+      }
+    }
+  });
+  it.each(["Take with or after food", "With or after food", "รับประทานพร้อมหรือหลังอาหาร"])(
+    "retains the complete registered alternative %s without a one-WITH template", source => {
+      const rows = parseAdditionalInstructions(source, { start: 0, end: source.length });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].coding?.code).toBe("311504000");
+      // The parser may retain a frame from the complete authored phrase;
+      // the Coding recovery template itself must never invent one WITH frame.
+      expect(rows[0].frames.every(frame => frame.sourceText === source)).toBe(true);
+      expect(["Take with or after food", source]).toContain(rows[0].text);
+      expect(buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "311504000", source)).toEqual([]);
+      const parsed = parsePublicSig("Take 1 tablet daily. " + source);
+      for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+        const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+        expect(english).toContain("with or after food");
+        expect(english.split("with or after food")).toHaveLength(2);
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(thai).toContain("พร้อมหรือหลังอาหาร");
+        expect(thai.split("พร้อมหรือหลังอาหาร")).toHaveLength(2);
+      }
+    }
+  );
+  it("does not equate separate WITH and AFTER directions with an alternative", () => {
+    const frames = ["Swallow with food", "Swallow after food"].flatMap(source =>
+      parseAdditionalInstructions(source, { start: 0, end: source.length }).flatMap(row => row.frames));
+    expect(frames).toHaveLength(2);
+    expect(matchComposedAdviceCodings(frames).map(definition => definition.coding?.code))
+      .not.toContain("311504000");
+  });
+  it("retains the dose, daily cadence and single food relation in an ordinary administration", () => {
+    const parsed = parsePublicSig("Swallow 1 tablet with food daily");
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause.dose?.value).toBe(1);
+    expect(clause.schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(clause.additionalInstructions?.map(row => row.coding?.code) ?? []).not.toContain("311504000");
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(text).toMatch(/with (?:food|meals)/u);
+      expect(text).not.toContain("or after");
     }
   });
   it("keeps an independently meal-relative activity as activity", () => {

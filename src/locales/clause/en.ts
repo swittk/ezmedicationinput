@@ -16,7 +16,7 @@ import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type L
 import { appendClinicalConditionText, type SigLongContext, type SigDoseScope } from "../../i18n";
 import { getLocalizedCanonicalPrnReasonText, resolveLocatedPrnWording } from "../../prn";
 
-import { findAdditionalInstructionDefinitionByCoding } from "../../advice";
+import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../../advice";
 import { getPrimitiveTranslation } from "../../fhir-translations";
 import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
@@ -1517,8 +1517,15 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
 
 function formatAdditionalInstruction(instruction: CanonicalAdditionalInstructionExpr, verb: string): string | undefined {
   let text: string | undefined;
-  if (instruction.coding?.code === SLOWLY_QUALIFIER_CODE) text = verb ? `${verb} slowly` : "Slowly";
-  else if (!instruction.i18n?.en && isEmptyStomachInstruction(instruction)) text = "On an empty stomach";
+  if (instruction.coding?.code === SLOWLY_QUALIFIER_CODE) {
+    const definition = findAdditionalInstructionDefinitionByCoding(
+      instruction.coding.system ?? "http://snomed.info/sct", instruction.coding.code
+    );
+    const authored = instruction.i18n?.en ?? instruction.text ?? instruction.coding.display;
+    text = definition && isStockAdditionalInstructionWording(authored, definition)
+      ? verb ? `${verb} slowly` : "Slowly"
+      : authored;
+  } else if (!instruction.i18n?.en && isEmptyStomachInstruction(instruction)) text = "On an empty stomach";
   else text = instruction.i18n?.en ?? instruction.text ?? instruction.coding?.display ?? (
     instruction.coding?.code ? findAdditionalInstructionDefinitionByCoding(
       instruction.coding.system ?? "http://snomed.info/sct", instruction.coding.code

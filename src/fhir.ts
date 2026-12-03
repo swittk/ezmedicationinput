@@ -41,7 +41,7 @@ import {
 import { buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
-import { joinCanonicalPrnReasonTexts } from "./prn";
+import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts } from "./prn";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
@@ -1658,7 +1658,7 @@ export function serializeCanonicalContext(
           concept.text = reason.text;
         }
         const reasonTextElement = options?.includeTranslationExtensions
-          ? buildTranslationPrimitiveElement(reason.i18n ?? reason.coding?.i18n)
+          ? buildTranslationPrimitiveElement(reason.i18n ?? getPrnReasonTextFallbackI18n(reason))
           : undefined;
         if (reasonTextElement) {
           concept._text = reasonTextElement;

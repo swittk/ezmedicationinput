@@ -77,6 +77,27 @@ export function getPreferredCanonicalPrnReasonText(
   return coordinated ? joinCanonicalPrnReasonTexts(reasons, conjunction) : direct;
 }
 
+/** A Coding label describes its focus, not an independently authored
+ * complete reason. Only the same complete display/stock label can provide
+ * fallback wording or translation. */
+function prnReasonCodingCoversText(reason: CanonicalPrnReasonExpr): boolean {
+  const coding = reason.coding;
+  if (!coding) return false;
+  const text = reason.text?.trim();
+  if (!text || coding.display && normalizeSymptomKey(text) === normalizeSymptomKey(coding.display))
+    return true;
+  const definition = resolveSymptomDefinition(text);
+  return Boolean(definition?.coding?.code && definition.coding.code === coding.code &&
+    codingSystemWithSnomedDefault(definition.coding) === codingSystemWithSnomedDefault(coding));
+}
+
+export function getPrnReasonTextFallbackI18n(
+  reason: CanonicalPrnReasonExpr
+): Record<string, string> | undefined {
+  const i18n = reason.coding?.i18n;
+  return i18n && prnReasonCodingCoversText(reason) ? i18n : undefined;
+}
+
 export function getLocalizedCanonicalPrnReasonText(
   reason: CanonicalPrnReasonExpr | undefined,
   reasons: CanonicalPrnReasonExpr[] | undefined,
@@ -87,12 +108,14 @@ export function getLocalizedCanonicalPrnReasonText(
   const targetLocale = baseLanguageTag(locale) ?? locale.toLowerCase();
   const localized = (item: CanonicalPrnReasonExpr | undefined): string | undefined => {
     if (!item) return undefined;
-    const translated = localizedValue(item.i18n, locale) ?? localizedValue(item.coding?.i18n, locale);
+    const translated = localizedValue(item.i18n, locale) ??
+      localizedValue(getPrnReasonTextFallbackI18n(item), locale);
     if (translated) return translated;
     const text = item.text?.trim();
     if (text && inferMedicationLocale(text, "en") === targetLocale) return text;
     const display = item.coding?.display?.trim();
-    if (display) return getInstructionActionLocaleAdapter(locale).fallbackConceptDisplay?.(display) ?? display;
+    if (display && prnReasonCodingCoversText(item))
+      return getInstructionActionLocaleAdapter(locale).fallbackConceptDisplay?.(display) ?? display;
     return text;
   };
   const list = reasons?.length ? reasons : reason ? [reason] : [];

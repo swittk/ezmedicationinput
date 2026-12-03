@@ -788,6 +788,29 @@ describe("registered completion defaults for unfinished input", () => {
     } finally { registerSuggestLocaleAdapter(original); }
   });
 
+  it("completes an authored Thai action display and respects registered display transforms", () => {
+    const original = getSuggestLocaleAdapter("th");
+    const display = "ล้างสายสวน";
+    const options = { locale: "th", limit: 5, instructionActionMap: {
+      "irrigate-catheter": { code: "irrigate-catheter", semanticClass: "administration" as const,
+        display, procedural: false, acceptsAmount: true, definesDose: true }
+    } };
+    const before = structuredClone(options);
+    try {
+      expect(suggestSig("ล้างสาย", options)).toContain(display);
+      registerSuggestLocaleAdapter({
+        ...original,
+        actionDisplay: (surface, custom) => custom && surface === display ? "ล้างสายตามคลินิก" : undefined
+      });
+      const transformed = suggestSig("ล้างสาย", options);
+      expect(transformed).toContain("ล้างสายตามคลินิก");
+      expect(transformed).not.toContain(display);
+      registerSuggestLocaleAdapter({ ...original, actionDisplay: () => undefined });
+      expect(suggestSig("ล้างสาย", options)).not.toContain(display);
+      expect(options).toStrictEqual(before);
+    } finally { registerSuggestLocaleAdapter(original); }
+  });
+
   it("supplies the stock English display hook for a legacy replacement while honoring explicit overrides", () => {
     const original = getSuggestLocaleAdapter("en");
     const { actionDisplay: _display, ...replacement } = original;

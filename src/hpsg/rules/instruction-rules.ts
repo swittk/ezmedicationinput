@@ -242,12 +242,18 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       const tokens = context.tokens.filter(token =>
         opaque.start <= token.sourceStart && token.sourceEnd <= opaque.end);
       if (tokens.some(token => context.state.consumed.has(token.index))) return [];
+      const registered = resolveRegisteredAdditionalInstruction(
+        opaque.text, opaque, actionMatchAt(context.tokens, frameStart, context.options)?.definition);
       return [lexicalSign({
         type: "instruction-sign", rule: "hpsg.lex.patientInstruction.procedure",
         lexicalCategory: "instruction",
         tokens: frameStart > start ? [...context.tokens.slice(start, frameStart), ...tokens] : tokens,
         synsem: {
-          head: {}, valence: { instructions: [{ text: opaque.text, frames: [] }] },
+          head: {}, valence: { instructions: [registered ? {
+            ...registered,
+            evidence: [{ rule: "hpsg.lex.patientInstruction.procedure", lexicalCategory: "instruction",
+              spans: [{ ...opaque }] }]
+          } : { text: opaque.text, frames: [] }] },
           cont: { clauseKind: "administration" }
         },
         score: 18 + tokens.length
@@ -559,7 +565,8 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         head: {},
         // Retain the selected primary occurrence, including its exact nominal,
         // instead of reconstructing an independent default Take instruction.
-        valence: qualifiedChoice?.alternative ? { instructions: [{ text }] } : selectedNominal ? { instructions: [{
+        valence: qualifiedChoice?.alternative
+          ? { instructions: [qualifiedChoice.registeredInstruction ?? { text }] } : selectedNominal ? { instructions: [{
           text: realizeInstructionAction(selectedNominal, "en") || selectedNominal.sourceText,
           frames: [selectedNominal],
           evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
@@ -585,7 +592,7 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
 function isInstructionSeparator(context: HpsgClauseContext, index: number): boolean {
   const token = context.tokens[index];
   return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()) &&
-    !isNegatedEventListSeparator(context.tokens, index, context.state.consumed));
+    !isNegatedEventListSeparator(context.tokens, index, context.state.consumed, context.options, context.state.input));
 }
 
 /** A still-unowned lexical body after a medication amount remains source,

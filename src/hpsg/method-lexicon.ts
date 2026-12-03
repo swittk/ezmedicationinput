@@ -10,6 +10,7 @@ import {
   RouteCode
 } from "../types";
 import { clonePrimitiveElement } from "../fhir-translations";
+import { getJoinedMedicationMethodLocales } from "../lexer/locale";
 import { type LexToken } from "../lexer/token-types";
 import { baseLanguageTag } from "../localization";
 import { inferMedicationLocale } from "../locale-detection";
@@ -19,15 +20,6 @@ export type MethodAction = string;
 
 const PRODUCT_METHOD_REALIZATIONS = lexicalSource.productMethodRealizations as
   Record<string, Partial<Record<string, Record<string, string>>>>;
-const JOINED_METHOD_AUXILIARIES = lexicalSource.joinedMethodAuxiliariesByLocale as Record<string, readonly string[]>;
-const JOINED_METHOD_LOCALES_BY_LEAD = new Map<string, Set<string>>();
-for (const locale of Object.keys(JOINED_METHOD_AUXILIARIES)) {
-  for (const lead of JOINED_METHOD_AUXILIARIES[locale]) {
-    let locales = JOINED_METHOD_LOCALES_BY_LEAD.get(lead);
-    if (!locales) JOINED_METHOD_LOCALES_BY_LEAD.set(lead, locales = new Set());
-    locales.add(locale);
-  }
-}
 
 function cloneMethodCoding(coding: FhirCoding | undefined): FhirCoding | undefined {
   if (!coding?.code) return undefined;
@@ -95,7 +87,7 @@ export function resolveCompoundMedicationMethod(
     resolveMedicationAdministrationMethod(leadSurface, options)?.supportVerb;
   if (!product) {
     if (lead.sourceEnd !== following.sourceStart) return undefined;
-    const locales = JOINED_METHOD_LOCALES_BY_LEAD.get(leadSurface);
+    const locales = getJoinedMedicationMethodLocales(leadSurface);
     if (!locales) return undefined;
     const locale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(lead.original, "en");
     if (!locales.has(locale)) return undefined;

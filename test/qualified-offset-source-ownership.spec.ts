@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { parseSig, importCanonicalCourse, projectCanonicalCourse, toFhirR5Dosages, formatSig, nextDueDoses,
-  calculateTotalUnits, TIMING_OFFSET_MIN_EXTENSION_URL } from "../src";
+  calculateTotalUnits, TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL } from "../src";
 
 describe("qualified event-offset source ownership", () => {
   const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
     eventClock: { ACM: "08:00" }, clockDefaults: { byFrequency: { "freq:1/d": ["09:00"] } } };
   it.each([">= 30 to 60", ">= 30-60", "<= 30-60", "≥ 30-60", "≤ 30-60", "more than 30",
-    "less than 30", "> 30", "< 30", "at least 30 to 60"])
+    "less than 30", "> 30", "< 30", ">30", "<30", "at least 30 to 60"])
   ("keeps %s as one complete authored offset without an exact event", qualifier => {
     const phrase = qualifier + " minutes before breakfast";
     const source = "Take 1 tablet " + phrase + " daily", parsed = parseSig(source), original = JSON.stringify(parsed);
@@ -36,12 +36,20 @@ describe("qualified event-offset source ownership", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
-  it.each([">= 30", "at least 30"])("retains the existing inclusive minimum: %s", qualifier => {
+  it.each([
+    [">= 30", TIMING_OFFSET_MIN_EXTENSION_URL],
+    ["at least 30", TIMING_OFFSET_MIN_EXTENSION_URL],
+    [">=30", TIMING_OFFSET_MIN_EXTENSION_URL],
+    ["≥30", TIMING_OFFSET_MIN_EXTENSION_URL],
+    [", >=30", TIMING_OFFSET_MIN_EXTENSION_URL],
+    ["<=30", TIMING_OFFSET_MAX_EXTENSION_URL],
+    ["≤30", TIMING_OFFSET_MAX_EXTENSION_URL]
+  ])("retains the existing inclusive bound: %s", (qualifier, extensionUrl) => {
     const parsed = parseSig("Take 1 tablet " + qualifier + " minutes before breakfast daily");
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
       expect(row.timing?.repeat?.when).toEqual(["ACM"]);
-      expect(row.timing?.repeat?.extension).toContainEqual({ url: TIMING_OFFSET_MIN_EXTENSION_URL, valueInteger: 30 });
+      expect(row.timing?.repeat?.extension).toContainEqual({ url: extensionUrl, valueInteger: 30 });
       expect(row.timing?.repeat?.offset).toBeUndefined();
     }
   });

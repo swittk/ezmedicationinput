@@ -982,7 +982,8 @@ function formatCanonicalBaseNative(
       const dose = amount.quantity.value !== undefined
         ? { value: amount.quantity.value, unit, comparator: getQuantityComparator(amount.quantity) } : fallback;
       ranges.push(amountLabel(amount, "dose", words) +
-        (formatDose.call(env.localization, dose, style, scope) ?? fallback));
+        (formatDose.call(env.localization, dose, style, scope) ??
+          resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? fallback));
     }
     if (amount.range && (labelled || doseRangeNeedsEndpointPreview(amount.range))) {
       const text = rateRangePreview(amount.range);
@@ -994,7 +995,8 @@ function formatCanonicalBaseNative(
           const unit = low?.unit || getDoseQuantityUnit(low) || high?.unit || getDoseQuantityUnit(high) || undefined;
           dose = { range: { low: amount.range.low?.value, high: amount.range.high?.value }, unit };
         }
-        ranges.push(amountLabel(amount, "dose", words) + (formatDose.call(env.localization, dose, style, scope) ?? text));
+        ranges.push(amountLabel(amount, "dose", words) + (formatDose.call(env.localization, dose, style, scope) ??
+          resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? text));
       }
     }
   }

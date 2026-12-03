@@ -1957,6 +1957,10 @@ function translatedQuantity(
   return `${qualifier}${quantity.value ?? ""} ${unit}`.trim();
 }
 
+function argumentTextFallback(arg: AdviceArgument): string {
+  return arg.normalized || arg.text || arg.coding?.display || "";
+}
+
 function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
   // A comparator alone does not identify a numeric administration amount.
   // Keep the original source argument for review instead of displaying
@@ -2017,11 +2021,11 @@ function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = 
       return display ? display.charAt(0).toLowerCase() + display.slice(1) : arg.text;
     }
   }
-  return arg.normalized ?? arg.text;
+  return argumentTextFallback(arg);
 }
 
 function translatedArgumentConcept(arg: AdviceArgument, locale: string): string {
-  return localizedValue(arg.i18n, locale) ?? arg.normalized ?? arg.text;
+  return localizedValue(arg.i18n, locale) ?? argumentTextFallback(arg);
 }
 
 /** Ask the selected provider whether this nominal complement is completely

@@ -59,7 +59,7 @@ import {
   normalizeBodySiteKey, splitBodySiteLaterality,
   WORD_FREQUENCIES, ROUTE_TEXT
 } from "./maps";
-import { getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording } from "./prn";
+import { getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording } from "./prn";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ACTION_COORDINATION_CONNECTORS,
@@ -1957,7 +1957,7 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, sharedSite?: Tha
   const sourceText = reason.text?.trim() ?? reason.coding?.display?.trim();
   const sourceIsThai = Boolean(sourceText && /[\u0E00-\u0E7F]/u.test(sourceText));
   const reasonTranslation = reason.i18n?.th?.trim();
-  const translated = reasonTranslation || reason.coding?.i18n?.th?.trim();
+  const translated = reasonTranslation || getPrnReasonTextFallbackI18n(reason)?.th?.trim();
   let text = sourceIsThai ? sourceText : translated ?? sourceText;
   const coding = reason.coding;
   const system = codingSystemWithSnomedDefault(coding);

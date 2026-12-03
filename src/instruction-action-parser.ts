@@ -2842,16 +2842,6 @@ function buildActionFrame(
   const actionMatch = prefixed?.match ?? actionMatchAt(parts, actionIndex, options);
   if (!actionMatch) return undefined;
   const definition = actionMatch.definition;
-  // Exact registered advice selects its complete nominal before generic
-  // argument parsing can split relation-shaped words inside that constituent.
-  // Prefixes and bare method heads keep their existing directive owners.
-  if (!prefixed && argumentStart < segmentEnd) {
-    const span = trimActionRange(input, rangeFor(parts, segmentStart, segmentEnd, offset), offset);
-    const registered = resolveRegisteredAdditionalInstruction(
-      input.slice(span.start - offset, span.end - offset), span, definition);
-    if (registered?.frames.length === 1 && registered.frames[0].args.length)
-      return { ...registered.frames[0], sequenceIndex };
-  }
   const argumentLimit = authoredBoundStart ?? segmentEnd;
   const selectedDoseSlot: { time?: DoseSlotTimeCandidate } | undefined =
     isMedicationWithholdingHeadCandidate(definition, polarity === AdvicePolarity.Negate) ? {} : undefined;
@@ -4610,10 +4600,22 @@ export function parseInstructionActionProgram(
     // Complete registered nominals keep their selected meaning. An unknown
     // relational nominal cannot certify either a command or a split object.
     const opaqueNominal = nominalComplement && unresolvedObjectArgument(nominalComplement);
-    let frame = opaqueDirective || opaqueNominal ? undefined
-      : buildActionFrame(parts, start, end, argumentStart, sourceText, baseOffset, sequenceIndex, options, prefixed,
-          firstAdministrationTime, authoredBoundStart);
-    if (opaqueDirective || opaqueNominal) {
+    // Select exact advice before generic argument decomposition. A registered
+    // literal without a frame template owns its complete source; it cannot
+    // certify an Object/Time split or one relation of an explicit alternative.
+    const registeredSpan = !opaqueDirective && !opaqueNominal && !prefixed && argumentStart < end
+      ? trimActionRange(sourceText, rangeFor(parts, start, end, baseOffset), baseOffset) : undefined;
+    const registered = registeredSpan && startingMatch
+      ? resolveRegisteredAdditionalInstruction(
+          sourceText.slice(registeredSpan.start - baseOffset, registeredSpan.end - baseOffset),
+          registeredSpan, startingMatch.definition) : undefined;
+    const registeredLiteral = registered?.frames.length === 0;
+    let frame = opaqueDirective || opaqueNominal || registeredLiteral ? undefined
+      : registered?.frames.length === 1 && registered.frames[0].args.length
+        ? { ...registered.frames[0], sequenceIndex }
+        : buildActionFrame(parts, start, end, argumentStart, sourceText, baseOffset, sequenceIndex, options, prefixed,
+            firstAdministrationTime, authoredBoundStart);
+    if (opaqueDirective || opaqueNominal || registeredLiteral) {
       const range = trimActionRange(sourceText, {
         start: baseOffset + parts[start].sourceStart, end: baseOffset + parts[end - 1].sourceEnd
       }, baseOffset);

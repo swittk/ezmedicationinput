@@ -1,6 +1,6 @@
 import { clinicalMassTerm, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
 import { medicationConditionLexicalFeatures } from "../../medication-condition";
-import { resolveCompoundAdviceNominalEndingAt } from "../../advice";
+import { resolveCompoundAdviceNominalEndingAt, resolveRegisteredAdditionalInstruction } from "../../advice";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
@@ -78,7 +78,7 @@ import {
   EVENT_OFFSET_ARTICLES,
   EVENT_OFFSET_FRACTIONS,
   EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES,
-  DOSE_COMPARATOR_PREFIXES, DOSE_COMPARATOR_SYMBOLS, doseComparatorPrefixAt,
+  DOSE_COMPARATOR_PREFIXES, DOSE_COMPARATOR_SYMBOLS, doseComparatorPrefixAt, doseComparatorNumberAt,
   EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES,
   EVENT_PREPOSITIONS,
   TIMING_ANAPHORA_PHRASES,
@@ -1214,6 +1214,7 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
         consumed.push(quantity);
         period = 1;
         periodUnit = directUnit;
+        recurringEvent = DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(quantity));
         break;
       }
       const unit = context.tokens[cursor + 2];
@@ -1224,6 +1225,7 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
         consumed.push(quantity, unit);
         period = parseFloat(quantity.original);
         periodUnit = mappedUnit;
+        recurringEvent = DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(unit));
         break;
       }
       cursor += 1;
@@ -1586,7 +1588,8 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const when = EVENT_TIMING_TOKENS[lower];
     if (when) {
-      if (isEndBoundDaypartAt(context.tokens, start) || isNegatedEventComplement(context.tokens, start, context.state.consumed) ||
+      if (isEndBoundDaypartAt(context.tokens, start) ||
+          isNegatedEventComplement(context.tokens, start, context.state.consumed, context.options, context.state.input) ||
           qualifiedEventAdviceAt(context, start)) return [];
       // The same immediate lexeme cannot simultaneously schedule the whole
       // medication STAT and modify an explicit relative event. A typed
@@ -1667,6 +1670,7 @@ interface QualifiedEventAdvice {
   end: number;
   frame?: AdviceFrame;
   alternative?: true;
+  registeredInstruction?: CanonicalAdditionalInstructionExpr;
 }
 
 /** A qualified nominal has no exact executable event. Its explicit alternative
@@ -1703,6 +1707,35 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
   const eventOrGovernor = EVENT_TIMING_TOKENS[lower] || relation ||
     resolveAdviceRelationSurface(lower) === AdviceRelation.Without;
   if (!eventOrGovernor && !EVENT_PREPOSITIONS.has(lower)) return undefined;
+  // A registered relation alternative can share its single event nominal.
+  // Its exact lexical owner precedes the executable right-hand event; all
+  // other relation/event combinations retain the existing typed productions.
+  if (relation && index + 3 < context.limit &&
+      coordinationConnectorKind(normalizeTokenLower(context.tokens[index + 1])) === "disjunction") {
+    const following = context.tokens[index + 2];
+    const followingRelation = following && mealRelationFromToken(normalizeTokenLower(following));
+    if (followingRelation) {
+      const expression = eventExpressionPartsAt(context, index + 3);
+      const event = relatedEventTimingExpression(expression.parts, followingRelation);
+      const end = event ? index + 3 + event.length : undefined;
+      const tokens = end === undefined ? undefined : tokensAvailable(context, index, end - index);
+      if (tokens?.length) {
+        const span = { start: last.sourceStart, end: tokens[tokens.length - 1].sourceEnd };
+        const frame = getProceduralFrames(context).find(candidate =>
+          candidate.span.start <= span.start && span.end <= candidate.span.end);
+        const action = frame && frameActionDefinition(frame, context.options);
+        const registered = !frame || action
+          ? resolveRegisteredAdditionalInstruction(
+              context.state.input.slice(span.start, span.end), span, action) : undefined;
+        if (registered?.frames.length === 0)
+          return { start: index, end: end!, alternative: true, registeredInstruction: {
+            ...registered,
+            evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
+              spans: [{ ...span, text: context.state.input.slice(span.start, span.end) }] }]
+          } };
+      }
+    }
+  }
   // Either side may supply the qualified nominal; an ordinary executable
   // event list keeps its existing regimen choice construction.
   const eventStart = relation || EVENT_PREPOSITIONS.has(lower) ? index + 1 : index;
@@ -2076,6 +2109,15 @@ const EVENT_OFFSET_BOUND_LEADS = new Set([
     EVENT_OFFSET_BOUND_COMPARATORS.has(DOSE_COMPARATOR_SYMBOLS[lead]))
 ].filter((value): value is string => Boolean(value)));
 
+/** Keep attached comparison numerals under the same bounded-duration owner. */
+function isEventOffsetBoundLead(context: QuantityLexicalContext, start: number, lower: string): boolean {
+  if (EVENT_OFFSET_BOUND_LEADS.has(lower)) return true;
+  if (!DOSE_COMPARATOR_SYMBOLS[lower[0]]) return false;
+  const comparison = doseComparatorNumberAt(context.tokens, start,
+    context.limit ?? context.tokens.length, lower, false);
+  return comparison !== undefined && EVENT_OFFSET_BOUND_COMPARATORS.has(comparison.comparator);
+}
+
 function eventOffsetMinutes(value: number, unit: FhirPeriodUnit): number | undefined {
   const minutes = unit === FhirPeriodUnit.Minute
     ? value
@@ -2113,7 +2155,7 @@ export function eventOffsetQuantityAt(
   const canStartWithValue =
     (first.kind === LexKind.Number && first.value !== undefined) || first.kind === LexKind.NumberRange ||
     FREQUENCY_NUMBER_WORDS[firstLower] !== undefined || EVENT_OFFSET_FRACTIONS.has(firstLower);
-  if (!canStartWithValue && !EVENT_OFFSET_BOUND_LEADS.has(firstLower)) return undefined;
+  if (!canStartWithValue && !isEventOffsetBoundLead(context, start, firstLower)) return undefined;
   // The shared duration owns the complete comparison. Inclusive scalar bounds
   // retain their existing execution; strict bounds and ranges remain authored
   // adjuncts without a fabricated exact minute offset.
@@ -2486,7 +2528,8 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
 export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.eventPhrase", (context, start) => {
     const first = tokensAvailable(context, start, 1)?.[0];
-    if (!first || isNegatedEventComplement(context.tokens, start, context.state.consumed) || qualifiedEventAdviceAt(context, start)) {
+    if (!first || isNegatedEventComplement(context.tokens, start, context.state.consumed, context.options, context.state.input) ||
+        qualifiedEventAdviceAt(context, start)) {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
@@ -3596,12 +3639,13 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
     return false;
   }
   const lower = normalizeTokenLower(token);
-  if (EVENT_TIMING_TOKENS[lower]) return !isNegatedEventComplement(context.tokens, index, context.state.consumed) &&
+  if (EVENT_TIMING_TOKENS[lower]) return !isNegatedEventComplement(context.tokens, index, context.state.consumed,
+    context.options, context.state.input) &&
     !qualifiedEventAdviceAt(context, index);
   if (monthlyOrdinalWeekdaySign(context, index)) return true;
   // Keep a complete bounded event constituent with timing after punctuation;
   // its governor alone must not become an independent advice fragment.
-  if (EVENT_OFFSET_BOUND_LEADS.has(lower) &&
+  if (isEventOffsetBoundLead(context, index, lower) &&
       (quantityFirstEventOffsetRule().match(context, index).length ||
        quantityFirstActivityTimingRule().match(context, index).length)) return true;
   // A licensed leading relative interval locates the administration.

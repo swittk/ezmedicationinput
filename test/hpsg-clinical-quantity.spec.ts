@@ -7263,6 +7263,24 @@ describe("reviewed duration cadence and rolling ownership", () => {
 });
 
 describe("reviewed complete night interval ownership", () => {
+  it.each([
+    ["twice every night", 1, [EventTiming.Night]],
+    ["twice every 2 nights", 2, [EventTiming.Night]],
+    ["twice every day", 1, undefined]
+  ] as const)("retains the count and authored daypart in %s", (cadence, period, anchors) => {
+    const source = "Take 1 tablet " + cadence, parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.anchors).toEqual(anchors);
+      expect(member.schedule?.recurrence?.count).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
   it.each(["1-2x/night", "q1night", "q2nights", "q2 nights", "q1-2nights",
     "every night", "every other night", "every 2 nights", "every 1-2 nights",
     "every 1 to 2 nights", "every 1 night to 2 nights"])("retains the night anchor in %s", cadence => {
@@ -8601,6 +8619,39 @@ describe("infusion course and occurrence duration ownership", () => {
       expect(recurrence?.courseLength).toBeUndefined();
       if (recurring) expect(recurrence).toMatchObject({ period: 8, periodUnit: "h" });
       else expect(recurrence?.count).toBe(1);
+    }
+  });
+
+  it.each([
+    ["2 hours", true, 6],
+    ["2 weeks", false, 4]
+  ] as const)("keeps weekday slots independent of the licensed duration: %s", (duration, perRun, doses) => {
+    const source = "Infuse 100 mL on Mondays and Thursdays for " + duration;
+    const parsed = parsePublicSig(source);
+    const expectedDates = ["2026-12-03", "2026-12-07", "2026-12-10", "2026-12-14",
+      "2026-12-17", "2026-12-21"].slice(0, doses);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const recurrence = course.stages[0].administrations[0].schedule?.recurrence;
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 100, unit: "mL" });
+      expect(row.timing?.repeat?.dayOfWeek).toEqual(["mon", "thu"]);
+      expect(recurrence?.count).toBeUndefined();
+      expect(recurrence?.occurrenceDuration).toBe(perRun ? 2 : undefined);
+      if (perRun) {
+        expect(recurrence?.occurrenceDurationUnit).toBe("h");
+        expect(recurrence?.courseLength).toBeUndefined();
+      } else {
+        expect(recurrence?.courseLength?.value).toBe(2);
+        expect(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe("wk");
+      }
+      expect(nextDueDoses(input, { ...query, limit: 6 }).map(date => date.slice(0, 10))).toEqual(expectedDates);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Week }))
+        .toMatchObject({ totalUnits: doses * 100, unit: "mL" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
     }
   });
 

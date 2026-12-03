@@ -892,6 +892,12 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
     } else if (!PRN_LEADS.has(leadLower)) {
       return [];
     }
+    // Nominal lookahead may share its parsed reason only after this branch's
+    // original lexical and conditional-owner gates have admitted the lead.
+    if (requireConditionalOwner) {
+      const nominal = context.clinicalCache.prnNominalLookahead?.get(start);
+      if (nominal) return nominal;
+    }
     while (cursor < context.limit) {
       const leadIn = context.tokens[cursor];
       if (!leadIn || context.state.consumed.has(leadIn.index)) {
@@ -1010,7 +1016,7 @@ const PRN_NOMINAL_RULE = createPrnLexicalRule(false);
 /** A complete PRN daughter before an independently typed maximum supplies
  * its lexical ownership before the later conditional target is selected. */
 export function prnEndsBeforeMaximum(context: HpsgClauseContext, start: number, maximumStart: number): boolean {
-  const signs = context.clinicalCache.prnLookahead?.get(start) ?? PRN_NOMINAL_RULE.match(context, start);
+  const signs = context.clinicalCache.prnNominalLookahead?.get(start) ?? PRN_NOMINAL_RULE.match(context, start);
   const complete = signs.some(sign => {
     const requests = sign.synsem.valence.prn?.lookupRequests;
     return Boolean(requests?.length && requests.every(request =>
@@ -1018,7 +1024,7 @@ export function prnEndsBeforeMaximum(context: HpsgClauseContext, start: number, 
       request.headCanonical && request.locativeSiteCoding?.code && isKnownPrnReasonText(context, request.headCanonical)) &&
       sign.tokens[sign.tokens.length - 1].sourceEnd <= maximumStart);
   });
-  if (complete) (context.clinicalCache.prnLookahead ??= new Map()).set(start, signs);
+  if (complete) (context.clinicalCache.prnNominalLookahead ??= new Map()).set(start, signs);
   return complete;
 }
 
@@ -1028,7 +1034,7 @@ export function prnEndsBeforeMaximum(context: HpsgClauseContext, start: number, 
 export function prnNominalOwnsOpaqueRange(
   context: HpsgClauseContext, start: number, range: TextRange
 ): number | undefined {
-  const signs = context.clinicalCache.prnLookahead?.get(start) ?? PRN_NOMINAL_RULE.match(context, start);
+  const signs = context.clinicalCache.prnNominalLookahead?.get(start) ?? PRN_NOMINAL_RULE.match(context, start);
   const lead = normalizeTokenLower(context.tokens[start]);
   const next = context.tokens[start + 1];
   const explicit = PRN_LEADS.has(lead) || Boolean(next &&
@@ -1040,23 +1046,25 @@ export function prnNominalOwnsOpaqueRange(
         sign.tokens[0].sourceStart > range.start) continue;
     if (!explicit && !requests.every(request => isKnownPrnReasonText(context, request.text) ||
         request.headCanonical && isKnownPrnReasonText(context, request.headCanonical))) continue;
-    (context.clinicalCache.prnLookahead ??= new Map()).set(start, signs);
+    (context.clinicalCache.prnNominalLookahead ??= new Map()).set(start, signs);
     return end;
   }
   return undefined;
 }
 
-/** Share a PRN daughter requested before chart admission by scope ownership. */
+/** Share final PRN admission without promoting nominal boundary evidence. */
 export function prnAt(context: HpsgClauseContext, start: number): HpsgSign[] {
-  const matches = context.clinicalCache.prnLookahead ??= new Map<number, HpsgSign[]>();
-  const cached = matches.get(start);
+  const cached = context.clinicalCache.prnLookahead?.get(start);
   if (cached) return cached;
   const signs = PRN_LEXICAL_RULE.match(context, start);
-  matches.set(start, signs);
+  // Retain checked denials beside nominal evidence, but do not allocate a
+  // result entry for every ordinary token visited by the lexical chart.
+  if (signs.length || context.clinicalCache.prnNominalLookahead?.has(start)) {
+    (context.clinicalCache.prnLookahead ??= new Map()).set(start, signs);
+  }
   return signs;
 }
 
 export function prnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.prn", (context, start) =>
-    context.clinicalCache.prnLookahead?.get(start) ?? PRN_LEXICAL_RULE.match(context, start));
+  return lexicalRule("hpsg.lex.prn", prnAt);
 }

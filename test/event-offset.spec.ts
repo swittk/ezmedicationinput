@@ -99,11 +99,40 @@ describe("cadence and measured external activities", () => {
     }
   });
 
-  it("preserves the independent elapsed cadence alongside a measured reapplication", () => {
-    const parsed = parsePublicSig("Apply 1 g every 2 hours and reapply 30 minutes after swimming.");
+  it("retains the authored knee on a morning reapplication", () => {
+    const source = "Apply 1 g to the left knee in the morning and reapply 30 minutes after swimming";
+    const parsed = parsePublicSig(source);
     for (const dosage of [parsed.meta.canonical.course!,
       JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(dosage), course = importCanonicalCourse(dosage);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(course.instruction).toBe(source);
+      expect(rows.map(row => row.site?.text)).toEqual(["left knee", "left knee"]);
+      expect(rows.map(row => row.doseAndRate?.[0].doseQuantity)).toEqual([
+        expect.objectContaining({ value: 1, unit: "g" }), expect.objectContaining({ value: 1, unit: "g" })
+      ]);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
+  it.each([
+    { source: "Apply 1 g every 2 hours and reapply 30 minutes after swimming.", sites: [undefined, undefined] },
+    { source: "Apply 1 g to the left knee every 2 hours and reapply 30 minutes after swimming.",
+      sites: ["left knee", "left knee"] },
+    { source: "Apply 1 g to the left knee every 2 hours and reapply to the right knee 30 minutes after swimming.",
+      sites: ["left knee", "right knee"] }
+  ])("preserves the elapsed cadence and site alongside a measured reapplication: $source", ({ source, sites }) => {
+    const parsed = parsePublicSig(source);
+    for (const dosage of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(dosage);
+      const rows = projectCanonicalCourse(importCanonicalCourse(dosage)).fhir;
+      expect(rows.map(row => row.site?.text)).toEqual(sites);
+      expect(rows.map(row => row.doseAndRate?.[0].doseQuantity)).toEqual([
+        expect.objectContaining({ value: 1, unit: "g" }), expect.objectContaining({ value: 1, unit: "g" })
+      ]);
       expect(nextDueDoses(dosage, query)).toEqual(["2027-01-01T00:00:00+00:00", "2027-01-01T02:00:00+00:00"]);
+      expect(JSON.stringify(dosage)).toBe(saved);
     }
   });
 });

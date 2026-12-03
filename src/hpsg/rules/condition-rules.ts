@@ -200,9 +200,10 @@ export function matchCalendarExclusion(
     };
     if (!collect(found)) return undefined;
     // The recognized exclusion licenses yearless members even when weekdays
-    // interrupt the list. Ordinary SIG date scans keep their year requirement.
+    // interrupt the list. Read the original payload so masking a yearful member
+    // cannot remove the shared year. Ordinary SIG scans keep their year requirement.
     if (residual.trim() && !isOnlyWeekdays(residual, lexicon) &&
-      !collect(findMedicationDateListSpans(residual, options, true))) return undefined;
+      !collect(findMedicationDateListSpans(suffix, options, true))) return undefined;
   }
   residual = residual.replace(/\b\d{4}-\d{2}-\d{2}\b/gu, (value: string) => {
     const date = new Date(value + "T00:00:00Z");

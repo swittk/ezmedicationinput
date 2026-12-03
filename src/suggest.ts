@@ -1068,7 +1068,9 @@ function actionPrefixSuggestions(
       const definition = customActions[surface];
       if (definition.argumentParser === "preposed-duration") continue;
       push(surface);
-      if (definition.display) push(adapter.actionDisplay?.(definition.display, true));
+      if (definition.display) {
+        push(adapter.actionDisplay ? adapter.actionDisplay(definition.display, true) : definition.display);
+      }
       for (const alias of localizedConfig(definition.localeAliases, locale) ?? []) push(alias);
       for (const alias of definition.aliases ?? []) push(alias);
     }
