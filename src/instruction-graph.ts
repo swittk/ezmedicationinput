@@ -56,7 +56,7 @@ import {
   INSTRUCTION_QUANTITY_UNIT_LABELS,
   MEAL_TIMING_BY_RELATION
 } from "./hpsg/lexical-classes";
-import { resolveMedicationInstructionConcept, getMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import {
   getMedicationInstructionAction,
   medicationInstructionActionCodings,
@@ -1229,6 +1229,9 @@ function reconcileComposedAdviceCoding(
               if (!consumed || prefix.slice(consumed).trim()) return false;
               selectedStart = candidate.span.start;
             }
+            // An implicit adjunct is its own source occurrence. Its enclosing
+            // administration cannot replace that row with unrelated arguments.
+            if (candidate.span.start !== selectedStart) return false;
             const definition = frameActionDefinition(candidate);
             if (!definition || !candidate.predicate.display) return false;
             // A longer indexed head can supersede the legacy short predicate,
@@ -2027,7 +2030,11 @@ const DEFAULT_ACTION_REALIZER = (
     value ? `${base}${base ? profile.quantitySeparator : ""}${value}` : base;
   const appendDuration = (base: string, value: string | undefined): string => {
     if (!value) return base;
-    const phrase = realizeDurationArgument(c);
+    // An independent Duration stays elapsed when its Activity owns Before/After.
+    const elapsedLead = durationArgument && !durationArgument.relation &&
+      (selectedActivityRelation === AdviceRelation.Before || selectedActivityRelation === AdviceRelation.After)
+      ? localizeAdviceRelation(AdviceRelation.For, c.locale, "duration") : undefined;
+    const phrase = realizeDurationArgument(c, elapsedLead ? elapsedLead + profile.quantitySeparator : undefined);
     return `${base}${base ? profile.quantitySeparator : ""}${phrase}`;
   };
 
@@ -2074,7 +2081,9 @@ const DEFAULT_ACTION_REALIZER = (
 
   if (!selectedActivityRelation) text = appendLocale(text, activityPhrase);
   if (!activityOffset) text = appendDuration(text, c.duration);
-  text = appendLocale(text, realizeTimeArgument(c));
+  const realizedTime = realizeTimeArgument(c);
+  text = c.selectedTime?.quantity && isAuthoredMeasuredTime(c.selectedTime)
+    ? appendQuantity(text, realizedTime) : appendLocale(text, realizedTime);
   if (mannerFollowsTime) text = appendQuantity(text, c.manner);
   text = appendLocale(text, defaultActionAccompaniment(c, relationTargetArg));
   if (selected.additionalAccompaniments) for (const arg of selected.additionalAccompaniments)
@@ -2259,6 +2268,10 @@ function realizeAction(
       if (!duplicate) for (const prior of temporalAdjuncts ?? [])
         if (sameTimeConstraint(prior, arg, inheritedTimeRelation)) { duplicate = true; break; }
       if (duplicate) continue;
+      if (!additionalTime && arg.quantity && isAuthoredMeasuredTime(arg)) {
+        firstArguments[AdviceArgumentRole.Time] = arg;
+        continue;
+      }
     }
     // A temporal Result is an adjunct even when its governor also owns the
     // frame. Physical formation Results remain with their selected valence.
@@ -2405,6 +2418,9 @@ function realizeAction(
     if (temporalPhrases.length) complete = joinLocalizedTokens(locale, [complete,
       temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases)]);
   }
+  const purpose = firstArguments[AdviceArgumentRole.Free];
+  if (purpose && relationHasSemanticClass(purpose.relation, "purpose"))
+    complete += localeRealizationProfile(locale).quantitySeparator + purpose.text;
   if (!negated) complete = adapter.applyPositiveModality(complete, frame, input.modalityText);
   if (retainedMeasuredSource)
     complete = (adapter.withAuthoredDirections ?? getInstructionActionLocaleAdapter("en").withAuthoredDirections!)(complete, retainedMeasuredSource);

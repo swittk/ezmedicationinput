@@ -3,7 +3,9 @@ import source from "./instruction-concept-terminology.json";
 import { cloneLocaleAliases, flattenLocaleAliases, localizedValue } from "./localization";
 import { cloneStructuredValue } from "./stable-structure";
 import {
+  AdviceArgument,
   AdviceArgumentRole,
+  AdviceRelation,
   FhirCoding,
   MedicationInstructionConceptDefinition,
   MedicationInstructionConceptInput,
@@ -11,6 +13,18 @@ import {
 } from "./types";
 
 export const MEDICATION_INSTRUCTION_CONCEPT_SYSTEM = source.system;
+
+export function isAuthoredMeasuredTime(argument: AdviceArgument): boolean {
+  return argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.After &&
+    argument.quantity !== undefined && argument.conceptId === undefined &&
+    argument.normalized === undefined && argument.text.length > 0;
+}
+
+/** Both resolved and unresolved relative instruction times remain review-only. */
+export function isFirstAdministrationReference(argument: AdviceArgument): boolean {
+  return argument.role === AdviceArgumentRole.Time &&
+    (argument.conceptId === "after-first-administration" || isAuthoredMeasuredTime(argument));
+}
 
 export function isMedicationDosageFormConcept(conceptId: string | undefined): boolean {
   return conceptId === "medication-tablet" || conceptId === "medication-capsule";

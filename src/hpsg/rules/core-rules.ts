@@ -18,7 +18,7 @@ import { normalizeUnit } from "../../unit-lexicon";
 import { inferUnitFromContext } from "../../context";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { isInstructionConditionActivity } from "../../instruction-action-parser";
-import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { isFirstAdministrationReference, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { frameActionDefinition } from "../../instruction-graph";
 import { getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt } from "../procedural-context";
 import {
@@ -1097,8 +1097,7 @@ function numericTokenIsProcedureLocalQuantity(
       if (arg.quantity && arg.role !== AdviceArgumentRole.Amount) return true;
       if (arg.role === AdviceArgumentRole.Duration) return true;
       if (arg.role === AdviceArgumentRole.Amount && (!definition?.definesDose ||
-          frame.args.some(complement => complement.role === AdviceArgumentRole.Time &&
-            complement.conceptId === "after-first-administration"))) return true;
+          frame.args.some(isFirstAdministrationReference))) return true;
     }
   }
   return false;

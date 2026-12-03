@@ -7,6 +7,10 @@ reviews:
   profile: "chill"
   request_changes_workflow: false
   path_filters:
+    - "!test/negative-measured-activity.spec.ts"
+    - "!test/local-immediacy-activity.spec.ts"
+    - "!test/prepared-prn-ownership.spec.ts"
+    - "!test/independent-beverage-scope.spec.ts"
     - "!test/uncoded-site-temporal-boundary.spec.ts"
     - "!test/selected-schedule-source-coverage.spec.ts"
     - "!test/contextual-calendar-withholding.spec.ts"

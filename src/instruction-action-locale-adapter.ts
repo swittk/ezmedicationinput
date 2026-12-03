@@ -16,7 +16,7 @@ import {
 import { baseLanguageTag, localizedValue } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localizedTimeArgument, localeRealizationProfile } from "./locale-realization";
-import { resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
 import { THAI_COURSE, THAI_DAY_NAMES } from "./locales/course/th";
 import {
@@ -83,8 +83,8 @@ export interface InstructionActionLocaleAdapter {
     head: string; determiner: InstructionObjectDeterminer; incorporatedHeadLength?: number;
   } | undefined;
   realizeObjectDeterminer?(head: string, determiner: InstructionObjectDeterminer): string;
-  /** Recognize an attributed instruction modifier with an authored source. */
-  isAttributedDirection?(source: string): boolean;
+  /** License a direction qualifier as a separate complement of the action. */
+  directionQualifier?(source: string): "bare" | "attributed" | undefined;
   render(realizer: MedicationInstructionActionRealizer, input: InstructionActionRealizationInput): string | undefined;
   renderNegated(input: InstructionActionRealizationInput, completeAction?: string): string;
   applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
@@ -346,6 +346,10 @@ type SelectedTimeInput = Pick<InstructionActionRealizationInput,
 
 /** Consume the selected typed Time once; locale adapters own direct wording. */
 export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
+  if (c.selectedTime && isAuthoredMeasuredTime(c.selectedTime)) {
+    if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+    return c.selectedTime.text;
+  }
   if (!c.time) return undefined;
   const relation = c.timeRelation;
   const direct = !relation || relationHasGrammarFeature(relation, "directTimeRealization");
@@ -597,9 +601,14 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
 export function hasRelativeActivityRealization(
   realizer: MedicationInstructionActionRealizer, input: InstructionActionRealizationInput
 ): boolean {
-  if (realizer !== "activity" && realizer !== "duration-activity") return false;
   const relation = input.selectedActivity?.relation;
-  return relation === AdviceRelation.Before || relation === AdviceRelation.After;
+  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return false;
+  if (realizer === "activity" || realizer === "duration-activity") return true;
+  if (realizer !== "default") return false;
+  // A default action uses the same relative constituent only when its typed
+  // measurement belongs to that selected Activity, including under negation.
+  const duration = input.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration);
+  return Boolean(duration?.quantity && duration.relation === relation);
 }
 
 function renderEnglish(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
@@ -1003,8 +1012,9 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   fallbackConceptDisplay: lowerInitial,
   directTime: englishDirectTime,
   withAuthoredDirections: ENGLISH_COURSE.withAuthoredDirections,
-  isAttributedDirection(source) {
-    return /^as\s+directed\s+by\s+\S/iu.test(source);
+  directionQualifier(source) {
+    if (/^as\s+directed\s+by\s+\S/iu.test(source)) return "attributed";
+    if (/^as\s+directed$/iu.test(source)) return "bare";
   },
   qualifiedObjectNominal(source) {
     const match = /^(your|the|an?)\s+(.+)$/iu.exec(source);
@@ -1156,8 +1166,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   },
   directTime: thaiDirectTime,
   withAuthoredDirections: THAI_COURSE.withAuthoredDirections,
-  isAttributedDirection(source) {
-    return /^ตามคำแนะนำ\s*ของ\s*\S/u.test(source);
+  directionQualifier(source) {
+    if (/^ตามคำแนะนำ\s*ของ\s*\S/u.test(source)) return "attributed";
+    if (source === "ตามคำแนะนำ") return "bare";
   },
   qualifiedObjectNominal(source, actionHead) {
     const match = /^(.*?)\s*ของ\s*คุณ$/u.exec(source);

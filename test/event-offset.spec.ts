@@ -1391,6 +1391,7 @@ describe("selected measured follow-up qualifiers remain local", () => {
   const prefix = "Take 2 tablets once, then take 1 tablet " + anchor;
   const thaiPrefix = "รับประทาน 2 เม็ด ครั้งเดียว แล้วรับประทาน 1 เม็ด หลังครั้งแรก 7 วัน";
   const attribution = "as directed by the clinic", thaiAttribution = "ตามคำแนะนำของคลินิก";
+  const purpose = "for severe pain", thaiPurpose = "สำหรับอาการปวดมาก";
   const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
   it.each([
     { source: prefix + "." },
@@ -1402,6 +1403,14 @@ describe("selected measured follow-up qualifiers remain local", () => {
     { source: `${prefix} for 3 days ${attribution}.`, attribution, duration: true },
     { source: `${thaiPrefix} ${thaiAttribution} นาน 3 วัน`, attribution: thaiAttribution, duration: true },
     { source: `${prefix} ${attribution} if nausea persists.`, attribution, condition: "if nausea persists" },
+    { source: `${prefix} ${purpose}.`, purpose },
+    { source: `${thaiPrefix} ${thaiPurpose}`, purpose: thaiPurpose },
+    { source: `${prefix} ${purpose} if nausea persists.`, purpose, condition: "if nausea persists" },
+    { source: `${prefix} ${attribution} ${purpose}.`, attribution, purpose },
+    { source: `${prefix} ${purpose} for 3 days.`, purpose, duration: true },
+    { source: `${prefix} ${purpose} for 3 days ${attribution}.`, purpose, duration: true, attribution },
+    { source: `${thaiPrefix} ${thaiPurpose} นาน 3 วัน ${thaiAttribution}`,
+      purpose: thaiPurpose, duration: true, attribution: thaiAttribution },
     { source: prefix + " if nausea persists.", condition: "if nausea persists" },
     { source: prefix + ", if advised by the clinic.", condition: "if advised by the clinic" },
     { source: prefix + " with water if nauseated.", condition: "if nauseated" },
@@ -1469,6 +1478,17 @@ describe("selected measured follow-up qualifiers remain local", () => {
         expect(th).toContain("รับประทาน 1 เม็ด");
         if (fixture.duration) expect(th).toMatch(/3\s*วัน/u);
       }
+      if (fixture.purpose) {
+        const start = fixture.source.indexOf(fixture.purpose);
+        expect(followUp?.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Free, relation: "for", text: fixture.purpose,
+          span: { start, end: start + fixture.purpose.length }
+        }));
+        expect(en.split(fixture.purpose)).toHaveLength(2);
+        expect(th.split(fixture.purpose)).toHaveLength(2);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+      }
       if (fixture.opaqueQualifier) {
         // Unknown wording remains complete source, including the selected Time.
         expect(th).toContain("Take 1 tablet 7 days after the first dose as directed");
@@ -1480,10 +1500,71 @@ describe("selected measured follow-up qualifiers remain local", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
+  it("keeps the same symptom as a PRN reason on a standalone dose", () => {
+    const parsed = parsePublicSig("Take 1 tablet for severe pain.");
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.asNeeded).toBe(true);
+      expect(nextDueDoses(input, query)).toEqual([]);
+    }
+  });
+
+  it.each([
+    { source: "Take 2 tablets once if pulse < 60, then take 1 tablet 7 days after the first dose for severe pain.",
+      predicateText: "pulse < 60", name: "pulse", operation: "lt", value: 60, governsInitial: true, purpose },
+    { source: "รับประทาน 2 เม็ด ครั้งเดียว ถ้าความดันตัวบน > 160 แล้วรับประทาน 1 เม็ด หลังครั้งแรก 7 วัน",
+      predicateText: "ความดันตัวบน > 160", name: "ความดันตัวบน", operation: "gt", value: 160, governsInitial: true },
+    { source: "Take 2 tablets once; if pulse < 60, take 1 tablet 7 days after the first dose for severe pain.",
+      predicateText: "pulse < 60", name: "pulse", operation: "lt", value: 60, governsInitial: false, purpose }
+  ])("keeps the measured guard with its authored dose: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [initial] = members;
+      expect(initial.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      if (fixture.governsInitial) {
+        expect(initial.predicate).toMatchObject({
+          kind: "measurement", name: fixture.name, operation: fixture.operation, value: fixture.value
+        });
+      } else expect(initial.predicate).toBeUndefined();
+      const graph = initial.syntax?.instructionGraph;
+      const followUp = graph?.actions.find(action => action.args.some(arg => arg.conceptId === "after-first-administration"));
+      expect(followUp?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" } }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "after-first-administration",
+          quantity: { value: 7, unit: "d" } })
+      ]));
+      if (fixture.purpose) expect(followUp?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Free, text: fixture.purpose
+      }));
+      const followUpGuard = graph?.relations?.find(relation => relation.text?.includes(fixture.predicateText) &&
+        graph.actions[relation.toActionIndex!] === followUp);
+      expect(Boolean(followUpGuard)).toBe(!fixture.governsInitial);
+      for (const value of [false, true]) {
+        const scheduled = value || !fixture.governsInitial;
+        const rules = { ...query, evaluateCondition: () => value };
+        expect(nextDueDoses(input, { ...rules, limit: 4 }))
+          .toEqual(scheduled ? ["2027-01-01T00:00:00+00:00"] : []);
+        expect(calculateTotalUnits({ dosage: input, ...rules, durationValue: 14, durationUnit: "d" }).totalUnits)
+          .toBe(scheduled ? 2 : 0);
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
   it("admits a registered locale's authored attribution on the selected follow-up", () => {
     const stock = getInstructionActionLocaleAdapter("en");
     const authoring = "under the ward's written plan";
-    registerInstructionActionLocaleAdapter({ ...stock, isAttributedDirection: source => source === authoring });
+    registerInstructionActionLocaleAdapter({ ...stock, directionQualifier: source =>
+      source === authoring ? "attributed" : undefined });
     try {
       const parsed = parsePublicSig(`${prefix} ${authoring}.`);
       const graph = parsed.meta.canonical.course!.stages[0].administrations[0].syntax?.instructionGraph;
@@ -1493,6 +1574,42 @@ describe("selected measured follow-up qualifiers remain local", () => {
         .toContain(`${anchor} ${authoring}`);
     } finally {
       registerInstructionActionLocaleAdapter(stock);
+    }
+  });
+
+  it.each([
+    "7 days after the first dose adjustment",
+    "7 days after the first dose adjustment as directed by the clinic"
+  ])("keeps an unresolved measured anchor authored: %s", timing => {
+    const source = `Take 2 tablets once, then take 1 tablet ${timing}.`;
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
+      const followUp = members[0].syntax?.instructionGraph?.actions.find(action =>
+        action.args.some(arg => arg.role === AdviceArgumentRole.Time));
+      const time = followUp?.args.find(arg => arg.role === AdviceArgumentRole.Time);
+      const start = source.indexOf(timing);
+      expect(time).toMatchObject({ text: timing, relation: "after", quantity: { value: 7, unit: "d" },
+        span: { start, end: start + timing.length } });
+      expect(time?.conceptId).toBeUndefined();
+      expect(time?.coding).toBeUndefined();
+      expect(followUp?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Amount,
+        quantity: { value: 1, unit: "tab" } }));
+      for (const locale of ["en", "th"] as const) {
+        const display = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(display.split(" " + timing)).toHaveLength(2);
+      }
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
     }
   });
 

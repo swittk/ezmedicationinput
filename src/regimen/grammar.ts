@@ -615,7 +615,14 @@ export const CONSTRUCTIONS: readonly Construction[] = [
   { id: 'regimen.prn-phase-dose-ellipsis', priority: 775, relation: 'sequence',
     semanticLicense: 'dose-continuation', constraints: [
     constraint('connector.sequence', f => f.site.kind === 'sequence'),
-    constraint('left.complete-administration', f => f.left.complete && f.left.hasDose),
+    constraint('left.complete-administration', f => {
+      if (!f.left.complete || !f.left.hasDose) return false;
+      if (f.left.method || f.left.hasSchedule) return true;
+      // An untimed measured preparation has not established a first treatment
+      // phase. Its following PRN use consumes that same selected quantity.
+      const graph = f.left.clause.instructionGraph, owner = graph?.primaryOwnership?.dose;
+      return !owner || graph!.actions[owner.actionIndex].predicate.semanticClass !== "prepare";
+    }),
     constraint('right.complete-prn-predicate', f => f.right.complete && f.right.prn),
     constraint('right.omits-dose', f => !f.right.hasDose),
     constraint('right.not-procedural', f => !f.rightHasProcedure)

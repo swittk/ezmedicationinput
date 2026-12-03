@@ -41,6 +41,7 @@ import { frameActionDefinition, isMedicationAdministrationAdvice, instructionGra
 import { primaryDoseAmountOwner, amountSharesMeasuredAccompaniment } from '../instruction-graph-ownership';
 import { getMedicationInstructionAction, resolveMedicationInstructionAction, isMedicationWithholdingHeadCandidate,
   isRepeatedAdministrationAction, resolveMedicationInstructionActionForMethod } from '../instruction-action-terminology';
+import { isFirstAdministrationReference } from '../instruction-concept-terminology';
 import { relationHasGrammarFeature, resolveActionRelationSurface } from '../relation-terminology';
 import { parseAdditionalInstructions } from '../advice';
 import { grammaticalProposals, arbitrate, hasAdministrationAdjunct, canReceivePostposedOnset, hasContinuingRelativePhase } from './grammar';
@@ -1456,7 +1457,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             });
           },
           get rightAfterFirstAdministration() { return rightActions().some(a =>
-            a.args.some(arg => arg.conceptId === 'after-first-administration')); }
+            a.args.some(isFirstAdministrationReference)); }
         }, rejected));
       }
 

@@ -6,17 +6,18 @@ import {
 import { AdviceArgumentRole, AdvicePolarity, EventTiming, type AdviceFrame } from "../types";
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { inferMedicationLocale } from "../locale-detection";
+import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { resolveBodySitePhrase } from "../body-site-grammar";
-import { ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
+import { ACTION_SEQUENCE_MARKERS, ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { clinicalDurationAt, medicationGuardForContext, maximumCountLeadAt, maximumDosePerPeriodAt, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
 import { guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
 import { dottedDoseUnitAt } from "../lexer/lex";
-import { MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
+import { FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, maximumOccurrenceAt, isIndependentMaximum } from "./rules/timing-rules";
-import { hasSymptomOnsetPrnAt, prnEndsBeforeMaximum, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
+import { hasSymptomOnsetPrnAt, prnAt, prnEndsBeforeMaximum, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
 
 type OpaqueSpans = NonNullable<InstructionActionProgram["opaqueSpans"]>;
 type ProceduralProgram = InstructionActionProgram & { frontedConditionSpans?: OpaqueSpans };
@@ -151,10 +152,12 @@ export function selectedPreparationAmount(
 
 const PREPARED_USE_CACHE = new WeakMap<AdviceFrame, boolean>();
 
-/** A separate recurrence makes Immediate local to each prepared use. Complete
- * duration and maximum constituents are bounds, not an independent cadence. */
-function preparedUseHasCadence(
-  context: Pick<HpsgClauseContext, "tokens" | "options">, startSource: number, endSource: number,
+type PreparedUseContext = HpsgClauseContext | Pick<HpsgClauseContext, "tokens" | "options">;
+
+/** A separate recurrence or selected PRN licenses each prepared use. Complete
+ * duration and maximum constituents are bounds, not independent triggers. */
+function preparedUseHasIndependentTrigger(
+  context: PreparedUseContext, startSource: number, endSource: number,
   program: InstructionActionProgram
 ): boolean {
   for (let index = 0; index < context.tokens.length; index++) {
@@ -162,6 +165,13 @@ function preparedUseHasCadence(
     if (token.sourceStart < startSource) continue;
     if (token.sourceStart >= endSource) break;
     if (program.opaqueSpans?.some(span => token.sourceStart < span.end && span.start < token.sourceEnd)) continue;
+    // The clause grammar supplies this complete cached PRN daughter. Boundary
+    // probes without a clinical context retain the ordinary cadence proof.
+    if ("clinicalCache" in context && isExplicitPrnClauseLead(context.tokens, index) &&
+        prnAt(context, index).some(sign => sign.synsem.valence.prn?.enabled &&
+          sign.tokens[sign.tokens.length - 1].sourceEnd <= endSource &&
+          !program.opaqueSpans?.some(span => token.sourceStart < span.end &&
+            span.start < sign.tokens[sign.tokens.length - 1].sourceEnd))) return true;
     const maximumHead = maximumCountLeadAt(context, index);
     const maximum = maximumHead && (maximumDosePerPeriodAt(context, index, maximumHead) ??
       maximumOccurrenceAt(context, index, maximumHead));
@@ -177,10 +187,10 @@ function preparedUseHasCadence(
 }
 
 /** A selected undosed use consumes the previously measured preparation.
- * Its Immediate is local when an independent recurrence or Time already
- * schedules use; without either, the authored Immediate is executable. */
+ * Its Immediate is local when an independent recurrence, Time or PRN already
+ * licenses use; without those, the authored Immediate is executable. */
 export function isPreparedMedicationUse(
-  context: Pick<HpsgClauseContext, "tokens" | "options">, frame: AdviceFrame, program: InstructionActionProgram
+  context: PreparedUseContext, frame: AdviceFrame, program: InstructionActionProgram
 ): boolean {
   if (!frame.args.length || frame.polarity === AdvicePolarity.Negate || frame.modality ||
       frame.args.some(arg => (arg.role !== AdviceArgumentRole.Time &&
@@ -204,7 +214,7 @@ export function isPreparedMedicationUse(
     if (!prior.args.some(arg => arg.quantity &&
         (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Amount))) continue;
     if (!program.opaqueSpans?.some(span => prior.span.end <= span.start && span.end <= frame.span.start)) {
-      selected = frame.args.some(arg => arg.role === AdviceArgumentRole.Time && !isImmediateTime(context, arg)) || preparedUseHasCadence(
+      selected = frame.args.some(arg => arg.role === AdviceArgumentRole.Time && !isImmediateTime(context, arg)) || preparedUseHasIndependentTrigger(
         context, prior.span.end, program.frames[frameIndex + 1]?.span.start ?? Infinity, program);
     }
     break;
@@ -328,8 +338,38 @@ function undosedProcedureAfterMedication(
 /** The existing relative first-dose Time keeps this measured follow-up local
  * to its instruction rather than creating a second executable administration. */
 function hasMeasuredFirstAdministrationReference(frame: AdviceFrame): boolean {
-  return frame.args.some(argument => argument.role === AdviceArgumentRole.Time &&
-    argument.conceptId === "after-first-administration" && Boolean(argument.quantity));
+  return frame.args.some(argument => argument.quantity !== undefined && isFirstAdministrationReference(argument));
+}
+
+/** A guard joined to the preceding quantified dose can close before an
+ * independently sequenced, non-executing follow-up instruction. */
+function measuredFollowUpAfterPostfixGuard(
+  context: HpsgClauseContext, frames: readonly AdviceFrame[], following: AdviceFrame,
+  markerIndex: number, markerStart: number, predicateEnd: number
+): boolean {
+  const previous = frames[frames.indexOf(following) - 1];
+  if (!previous || previous.span.end > markerStart || previous.polarity === AdvicePolarity.Negate || previous.modality ||
+      !frameHasQuantifiedAmount(previous) ||
+      !definitionCanRepresentPrimaryAdministration(frameActionDefinition(previous, context.options)) ||
+      hasMeasuredFirstAdministrationReference(previous)) return false;
+  const { tokens } = context;
+  let boundary = markerIndex + 1;
+  while (boundary < context.limit && tokens[boundary].sourceStart < predicateEnd) boundary++;
+  if (tokens[boundary]?.original === ",") boundary++;
+  const sequence = tokens[boundary];
+  if (!sequence || sequence.sourceEnd > following.span.start ||
+      !ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(sequence))) return false;
+
+  // The action frame stops before its schedule. An empty gap or one complete
+  // cadence still joins this marker to that dose. Punctuation and independent
+  // source material leave the existing fronted analysis in control.
+  while (markerIndex > 0 && tokens[markerIndex - 1].sourceStart >= markerStart) markerIndex--;
+  let cadenceStart = markerIndex;
+  while (cadenceStart > 0 && tokens[cadenceStart - 1].sourceStart >= previous.span.end) cadenceStart--;
+  if (cadenceStart === markerIndex) return true;
+  if (cadenceStart + 1 === markerIndex &&
+      FREQUENCY_SIMPLE_WORDS_DATA[normalizeTokenLower(tokens[cadenceStart])] !== undefined) return true;
+  return cadenceNominalEnd({ tokens, options: context.options, limit: markerIndex }, cadenceStart) === markerIndex;
 }
 
 const CONDITIONAL_ADVICE_CACHE = new WeakMap<object, Map<number, AdviceFrame[]>>();
@@ -387,6 +427,9 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     const following = !frame || measuredFollowUp ? frames.find(candidate => candidate.span.start >= predicateEnd &&
       (!ownsGuardMarker || !guard.alternative || candidate.span.start < guard.alternative.start) &&
       !hasConditionalAdviceBoundary(context, token.sourceEnd, candidate.span.start, predicateEnd, token.index)) : undefined;
+    if (!frame && following && ownsGuardMarker && !guard.alternative && guard.administrationStart === following.span.start &&
+        hasMeasuredFirstAdministrationReference(following) &&
+        measuredFollowUpAfterPostfixGuard(context, frames, following, index, guard.start, predicateEnd)) continue;
     // A delimited consequent still owns a fronted condition, even when a
     // measured follow-up precedes the complete conditional instruction.
     if (measuredFollowUp && following &&
@@ -689,6 +732,14 @@ export function sourceRangeAttachmentClass(
       !enclosing.args.some(amount => amount.role === AdviceArgumentRole.Amount && amount.quantity && amount.span &&
         amount.span.start < span.end && span.start < amount.span.end));
   })) return "procedure";
+  // A selected Drink with an unresolved unmeasured direct Object keeps its
+  // local Time with that object. The opaque noun does not establish another
+  // medication event. Typed medication nominals and measured doses still own
+  // their administration timing; other ingestion heads retain their valence.
+  if (!selectedNominal && enclosing.predicate.lemma === "drink" &&
+      definition?.semanticClass === "ingest" && !frameHasQuantifiedAmount(enclosing) &&
+      enclosing.args.some(arg => arg.role === AdviceArgumentRole.Object &&
+        !arg.quantity && !arg.relation && !arg.conceptId && !arg.coding?.code)) return "procedure";
   if (definition?.adviceClauseHead) return "procedure";
   if (definition?.semanticClass === "administration_pattern") return "administration";
   const supplementalHydration = isSupplementalHydrationInstruction(enclosing, true) &&

@@ -3010,3 +3010,94 @@ describe("registered advice respects the selected action provider", () => {
     expect(JSON.stringify(options)).toBe(savedOptions);
   });
 });
+
+describe("independent meal-state advice composition", () => {
+  it("keeps a complete caller-selected meal state ahead of contained stock events", () => {
+    const phrase = "breakfast 30 minutes empty stomach";
+    const options = { instructionConceptMap: { [phrase]: {
+      code: "clinic-meal", role: AdviceArgumentRole.MealState,
+      display: "Clinic selected meal state", i18n: { th: "ข้อความอาหารที่เลือก" }
+    } } };
+    const saved = JSON.stringify(options);
+    const args = parseInstructionActions("Take 1 tablet before " + phrase, 0, options).flatMap(frame => frame.args);
+    expect(args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.MealState, conceptId: "clinic-meal", text: phrase
+    }));
+    expect(args.some(arg => arg.conceptId === "empty_stomach" || arg.role === AdviceArgumentRole.Time)).toBe(false);
+    expect(JSON.stringify(options)).toBe(saved);
+  });
+
+  it("retains unknown wording between the event offset and a contained meal-state suffix", () => {
+    const phrase = "breakfast 30 minutes clinic empty stomach";
+    const args = parseInstructionActions("Take 1 tablet before " + phrase).flatMap(frame => frame.args);
+    expect(args.some(arg => arg.text === phrase)).toBe(true);
+    expect(args.some(arg => arg.conceptId === "empty_stomach")).toBe(false);
+  });
+
+  it.each([
+    ["รับประทาน 1 เม็ด ขณะท้องว่าง ก่อนอาหารเช้า 30 นาที", "ACM"],
+    ["รับประทาน 1 เม็ด ท้องว่าง ก่อนอาหารเช้า 30 นาที", "ACM"],
+    ["รับประทาน 1 เม็ด ก่อนอาหารเช้า 30 นาที ขณะท้องว่าง", "ACM"],
+    ["รับประทาน 1 เม็ด ก่อนอาหารเช้า 30 นาที ท้องว่าง", "ACM"],
+    ["รับประทาน 1 เม็ด ขณะท้องว่าง หลังอาหารเช้า 30 นาที", "PCM"],
+    ["รับประทาน 1 เม็ด หลังอาหารเช้า 30 นาที ขณะท้องว่าง", "PCM"],
+    ["Take 1 tablet on an empty stomach 30 minutes before breakfast", "ACM"],
+    ["Take 1 tablet 30 minutes before breakfast on an empty stomach", "ACM"]
+  ] as const)("retains the meal state beside its independent offset: %s", (source, when) => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const frames = parseInstructionActions(source);
+    expect(frames.flatMap(frame => frame.args).some(argument => argument.role === AdviceArgumentRole.Duration)).toBe(false);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.timing?.repeat).toMatchObject({ when: [when], offset: 30 });
+      expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      expect(row.additionalInstruction?.flatMap(item => item.coding ?? []).map(item => item.code)).toContain("717154004");
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.split("empty stomach")).toHaveLength(2);
+      expect(en).not.toContain("for 30 minutes");
+      expect(th.split("ท้องว่าง")).toHaveLength(2);
+      expect(th).toContain("อาหารเช้า");
+      expect(th).toContain("30");
+      expect(th).not.toContain("empty stomach");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    "รับประทาน 1 เม็ด ขณะท้องว่าง พร้อมน้ำ 1 แก้ว",
+    "รับประทาน 1 เม็ด ท้องว่าง พร้อมน้ำ 1 แก้ว",
+    "Take 1 tablet on an empty stomach with a full glass of water"
+  ])("keeps independent accompaniment beside the registered meal state: %s", source => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.timing?.repeat?.frequency).toBeUndefined();
+      expect(row.timing?.repeat?.when).toBeUndefined();
+      expect(row.additionalInstruction?.flatMap(item => item.coding ?? []).map(item => item.code)).toContain("717154004");
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.split("empty stomach")).toHaveLength(2);
+      expect(th.split("ท้องว่าง")).toHaveLength(2);
+      expect(en).toMatch(/water|น้ำ/);
+      if (source.startsWith("รับประทาน")) {
+        expect(th).toContain("น้ำ");
+        expect(th).toMatch(/1\s*แก้ว/);
+      } else {
+        expect(th).toContain("a full glass of water");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});

@@ -1339,7 +1339,7 @@ describe("complete bilingual medication counseling composes once", () => {
   it("retains one executable dose and independent typed counseling through R5/R6", () => {
     const source = "Take 1 tablet orally twice daily after breakfast and dinner. " +
       "กินหลังอาหารทันที ดื่มน้ำตามมากๆ ไม่ควรนอนราบทันทีหลังกินยา กินต่อเนื่องจนหมด";
-    const parsed = parseSig(source);
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
     expect(parsed.items).toHaveLength(1);
     expect(parsed.fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({
       value: 1, unit: "tab"
@@ -1357,15 +1357,50 @@ describe("complete bilingual medication counseling composes once", () => {
       expect.objectContaining({ predicate: expect.objectContaining({ lemma: "continue-treatment" }),
         relation: "until" })
     ]));
+    const hydration = actions.find(action => action.predicate.lemma === "drink")!;
+    expect(hydration.sourceText).toBe("ดื่มน้ำตามมากๆ");
+    const hydrationMeaning = { role: AdviceArgumentRole.Substance, conceptId: "plenty-of-water",
+      normalized: "plenty of water", components: [
+        { role: "head", text: "water", coding: { system: "http://snomed.info/sct", code: "11713004", display: "Water" } },
+        { role: "amount", text: "plenty" }
+      ] };
+    expect(hydration.args).toEqual(expect.arrayContaining([expect.objectContaining(hydrationMeaning)]));
     const strict = toFhirR5Dosages(toDosageDetails(parsed.fhir));
     expect(strict).toHaveLength(1);
     expect(strict[0]?.timing?.repeat).toMatchObject({ when: ["PCM", "PCV"], offset: 0 });
-    const en = formatSig(parsed.fhir, "long", {locale: "en"});
-    const th = formatSig(parsed.fhir, "long", {locale: "th"});
-    expect(en).toContain("immediately after breakfast");
-    expect(en.toLowerCase()).toContain("drink plenty of water");
-    expect(th).toContain("หลังอาหารเช้าทันที");
-    expect(th).toContain("ดื่มน้ำตามมากๆ");
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d",
+        when: ["PCM", "PCV"], offset: 0 });
+      const currentActions = course.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      const drinks = currentActions.filter(action => action.predicate.lemma === "drink");
+      expect(drinks).toHaveLength(1);
+      expect(drinks[0].sourceText).toBe(hydration.sourceText);
+      expect(drinks[0].args).toEqual(expect.arrayContaining([expect.objectContaining(hydrationMeaning)]));
+      expect(currentActions).toEqual(expect.arrayContaining([
+        expect.objectContaining({ predicate: expect.objectContaining({ lemma: "lie-down" }),
+          polarity: "negate", relation: "after", modality: "should" }),
+        expect.objectContaining({ predicate: expect.objectContaining({ lemma: "continue-treatment" }), relation: "until" })
+      ]));
+      const en = formatSig(input, "long", { locale: "en" });
+      const th = formatSig(input, "long", { locale: "th" });
+      expect(en).toContain("immediately after breakfast");
+      expect(en.toLowerCase().split("drink plenty of water")).toHaveLength(2);
+      expect(th).toContain("หลังอาหารเช้าทันที");
+      // The selected source alias stays on the frame; normalized counseling
+      // composes Drink with the registered Plenty-of-water Thai label.
+      expect(th.split("ดื่มน้ำดื่มจำนวนมาก")).toHaveLength(2);
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 });
 

@@ -827,6 +827,34 @@ function timeArgumentsFromParts(
       ? resolveActionRelationSurfaceByGrammarFeature(key(parts[begin]), "timeComplement") : undefined;
     if (overt) { inheritedRelation = overt; begin++; }
     const bounds = semanticArgumentBounds(parts, begin, multiple ? member.end : Math.min(member.end, singleEnd));
+    // A complete local MealState can follow a complete event and its selected
+    // postfix offset. Neither constituent donates its source to the other.
+    // Exact whole caller nominals still precede this constituent composition.
+    const trailingMeal = relationHasGrammarFeature(inheritedRelation, "activityFallback")
+      ? resolveCompoundAdviceNominalEndingAt(parts, bounds.endExclusive) : undefined;
+    if (trailingMeal?.argument.role === AdviceArgumentRole.MealState && trailingMeal.start > bounds.start) {
+      const wholeSource = trimSemanticText(sourceFor(parts, bounds.start, bounds.endExclusive, input));
+      const wholeSelected = options?.instructionConceptMap &&
+        (internalArgument(wholeSource, wholeSource, options) ??
+          internalArgument(canonicalTokenRange(parts, bounds.start, bounds.endExclusive), wholeSource, options));
+      let eventStart = bounds.start;
+      while (eventStart < trailingMeal.start && EVENT_ARTICLE_TOKENS.has(key(parts[eventStart]))) eventStart++;
+      const event = eventTimingExpressionAt(parts, eventStart);
+      const eventEnd = event && eventStart + event.length;
+      const measured = eventEnd !== undefined && eventEnd < trailingMeal.start
+        ? eventOffsetQuantityAt({ tokens: parts, options }, eventEnd) : undefined;
+      const meal = !wholeSelected && (eventEnd === trailingMeal.start || measured?.next === trailingMeal.start)
+        ? knownMealState(parts, trailingMeal.start, bounds.endExclusive, input, options) : undefined;
+      if (meal) {
+        const time = timeArgumentFromParts(parts, bounds.start, trailingMeal.start, input, false, options, nominalComplement);
+        if (time) {
+          times.push({ ...time, relation: inheritedRelation,
+            span: rangeFor(parts, bounds.start, trailingMeal.start, offset) });
+          times.push({ ...meal, span: rangeFor(parts, trailingMeal.start, bounds.endExclusive, offset) });
+          continue;
+        }
+      }
+    }
     const leadingImmediate = inheritedRelation === undefined && bounds.start + 1 < bounds.endExclusive &&
       EVENT_TIMING_TOKENS[key(parts[bounds.start])] === EventTiming.Immediate
         ? bounds.start++ : undefined;
@@ -1502,23 +1530,20 @@ function measuredFirstDoseArgumentFromParts(
   return measuredFirstDoseArgument({ parts, argumentStart, segmentEnd, input, offset, options, duration, amount });
 }
 
-function attributedDirectionArgument(
-  c: ActionArgumentParseContext, start: number, end: number
-): AdviceArgument | undefined {
-  if (start >= end) return undefined;
-  const text = trimSemanticText(sourceFor(c.parts, start, end, c.input));
+function directionQualifier(c: ActionArgumentParseContext, text: string) {
   const sourceProvider = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
+  const inferred = sourceProvider.directionQualifier?.(text);
+  if (inferred) return inferred;
   const configured = c.options?.locale ? getInstructionActionLocaleAdapter(c.options.locale) : undefined;
-  if (!sourceProvider.isAttributedDirection?.(text) &&
-      (configured === sourceProvider || !configured?.isAttributedDirection?.(text))) return undefined;
-  return { role: AdviceArgumentRole.Manner, text, span: rangeFor(c.parts, start, end, c.offset) };
+  return configured !== sourceProvider ? configured?.directionQualifier?.(text) : undefined;
 }
 
 function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArguments | undefined {
   const { parts, segmentEnd, input, offset, options } = c;
   const time = c.firstAdministrationTime ?? measuredFirstDoseArgument(c);
-  const end = time?.span && partIndexAfterAbsoluteSourceEnd(parts, time.span.end, offset);
-  if (!time || end === undefined) return undefined;
+  if (!time?.span) return undefined;
+  const end = partIndexAfterAbsoluteSourceEnd(parts, time.span.end, offset);
+  if (end === undefined) return undefined;
   const tail = semanticArgumentBounds(parts, end, segmentEnd);
   const tailRelation = tail.start < tail.endExclusive ? actionArgumentRelation(key(parts[tail.start])) : undefined;
   const args = [time];
@@ -1533,17 +1558,49 @@ function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArgum
     }
     pushArgument(args, duration);
   }
-  // An attributed modifier can flank an independently governed duration.
-  // An unknown continuation at the same edge stays under the opaque owner.
+  const purposeStart = tailRelation ? tail.start : c.relationTargetEnd;
+  const purposeRelation = purposeStart >= tail.start && purposeStart < tail.endExclusive &&
+    purposeStart !== durationStart ? actionArgumentRelation(key(parts[purposeStart])) : undefined;
+  const hasPurpose = purposeStart + 1 < tail.endExclusive && relationHasSemanticClass(purposeRelation, "purpose");
+  const purposeBoundary = hasPurpose && purposeStart === tail.start
+    ? relationIndex(parts, purposeStart + 1, tail.endExclusive, options) : undefined;
+  // A modifier can flank a duration or end at a separate purpose governor.
+  // A duration following purpose opens the same modifier slot when it is
+  // the next selected daughter.
   const directionStart = !tailRelation ? tail.start
-    : durationStart === tail.start && duration?.span
+    : duration?.span && (durationStart === tail.start || purposeBoundary !== undefined && durationStart === purposeBoundary)
       ? partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) : undefined;
-  const directionEnd = !tailRelation && durationStart !== undefined ? durationStart : tail.endExclusive;
-  const direction = directionStart === undefined ? undefined : attributedDirectionArgument(c, directionStart, directionEnd);
-  if (direction) pushArgument(args, direction);
-  else if (tail.start < tail.endExclusive && !tailRelation && !duration) {
-    const opaque = argumentFromParts(parts, tail.start, tail.endExclusive, input, AdviceArgumentRole.Object, options);
-    if (opaque) pushArgument(args, { ...opaque, span: rangeFor(parts, tail.start, tail.endExclusive, offset) });
+  const directionEnd = !tailRelation
+    ? Math.min(durationStart ?? tail.endExclusive, hasPurpose ? purposeStart : tail.endExclusive)
+    : tail.endExclusive;
+  let purposeBoundarySelected = purposeStart === tail.start;
+  if (directionStart !== undefined && directionStart < directionEnd) {
+    const text = trimSemanticText(sourceFor(parts, directionStart, directionEnd, input));
+    const qualifier = directionQualifier(c, text);
+    const span = rangeFor(parts, directionStart, directionEnd, offset);
+    if (qualifier) purposeBoundarySelected = true;
+    if (qualifier === "attributed") pushArgument(args, { role: AdviceArgumentRole.Manner, text, span });
+    else if (!tailRelation) {
+      const opaque = argumentFromParts(parts, directionStart, directionEnd, input, AdviceArgumentRole.Object, options);
+      // A contiguous unresolved nominal can still be part of the anchor.
+      // Keep the whole measurement without borrowing the registered prefix.
+      if (opaque && !qualifier && unresolvedObjectArgument(opaque) &&
+          !input.slice(time.span.end - offset, span.start - offset).trim()) {
+        args[0] = {
+          role: AdviceArgumentRole.Time, relation: AdviceRelation.After, quantity: time.quantity,
+          text: input.slice(time.span.start - offset, span.end - offset),
+          span: { start: time.span.start, end: span.end }
+        };
+        purposeBoundarySelected = true;
+      } else if (opaque && !duration) pushArgument(args, { ...opaque, span });
+    }
+  }
+  if (hasPurpose && purposeBoundarySelected) {
+    const next = purposeBoundary ?? relationIndex(parts, purposeStart + 1, tail.endExclusive, options);
+    const purposeEnd = next >= 0 ? next : tail.endExclusive;
+    pushArgument(args, { role: AdviceArgumentRole.Free, relation: purposeRelation,
+      text: sourceFor(parts, purposeStart, purposeEnd, input),
+      span: rangeFor(parts, purposeStart, purposeEnd, offset) });
   }
   return { args, ownsFrameRelation: true, tailRelationIndex: tailRelation ? tail.start : -1 };
 }
@@ -1689,16 +1746,32 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let objectEnd = separableParticleIndex !== undefined
     ? separableParticleIndex
     : relIndex >= 0 ? relIndex : segmentEnd;
-  // The selected duration immediately before a relative Time belongs to that
-  // event offset, not to the preceding measured or unmeasured nominal.
+  // A bare adjacent measure belongs to the selected relative Time/Activity.
+  // An explicit elapsed-duration governor keeps its independent complement.
   let measuredEventOffset = false;
-  if (duration?.span && c.relationTimes?.some(arg => arg.role === AdviceArgumentRole.Time) &&
+  let relationTimes = c.relationTimes;
+  if (duration?.span && !duration.relation &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
     const start = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
-    const measured = start !== undefined && start >= argumentStart && start < objectEnd
+    const measured = start !== undefined && start >= argumentStart
       ? eventOffsetQuantityAt({ tokens: parts, options }, start) : undefined;
-    if (measured?.next === relIndex) {
-      objectEnd = start!;
+    if (!relationTimes && start !== undefined && measured) {
+      const bounds = semanticArgumentBounds(parts, relIndex + 1, relationTargetEnd);
+      if (start > bounds.start && measured.next === bounds.endExclusive) {
+        // Postposed measurements share the same complete Activity daughter.
+        // A whole registered nominal takes precedence over a contained head.
+        const whole = argumentFromParts(parts, bounds.start, bounds.endExclusive, input, undefined, options);
+        const activity = !whole?.conceptId && !whole?.coding?.code
+          ? knownTemporalActivity(parts, bounds.start, start, input, options) : undefined;
+        if (activity) {
+          relationTimes = [{ ...activity, relation, span: rangeFor(parts, bounds.start, start, offset) }];
+          measuredEventOffset = true;
+        }
+      }
+    }
+    if (start !== undefined && start < objectEnd && measured?.next === relIndex &&
+        relationTimes?.some(arg => arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity)) {
+      objectEnd = start;
       measuredEventOffset = true;
     }
   }
@@ -1770,10 +1843,13 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     object.text === c.amount.text;
   const args = parsedArgs(amountOnly ? undefined : object, finalManner);
   for (const time of typedLocalTimes ?? []) pushArgument(args, time);
-  if (typedLocalTimes && duration && !measuredEventOffset) pushArgument(args, duration);
+  const durationSpan = duration?.span;
+  if (typedLocalTimes && duration && !measuredEventOffset &&
+      !(durationSpan && c.relationTimes?.some(time => time.role === AdviceArgumentRole.Time && time.span &&
+        time.span.start <= durationSpan.start && durationSpan.end <= time.span.end))) pushArgument(args, duration);
   else if (relationHasGrammarFeature(relation, "includeDuration") && duration) pushArgument(args, duration);
   else if (relIndex >= 0 && !conditionalTail) {
-    const times = c.relationTimes;
+    const times = relationTimes;
     if (times) {
       for (const time of times) pushArgument(args, time);
       // A registered Activity keeps its measured displacement as a local
@@ -2678,14 +2754,15 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         end: c.offset + c.parts[bounds.endExclusive - 1].sourceEnd
       }
     };
-    // A stop directive locates cessation relative to the selected activity.
-    // Other procedural valences keep their elapsed Duration and event separate.
-    if (c.definition.semanticClass === "stop" && activity.role === AdviceArgumentRole.Activity &&
+    // The selected temporal governor belongs to the Activity; local Time
+    // remains independently governed, including an unmarked immediacy modifier.
+    if (activity.role === AdviceArgumentRole.Activity &&
         (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After)) {
       activity.relation = c.relation;
-      // A bare adjacent measure locates the instruction relative to its
-      // activity. An explicit elapsed complement keeps its own governor.
-      if (duration && !duration.relation && durationTailStart === c.relIndex)
+      // Only Stop licenses a bare adjacent measure as an event offset.
+      // Other precautions keep their elapsed Duration and Activity separate.
+      if (c.definition.semanticClass === "stop" && duration &&
+          !duration.relation && durationTailStart === c.relIndex)
         duration.relation = c.relation;
     }
   }

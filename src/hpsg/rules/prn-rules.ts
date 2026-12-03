@@ -16,7 +16,7 @@ import { LexKind } from "../../lexer/token-types";
 import { medicationInstructionActionIsSafetyScopeTarget, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { getProceduralFrames, conditionalAdviceOwnerAt } from "../procedural-context";
 import { Token } from "../../parser-state";
-import { AdviceArgumentRole, AdvicePolarity, PrnReasonLookupRequest, type TextRange } from "../../types";
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, PrnReasonLookupRequest, type TextRange } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
 import {
   EVERY_INTERVAL_TOKENS,
@@ -863,19 +863,16 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       const nextLower = next && !context.state.consumed.has(next.index)
         ? normalizeTokenLower(next)
         : undefined;
-      // A procedural Duration already owns its elapsed-time FOR constituent,
-      // including indefinite/word/numeric quantities. Do not reinterpret the
-      // article ("for a minute") as a medication's PRN reason.
-      const durationOwnedByProcedure = leadLower === "for" &&
+      // A selected procedural duration or purpose stays with that action.
+      const reasonOwnedByInstruction = leadLower === AdviceRelation.For &&
         getProceduralFrames(context).some(frame =>
           frame.span.start < lead.sourceStart && frame.args.some(arg =>
-            arg.role === AdviceArgumentRole.Duration &&
-            arg.quantity && arg.span &&
-            arg.span.start <= lead.sourceStart &&
-            arg.span.end > lead.sourceEnd
+            arg.span && arg.span.start <= lead.sourceStart && arg.span.end > lead.sourceEnd &&
+            (arg.role === AdviceArgumentRole.Duration && arg.quantity ||
+              arg.role === AdviceArgumentRole.Free && arg.relation === AdviceRelation.For)
           )
         );
-      if (durationOwnedByProcedure) return [];
+      if (reasonOwnedByInstruction) return [];
       // A complete following-course duration owns its modifier and quantity;
       // the prefix is not an incomplete PRN reason ("for next").
       if (followingCourseDurationHeaderAt(context.tokens, start)) return [];

@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import {
+  AdviceArgumentRole, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse
+} from "../src";
+
+describe("prepared PRN use owns its local Immediate", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  it.each([
+    "Dissolve 1 tablet in water and drink immediately PRN for pain",
+    "ละลาย 1 เม็ดในน้ำ แล้วดื่มทันที เมื่อมีอาการปวด",
+    "ละลาย 1 เม็ดในน้ำ และดื่มทันที เมื่อมีอาการปวด",
+    "ละลาย 1 เม็ดในน้ำ แล้วดื่มทันที เมื่อปวด"
+  ])("keeps the selected preparation and conditional use in one administration: %s", source => {
+    const parsed = parseSig(source), original = JSON.stringify(parsed), native = parsed.meta.canonical.course!;
+    for (const input of [native, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].asNeeded).toBe(true);
+      expect(rows[0].asNeededFor?.[0].coding?.[0].code).toBe("22253000");
+      expect(rows[0].timing?.repeat?.when ?? []).not.toContain("IMD");
+      expect(rows[0].timing?.repeat?.frequency).toBeUndefined();
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      const use = graph.actions.find(action => action.predicate.lemma === "drink");
+      expect(use?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, conceptId: "immediacy"
+      }));
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toThrow(/no executable frequency or dosing time/u);
+      for (const locale of ["en", "th"] as const) {
+        const options = { locale, realizationMode: "normalized" as const };
+        const text = formatSig(input, "long", options);
+        expect(text.match(locale === "en" ? /immediately/gu : /ทันที/gu)).toHaveLength(1);
+        expect(text).toBe(formatSig(native, "long", options));
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

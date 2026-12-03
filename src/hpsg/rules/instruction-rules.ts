@@ -178,7 +178,7 @@ export function isProceduralInstructionFrame(context: HpsgClauseContext, frame: 
   const definition = frameActionDefinition(frame, context.options);
   const scopedDirective = isPreparedMedicationUse(context, frame, getProceduralActionProgram(context)) || frame.polarity === AdvicePolarity.Negate ||
     isConditionalAdviceFrame(context, frame) || definition?.safetyScopeTarget === true ||
-    (definition?.procedural || isSupplementalHydrationInstruction(frame, true)) &&
+    (definition?.procedural || frame.predicate.lemma === "drink") &&
       sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) === "procedure";
   return !(
     (!definition?.procedural && !scopedDirective) ||
@@ -659,6 +659,16 @@ function routeComplementHasSign(context: HpsgClauseContext, start: number): bool
   return routeSigns.length > 0;
 }
 
+function implicitInstructionNominalAt(context: HpsgClauseContext, start: number) {
+  const token = context.tokens[start];
+  const nominal = token && resolveCompoundAdviceNominalAt(context.tokens, start);
+  if (!nominal?.argument.relation) return undefined;
+  const supplied = context.options?.instructionConceptMap &&
+    resolveMedicationInstructionConcept(context.state.input.slice(token.sourceStart,
+      context.tokens[nominal.end - 1].sourceEnd), context.options);
+  return supplied ? undefined : nominal;
+}
+
 function instructionStartIsLicensed(
   context: HpsgClauseContext,
   start: number,
@@ -706,11 +716,7 @@ function instructionStartIsLicensed(
   if (previousLower && WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} ${lower}`)) {
     return false;
   }
-  const implicitNominal = token && resolveCompoundAdviceNominalAt(context.tokens, start);
-  const suppliedNominal = implicitNominal && context.options?.instructionConceptMap &&
-    resolveMedicationInstructionConcept(context.state.input.slice(token!.sourceStart,
-      context.tokens[implicitNominal.end - 1].sourceEnd), context.options);
-  if (INSTRUCTION_START_WORDS.has(lower) || implicitNominal?.argument.relation && !suppliedNominal || frames.some(frame =>
+  if (INSTRUCTION_START_WORDS.has(lower) || implicitInstructionNominalAt(context, start) || frames.some(frame =>
       frame.span.start === token?.sourceStart && frameActionDefinition(frame, context.options)?.adviceClauseHead)) {
     return true;
   }
@@ -1314,6 +1320,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
 
     const bodyStart = cursor;
+    const implicitBodyNominal = !bodyRelation ? implicitInstructionNominalAt(context, bodyStart) : undefined;
     // A rejected course valence is still a complete detached instruction.
     // Keep its temporal words with that source body rather than exposing an
     // unrelated activity's duration as medication timing.
@@ -1439,7 +1446,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       // A complete coded adjunct and a following accompaniment are separate
       // daughters ("on an empty stomach" + "with water"), not one nominal.
-      if (bodyRelation && bodyTokens.length && relationHasGrammarFeature(
+      if ((bodyRelation || implicitBodyNominal?.end === cursor) && bodyTokens.length && relationHasGrammarFeature(
           resolveActionRelationSurface(normalizeTokenLower(token)), "accompanimentComplement")) {
         const prefixRange = rangeFromTokens(bodyTokens);
         if (prefixRange) {
