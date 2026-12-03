@@ -7,6 +7,7 @@ reviews:
   profile: "chill"
   request_changes_workflow: false
   path_filters:
+    - "!test/hpsg-type-system.spec.ts"
     - "!test/permutation-invariance.spec.ts"
     - "!test/negative-measured-activity.spec.ts"
     - "!test/local-immediacy-activity.spec.ts"

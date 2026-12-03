@@ -343,6 +343,42 @@ describe("HPSG structural equality hygiene", () => {
     expect(state!.primaryClause.schedule?.frequency).toBe(4);
   });
 
+  it("visits each live chart pair once and adds neighbors discovered later", () => {
+    const tokens = tokenize("1 tab daily");
+    const makeSign = (rule: string, start: number, end: number, value: number, score = 1) =>
+      lexicalSign({ type: "dose-sign", rule, tokens: tokens.slice(start, end), score,
+        synsem: { head: { dose: { value, unit: "tab" } }, valence: {}, cont: {} } });
+    const provisional = makeSign("test.provisional", 0, 2, 1);
+    const first = makeSign("test.first", 0, 1, 1);
+    const second = makeSign("test.second", 1, 2, 2);
+    const third = makeSign("test.third", 2, 3, 3);
+    const packed = makeSign("test.packed", 0, 2, 1, 4);
+    const later = makeSign("test.later", 1, 3, 4);
+    const complete = makeSign("test.complete", 0, 3, 5);
+    const visited: string[] = [];
+    const result = parseHpsgChart({ tokens }, {
+      lexicalRules: [{ id: "test.words", type: "dose-sign", match: (_context, start) =>
+        start === 0 ? [provisional, first] : start === 1 ? [second] : [third] }],
+      phraseRules: [{ id: "test.join", combine: (_context, left, right) => {
+        visited.push(left.evidence[0].rule + "+" + right.evidence[0].rule);
+        if (left === first && right === second) return packed;
+        if (left === second && right === third) return later;
+        if (left === first && right === later) return complete;
+        return undefined;
+      } }]
+    });
+    expect(visited).toEqual([
+      "test.provisional+test.third",
+      "test.first+test.second",
+      "test.second+test.third",
+      "test.packed+test.third",
+      "test.first+test.later"
+    ]);
+    expect(result.signs[0]).toBe(packed);
+    expect(result.signs).toContain(later);
+    expect(result.best).toBe(complete);
+  });
+
   it("keeps distinct doses on a hash collision while packing equivalent derivations", () => {
     const tokens = tokenize("1 tab");
     const one = lexicalSign({ type: "dose-sign", rule: "test.dose.one", tokens,
