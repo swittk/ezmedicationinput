@@ -4,7 +4,7 @@ import { lexInput } from "../src/lexer/lex";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { describe, expect, it } from "vitest";
 import { parseSig } from "./helpers/r5-parser";
-import { formatSig, fromFhirDosage, parseSig as parsePublicSig, nextDueDoses, calculateTotalUnits, FhirPeriodUnit, toFhirR5Dosages } from "../src/index";
+import { formatSig, fromFhir, fromFhirDosage, parseSig as parsePublicSig, nextDueDoses, calculateTotalUnits, FhirPeriodUnit, toFhirR5Dosages } from "../src/index";
 import {
   buildAdditionalInstructionFramesFromCoding,
   composedCodedAdviceActions,
@@ -28,6 +28,7 @@ import {
   type AdviceFrame, type CanonicalSigClause, type CanonicalInstructionGraph, type FhirR6DosageInstruction, type ParseOptions, type MedicationInstructionActionInput
 } from "../src/types";
 import type { CanonicalCourse } from "../src/canonical/course";
+import { administrationHasAmountFacts } from "../src/canonical/course";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
@@ -2917,6 +2918,59 @@ describe("registered Thai empty-stomach wording", () => {
 
 
 describe("compiled doseless default directions", () => {
+
+  it.each(["unknown", "bare", "explicit", "unknown-authored"])(
+    "respects the independently supplied advice namespace (%s)", kind => {
+    const unknown = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };
+    const declaredUnknown = kind.startsWith("unknown");
+    const authored = kind === "unknown-authored" ? "Follow the clinician plan" : undefined;
+    const coding = { code: "420162004", ...(declaredUnknown ? { _system: unknown } : {}),
+      ...(kind === "explicit" ? { system: SNOMED_SYSTEM } : {}) };
+    const row = {
+      route: { coding: [{ system: SNOMED_SYSTEM, code: RouteCode["Topical route"] }] },
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      additionalInstruction: [{ coding: [coding], ...(authored ? { text: authored } : {}) }]
+    };
+    const input: FhirR6DosageInstruction = { step: [{ component: [row] }] };
+    const saved = structuredClone(input);
+    for (const locale of ["en", "th"]) {
+      const options = { locale, realizationMode: "normalized" as const };
+      const imported = fromFhir(input, options);
+      for (const result of [imported.items[0], fromFhirDosage(row, options)]) {
+        const selected = result.meta.canonical.clauses[0].additionalInstructions?.[0];
+        expect(selected?.coding?._system).toEqual(declaredUnknown ? unknown : undefined);
+        expect(Boolean(selected?.frames?.length)).toBe(!declaredUnknown);
+        const wording = locale === "en" ? "thin layer" : "บางๆ";
+        if (declaredUnknown) expect(result.longText).not.toContain(wording);
+        else expect(result.longText).toContain(wording);
+        expect(result.longText).toContain(locale === "en" ? "once daily" : "วันละครั้ง");
+        if (authored) expect(result.longText).toContain(authored);
+      }
+      expect(imported.fhirNext.step[0].component[0].additionalInstruction).toEqual(row.additionalInstruction);
+    }
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(administrationHasAmountFacts(member)).toBe(!declaredUnknown);
+    expect(input).toEqual(saved);
+  });
+
+  it("retains independently owned advice frames beside an unresolved coding namespace", () => {
+    const source = "Apply a thin layer";
+    const actions = parseInstructionActions(source);
+    const graph = buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en", actions })!;
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      route: { coding: [{ system: SNOMED_SYSTEM, code: RouteCode["Topical route"] }] },
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      additionalInstruction: [{ coding: [{ code: "420162004", _system: { extension: [{
+        url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+      }] } }], extension: [graph] }]
+    }] }] };
+    const saved = structuredClone(input), result = fromFhir(input, { locale: "en", realizationMode: "normalized" });
+    expect(result.items[0].meta.canonical.clauses[0].additionalInstructions?.[0]?.frames)
+      .toEqual(parseInstructionGraphExtension([graph])!.actions);
+    expect(result.longText).toContain("thin layer");
+    expect(result.fhirNext.step[0].component[0].additionalInstruction).toEqual(input.step[0].component[0].additionalInstruction);
+    expect(input).toEqual(saved);
+  });
 
   it.each([false, true])("retains graphless thin-layer advice with local coding first=%s", localFirst => {
     const local = { system: "urn:clinic:advice", code: "clinic-thin", id: "local-advice" };

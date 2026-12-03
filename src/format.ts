@@ -19,6 +19,8 @@ import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
 import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
+import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
+
 const EMPTY_STOMACH_QUALIFIER_CODE = "717154004";
 
 export function scheduleOf(clause: CanonicalSigClause): CanonicalScheduleExpr {
@@ -679,7 +681,8 @@ export function composeNativePrimaryDirections(
 }
 
 export function isEmptyStomachInstruction(instruction: CanonicalAdditionalInstructionExpr): boolean {
-  const emptyStomach = instruction.coding?.code === EMPTY_STOMACH_QUALIFIER_CODE || Boolean(instruction.frames?.some((frame) =>
+  const emptyStomach = instruction.coding?.code === EMPTY_STOMACH_QUALIFIER_CODE &&
+    codingSystemWithSnomedDefault(instruction.coding) === SNOMED_SYSTEM || Boolean(instruction.frames?.some((frame) =>
     frame.polarity !== AdvicePolarity.Negate &&
     relationHasGrammarFeature(frame.relation, "mealStateComplement") && frame.args.some((arg) =>
       arg.role === AdviceArgumentRole.MealState && arg.conceptId === "empty_stomach"

@@ -14,6 +14,7 @@
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { AdviceArgumentRole, AdvicePolarity } from "../types";
 import { buildAdditionalInstructionFramesFromCoding } from "../advice";
+import { codingSystemWithSnomedDefault } from "../snomed";
 import type {
   BodySiteSpatialRelation,
   CanonicalSigClause,
@@ -571,8 +572,9 @@ export function administrationHasAmountFacts(
   // as clause realization. Unrelated advice cannot replace source-only dose
   // wording, and opaque text never supplies an amount here.
   for (const instruction of a.additionalInstructions ?? []) for (const coding of instruction.coding ?? []) {
-    if (!coding.code) continue;
-    const frames = buildAdditionalInstructionFramesFromCoding(coding.system ?? "http://snomed.info/sct", coding.code);
+    const system = codingSystemWithSnomedDefault(coding);
+    if (!coding.code || system === undefined) continue;
+    const frames = buildAdditionalInstructionFramesFromCoding(system, coding.code);
     for (const frame of frames ?? []) {
       if (frame.predicate.semanticClass !== "administration" || frame.polarity === AdvicePolarity.Negate) continue;
       for (const argument of frame.args) if (argument.role === AdviceArgumentRole.Amount) return true;

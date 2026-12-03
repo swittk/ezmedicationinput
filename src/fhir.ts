@@ -1604,9 +1604,9 @@ export function serializeCanonicalContext(
       ? instruction.frames : undefined;
     if (!frames && instruction.frames?.some(frame => frame.modality !== undefined ||
         frame.force === AdviceForce.Warning && frame.polarity !== AdvicePolarity.Negate)) {
-      const recovered = instruction.coding?.code
-        ? buildAdditionalInstructionFramesFromCoding(instruction.coding.system ?? SNOMED_SYSTEM,
-          instruction.coding.code)
+      const system = codingSystemWithSnomedDefault(instruction.coding);
+      const recovered = instruction.coding?.code && system !== undefined
+        ? buildAdditionalInstructionFramesFromCoding(system, instruction.coding.code)
         : undefined;
       if (!recovered || instruction.frames.some(selected =>
           !recovered.some(template => sameTypedWarning(selected, template)))) frames = instruction.frames;
@@ -2273,6 +2273,7 @@ export function deserializeCanonicalContext(
     clause.additionalInstructions = [];
     for (const instruction of dosage.additionalInstruction) {
       const coding = selectAdditionalInstructionCoding(instruction.coding);
+      const system = codingSystemWithSnomedDefault(coding);
       const text = additionalInstructionFallbackText(instruction, coding);
       const ownedGraph = instruction.extension
         ? parseInstructionGraphExtension(instruction.extension) : undefined;
@@ -2285,12 +2286,13 @@ export function deserializeCanonicalContext(
             code: coding.code,
             display: coding.display,
             system: coding.system,
+            _system: clonePrimitiveElement(coding._system),
             version: coding.version
           }
           : undefined,
-        frames: ownedFrames?.length ? ownedFrames : coding?.code
+        frames: ownedFrames?.length ? ownedFrames : coding?.code && system !== undefined
           ? buildAdditionalInstructionFramesFromCoding(
-            coding.system ?? SNOMED_SYSTEM,
+            system,
             coding.code,
             text ?? coding.display ?? "",
             clause.raw
@@ -2676,16 +2678,14 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
   if (dosage.additionalInstruction?.length) {
     state.additionalInstructions = dosage.additionalInstruction.map((concept) => {
       const coding = selectAdditionalInstructionCoding(concept.coding);
+      const system = codingSystemWithSnomedDefault(coding);
       const text = additionalInstructionFallbackText(concept, coding);
       const sourceText = text ?? coding?.display ?? "";
       const ownedGraph = concept.extension
         ? parseInstructionGraphExtension(concept.extension) : undefined;
       const ownedFrames = ownedGraph?.actions;
-      const defaultDef = coding?.code
-        ? findAdditionalInstructionDefinitionByCoding(
-          coding.system ?? SNOMED_SYSTEM,
-          coding.code
-        )
+      const defaultDef = coding?.code && system !== undefined
+        ? findAdditionalInstructionDefinitionByCoding(system, coding.code)
         : undefined;
 
       const selected: CanonicalAdditionalInstructionExpr = {
@@ -2695,12 +2695,13 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
             code: coding.code,
             display: coding.display,
             system: coding.system,
+            _system: clonePrimitiveElement(coding._system),
             i18n: defaultDef?.i18n
           }
           : undefined,
-        frames: ownedFrames?.length ? ownedFrames : coding?.code
+        frames: ownedFrames?.length ? ownedFrames : coding?.code && system !== undefined
           ? buildAdditionalInstructionFramesFromCoding(
-            coding.system ?? SNOMED_SYSTEM,
+            system,
             coding.code,
             sourceText,
             { start: 0, end: sourceText.length }

@@ -2223,15 +2223,14 @@ function thaiIntegratedAdministrationQualifier(
 ): string | undefined {
   const coding = instruction.coding;
   if (!coding?.code) return undefined;
-  const definition = findAdditionalInstructionDefinitionByCoding(
-    coding.system ?? "http://snomed.info/sct",
-    coding.code
-  );
+  const system = codingSystemWithSnomedDefault(coding);
+  const definition = system !== undefined
+    ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
   if (definition && (!isStockAdditionalInstructionWording(instruction.text, definition) ||
       instruction.i18n?.th && instruction.i18n.th !== definition.i18n?.th)) return undefined;
   const declaredSuffix = definition?.verbSuffixI18n?.th?.trim();
   if (declaredSuffix) return declaredSuffix;
-  const concept = getMedicationInstructionConcept(coding.code, coding.system);
+  const concept = system !== undefined ? getMedicationInstructionConcept(coding.code, coding.system) : undefined;
   const typedStyle = concept && (
     concept.role === AdviceArgumentRole.Manner || concept.role === AdviceArgumentRole.Amount
   ) && instruction.frames?.some((frame) => frame.predicate.semanticClass === "administration");
@@ -2595,16 +2594,16 @@ function reconstructAdditionalInstructionThai(text: string): string | undefined 
 function formatAdditionalInstructionThai(
   instruction: NonNullable<CanonicalSigClause["additionalInstructions"]>[number], verb: string
 ): string | undefined {
-  const definition = instruction.coding?.code ? findAdditionalInstructionDefinitionByCoding(
-    instruction.coding.system ?? "http://snomed.info/sct", instruction.coding.code
-  ) : undefined;
+  const system = codingSystemWithSnomedDefault(instruction.coding);
+  const definition = instruction.coding?.code && system !== undefined
+    ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
   // A stock code label translates its stock wording. Independently authored
   // wording may contain more instructions than that label or its template;
   // retain it whole unless the caller supplied its Thai realization. Comma
   // and semicolon presentation alone do not add meaning to full stock wording.
   const authoredWording = definition && !isStockAdditionalInstructionWording(instruction.text, definition);
   const selectedTranslation = instruction.i18n?.th && instruction.i18n.th !== definition?.i18n?.th;
-  if (!authoredWording && !selectedTranslation && instruction.coding?.code === SLOWLY_QUALIFIER_CODE)
+  if (definition && !authoredWording && !selectedTranslation && instruction.coding?.code === SLOWLY_QUALIFIER_CODE)
     return `${verb ? `${verb}ช้าๆ` : "ช้าๆ"}.`;
   if (!authoredWording && !instruction.i18n?.th && isEmptyStomachInstruction(instruction)) return "ขณะท้องว่าง.";
   let text = instruction.i18n?.th ?? (authoredWording ? instruction.text : undefined) ??
@@ -2614,7 +2613,8 @@ function formatAdditionalInstructionThai(
     (instruction.text ? reconstructAdditionalInstructionThai(instruction.text) : undefined) ??
     instruction.text ?? instruction.coding?.display;
   if (!instruction.i18n?.th && !authoredWording && instruction.coding?.code) {
-    const concept = getMedicationInstructionConcept(instruction.coding.code, instruction.coding.system);
+    const concept = system !== undefined
+      ? getMedicationInstructionConcept(instruction.coding.code, instruction.coding.system) : undefined;
     text = concept?.i18n?.th ?? definition?.i18n?.th ?? text;
   }
   const trimmed = text?.trim();

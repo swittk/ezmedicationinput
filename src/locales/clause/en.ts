@@ -16,7 +16,7 @@ import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type L
 import { appendClinicalConditionText, type SigLongContext, type SigDoseScope } from "../../i18n";
 import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
 
-import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../../advice";
+import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "../../advice";
 import { getPrimitiveTranslation } from "../../fhir-translations";
 import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
@@ -1254,9 +1254,9 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     !explicitDosePart &&
     (clause.additionalInstructions ?? []).find((instruction) => {
       if (instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) return false;
-      const definition = findAdditionalInstructionDefinitionByCoding(
-        instruction.coding.system ?? SNOMED_SYSTEM, instruction.coding.code
-      );
+      const system = codingSystemWithSnomedDefault(instruction.coding);
+      const definition = system !== undefined
+        ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
       const authored = instruction.i18n?.en ?? instruction.text ?? instruction.coding.display;
       return definition && isStockAdditionalInstructionWording(authored, definition);
     });
@@ -1523,21 +1523,21 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
 }
 
 function formatAdditionalInstruction(instruction: CanonicalAdditionalInstructionExpr, verb: string): string | undefined {
+  const system = codingSystemWithSnomedDefault(instruction.coding);
   let text: string | undefined;
   if (instruction.coding?.code === SLOWLY_QUALIFIER_CODE) {
-    const definition = findAdditionalInstructionDefinitionByCoding(
-      instruction.coding.system ?? "http://snomed.info/sct", instruction.coding.code
-    );
+    const definition = system !== undefined
+      ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
     const authored = instruction.i18n?.en ?? instruction.text ?? instruction.coding.display;
     text = definition && isStockAdditionalInstructionWording(authored, definition)
       ? verb ? `${verb} slowly` : "Slowly"
       : authored;
   } else if (!instruction.i18n?.en && isEmptyStomachInstruction(instruction)) text = "On an empty stomach";
   else text = instruction.i18n?.en ?? instruction.text ?? instruction.coding?.display ?? (
-    instruction.coding?.code ? findAdditionalInstructionDefinitionByCoding(
-      instruction.coding.system ?? "http://snomed.info/sct", instruction.coding.code
-    )?.text : undefined
+    instruction.coding?.code && system !== undefined
+      ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code)?.text : undefined
   );
+  text ??= instruction.frames?.length ? realizeAdviceFramesText(instruction.frames, "en") : undefined;
   const trimmed = text?.trim();
   if (!trimmed) return undefined;
   const sentence = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);

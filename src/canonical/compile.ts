@@ -22,7 +22,7 @@ import {
   routeCodeFromCodings, getDoseQuantityUnit, getStandardDoseUnitCoding,
   DEFAULT_PRN_REASON_DEFINITIONS, findPrnReasonDefinitionByCoding, normalizePrnReasonKey
 } from "../maps";
-import { SNOMED_SYSTEM } from "../snomed";
+import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
 import { selectPreferredSiteCoding } from "../body-site-spatial";
 import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
 import type { RouteCode } from "../types";
@@ -595,7 +595,7 @@ function additionalInstructionsForAdministration(a: CanonicalAdministration): Ca
     original: NonNullable<typeof source>[number] | undefined) => {
     const code = instruction.coding;
     return original && original.text === instruction.text && code?.code === original.coding?.code &&
-      (code?.system ?? "http://snomed.info/sct") === (original.coding?.system ?? "http://snomed.info/sct") &&
+      codingSystemWithSnomedDefault(code) === codingSystemWithSnomedDefault(original.coding) &&
       code?.display === original.coding?.display && code?.version === original.coding?.version;
   };
   return a.additionalInstructions.map((instruction, index) => {
