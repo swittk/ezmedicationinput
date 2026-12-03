@@ -2766,10 +2766,12 @@ function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
   if (abbreviation) return { end: start + 1, dayOfWeek: abbreviation,
     rule: "hpsg.lex.schedule.clinicalWeekdayAbbreviation", score: 13 };
   const next = quantityTokenAvailable(context, start + 1) ? context.tokens[start + 1] : undefined;
-  const nextDay = next && dayFromSurface(normalizeTokenLower(next));
-  if (EVERY_INTERVAL_TOKENS.has(firstLower) && nextDay) return {
-    end: start + 2, dayOfWeek: [nextDay], rule: "hpsg.lex.schedule.distributiveWeekday", score: 16
-  };
+  if (EVERY_INTERVAL_TOKENS.has(firstLower) && next) {
+    const nextDay = dayFromSurface(normalizeTokenLower(next));
+    if (nextDay) return {
+      end: start + 2, dayOfWeek: [nextDay], rule: "hpsg.lex.schedule.distributiveWeekday", score: 16
+    };
+  }
   const hyphenParts = firstLower.split("-");
   const listParts = hyphenParts.length > 2
     ? hyphenParts : splitByLexicalSeparators(firstLower, COMPACT_LIST_SEPARATORS);
@@ -2786,11 +2788,13 @@ function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
   }
   const firstDay = dayFromSurface(firstLower);
   const second = quantityTokenAvailable(context, start + 2) ? context.tokens[start + 2] : undefined;
-  const secondDay = second && dayFromSurface(normalizeTokenLower(second));
-  if (firstDay && secondDay && next && DAY_RANGE_CONNECTORS.has(normalizeTokenLower(next))) return {
-    end: start + 3, dayOfWeek: expandDayRange(firstDay, secondDay),
-    rule: "hpsg.lex.schedule.dayRange.spelled", score: 20
-  };
+  if (firstDay && next && second && DAY_RANGE_CONNECTORS.has(normalizeTokenLower(next))) {
+    const secondDay = dayFromSurface(normalizeTokenLower(second));
+    if (secondDay) return {
+      end: start + 3, dayOfWeek: expandDayRange(firstDay, secondDay),
+      rule: "hpsg.lex.schedule.dayRange.spelled", score: 20
+    };
+  }
   const weekly = weeklyWeekdayFromSurface(firstLower);
   const days = firstDay ? [firstDay] : weekly ? [weekly] : getDayOfWeekMeaning(first);
   return days?.length ? { end: start + 1, dayOfWeek: days, rule: undefined, score: 0 } : undefined;

@@ -589,6 +589,7 @@ function mergeDose(
 }
 
 function appendUnique<T>(left: T[] | undefined, right: T[] | undefined): T[] | undefined {
+  if (!left?.length && !right?.length) return undefined;
   const result: T[] = [];
   for (const item of left ?? []) {
     if (result.indexOf(item) === -1) {
@@ -605,6 +606,11 @@ function appendUnique<T>(left: T[] | undefined, right: T[] | undefined): T[] | u
 
 function appendUniqueStructured<T>(left: T[] | undefined, right: T[] | undefined): T[] | undefined {
   if (!left?.length && !right?.length) return undefined;
+  if (left?.length === 1 && !right?.length) return left;
+  if (right?.length === 1 && !left?.length) return right;
+  if (left?.length === 1 && right?.length === 1) {
+    return equalStructuredValues(left[0], right[0]) ? left : [left[0], right[0]];
+  }
   const result: T[] = [];
   const seen = new Map<number, T[]>();
   for (const items of [left, right]) {
@@ -749,7 +755,8 @@ function mergeSchedule(
 }
 
 function sameCondition(left: HpsgConditionFeature | undefined, right: HpsgConditionFeature | undefined): boolean {
-  if (!left || !right) return left === right;
+  if (left === right) return true;
+  if (!left || !right) return false;
   return left.relation === right.relation &&
     left.sourceStart === right.sourceStart && left.sourceEnd === right.sourceEnd &&
     left.targetStart === right.targetStart && left.targetEnd === right.targetEnd;
@@ -818,26 +825,25 @@ function mergeClinicalAdjunct(
   };
 }
 
-function mergeScopedAdministrations(
-  left: HpsgScopedAdministrationFeature[] | undefined,
-  right: HpsgScopedAdministrationFeature[] | undefined
-): HpsgScopedAdministrationFeature[] | undefined {
-  const result: HpsgScopedAdministrationFeature[] = [];
-  for (const value of [...(left ?? []), ...(right ?? [])]) {
-    if (!result.some((candidate) => sameCondition(candidate.condition, value.condition))) result.push(value);
-  }
-  return result.length ? result : undefined;
+function sameScopedAdministration(left: HpsgScopedAdministrationFeature, right: HpsgScopedAdministrationFeature): boolean {
+  return sameCondition(left.condition, right.condition);
 }
 
-function mergeScopeRequirements(
-  left: HpsgConditionFeature[] | undefined,
-  right: HpsgConditionFeature[] | undefined
-): HpsgConditionFeature[] | undefined {
-  const result: HpsgConditionFeature[] = [];
-  for (const value of [...(left ?? []), ...(right ?? [])]) {
-    if (!result.some((candidate) => sameCondition(candidate, value))) result.push(value);
+/** Lexical scope lists are unique by owner. Share them until a new scope is added. */
+function mergeScopeLists<T>(
+  left: T[] | undefined,
+  right: T[] | undefined,
+  sameScope: (left: T, right: T) => boolean
+): T[] | undefined {
+  if (!left?.length) return right?.length ? right : undefined;
+  if (!right?.length || left === right) return left;
+  let result = left;
+  nextScope: for (const value of right) {
+    for (const existing of result) if (sameScope(existing, value)) continue nextScope;
+    if (result === left) result = left.slice();
+    result.push(value);
   }
-  return result.length ? result : undefined;
+  return result;
 }
 
 function scopedInstruction(
@@ -874,22 +880,29 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
   const condition = conditionSign.synsem.cont.condition;
   if (!condition) return undefined;
   const target = targetSign.synsem;
-  const targetRequirements = target.nonlocal?.scopeRequirements ?? [];
-  if (!targetRequirements.some((requirement) => sameCondition(requirement, condition))) return undefined;
-  const remainingRequirements = targetRequirements.filter((requirement) => !sameCondition(requirement, condition));
+  const targetRequirements = target.nonlocal?.scopeRequirements;
+  if (!targetRequirements?.length) return undefined;
+  let closedScope = false;
+  let remainingRequirements: HpsgConditionFeature[] | undefined;
+  for (const requirement of targetRequirements) {
+    if (sameCondition(requirement, condition)) closedScope = true;
+    else (remainingRequirements ??= []).push(requirement);
+  }
+  if (!closedScope) return undefined;
   const scoped: HpsgScopedAdministrationFeature = {
     condition,
-    head: { ...target.head },
+    head: target.head,
     site: target.valence.site,
     prn: target.valence.prn,
     instructions: target.valence.instructions,
     patientInstruction: target.valence.patientInstruction
   };
-  const existingScopes = mergeScopedAdministrations(
+  const existingScopes = mergeScopeLists(
     conditionSign.synsem.cont.scopedAdministrations,
-    target.cont.scopedAdministrations
+    target.cont.scopedAdministrations,
+    sameScopedAdministration
   );
-  const scopes = mergeScopedAdministrations(existingScopes, [scoped]);
+  const scopes = mergeScopeLists(existingScopes, [scoped], sameScopedAdministration);
   const clinicalAdjunct = mergeClinicalAdjunct(
     conditionSign.synsem.cont.clinicalAdjunct,
     target.cont.clinicalAdjunct
@@ -911,9 +924,10 @@ function scopeSynsem(conditionSign: HpsgSign, targetSign: HpsgSign): HpsgSynsem 
       scopeClosed: true
     },
     nonlocal: {
-      scopeRequirements: mergeScopeRequirements(
+      scopeRequirements: mergeScopeLists(
         conditionSign.synsem.nonlocal?.scopeRequirements,
-        remainingRequirements
+        remainingRequirements,
+        sameCondition
       )
     }
   };
@@ -1078,17 +1092,19 @@ export function unifySynsem(
       regimenAdjustment,
       condition,
       clinicalAdjunct,
-      scopedAdministrations: mergeScopedAdministrations(
+      scopedAdministrations: mergeScopeLists(
         left.cont.scopedAdministrations,
-        right.cont.scopedAdministrations
+        right.cont.scopedAdministrations,
+        sameScopedAdministration
       ),
       scopeClosed: left.cont.scopeClosed || right.cont.scopeClosed ? true : undefined,
       coordinationMarker
     },
     nonlocal: {
-      scopeRequirements: mergeScopeRequirements(
+      scopeRequirements: mergeScopeLists(
         left.nonlocal?.scopeRequirements,
-        right.nonlocal?.scopeRequirements
+        right.nonlocal?.scopeRequirements,
+        sameCondition
       )
     }
   };
@@ -1468,8 +1484,9 @@ export function combineSigns(
 ): HpsgSign | undefined {
   const selectedConstruction = selectHpsgConstruction(left, right);
   if (!selectedConstruction) return undefined;
-  const target = selectedConstruction.construction.headSide === "left" ? left : right;
-  const nonHead = selectedConstruction.construction.headSide === "left" ? right : left;
+  const leftHeads = selectedConstruction.construction.headSide === "left";
+  const target = leftHeads ? left : right;
+  const nonHead = leftHeads ? right : left;
   const refinement = scheduleRefinementSynsems(left, right, context);
   const synsem = selectedConstruction.construction.operation === "scope"
     ? scopeSynsem(nonHead, target)
@@ -1497,32 +1514,29 @@ export function combineSigns(
   if (!fs) {
     return undefined;
   }
-  const tokenIndices = Array.from(
-    new Set([...left.consumedTokenIndices, ...right.consumedTokenIndices])
-  );
+  const consumed = new Set(left.consumedTokenIndices);
+  for (const index of right.consumedTokenIndices) consumed.add(index);
+  const tokenIndices = Array.from(consumed);
+  const evidence = left.evidence.concat(right.evidence);
+  if (refinement.qualifiedDaypartTokens) {
+    evidence.push({ rule: FIXED_CLOCK_DAYPART_QUALIFICATION_RULE,
+      tokenIndices: refinement.qualifiedDaypartTokens });
+  }
+  evidence.push({ rule, tokenIndices });
   return {
     type: selectedConstruction.motherType,
     span: {
       start: Math.min(left.span.start, right.span.start),
       end: Math.max(left.span.end, right.span.end)
     },
-    tokens: [...left.tokens, ...right.tokens],
+    tokens: left.tokens.concat(right.tokens),
     synsem,
     fs,
     construction: selectedConstruction.construction,
     consumedTokenIndices: tokenIndices,
     siteTokenIndices: appendUnique(left.siteTokenIndices, right.siteTokenIndices),
     warnings: appendUnique(left.warnings, right.warnings),
-    evidence: [
-      ...left.evidence,
-      ...right.evidence,
-      ...(refinement.qualifiedDaypartTokens ? [{ rule: FIXED_CLOCK_DAYPART_QUALIFICATION_RULE,
-        tokenIndices: refinement.qualifiedDaypartTokens }] : []),
-      {
-        rule,
-        tokenIndices
-      }
-    ],
+    evidence,
     score: left.score + right.score +
       (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1)
   };

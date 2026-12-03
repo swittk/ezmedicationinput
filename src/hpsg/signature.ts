@@ -476,14 +476,19 @@ export function lexicalSign(args: {
   scheduleDefault?: HpsgEvidence["scheduleDefault"];
   scheduleFields?: CanonicalScheduleSemanticField[];
 }): HpsgSign {
-  const tokenIndices = args.tokens
-    .map((token) => token.index)
-    .filter((index) => Number.isFinite(index));
+  const tokenIndices: number[] = [];
+  let start = Infinity;
+  let last = -Infinity;
+  for (const token of args.tokens) {
+    const index = token.index;
+    if (!Number.isFinite(index)) continue;
+    tokenIndices.push(index);
+    if (index < start) start = index;
+    if (index > last) last = index;
+  }
   if (!tokenIndices.length) {
     throw new Error(`Cannot build lexical sign for ${args.rule} without token indices.`);
   }
-  const start = Math.min(...tokenIndices);
-  const end = Math.max(...tokenIndices) + 1;
   const evidence: HpsgEvidence = {
     rule: args.rule,
     tokenIndices,
@@ -514,7 +519,7 @@ export function lexicalSign(args: {
   }
   return {
     type: args.type,
-    span: { start, end },
+    span: { start, end: last + 1 },
     tokens: args.tokens,
     synsem: args.synsem,
     fs: signFeatureStructure(args.type, args.synsem),

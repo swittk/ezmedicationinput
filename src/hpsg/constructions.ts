@@ -266,14 +266,6 @@ function hasAll(actual: Set<SignTrait>, expected: readonly SignTrait[]): boolean
   return expected.every((trait) => actual.has(trait));
 }
 
-function sourceRange(sign: HpsgSign): { start: number; end: number } | undefined {
-  if (!sign.tokens.length) return undefined;
-  return {
-    start: Math.min(...sign.tokens.map((token) => token.sourceStart)),
-    end: Math.max(...sign.tokens.map((token) => token.sourceEnd))
-  };
-}
-
 function scopeRequirementSatisfied(left: HpsgSign, right: HpsgSign): boolean {
   const conditionSign = left.synsem.cont.condition && !left.synsem.cont.scopeClosed ? left
     : right.synsem.cont.condition && !right.synsem.cont.scopeClosed ? right
@@ -281,16 +273,18 @@ function scopeRequirementSatisfied(left: HpsgSign, right: HpsgSign): boolean {
   if (!conditionSign) return false;
   const target = conditionSign === left ? right : left;
   const condition = conditionSign.synsem.cont.condition;
-  const range = sourceRange(target);
-  return Boolean(
-    condition && range &&
-    range.start <= condition.targetStart && range.end >= condition.targetEnd &&
-    // Containing the target does not license scoping its unrelated siblings.
-    // Attach the condition to the source-owned action constituent first; a
-    // preceding medication duration/cap then unifies outside that scope.
-    target.tokens.every(token => token.kind === LexKind.Separator ||
-      condition.targetStart <= token.sourceStart && token.sourceEnd <= condition.targetEnd)
-  );
+  if (!condition || !target.tokens.length) return false;
+  let start = Infinity;
+  let end = -Infinity;
+  for (const token of target.tokens) {
+    // The condition owns its exact action constituent. A neighboring
+    // medication duration or cap unifies outside that scope.
+    if (token.kind !== LexKind.Separator &&
+        (token.sourceStart < condition.targetStart || token.sourceEnd > condition.targetEnd)) return false;
+    start = Math.min(start, token.sourceStart);
+    end = Math.max(end, token.sourceEnd);
+  }
+  return start <= condition.targetStart && end >= condition.targetEnd;
 }
 
 function forbidden(actual: Set<SignTrait>, values: readonly SignTrait[] | undefined): boolean {
