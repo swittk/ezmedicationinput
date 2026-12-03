@@ -1153,3 +1153,39 @@ describe("paired anatomy retains focused heads and registration changes", () => 
     expect(bodySitePublic.getBodySiteAdministrationTargetCount(text)).toBeUndefined();
   });
 });
+
+
+describe("body-site code label lookup", () => {
+  it("retains stock precedence and independent custom-map labels", () => {
+    const coding = { system: "urn:clinic:site", code: "TARGET" };
+    const first = {
+      "Clinic Region": { coding },
+      later: { coding, text: "later alias" }
+    };
+    const second = { selected: { coding, text: "selected clinic region" } };
+    expect(getBodySiteText(coding, { siteCodeMap: first })).toBe("clinic region");
+    expect(getBodySiteText(coding, { siteCodeMap: second })).toBe("selected clinic region");
+    expect(getBodySiteText(coding, { siteCodeMap: first })).toBe("clinic region");
+    for (const [code, text] of [["723979003", "left buttock"], ["40983000", "upper arm"]]) {
+      expect(getBodySiteText(code, { siteCodeMap: {
+        clinic: { coding: { code }, text: "clinic alias" }
+      } })).toBe(text);
+    }
+  });
+
+  it("preserves coding systems and fallback resolver wording", () => {
+    const coding = { system: "urn:clinic:site", code: "723979003" };
+    expect(getBodySiteText(coding)).toBeUndefined();
+    expect(getBodySiteText(coding, { siteCodeMap: {
+      clinic: { coding, text: "clinic region" }
+    } })).toBe("clinic region");
+    const unknownSystem = { extension: [{
+      url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+    }] };
+    expect(getBodySiteText({ code: "723979003", _system: unknownSystem })).toBeUndefined();
+    expect(getBodySiteText(coding, { siteTextResolvers: request =>
+      request.originalCoding.system === "urn:clinic:site" ? "selected label" : undefined
+    })).toBe("selected label");
+    expect(getBodySiteText("723979003", { siteTextResolvers: () => "selected label" })).toBe("left buttock");
+  });
+});

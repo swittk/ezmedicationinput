@@ -402,6 +402,19 @@ function parsedPostcoordinationForInput(
   };
 }
 
+// Stock terminology is immutable. Retain its first matching label once
+// without rebuilding every name and alias for each code lookup.
+const BODY_SITE_CODE_TEXT = new Map<string, string>();
+for (const candidate of collectBodySiteCandidates(undefined)) {
+  const coding = candidate.definition?.coding;
+  if (!coding?.code) continue;
+  const system = codingSystemWithSnomedDefault(coding);
+  if (system === undefined) continue;
+  const key = system + "\0" + coding.code;
+  if (!BODY_SITE_CODE_TEXT.has(key)) {
+    BODY_SITE_CODE_TEXT.set(key, definitionText(candidate.phrase, candidate.definition));
+  }
+}
 const PREFERRED_BODY_SITE_CODE_TEXT = new Map<string, string>();
 for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
   const coding = source.definition.coding;
@@ -418,10 +431,15 @@ function findBodySiteTextByCode(
   const system = codingSystemWithSnomedDefault(coding);
   const preferred = system && PREFERRED_BODY_SITE_CODE_TEXT.get(system + "\0" + coding.code);
   if (preferred) return preferred;
-  for (const candidate of collectBodySiteCandidates(siteCodeMap)) {
-    if (codeMatches(coding, candidate.definition?.coding)) {
-      return definitionText(candidate.phrase, candidate.definition);
-    }
+  const stock = system === undefined ? undefined : BODY_SITE_CODE_TEXT.get(system + "\0" + coding.code);
+  if (stock !== undefined) return stock;
+  if (!siteCodeMap) return undefined;
+  for (const [key, definition] of objectEntries(siteCodeMap)) {
+    if (!codeMatches(coding, definition?.coding)) continue;
+    const candidates: BodySiteCandidate[] = [];
+    addCandidate(candidates, String(key), definition);
+    addDefinitionCandidates(candidates, definition);
+    if (candidates.length) return definitionText(candidates[0].phrase, definition);
   }
   return undefined;
 }
