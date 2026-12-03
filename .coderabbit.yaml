@@ -7,6 +7,7 @@ reviews:
   profile: "chill"
   request_changes_workflow: false
   path_filters:
+    - "!test/uncoded-site-temporal-boundary.spec.ts"
     - "!test/selected-schedule-source-coverage.spec.ts"
     - "!test/contextual-calendar-withholding.spec.ts"
     - "!test/explicit-ocular-hold-target.spec.ts"

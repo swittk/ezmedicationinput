@@ -9170,18 +9170,39 @@ describe("prepared dose temporal ownership", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
+  // Explicit use selects the measured preparation; its independently measured
+  // vehicle remains local. Standalone preparations keep their existing scope.
   it.each([
-    "Mix 1 packet in water and drink immediately BID",
-    "ผสม 1 ซองในน้ำ แล้วดื่มทันที วันละ 2 ครั้ง",
-    "Dilute 5 mL in 100 mL water and drink immediately BID"
-  ])("retains non-dose preparation scope without fabricating a dose: %s", source => {
-    const parsed = parseBatch(source);
+    { source: "Mix 1 packet in water and drink immediately BID", value: 1, unit: "packet", vehicle: undefined },
+    { source: "ผสม 1 ซองในน้ำ แล้วดื่มทันที วันละ 2 ครั้ง", value: 1, unit: "sachet", vehicle: undefined },
+    { source: "Dilute 5 mL in 100 mL water and drink immediately BID", value: 5, unit: "mL", vehicle: 100 }
+  ])("selects the preparation amount apart from its vehicle and local Immediate: $source", ({ source, value, unit, vehicle }) => {
+    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const course = importCanonicalCourse(input), row = projectCanonicalCourse(course).fhir[0];
-      expect(course.stages[0].administrations[0].amounts).toBeUndefined();
+      const before = JSON.stringify(input), course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      const row = rows[0], member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value, unit });
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value, unit });
+      expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
       expect(row.timing?.repeat?.when ?? []).not.toContain(EventTiming.Immediate);
+      const graph = member.syntax!.instructionGraph!, owner = graph.primaryOwnership!.dose!;
+      expect(graph.actions[owner.actionIndex].args[owner.argumentIndex].quantity).toMatchObject({ value, unit });
+      if (vehicle !== undefined) expect(graph.actions[owner.actionIndex].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Destination, relation: "in", conceptId: "water", quantity: { value: vehicle, unit: "mL" }
+      }));
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: value * 4, unit });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("immediately");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
     }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 
   it.each([

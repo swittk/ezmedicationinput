@@ -14,6 +14,7 @@ describe("selected medication amount before a mixing vehicle", () => {
     "Dissolve 1 sachet in 30 mL water and drink daily",
   ])("retains the medication amount apart from the vehicle: %s", source => {
     const parsed = parseSig(source), original = JSON.stringify(parsed), native = parsed.meta.canonical.course!;
+    const amountRole = source.startsWith("Mix") ? AdviceArgumentRole.Theme : AdviceArgumentRole.Amount;
     for (const input of [native, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
@@ -23,7 +24,7 @@ describe("selected medication amount before a mixing vehicle", () => {
       const graph = course.stages[0].administrations[0].syntax?.instructionGraph, owner = graph?.primaryOwnership?.dose;
       expect(owner).toBeDefined();
       expect(graph?.actions[owner!.actionIndex].args[owner!.argumentIndex]).toMatchObject({
-        role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "sachet" }
+        role: amountRole, quantity: { value: 1, unit: "sachet" }
       });
       expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
         "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
@@ -39,7 +40,7 @@ describe("selected medication amount before a mixing vehicle", () => {
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
-    // Current core edits use the retained native Amount owner in either wire form.
+    // Current core edits use the retained native quantity owner in either wire form.
     for (const input of [JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const component = Array.isArray(input) ? input[0] : input.step[0].component[0];
       component.doseAndRate[0].doseQuantity.value = 2;
@@ -55,7 +56,7 @@ describe("selected medication amount before a mixing vehicle", () => {
     expect(JSON.stringify(parsed)).toBe(original);
     const frame = parsed.meta.canonical.clauses[0].instructionGraph?.actions[0];
     expect(frame?.args).toContainEqual(expect.objectContaining({
-      role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "sachet" },
+      role: amountRole, quantity: { value: 1, unit: "sachet" },
     }));
   });
 

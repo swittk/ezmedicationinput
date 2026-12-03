@@ -238,6 +238,33 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
     )).toBe(true);
   });
 
+  it.each(["ว่ายน้ำ", "การว่ายน้ำ"])("composes the Thai swimming nominal with a relative-time quantity: %s", activity => {
+    const input = `ทา 1 กรัม ครั้งเดียว 30 นาทีหลัง${activity}`;
+    const parsed = parseCompleteSig(input, { locale: "th" }), original = JSON.stringify(parsed);
+    const schedule = parsed.meta.canonical.clauses[0]?.schedule;
+    expect(schedule?.activityTiming).toMatchObject([{
+      relation: "after", offset: 30, activity: { text: "swimming",
+        coding: { system: "http://snomed.info/sct", code: "20461001" } }
+    }]);
+    expect(schedule?.duration).toBeUndefined();
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+    for (const wire of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(wire), course = importCanonicalCourse(wire);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(nextDueDoses(wire, { ...query, limit: 4 })).toEqual([]);
+      expect(calculateTotalUnits({ dosage: wire, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 1, unit: "g", quantityKind: "maximum" });
+      expect(formatSig(wire, "long", { locale: "th", realizationMode: "normalized" })).toContain("หลังว่ายน้ำ 30 นาที");
+      expect(formatSig(wire, "long", { locale: "en", realizationMode: "normalized" })).toContain("30 minutes after swimming");
+      expect(course.instruction).toBe(input);
+      expect(JSON.stringify(wire)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
   it.each([
     ["inhale 2 puffs before exercise", undefined],
     ["inhale 2 puffs 15 minutes before exercise", 15],

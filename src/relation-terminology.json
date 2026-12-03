@@ -12,6 +12,10 @@
       "localeLexemes": {
         "th": [
           {
+            "surface": "ร่วมกับ",
+            "canonical": "with"
+          },
+          {
             "surface": "พร้อม",
             "canonical": "with"
           },

@@ -617,7 +617,10 @@
       "aliases": [
         "swimming",
         "swim"
-      ]
+      ],
+      "localeAliases": {
+        "th": ["ว่ายน้ำ", "การว่ายน้ำ"]
+      }
     },
     {
       "code": "sweating",

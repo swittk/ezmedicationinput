@@ -705,7 +705,11 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         const prefix = resolveBodySiteLexeme(joinTokenText(displayTokens), context.options?.siteCodeMap, {
           bodySiteContext: context.options?.context?.bodySiteContext
         });
-        if (prefix?.coding || prefix?.definition || prefix?.spatialRelation?.targetCoding) {
+        // An uncoded compound may still have a selected anatomical head.
+        // Reuse that Site proof without borrowing its code for the whole phrase.
+        if (prefix?.coding || prefix?.definition || prefix?.spatialRelation?.targetCoding ||
+            bareSiteLexicalRule().match(context, complementStart).some(sign =>
+              sign.span.end <= cursor && Boolean(sign.synsem.valence.site))) {
           temporalBoundary = { phraseLength: phraseTokens.length, displayLength: displayTokens.length };
         }
       }

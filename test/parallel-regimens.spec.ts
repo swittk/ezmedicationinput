@@ -69,8 +69,8 @@ describe("concurrent independent treatment sequences", () => {
     const expectedStart = input.indexOf("08:00");
     const original = donor.schedule?.evidence?.find(e => e.rule === "hpsg.lex.schedule.timeOfDay");
     const inherited = recipient.schedule?.evidence?.find(e => e.rule === "hpsg.lex.schedule.timeOfDay");
-    expect(original?.spans[0]).toMatchObject({ start: expectedStart, text: "08:00," });
-    expect(inherited?.spans[0]).toMatchObject({ start: expectedStart, text: "08:00," });
+    expect(original?.spans[0]).toMatchObject({ start: expectedStart, end: expectedStart + 5, text: "08:00" });
+    expect(inherited?.spans[0]).toMatchObject({ start: expectedStart, end: expectedStart + 5, text: "08:00" });
     for (const span of inherited?.spans ?? []) {
       expect(input.slice(span.start, span.end)).toBe(span.text);
     }

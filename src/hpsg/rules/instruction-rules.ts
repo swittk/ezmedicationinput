@@ -19,7 +19,7 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralActionProgram, selectedPreparationAmount, isPreparedMedicationUse, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, proceduralInstructionProgram } from "../procedural-context";
+import { getProceduralActionProgram, selectedPreparationAmount, isPreparedMedicationUse, preparedUseOwnsActivity, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -305,6 +305,13 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           if (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After) {
             for (let index = 0; index < temporalStart; index++) {
               if (eventOffsetQuantityAt({ tokens, options: context.options }, index)?.next === temporalStart) {
+                // A separately governed course or procedure Duration already
+                // owns this quantity; it cannot become the following event offset.
+                const durationOwns = frame.args.some(candidate => candidate.role === AdviceArgumentRole.Duration &&
+                  candidate.relation !== argument.relation && candidate.span &&
+                  candidate.span.start <= tokens[index].sourceStart &&
+                  tokens[temporalStart - 1].sourceEnd <= candidate.span.end);
+                if (durationOwns) continue;
                 temporalStart = index;
                 break;
               }
@@ -450,25 +457,32 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       sourceRangeAttachmentClass(context, first.sourceStart, first.sourceEnd) === "administration"
     );
     if (structurallyHeadedProcedure) return [];
-    if (!WORKFLOW_START_WORDS.has(firstLower)) {
+    const qualifiedChoice = qualifiedEventAdviceAt(context, cursor);
+    if (qualifiedChoice?.alternative && qualifiedChoice.start !== cursor) return [];
+    if (!WORKFLOW_START_WORDS.has(firstLower) && !qualifiedChoice?.alternative) {
       return [];
     }
     const second = context.tokens[cursor + 1];
     const secondLower = second ? normalizeTokenLower(second) : "";
-    if (firstLower === MEAL_RELATION_BY_TOKEN.get("with") && !WORKFLOW_CONTINUATION_LICENSES.has(`${firstLower} ${secondLower}`)) {
+    if (firstLower === MEAL_RELATION_BY_TOKEN.get("with") && !qualifiedChoice?.alternative &&
+        !WORKFLOW_CONTINUATION_LICENSES.has(`${firstLower} ${secondLower}`)) {
       return [];
     }
-    if (isScheduleLead(context, cursor)) {
+    if (isScheduleLead(context, cursor) && !qualifiedChoice?.alternative) {
       return [];
     }
 
     const bodyStart = cursor;
+    const bodyLimit = qualifiedChoice?.alternative ? qualifiedChoice.end : context.limit;
     const bodyTokens: Token[] = [];
-    for (; cursor < context.limit; cursor += 1) {
+    for (; cursor < bodyLimit; cursor += 1) {
       const token = context.tokens[cursor];
       if (!token || context.state.consumed.has(token.index)) {
         break;
       }
+      // The selected unresolved alternative is one complete authored adjunct.
+      // Its internal OR/event cannot terminate the nominal as a new schedule.
+      if (qualifiedChoice?.alternative) { bodyTokens.push(token); continue; }
       const lower = normalizeTokenLower(token);
       const previousLower = bodyTokens.length ? normalizeTokenLower(bodyTokens[bodyTokens.length - 1]) : "";
       const nextLower = context.tokens[cursor + 1] ? normalizeTokenLower(context.tokens[cursor + 1]) : "";
@@ -545,7 +559,7 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         head: {},
         // Retain the selected primary occurrence, including its exact nominal,
         // instead of reconstructing an independent default Take instruction.
-        valence: selectedNominal ? { instructions: [{
+        valence: qualifiedChoice?.alternative ? { instructions: [{ text }] } : selectedNominal ? { instructions: [{
           text: realizeInstructionAction(selectedNominal, "en") || selectedNominal.sourceText,
           frames: [selectedNominal],
           evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
@@ -996,7 +1010,8 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
     ? { text: activity.display, i18n: activity.i18n, coding: activity.coding }
     : { text: eventText };
   const range = rangeFromTokens(tokens);
-  if (!range || sourceRangeAttachmentClass(context, range.start, range.end) !== "administration" ||
+  if (!range || preparedUseOwnsActivity(context, range.start, range.end) ||
+      sourceRangeAttachmentClass(context, range.start, range.end) !== "administration" ||
       followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
     return undefined;
   }

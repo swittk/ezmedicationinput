@@ -106,7 +106,7 @@ import {
 } from "../lexical-classes";
 import {
   HpsgClauseContext,
-  activityConceptAt,
+  activityEventNominalAt,
   nextDayOnsetAt,
   isEndBoundDaypartAt,
   courseEndClockAt,
@@ -122,6 +122,7 @@ import {
   lexicalRule,
   normalizeTokenLower,
   precedingMethodOwnsAdministrationDuration,
+  rangeFromTokens,
   treatmentStartOriginAt,
   clinicalDurationAt,
   infusionDurationAt,
@@ -130,7 +131,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, lexicalSign } from "../signature";
-import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, isConditionalAdviceFrame } from "../procedural-context";
+import { actionArgumentSpan, actionEventRelationAt, followingProcedureOwnsTemporalAdjunct, getProceduralActionProgram, getProceduralFrames, preparedUseOwnsActivity, sourceRangeAttachmentClass, isConditionalAdviceFrame } from "../procedural-context";
 import { listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -1661,16 +1662,69 @@ function mealRelationFromToken(lower: string): "before" | "after" | "with" | und
 
 
 
+interface QualifiedEventAdvice {
+  start: number;
+  end: number;
+  frame?: AdviceFrame;
+  alternative?: true;
+}
+
+/** A qualified nominal has no exact executable event. Its explicit alternative
+ * therefore remains one authored timing constituent, including known daughters. */
+function completeQualifiedEventAdvice(
+  context: HpsgClauseContext, start: number, end: number, frame?: AdviceFrame, hasQualifiedNominal = true
+): QualifiedEventAdvice {
+  const nominalEnd = end;
+  while (end < context.limit && coordinationConnectorKind(normalizeTokenLower(context.tokens[end])) === "disjunction") {
+    let memberStart = end + 1;
+    const lead = context.tokens[memberStart];
+    if (!lead) break;
+    const lower = normalizeTokenLower(lead), relation = mealRelationFromToken(lower);
+    if (relation || EVENT_PREPOSITIONS.has(lower)) memberStart++;
+    const expression = eventExpressionPartsAt(context, memberStart);
+    const event = relation ? relatedEventTimingExpression(expression.parts, relation) : resolveEventTimingExpression(expression.parts);
+    const nominal = qualifiedMealStateNominalEnd(context.tokens, memberStart, context.options, context.state.input);
+    const next = nominal ?? (event ? memberStart + event.length : undefined);
+    if (next === undefined || next > context.limit || !tokensAvailable(context, end, next - end)) break;
+    hasQualifiedNominal ||= nominal !== undefined;
+    end = next;
+  }
+  return { start, end, frame, ...(end > nominalEnd && hasQualifiedNominal ? { alternative: true as const } : {}) };
+}
+
 /** A selected MealState owns its complete nominal before a contained generic
  * event. Reuse the selected argument's provider and occurrence proof; unheaded
  * stock compounds keep their existing lexical fallback. */
-export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number):
-  { start: number; end: number; frame?: AdviceFrame } | undefined {
+export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number): QualifiedEventAdvice | undefined {
   const last = context.tokens[index];
   if (!last || context.state.consumed.has(last.index)) return undefined;
   const lower = normalizeTokenLower(last);
-  if (!EVENT_TIMING_TOKENS[lower] && !mealRelationFromToken(lower) &&
-      resolveAdviceRelationSurface(lower) !== AdviceRelation.Without) return undefined;
+  const relation = mealRelationFromToken(lower);
+  const eventOrGovernor = EVENT_TIMING_TOKENS[lower] || relation ||
+    resolveAdviceRelationSurface(lower) === AdviceRelation.Without;
+  if (!eventOrGovernor && !EVENT_PREPOSITIONS.has(lower)) return undefined;
+  // Either side may supply the qualified nominal; an ordinary executable
+  // event list keeps its existing regimen choice construction.
+  const eventStart = relation || EVENT_PREPOSITIONS.has(lower) ? index + 1 : index;
+  const expression = eventExpressionPartsAt(context, eventStart);
+  const event = relation ? relatedEventTimingExpression(expression.parts, relation) : resolveEventTimingExpression(expression.parts);
+  if (event) {
+    const end = eventStart + event.length;
+    const connector = context.tokens[end];
+    if (connector && coordinationConnectorKind(normalizeTokenLower(connector)) === "disjunction") {
+      const choice = completeQualifiedEventAdvice(context, index, end, undefined, false);
+      if (choice.alternative) return choice;
+    }
+  }
+  if (!eventOrGovernor) return undefined;
+  // A known right alternative cannot escape the complete qualified choice.
+  // The existing event-expression bound covers its optional article/governor.
+  for (let memberStart = index; memberStart >= Math.max(2, index - MAX_EVENT_TIMING_EXPRESSION_PARTS - 1); memberStart--) {
+    const connector = context.tokens[memberStart - 1];
+    if (coordinationConnectorKind(normalizeTokenLower(connector)) !== "disjunction") continue;
+    const owner = qualifiedEventAdviceAt(context, memberStart - 2);
+    if (owner?.alternative && owner.end > index) return owner;
+  }
   for (const frame of getProceduralFrames(context)) {
     if (last.sourceStart < frame.span.start || last.sourceEnd > frame.span.end) continue;
     for (const argument of frame.args) {
@@ -1691,7 +1745,7 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
       let available = true;
       for (let cursor = start; cursor < end; cursor++)
         if (context.state.consumed.has(context.tokens[cursor].index)) { available = false; break; }
-      if (available) return { start, end, frame };
+      if (available) return completeQualifiedEventAdvice(context, start, end, frame);
     }
   }
   if (mealRelationFromToken(lower) || resolveAdviceRelationSurface(lower) === AdviceRelation.Without) {
@@ -1699,7 +1753,7 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
     if (end === undefined || end > context.limit) return undefined;
     for (let cursor = index; cursor < end; cursor++)
       if (context.state.consumed.has(context.tokens[cursor].index)) return undefined;
-    return { start: index, end };
+    return completeQualifiedEventAdvice(context, index, end);
   }
   if (!EVENT_TIMING_TOKENS[lower]) return undefined;
   const nominal = resolveCompoundAdviceNominalEndingAt(context.tokens, index + 1);
@@ -1719,7 +1773,7 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
       continue;
     for (let cursor = start; cursor <= index; cursor++)
       if (context.state.consumed.has(context.tokens[cursor].index)) return undefined;
-    return { start, end: index + 1 };
+    return completeQualifiedEventAdvice(context, start, index + 1);
   }
   return undefined;
 }
@@ -2142,20 +2196,16 @@ export function semanticActivityWindowAt(
     const tokens = tokensAvailable(context, start, definition.parts.length);
     if (!tokens) continue;
     if (!tokens.every((token, index) => normalizeTokenLower(token) === definition.parts[index])) continue;
-    return { definition, tokens };
+    return { definition, tokens, relation: definition.relation, activity: undefined };
   }
-  // Generic registered Activity nouns retain authored offsets through the
-  // same lexical owner. Executable windows still require a declared template.
   if (!includeRegisteredActivity || !quantityTokenAvailable(context, start)) return undefined;
   const relation = resolveActionRelationSurface(normalizeTokenLower(context.tokens[start]));
   if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
-  let activityStart = start + 1;
-  if (quantityTokenAvailable(context, activityStart) &&
-      EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[activityStart]))) activityStart++;
-  const activity = activityConceptAt(context, activityStart);
-  if (!activity) return undefined;
-  const tokens = tokensAvailable(context, start, activityStart + activity.length - start);
-  return tokens ? { definition: undefined, tokens } : undefined;
+  const nominal = activityEventNominalAt(context, start + 1);
+  if (!nominal?.activity) return undefined;
+  const tokens = tokensAvailable(context, start, nominal.end - start);
+  return tokens ? { definition: undefined, tokens, relation,
+    activity: nominal.hasEventPhase ? undefined : nominal.activity } : undefined;
 }
 
 /** The selected action program already retains an unknown governed complement.
@@ -2180,38 +2230,59 @@ function opaqueEventOffsetTokens(
 
 export function quantityFirstActivityTimingRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.activityTiming.quantityFirst", (context, start) => {
-    const quantity = eventOffsetQuantityAt(context, start);
-    if (!quantity) return [];
-    const window = semanticActivityWindowAt(context, quantity.next, true);
+    const leading = eventOffsetQuantityAt(context, start);
+    if (!leading && (!quantityTokenAvailable(context, start) ||
+        !MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(context.tokens[start])))) return [];
+    const relationIndex = leading?.next ?? start;
+    const window = semanticActivityWindowAt(context, relationIndex, true);
     if (!window) {
-      const opaque = opaqueEventOffsetTokens(context, start, quantity.next);
+      const opaque = leading && opaqueEventOffsetTokens(context, start, relationIndex);
       return opaque ? [authoredEventOffset(context, opaque, "hpsg.lex.instruction.eventOffset.opaque")] : [];
     }
-    const tokens = [...context.tokens.slice(start, quantity.next), ...window.tokens];
-    if (quantity.minutes === undefined || !window.definition) return [authoredEventOffset(context, tokens,
+    const windowEnd = relationIndex + window.tokens.length;
+    const quantity = leading ?? eventOffsetQuantityAt(context, windowEnd);
+    if (!quantity) return [];
+    // Keep the established whole-day course reading after an event.
+    if (!leading && !quantity.bound && quantity.unit === FhirPeriodUnit.Day &&
+        Number.isInteger(quantity.value) && quantity.value >= 1) return [];
+    const tokens = tokensAvailable(context, start, (leading ? windowEnd : quantity.next) - start);
+    if (!tokens) return [];
+    const range = rangeFromTokens(tokens)!;
+    const template = window.definition?.activity &&
+      resolveMedicationInstructionConcept(window.definition.activity, context.options);
+    const activity = window.activity ?? (template ? {
+      display: template.display, i18n: template.i18n,
+      coding: medicationInstructionConceptCodings(template)[0]
+    } : undefined);
+    // A declared quantity-first template keeps its established ownership.
+    // A free Activity nominal or trailing measure must be selected for the
+    // administration, not an independent procedure or event linker.
+    if (!window.definition || !leading) {
+      if (preparedUseOwnsActivity(context, range.start, range.end, true)) {
+        return [authoredEventOffset(context, tokens, "hpsg.lex.instruction.eventOffset.activity")];
+      }
+      if (actionEventRelationAt(context, relationIndex) ||
+          sourceRangeAttachmentClass(context, range.start, range.end) !== "administration" ||
+          followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
+        return leading && !window.definition
+          ? [authoredEventOffset(context, tokens, "hpsg.lex.instruction.eventOffset.activity")] : [];
+      }
+    }
+    if (quantity.minutes === undefined || !activity) return [authoredEventOffset(context, tokens,
       quantity.ranged ? "hpsg.lex.instruction.eventOffsetRange" : quantity.minutes === undefined
         ? "hpsg.lex.instruction.eventOffset.comparison" : "hpsg.lex.instruction.eventOffset.activity")];
-    const activityKey = window.definition.activity;
-    const relation = window.definition?.relation;
-    if (!activityKey || !relation) return [];
-    const activity = resolveMedicationInstructionConcept(activityKey, context.options);
-    if (!activity) return [];
     const { minutes, bound } = quantity;
     const activityTiming = {
-      relation,
-      activity: {
-        text: activity.display,
-        i18n: activity.i18n ? { ...activity.i18n } : undefined,
-        coding: medicationInstructionConceptCodings(activity)[0]
-      },
+      relation: window.relation,
+      activity: { text: activity.display, i18n: activity.i18n, coding: activity.coding },
       ...(bound === "minimum" ? { offsetMin: minutes } : bound === "maximum" ? { offsetMax: minutes } : { offset: minutes })
     };
     return [lexicalSign({
       type: "schedule-sign",
-      rule: "hpsg.lex.schedule.activityTiming.quantityFirst",
+      rule: leading ? "hpsg.lex.schedule.activityTiming.quantityFirst" : "hpsg.lex.schedule.activityTiming.relationFirst",
       tokens,
       synsem: {
-        head: { schedule: { activityTiming: [activityTiming] } },
+        head: { schedule: { sourceRanges: [range], activityTiming: [activityTiming] } },
         valence: {},
         cont: { clauseKind: "administration" }
       },

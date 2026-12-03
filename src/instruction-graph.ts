@@ -30,6 +30,7 @@ import {
   instructionSiteRelation,
   instructionFrameMaterialRelation,
   instructionActionDefinitionForRealization,
+  hasRelativeActivityRealization,
   realizeTimeArgument,
   realizeDurationArgument,
   localizedWeekdayArgument,
@@ -1981,14 +1982,16 @@ function actionLabel(
 
 type ActionRealizationContext = InstructionActionRealizationInput & {
   selectedTime?: AdviceArgument;
-  selectedActivity?: AdviceArgument;
+  selectedManner?: AdviceArgument;
 };
 
 type ActionRealizer = (context: ActionRealizationContext) => string;
 
 function defaultActionAccompaniment(c: ActionRealizationContext, arg: AdviceArgument | undefined): string | undefined {
   if (!arg) return undefined;
-  const relation = arg.relation ?? c.frame.relation;
+  // A Material accompaniment needs its own selected relation; a bare Material
+  // can be the primary object without acquiring a frame-level WITH relation.
+  const relation = arg.relation ?? (arg.role === AdviceArgumentRole.Material ? undefined : c.frame.relation);
   const materialArgument = arg.role === AdviceArgumentRole.Substance ||
     arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.MealState ||
     // The explicit relation owns a nominal accompaniment independently of
@@ -2053,16 +2056,18 @@ const DEFAULT_ACTION_REALIZER = (
     ? joinLocalizedTokens(c.locale, [resultRelation, c.result])
     : undefined;
 
+  const mannerFollowsTime = c.selectedTime?.quantity && c.selectedTime.span && c.selectedManner?.span &&
+    c.selectedManner.span.start >= c.selectedTime.span.end;
   let text = appendLocale(c.label, object);
   text = appendQuantity(text, amount);
-  text = appendLocale(text, c.manner);
+  if (!mannerFollowsTime) text = appendLocale(text, c.manner);
 
   if (locativeRelation && c.site) {
     // Rebuild only when the selected object is the site itself. A separate
     // medication Theme/Object keeps its quantity and name before the site.
     if (objectArg?.role === AdviceArgumentRole.Site) {
       text = appendQuantity(c.label, amount);
-      text = appendLocale(text, c.manner);
+      if (!mannerFollowsTime) text = appendLocale(text, c.manner);
     }
     text = appendLocale(text, joinLocalizedTokens(c.locale, [locativeRelation, c.site]));
   }
@@ -2070,10 +2075,12 @@ const DEFAULT_ACTION_REALIZER = (
   if (!selectedActivityRelation) text = appendLocale(text, activityPhrase);
   if (!activityOffset) text = appendDuration(text, c.duration);
   text = appendLocale(text, realizeTimeArgument(c));
+  if (mannerFollowsTime) text = appendQuantity(text, c.manner);
   text = appendLocale(text, defaultActionAccompaniment(c, relationTargetArg));
   if (selected.additionalAccompaniments) for (const arg of selected.additionalAccompaniments)
     text = appendLocale(text, defaultActionAccompaniment(c, arg));
-  if (selectedActivityRelation) text = appendLocale(text, activityPhrase);
+  if (selectedActivityRelation) text = activityOffset
+    ? appendQuantity(text, activityPhrase) : appendLocale(text, activityPhrase);
   text = appendLocale(text, resultPhrase);
   return text;
 };
@@ -2331,6 +2338,7 @@ function realizeAction(
       ? advice.realizeModality(frame.modality) : undefined,
     substance, result, activity, selectedActivity: firstArguments[AdviceArgumentRole.Activity], time, selectedTime: timeArg,
     timeRelation: timeArg ? timeArg.relation ?? inheritedTimeRelation : undefined, duration, material, manner,
+    selectedManner: firstArguments[AdviceArgumentRole.Manner],
     realizerConfig: frame.predicate.realizerConfig ?? definition?.realizerConfig,
     definition,
     timeWasRendered: coverage || frame.polarity === AdvicePolarity.Negate ? false : undefined,
@@ -2340,8 +2348,10 @@ function realizeAction(
   const adapter = getInstructionActionLocaleAdapter(locale);
   input = adapter.selectLexicalRealization?.(input) ?? input;
   const negated = frame.polarity === AdvicePolarity.Negate;
+  const relativeAction = negated && hasRelativeActivityRealization(realizerKey, input)
+    ? adapter.render(realizerKey, input) ?? DEFAULT_ACTION_REALIZER(input) : undefined;
   const genericRealizer = ACTION_REALIZERS[realizerKey];
-  const genericText = genericRealizer && (!negated ||
+  const genericText = relativeAction ?? (genericRealizer && (!negated ||
       realizerKey === "amount-material-destination" ||
       realizerKey === "default" && defaultArguments?.relationTargetArg &&
         (relationHasSemanticClass(defaultArguments.relationTargetArg.relation ?? frame.relation, "accompaniment") ||
@@ -2350,7 +2360,7 @@ function realizeAction(
     ? genericRealizer === DEFAULT_ACTION_REALIZER
       ? DEFAULT_ACTION_REALIZER(input, input.frame === frame ? defaultArguments : undefined)
       : genericRealizer(input)
-    : undefined;
+    : undefined);
   const realized = negated ? adapter.renderNegated(input, genericText ??
       (realizerKey === "mix-substance" || realizerKey === "amount-duration" || realizerKey === "site-relation" ||
         realizerKey === "object-amount-material" ||
@@ -3715,11 +3725,17 @@ function realizeInstructionGraphInternal(
     if (primary) {
       preview.result.pre = preOutput || undefined;
       preview.result.post = postOutput || undefined;
+      const lastPreAction = prePrevious?.actionIndex === undefined ? undefined : graph.actions[prePrevious.actionIndex];
+      const preparation = lastPreAction && lastPreAction === amountOwner
+        ? frameActionDefinition(lastPreAction, options) : undefined;
+      // A preparation that needs its selected use to supply the dose must
+      // retain that explicit link in parse-safe realization as well as display.
+      preview.result.preFlowsIntoAdministration = Boolean(prePrevious?.completeAction && lastPreAction &&
+        lastPreAction.polarity !== AdvicePolarity.Negate &&
+        (preparation?.semanticClass === "prepare" && !preparation.definesDose ||
+          !options?.roundtripSafe && !/[.!?;]/u.test(graph.sourceText.slice(prePrevious.end, primary.start))));
       if (!options?.roundtripSafe) {
-        const lastPreAction = prePrevious?.actionIndex === undefined ? undefined : graph.actions[prePrevious.actionIndex];
         const firstPostAction = firstPost?.actionIndex === undefined ? undefined : graph.actions[firstPost.actionIndex];
-        preview.result.preFlowsIntoAdministration = Boolean(prePrevious?.completeAction && lastPreAction &&
-          lastPreAction.polarity !== AdvicePolarity.Negate && !/[.!?;]/u.test(graph.sourceText.slice(prePrevious.end, primary.start)));
         preview.result.postFlowsFromAdministration = Boolean(firstPost?.completeAction && firstPostAction &&
           firstPostAction.polarity !== AdvicePolarity.Negate && !/[.!?;]/u.test(graph.sourceText.slice(primary.end, firstPost.start)) &&
           (!(firstPostAction.modality || isInstructionGraphDisplayWarning(firstPostAction) || firstPostAction.force === AdviceForce.Caution) ||

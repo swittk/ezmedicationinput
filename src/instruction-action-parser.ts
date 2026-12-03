@@ -1502,6 +1502,18 @@ function measuredFirstDoseArgumentFromParts(
   return measuredFirstDoseArgument({ parts, argumentStart, segmentEnd, input, offset, options, duration, amount });
 }
 
+function attributedDirectionArgument(
+  c: ActionArgumentParseContext, start: number, end: number
+): AdviceArgument | undefined {
+  if (start >= end) return undefined;
+  const text = trimSemanticText(sourceFor(c.parts, start, end, c.input));
+  const sourceProvider = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
+  const configured = c.options?.locale ? getInstructionActionLocaleAdapter(c.options.locale) : undefined;
+  if (!sourceProvider.isAttributedDirection?.(text) &&
+      (configured === sourceProvider || !configured?.isAttributedDirection?.(text))) return undefined;
+  return { role: AdviceArgumentRole.Manner, text, span: rangeFor(c.parts, start, end, c.offset) };
+}
+
 function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArguments | undefined {
   const { parts, segmentEnd, input, offset, options } = c;
   const time = c.firstAdministrationTime ?? measuredFirstDoseArgument(c);
@@ -1511,14 +1523,25 @@ function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArgum
   const tailRelation = tail.start < tail.endExclusive ? actionArgumentRelation(key(parts[tail.start])) : undefined;
   const args = [time];
   const duration = parseAnyDurationArgument(parts, tail.start, tail.endExclusive, input, offset);
+  let durationStart: number | undefined;
   if (duration?.span) {
     const start = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
     const relation = start === undefined ? undefined : actionArgumentRelation(key(parts[start]));
-    if (relationHasGrammarFeature(relation, "includeDuration") ||
-        relationHasGrammarFeature(relation, "durationComplement")) duration.relation = relation;
+    if (relationHasGrammarFeature(relation, "includeDuration") || relationHasGrammarFeature(relation, "durationComplement")) {
+      duration.relation = relation;
+      durationStart = start;
+    }
     pushArgument(args, duration);
   }
-  if (tail.start < tail.endExclusive && !tailRelation && !duration) {
+  // An attributed modifier can flank an independently governed duration.
+  // An unknown continuation at the same edge stays under the opaque owner.
+  const directionStart = !tailRelation ? tail.start
+    : durationStart === tail.start && duration?.span
+      ? partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) : undefined;
+  const directionEnd = !tailRelation && durationStart !== undefined ? durationStart : tail.endExclusive;
+  const direction = directionStart === undefined ? undefined : attributedDirectionArgument(c, directionStart, directionEnd);
+  if (direction) pushArgument(args, direction);
+  else if (tail.start < tail.endExclusive && !tailRelation && !duration) {
     const opaque = argumentFromParts(parts, tail.start, tail.endExclusive, input, AdviceArgumentRole.Object, options);
     if (opaque) pushArgument(args, { ...opaque, span: rangeFor(parts, tail.start, tail.endExclusive, offset) });
   }
@@ -2247,7 +2270,12 @@ function finishMixArguments(
     const next = relationIndex(parts, targetIndex + 1, segmentEnd, options);
     targetEnd = next >= 0 ? next : segmentEnd;
   }
-  return { args, tailRelationIndex };
+  // A measured Theme already owns the mixture's packet or stock quantity.
+  // Its later selected administration can reuse that nominal without adding
+  // a second local Amount to the same source.
+  return { args, tailRelationIndex,
+    ownsAmount: !c.definition.definesDose && args.some(argument =>
+      argument.role === AdviceArgumentRole.Theme && argument.quantity) ? true : undefined };
 }
 
 const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
@@ -2302,7 +2330,8 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       return selectedTemporalTail || selectedNominalTail
         ? finishMixArguments(c, args, c.relationTargetEnd, tailEnd, tailRelation,
             selectedTemporalTail, selectedNominalTail)
-        : { args };
+        : { args, ownsAmount: !definition.definesDose && args.some(argument =>
+            argument.role === AdviceArgumentRole.Theme && argument.quantity) ? true : undefined };
     }
     return { args: parsedArgs(argumentFromParts(
       parts, argumentStart, materialEnd, input, undefined, options)) };
@@ -2649,6 +2678,16 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         end: c.offset + c.parts[bounds.endExclusive - 1].sourceEnd
       }
     };
+    // A stop directive locates cessation relative to the selected activity.
+    // Other procedural valences keep their elapsed Duration and event separate.
+    if (c.definition.semanticClass === "stop" && activity.role === AdviceArgumentRole.Activity &&
+        (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After)) {
+      activity.relation = c.relation;
+      // A bare adjacent measure locates the instruction relative to its
+      // activity. An explicit elapsed complement keeps its own governor.
+      if (duration && !duration.relation && durationTailStart === c.relIndex)
+        duration.relation = c.relation;
+    }
   }
   if (!activity) {
     const configured = c.definition.argumentParserConfig;
@@ -4157,6 +4196,7 @@ export function parseInstructionActionProgram(
     let firstAdministrationTime: AdviceArgument | undefined;
     let authoredBoundStart: number | undefined;
     let followingActionStart: number | undefined;
+    let followingAmountStart: number | undefined;
     for (let index = argumentStart; index < parts.length; index += 1) {
       if (alternativeStart !== undefined && parts[index].sourceStart >= alternativeStart) {
         end = index;
@@ -4371,6 +4411,9 @@ export function parseInstructionActionProgram(
         const previousKey = key(parts[index - 1]);
         end = ACTION_COORDINATION_CONNECTORS.has(previousKey) ? index - 1 : index;
         followingActionStart = index;
+        if (governedActivity && nextPrefixed.polarity !== AdvicePolarity.Negate && nextPrefixed.match &&
+            definitionCanRepresentPrimaryAdministration(nextPrefixed.match.definition))
+          followingAmountStart = nextPrefixed.actionIndex + nextPrefixed.match.length;
         break;
       }
       const nextActionMatch = actionMatchAt(parts, index, options);
@@ -4390,18 +4433,24 @@ export function parseInstructionActionProgram(
           resolveAdviceRelationSurface(previousKey) === AdviceRelation.Without
           ? index - 1 : index;
         followingActionStart = index;
+        if (governedActivity && definitionCanRepresentPrimaryAdministration(nextActionMatch.definition))
+          followingAmountStart = index + nextActionMatch.length;
         break;
       }
     }
 
     if (followingActionStart !== undefined && start === cursor + 1 &&
-        preposedActionRelation(parts, cursor, followingActionStart, false, options) &&
-        (governedActivity || knownTemporalActivity(parts, start, end, sourceText, options))) {
-      // The existing complement boundary selected the following directive.
-      // Keep its fronted temporal daughter for the ordinary attachment owner,
-      // rather than consuming that daughter as a detached activity or command.
-      actionSearchStart = followingActionStart;
-      continue;
+        preposedActionRelation(parts, cursor, followingActionStart, false, options)) {
+      // A complete nominal can be selected by the following directive.
+      // Unresolved preparation before a separate quantified administration
+      // keeps its bounded instruction span for the existing procedural bridge.
+      const separateDose = followingAmountStart !== undefined && governedEventNominal?.end !== end &&
+        key(parts[followingActionStart - 1]) === "," &&
+        explicitDoseLexicalEnd(parts, followingAmountStart, options) !== undefined;
+      if (governedActivity && !separateDose || knownTemporalActivity(parts, start, end, sourceText, options)) {
+        actionSearchStart = followingActionStart;
+        continue;
+      }
     }
 
     if (governedProcedure || governedActivity) {
@@ -4448,12 +4497,14 @@ export function parseInstructionActionProgram(
       if (governedActivity) {
         const nominal = argumentFromParts(parts, start, end, sourceText, undefined, options);
         const activityEvent = governedEventNominal;
-        // Complete registered temporal nominals keep their established typed
-        // timing owner. Only the unresolved governed constituent is retained.
+        const measurement = activityEvent?.activity && !activityEvent.hasEventPhase
+          ? eventOffsetQuantityAt({ tokens: parts, options }, activityEvent.end) : undefined;
+        // A complete registered Activity and trailing measure share the
+        // selected timing owner. Unknown compounds stay opaque.
         if (nominal?.role === AdviceArgumentRole.Time || nominal?.role === AdviceArgumentRole.Activity ||
             timeArgumentFromParts(parts, start, end, sourceText, true, options) ||
             knownTemporalActivity(parts, start, end, sourceText, options) ||
-            activityEvent?.end === end ||
+            activityEvent?.end === end || measurement?.next === end ||
             durationArgumentAt(parts, start, end, sourceText, 0) ||
             parseMedicationDateListAt(sourceText, parts[start].sourceStart, options, true)) {
           cursor = end;

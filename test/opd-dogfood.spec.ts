@@ -5048,11 +5048,12 @@ describe("round74 reviewed interchange directions", () => {
       expect(warningFields).toEqual({ text: "Do not crush" });
       expect(warningExtensions).toHaveLength(1);
       expect(warningExtensions![0].url).toBe("urn:ezmedicationinput:StructureDefinition:medication-instruction-graph");
-      expect(warningExtensions![0].extension?.map(child => child.url)).toEqual(["action"]);
+      expect(warningExtensions![0].extension?.map(child => child.url)).toEqual(["action", "coverage"]);
       const warningGraph = parseInstructionGraphExtension(warningExtensions);
       expect(warningGraph?.actions).toEqual(expectedGraph.actions);
       expect(warningGraph?.relations).toBeUndefined();
-      expect(warningGraph?.coverage).toBeUndefined();
+      // The generated label is complete; the supplied graph retains its own source.
+      expect(warningGraph?.coverage).toMatchObject({ complete: true, opaqueCharacters: 0, ratio: 1 });
       expect(output.additionalInstruction?.map(item => item.text)).not.toContain("Do not crush or chew");
       expect(output.doseAndRate).toEqual(source.doseAndRate);
       const retained = parseInstructionGraphExtension(output.extension);

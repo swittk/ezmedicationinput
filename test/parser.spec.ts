@@ -8932,7 +8932,9 @@ describe("round72 reviewed interchange source families", () => {
     const selected = parseInstructionGraphExtension(extension)!;
     expect(selected.actions).toEqual([action]);
     expect(selected.relations ?? []).toEqual([]);
-    expect(selected.coverage?.complete).not.toBe(true);
+    // This row is generated wholly from its selected action. Parsed source
+    // warning coverage has separate controls below and stays independent.
+    expect(selected.coverage).toMatchObject({ complete: true, opaqueCharacters: 0, ratio: 1 });
   }
 
   const note: FhirExtension = { url: "urn:clinic:source-note", valueString: "retain the supplied annotation" };

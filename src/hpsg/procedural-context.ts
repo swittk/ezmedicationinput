@@ -130,17 +130,19 @@ export function selectedPreparationAmount(
   if (frame.polarity === AdvicePolarity.Negate || frame.modality ||
       frameActionDefinition(frame, context.options)?.semanticClass !== "prepare" ||
       frame.args.some(argument => argument.role === AdviceArgumentRole.Time)) return undefined;
-  const amount = frame.args.find(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity);
+  const amount = frame.args.find(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) ??
+    frame.args.find(argument => argument.role === AdviceArgumentRole.Theme && argument.quantity && !argument.relation);
   if (!amount?.span) return undefined;
   const index = program.frames.indexOf(frame), use = program.frames[index + 1];
   if (index < 0 || !use || use.polarity === AdvicePolarity.Negate || use.modality ||
       !definitionCanRepresentPrimaryAdministration(frameActionDefinition(use, context.options)) ||
       use.args.some(argument => argument.role !== AdviceArgumentRole.Time &&
-        argument.role !== AdviceArgumentRole.MealState)) return undefined;
+        argument.role !== AdviceArgumentRole.MealState && !(argument.role === AdviceArgumentRole.Theme &&
+          argument.conceptId === "product" && !argument.quantity && !argument.relation))) return undefined;
   const bridge = context.tokens.filter(token => frame.span.end <= token.sourceStart && token.sourceEnd <= use.span.start);
   if (!bridge.some(token => ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(token)) ||
         coordinationConnectorKind(normalizeTokenLower(token)) === "conjunction") ||
-      bridge.some(token => token.original !== "," &&
+      bridge.some(token => token.original !== "," && token.original !== ";" &&
         !ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(token)) &&
         coordinationConnectorKind(normalizeTokenLower(token)) !== "conjunction") ||
       program.opaqueSpans?.some(span => frame.span.end < span.end && span.start < use.span.start)) return undefined;
@@ -499,6 +501,19 @@ export function isConditionalAdviceFrame(context: HpsgClauseContext, frame: Advi
       !frameActionDefinition(frame, context.options)?.procedural) return false;
   for (const program of conditionalAdviceOwners(context).values()) if (program.indexOf(frame) >= 0) return true;
   return false;
+}
+
+/** A complete Activity can be local to a prepared use. A leading
+ * Immediate can also close that use before its adjacent measured daughter. */
+export function preparedUseOwnsActivity(
+  context: HpsgClauseContext, start: number, end: number, measured = false
+): boolean {
+  const program = getProceduralActionProgram(context);
+  return program.frames.some(frame => (
+    frame.span.start <= start && end <= frame.span.end && frame.args.some(arg =>
+      arg.role === AdviceArgumentRole.Activity && arg.span && start <= arg.span.start && arg.span.end <= end) ||
+    measured && frame.span.end <= start && !context.state.input.slice(frame.span.end, start).trim()
+  ) && isPreparedMedicationUse(context, frame, program));
 }
 
 /** Resolve attachment for an already recognized temporal activity nominal.

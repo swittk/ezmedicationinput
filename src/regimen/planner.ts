@@ -36,11 +36,12 @@ import type { ParserState, Token } from '../parser-state';
 import { buildCustomSiteHints, parseClauseState, findUnparsedTokenGroups } from '../parser';
 import type { HpsgSigSegment } from '../hpsg/segmenter';
 import type { BoundaryPlan, BoundarySite, CoordinationConnectorKind, PlannerOptions, PlannerMetrics, PlanningInput, Proposal, ProbeSummary, Range, StructuralClaim } from '../hpsg/signature';
-import { frameActionDefinition, isMedicationAdministrationAdvice, instructionGraphPreparationOwnsDose } from '../instruction-graph';
+import { frameActionDefinition, isMedicationAdministrationAdvice, instructionGraphPreparationOwnsDose,
+  isSupplementalHydrationInstruction } from '../instruction-graph';
 import { primaryDoseAmountOwner, amountSharesMeasuredAccompaniment } from '../instruction-graph-ownership';
 import { getMedicationInstructionAction, resolveMedicationInstructionAction, isMedicationWithholdingHeadCandidate,
   isRepeatedAdministrationAction, resolveMedicationInstructionActionForMethod } from '../instruction-action-terminology';
-import { resolveActionRelationSurface } from '../relation-terminology';
+import { relationHasGrammarFeature, resolveActionRelationSurface } from '../relation-terminology';
 import { parseAdditionalInstructions } from '../advice';
 import { grammaticalProposals, arbitrate, hasAdministrationAdjunct, canReceivePostposedOnset, hasContinuingRelativePhase } from './grammar';
 import type { RejectedConstruction } from './grammar';
@@ -1255,7 +1256,15 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             const establishedLeft =
               left.hasDose && (left.method || left.hasTargets) ||
               left.hasSchedule && (left.method || left.hasDose || inheritedAdministration);
-            if (establishedLeft) {
+            // The isolated right probe cannot see which dose governs its
+            // measured hydration. Keep an explicitly medication-relative
+            // fluid instruction with the preceding proved administration.
+            const rightActions = right.clause.instructionGraph?.actions;
+            const hydration = rightActions?.length === 1 ? rightActions[0] : undefined;
+            if (establishedLeft && !(hydration && isSupplementalHydrationInstruction(hydration, true) &&
+                hydration.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
+                  argument.conceptId === 'medication-administration' &&
+                  relationHasGrammarFeature(argument.relation ?? hydration.relation, 'activityFallback')))) {
               const phaseChange = followingCourse || right.clause.regimenAdjustment ||
                 hasContinuingRelativePhase(right.clause, right.relativeAdministrationInterval);
               proposals.push({ action: 'split', rule: phaseChange

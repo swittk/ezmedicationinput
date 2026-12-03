@@ -3246,7 +3246,15 @@ describe("round60 typed meaning and interchange ownership", () => {
   it("does not turn an unmarked Material into the default action object", () => {
     const frame = fresh(parseInstructionActions("Moisten gauze with gel")[0]);
     delete frame.args.find(arg => arg.role === AdviceArgumentRole.Material)!.relation;
-    expect(realizeInstructionAction(frame, "en")).toBe("Moisten gauze");
+    const before = fresh(frame);
+    const saved = fresh(buildInstructionGraphExtension({ sourceText: frame.sourceText, actions: [frame] })!);
+    const reopened = parseInstructionGraphExtension([saved])!;
+    for (const current of [frame, reopened.actions[0]]) {
+      const original = fresh(current);
+      expect(realizeInstructionAction(current, "en")).toBe("Moisten gauze");
+      expect(current).toEqual(original);
+    }
+    expect(frame).toEqual(before);
   });
 
   it.each(["08:00", "8 AM"])("keeps a Mix clock outside its trailing condition and material: %s", clock => {

@@ -47,6 +47,7 @@ export interface InstructionActionRealizationInput {
   substance?: string;
   result?: string;
   activity?: string;
+  selectedActivity?: AdviceArgument;
   time?: string;
   /** Selected Time's explicit or licensed inherited relation. */
   timeRelation?: AdviceRelation;
@@ -82,6 +83,8 @@ export interface InstructionActionLocaleAdapter {
     head: string; determiner: InstructionObjectDeterminer; incorporatedHeadLength?: number;
   } | undefined;
   realizeObjectDeterminer?(head: string, determiner: InstructionObjectDeterminer): string;
+  /** Recognize an attributed instruction modifier with an authored source. */
+  isAttributedDirection?(source: string): boolean;
   render(realizer: MedicationInstructionActionRealizer, input: InstructionActionRealizationInput): string | undefined;
   renderNegated(input: InstructionActionRealizationInput, completeAction?: string): string;
   applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
@@ -589,6 +592,16 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
         : !relation || stockTimeArgumentHasMeaning(time, selected, locale) ? `at ${time}` : undefined;
 }
 
+/** These lexical valences use shared composition for a selected relative
+ * activity. Providers may retain their own realization of that constituent. */
+export function hasRelativeActivityRealization(
+  realizer: MedicationInstructionActionRealizer, input: InstructionActionRealizationInput
+): boolean {
+  if (realizer !== "activity" && realizer !== "duration-activity") return false;
+  const relation = input.selectedActivity?.relation;
+  return relation === AdviceRelation.Before || relation === AdviceRelation.After;
+}
+
 function renderEnglish(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
   switch (realizer) {
     case "source-faithful": {
@@ -703,6 +716,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       return `${c.label}${object ? ` ${object}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "duration-activity": {
+      if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const target = c.activity ?? c.substance ?? c.result;
       if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
       if (c.frame.relation) {
@@ -712,6 +726,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
     }
     case "activity": {
+      if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const base = `${c.label}${c.activity ? ` ${c.activity}` : ""}`;
       return c.duration ? `${base} ${realizeDurationArgument(c, "for ")}` : base;
     }
@@ -879,6 +894,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return `${c.label}${qualifier ? ` (${object})` : thaiAsciiSeparated(object)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
     }
     case "duration-activity": {
+      if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const target = c.activity ?? c.substance ?? c.result;
       if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
       if (c.frame.relation) {
@@ -890,6 +906,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
     }
     case "activity": {
+      if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const base = suppressActivity(c) || !c.activity ? c.label : `${c.label}${c.activity}`;
       return c.duration ? `${base}${realizeDurationArgument(c, "เป็นเวลา ")}` : base;
     }
@@ -986,6 +1003,9 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   fallbackConceptDisplay: lowerInitial,
   directTime: englishDirectTime,
   withAuthoredDirections: ENGLISH_COURSE.withAuthoredDirections,
+  isAttributedDirection(source) {
+    return /^as\s+directed\s+by\s+\S/iu.test(source);
+  },
   qualifiedObjectNominal(source) {
     const match = /^(your|the|an?)\s+(.+)$/iu.exec(source);
     if (!match) return undefined;
@@ -1136,6 +1156,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   },
   directTime: thaiDirectTime,
   withAuthoredDirections: THAI_COURSE.withAuthoredDirections,
+  isAttributedDirection(source) {
+    return /^ตามคำแนะนำ\s*ของ\s*\S/u.test(source);
+  },
   qualifiedObjectNominal(source, actionHead) {
     const match = /^(.*?)\s*ของ\s*คุณ$/u.exec(source);
     if (!match) return undefined;

@@ -496,7 +496,14 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
     }
     if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
       const clock = /^[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?$/.test(arg.normalized);
-      const event = ownsEvents ? argumentEventTiming(arg) : undefined;
+      // A separate supplied graph event is not owned by the schedule merely
+      // because both are recognizable. Native evidence must select this exact
+      // occurrence; serialized ownership already carries that proof.
+      const ownsEvent = ownsEvents && (clause.sourceHasStructuredEvents === true ||
+        arg.span && schedule?.evidence?.some(item => item.scheduleFields?.some(field =>
+          field === "when" || field === "offset" || field === "offsetMin" || field === "offsetMax") &&
+          item.spans.some(span => span.start <= arg.span!.start && arg.span!.end <= span.end)));
+      const event = ownsEvent ? argumentEventTiming(arg) : undefined;
       // A newly added structured clock does not take ownership of an
       // independent graph time. Identical clocks need only one display.
       const clockRelation = arg.relation ?? inheritedFrameTimeRelation(frame);

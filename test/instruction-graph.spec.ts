@@ -867,11 +867,15 @@ describe("procedural instruction graph", () => {
     expect(realizeInstructionGraph(restored, "th")).toBe(expected);
   });
 
-  it("keeps reconstitution quantities local to MIX instead of promoting them to the swallowed dose", () => {
+  it("keeps the selected MIX medication amount distinct from its local reconstitution vehicle", () => {
     const parsed = parseSig("ผสมยา 1 ซองกับน้ำ 120 มิลลิลิตร แล้วดื่มทันที", { locale: "th" });
     const clause = parsed.meta.canonical.clauses[0];
     const mix = clause?.instructionGraph?.actions.find((action) => action.predicate.lemma === "mix");
-    expect(clause?.dose).toBeUndefined();
+    expect(clause?.dose).toMatchObject({ value: 1, unit: "sachet" });
+    const owner = clause!.instructionGraph!.primaryOwnership!.dose!;
+    expect(clause!.instructionGraph!.actions[owner.actionIndex].args[owner.argumentIndex])
+      .toMatchObject({ role: "theme", quantity: { value: 1, unit: "sachet" } });
+    expect(mix?.args.filter(argument => argument.role === "amount")).toEqual([]);
     expect(mix?.args).toEqual(expect.arrayContaining([
       expect.objectContaining({
         role: "theme", conceptId: "product", quantity: { value: 1, unit: "sachet" }
@@ -15305,6 +15309,41 @@ describe("selected relation ownership before coordinated warning actions", () =>
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toContain("unlisted adjunct");
       expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it.each([
+    "ห้ามรับประทานร่วมกับสารเสริมคลินิกหรือรับประทานอาหารเป็นเวลา 30 นาที",
+    "ห้ามรับประทานร่วมกับ สารเสริมคลินิก หรือ รับประทานอาหาร เป็นเวลา 30 นาที",
+    "ห้ามรับประทานกับ สารเสริมคลินิก หรือ รับประทานอาหาร เป็นเวลา 30 นาที"
+  ])("retains both prohibitions and their shared duration after a Thai accompaniment: %s", warning => {
+    const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    const source = "รับประทาน 1 เม็ด วันละครั้ง " + warning;
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const saved = fresh(input);
+      const administrations = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(administrations).toHaveLength(1);
+      expect(administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(administrations[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const graph = administrations[0].syntax?.instructionGraph;
+      const warnings = graph?.actions.filter(action => action.polarity === AdvicePolarity.Negate) ?? [];
+      expect(warnings.map(action => action.predicate.lemma)).toEqual(["take", "eat-food"]);
+      expect(warnings[0].args).toContainEqual(expect.objectContaining({
+        text: "สารเสริมคลินิก", role: AdviceArgumentRole.Object, relation: AdviceRelation.With
+      }));
+      expect(warnings[1].args.some(argument => argument.text === "สารเสริมคลินิก")).toBe(false);
+      for (const action of warnings) {
+        expect(action.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Duration, relation: AdviceRelation.For, quantity: { value: 30, unit: "min" }
+        }));
+      }
+      for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(preview).toContain("สารเสริมคลินิก");
+        expect(preview.match(locale === "en" ? /do not /gi : /ห้าม/gu)).toHaveLength(2);
+      }
+      expect(input).toEqual(saved);
     }
   });
 });

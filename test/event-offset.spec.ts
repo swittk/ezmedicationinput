@@ -5,7 +5,9 @@ import {
   calculateTotalUnits,
   fromFhirDosage,
   getDosageAlternativeChoice,
+  getInstructionActionLocaleAdapter,
   nextDueDoses,
+  registerInstructionActionLocaleAdapter,
   TIMING_OFFSET_EXACT_EXTENSION_URL,
   TIMING_OFFSET_MIN_EXTENSION_URL,
   toDosageDetails,
@@ -67,6 +69,33 @@ describe("cadence and measured external activities", () => {
       expect(calculateTotalUnits({ ...query, dosage, durationValue: 3, durationUnit: "d" }))
         .toMatchObject({ totalUnits: amount, unit, quantityKind: "maximum" });
       expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
+  it.each([
+    { source: "Take 1 tablet daily 30 minutes after dialysis.", code: "108241001" },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง หลังฟอกเลือด 30 นาที", code: "302497006" },
+    { source: "Take 1 tablet daily at 08:00 30 minutes after dialysis.", code: "108241001", clock: true }
+  ])("keeps the registered dialysis placement on its authored cadence: $source", ({ source, code, clock }) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.amounts[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({
+        frequency: 1, period: 1, periodUnit: "d",
+        activityTiming: [{ relation: "after", offset: 30, activity: { coding: { code } } }]
+      });
+      expect(member.schedule?.recurrence?.clocks).toEqual(clock ? ["08:00:00"] : undefined);
+      expect(nextDueDoses(input, query)).toEqual(clock
+        ? ["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"] : []);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 3, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 3, unit: "tab", quantityKind: clock ? "scheduled" : "maximum" });
+      expect(JSON.stringify(input)).toBe(saved);
     }
   });
 
@@ -1085,13 +1114,13 @@ describe("quantified Activity ownership against dose and course fallbacks", () =
   });
 
   it.each([
-    { source: "Take 1 tablet 30 minutes before dialysis BID", phrase: "30 minutes before dialysis" },
-    { source: "Take 1 tablet 1 hour after dialysis BID", phrase: "1 hour after dialysis" },
-    { source: "Take 1 tablet 30 minutes before showering BID", phrase: "30 minutes before showering" },
-    { source: "Take 1 tablet 30 minutes before driving BID", phrase: "30 minutes before driving" },
-    { source: "Take 1 tablet 1 hour before care review BID", phrase: "1 hour before care review", options },
-    { source: "รับประทาน 1 เม็ด 30 นาที ก่อนฟอกไต วันละ 2 ครั้ง", phrase: "30 นาที ก่อนฟอกไต" },
-    { source: "รับประทาน 1 เม็ด 1 ชั่วโมง หลังฟอกไต วันละ 2 ครั้ง", phrase: "1 ชั่วโมง หลังฟอกไต" }
+    { source: "Take 1 tablet 30 minutes before dialysis BID", relation: "before", offset: 30, activity: "dialysis", en: "30 minutes before dialysis", th: "ก่อนการฟอกไต 30 นาที" },
+    { source: "Take 1 tablet 1 hour after dialysis BID", relation: "after", offset: 60, activity: "dialysis", en: "1 hour after dialysis", th: "หลังการฟอกไต 1 ชั่วโมง" },
+    { source: "Take 1 tablet 30 minutes before showering BID", relation: "before", offset: 30, activity: "showering", en: "30 minutes before showering", th: "ก่อนการอาบน้ำ 30 นาที" },
+    { source: "Take 1 tablet 30 minutes before driving BID", relation: "before", offset: 30, activity: "driving", en: "30 minutes before driving", th: "ก่อนการขับรถ 30 นาที" },
+    { source: "Take 1 tablet 1 hour before care review BID", relation: "before", offset: 60, activity: "care review", en: "1 hour before care review", th: "care review 1 ชั่วโมง", options },
+    { source: "รับประทาน 1 เม็ด 30 นาที ก่อนฟอกไต วันละ 2 ครั้ง", relation: "before", offset: 30, activity: "dialysis", en: "30 minutes before dialysis", th: "ก่อนการฟอกไต 30 นาที" },
+    { source: "รับประทาน 1 เม็ด 1 ชั่วโมง หลังฟอกไต วันละ 2 ครั้ง", relation: "after", offset: 60, activity: "dialysis", en: "1 hour after dialysis", th: "หลังการฟอกไต 1 ชั่วโมง" }
   ])("retains a registered Activity offset without inventing a short treatment course: $source", fixture => {
     const parsed = parsePublicSig(fixture.source, fixture.options), savedParsed = JSON.stringify(parsed);
     const savedOptions = JSON.stringify(fixture.options);
@@ -1104,16 +1133,17 @@ describe("quantified Activity ownership against dose and course fallbacks", () =
       expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
       expect(member.courseLength).toBeUndefined();
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-      expect(member.schedule?.recurrence?.activityTiming).toBeUndefined();
+      expect(member.schedule?.recurrence?.activityTiming).toMatchObject([{
+        relation: fixture.relation, offset: fixture.offset, activity: { text: fixture.activity }
+      }]);
       expect(member.schedule?.recurrence?.anchors).toBeUndefined();
-      for (const locale of ["en", "th"]) {
+      for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
-        expect(text).toContain(fixture.phrase);
-        expect(text.split(fixture.phrase)).toHaveLength(2);
+        expect(text.split(fixture[locale])).toHaveLength(2);
       }
-      expect(nextDueDoses(input, { ...timing, limit: 4 })).toHaveLength(4);
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([]);
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: 4, unit: "tab" });
+        .toMatchObject({ totalUnits: 4, unit: "tab", quantityKind: "maximum" });
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(saved);
     }
@@ -1243,7 +1273,10 @@ describe("qualified meal and bounded offset constituent boundaries", () => {
       expect(JSON.stringify(parsed)).toBe(original);
     });
 
-  it.each(["at least", "at most", "up to", "no less than", "no more than"])("retains an entire %s offset before registered and unknown Activity", bound => {
+  it.each([
+    ["at least", "offsetMin"], ["at most", "offsetMax"], ["up to", "offsetMax"],
+    ["no less than", "offsetMin"], ["no more than", "offsetMax"]
+  ] as const)("preserves the selected %s bound for registered or unknown Activity", (bound, field) => {
     for (const activity of ["dialysis", "unlisted care"]) {
       const phrase = bound + " 30 minutes before " + activity, source = "Take 1 tablet " + phrase + " BID";
       const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
@@ -1254,14 +1287,20 @@ describe("qualified meal and bounded offset constituent boundaries", () => {
         expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
         expect(course.stages[0].administrations[0].schedule?.recurrence)
           .toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-        expect(course.stages[0].administrations[0].schedule?.recurrence?.activityTiming).toBeUndefined();
-        for (const locale of ["en", "th"]) {
+        const known = activity === "dialysis";
+        const placement = course.stages[0].administrations[0].schedule?.recurrence?.activityTiming;
+        if (known) expect(placement).toMatchObject([{ relation: "before", [field]: 30, activity: { text: "dialysis" } }]);
+        else expect(placement).toBeUndefined();
+        for (const locale of ["en", "th"] as const) {
+          const rendered = !known ? phrase : locale === "en"
+            ? (field === "offsetMin" ? "at least" : "at most") + " 30 minutes before dialysis"
+            : "ก่อนการฟอกไต" + (field === "offsetMin" ? "อย่างน้อย" : "ไม่เกิน") + " 30 นาที";
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
-          expect(text.split(phrase)).toHaveLength(2);
+          expect(text.split(rendered)).toHaveLength(2);
         }
-        expect(nextDueDoses(input, { ...timing, limit: 4 })).toHaveLength(4);
+        expect(nextDueDoses(input, { ...timing, limit: 4 })).toHaveLength(known ? 0 : 4);
         expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
-          .toMatchObject({ totalUnits: 4, unit: "tab" });
+          .toMatchObject({ totalUnits: 4, unit: "tab", quantityKind: known ? "maximum" : "scheduled" });
         expect(JSON.stringify(input)).toBe(saved);
       }
       expect(JSON.stringify(parsed)).toBe(original);
@@ -1295,7 +1334,7 @@ describe("qualified meal and bounded offset constituent boundaries", () => {
       expect(row.asNeeded).toBe(true);
       expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
       const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(text).toContain("30 นาที ก่อน" + activity);
+      expect(text).toContain(activity === "ฟอกไต" ? "ก่อนการฟอกไต 30 นาที" : "30 นาที ก่อน" + activity);
       expect(text.split("เมื่อมีอาการ")).toHaveLength(2);
       expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([]);
       expect(JSON.stringify(input)).toBe(saved);
@@ -1350,11 +1389,19 @@ describe("registered Activity articles retain complete temporal ownership", () =
 describe("selected measured follow-up qualifiers remain local", () => {
   const anchor = "7 days after the first dose";
   const prefix = "Take 2 tablets once, then take 1 tablet " + anchor;
+  const thaiPrefix = "รับประทาน 2 เม็ด ครั้งเดียว แล้วรับประทาน 1 เม็ด หลังครั้งแรก 7 วัน";
+  const attribution = "as directed by the clinic", thaiAttribution = "ตามคำแนะนำของคลินิก";
   const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
   it.each([
     { source: prefix + "." },
     { source: prefix + " as directed.", opaqueQualifier: true },
     { source: prefix + ", as directed." },
+    { source: `${prefix} ${attribution}.`, attribution },
+    { source: `${thaiPrefix} ${thaiAttribution}`, attribution: thaiAttribution },
+    { source: `${prefix} ${attribution} for 3 days.`, attribution, duration: true },
+    { source: `${prefix} for 3 days ${attribution}.`, attribution, duration: true },
+    { source: `${thaiPrefix} ${thaiAttribution} นาน 3 วัน`, attribution: thaiAttribution, duration: true },
+    { source: `${prefix} ${attribution} if nausea persists.`, attribution, condition: "if nausea persists" },
     { source: prefix + " if nausea persists.", condition: "if nausea persists" },
     { source: prefix + ", if advised by the clinic.", condition: "if advised by the clinic" },
     { source: prefix + " with water if nauseated.", condition: "if nauseated" },
@@ -1409,6 +1456,19 @@ describe("selected measured follow-up qualifiers remain local", () => {
       if (fixture.duration) expect(en.match(/3 days/gu)).toHaveLength(1);
       if (fixture.authoredCondition) expect(en).toContain(fixture.authoredCondition);
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (fixture.attribution) {
+        const start = fixture.source.indexOf(fixture.attribution);
+        const selected = followUp?.args.filter(arg => arg.text === fixture.attribution);
+        expect(selected).toEqual([expect.objectContaining({ role: AdviceArgumentRole.Manner,
+          text: fixture.attribution, span: { start, end: start + fixture.attribution.length } })]);
+        if (!fixture.condition) expect(graph?.relations?.some(item => item.kind === "if")).not.toBe(true);
+        expect(en.split(fixture.attribution)).toHaveLength(2);
+        expect(th.split(fixture.attribution)).toHaveLength(2);
+        expect(en.indexOf(fixture.attribution)).toBeGreaterThan(en.indexOf("1 tablet"));
+        expect(th.indexOf(fixture.attribution)).toBeGreaterThan(th.indexOf("หลังครั้งแรก"));
+        expect(th).toContain("รับประทาน 1 เม็ด");
+        if (fixture.duration) expect(th).toMatch(/3\s*วัน/u);
+      }
       if (fixture.opaqueQualifier) {
         // Unknown wording remains complete source, including the selected Time.
         expect(th).toContain("Take 1 tablet 7 days after the first dose as directed");
@@ -1418,6 +1478,22 @@ describe("selected measured follow-up qualifiers remain local", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("admits a registered locale's authored attribution on the selected follow-up", () => {
+    const stock = getInstructionActionLocaleAdapter("en");
+    const authoring = "under the ward's written plan";
+    registerInstructionActionLocaleAdapter({ ...stock, isAttributedDirection: source => source === authoring });
+    try {
+      const parsed = parsePublicSig(`${prefix} ${authoring}.`);
+      const graph = parsed.meta.canonical.course!.stages[0].administrations[0].syntax?.instructionGraph;
+      const followUp = graph?.actions.find(action => action.args.some(arg => arg.conceptId === "after-first-administration"));
+      expect(followUp?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, text: authoring }));
+      expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain(`${anchor} ${authoring}`);
+    } finally {
+      registerInstructionActionLocaleAdapter(stock);
+    }
   });
 
   it("retains a direct numeric guard on the initial administration", () => {
@@ -1564,8 +1640,8 @@ describe("prepared use with only an Immediate time", () => {
   const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
   it.each([
     { source: "Dissolve 1 tablet in water and drink immediately", amount: 1 },
-    { source: "Mix 1 packet in water and drink immediately", amount: undefined },
-    { source: "ผสมยา 1 ซองกับน้ำ 120 มิลลิลิตร แล้วดื่มทันที", amount: undefined },
+    { source: "Mix 1 packet in water and drink immediately", amount: 1 },
+    { source: "ผสมยา 1 ซองกับน้ำ 120 มิลลิลิตร แล้วดื่มทันที", amount: 1 },
     { source: "Dissolve 1 tablet in water and drink immediately on an empty stomach", amount: 1 },
     { source: "Dissolve 1 tablet in water and drink immediately for 7 days", amount: 1 },
     { source: "Dissolve 1 tablet in water and drink immediately max 2 tablets per day", amount: 1 }
@@ -1683,6 +1759,74 @@ describe("a registered repeat with its own measured activity", () => {
       expect(nextDueDoses(input, options)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T10:30:00+00:00"]);
       expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 2, unit: "g", quantityKind: "scheduled" });
+    }
+  });
+});
+
+describe("procedure-relative Stop directions", () => {
+  const query = {
+    from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byFrequency: { "freq:1/d": ["09:00"] } }, limit: 4
+  };
+  const ordinaryDays = ["2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04"]
+    .map(date => date + "T09:00:00+00:00");
+
+  it.each([
+    { source: "stop 3 days before surgery", anchor: "surgery" },
+    { source: "หยุดยา 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด" },
+    { source: "หยุดใช้ 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด" },
+    { source: "Take 1 tablet daily; stop 3 days before the clinic procedure", anchor: "the clinic procedure", standing: true },
+    { source: "รับประทาน 1 เม็ด วันละ 1 ครั้ง หยุดยา 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด", standing: true },
+    { source: "Take 1 tablet daily; stop 3 days before dialysis", anchor: "dialysis", thai: "การฟอกไต", known: true, standing: true },
+    { source: "Take 1 tablet daily; stop 3 days after dialysis", anchor: "dialysis", thai: "การฟอกไต", known: true, standing: true, after: true }
+  ])("preserves the stop directive and its event anchor: $source", ({ source, anchor, thai, standing, known, after }) => {
+    const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+    const relation = after ? "after" : "before";
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      expect(course.stages).toHaveLength(1);
+      const [member] = course.stages[0].administrations;
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(member.schedule?.recurrence?.activityTiming).toBeUndefined();
+      expect(member.predicate).toBeUndefined();
+      const stops = member.syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "stop");
+      expect(stops).toHaveLength(1);
+      expect(stops![0].args).toEqual([
+        expect.objectContaining({ role: "duration", relation, quantity: { value: 3, unit: "d" } }),
+        expect.objectContaining({ role: "activity", relation, text: anchor })
+      ]);
+      expect(stops![0].args[1].conceptId).toBe(known ? "dialysis-procedure" : undefined);
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const thaiPreview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(english.split(`stop 3 days ${relation} ${anchor}`)).toHaveLength(2);
+      expect(thaiPreview.split(`หยุดใช้ 3 วัน${after ? "หลัง" : "ก่อน"}${thai ?? anchor}`)).toHaveLength(2);
+
+      if (standing) {
+        expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(nextDueDoses(input, query)).toEqual(ordinaryDays);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 4, unit: "tab", quantityKind: "scheduled" });
+      } else {
+        expect(member.amounts).toBeUndefined();
+        expect(nextDueDoses(input, query)).toEqual([]);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps elapsed and terminal Stop wording independent of an event offset", () => {
+    const elapsed = parsePublicSig("Stop for 3 days");
+    expect(formatSig(elapsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Stop for 3 days.");
+    const terminal = parsePublicSig("Take 1 tablet daily for 3 days then stop.");
+    for (const input of [terminal.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(terminal.fhir, terminal.course))), JSON.parse(JSON.stringify(terminal.fhirNext))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("once daily for 3 days; then stop");
+      expect(nextDueDoses(input, query)).toEqual(ordinaryDays.slice(0, 3));
     }
   });
 });

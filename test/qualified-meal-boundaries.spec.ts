@@ -230,3 +230,101 @@ describe("opaque qualified meal boundaries", () => {
     }
   });
 });
+
+
+describe("qualified meal event alternatives", () => {
+  it.each([
+    { source: "Take 1 tablet 30 minutes before a light meal or bedtime daily", phrase: "30 minutes before a light meal or bedtime" },
+    { source: "Take 1 tablet 30 minutes before the clinic meal or bedtime daily", phrase: "30 minutes before the clinic meal or bedtime", options: clinicMeal },
+    { source: "Take 1 tablet before a light meal or bedtime daily", phrase: "before a light meal or bedtime" },
+    { source: "Take 1 tablet before the clinic meal or bedtime daily", phrase: "before the clinic meal or bedtime", options: clinicMeal },
+    { source: "Take 1 tablet at bedtime or before a light meal daily", phrase: "at bedtime or before a light meal" },
+    { source: "Take 1 tablet bedtime or a light meal daily", phrase: "bedtime or a light meal" },
+    { source: "Take 1 tablet before a light meal or after dinner daily", phrase: "before a light meal or after dinner" },
+    { source: "Take 1 tablet before a light meal or at bedtime daily", phrase: "before a light meal or at bedtime" },
+    { source: "Take 1 tablet before a light meal or bedtime or breakfast daily", phrase: "before a light meal or bedtime or breakfast" },
+    { source: "Take 1 tablet daily before a light meal or bedtime", phrase: "before a light meal or bedtime" },
+    { source: "Take 1 tablet 30 minutes before a light meal or bedtime daily for 7 days", phrase: "30 minutes before a light meal or bedtime", days: 7 },
+    { source: "1 tablet 30 minutes before a light meal or bedtime daily", phrase: "30 minutes before a light meal or bedtime" }
+  ])("retains a complete unresolved alternative without a definite event: $source", fixture => {
+    const parsed = parseSig(fixture.source, fixture.options), original = JSON.stringify(parsed);
+    const savedOptions = JSON.stringify(fixture.options);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations), rows = projectCanonicalCourse(course).fhir;
+      expect(members).toHaveLength(1);
+      expect(rows).toHaveLength(1);
+      const member = members[0];
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(member.schedule?.recurrence?.offset).toBeUndefined();
+      expect(member.schedule?.recurrence?.offsetMin).toBeUndefined();
+      expect(member.schedule?.recurrence?.offsetMax).toBeUndefined();
+      expect(member.choice).toBeUndefined();
+      if (fixture.days) expect(rows[0].timing?.repeat?.boundsDuration).toMatchObject({ value: fixture.days, code: "d" });
+      else expect(rows[0].timing?.repeat?.boundsDuration).toBeUndefined();
+      expect(rows[0].additionalInstruction?.some(instruction => instruction.coding?.length)).toBeFalsy();
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect(text.split(fixture.phrase)).toHaveLength(2);
+        expect(text).not.toContain("with meals");
+      }
+      const days = fixture.days ?? 2;
+      const due = Array.from({ length: days }, (_, index) => `2027-01-${("0" + (index + 1)).slice(-2)}T08:00:00+00:00`);
+      expect(nextDueDoses(input, { ...timing, limit: days })).toEqual(due);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: days, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: days, unit: "tab", quantityKind: "scheduled" });
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+    expect(JSON.stringify(fixture.options)).toBe(savedOptions);
+  });
+
+  it("keeps the existing branch policy for fully executable event alternatives", () => {
+    const source = "Take 1 tablet before breakfast or bedtime daily", parsed = parseSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations), rows = projectCanonicalCourse(course).fhir;
+      expect(members).toHaveLength(2);
+      expect(rows.map(row => row.timing?.repeat?.when)).toEqual([["ACM"], ["HS"]]);
+      expect(() => nextDueDoses(input, { ...timing, limit: 4 })).toThrow(/alternativeChoices/);
+      expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toThrow(/alternativeChoices/);
+      const choices = members.map(member => member.choice!);
+      expect(choices.every(choice => choice.groupId === choices[0].groupId)).toBe(true);
+      expect(new Set(choices.map(choice => choice.branchId)).size).toBe(2);
+      for (const choice of choices) {
+        const alternativeChoices = { [choice.groupId]: choice.branchId };
+        expect(nextDueDoses(input, { ...timing, alternativeChoices, limit: 2 })).toHaveLength(2);
+        expect(calculateTotalUnits({ dosage: input, ...timing, alternativeChoices, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps actual event conjunction executable at both authored anchors", () => {
+    const source = "Take 1 tablet before breakfast and bedtime daily", parsed = parseSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].timing?.repeat?.when).toEqual(["ACM", "HS"]);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toHaveLength(4);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
