@@ -2726,6 +2726,11 @@ describe("meal advice predicate identity family", () => {
       expect(buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "311504000", source)).toEqual([]);
       const parsed = parsePublicSig("Take 1 tablet daily. " + source);
       for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+        // The complete alternative is advice, not a strict after-food schedule.
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
         const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
         expect(english).toContain("with or after food");
         expect(english.split("with or after food")).toHaveLength(2);

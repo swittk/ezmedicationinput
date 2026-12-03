@@ -4247,7 +4247,7 @@ describe("round58 graph fidelity and current typed arguments", () => {
     expect(JSON.stringify(row)).toBe(before);
   });
 
-  it.each(["changed", "unchanged", "removed"] as const)(
+  it.each(["changed", "unchanged", "graph-only"] as const)(
     "uses the current Site translation in a fresh rich primary: %s", variant => {
       const siteCoding = { system: "http://snomed.info/sct", code: "39937001", display: "Skin" };
       const frame: AdviceFrame = { ...fresh(parseInstructionActions("Apply 1 g thinly to skin")[0]),
@@ -4259,7 +4259,7 @@ describe("round58 graph fidelity and current typed arguments", () => {
       const text = variant === "changed" ? "ผิวหนังใหม่" : "ผิวหนังเดิม";
       const row: FhirDosage = { method: { text: "Apply" },
         doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
-        site: { text: "skin", coding: [siteCoding], ...(variant !== "removed" ? {
+        site: { text: "skin", coding: [siteCoding], ...(variant !== "graph-only" ? {
           _text: { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
             { url: "lang", valueCode: "th" }, { url: "content", valueString: text }
           ] }] }
@@ -4271,8 +4271,9 @@ describe("round58 graph fidelity and current typed arguments", () => {
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(th).toContain("1 g");
         expect(th).toContain("บางๆ");
-        expect(th).toContain(variant === "removed" ? "ผิวหนัง" : text);
-        if (variant !== "unchanged") expect(th).not.toContain("ผิวหนังเดิม");
+        // A missing structured translation does not delete matching graph-only wording.
+        expect(th).toContain(text);
+        if (variant === "changed") expect(th).not.toContain("ผิวหนังเดิม");
         expect(parseInstructionGraphExtension(toFhirR5Dosages(input)[0].extension)!
           .actions[0].args.find(arg => arg.role === AdviceArgumentRole.Site)?.i18n?.th).toBe("ผิวหนังเดิม");
       }

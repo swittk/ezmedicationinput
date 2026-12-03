@@ -72,7 +72,8 @@ function canonicalOperator(value: string, lexicon: MedicationConditionLexicalFea
   return "eq";
 }
 
-function stateName(value: string, lexicon: MedicationConditionLexicalFeatures): string {
+/** Remove registered state leads without interpreting the remaining predicate. */
+export function normalizeMedicationConditionStateText(value: string, lexicon: MedicationConditionLexicalFeatures): string {
   let result = value.trim();
   for (const prefix of lexicon.stateLeads) result = result.replace(prefix, "");
   return result.replace(/[\s,.;]+$/gu, "").trim();
@@ -136,7 +137,7 @@ export function medicationConditionAtomLexeme(input: string, lexicon = medicatio
       ...(numeric[4] ? { unit: numeric[4] } : {}), text
     } }, licensesBareIf: true };
   }
-  const state = stateName(text, lexicon);
+  const state = normalizeMedicationConditionStateText(text, lexicon);
   const predicate: MedicationCondition = state && !lexicon.stateNoise.test(state) &&
       !lexicon.approvalPredicate.test(state)
     ? { kind: "state", name: state.toLowerCase(), expected: true, text }

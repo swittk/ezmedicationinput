@@ -11,7 +11,7 @@ import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from 
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { getBodySiteRelationRealization, getRelationLocaleLexemeAliases, normalizeBodySiteRelation } from "./relation-terminology";
-import { medicationConditionLexicalFeatures } from "./medication-condition";
+import { medicationConditionLexicalFeatures, normalizeMedicationConditionStateText } from "./medication-condition";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 
 
@@ -86,7 +86,13 @@ function prnReasonCodingCoversText(reason: CanonicalPrnReasonExpr): boolean {
   const text = reason.text?.trim();
   if (!text || coding.display && normalizeSymptomKey(text) === normalizeSymptomKey(coding.display))
     return true;
-  const definition = resolveSymptomDefinition(text);
+  let definition = resolveSymptomDefinition(text);
+  if (!definition) {
+    // A registered state lead can wrap the same complete symptom label.
+    const stateText = normalizeMedicationConditionStateText(text,
+      medicationConditionLexicalFeatures(inferMedicationLocale(text, "en")));
+    if (stateText !== text) definition = resolveSymptomDefinition(stateText);
+  }
   return Boolean(definition?.coding?.code && definition.coding.code === coding.code &&
     codingSystemWithSnomedDefault(definition.coding) === codingSystemWithSnomedDefault(coding));
 }

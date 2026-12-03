@@ -1142,7 +1142,7 @@ describe("round 23: authored Thai PRN wording precedes terminology fallback", ()
     }
   });
 
-  it.each(["reason", "coding"] as const)("preserves a %s translation for a recognized broader code", (owner) => {
+  it.each(["reason", "coding"] as const)("respects %s translation extent for a recognized broader code", (owner) => {
     const clause = structuredClone(parseSig("Take 1 tablet as needed for pain").meta.canonical.clauses[0]);
     const reason = {
       text: "breakthrough pain", coding: {
@@ -1153,8 +1153,9 @@ describe("round 23: authored Thai PRN wording precedes terminology fallback", ()
     };
     clause.prn = { enabled: true, reason, reasons: [reason] };
     const before = JSON.stringify(reason);
-    expect(formatCanonicalClause(clause, "long", resolveSigLocalization("th")))
-      .toContain("ปวดแทรกขณะใช้ยาประจำ");
+    const rendered = formatCanonicalClause(clause, "long", resolveSigLocalization("th"));
+    expect(rendered).toContain(owner === "reason" ? "ปวดแทรกขณะใช้ยาประจำ" : reason.text);
+    if (owner === "coding") expect(rendered).not.toContain("ปวดแทรกขณะใช้ยาประจำ");
     expect(JSON.stringify(reason)).toBe(before);
     const fallback = { text: "pain", coding: { code: "22253000", system: "http://snomed.info/sct" } };
     const fallbackClause = structuredClone(clause);
@@ -1166,7 +1167,7 @@ describe("round 23: authored Thai PRN wording precedes terminology fallback", ()
 });
 
 describe("round 23: authored PRN wording retains its onset context", () => {
-  it.each(["reason", "coding"] as const)("preserves a custom %s translation at symptom onset", owner => {
+  it.each(["reason", "coding"] as const)("retains complete reason and onset for a custom %s translation", owner => {
     const clause = { ...parseSig("Take 1 tablet at onset of migraine").meta.canonical.clauses[0] };
     const custom = "มีอาการเตือนไมเกรนเฉพาะของผู้ป่วย";
     const reason = {
@@ -1180,8 +1181,9 @@ describe("round 23: authored PRN wording retains its onset context", () => {
     };
     clause.prn = { enabled: true, reason, reasons: [reason] };
     const before = JSON.stringify(reason);
-    expect(formatCanonicalClause(clause, "long", resolveSigLocalization("th")))
-      .toContain("เมื่อเริ่ม" + custom);
+    const rendered = formatCanonicalClause(clause, "long", resolveSigLocalization("th"));
+    expect(rendered).toContain("เมื่อเริ่ม" + (owner === "reason" ? custom : reason.text));
+    if (owner === "coding") expect(rendered).not.toContain(custom);
     expect(JSON.stringify(reason)).toBe(before);
   });
 });
