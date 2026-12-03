@@ -1413,17 +1413,38 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         })
       ];
     }
+    if (numerator !== undefined) {
+      const modifier = context.tokens[start + 1];
+      const modifierLower = modifier && !context.state.consumed.has(modifier.index)
+        ? normalizeTokenLower(modifier) : undefined;
+      const modifiedUnit = modifierLower && (
+        DEFAULT_ROUTE_SYNONYMS[modifierLower] || getRouteMeaning(modifier!)
+      ) ? unitAfter(context, start + 2) : undefined;
+      const qualifiedProduct = modifier && modifiedUnit &&
+        productRouteHint(joinTokenText([modifier, ...modifiedUnit.tokens]));
+      if (modifiedUnit && (qualifiedProduct || !unitAfter(context, start + 1))) {
+        // A declared compound unit keeps its full span unless a registered
+        // qualified product supplies a separate nominal daughter. The numeral
+        // selects its unit; the route stays composable for digits and words.
+        return [lexicalSign({
+          type: "dose-sign", rule: "hpsg.lex.dose.numberBeforeRouteQualifiedForm",
+          tokens: [token],
+          synsem: {
+            head: { dose: { value: numerator, unit: modifiedUnit.unit } },
+            valence: {}, cont: { clauseKind: "administration" }
+          },
+          score: 10
+        })];
+      }
+    }
     if (numerator !== undefined && token.kind !== LexKind.Number) {
       const unit = unitAfter(context, start + 1);
       if (!unit) {
         const modifier = context.tokens[start + 1];
         const modifierLower = modifier && !context.state.consumed.has(modifier.index)
           ? normalizeTokenLower(modifier) : undefined;
-        const modifiedUnit = modifierLower && (
-          DEFAULT_ROUTE_SYNONYMS[modifierLower] || getRouteMeaning(modifier!)
-        ) ? unitAfter(context, start + 2) : undefined;
         const previous = context.tokens[start - 1];
-        if (!modifiedUnit && previous &&
+        if (previous &&
             isMedicationAdministrationMethod(normalizeTokenLower(previous), context.options) &&
             modifierLower && SITE_ANCHORS.has(modifierLower)) {
           // A counted ellipsis ("put one in the other eye") supplies a REAL
@@ -1442,20 +1463,6 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
                 valence: {}, cont: { clauseKind: "administration" } }, score: 12
             })];
           }
-        }
-        if (modifiedUnit) {
-          // Leave the registered product/site adjective phrase in its own
-          // daughter sign. The quantity's unit is licensed by that phrase,
-          // but the numeral remains independently composable with its route.
-          return [lexicalSign({
-            type: "dose-sign", rule: "hpsg.lex.dose.numberBeforeRouteQualifiedForm",
-            tokens: [token],
-            synsem: {
-              head: { dose: { value: numerator, unit: modifiedUnit.unit } },
-              valence: {}, cont: { clauseKind: "administration" }
-            },
-            score: 10
-          })];
         }
       }
       if (unit) {

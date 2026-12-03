@@ -5,7 +5,7 @@ import {
   normalizeBodySiteKey
 } from "../../maps";
 import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { medicationConditionLexicalFeatures } from "../../medication-condition";
+import { conditionNegationPrefixLength, medicationConditionLexicalFeatures } from "../../medication-condition";
 import {
   normalizeSymptomKey,
   resolveSymptomDefinition,
@@ -16,7 +16,7 @@ import { LexKind } from "../../lexer/token-types";
 import { medicationInstructionActionIsSafetyScopeTarget, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { getProceduralFrames, conditionalAdviceOwnerAt } from "../procedural-context";
 import { Token } from "../../parser-state";
-import { AdviceArgumentRole, AdvicePolarity, PrnReasonLookupRequest } from "../../types";
+import { AdviceArgumentRole, AdvicePolarity, PrnReasonLookupRequest, type TextRange } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
 import {
   EVERY_INTERVAL_TOKENS,
@@ -634,6 +634,19 @@ function previousTokensEndNegatedDirectivePrefix(
   context: HpsgClauseContext,
   endExclusive: number
 ): boolean {
+  // A registered predicate negator can directly scope IF/WHEN when the action
+  // is elided. It cannot become a positive medication indication.
+  const lead = context.tokens[endExclusive], previous = context.tokens[endExclusive - 1];
+  if (lead && previous) {
+    const prefixLength = conditionNegationPrefixLength(
+      context.state.input.slice(previous.sourceStart, lead.sourceEnd),
+      medicationConditionLexicalFeatures(context.options?.locale));
+    if (prefixLength !== undefined) {
+      const negationEnd = previous.sourceStart + prefixLength;
+      if (negationEnd <= lead.sourceStart && !context.state.input.slice(negationEnd, lead.sourceStart).trim())
+        return true;
+    }
+  }
   return ACTION_DIRECTIVE_PREFIXES.some((prefix) => {
     if (prefix.polarity !== AdvicePolarity.Negate || prefix.parts.length < 2) return false;
     const prefixStart = endExclusive - prefix.parts.length;
@@ -738,7 +751,7 @@ function symptomOnsetMatch(
   const first = context.tokens[start];
   if (!first || context.state.consumed.has(first.index)) return undefined;
   const firstKey = first.canonical ?? first.lower;
-  if (!SYMPTOM_ONSET_FIRST_TOKENS.has(firstKey)) return undefined;
+  if (!SYMPTOM_ONSET_FIRST_TOKENS.has(firstKey) || previousTokensEndNegatedDirectivePrefix(context, start)) return undefined;
   for (const prefix of SYMPTOM_ONSET_PREFIX_PATTERNS) {
     const lead = onsetPatternMatches(context, start, prefix);
     if (!lead) continue;
@@ -1010,6 +1023,30 @@ export function prnEndsBeforeMaximum(context: HpsgClauseContext, start: number, 
   });
   if (complete) (context.clinicalCache.prnLookahead ??= new Map()).set(start, signs);
   return complete;
+}
+
+/** A complete indication owns an internal unresolved nominal before generic
+ * action fallback. Conditional leads additionally need an established symptom
+ * focus; an explicit PRN lead may retain authored unknown indications. */
+export function prnNominalOwnsOpaqueRange(
+  context: HpsgClauseContext, start: number, range: TextRange
+): number | undefined {
+  const signs = context.clinicalCache.prnLookahead?.get(start) ?? PRN_NOMINAL_RULE.match(context, start);
+  const lead = normalizeTokenLower(context.tokens[start]);
+  const next = context.tokens[start + 1];
+  const explicit = PRN_LEADS.has(lead) || Boolean(next &&
+    AS_NEEDED_LEAD_PHRASES.has(lead + " " + normalizeTokenLower(next)));
+  for (const sign of signs) {
+    const requests = sign.synsem.valence.prn?.lookupRequests;
+    const end = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
+    if (!requests?.length || end === undefined || end < range.end ||
+        sign.tokens[0].sourceStart > range.start) continue;
+    if (!explicit && !requests.every(request => isKnownPrnReasonText(context, request.text) ||
+        request.headCanonical && isKnownPrnReasonText(context, request.headCanonical))) continue;
+    (context.clinicalCache.prnLookahead ??= new Map()).set(start, signs);
+    return end;
+  }
+  return undefined;
 }
 
 /** Share a PRN daughter requested before chart admission by scope ownership. */

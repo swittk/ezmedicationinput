@@ -2008,8 +2008,12 @@ export function independentGraphWarningAdvice(
       realizeInstructionAction({ ...action, sourceText: "" }, locale));
     if (text) (projected ??= []).push({
       text,
+      // This label is generated entirely from its selected action. Carry the
+      // same complete row proof used for source-selected instruction frames,
+      // so import does not mistake localized wording for independent advice.
       extension: [{ url: MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL,
-        extension: [buildActionExtension(action)] }]
+        extension: [buildActionExtension(action),
+          buildInstructionCoverageExtension(buildInstructionCoverage([action], [], []))] }]
     });
   }
   return projected;

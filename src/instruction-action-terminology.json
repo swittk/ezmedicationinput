@@ -870,6 +870,12 @@
       ],
       "primaryAdministrationHead": true,
       "realizer": "relation-duration",
+      "continuationLicenses": [
+        {
+          "candidateAction": "swallow",
+          "previousConcepts": ["before"]
+        }
+      ],
       "administrationMethod": {
         "system": "http://snomed.info/sct",
         "code": "738992009",

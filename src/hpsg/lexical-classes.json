@@ -669,6 +669,8 @@
     {
       "head": "transdermal",
       "tails": [
+        "patch",
+        "patches",
         "system",
         "systems"
       ],

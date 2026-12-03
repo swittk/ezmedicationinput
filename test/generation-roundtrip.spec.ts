@@ -7,6 +7,9 @@ import { ADMINISTRATION_OFFSET_EXTENSION_URL,ANCHORED_COURSE_DURATION_EXTENSION_
 import { EMA_QUANTITY_COMPARATOR_EXTENSION_URL,EMA_QUANTITY_OPERATOR_SYSTEM,getQuantityComparator,QUANTITY_OPERATOR_SOURCE_URL,quantityForR5,quantityFromR5,simpleQuantityForR5 } from "../src/fhir-quantity-operator";
 import { AdviceArgumentRole,AdviceForce,AdvicePolarity,buildInstructionGraphExtension,calculateTotalUnits,EventTiming,FhirDayOfWeek,FhirPeriodUnit,formatCanonicalAdministration,formatCanonicalCourse,formatParseBatch,formatSig,formatSigBatch,fromDosageDetails,fromFhir,fromFhirDosage,getMedicationInstructionAction,importCanonicalCourse,nextDueDoses,parseInstructionGraphExtension,parseSig as parsePublicSig,projectCanonicalCourse,toDosageDetails,toFhirR5Dosages,type CanonicalInstructionGraph,type EzDosage,type FhirDosage,type FhirElement,type FhirExtension,type FhirR6Dosage,type FhirR6DosageCondition,type FhirR6DosageInstructionInput,type FhirR6DosageStep,type FhirR6Quantity,type FhirR6Timing,type FhirRatio } from "../src/index";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../src/instruction-graph-fhir";
+import { adviceTemplateRepresentedActions } from "../src/advice";
+import { instructionGraphAdviceAssociation } from "../src/instruction-graph";
+import { selectedAdviceFrameMatchesGraph } from "../src/instruction-graph-ownership";
 import type { AdviceArgument,AdviceFrame,CanonicalSigClause,FhirCoding,FhirR6Coding,FhirR6DosageInstruction,FhirR6Extension,FhirR6Range,FhirR6RelativeTime } from "../src/types";
 import { type FhirR6DosageSafety,type FhirR6DoseLimit,type FormatOptions,type ParseOptions } from "../src/types";
 import { convertQuantityValue } from "../src/utils/units";
@@ -117,6 +120,32 @@ function argFingerprint(arg: AdviceArgument): unknown {
   };
 }
 
+function representedQualitativeAmounts(result: Result, graph: CanonicalInstructionGraph): Set<number> {
+  // A coded qualitative amount can be expressed as a separate Apply sentence.
+  // Its fully represented action is the same advice already in additional().
+  const represented = new Set<number>();
+  for (const instruction of result.meta.canonical.clauses[0]?.additionalInstructions ?? []) {
+    const code = instruction.coding?.code;
+    if (!code || !result.fhir.additionalInstruction?.some(row =>
+      row.coding?.[0]?.code === code && row.coding[0].system === instruction.coding?.system)) continue;
+    const selected = instructionGraphAdviceAssociation(graph, instruction, true).representedActionIndices;
+    // The bare code must retain every qualifier of this exact selected occurrence.
+    const stock = new Set(adviceTemplateRepresentedActions(
+      selected.map(index => graph.actions[index]), instruction.coding!, graph.sourceLocale ?? "en"));
+    for (const index of selected) {
+      const action = graph.actions[index];
+      if (!stock.has(action)) continue;
+      if (action.polarity === AdvicePolarity.Negate || action.force === AdviceForce.Warning ||
+          action.modality || action.relation ||
+          action.args.length !== 1 || action.args[0].role !== AdviceArgumentRole.Amount || action.args[0].quantity ||
+          graph.relations?.some(relation => relation.kind !== "then" &&
+            (relation.fromActionIndex === index || relation.toActionIndex === index))) continue;
+      represented.add(index);
+    }
+  }
+  return represented;
+}
+
 function graph(result: Result): unknown {
   const g = result.meta.canonical.clauses[0]?.instructionGraph;
   if (!g) return { actions: [], relations: [], opaque: [] };
@@ -130,8 +159,9 @@ function graph(result: Result): unknown {
   }
   const map = new Map<number, number>();
   const kept: unknown[] = [];
+  const represented = representedQualitativeAmounts(result, g);
   for (let i = 0; i < actions.length; i += 1) {
-    if (i === primary) continue;
+    if (i === primary || represented.has(i)) continue;
     map.set(i, kept.length);
     const a = actions[i];
     kept.push({
@@ -175,6 +205,10 @@ function additional(result: Result): string[] {
       const coding = instruction.coding?.[0];
       if (coding?.code) return `${coding.system ?? ""}|${coding.code}`;
       const value = instruction.text ?? "";
+      const selected = clause?.additionalInstructions?.find(row => row.text === value);
+      if (selected?.frames?.length && selected.frames.every(frame =>
+        clause?.instructionGraph?.actions.some(action => selectedAdviceFrameMatchesGraph(frame, action))))
+        return undefined;
       return graphRepresents(clause, value) ? undefined : text(value);
     })
     .filter((value): value is string => Boolean(value))
@@ -197,6 +231,30 @@ function fingerprint(result: Result): unknown {
 }
 
 describe("50-case human realization semantic round trip", () => {
+  it("retains the selected site and ten-second pressure in the patch procedure", () => {
+    const source = "Remove backing, press patch onto skin for 10 seconds, then wash hands.";
+    const parsed = parsePublicSig(source);
+    const pressure = parsed.meta.canonical.clauses[0].instructionGraph?.actions
+      .find(action => action.predicate.lemma === "press");
+    expect(pressure?.args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: AdviceArgumentRole.Site, conceptId: "skin" }),
+      expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 10, unit: "s" } }),
+    ]));
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(english).toMatch(/press patch on the skin for 10 seconds.*wash the hands/i);
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toMatch(/กดแผ่นแปะบนผิวหนัง.*10 วินาที.*ล้างบริเวณมือ/u);
+    }
+    const untimed = parsePublicSig("Press patch onto skin, then wash hands for 10 seconds.");
+    const untimedPressure = untimed.meta.canonical.clauses[0].instructionGraph?.actions
+      .find(action => action.predicate.lemma === "press");
+    expect(untimedPressure?.args.map(argument => argument.role)).toEqual([
+      AdviceArgumentRole.Object, AdviceArgumentRole.Site,
+    ]);
+  });
+
   for (const [index, source] of cases.entries()) {
     it(`${index + 1}: ${source}`, () => {
       const parsed = parseSig(source);
@@ -242,8 +300,9 @@ function crossGraph(result: Result): unknown {
   }
   const indexMap = new Map<number, number>();
   const kept: unknown[] = [];
+  const represented = representedQualitativeAmounts(result, g);
   for (let index = 0; index < actions.length; index += 1) {
-    if (index === primary) continue;
+    if (index === primary || represented.has(index)) continue;
     indexMap.set(index, kept.length);
     const action = actions[index];
     kept.push({

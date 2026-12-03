@@ -1,3 +1,4 @@
+import { isExplicitPrnClauseLead } from "../event-timing-expression";
 import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
 import {
   isSupplementalHydrationInstruction, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
@@ -15,7 +16,7 @@ import { dottedDoseUnitAt } from "../lexer/lex";
 import { MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, maximumOccurrenceAt, isIndependentMaximum } from "./rules/timing-rules";
-import { hasSymptomOnsetPrnAt, prnEndsBeforeMaximum } from "./rules/prn-rules";
+import { hasSymptomOnsetPrnAt, prnEndsBeforeMaximum, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
 
 type OpaqueSpans = NonNullable<InstructionActionProgram["opaqueSpans"]>;
 type ProceduralProgram = InstructionActionProgram & { frontedConditionSpans?: OpaqueSpans };
@@ -78,6 +79,33 @@ export function getProceduralActionProgram(
   return program;
 }
 
+/** Before chart admission, a complete typed PRN nominal can own source that
+ * generic action fallback left opaque. The remaining fronted conditions retain
+ * their full spans and the existing subset cache. */
+export function resolveOpaquePrnNominals(context: HpsgClauseContext): ProceduralProgram {
+  const program = getProceduralActionProgram(context), spans = program.opaqueSpans;
+  if (!spans?.length) return program;
+  let nextOpaque = 0;
+  let owned: Set<OpaqueSpans[number]> | undefined;
+  for (let start = 0; start < context.limit && nextOpaque < spans.length; start++) {
+    const token = context.tokens[start];
+    while (nextOpaque < spans.length && spans[nextOpaque].start < token.sourceStart) nextOpaque++;
+    if (nextOpaque >= spans.length) break;
+    if (!isExplicitPrnClauseLead(context.tokens, start, context.state.consumed)) continue;
+    const end = prnNominalOwnsOpaqueRange(context, start, spans[nextOpaque]);
+    if (end === undefined) continue;
+    while (nextOpaque < spans.length && spans[nextOpaque].end <= end)
+      (owned ??= new Set()).add(spans[nextOpaque++]);
+  }
+  if (owned) {
+    const remaining = spans.filter(span => !owned.has(span));
+    const fronted = program.frontedConditionSpans?.filter(span => !owned.has(span));
+    program.opaqueSpans = remaining.length ? remaining : undefined;
+    program.frontedConditionSpans = fronted?.length ? fronted : undefined;
+  }
+  return program;
+}
+
 export function getProceduralFrames(
   context: Pick<HpsgClauseContext, "state" | "options">
 ): AdviceFrame[] {
@@ -97,20 +125,24 @@ const PREPARED_USE_CACHE = new WeakMap<AdviceFrame, boolean>();
 /** A separate recurrence makes Immediate local to each prepared use. Complete
  * duration and maximum constituents are bounds, not an independent cadence. */
 function preparedUseHasCadence(
-  context: Pick<HpsgClauseContext, "tokens" | "options">, startSource: number, endSource: number
+  context: Pick<HpsgClauseContext, "tokens" | "options">, startSource: number, endSource: number,
+  program: InstructionActionProgram
 ): boolean {
   for (let index = 0; index < context.tokens.length; index++) {
     const token = context.tokens[index];
     if (token.sourceStart < startSource) continue;
     if (token.sourceStart >= endSource) break;
+    if (program.opaqueSpans?.some(span => token.sourceStart < span.end && span.start < token.sourceEnd)) continue;
     const maximumHead = maximumCountLeadAt(context, index);
     const maximum = maximumHead && (maximumDosePerPeriodAt(context, index, maximumHead) ??
       maximumOccurrenceAt(context, index, maximumHead));
-    if (maximum) { index += maximum.tokens.length - 1; continue; }
+    if (maximum) { index = maximum.headStart + maximum.tokens.length - 1; continue; }
     const duration = clinicalDurationAt(context, index);
     if (duration) { index = duration.end - 1; continue; }
     const end = cadenceNominalEnd(context, index) ?? weekdayNominalAt(context, index)?.end;
-    if (end !== undefined && context.tokens[end - 1].sourceEnd <= endSource) return true;
+    if (end !== undefined && context.tokens[end - 1].sourceEnd <= endSource &&
+        !program.opaqueSpans?.some(span => token.sourceStart < span.end &&
+          span.start < context.tokens[end - 1].sourceEnd)) return true;
   }
   return false;
 }
@@ -140,7 +172,7 @@ export function isPreparedMedicationUse(
         (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Amount))) continue;
     if (!program.opaqueSpans?.some(span => prior.span.end <= span.start && span.end <= frame.span.start)) {
       selected = frame.args.some(arg => arg.role === AdviceArgumentRole.Time && !isImmediateTime(context, arg)) || preparedUseHasCadence(
-        context, prior.span.end, program.frames[frameIndex + 1]?.span.start ?? Infinity);
+        context, prior.span.end, program.frames[frameIndex + 1]?.span.start ?? Infinity, program);
     }
     break;
   }
@@ -383,6 +415,13 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
           previous.args.some(argument => argument.role === AdviceArgumentRole.Amount));
       });
       if (hasFrontedDose) continue;
+      // A complete cadence followed by an unowned dose is another ordering of
+      // this administration's daughters. Its temporal argument does not turn
+      // the selected head into separate undosed counseling.
+      const followingIndex = context.tokens.findIndex(candidate => candidate.sourceStart >= frame.span.end);
+      const cadenceEnd = definitionCanRepresentPrimaryAdministration(definition) && followingIndex >= 0
+        ? cadenceNominalEnd(context, followingIndex) : undefined;
+      if (cadenceEnd !== undefined && unownedDoseLexicalEnd(context, frames, cadenceEnd) !== undefined) continue;
     }
     if (procedural || undosedAction) {
       const frameIndex = frames.indexOf(frame);

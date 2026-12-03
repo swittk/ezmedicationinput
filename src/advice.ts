@@ -15,6 +15,7 @@ import {
   AdvicePolarity,
   AdviceRelation,
   FhirCoding,
+  MedicationInstructionActionDefinition,
   TextRange
 } from "./types";
 import { normalizeLoosePhraseKey } from "./utils/text";
@@ -2538,8 +2539,12 @@ export function isStockAdditionalInstructionWording(
  * action frame can split its nominal or relation-shaped words. */
 export function resolveRegisteredAdditionalInstruction(
   sourceText: string,
-  span: TextRange
+  span: TextRange,
+  selectedAction: MedicationInstructionActionDefinition | undefined
 ): ParsedAdditionalInstruction | undefined {
+  // Templates describe stock actions. A caller-selected definition retains
+  // its own predicate and arguments even when its surface completes stock advice.
+  if (!selectedAction || selectedAction !== getMedicationInstructionAction(selectedAction.code)) return undefined;
   const rule = REGISTERED_ADVICE_BY_TEXT.get(normalizeAdditionalInstructionKey(cleanFreeText(sourceText)));
   return rule ? {
     text: rule.definition.text ?? sourceText,

@@ -43,7 +43,7 @@ import {
   getConditionFeatures,
   medicationGuardLexicalRule
 } from "./rules/condition-rules";
-import { getProceduralActionProgram, sourceRangeAttachmentClass } from "./procedural-context";
+import { resolveOpaquePrnNominals, sourceRangeAttachmentClass } from "./procedural-context";
 import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
 import {
   connectorLexicalRule,
@@ -146,7 +146,7 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   const hasCalendarExclusion = containsCalendarExclusionSourceCue(source, locale);
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
-  const opaqueSpans = getProceduralActionProgram(context).frontedConditionSpans;
+  const opaqueSpans = resolveOpaquePrnNominals(context).frontedConditionSpans;
   const procedural = proceduralActionLexicalRule();
   return {
     lexicalRules: [

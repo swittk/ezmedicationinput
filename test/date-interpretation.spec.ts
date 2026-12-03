@@ -380,7 +380,10 @@ describe("calendar date interpretation", () => {
     });
     expect(bareAmbiguous.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
     expect(bareAmbiguous.fhir.timing?.event).toBeUndefined();
-    expect(bareAmbiguous.meta.leftoverText).toContain("28-9-26");
+    expect(bareAmbiguous.meta.canonical.clauses[0].instructionGraph?.opaqueSpans)
+      .toContainEqual(expect.objectContaining({ text: "28-9-26" }));
+    expect(bareAmbiguous.fhir.additionalInstruction).toContainEqual(expect.objectContaining({ text: "28-9-26" }));
+    expect(bareAmbiguous.longText).toContain("28-9-26");
   });
 
   it("requires an explicit opt-in for MDY numeric dates", () => {

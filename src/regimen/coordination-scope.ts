@@ -617,8 +617,11 @@ function factsFor(
   return {
     relation,
     adjacent: relation.to === relation.from + 1,
-    leftComplete: findUnparsedTokenGroups(left.state).length === 0,
-    rightComplete: findUnparsedTokenGroups(right.state).length === 0,
+    // Source retention alone cannot establish the scope of a shared adjunct.
+    leftComplete: !leftClause.instructionGraph?.opaqueSpans?.length &&
+      findUnparsedTokenGroups(left.state).length === 0,
+    rightComplete: !rightClause.instructionGraph?.opaqueSpans?.length &&
+      findUnparsedTokenGroups(right.state).length === 0,
     leftExplicitDose: Boolean(leftClause.dose && hasEvidence(leftClause, 'dose')),
     rightExplicitDose: Boolean(rightClause.dose && hasEvidence(rightClause, 'dose')),
     leftExplicitHead: hasEvidence(leftClause, 'method'),

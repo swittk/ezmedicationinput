@@ -62,6 +62,7 @@ import {
   NEGATIVE_ACTION_DIRECTIVE_LEADS,
   ACTION_SEQUENCE_MARKERS,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
+  BODY_SITE_PARTITIVE_CONNECTORS,
   AS_NEEDED_LEAD_PHRASES,
   COMPOUND_DOSE_UNITS,
   CONNECTORS,
@@ -144,6 +145,9 @@ type Lexeme = ReturnType<typeof lexInput>[number];
 export const SNOMED_SYSTEM = "http://snomed.info/sct";
 // Local action durations include upper bounds; course-duration heads do not.
 const ACTION_DURATION_LEAD_TOKENS = getAdviceRelationCanonicalSetByGrammarFeature("includeDuration");
+const BOUNDED_DURATION_RELATIONS = new Set(
+  [...ACTION_DURATION_LEAD_TOKENS].filter(relation => !DURATION_LEAD_TOKENS.has(relation))
+);
 
 
 export function key(part: Lexeme | undefined): string {
@@ -1748,7 +1752,12 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     if (complement && unresolvedObjectArgument(complement) && relationHasSemanticClass(relation, "locative")) {
       const selected = siteWithTerminalAdjuncts(parts, relIndex + 1, relationTargetEnd, input, offset, options);
       if (selected) {
-        for (const argument of selected) pushArgument(args, argument);
+        // The locative selected the Site daughter; its trailing Time/Manner
+        // daughters cannot take ownership of that same governor.
+        for (const argument of selected) {
+          if (argument.role === AdviceArgumentRole.Site) argument.relation = relation;
+          pushArgument(args, argument);
+        }
         return { args, semanticEnd };
       }
     }
@@ -1772,6 +1781,15 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       argument.span = rangeFor(parts, relIndex + 1, relationTargetEnd, offset);
     }
     pushArgument(args, argument);
+    // A complete site and a separately governed duration can both modify
+    // this action. Reuse the selected duration when it covers the whole tail.
+    if (argument?.role === AdviceArgumentRole.Site && duration?.span &&
+        relationHasGrammarFeature(duration.relation, "includeDuration") &&
+        duration.span.start === offset + parts[relationTargetEnd]?.sourceStart) {
+      const tail = semanticArgumentBounds(parts, relationTargetEnd, segmentEnd);
+      if (duration.span.end === offset + parts[tail.endExclusive - 1]?.sourceEnd)
+        pushArgument(args, duration);
+    }
   }
   return { args, semanticEnd };
 };
@@ -2654,7 +2672,8 @@ function buildActionFrame(
   sequenceIndex: number,
   options?: ParseOptions,
   prefixed?: ActionDirectiveSelection,
-  firstAdministrationTime?: AdviceArgument
+  firstAdministrationTime?: AdviceArgument,
+  authoredBoundStart?: number
 ): AdviceFrame | undefined {
   let actionIndex = segmentStart;
   const polarity = prefixed?.polarity;
@@ -2669,11 +2688,12 @@ function buildActionFrame(
   if (!prefixed && argumentStart < segmentEnd) {
     const span = trimActionRange(input, rangeFor(parts, segmentStart, segmentEnd, offset), offset);
     const registered = resolveRegisteredAdditionalInstruction(
-      input.slice(span.start - offset, span.end - offset), span);
+      input.slice(span.start - offset, span.end - offset), span, definition);
     if (registered?.frames.length === 1 && registered.frames[0].args.length)
       return { ...registered.frames[0], sequenceIndex };
   }
-  const relIndex = relationIndex(parts, argumentStart, segmentEnd, options, false,
+  const argumentLimit = authoredBoundStart ?? segmentEnd;
+  const relIndex = relationIndex(parts, argumentStart, argumentLimit, options, false,
     definition.argumentParser === "amount-material-destination");
   const rawRelation = relIndex >= 0
     ? actionArgumentRelation(
@@ -2685,7 +2705,7 @@ function buildActionFrame(
   // A conditional daughter starts a different constituent. Its later
   // temporal relations cannot become arguments of the preceding action.
   let nextRelationIndex = relIndex >= 0 && !conditionalTail
-    ? relationIndex(parts, relIndex + 1, segmentEnd, options) : -1;
+    ? relationIndex(parts, relIndex + 1, argumentLimit, options) : -1;
   // A governed action or Until result owns its internal locative nominal.
   // Continue to the next independent adjunct before bounding that constituent;
   // a relation-looking word at the result's start cannot erase the result.
@@ -2693,11 +2713,11 @@ function buildActionFrame(
       resolveMedicationInstructionAction(key(parts[relIndex + 1]), options)) {
     while (nextRelationIndex >= 0 &&
         relationHasSemanticClass(actionArgumentRelation(key(parts[nextRelationIndex])), "locative")) {
-      const following = relationIndex(parts, nextRelationIndex + 1, segmentEnd, options);
+      const following = relationIndex(parts, nextRelationIndex + 1, argumentLimit, options);
       // ON/AT/IN can also own a known Time. Its existing typed meaning wins
       // over the locative surface shared with an activity's site.
       if (timeArgumentFromParts(parts, nextRelationIndex + 1,
-          following >= 0 ? following : segmentEnd, input, true, options)) break;
+          following >= 0 ? following : argumentLimit, input, true, options)) break;
       nextRelationIndex = following;
     }
   }
@@ -2707,12 +2727,12 @@ function buildActionFrame(
         definition.preferredRelationSemanticClasses
       )
     : undefined;
-  const relationTargetEnd = nextRelationIndex >= 0 ? nextRelationIndex : segmentEnd;
+  const relationTargetEnd = nextRelationIndex >= 0 ? nextRelationIndex : argumentLimit;
   // A condition starts its own daughter after any number of complements.
   // Select that boundary before a quantity or temporal argument can absorb it.
-  let semanticEnd = segmentEnd;
+  let semanticEnd = argumentLimit;
   for (let index = relIndex; index >= 0;
-      index = index === relIndex ? nextRelationIndex : relationIndex(parts, index + 1, segmentEnd, options)) {
+      index = index === relIndex ? nextRelationIndex : relationIndex(parts, index + 1, argumentLimit, options)) {
     const candidate = index === relIndex ? rawRelation : index === nextRelationIndex ? nextRelation
       : actionArgumentRelation(key(parts[index]), definition.preferredRelationSemanticClasses);
     if (relationHasGrammarFeature(candidate, "conditionalTail")) {
@@ -2927,7 +2947,7 @@ function buildActionFrame(
     }
   } else if (secondaryActivityRelation && nextRelationIndex >= 0) {
     pushArgument(args, argumentFromParts(
-      parts, nextRelationIndex + 1, segmentEnd, input, AdviceArgumentRole.Activity, options
+      parts, nextRelationIndex + 1, argumentLimit, input, AdviceArgumentRole.Activity, options
     ));
   } else if (temporalIndex >= 0 &&
       (definition.argumentParser === "object-duration" || definition.argumentParser === "bare-duration") &&
@@ -2986,6 +3006,16 @@ function buildActionFrame(
     }
   }
   pushArgument(args, amount);
+  if (authoredBoundStart !== undefined && semanticEnd === authoredBoundStart) {
+    // Keep the complete unresolved time reference. Its local number cannot
+    // become a free-standing duration. Earlier typed daughters stay separate.
+    const bounds = semanticArgumentBounds(parts, authoredBoundStart, segmentEnd);
+    const relation = actionArgumentRelation(key(parts[bounds.start]));
+    const text = sourceFor(parts, bounds.start + 1, bounds.endExclusive, input);
+    pushArgument(args, { role: AdviceArgumentRole.Time, relation, text,
+      span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) });
+    semanticEnd = bounds.endExclusive;
+  }
   // A registered relational compound can entail a second typed daughter
   // even when a language realizes both meanings as ONE lexical constituent.
   // Compose its declared semantics once, rather than requiring a duplicated
@@ -3327,8 +3357,8 @@ function actionCandidateBelongsToCurrentFrame(
   for (const license of current.continuationLicenses ?? []) {
     if (license.candidateAction !== candidateCode) continue;
     const previousLicensed = !license.previousConcepts?.length && !license.previousKinds?.length ||
-      Boolean(license.previousConcepts?.indexOf(previous) !== -1) ||
-      Boolean(previousKind && license.previousKinds?.indexOf(previousKind as "NUMBER" | "NUMBER_RANGE") !== -1);
+      (license.previousConcepts?.indexOf(previous) ?? -1) !== -1 ||
+      (license.previousKinds?.indexOf(previousKind as "NUMBER" | "NUMBER_RANGE") ?? -1) !== -1;
     const nextLicensed = !license.nextConcepts?.length || license.nextConcepts.indexOf(next) !== -1;
     if (previousLicensed && nextLicensed) return true;
   }
@@ -3629,6 +3659,13 @@ function actionTailIsRegimenModifier(
         !relationHasSemanticClass(previousRelation, "accompaniment") &&
         !relationHasGrammarFeature(previousRelation, "accompanimentComplement")) return true;
   }
+  // A complete selected Time can end before an independent occurrence cap,
+  // including without a separator. The declared nominal owner supplies proof;
+  // an unknown object or a procedural count cannot supply that Time.
+  if (!negatedAction && definitionCanRepresentPrimaryAdministration(definition) &&
+      MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(token) &&
+      maximumOccurrenceAt({ tokens: parts, options }, index) &&
+      argumentFromParts(parts, argumentStart, index, input, undefined, options)?.role === AdviceArgumentRole.Time) return true;
   // The complete typed maximum is a regimen adjunct after the preparation.
   // A comparator without a period still belongs to its own amount/material.
   if (!negatedAction && (governedComplement || definition?.definesDose && previous &&
@@ -3886,6 +3923,7 @@ export function parseInstructionActionProgram(
   // under a prohibition or as subordinate prohibitions under a positive head.
   let withoutComplementEnd: number | undefined;
   let cursor = 0;
+  let actionSearchStart = 0;
   let sequenceIndex = 0;
 
   while (cursor < parts.length) {
@@ -3896,7 +3934,7 @@ export function parseInstructionActionProgram(
     let left = frames[frames.length - 1];
     let unownedWithout: number | undefined;
     let governedActivity = false;
-    for (let index = cursor; index < parts.length; index += 1) {
+    for (let index = Math.max(cursor, actionSearchStart); index < parts.length; index += 1) {
       // A complete typed maximum owns its negative lexical lead and amount.
       // It cannot become an unknown prohibition merely because its head is
       // not a procedural action; incomplete maxima retain ordinary fallback.
@@ -3955,6 +3993,7 @@ export function parseInstructionActionProgram(
         break;
       }
     }
+    actionSearchStart = 0;
     if (start < 0) {
       if (openOpaqueDirective) extendOpaqueDirective(openOpaqueDirective, parts, parts.length, sourceText, baseOffset);
       break;
@@ -4023,6 +4062,8 @@ export function parseInstructionActionProgram(
     let localWithoutGovernor = false;
     let nominalComplementOwned = false;
     let firstAdministrationTime: AdviceArgument | undefined;
+    let authoredBoundStart: number | undefined;
+    let followingActionStart: number | undefined;
     for (let index = argumentStart; index < parts.length; index += 1) {
       if (alternativeStart !== undefined && parts[index].sourceStart >= alternativeStart) {
         end = index;
@@ -4040,6 +4081,23 @@ export function parseInstructionActionProgram(
         break;
       }
       const currentKey = key(parts.slice(index, index + 1)[0]);
+      if (authoredBoundStart !== undefined &&
+          relationHasGrammarFeature(actionArgumentRelation(currentKey), "conditionalTail")) {
+        end = index;
+        break;
+      }
+      if (startingMatch && (negative || startingMatch.definition.procedural) && BOUNDED_DURATION_RELATIONS.has(currentKey)) {
+        const duration = clinicalDurationAt({ tokens: parts, options }, index + 1, true);
+        const reference = duration && parts[duration.end + 1];
+        if (duration && reference && BODY_SITE_PARTITIVE_CONNECTORS.has(key(parts[duration.end])) &&
+            !/^[,;.!?:]$/u.test(reference.original) && !ACTION_SEQUENCE_MARKERS.has(key(reference))) {
+          // The duration and this nominal head are one complement of the
+          // selected action. Test following directive boundaries after it.
+          authoredBoundStart ??= index;
+          index = duration.end + 1;
+          continue;
+        }
+      }
       if (resolveAdviceRelationSurface(currentKey) === AdviceRelation.Without) localWithoutGovernor = true;
       // A bare object/duration head is already a complete selected action.
       // Its following connector cannot begin an Object merely because the
@@ -4084,9 +4142,23 @@ export function parseInstructionActionProgram(
           baseOffset + parts[index].sourceEnd <= firstAdministrationTime.span.end) continue;
       // The same governed constituent is selected whether it precedes or
       // follows a medication cadence. Its internal WITH/IN stays local.
-      if (!negative && !scopedWithout && definitionCanRepresentPrimaryAdministration(startingMatch?.definition) &&
-          relationHasGrammarFeature(resolveActionRelationSurface(currentKey), "activityFallback")) {
+      const activityRelation = !negative && !scopedWithout &&
+        definitionCanRepresentPrimaryAdministration(startingMatch?.definition)
+        ? resolveActionRelationSurface(currentKey) : undefined;
+      if (activityRelation && relationHasGrammarFeature(activityRelation, "activityFallback")) {
         const governed = actionMatchAt(parts, index + 1, options, true);
+        if (governed?.definition.procedural && startingMatch?.definition.continuationLicenses?.some(license =>
+          license.candidateAction === governed.definition.code && (license.previousConcepts?.indexOf(activityRelation) ?? -1) !== -1 &&
+          !license.nextConcepts?.length)) {
+          const targetEnd = index + 1 + governed.length;
+          const boundary = key(parts[targetEnd]);
+          // A bare, explicitly licensed action is this head's Activity. A
+          // target with a separate dose or additional complement stays independent.
+          if (!boundary || /^[,;.!?]$/u.test(boundary) || ACTION_SEQUENCE_MARKERS.has(boundary)) {
+            index = targetEnd - 1;
+            continue;
+          }
+        }
         if (governed?.definition.procedural || !governed) {
           const unknownActivity = !governed && isUnregisteredGovernedActivity(parts, index + 1, options, sourceText);
           const following = relationIndex(parts, index + 1, parts.length, options);
@@ -4095,7 +4167,7 @@ export function parseInstructionActionProgram(
           // Reuse the complete temporal constituent, including its selected
           // coordination, before inferring an unregistered procedure boundary.
           const temporal = timeArgumentsFromParts(parts, index + 1, parts.length,
-            sourceText, baseOffset, resolveActionRelationSurface(currentKey), complementEnd, options, false, true);
+            sourceText, baseOffset, activityRelation, complementEnd, options, false, true);
           const knownActivity = temporal?.some(argument => argument.role === AdviceArgumentRole.Activity);
           const knownTime = temporal?.some(argument => argument.role === AdviceArgumentRole.Time) ||
             resolveMedicationInstructionConcept(
@@ -4195,6 +4267,7 @@ export function parseInstructionActionProgram(
           argumentStart, startingMatch?.definition, sourceText, options)) {
         const previousKey = key(parts[index - 1]);
         end = ACTION_COORDINATION_CONNECTORS.has(previousKey) ? index - 1 : index;
+        followingActionStart = index;
         break;
       }
       const nextActionMatch = actionMatchAt(parts, index, options);
@@ -4213,8 +4286,19 @@ export function parseInstructionActionProgram(
           previousKey === "," || resolveActionRelationSurface(previousKey) ||
           resolveAdviceRelationSurface(previousKey) === AdviceRelation.Without
           ? index - 1 : index;
+        followingActionStart = index;
         break;
       }
+    }
+
+    if (followingActionStart !== undefined && start === cursor + 1 &&
+        preposedActionRelation(parts, cursor, followingActionStart, false, options) &&
+        (governedActivity || knownTemporalActivity(parts, start, end, sourceText, options))) {
+      // The existing complement boundary selected the following directive.
+      // Keep its fronted temporal daughter for the ordinary attachment owner,
+      // rather than consuming that daughter as a detached activity or command.
+      actionSearchStart = followingActionStart;
+      continue;
     }
 
     if (governedProcedure || governedActivity) {
@@ -4295,7 +4379,8 @@ export function parseInstructionActionProgram(
     // relational nominal cannot certify either a command or a split object.
     const opaqueNominal = nominalComplement && unresolvedObjectArgument(nominalComplement);
     let frame = opaqueDirective || opaqueNominal ? undefined
-      : buildActionFrame(parts, start, end, argumentStart, sourceText, baseOffset, sequenceIndex, options, prefixed, firstAdministrationTime);
+      : buildActionFrame(parts, start, end, argumentStart, sourceText, baseOffset, sequenceIndex, options, prefixed,
+          firstAdministrationTime, authoredBoundStart);
     if (opaqueDirective || opaqueNominal) {
       const range = trimActionRange(sourceText, {
         start: baseOffset + parts[start].sourceStart, end: baseOffset + parts[end - 1].sourceEnd

@@ -1441,13 +1441,18 @@ describe('HPSG coordination cadence scope', () => {
     ['independent punctuation', 'instill 1 drop in left eye; instill 2 drops in right eye twice daily'],
     ['independently headed and-clause', 'instill 1 drop in left eye and instill 2 drops in right eye twice daily'],
     ['partial right parse', 'instill 1 drop in left eye and 2 drops in right eye twice daily frobnicate']
-  ])('does not extend cadence over %s', (_label, input) => {
+  ])('does not extend cadence over %s', (label, input) => {
     const parsed = parseSig(input);
     expect(parsed.items).toHaveLength(2);
     expect(parsed.items[0].fhir.timing).toBeUndefined();
+    expect(parsed.items[1].fhir.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: 'd' });
     expect(parsed.items[0].meta.canonical.clauses[0].evidence.some(item =>
       item.rule === 'hpsg.cx.coordination.trailing-shared-cadence'
     )).toBe(false);
+    if (label === 'partial right parse') {
+      expect(parsed.items[1].meta.canonical.clauses[0].instructionGraph?.opaqueSpans)
+        .toContainEqual(expect.objectContaining({ text: 'frobnicate' }));
+    }
   });
 
   it('shares cadence and duration with an implicit typed eye-dose administration', () => {
@@ -2112,10 +2117,11 @@ describe("negative meal accompaniment ownership", () => {
       expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(rows[0].timing?.repeat?.when).toBeUndefined();
     }
-    for (const input of [parsed.fhir, parsed.fhirNext]) {
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(expected);
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(thai).toMatch(/โดยไม่มี\s*อาหาร/u);
+      expect(thai.match(/โดยไม่มี\s*อาหาร/gu)).toHaveLength(1);
       expect(thai).not.toMatch(/Without food|\bfood\b/u);
       expect(thai).not.toContain("พร้อมอาหาร");
       if (source.includes("with water")) expect(thai).toContain("น้ำ");
@@ -2133,8 +2139,20 @@ describe("negative meal accompaniment ownership", () => {
       .toBe("Take 1 tablet orally. On an empty stomach. Take with water.");
     const fasting = parsePublicSig("Take 1 tablet daily while fasting");
     expect(fasting.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
-    expect(formatSig(fasting.fhirNext, "long", { locale: "en", realizationMode: "normalized" }))
-      .toBe("Take 1 tablet orally once daily. While fasting.");
+    for (const input of [fasting.meta.canonical.course!, JSON.parse(JSON.stringify(fasting.fhir)),
+      JSON.parse(JSON.stringify(fasting.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax?.instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual(["while fasting"]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally once daily. While fasting.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })
+        .match(/while fasting/giu)).toHaveLength(1);
+    }
+    const awake = parsePublicSig("Take 1 tablet daily while awake");
+    expect(awake.meta.canonical.clauses[0].schedule?.eventWindow).toMatchObject({ start: "WAKE", end: "HS" });
+    const prn = parsePublicSig("Take 1 tablet daily while fasting PRN for pain");
+    expect(prn.meta.canonical.clauses[0].prn?.reason?.text).toBe("pain");
+    expect(prn.meta.canonical.clauses[0].instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual(["while fasting"]);
   });
 });
 

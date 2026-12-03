@@ -14068,6 +14068,72 @@ describe("bounded duration semantic owner admission", () => {
   });
 });
 
+describe("authored anchors of measured procedural bounds", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
+  it.each([
+    ["Do not rinse", "rinse", "30 minutes of taking the medication", undefined],
+    ["Do not rinse", "rinse", "30 minutes of use", undefined],
+    ["Do not drive", "drive", "an hour of taking the medication", undefined],
+    ["Do not rinse the mouth", "rinse", "30 to 60 minutes of use", "mouth"]
+  ] as const)("keeps the %s reference inside its warning", (warning, lemma, reference, site) => {
+    const source = `${warning} within ${reference}.`;
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(course.instruction).toBe(source);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      expect(member.amounts).toBeUndefined();
+      expect(member.route).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(member.syntax?.instructionGraph?.actions).toMatchObject([{
+        predicate: { lemma }, polarity: AdvicePolarity.Negate, sourceText: source.slice(0, -1),
+        args: [
+          ...(site ? [{ role: AdviceArgumentRole.Site, conceptId: site }] : []),
+          { role: AdviceArgumentRole.Time, relation: AdviceRelation.Within, text: reference }
+        ]
+      }]);
+      const time = member.syntax?.instructionGraph?.actions[0].args.find(arg => arg.role === AdviceArgumentRole.Time);
+      expect(time?.quantity).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(reference);
+    }
+  });
+
+  it("keeps a following condition on the warning with an authored bound", () => {
+    const parsed = parsePublicSig("Do not rinse within 30 minutes of use if nauseated.");
+    expect(parsed.meta.canonical.clauses[0].instructionGraph).toMatchObject({
+      actions: [{ predicate: { lemma: "rinse" }, polarity: AdvicePolarity.Negate,
+        args: [{ role: AdviceArgumentRole.Time, text: "30 minutes of use" }] }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if nauseated" }]
+    });
+  });
+
+  it("keeps resolved anchors and explicit oral instructions independent", () => {
+    const [rinse] = parseInstructionActions("Do not rinse within 30 minutes after taking the medication.");
+    expect(rinse.args).toMatchObject([
+      { role: AdviceArgumentRole.Duration, relation: AdviceRelation.Within, quantity: { value: 30, unit: "min" } },
+      { role: AdviceArgumentRole.Activity, relation: AdviceRelation.After }
+    ]);
+    const parsed = parsePublicSig("Do not rinse within 30 minutes of use; take 1 tablet orally.");
+    for (const input of [parsed.meta.canonical.course!,
+      fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].route?.coding?.[0]?.code).toBe("26643006");
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].syntax?.instructionGraph?.actions[0]).toMatchObject({
+        predicate: { lemma: "rinse" }, polarity: AdvicePolarity.Negate,
+        args: [{ role: AdviceArgumentRole.Time, text: "30 minutes of use" }]
+      });
+    }
+  });
+});
+
 describe("complete governed preparation source ownership", () => {
   it.each([
     { primary: "Apply 1 g gel BID", preparation: "after washing hands with soap and water", unit: "g" },

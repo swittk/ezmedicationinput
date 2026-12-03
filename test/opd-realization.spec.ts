@@ -407,13 +407,18 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
   it("realizes canonical and graph procedure truth once and in source order", () => {
     const topical = parseSig("wash affected area then apply thin layer bid");
     expect(topical.longText)
-      .toBe("Wash affected area; then apply a thin layer twice daily to the affected area.");
+      .toBe("Wash the affected area; then apply a thin layer twice daily to the affected area.");
     expect(formatSig(topical.fhir, "long", { locale: "th" }))
       .toBe("ล้างบริเวณที่มีอาการ จากนั้นทาบางๆ บริเวณที่มีอาการ วันละ 2 ครั้ง.");
 
     const gargle = parseSig("gargle with 10 mL for 30 seconds then spit tid");
     expect(gargle.longText)
       .toBe("Gargle 10 mL for 30 seconds three times daily; then spit out.");
+    for (const input of [gargle.meta.canonical.course!, gargle.fhir, gargle.fhirNext]) {
+      const saved = JSON.parse(JSON.stringify(input));
+      expect(formatSig(saved, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Gargle 10 mL for 30 seconds three times daily; then spit out.");
+    }
   });
 
   it("localizes uncoded typed advice through the shared grammar and site terminology", () => {

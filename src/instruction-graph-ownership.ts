@@ -109,12 +109,13 @@ export function sourceBackedTimeExtension(
   });
 }
 export function defaultActionArguments(frame: AdviceFrame) {
-  let explicitAccompaniment: AdviceArgument | undefined, unmarkedSubstances = 0;
+  let explicitAccompaniment: AdviceArgument | undefined, unmarkedMaterials = 0;
   let additionalAccompaniments: AdviceArgument[] | undefined;
   let frameRelationOwner: AdviceArgument | undefined;
   for (const arg of frame.args) {
     if (arg.relation && arg.relation === frame.relation) frameRelationOwner ??= arg;
-    if (arg.role === AdviceArgumentRole.Substance && !arg.relation) unmarkedSubstances++;
+    if ((arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material) &&
+        !arg.relation) unmarkedMaterials++;
     if ((arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object ||
         arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Substance ||
         arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.MealState ||
@@ -133,17 +134,19 @@ export function defaultActionArguments(frame: AdviceFrame) {
     else if (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object ||
         arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Substance ||
         arg.role === AdviceArgumentRole.MealState ||
-        arg.role === AdviceArgumentRole.Material && relationHasSemanticClass(arg.relation, "accompaniment")) {
+        arg.role === AdviceArgumentRole.Material &&
+          (!arg.relation || relationHasSemanticClass(arg.relation, "accompaniment"))) {
       // A WITH daughter remains an accompaniment when the medication object
-      // is implicit. A bare substance without that relation can be the object.
+      // is implicit. Bare material or substance can instead be its object.
       if (arg.role === AdviceArgumentRole.MealState &&
             (relationHasGrammarFeature(arg.relation ?? frame.relation, "mealStateComplement") ||
               relationHasSemanticClass(arg.relation ?? frame.relation, "temporal") ||
               relationHasSemanticClass(arg.relation ?? frame.relation, "accompaniment")) ||
           arg.relation && relationHasSemanticClass(arg.relation, "accompaniment") ||
-          !explicitAccompaniment && arg.role === AdviceArgumentRole.Substance &&
+          !explicitAccompaniment &&
+            (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material) &&
             relationHasSemanticClass(frame.relation, "accompaniment") &&
-            (unmarkedSubstances < 2 || objectArg !== undefined)) {
+            (unmarkedMaterials < 2 || objectArg !== undefined)) {
         if (!relationTargetArg) relationTargetArg = arg;
         // A meal qualification can coexist with an independently governed vehicle.
         else if (arg.role === AdviceArgumentRole.MealState && arg !== relationTargetArg &&
@@ -151,7 +154,8 @@ export function defaultActionArguments(frame: AdviceFrame) {
           (additionalAccompaniments ??= []).push(arg);
       } else if (!objectArg || objectArg.role === AdviceArgumentRole.Site &&
           relationHasSemanticClass(objectArg.relation ?? frame.relation, "locative") &&
-          (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object)) objectArg = arg;
+          (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object ||
+            arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material)) objectArg = arg;
       else if (objectArg.role === AdviceArgumentRole.Object && !objectArg.relation &&
           arg.role === AdviceArgumentRole.Object && !arg.relation)
         (additionalObjects ??= []).push(arg);
@@ -410,8 +414,15 @@ function argumentCoveredByCanonicalText(
 
 export function argumentEventTiming(arg: AdviceArgument): EventTiming | undefined {
   if (arg.role !== AdviceArgumentRole.Time || !arg.normalized) return undefined;
-  return KNOWN_EVENT_TIMINGS.has(arg.normalized) ? arg.normalized as EventTiming :
-    EVENT_TIMING_TOKENS[normalizeActionSurface(arg.normalized)];
+  if (KNOWN_EVENT_TIMINGS.has(arg.normalized)) return arg.normalized as EventTiming;
+  const normalized = normalizeActionSurface(arg.normalized);
+  const direct = EVENT_TIMING_TOKENS[normalized];
+  if (direct) return direct;
+  // A selected Time nominal may keep its registered article in normalized
+  // wording. Require the same complete expression proof used for one event.
+  const words = normalized.split(/\s+/u).filter(word => word && !EVENT_ARTICLE_TOKENS.has(word));
+  const expression = resolveEventTimingExpression(words);
+  return expression?.length === words.length ? expression.timing : undefined;
 }
 
 function timeArgumentCoveredBySchedule(

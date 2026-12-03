@@ -2002,7 +2002,8 @@ const DEFAULT_ACTION_REALIZER = (
 ): string => {
   const { objectArg, relationTargetArg, amountArg } = selected;
   const object = !objectArg ? undefined : objectArg.role === AdviceArgumentRole.Site ? c.site
-    : objectArg.role === AdviceArgumentRole.Substance ? c.substance : c.theme;
+    : objectArg.role === AdviceArgumentRole.Substance ? c.substance
+    : objectArg.role === AdviceArgumentRole.Material ? c.material : c.theme;
   const amount = c.amount;
   const profile = localeRealizationProfile(c.locale);
   const appendLocale = (base: string, value: string | undefined): string =>
@@ -2305,7 +2306,7 @@ function realizeAction(
   const timeArg = firstArguments[AdviceArgumentRole.Time];
   const time = timeArg ? argumentText(timeArg, timeArg.relation ?? inheritedTimeRelation) : undefined;
   const duration = first(AdviceArgumentRole.Duration);
-  const material = first(AdviceArgumentRole.Material);
+  const material = objectArg?.role === AdviceArgumentRole.Material ? objectText : first(AdviceArgumentRole.Material);
   const manner = first(AdviceArgumentRole.Manner);
   let input: ActionRealizationContext = {
     frame, locale, label, amount, theme, container, destination, site, selectedObject: objectArg,

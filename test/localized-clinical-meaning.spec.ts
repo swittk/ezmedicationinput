@@ -1304,6 +1304,7 @@ describe("registered state leads on located symptom heads", () => {
     expect(parseBodySiteSpatialRelationExtension(reason)).toBeUndefined();
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       for (const locale of ["en", "th"]) expect(normalized(input, locale)).toContain(text);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.opaqueSpans ?? []).toEqual([]);
       expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
@@ -3083,7 +3084,7 @@ describe("selected procedural ownership before fallback", () => {
     expect(standalone.site).toMatchObject({ text: "hands", coding: { code: "85562004" } });
     expect(standalone.schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
     const shared = parseSig("wash affected area then apply thin layer bid");
-    expect(shared.longText).toBe("Wash affected area; then apply a thin layer twice daily to the affected area.");
+    expect(shared.longText).toBe("Wash the affected area; then apply a thin layer twice daily to the affected area.");
   });
 });
 
@@ -4090,4 +4091,32 @@ describe("selected product administration methods", () => {
       }
     }
   );
+});
+
+
+describe("complete PRN nominals before opaque action fallback", () => {
+  const reason = "intrusive thoughts or unable to work";
+  const warning = "do not take unlisted adjunct or eat for 30 minutes";
+  it.each([
+    { lead: "prn", warning: false },
+    { lead: "as needed for", warning: false },
+    { lead: "prn", warning: true },
+    { lead: "as needed for", warning: true }
+  ])("keeps unknown indications separate from adjacent warning source: $lead / $warning", fixture => {
+    const source = "1 tab po " + fixture.lead + " " + reason + (fixture.warning ? "; " + warning : "");
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].asNeededFor).toEqual([{ text: "intrusive thoughts" }, { text: "unable to work" }]);
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      expect(graph?.opaqueSpans?.map(span => span.text) ?? []).toEqual(fixture.warning ? [warning] : []);
+      const output = normalized(input).toLowerCase();
+      expect(output.split(reason)).toHaveLength(2);
+      expect(output.split("unable to work")).toHaveLength(2);
+      if (fixture.warning) expect(output.split(warning)).toHaveLength(2);
+      expect(course.instruction).toBe(source);
+    }
+  });
 });

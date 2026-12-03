@@ -7,6 +7,7 @@ reviews:
   profile: "chill"
   request_changes_workflow: false
   path_filters:
+    - "!test/generated-warning-current-coverage.spec.ts"
     - "!test/selected-ocular-abbreviation.spec.ts"
     - "!test/positive-procedural-complements.spec.ts"
     - "!test/governed-route-ownership.spec.ts"
@@ -188,3 +189,7 @@ reviews:
 knowledge_base:
   code_guidelines:
     enabled: false
+    - "!test/fronted-temporal-ownership.spec.ts"
+    - "!test/conditional-administration-order.spec.ts"
+    - "!test/qualified-patch-dose.spec.ts"
+    - "!test/prepared-use-boundaries.spec.ts"

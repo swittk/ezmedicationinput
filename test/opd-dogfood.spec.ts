@@ -135,17 +135,32 @@ describe("OPD clinician dogfood grammar", () => {
     ["chew 1 tab before swallowing", "Chew 1 tablet before swallowing.", "เคี้ยว 1 เม็ดก่อนกลืน."],
     ["เคี้ยว 1 เม็ด ก่อนกลืน", "Chew 1 tablet before swallow.", "เคี้ยว 1 เม็ดก่อนกลืน."]
   ] as const)("preserves chew-before-swallow workflow semantics: %s", (source, english, thai) => {
-    const parsed = parseSig(source);
+    const parsed = parsePublicSig(source);
     expect(parsed.meta.leftoverText).toBeUndefined();
-    const chew = parsed.meta.canonical.clauses[0]?.instructionGraph?.actions?.find(
-      (action) => action.predicate.lemma === "chew"
-    );
-    expect(chew?.relation).toBe("before");
-    expect(chew?.args).toEqual(expect.arrayContaining([
-      expect.objectContaining({ role: "activity" })
-    ]));
-    expect(parsed.longText).toBe(english);
-    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toBe(thai);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.syntax?.instructionGraph?.actions).toMatchObject([{
+        predicate: { lemma: "chew" },
+        relation: "before",
+        args: expect.arrayContaining([expect.objectContaining({ role: "activity" })])
+      }]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(english);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(thai);
+    }
+  });
+
+  it("keeps an independently sequenced Swallow dose outside the Chew activity", () => {
+    const parsed = parsePublicSig("Chew 1 tablet; then swallow 2 tablets");
+    expect(parsed.meta.canonical.clauses.map(clause => clause.dose?.value)).toEqual([1, 2]);
+    const chew = parsed.meta.canonical.clauses[0].instructionGraph?.actions
+      .find(action => action.predicate.lemma === "chew");
+    expect(chew?.relation).toBeUndefined();
+    expect(parsed.longText).toMatch(/Chew 1 tablet.*Swallow 2 tablets/);
   });
 
   it.each([

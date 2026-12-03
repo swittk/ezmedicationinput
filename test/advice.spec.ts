@@ -24,7 +24,7 @@ import {
   AdviceModality,
   AdvicePolarity,
   AdviceRelation,
-  type AdviceFrame, type CanonicalSigClause, type CanonicalInstructionGraph
+  type AdviceFrame, type CanonicalSigClause, type CanonicalInstructionGraph, type ParseOptions, type MedicationInstructionActionInput
 } from "../src/types";
 import type { CanonicalCourse } from "../src/canonical/course";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
@@ -2904,4 +2904,83 @@ describe("complete registered advice before generic action fallback", () => {
         expect(course.instruction).toBe(source);
       }
     });
+});
+
+
+describe("registered advice respects the selected action provider", () => {
+  it.each([
+    { name: "caller use", surface: "use", code: "clinic-use", adviceClauseHead: false },
+    { name: "caller advice head", surface: "use", code: "clinic-use", adviceClauseHead: true },
+    { name: "caller stock head code", surface: "use", code: "use", adviceClauseHead: false },
+    { name: "caller stock template code", surface: "use", code: "apply", adviceClauseHead: false },
+    { name: "caller declared alias", surface: "clinic", code: "clinic-use", adviceClauseHead: false }
+  ])("preserves $name before a registered nominal", ({ surface, code, adviceClauseHead }) => {
+    const definition: MedicationInstructionActionInput = {
+      code, display: "Clinic use", semanticClass: "procedure", adviceClauseHead,
+      aliases: surface === "clinic" ? ["use"] : undefined,
+      i18n: { en: "Clinic use", th: "ใช้ตามคลินิก" }, realizer: "object-time",
+      realizerConfig: { locales: { en: { finiteUnmodalLabel: "Perform clinic use" } } },
+      coding: { system: "urn:clinic:actions", code: "clinic-use", display: "Clinic use" }
+    };
+    const options: ParseOptions = { instructionActionMap: { [surface]: definition } };
+    const savedOptions = JSON.stringify(options), tail = "use minimal";
+    const expectedPredicate = {
+      lemma: code, semanticClass: definition.semanticClass, display: definition.display,
+      i18n: definition.i18n, realizer: definition.realizer, realizerConfig: definition.realizerConfig,
+      codings: [definition.coding]
+    };
+    const actions = parseInstructionActions(tail, 0, options);
+    expect(actions).toHaveLength(1);
+    expect(actions[0].predicate).toMatchObject(expectedPredicate);
+    expect(actions[0].args).toEqual([{ role: AdviceArgumentRole.Object, text: "minimal", normalized: "minimal" }]);
+    expect(actions[0].sourceText).toBe(tail);
+
+    const source = "Take 1 tablet daily; " + tail, parsed = parsePublicSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions).toHaveLength(1);
+      expect(graph.actions[0].predicate).toMatchObject(expectedPredicate);
+      expect(graph.actions[0].args).toMatchObject(actions[0].args);
+      const argument = graph.actions[0].args[0];
+      expect(argument.conceptId).toBeUndefined();
+      expect(argument.quantity).toBeUndefined();
+      expect(argument.coding).toBeUndefined();
+      expect(argument.codings ?? []).toHaveLength(0);
+      expect(graph.actions[0].sourceText).toBe(tail);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(rows[0].additionalInstruction?.some(instruction =>
+        instruction.coding?.some(coding => coding.code === "420883007")) ?? false).toBe(false);
+      expect(formatSig(input, "long", { ...options, locale: "en", realizationMode: "normalized" }))
+        .toContain("minimal");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(options)).toBe(savedOptions);
+  });
+
+  it("keeps stock advice when the caller map selects an unrelated action", () => {
+    const source = "Apply 1 g daily; use minimal";
+    const options: ParseOptions = { instructionActionMap: {
+      examine: { code: "clinic-examine", display: "Examine", semanticClass: "procedure" }
+    } };
+    const savedOptions = JSON.stringify(options), parsed = parsePublicSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(rows[0].additionalInstruction?.filter(instruction =>
+        instruction.coding?.some(coding => coding.code === "420883007"))).toHaveLength(1);
+      const action = course.stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+      expect(action.predicate).toMatchObject({ lemma: "apply", semanticClass: "administration" });
+      expect(action.args).toMatchObject([{ role: AdviceArgumentRole.Amount, text: "sparingly", normalized: "sparingly" }]);
+      expect(action.args[0].quantity).toBeUndefined();
+      expect(course.instruction).toBe(source);
+    }
+    expect(JSON.stringify(options)).toBe(savedOptions);
+  });
 });

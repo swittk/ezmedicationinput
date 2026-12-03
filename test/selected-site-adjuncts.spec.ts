@@ -45,22 +45,46 @@ describe("selected site adjunct daughters", () => {
     }
   });
 
+  it("keeps a bare measured Reapply as one administration", () => {
+    const parsed = parseSig("Reapply 1 g");
+    expect(parsed.fhir[0]?.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "g" });
+    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toBe("Reapply 1 g topically.");
+      expect(th).toBe("ทาซ้ำครั้งละ 1 g บริเวณผิวหนัง.");
+    }
+  });
+
   it("composes both event daughters after a bilateral site without a numerical dose", () => {
     const source = "Spread cream thinly over both elbows morning and evening; avoid broken skin";
     const action = parseInstructionActionProgram(source).frames.find(frame => frame.predicate.lemma === "spread");
-    expect(action?.args.some(arg => arg.role === Role.Site && /elbow/i.test(arg.text ?? ""))).toBe(true);
+    expect(action?.args).toContainEqual(expect.objectContaining({
+      role: Role.Site, text: "both elbows", relation: "on"
+    }));
     expect(action?.args.filter(arg => arg.role === Role.Time)).toHaveLength(2);
     expect(action?.args.some(arg => arg.role === Role.Manner)).toBe(true);
     const parsed = parseSig(source);
     expect(parsed.fhir[0]?.timing?.repeat?.when).toEqual(["MORN", "EVE"]);
+    expect(parsed.longText).toMatch(/cream.*elbows/i);
+    expect(parsed.longText.match(/morning/gi)).toHaveLength(1);
+    expect(parsed.longText.match(/evening/gi)).toHaveLength(1);
     expect(parsed.fhir[0]?.doseAndRate?.[0]?.doseQuantity).toBeUndefined();
     expect(parsed.fhir[0]?.additionalInstruction?.some(item => item.coding?.some(coding => coding.code === "420162004"))).toBe(true);
     for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en).toMatch(/elbow/i);
-      expect(en).toMatch(/morning/i);
-      expect(en).toMatch(/evening/i);
+      expect(en.match(/spread/gi)).toHaveLength(1);
+      expect(en.match(/cream/gi)).toHaveLength(1);
+      expect(en.match(/morning/gi)).toHaveLength(1);
+      expect(en.match(/evening/gi)).toHaveLength(1);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th.match(/เกลี่ย/gu)).toHaveLength(1);
+      expect(th.match(/ครีม/gu)).toHaveLength(1);
+      expect(th.match(/ตอนเช้า/gu)).toHaveLength(1);
+      expect(th.match(/ตอนเย็น/gu)).toHaveLength(1);
       expect(en).toMatch(/avoid broken skin/i);
       expect(en).not.toMatch(/on the morning/i);
     }

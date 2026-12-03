@@ -825,26 +825,24 @@ function sharedInstructionDisplayView(clause: CanonicalSigClause, source: string
     if (selected.representedActionIndices.length !== row.frames.length) return undefined;
   }
   const instructions = clause.additionalInstructions?.map(({ evidence: _evidence, ...row }) => row);
-  // Replay proof and an external administration span do not change these
-  // selected warnings. Exclude them only from this detached comparison view.
-  if (origin === 0) {
-    if (graph.sourceText === source && graph.sourceProjectionVerified !== false && !graph.primaryAdministrationSpan)
-      return { graph, instructions };
-    const { sourceProjectionVerified: _sourceProof, primaryAdministrationSpan: _primarySpan, ...displayGraph } = graph;
-    displayGraph.sourceText = source;
-    return { graph: displayGraph, instructions };
-  }
+  // This complete warning view has no patient text or primary graph action.
+  // Only their source reconstruction needs the external spans and replay proof.
+  const {
+    sourceProjectionVerified: _sourceProof,
+    primaryAdministrationSpan: _primarySpan,
+    connectorSpans: _connectors,
+    ...displayGraph
+  } = graph;
+  displayGraph.sourceText = source;
+  if (origin === 0) return { graph: displayGraph, instructions };
   const selected: CanonicalSigClause = cloneStructuredValue({
     kind: "administration", rawText: graph.sourceText,
     raw: { start: 0, end: graph.sourceText.length, text: graph.sourceText },
-    instructionGraph: graph,
+    instructionGraph: displayGraph,
     additionalInstructions: instructions,
     evidence: [], leftovers: [], confidence: 1
   });
   shiftCanonicalSigClauses([selected], origin);
-  selected.instructionGraph!.sourceText = source;
-  delete selected.instructionGraph!.sourceProjectionVerified;
-  delete selected.instructionGraph!.primaryAdministrationSpan;
   return { graph: selected.instructionGraph, instructions: selected.additionalInstructions };
 }
 

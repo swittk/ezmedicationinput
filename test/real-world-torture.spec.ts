@@ -17,6 +17,8 @@ interface TortureCase {
   siteCode?: string;
   method?: string;
   actions?: string[];
+  opaque?: string;
+  forbiddenActions?: string[];
   forbiddenDose?: DoseTuple;
   forbiddenRoute?: string;
 }
@@ -93,6 +95,15 @@ describe("50-case real-world medication instruction torture corpus", () => {
       const parsedActions = actions(result);
       for (const action of value.actions ?? []) {
         expect(parsedActions, `expected action ${action}`).toContain(action);
+      }
+      if (value.opaque) {
+        const opaque = result.meta.canonical.clauses.flatMap(clause =>
+          clause.instructionGraph?.opaqueSpans?.map(span => span.text) ?? []);
+        expect(opaque, "complete authored opaque instruction").toContain(value.opaque);
+        expect(result.longText.toLowerCase()).toContain(value.opaque.toLowerCase());
+      }
+      for (const action of value.forbiddenActions ?? []) {
+        expect(parsedActions, `unproved action ${action}`).not.toContain(action);
       }
       if (value.forbiddenDose) expect(hasDose(result, value.forbiddenDose), "forbidden dose").toBe(false);
       if (value.forbiddenRoute) expect(field(result, "route", value.forbiddenRoute), "forbidden route").toBe(false);
