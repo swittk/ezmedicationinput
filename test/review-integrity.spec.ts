@@ -3676,7 +3676,11 @@ describe("complete native clause defaults", () => {
       expect(native).toContain(locale === "en" ? "1 tablet" : "1 เม็ด");
       if (kind === "cycle") { expect(native).toContain("1-5"); expect(native).toContain("28"); }
       if (kind === "clock window") { expect(native).toContain("08:00"); expect(native).toContain("18:00"); }
-      if (kind === "offset") expect(native).toContain(locale === "en" ? "9:30 am" : "09:30");
+      if (kind === "offset") {
+        expect(native).toContain(locale === "en" ? "9:00 am" : "09:00");
+        expect(native).toContain(locale === "en"
+          ? "30 minutes later each time" : "ช้ากว่าเวลาเดิมแต่ละครั้ง 30 นาที");
+      }
       for (const wrapper of [false, true]) {
         let calls = 0;
         const actual = formatSig(input, "long", { locale, realizationMode: "normalized", i18n: { formatLong: context => {
@@ -3684,7 +3688,10 @@ describe("complete native clause defaults", () => {
           const timing = context.clause.schedule!;
           if (kind === "cycle") expect(timing.cycleDayConstraint).toMatchObject({ days: [1, 2, 3, 4, 5], periodDays: 28 });
           if (kind === "clock window") expect(timing.clockWindow).toEqual({ start: "08:00:00", end: "18:00:00", endInclusive: false });
-          if (kind === "offset") expect(timing.administrationOffsetMinutes).toBe(30);
+          if (kind === "offset") {
+            expect(timing.administrationOffsetMinutes).toBe(30);
+            expect(timing.timeOfDay).toEqual(["09:00:00"]);
+          }
           expect(context.defaultText).toBe(native);
           expect(context.formatDefault("long")).toBe(native);
           return wrapper ? "Clinic: " + context.formatDefault("long") : "Clinic wording, unchanged!";

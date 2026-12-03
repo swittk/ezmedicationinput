@@ -1885,9 +1885,9 @@ it("retains a two-endpoint weekday range rather than treating it as two isolated
 
 describe("elliptic target administrations with an explicit waiting interval", () => {
   it.each([
-    ["Apply 1 drop right eye at 08:00, wait 5 minutes, then left eye", "08:00", "08:05"],
-    ["Instill 2 drops left eye at 08:00, wait 10 minutes, then right eye", "08:00", "08:10"]
-  ])("retains both administered targets and their dependency: %s", (source, first, second) => {
+    ["Apply 1 drop right eye at 08:00, wait 5 minutes, then left eye", "08:00", "08:05", "5"],
+    ["Instill 2 drops left eye at 08:00, wait 10 minutes, then right eye", "08:00", "08:10", "10"]
+  ])("retains both administered targets and their dependency: %s", (source, first, second, waitMinutes) => {
     const parsed = parseSig(source);
     expect(parsed.items).toHaveLength(2);
     expect(parsed.fhirNext.step).toHaveLength(1);
@@ -1901,7 +1901,8 @@ describe("elliptic target administrations with an explicit waiting interval", ()
       timeZone: "Asia/Bangkok", limit: 4
     });
     expect(due.map(value => value.slice(11, 16))).toEqual([first, second, first, second]);
-    expect(parsed.longText).toContain(second.replace(/^0/u, "") + " am");
+    expect(parsed.longText).toContain(first.replace(/^0/u, "") + " am");
+    expect(parsed.longText).toContain(waitMinutes + " minutes later each time");
   });
 
   it("accepts clinically elliptical exact clock and waiting interval without punctuation", () => {
