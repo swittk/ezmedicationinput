@@ -12,6 +12,8 @@ export type { ParsedMedicationGuard } from "./hpsg/constructions";
 export interface MedicationConditionLexicalFeatures {
   operators: ReadonlyArray<{ operation: "ge" | "le" | "gt" | "lt"; pattern: RegExp }>;
   stateLeads: readonly RegExp[];
+  /** A predicate-initial qualifier that selects a registered nonfinite activity. */
+  activityConcernLead?: RegExp;
   /** A predicate-final qualifier that selects an administration activity. */
   activityConcernTail?: RegExp;
   connectors: RegExp;

@@ -11,7 +11,7 @@ import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning 
 import type { Token } from "../parser-state";
 import type { MedicationCondition, ParseOptions, TextRange } from "../types";
 import { actionMatchAt, isNegativeAdministrationAbility, key } from "../instruction-action-parser";
-import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
+import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
@@ -874,16 +874,29 @@ function guardPredicateConstituent(
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate" &&
         isNegativeAdministrationAbility(members, context.options)) guard.licensesBareIf = true;
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate") {
-      const tail = context.lexicon.activityConcernTail?.exec(text);
-      const head = members[0];
-      if (tail && tail.index + tail[0].length === text.length && head.sourceStart === from &&
-          head.sourceEnd <= from + tail.index) {
-        const action = resolveMedicationInstructionAction(key(head), context.options);
+      const lead = context.lexicon.activityConcernLead?.exec(text);
+      let head: Token | undefined, tail: RegExpExecArray | null | undefined;
+      if (lead?.index === 0) {
+        const headStart = from + lead[0].length;
+        head = members.find(token => token.sourceStart === headStart);
+      } else {
+        tail = context.lexicon.activityConcernTail?.exec(text);
+        const first = members[0];
+        if (tail && tail.index + tail[0].length === text.length && first.sourceStart === from &&
+            first.sourceEnd <= from + tail.index) head = first;
+      }
+      if (head) {
+        const alias = key(head);
+        const action = resolveMedicationInstructionAction(alias, context.options);
         if (action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod) {
-          // The qualifier selects the complete activity and any overt object.
-          const object = context.source.slice(head.sourceEnd, from + tail.index).trim();
-          const concept = object && resolveMedicationInstructionConcept(object, context.options);
-          if (!object || concept && (concept.role === AdviceArgumentRole.Object || concept.code === "product")) {
+          if (tail) {
+            // A trailing qualifier closes the selected activity and its overt object.
+            const object = context.source.slice(head.sourceEnd, from + tail.index).trim();
+            const concept = object && resolveMedicationInstructionConcept(object, context.options);
+            if (!object || concept && (concept.role === AdviceArgumentRole.Object || concept.code === "product")) {
+              guard.licensesBareIf = true;
+            }
+          } else if (isMedicationInstructionActivityOnlyAlias(action, alias)) {
             guard.licensesBareIf = true;
           }
         }

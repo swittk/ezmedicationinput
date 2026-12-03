@@ -87,6 +87,7 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "แพทย์": "doctor",
   "ประมาณ": "about",
   "สูงสุด": "maximum",
+  "ห้ามเกิน": "maximum",
   "อีก": "additional",
   "ปรับ": "adjust",
   "ตาม": "depending",
@@ -129,6 +130,7 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "กลางคืน": "night",
   "นอน": "sleep",
   "อาหาร": "meal",
+  "อดอาหาร": "fasting",
   "ขณะท้องว่าง": "empty stomach",
   "ท้องว่าง": "empty stomach",
   "น้ำ": "water",
@@ -227,6 +229,11 @@ function registerDeclarativeLocaleAliases(
 }
 registerDeclarativeLocaleAliases((instructionActionSource as DeclarativeTerminologySource).actions);
 registerDeclarativeLocaleAliases((instructionConceptSource as DeclarativeTerminologySource).concepts);
+// Registered spaced anatomy owns its complete nominal before a word count
+// can compete as an independent frequency constituent.
+registerDeclarativeLocaleAliases(Object.keys(DEFAULT_BODY_SITE_SNOMED)
+  .filter(surface => /[\u0E00-\u0E7F]/u.test(surface) && /\s/u.test(surface))
+  .map(surface => ({ code: surface, localeAliases: { th: [surface] } })));
 
 interface AdviceStyleLexiconSource {
   rules?: Array<{

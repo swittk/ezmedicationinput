@@ -1432,6 +1432,42 @@ describe("shared prohibition duration with event-relative anchoring", () => {
   });
 });
 
+describe("fronted conditions on a shared prohibition", () => {
+  it.each([
+    ["if nauseated", "if", ""],
+    ["if nauseated or dizzy", "if", "; rinse your mouth"],
+    ["unless nauseated", "unless", ""]
+  ])("keeps the %s condition on both actions", (condition, relation, tail) => {
+    const source = "Take 1 tablet daily; " + condition +
+      ", do not take with unlisted adjunct or eat for 30 minutes" + tail;
+    const parsed = parseProductionSig(source);
+    const query = { orderedAt: "2027-01-04T09:00:00Z", from: "2027-01-04T09:00:00Z", timeZone: "UTC" };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], graph = member.syntax?.instructionGraph;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.asNeeded).not.toBe(true);
+      expect(member.predicate).toBeUndefined();
+      expect(graph?.actions.slice(0, 2).map(action => [action.predicate.lemma, action.polarity]))
+        .toEqual([["take", "negate"], ["eat-food", "negate"]]);
+      expect(graph?.relations?.filter(item => item.kind === relation).map(item => [item.toActionIndex, item.text]))
+        .toEqual([[0, condition + ","], [1, condition + ","]]);
+      expect(graph?.opaqueSpans).toBeUndefined();
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(english).toContain(condition + ", do not take");
+      expect(english).toMatch(/(?:do not eat|or eat) food for 30 minutes/u);
+      if (tail) expect(english).toContain("rinse mouth");
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+        "2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }).totalUnits)
+        .toBe(2);
+    }
+  });
+});
+
 describe("hydration counseling as an auxiliary action rather than a medication dose", () => {
   it.each([
     "Drink plenty of water",

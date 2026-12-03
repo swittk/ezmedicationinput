@@ -49,6 +49,7 @@ export interface BoundaryFacts {
   site: BoundarySite; left: ProbeSummary; right: ProbeSummary; inheritedAdministration: boolean;
   connectorKind: CoordinationConnectorKind;
   explicitRightUnit: boolean; rightHasProcedure: boolean; rightAfterFirstAdministration: boolean;
+  rightRepeatsAdministration: boolean;
   leftDateSpan: boolean; rightDateSpan: boolean;
   leftTargetCue: boolean; rightTargetCue: boolean;
 }
@@ -241,12 +242,14 @@ export const COORDINATION_SCOPE_CONSTRUCTIONS: readonly SemanticConstruction[] =
   priority: 950,
   operation: 'inherit-event-timing-administration',
   constraints: [
-    semanticConstraint('relation.typed-event-timing-ellipsis', f => f.relation.semanticLicense === 'event-timing-ellipsis'),
+    semanticConstraint('relation.typed-event-timing-ellipsis', f =>
+      f.relation.semanticLicense === 'event-timing-ellipsis' || f.relation.semanticLicense === 'additive-timing'),
     semanticConstraint('daughters.adjacent', f => f.adjacent),
     semanticConstraint('left.administration', f => f.leftAdministrationContext),
     semanticConstraint('left.schedule', f => f.leftHasSchedule),
     semanticConstraint('right.schedule', f => f.rightHasSchedule),
-    semanticConstraint('right.omits-dose-head', f => !f.rightExplicitDose && !f.rightExplicitHead)
+    semanticConstraint('right.licensed-head', f => f.relation.semanticLicense === 'additive-timing' ||
+      !f.rightExplicitDose && !f.rightExplicitHead)
   ]
 }, {
   id: 'hpsg.cx.coordination.dosed-head-ellipsis-with-trailing-course-duration',
@@ -526,6 +529,20 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     )),
     constraint('right.elliptic-dose', f => !f.right.hasDose && !f.right.method),
     constraint('right.not-procedural', f => !f.rightHasProcedure)
+  ] },
+  { id: 'regimen.repeated-administration-at-relative-event', priority: 896, relation: 'coordination',
+    semanticLicense: 'additive-timing', constraints: [
+    constraint('connector.conjunction', f => f.site.kind === 'coordination' && f.connectorKind === 'conjunction'),
+    constraint('left.complete-scheduled-dose', f => f.left.complete && f.left.hasDose && !f.left.prn &&
+      (f.left.hasRecurringCadence || Boolean(f.left.clause.schedule?.timeOfDay?.length ||
+        f.left.clause.schedule?.when?.length || f.left.clause.schedule?.calendarEvents?.length))),
+    constraint('right.measured-event', f => f.right.complete && !f.right.prn && f.right.hasOffset &&
+      Boolean(f.right.clause.schedule?.when?.length || f.right.clause.schedule?.activityTiming?.length)),
+    constraint('right.compatible-repeat-action', f => {
+      const left = f.left.clause.method?.coding, right = f.right.clause.method?.coding;
+      return !!left?.code && left.code === right?.code && left.system === right.system && f.rightRepeatsAdministration;
+    }),
+    constraint('right.not-procedural', f => !f.rightHasProcedure && !f.rightAfterFirstAdministration)
   ] },
   { id: 'regimen.conjunctive-distinct-event-offsets', priority: 890, relation: 'coordination',
     semanticLicense: 'event-timing-ellipsis', constraints: [

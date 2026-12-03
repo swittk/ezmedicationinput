@@ -694,7 +694,11 @@ function buildWholeCourseResult(
   const projectedFhir = courseProjection?.dosages ?? toEzDosages(results.map(item => item.fhir));
   // The same JSON-compatible structural bridge serves both public routes:
   // parser FHIR rows and callers using strict toFhirR5Dosages directly.
-  const fhir = withDosageEditProvenance(normalizeEmittedSemanticMarkers(projectedFhir), input);
+  const sourceAgreement = !hasClauseFormatOverride(resolveSigLocalization(options?.locale, options?.i18n), "long");
+  // The current source header stays parser-owned when a callback supplies
+  // independent member wording, as in the fresh native R6 projection above.
+  const fhir = withDosageEditProvenance(normalizeEmittedSemanticMarkers(projectedFhir), input,
+    sourceAgreement, undefined, !sourceAgreement);
   const warnings = new Set<string>();
   const consumedTokens: string[] = [];
   const leftovers: string[] = [];
@@ -1935,7 +1939,8 @@ function buildParseResult(
   // do not prove graph authorship; fresh submitted copies use persisted proof.
   markFreshDoseSource(fhir, clause.dose?.defaulted === true, administration
     ? administration.provenance?.sourceTextAgreed === true
-    : Boolean(clause.instructionGraph?.actions.length) && !fhir.doseAndRate?.length, !useOriginalText);
+    : Boolean(clause.instructionGraph?.actions.length) && !fhir.doseAndRate?.length,
+    !useOriginalText && !customLong);
   const tokenUnderstoodByGraph = (value: { sourceStart: number; sourceEnd: number }): boolean =>
     sourceRangeUnderstoodByGraph({ start: value.sourceStart, end: value.sourceEnd });
   const consumedTokens: string[] = [];

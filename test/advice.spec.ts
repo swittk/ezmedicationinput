@@ -663,6 +663,30 @@ describe("drowsiness composite certainty ownership", () => {
 
 
 describe("selected advice evidence and supporting occurrences", () => {
+  it("keeps an independent graph condition outside stock lexical association", () => {
+    const coding = { system: SNOMED_SYSTEM, code: "420883007" };
+    const template = buildAdditionalInstructionFramesFromCoding(coding.system, coding.code, "Apply sparingly",
+      { start: 0, end: 14 })!;
+    const graph = { sourceText: "use minimal if rash",
+      actions: [{ ...template[0], sourceText: "use minimal", span: { start: 0, end: 11 } }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if rash", span: { start: 12, end: 19 } }] };
+    const row = { text: "Apply sparingly", coding, frames: template };
+    expect(instructionGraphAdviceAssociation(graph, row).actionIndices).toEqual([]);
+    expect(realizeInstructionGraph(graph, "en")).toContain("if rash");
+  });
+
+  it("keeps a separately supplied predicate translation outside stock lexical association", () => {
+    const coding = { system: SNOMED_SYSTEM, code: "420883007" };
+    const template = buildAdditionalInstructionFramesFromCoding(coding.system, coding.code, "Apply sparingly",
+      { start: 0, end: 14 })!;
+    const label = "เกลี่ยเฉพาะรอยโรค";
+    const supplied = { ...template[0], sourceText: "use minimal", span: { start: 17, end: 28 },
+      predicate: { ...template[0].predicate, i18n: { th: label } } };
+    const row = { text: "Apply sparingly", coding, frames: template };
+    expect(instructionGraphAdviceAssociation({ actions: [supplied] }, row).actionIndices).toEqual([]);
+    expect(realizeInstructionAction(supplied, "th")).toContain(label);
+  });
+
   it.each([
     ["Do not crush  or chew", 0],
     ["Do not crush\t or chew", 8],
@@ -2874,7 +2898,9 @@ describe("complete registered advice before generic action fallback", () => {
           instruction.coding?.some(coding => coding.code === "420883007"));
         expect(qualifiers).toHaveLength(1);
         const normalized = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-        expect(normalized).toContain("Apply sparingly");
+        expect(normalized).toBe("Apply 1 g topically once daily. Apply sparingly.");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toBe("ทาเพียงเล็กน้อย ครั้งละ 1 g บริเวณผิวหนัง วันละครั้ง.");
         expect(normalized.toLowerCase()).not.toContain("use minimal");
         expect(normalized.toLowerCase()).not.toContain("a time a small amount");
         expect(course.instruction).toBe(source);

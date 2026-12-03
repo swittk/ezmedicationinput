@@ -19,7 +19,7 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralActionProgram, isPreparedMedicationUse, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, proceduralInstructionProgram } from "../procedural-context";
+import { getProceduralActionProgram, selectedPreparationAmount, isPreparedMedicationUse, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -50,6 +50,7 @@ import {
   COUNT_CONNECTOR_WORDS_DATA,
   INSTRUCTION_DURATION_UNITS,
   INSTRUCTION_LEADING_SEPARATORS,
+  INSTRUCTION_NOMINAL_ARTICLES,
   INSTRUCTION_START_WORDS,
   LIST_SEPARATORS,
   MEAL_RELATION_BY_TOKEN,
@@ -208,9 +209,11 @@ function frameDose(
   // positive administration head competing with coordinated prohibitions.
   if (frame.polarity === AdvicePolarity.Negate) return undefined;
   const definition = frameActionDefinition(frame, context.options);
-  if (!definition?.definesDose || isSupplementalHydrationInstruction(frame, true) &&
+  if (isSupplementalHydrationInstruction(frame, true) &&
       sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) === "procedure") return undefined;
-  const amount = frame.args.find((arg) => arg.role === AdviceArgumentRole.Amount && arg.quantity);
+  const amount = definition?.definesDose
+    ? frame.args.find((arg) => arg.role === AdviceArgumentRole.Amount && arg.quantity)
+    : selectedPreparationAmount(context, frame, getProceduralActionProgram(context));
   if (!amount?.quantity) return undefined;
   return {
     value: amount.quantity.value,
@@ -290,12 +293,24 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
       // head tokens no longer hide the independently scoped temporal sign.
       if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare" ||
           preparedUse) for (const argument of frame.args) {
-        if (argument.role !== AdviceArgumentRole.Time || !argument.span || !argument.relation) continue;
+        if ((argument.role !== AdviceArgumentRole.Time &&
+            !(preparedUse && argument.role === AdviceArgumentRole.Activity)) || !argument.span || !argument.relation) continue;
         const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
         const relation = tokens[nominalStart - 1];
         if (relation && resolveActionRelationSurface(normalizeTokenLower(relation)) === argument.relation &&
             sourceRangeAttachmentClass(context, relation.sourceStart, argument.span.end) === "administration") {
-          tokens = tokens.slice(0, nominalStart - 1);
+          let temporalStart = nominalStart - 1;
+          // A measured relative event owns its quantity before the governor.
+          // Leaving that prefix with a leading local Time hides the offset sign.
+          if (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After) {
+            for (let index = 0; index < temporalStart; index++) {
+              if (eventOffsetQuantityAt({ tokens, options: context.options }, index)?.next === temporalStart) {
+                temporalStart = index;
+                break;
+              }
+            }
+          }
+          tokens = tokens.slice(0, temporalStart);
           break;
         }
       }
@@ -421,7 +436,8 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (sourceRangeOverlapsContextDate(context, first.sourceStart, first.sourceEnd)) return [];
     if (semanticActivityWindowStartsAt(context, cursor)) return [];
     if (siteModifierHasSign(context, cursor)) return [];
-    const firstFrame = getProceduralFrames(context).find((frame) =>
+    const frames = getProceduralFrames(context);
+    const firstFrame = frames.find((frame) =>
       frame.span.start <= first.sourceStart && first.sourceEnd <= frame.span.end
     );
     const firstDefinition = firstFrame
@@ -457,6 +473,11 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const previousLower = bodyTokens.length ? normalizeTokenLower(bodyTokens[bodyTokens.length - 1]) : "";
       const nextLower = context.tokens[cursor + 1] ? normalizeTokenLower(context.tokens[cursor + 1]) : "";
       const actionDefinition = resolveMedicationInstructionAction(lower, context.options);
+      // The selected measured procedure owns its head and amount. End the
+      // current workflow fragment before its head so both remain together.
+      if (bodyTokens.length && actionDefinition?.procedural && actionDefinition.definesDose &&
+          frames.some(frame => frame.span.start === token.sourceStart &&
+            frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity))) break;
       if (
         bodyTokens.length &&
         actionDefinition &&
@@ -513,6 +534,8 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!text) {
       return [];
     }
+    const providerNominal = qualifiedNominal && range && context.options?.instructionConceptMap
+      ? parseTypedConceptInstruction(text, range, "take", context, bodyStart + 1) : undefined;
     const sign = lexicalSign({
       type: "instruction-sign",
       rule: qualifiedNominal ? "hpsg.lex.instruction.qualifiedNominal" : "hpsg.lex.patientInstruction.workflow",
@@ -528,7 +551,7 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
             spans: [{ ...selectedNominal.span, text: selectedNominal.sourceText }] }]
         }] } : qualifiedNominal && range
-          ? { instructions: parseInstructionCandidates(text, range) }
+          ? { instructions: providerNominal ? [providerNominal] : parseInstructionCandidates(text, range) }
           : { patientInstruction: { text } },
         cont: { clauseKind: "administration" }
       },
@@ -684,12 +707,20 @@ function parseTypedConceptInstruction(
   text: string,
   range: { start: number; end: number },
   predicate: string,
-  context: HpsgClauseContext
+  context: HpsgClauseContext,
+  qualifiedNominalStart?: number
 ): CanonicalAdditionalInstructionExpr | undefined {
-  const concept = resolveMedicationInstructionConcept(text, context.options);
-  if (!concept || (concept.role !== AdviceArgumentRole.Amount && concept.role !== AdviceArgumentRole.Manner)) {
-    return undefined;
+  const nominalToken = qualifiedNominalStart !== undefined ? context.tokens[qualifiedNominalStart] : undefined;
+  const nominalText = nominalToken ? context.state.input.slice(nominalToken.sourceStart, range.end) : text;
+  let concept = resolveMedicationInstructionConcept(nominalText, context.options);
+  if (!concept && nominalToken && INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(nominalToken))) {
+    const next = context.tokens[qualifiedNominalStart! + 1];
+    if (next) concept = resolveMedicationInstructionConcept(context.state.input.slice(next.sourceStart, range.end), context.options);
   }
+  if (!concept || (nominalToken ? concept.role !== AdviceArgumentRole.MealState :
+      concept.role !== AdviceArgumentRole.Amount && concept.role !== AdviceArgumentRole.Manner)) return undefined;
+  const relation = nominalToken ? resolveAdviceRelationSurface(
+    normalizeTokenLower(context.tokens[qualifiedNominalStart! - 1])) : undefined;
   const codings = medicationInstructionConceptCodings(concept);
   const action = resolveMedicationInstructionAction(predicate, context.options);
   const display = action?.display ?? predicate;
@@ -702,19 +733,21 @@ function parseTypedConceptInstruction(
     predicate: { lemma: predicate, semanticClass: "administration" },
     args: [{
       role: concept.role,
-      text,
+      text: nominalText,
       normalized: concept.display,
       conceptId: concept.code,
+      ...(nominalToken ? { span: { start: nominalToken.sourceStart, end: range.end } } : {}),
       ...(concept.components?.length ? { components: concept.components } : {}),
       coding: codings[0],
       codings,
       i18n: { en: concept.display, ...(concept.i18n ?? {}) }
     }],
+    ...(relation ? { relation } : {}),
     span: { ...range },
     sourceText: text,
     sequenceIndex: 0
   };
-  return {
+  return nominalToken ? { text: realizeInstructionAction(frame, "en") || text, frames: [frame] } : {
     text: `${display} ${concept.display}`,
     i18n,
     coding: codings[0],
@@ -1139,23 +1172,57 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // the complete temporal/conditional construction to its lexical owner.
     const negativeAccompaniment = resolveAdviceRelationSurface(firstBodyLower) === AdviceRelation.Without;
     if (negativeAccompaniment && firstBodyToken) for (const frame of getProceduralFrames(context)) {
+      let selected = frame;
+      let endSource: number | undefined;
+      let attachedMaterial: AdviceFrame["args"][number] | undefined;
       if (frame.relation === AdviceRelation.Without && frame.span.start < firstBodyToken.sourceStart &&
-          firstBodyToken.sourceEnd < frame.span.end && frame.args.some(argument => {
-            if (!argument.conceptId ||
-                (argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.MealState)) return false;
-            const span = actionArgumentSpan(context.state.input, frame, argument);
-            return span && span.end === frame.span.end && firstBodyToken.sourceEnd <= span.start &&
-              !context.state.input.slice(firstBodyToken.sourceEnd, span.start).trim();
-          })) return [];
-      const activity = frame.args.find(argument => argument.role === AdviceArgumentRole.Activity &&
-        argument.relation === AdviceRelation.Without && argument.span &&
-        firstBodyToken.sourceEnd <= argument.span.start &&
-        !context.state.input.slice(firstBodyToken.sourceEnd, argument.span.start).trim());
-      if (!activity?.span) continue;
-      // The selected Activity owns its internal coordination, including unknown
-      // daughters. Do not recover their words as independent commands or advice.
+          firstBodyToken.sourceEnd < frame.span.end) {
+        const nominal = frame.args.find(argument => {
+          if (!argument.conceptId ||
+              (argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.MealState)) return false;
+          const span = actionArgumentSpan(context.state.input, frame, argument);
+          if (!span || firstBodyToken.sourceEnd > span.start ||
+              context.state.input.slice(firstBodyToken.sourceEnd, span.start).trim()) return false;
+          if (span.end === frame.span.end) return true;
+          if (argument.role !== AdviceArgumentRole.MealState) return false;
+          const material = frame.args.find(candidate => candidate.relation === AdviceRelation.With &&
+            (candidate.role === AdviceArgumentRole.Substance || candidate.role === AdviceArgumentRole.Material) &&
+            candidate.conceptId && candidate.span?.end === frame.span.end);
+          if (!material?.span) return false;
+          let boundary = cursor + 1;
+          while (boundary < context.limit && context.tokens[boundary].sourceEnd <= span.end) boundary++;
+          const governor = context.tokens[boundary];
+          if (!governor || governor.sourceStart < span.end ||
+              material.span.start !== context.tokens[boundary + 1]?.sourceStart ||
+              resolveAdviceRelationSurface(normalizeTokenLower(governor)) !== AdviceRelation.With) return false;
+          attachedMaterial = material;
+          return true;
+        });
+        if (nominal) {
+          if (nominal.role !== AdviceArgumentRole.MealState || frame.polarity === AdvicePolarity.Negate ||
+              frame.modality !== undefined ||
+              frameActionDefinition(frame, context.options)?.procedural) return [];
+          // The method and dose of a plain administration are projected
+          // separately. This instruction owns only the selected meal state.
+          const span = { start: firstBodyToken.sourceStart, end: frame.span.end };
+          selected = { ...frame, force: AdviceForce.Instruction,
+            args: attachedMaterial ? [nominal, attachedMaterial] : [nominal], span,
+            sourceText: context.state.input.slice(span.start, span.end) };
+          endSource = span.end;
+        }
+      }
+      if (endSource === undefined) {
+        // A selected Activity owns its internal coordination, including
+        // unknown daughters that cannot introduce independent commands.
+        const activity = frame.args.find(argument => argument.role === AdviceArgumentRole.Activity &&
+          argument.relation === AdviceRelation.Without && argument.span &&
+          firstBodyToken.sourceEnd <= argument.span.start &&
+          !context.state.input.slice(firstBodyToken.sourceEnd, argument.span.start).trim());
+        endSource = activity?.span?.end;
+      }
+      if (endSource === undefined) continue;
       let end = cursor;
-      while (end < context.limit && context.tokens[end].sourceEnd <= activity.span.end) end++;
+      while (end < context.limit && context.tokens[end].sourceEnd <= endSource) end++;
       const tokens = tokensAvailable(context, cursor, end - cursor);
       if (!tokens?.length) return [];
       return [lexicalSign({
@@ -1163,9 +1230,10 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         tokens: [...consumed, ...tokens],
         synsem: {
           head: {}, valence: { instructions: [{
-            text: realizeInstructionAction(frame, "en") || frame.sourceText, frames: [frame],
+            text: attachedMaterial ? selected.sourceText : realizeInstructionAction(selected, "en") || selected.sourceText,
+            frames: [selected],
             evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
-              spans: [{ ...frame.span, text: frame.sourceText }] }]
+              spans: [{ ...selected.span, text: selected.sourceText }] }]
           }] }, cont: { clauseKind: "administration" }
         }, score: 18 + tokens.length
       })];
@@ -1337,9 +1405,16 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // complete governed event or independently selected cadence still ends
       // this body; an ambiguous suffix alone cannot donate medication timing.
       const numericIntervalUnit = mapIntervalUnit(normalizeTokenLower(token));
-      const completeTimeNominal = unresolvedSeparatedBody && unresolvedNumericNominal && scheduleLead &&
-        numericIntervalUnit === undefined &&
-        resolveMedicationInstructionConcept(normalizeTokenLower(token), context.options)?.role === AdviceArgumentRole.Time;
+      const numericEventBoundary = unresolvedSeparatedBody && unresolvedNumericNominal && scheduleLead &&
+        numericIntervalUnit === undefined;
+      const selectedNominal = numericEventBoundary
+        ? resolveMedicationInstructionConcept(normalizeTokenLower(token), context.options) : undefined;
+      // A complete registered event abbreviation can end the opaque numeric
+      // nominal. A caller-selected non-Time meaning or ambiguous one-letter
+      // suffix keeps its ordinary nominal ownership.
+      const completeTimeNominal = numericEventBoundary && (selectedNominal
+        ? selectedNominal.role === AdviceArgumentRole.Time
+        : normalizeTokenLower(token).length > 1 && Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
       const opaqueNumericComplement = unresolvedSeparatedBody && unresolvedNumericNominal && !completeTimeNominal &&
         (Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]) || numericIntervalUnit !== undefined);
       if (!unresolvedCourseBody && !opaqueWordContinuation && !opaqueNumericComplement &&
@@ -1405,8 +1480,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ? { text: realizeInstructionAction(selectedFrame, "en") || text, frames: [selectedFrame],
           evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
             spans: [{ ...selectedFrame.span, text: selectedFrame.sourceText }] }] } : undefined;
+    const qualifiedNominal = context.options?.instructionConceptMap && qualifiedEventAdviceAt(context, bodyStart);
+    const providerNominal = qualifiedNominal?.start === bodyStart && qualifiedNominal.end === cursor
+      ? parseTypedConceptInstruction(text, range, "take", context, bodyStart + 1) : undefined;
     const adviceInstructions = boundedTemporalNominal ? [{ text }] : completeInstructions ?? (selectedInstruction
-      ? [selectedInstruction] : parseInstructionCandidates(text, range));
+      ? [selectedInstruction] : providerNominal ? [providerNominal] : parseInstructionCandidates(text, range));
     const hasCodedAdvice = adviceInstructions.some((instruction) => Boolean(instruction.coding?.code));
     const typedInstruction = boundedTemporalNominal || hasCodedAdvice || selectedInstruction
       ? undefined

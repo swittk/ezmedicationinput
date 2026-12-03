@@ -972,6 +972,30 @@ export function fractionalDoseNumberAt(
 /** One bounded quantity-prefix lexeme shared by scalar and dimensional
  * rules. It identifies source tokens; it does not assign a unit or dose.
  * Duration daughters disable medication scaling so m remains their unit. */
+/** Select the registered comparison prefix before its complete numeric daughter. */
+export function doseComparatorPrefixAt(
+  tokens: readonly LexToken[], start: number, limit: number, lower: string
+): { comparator: "<" | "<=" | ">" | ">=" | "~"; numericIndex: number } | undefined {
+  let comparator = DOSE_COMPARATOR_SYMBOLS[lower];
+  let prefixLength = comparator ? 1 : 0;
+  if (!comparator) for (const candidate of DOSE_COMPARATOR_PREFIXES.get(lower) ?? []) {
+    if (candidate.words.length <= prefixLength || start + candidate.words.length >= limit) continue;
+    if (candidate.words.every((part, index) => {
+      const token = tokens[start + index];
+      return token && (token.canonical ?? token.lower) === part;
+    })) {
+      comparator = candidate.comparator;
+      prefixLength = candidate.words.length;
+    }
+  }
+  if (!comparator) return undefined;
+  let numericIndex = start + prefixLength;
+  // A dotted approximation is one lexical qualifier (e.g. "approx. 5 mg").
+  if (comparator === "~" && tokens[numericIndex]?.kind === LexKind.Separator &&
+      tokens[numericIndex].original === ".") numericIndex++;
+  return numericIndex < limit ? { comparator, numericIndex } : undefined;
+}
+
 export function doseComparatorNumberAt(
   tokens: readonly LexToken[], start: number, limit: number, lower: string, allowMillion = true
 ): { comparator: "<" | "<=" | ">" | ">=" | "~";
@@ -998,23 +1022,9 @@ export function doseComparatorNumberAt(
       numericIndex: million?.numericIndex ?? mixed?.numericIndex ?? fraction?.numericIndex ?? start,
       ...(glued[3] && !compactMillion ? { rawUnit: glued[3] } : {}) };
   }
-  let comparator = DOSE_COMPARATOR_SYMBOLS[lower];
-  let prefixLength = comparator ? 1 : 0;
-  if (!comparator) for (const candidate of DOSE_COMPARATOR_PREFIXES.get(lower) ?? []) {
-    if (candidate.words.length <= prefixLength || start + candidate.words.length >= limit) continue;
-    if (candidate.words.every((part, index) => {
-      const token = tokens[start + index];
-      return token && (token.canonical ?? token.lower) === part;
-    })) {
-      comparator = candidate.comparator;
-      prefixLength = candidate.words.length;
-    }
-  }
-  if (!comparator) return undefined;
-  let numericIndex = start + prefixLength;
-  // A dotted approximation is one lexical qualifier (e.g. "approx. 5 mg").
-  if (comparator === "~" && tokens[numericIndex]?.kind === LexKind.Separator &&
-      tokens[numericIndex].original === ".") numericIndex++;
+  const prefix = doseComparatorPrefixAt(tokens, start, limit, lower);
+  if (!prefix) return undefined;
+  const { comparator, numericIndex } = prefix;
   const token = numericIndex < limit ? tokens[numericIndex] : undefined;
   if (!token) return undefined;
   const word = token.canonical ?? token.lower;

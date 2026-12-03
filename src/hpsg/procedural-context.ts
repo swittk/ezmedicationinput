@@ -120,6 +120,33 @@ function isImmediateTime(context: Pick<HpsgClauseContext, "tokens">, argument: A
     EVENT_TIMING_TOKENS[normalizeTokenLower(token)] === EventTiming.Immediate));
 }
 
+/** An explicitly sequenced undosed administration can select a measured
+ * preparation. Its material quantities and independently named use stay local. */
+export function selectedPreparationAmount(
+  context: Pick<HpsgClauseContext, "tokens" | "options">,
+  frame: AdviceFrame,
+  program: InstructionActionProgram
+): AdviceFrame["args"][number] | undefined {
+  if (frame.polarity === AdvicePolarity.Negate || frame.modality ||
+      frameActionDefinition(frame, context.options)?.semanticClass !== "prepare" ||
+      frame.args.some(argument => argument.role === AdviceArgumentRole.Time)) return undefined;
+  const amount = frame.args.find(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity);
+  if (!amount?.span) return undefined;
+  const index = program.frames.indexOf(frame), use = program.frames[index + 1];
+  if (index < 0 || !use || use.polarity === AdvicePolarity.Negate || use.modality ||
+      !definitionCanRepresentPrimaryAdministration(frameActionDefinition(use, context.options)) ||
+      use.args.some(argument => argument.role !== AdviceArgumentRole.Time &&
+        argument.role !== AdviceArgumentRole.MealState)) return undefined;
+  const bridge = context.tokens.filter(token => frame.span.end <= token.sourceStart && token.sourceEnd <= use.span.start);
+  if (!bridge.some(token => ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(token)) ||
+        coordinationConnectorKind(normalizeTokenLower(token)) === "conjunction") ||
+      bridge.some(token => token.original !== "," &&
+        !ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(token)) &&
+        coordinationConnectorKind(normalizeTokenLower(token)) !== "conjunction") ||
+      program.opaqueSpans?.some(span => frame.span.end < span.end && span.start < use.span.start)) return undefined;
+  return amount;
+}
+
 const PREPARED_USE_CACHE = new WeakMap<AdviceFrame, boolean>();
 
 /** A separate recurrence makes Immediate local to each prepared use. Complete
@@ -155,7 +182,11 @@ export function isPreparedMedicationUse(
 ): boolean {
   if (!frame.args.length || frame.polarity === AdvicePolarity.Negate || frame.modality ||
       frame.args.some(arg => (arg.role !== AdviceArgumentRole.Time &&
-        arg.role !== AdviceArgumentRole.MealState) || !arg.span) ||
+        arg.role !== AdviceArgumentRole.MealState && !(arg.role === AdviceArgumentRole.Activity &&
+          (arg.conceptId || arg.coding?.code) && relationHasGrammarFeature(arg.relation, "activityFallback")) &&
+        !(arg.role === AdviceArgumentRole.Duration && arg.quantity && frame.args.some(activity =>
+          activity.role === AdviceArgumentRole.Activity && activity.relation === arg.relation &&
+          (activity.conceptId || activity.coding?.code) && relationHasGrammarFeature(arg.relation, "activityFallback")))) || !arg.span) ||
       !frame.args.some(arg => isImmediateTime(context, arg)) ||
       !definitionCanRepresentPrimaryAdministration(frameActionDefinition(frame, context.options))) return false;
   const cached = PREPARED_USE_CACHE.get(frame);
@@ -230,8 +261,12 @@ export function proceduralInstructionProgram(
     const next = frames[index];
     if (next.span.start >= end) break;
     const gap = context.state.input.slice(previous.span.end, next.span.start);
+    // A selected shared prohibition is one directive even with disjunctive
+    // coordination. Its fronted condition must cover the complete group.
+    const sharesProhibition = next.polaritySource === "shared" &&
+      next.polarity === AdvicePolarity.Negate && previous.polarity === AdvicePolarity.Negate;
     if (/[.!?;]/u.test(gap) || hasConditionalAdviceBoundary(context, previous.span.end, next.span.start) ||
-        !instructionActionsAreSequenced(context, previous.span.end, next.span.start)) break;
+        !sharesProhibition && !instructionActionsAreSequenced(context, previous.span.end, next.span.start)) break;
     result.push(next);
     previous = next;
   }
@@ -580,6 +615,9 @@ export function sourceRangeAttachmentClass(
   // with the follow-up action, outside the standing administration's schedule.
   if (hasMeasuredFirstAdministrationReference(enclosing)) return "procedure";
   const definition = frameActionDefinition(enclosing, context.options);
+  const preparedAmount = selectedNominal && !definition?.definesDose && selectedPreparationAmount(context, enclosing, program);
+  if (preparedAmount && preparedAmount.span && start <= preparedAmount.span.start &&
+      preparedAmount.span.end <= end) return "administration";
   // This is one selected use of the existing preparation, including its
   // complete local Time argument, rather than a second STAT administration.
   if (isPreparedMedicationUse(context, enclosing, program)) {
@@ -591,7 +629,7 @@ export function sourceRangeAttachmentClass(
     // Only Immediate is local to the prepared use. Each separately selected
     // Time remains an administration event, including coordinated clocks and
     // event daughters that precede or follow the local Immediate argument.
-    if (enclosing.args.some(arg => arg.span && !isImmediateTime(context, arg) &&
+    if (enclosing.args.some(arg => arg.span && arg.role !== AdviceArgumentRole.Duration && !isImmediateTime(context, arg) &&
         start <= arg.span.start && end === arg.span.end) &&
         enclosing.args.every(arg => !arg.span || arg.span.end <= start || arg.span.start >= end ||
           !isImmediateTime(context, arg))) return "administration";

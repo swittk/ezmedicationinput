@@ -2223,7 +2223,7 @@ function administrationToWire(
   if (target === "r6") {
     // A just-compiled clause owns its emitted wording. Carry the same source
     // agreement used by R5 without requiring a graph or a clinical replay hash.
-    const agreedText = a.text !== undefined &&
+    const agreedText = a.text !== undefined && a.provenance?.sourceTextAgreed !== false &&
       (currentSyntax !== undefined || a.provenance?.sourceTextAgreed === true);
     const agreedGraphText = a.provenance?.sourceTextAgreed === true && projectedGraph &&
       !administrationHasAmountFacts(a);

@@ -9,10 +9,10 @@ import {
 } from '../hpsg/constructions';
 import { grammaticalTrailingInstructionScope, hasAdministrationAdjunct } from './grammar';
 import { findUnparsedTokenGroups } from '../parser';
-import { buildInstructionCoverage } from '../instruction-graph';
+import { buildInstructionCoverage, instructionSourceRange } from '../instruction-graph';
 import { relationHasGrammarFeature } from '../relation-terminology';
 import { ParserState } from '../parser-state';
-import { administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
+import { hasRecurringSchedule, administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
 import { AdviceArgumentRole, AdvicePolarity, FhirDayOfWeek, FhirPeriodUnit } from '../types';
 import { clockHourInRange, MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
 import { resolveEventTimingExpression } from '../event-timing-expression';
@@ -23,6 +23,7 @@ import type {
   AdviceFrame,
   CanonicalAdditionalInstructionExpr,
   CanonicalEvidence,
+  CanonicalInstructionGraph,
   CanonicalLexicalCategory,
   CanonicalMethodExpr,
   CanonicalPrnExpr,
@@ -1483,6 +1484,78 @@ function clearPartitionedConditionTarget(
   delete clinical.conditionTarget;
 }
 
+/** The anchored daughter owns the single source tail beginning at its
+ * selected conditional withholding. Keep the standing dose's primary and
+ * preceding preparation, including any typed graph ownership they need. */
+function retainDirectionsBeforeWithholding(clause: CanonicalSigClause): void {
+  const graph = clause.instructionGraph;
+  const clinical = clause.clinicalAdjuncts;
+  if (!graph?.primaryAdministrationSpan || !graph.relations || !clinical?.localRanges?.length ||
+      clinical.condition?.kind !== 'not' || clinical.conditionTarget?.condition) return;
+  let end: number | undefined, withholdingAction: AdviceFrame | undefined;
+  for (const relation of graph.relations) {
+    const span = relation.span;
+    if (!span || !relationHasGrammarFeature(relation.kind, 'conditionScope') ||
+        !clinical.localRanges.some(range => range.start <= span.start && span.end <= range.end)) continue;
+    const action = graph.actions[relation.toActionIndex];
+    if (action?.predicate.semanticClass !== 'withhold-administration') continue;
+    // Separate selected actions can have different target daughters.
+    if (withholdingAction && withholdingAction !== action) return;
+    withholdingAction = action;
+    const start = Math.min(span.start, action.span.start);
+    end = end === undefined ? start : Math.min(end, start);
+  }
+  if (end === undefined || end < graph.primaryAdministrationSpan.end) return;
+  const boundary = end;
+  const firstTail = graph.actions.findIndex(action => action.span.end > boundary);
+  if (firstTail < 0 || graph.actions[firstTail].span.start < boundary) return;
+  const primary = graph.primaryOwnership;
+  if (primary?.administrationActionIndex !== undefined && primary.administrationActionIndex >= firstTail ||
+      primary?.dose && primary.dose.actionIndex >= firstTail) return;
+
+  // The full authored tail still lives in the anchored daughter. Only the
+  // corresponding patient fragments and typed rows stay on this prefix.
+  clause.patientInstruction = directionsBeforeSourceBoundary(graph, clause.patientInstruction, boundary);
+  const instructions = clause.additionalInstructions?.filter(row => row.unresolvedMaximum ||
+    (row.frames?.length ? row.frames.every(frame => frame.span.end <= boundary)
+      : row.evidence?.some(item => item.lexicalCategory === 'instruction' && item.spans.length &&
+        item.spans.every(span => span.end <= boundary)) ||
+        (instructionSourceRange(graph, row.text)?.end ?? Infinity) <= boundary));
+  clause.additionalInstructions = instructions?.length ? instructions : undefined;
+
+  const actions = graph.actions.slice(0, firstTail);
+  const relations = graph.relations.filter(relation => relation.toActionIndex < firstTail &&
+    (relation.fromActionIndex === undefined || relation.fromActionIndex < firstTail) &&
+    (!relation.span || relation.span.end <= boundary));
+  const opaqueSpans = graph.opaqueSpans?.filter(span => span.end <= boundary);
+  if (!actions.length && !opaqueSpans?.length) {
+    delete clause.instructionGraph;
+    return;
+  }
+  graph.actions = actions;
+  graph.relations = relations.length ? relations : undefined;
+  graph.opaqueSpans = opaqueSpans?.length ? opaqueSpans : undefined;
+  graph.connectorSpans = graph.connectorSpans?.filter(span => span.end <= boundary);
+  graph.coverage = buildInstructionCoverage(actions, relations, opaqueSpans ?? []);
+  graph.sourceProjectionVerified = false;
+}
+
+function directionsBeforeSourceBoundary(
+  graph: CanonicalInstructionGraph, text: string | undefined, end: number
+): string | undefined {
+  const exact = instructionSourceRange(graph, text);
+  if (exact && exact.end <= end) return text;
+  if (exact && exact.start < end) return graph.sourceText.slice(exact.start, end).replace(/[\s,;.!?]+$/u, '') || undefined;
+  if (exact || !text) return undefined;
+  // Consecutive selected patient excerpts may have been joined by HPSG.
+  const retained: string[] = [];
+  for (const fragment of text.split('; ')) {
+    const source = instructionSourceRange(graph, fragment);
+    if (source && source.end <= end) retained.push(fragment);
+  }
+  return retained.length ? retained.join('; ') : undefined;
+}
+
 function hasAdministrationAllowance(schedule: CanonicalScheduleExpr): boolean {
   return ADMINISTRATION_ALLOWANCE_FIELDS.some(field => hasSemanticValue(schedule[field]));
 }
@@ -1587,7 +1660,10 @@ function partitionConditionTargetStates(
       delete schedule.timingCode;
       delete selectedSchedule.timingCode;
     }
-    if (index === donorIndex) clearPartitionedConditionTarget(state, owner);
+    if (index === donorIndex) {
+      retainDirectionsBeforeWithholding(state.primaryClause);
+      clearPartitionedConditionTarget(state, owner);
+    }
     states.splice(index + 1, 0, selectedState);
     segments.splice(index + 1, 0, segments[index]);
     if (index <= donorIndex) donorIndex++;
@@ -2103,7 +2179,8 @@ export function applyCoordinatedCadenceScopes(
     const headEllipsis = selected.semantic.construction.operation === 'inherit-administration-head' ||
       headAndCourseEllipsis;
     if (eventEllipsis || headEllipsis) {
-      if (eventEllipsis && relation.kind === 'coordination') {
+      const additive = relation.semanticLicense === 'additive-timing';
+      if (eventEllipsis && !additive && relation.kind === 'coordination') {
         const owner = pass.direction === 'trailing' ? right : left;
         const daughter = pass.direction === 'trailing' ? left : right;
         const ownerSchedule = owner.state.primaryClause.schedule;
@@ -2135,18 +2212,27 @@ export function applyCoordinatedCadenceScopes(
         // A right daughter with its own dose inherits the administration head,
         // never the left daughter's event, offset, dose, or local predicate.
         // A fronted predicate is independently scoped over the selected mother above.
-        const scopedEventFields = eventEllipsis
+        const scopedEventFields = eventEllipsis && !additive
           ? inheritEllipticEventAnchor(
               donor.schedule, recipient.schedule, left.state.tokens, right.state.tokens
             )
           : [];
+        const repeatedSchedule = recipient.schedule;
+        if (additive && repeatedSchedule && !recipient.prn?.enabled &&
+            !hasRecurringSchedule(repeatedSchedule, false) && !repeatedSchedule.timingCode &&
+            !hasCourseDuration(repeatedSchedule) && repeatedSchedule.count === undefined &&
+            repeatedSchedule.countMax === undefined && !hasAdministrationAllowance(repeatedSchedule)) {
+          // The repeat contributes one use without supplying an activity time.
+          repeatedSchedule.count = 1;
+          scopedEventFields.push('count');
+        }
         const copiedFields: string[] = [...scopedEventFields];
         if (donor.method && !hasEvidence(recipient, 'method') &&
             !equalStructuredValues(recipient.method, donor.method)) {
           recipient.method = cloneMethodForRecipient(donor.method, left.start, right.start);
           copiedFields.push('method');
         }
-        if (eventEllipsis && donor.dose && !hasEvidence(recipient, 'dose') &&
+        if (eventEllipsis && donor.dose && (!additive || !recipient.dose) && !hasEvidence(recipient, 'dose') &&
             !equalStructuredValues(recipient.dose, donor.dose)) {
           recipient.dose = cloneStructuredValue(donor.dose);
           copiedFields.push('dose');
@@ -2162,7 +2248,9 @@ export function applyCoordinatedCadenceScopes(
               end: relation.range.end - right.start,
               text: source.slice(relation.range.start, relation.range.end) }],
             scheduleFields: scopedEventFields.length ? scopedEventFields : undefined,
-            note: scopedEventFields.length
+            note: additive
+              ? 'The repeated administration owns its relative timing and can inherit an omitted dose.'
+              : scopedEventFields.length
               ? 'Bare event inherits omitted relative-event relation and offset; explicit right timing remains authoritative.'
               : frontedConditionOrigins?.has(relation.to)
                 ? 'Omitted administration inherits its typed left head; explicit dose, event timing, and daughter-local predicates remain local.'
@@ -2219,7 +2307,7 @@ export function applyCoordinatedCadenceScopes(
       // A timing partition still shares the original administration's trailing
       // calendar and clinical adjuncts. Continue through their existing owner;
       // local event anchors remain protected by the typed group merge below.
-      if (pass.direction !== 'trailing' || !eventEllipsis) continue;
+      if (pass.direction !== 'trailing' || !eventEllipsis || additive) continue;
     }
     const alternative = selected.semantic.construction.operation ===
       'preserve-disjunctive-dosages';

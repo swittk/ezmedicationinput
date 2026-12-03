@@ -2154,6 +2154,24 @@ describe("negative meal accompaniment ownership", () => {
     expect(prn.meta.canonical.clauses[0].prn?.reason?.text).toBe("pain");
     expect(prn.meta.canonical.clauses[0].instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual(["while fasting"]);
   });
+
+  it.each(["ขณะอดอาหาร", "ขณะที่อดอาหาร"])("keeps the whole Thai fasting qualifier %s outside meal timing", phrase => {
+    const source = "ให้รับประทานครั้งละ 1 เม็ด วันละครั้ง " + phrase;
+    const parsed = parsePublicSig(source, { locale: "th" });
+    expect(parsed.meta.canonical.clauses[0].dose).toEqual({ value: 1, unit: "tab" });
+    expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(parsed.fhir[0].timing?.repeat?.when).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax?.instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual([phrase]);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง. " + phrase + ".");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).not.toContain("with meals");
+    }
+    const withMeals = parsePublicSig("รับประทาน 1 เม็ด วันละครั้ง พร้อมอาหาร", { locale: "th" });
+    expect(withMeals.fhir[0].timing?.repeat?.when).toEqual(["C"]);
+  });
 });
 
 
@@ -7406,6 +7424,59 @@ describe("modal antecedents retain their conditional action owner", () => {
 });
 
 describe("qualifiers within one withholding dose nominal", () => {
+  it.each([
+    { breakfast: "after", target: "the dose after breakfast", relation: AdviceRelation.After, thaiTime: "หลังอาหารเช้า", matches: true },
+    { breakfast: "before", target: "the dose before breakfast", relation: AdviceRelation.Before, thaiTime: "ก่อนอาหารเช้า", matches: true },
+    { breakfast: "after", target: "the dose before breakfast", relation: AdviceRelation.Before, thaiTime: "ก่อนอาหารเช้า", matches: false },
+    { breakfast: "before", target: "the dose after breakfast", relation: AdviceRelation.After, thaiTime: "หลังอาหารเช้า", matches: false },
+    { breakfast: "after", target: "the dose after breakfast or after dinner", matches: false },
+    { breakfast: "after", target: "the breakfast dose", matches: true },
+    { breakfast: "before", target: "the breakfast dose", matches: true },
+    { breakfast: "before", target: "the ACM dose", matches: true },
+    { breakfast: "after", target: "the ACM dose", matches: false },
+    { breakfast: "after", target: "the PCM dose", matches: true },
+    { breakfast: "before", target: "the PCM dose", matches: false }
+  ])("keeps $target distinct from the standing dose $breakfast breakfast", ({ breakfast, target, relation, thaiTime, matches }) => {
+    const source = `Take 1 tablet ${breakfast} breakfast and 2 tablets after dinner daily. If dizzy, do not take ${target}.`;
+    const parsed = parsePublicSig(source);
+    const breakfastEvent = breakfast === "before" ? "ACM" : "PCM";
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", eventClock: { [breakfastEvent]: "08:00", PCV: "20:00" } };
+    const dinner = ["2027-01-01T20:00:00+00:00", "2027-01-02T20:00:00+00:00"];
+    const all = ["2027-01-01T08:00:00+00:00", dinner[0], "2027-01-02T08:00:00+00:00", dinner[1]];
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([[breakfastEvent], ["PCV"]]);
+      expect(members.map(member => member.predicate?.kind)).toEqual([matches ? "not" : undefined, undefined]);
+      const warning = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .find(action => action.predicate.lemma === "take" && action.polarity === AdvicePolarity.Negate);
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(english).toContain("do not take " + target);
+      if (relation) {
+        expect(warning?.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Time, relation, text: "breakfast"
+        }));
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain("ห้ามรับประทานขนาดยาที่ให้" + thaiTime);
+      } else if (!matches) expect(warning?.args.some(arg => arg.role === AdviceArgumentRole.Time)).toBe(false);
+      for (const dizzy of [true, false]) {
+        const withheld = matches && dizzy;
+        const opts = { ...query, limit: withheld ? 2 : 4,
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { dizzy }) };
+        expect(nextDueDoses(input, opts)).toEqual(withheld ? dinner : all);
+        expect(calculateTotalUnits({ dosage: input, ...opts, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: withheld ? 4 : 6, unit: "tab" });
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it.each([
     { target: "8 pm evening dose", all: false },
     { target: "evening 8 pm dose", all: false },

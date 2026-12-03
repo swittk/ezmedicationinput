@@ -747,8 +747,21 @@ function administrationHasClinicalFacts(a: CanonicalAdministration, includeMembe
     !!r.activityTiming?.length || !!r.occurrenceCap || !!r.clockWindow || !!r.eventWindow ||
     !!r.startOffset || !!r.endOffset);
 }
-/** Current amount owners and a complete graph of these same directions can
- * own their wording; a head or ancillary advice cannot supply a missing dose. */
+/** A selected primary and separate, fully retained opaque advice can own
+ * default wording without interpreting the unknown advice as a clinical fact. */
+function administrationRetainsOpaqueAdvice(
+  administration: CanonicalAdministration,
+  graph: CanonicalSigClause["instructionGraph"]
+): boolean {
+  const primaryIndex = graph?.primaryOwnership?.administrationActionIndex;
+  const primary = primaryIndex === undefined ? undefined : graph?.actions[primaryIndex];
+  const primaryEnd = primary?.span?.end;
+  if (primaryEnd === undefined || !graph?.opaqueSpans?.length) return false;
+  return graph.opaqueSpans.every(span => span.start >= primaryEnd &&
+    administration.additionalInstructions?.some(instruction => instruction.text === span.text));
+}
+/** Current amount owners and a graph with retained source content can own their
+ * wording; a head or ancillary advice cannot supply a missing dose. */
 function administrationOwnsSourceDirections(
   administration: CanonicalAdministration,
   graph: CanonicalSigClause["instructionGraph"],
@@ -766,7 +779,7 @@ function administrationOwnsSourceDirections(
   // An undurationed rate still requires its authored infusion directions.
   if (sourceText !== undefined && sourceText === administration.text &&
       administration.provenance?.sourceTextAgreed === true &&
-      (!graph || graph.coverage?.complete === true) &&
+      (!graph || graph.coverage?.complete === true || administrationRetainsOpaqueAdvice(administration, graph)) &&
       !administrationHasAmountFacts(administration)) return true;
   if (!graph?.actions.length) return false;
   if (graph.primaryOwnership?.dose !== undefined) return true;

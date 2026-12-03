@@ -1,6 +1,7 @@
 import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
-import { getProceduralActionProgram } from "./hpsg/procedural-context";
+import { getProceduralActionProgram, selectedPreparationAmount } from "./hpsg/procedural-context";
+import { quantityCoveredByDose } from "./instruction-graph-ownership";
 import { findMedicationDateListSpans } from "./date-interpretation";
 import { applyHpsgDefaultConstraints } from "./hpsg/defaults";
 import { buildTranslationPrimitiveElement, mergeI18nRecords } from "./fhir-translations";
@@ -25,6 +26,7 @@ export {
   applySiteCodingAsync
 } from "./site-coding";
 import {
+  AdviceArgumentRole,
   AdviceForce,
   AdvicePolarity,
   BodySiteDefinition,
@@ -440,6 +442,25 @@ function finalizeClause(
     proceduralProgram.frames,
     proceduralProgram.opaqueSpans
   );
+  const graph = clause.instructionGraph;
+  if (graph && clause.dose && !graph.primaryOwnership?.dose) {
+    // Record the Amount selected by this native preparation/use construction.
+    // Saved graphs retain this existing binding without rediscovering old source.
+    const selected = proceduralProgram.frames.map(frame => ({
+      frame, amount: selectedPreparationAmount({ tokens: state.tokens, options }, frame, proceduralProgram)
+    })).filter(selection => selection.amount && quantityCoveredByDose(selection.amount, clause.dose));
+    const amount = selected.length === 1 ? selected[0].amount : undefined;
+    if (amount) {
+      const { frame } = selected[0];
+      const actionIndex = graph.actions.findIndex(action => action.span.start === frame.span.start &&
+        action.span.end === frame.span.end && action.predicate.lemma === frame.predicate.lemma);
+      const argumentIndex = actionIndex < 0 ? -1 : graph.actions[actionIndex].args.findIndex(argument =>
+        argument.role === AdviceArgumentRole.Amount && argument.span?.start === amount.span?.start &&
+        argument.span?.end === amount.span?.end && quantityCoveredByDose(argument, clause.dose));
+      if (argumentIndex >= 0)
+        graph.primaryOwnership = { ...graph.primaryOwnership, dose: { actionIndex, argumentIndex } };
+    }
+  }
   promoteGraphDirectivesToAdditionalInstructions(clause);
 }
 

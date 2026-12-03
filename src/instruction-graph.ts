@@ -902,7 +902,8 @@ function reconcileOpaqueWithSemanticCoverage(
   actions: AdviceFrame[],
   instructions: readonly CanonicalAdditionalInstructionExpr[] | undefined,
   clinicalRanges: readonly TextRange[] | undefined,
-  evidence: CanonicalSigClause["evidence"]
+  evidence: CanonicalSigClause["evidence"],
+  schedule: CanonicalSigClause["schedule"]
 ): CanonicalSourceSpan[] {
   const result: CanonicalSourceSpan[] = [];
   if (!opaqueSpans.length) return result;
@@ -910,6 +911,16 @@ function reconcileOpaqueWithSemanticCoverage(
   // Selected clinical constituents own their exact source too. Their markers
   // must not be recovered again as opaque advice after graph finalization.
   if (clinicalRanges?.length) understood.push(...clinicalRanges);
+  // A selected schedule daughter owns only its exact, still represented
+  // semantic fields. Unresolved advice has no such certificate and stays opaque.
+  if (schedule) for (const item of schedule.evidence ?? []) {
+    if (!item.scheduleFields?.length || !item.scheduleFields.every(field => {
+      const value = schedule[field];
+      return value !== undefined && value !== null && (!Array.isArray(value) || value.length > 0);
+    })) continue;
+    for (const span of item.spans)
+      if (span.end > span.start && span.text === input.slice(span.start, span.end)) understood.push(span);
+  }
   for (const instruction of instructions ?? []) {
     // Selected opaque advice owns source without claiming its contents were
     // understood. Its evidence must not erase the graph's opaque boundary.
@@ -1608,7 +1619,8 @@ export function buildInstructionGraph(
     }
   }
   const reconciledOpaque = reconcileOpaqueWithSemanticCoverage(
-    input, opaqueSpans, actions, clause.additionalInstructions, clause.clinicalAdjuncts?.localRanges, clause.evidence);
+    input, opaqueSpans, actions, clause.additionalInstructions, clause.clinicalAdjuncts?.localRanges,
+    clause.evidence, clause.schedule);
   const connectorSpans = selectedConnectorRanges(input, clause.evidence).filter(span => opaqueTextIsMeaningful(span.text));
   const graph: CanonicalInstructionGraph = {
     actions,
@@ -2023,8 +2035,13 @@ const DEFAULT_ACTION_REALIZER = (
       relationHasSemanticClass(selectedActivityRelation, "accompaniment"))
     ? localizeAdviceRelation(selectedActivityRelation, c.locale) ?? selectedActivityRelation
     : undefined;
+  const durationArgument = c.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration);
+  const activityOffset = c.activity && c.selectedActivity && c.duration && durationArgument?.quantity &&
+    durationArgument.relation === selectedActivityRelation &&
+    (selectedActivityRelation === AdviceRelation.Before || selectedActivityRelation === AdviceRelation.After)
+      ? c.duration : undefined;
   const activityPhrase = c.activity && (activityRelation || !selectedActivityRelation)
-    ? joinLocalizedTokens(c.locale, [activityRelation, c.activity])
+    ? joinLocalizedTokens(c.locale, [activityOffset, activityRelation, c.activity])
     : undefined;
   const siteArgument = objectArg?.role === AdviceArgumentRole.Site ? objectArg
     : c.site ? c.frame.args.find(arg => arg.role === AdviceArgumentRole.Site) : undefined;
@@ -2051,7 +2068,7 @@ const DEFAULT_ACTION_REALIZER = (
   }
 
   if (!selectedActivityRelation) text = appendLocale(text, activityPhrase);
-  text = appendDuration(text, c.duration);
+  if (!activityOffset) text = appendDuration(text, c.duration);
   text = appendLocale(text, realizeTimeArgument(c));
   text = appendLocale(text, defaultActionAccompaniment(c, relationTargetArg));
   if (selected.additionalAccompaniments) for (const arg of selected.additionalAccompaniments)
@@ -2672,7 +2689,7 @@ export function attachInstructionGraphPrimaryConditions(
 
 /** Associate selected advice with current typed action occurrences; no display coverage is inferred. */
 export function instructionGraphAdviceAssociation(
-  graph: { actions: readonly AdviceFrame[] },
+  graph: { actions: readonly AdviceFrame[]; relations?: CanonicalInstructionGraph["relations"] },
   instruction: CanonicalAdditionalInstructionExpr,
   includeRepresentation = false
 ): { actionIndices: number[]; representedActionIndices: number[]; codingProved: boolean } {
@@ -2691,8 +2708,16 @@ export function instructionGraphAdviceAssociation(
       instruction.coding.code, firstFrame.sourceText, firstFrame.span) : undefined;
   const onlyCodedTemplate = templateFrames && equalStructuredValues(instruction.frames, templateFrames);
   if (!actionIndices.length && (!instruction.frames?.length || onlyCodedTemplate) && instruction.coding?.code) {
-    actionIndices = composedCodedAdviceActions(graph.actions, instruction.coding)
-      .map(frame => graph.actions.indexOf(frame));
+    let supporting = composedCodedAdviceActions(graph.actions, instruction.coding);
+    if (!supporting.length && !graph.relations?.length &&
+        !composedAdviceCodingDefinition(instruction.coding.system ?? SNOMED_SYSTEM, instruction.coding.code)) {
+      // Exact lexical advice also has a complete registered template. Only a
+      // whole match without independent graph relations can associate current
+      // occurrences; partial arguments or caller wording remain independent.
+      const represented = adviceTemplateRepresentedActions(graph.actions, instruction.coding);
+      if (represented.length === graph.actions.length) supporting = represented;
+    }
+    actionIndices = supporting.map(frame => graph.actions.indexOf(frame));
     codingProved = actionIndices.length > 0;
   }
   // Association may license a richer graph realization. Only standard materialization

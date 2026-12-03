@@ -307,14 +307,18 @@ export function administrationFromClause(
   };
   if (clause.site?.spatialRelation) administration.siteSpatialRelation = clause.site.spatialRelation;
   // Complete native wording can be owned without a dose or action graph.
-  // Only the producer can identify its default output; custom wording and
-  // opaque source tails still need their independent authored directions.
+  // Only the producer can identify its default output. A partial graph may
+  // retain opaque advice separately, but cannot own custom formatter wording.
   // Recognized maxima already own their full text through typed safety.
   if (text !== undefined && (unresolvedLimits !== undefined ||
       (clause.instructionGraph?.actions.length ||
         nativeDefaultText && !clause.instructionGraph && !clause.leftovers.length) &&
       !administrationHasAmountFacts(administration)))
-    administration.provenance = { format: "syntax", data: {}, sourceTextAgreed: true };
+    administration.provenance = {
+      format: "syntax", data: {},
+      sourceTextAgreed: nativeDefaultText || unresolvedLimits !== undefined ||
+        clause.instructionGraph?.coverage?.complete === true
+    };
   const carrier = clause.clinicalQuantity?.carrierVolume;
   if (carrier) {
     administration.carrierVolume = { ...carrier };

@@ -17,6 +17,16 @@ import {
 
 export const MEDICATION_INSTRUCTION_ACTION_SYSTEM = source.system;
 
+/** A registered Repeat operation on an administration head licenses an
+ * additional use when the grammar supplies a compatible antecedent. */
+export function isRepeatedAdministrationAction(
+  definition: MedicationInstructionActionDefinition | undefined
+): boolean {
+  return Boolean(definition?.primaryAdministrationHead && definition.semanticComponents?.some(component =>
+    component.role === "operation" && component.coding.system === "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl" &&
+      component.coding.code === "C47886"));
+}
+
 /** Lexical candidate capability only. The selected HPSG target/argument must
  * still prove medication withholding; a physical object or ordinary drinking
  * warning cannot become a clinical guard from this preliminary head test. */
@@ -184,6 +194,17 @@ export function normalizeActionSurface(value: string): string {
     .toLowerCase()
     .replace(/[{}\s]+/g, " ")
     .trim();
+}
+
+/** These declared aliases denote an activity without licensing its imperative. */
+export function isMedicationInstructionActivityOnlyAlias(
+  definition: MedicationInstructionActionDefinition,
+  surface: string
+): boolean {
+  if (!definition.activityAliases?.length) return false;
+  const alias = normalizeActionSurface(surface);
+  return definition.activityAliases.indexOf(alias) >= 0 &&
+    (definition.dualUseActivityAliases?.indexOf(alias) ?? -1) < 0;
 }
 
 function cloneCoding(coding: FhirCoding | undefined): FhirCoding | undefined {

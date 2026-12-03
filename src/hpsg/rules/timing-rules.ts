@@ -78,7 +78,7 @@ import {
   EVENT_OFFSET_ARTICLES,
   EVENT_OFFSET_FRACTIONS,
   EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES,
-  DOSE_COMPARATOR_PREFIXES, DOSE_COMPARATOR_SYMBOLS,
+  DOSE_COMPARATOR_PREFIXES, DOSE_COMPARATOR_SYMBOLS, doseComparatorPrefixAt,
   EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES,
   EVENT_PREPOSITIONS,
   TIMING_ANAPHORA_PHRASES,
@@ -133,7 +133,7 @@ import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, lexicalSign } from "../
 import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, isConditionalAdviceFrame } from "../procedural-context";
 import { listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { combineSignFeatureStructures } from "../feature-structure";
-import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { getDoseUnitKind, normalizeUnit } from "../../unit-lexicon";
 import { resolveActionRelationSurface, resolveAdviceRelationSurface } from "../../relation-terminology";
 import lexicalClasses from "../lexical-classes.json";
@@ -1703,17 +1703,25 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
   }
   if (!EVENT_TIMING_TOKENS[lower]) return undefined;
   const nominal = resolveCompoundAdviceNominalEndingAt(context.tokens, index + 1);
-  if (nominal?.argument.role !== AdviceArgumentRole.MealState) return undefined;
-  let start = nominal.start - 1;
-  if (context.tokens[start] && INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(context.tokens[start]))) start--;
-  const relation = context.tokens[start];
-  if (!relation || !(mealRelationFromToken(normalizeTokenLower(relation)) ||
-      resolveAdviceRelationSurface(normalizeTokenLower(relation)) === AdviceRelation.Without) ||
-      qualifiedMealStateNominalEnd(context.tokens, start + 1, context.options, context.state.input) !== index + 1)
-    return undefined;
-  for (let cursor = start; cursor <= index; cursor++)
-    if (context.state.consumed.has(context.tokens[cursor].index)) return undefined;
-  return { start, end: index + 1 };
+  let first = nominal?.argument.role === AdviceArgumentRole.MealState ? nominal.start : undefined;
+  if (context.options?.instructionConceptMap) {
+    const providerStart = Math.max(0, index + 1 -
+      medicationInstructionConceptSpanLimit(lower, context.options, "end"));
+    first = Math.min(first ?? index, providerStart);
+  }
+  if (first === undefined) return undefined;
+  // A provider compound has the same bounded ending lookup as a stock nominal.
+  // The exact forward owner still decides role and caller precedence.
+  for (let start = index - 1; start >= Math.max(0, first - 2); start--) {
+    const relation = normalizeTokenLower(context.tokens[start]);
+    if (!(mealRelationFromToken(relation) || resolveAdviceRelationSurface(relation) === AdviceRelation.Without) ||
+        qualifiedMealStateNominalEnd(context.tokens, start + 1, context.options, context.state.input) !== index + 1)
+      continue;
+    for (let cursor = start; cursor <= index; cursor++)
+      if (context.state.consumed.has(context.tokens[cursor].index)) return undefined;
+    return { start, end: index + 1 };
+  }
+  return undefined;
 }
 
 const BASE_MEAL_EVENTS = new Set<EventTiming>([
@@ -1854,14 +1862,14 @@ function daypartMealRelationSign(
 }
 
 function eventExpressionPartsAt(
-  context: HpsgClauseContext,
+  context: QuantityLexicalContext,
   start: number
 ): { parts: string[]; members: Token[] } {
   const parts: string[] = [];
   const members: Token[] = [];
   for (let offset = 0; offset < MAX_EVENT_TIMING_EXPRESSION_PARTS; offset += 1) {
     const member = context.tokens[start + offset];
-    if (!member || context.state.consumed.has(member.index)) break;
+    if (!member || !quantityTokenAvailable(context, start + offset)) break;
     members.push(member);
     parts.push(normalizeTokenLower(member));
   }
@@ -1880,8 +1888,8 @@ interface CoordinatedRelatedEvents {
  * nominal head (`อาหารเช้า กลางวัน และเย็น`). Both are the same typed list;
  * disjunction remains outside this conjunctive construction.
  */
-function coordinatedRelatedEventsAt(
-  context: HpsgClauseContext,
+export function coordinatedRelatedEventsAt(
+  context: QuantityLexicalContext,
   start: number,
   relation: "before" | "after" | "with",
   measuredOffset = false
@@ -1899,12 +1907,12 @@ function coordinatedRelatedEventsAt(
   let inheritedRelation = relation;
   let cursor = start + firstResolved.length;
 
-  while (cursor < context.limit) {
+  while (cursor < (context.limit ?? context.tokens.length)) {
     const connectors: Token[] = [];
     let tailStart = cursor;
     const separator = context.tokens[tailStart];
     const separatorLower = separator ? normalizeTokenLower(separator) : "";
-    if (separator && !context.state.consumed.has(separator.index) &&
+    if (separator && !context.state?.consumed.has(separator.index) &&
         (LIST_SEPARATORS.has(separatorLower) ||
          isCompactDaypartListSeparator(separator, members[members.length - 1], context.tokens[tailStart + 1]))) {
       if (coordinationConnectorKind(separatorLower) === "disjunction") break;
@@ -1915,7 +1923,7 @@ function coordinatedRelatedEventsAt(
         ? normalizeTokenLower(followingConnector)
         : "";
       if (separator.original === "," && followingConnector &&
-          !context.state.consumed.has(followingConnector.index) &&
+          !context.state?.consumed.has(followingConnector.index) &&
           coordinationConnectorKind(followingLower) === "conjunction") {
         connectors.push(followingConnector);
         tailStart += 1;
@@ -2004,13 +2012,14 @@ function eventOffsetLeadLength(
   return 0;
 }
 
+const EVENT_OFFSET_BOUND_COMPARATORS = new Set([">=", "<=", ">", "<"]);
 const EVENT_OFFSET_BOUND_LEADS = new Set([
   ...EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES.map((sequence) => sequence[0]),
   ...EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES.map((sequence) => sequence[0]),
   ...Array.from(DOSE_COMPARATOR_PREFIXES, ([lead, meanings]) =>
-    meanings.some(meaning => meaning.comparator === ">=" || meaning.comparator === "<=") ? lead : undefined),
+    meanings.some(meaning => EVENT_OFFSET_BOUND_COMPARATORS.has(meaning.comparator)) ? lead : undefined),
   ...Object.keys(DOSE_COMPARATOR_SYMBOLS).filter(lead =>
-    DOSE_COMPARATOR_SYMBOLS[lead] === ">=" || DOSE_COMPARATOR_SYMBOLS[lead] === "<=")
+    EVENT_OFFSET_BOUND_COMPARATORS.has(DOSE_COMPARATOR_SYMBOLS[lead]))
 ].filter((value): value is string => Boolean(value)));
 
 function eventOffsetMinutes(value: number, unit: FhirPeriodUnit): number | undefined {
@@ -2035,7 +2044,10 @@ type EventOffsetQuantity = {
   unit: FhirPeriodUnit;
   bound: "minimum" | "maximum" | undefined;
   next: number;
-} & ({ ranged?: false; minutes: number } | { ranged: true; minutes?: never });
+  comparator?: NonNullable<ReturnType<typeof clinicalDurationAt>>["comparator"];
+  ranged?: boolean;
+  minutes?: number;
+};
 
 export function eventOffsetQuantityAt(
   context: QuantityLexicalContext,
@@ -2048,13 +2060,17 @@ export function eventOffsetQuantityAt(
     (first.kind === LexKind.Number && first.value !== undefined) || first.kind === LexKind.NumberRange ||
     FREQUENCY_NUMBER_WORDS[firstLower] !== undefined || EVENT_OFFSET_FRACTIONS.has(firstLower);
   if (!canStartWithValue && !EVENT_OFFSET_BOUND_LEADS.has(firstLower)) return undefined;
-  // Inclusive quantity bounds select the same duration daughter here as in
-  // other clinical quantities. Only their existing minimum/maximum semantics
-  // are executable; range and other qualifier policies remain unchanged.
+  // The shared duration owns the complete comparison. Inclusive scalar bounds
+  // retain their existing execution; strict bounds and ranges remain authored
+  // adjuncts without a fabricated exact minute offset.
   const qualified = !canStartWithValue ? clinicalDurationAt(context, start, true) : undefined;
-  if (qualified && (qualified.comparator === ">=" || qualified.comparator === "<=")) {
+  if (qualified?.comparator && EVENT_OFFSET_BOUND_COMPARATORS.has(qualified.comparator)) {
     for (let index = start + 1; index < qualified.end; index++)
       if (!quantityTokenAvailable(context, index)) return undefined;
+    if (qualified.comparator === ">" || qualified.comparator === "<") return {
+      value: qualified.value, unit: qualified.unit, comparator: qualified.comparator,
+      bound: undefined, next: qualified.end
+    };
     const minutes = eventOffsetMinutes(qualified.value, qualified.unit);
     if (minutes === undefined) return undefined;
     return { value: qualified.value, unit: qualified.unit, minutes,
@@ -2065,7 +2081,11 @@ export function eventOffsetQuantityAt(
   const maximumLead = minimumLead
     ? 0
     : eventOffsetLeadLength(context, start, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES);
-  const cursor = start + (minimumLead || maximumLead);
+  const comparison = !canStartWithValue
+    ? doseComparatorPrefixAt(context.tokens, start, context.limit ?? context.tokens.length, firstLower) : undefined;
+  const cursor = comparison?.numericIndex ?? start + (minimumLead || maximumLead);
+  for (let index = start + 1; index < cursor; index++)
+    if (!quantityTokenAvailable(context, index)) return undefined;
   const valueToken = context.tokens[cursor];
   if (!valueToken || !quantityTokenAvailable(context, cursor)) return undefined;
   // The existing complete duration range owns its source. A bound on a range
@@ -2073,7 +2093,9 @@ export function eventOffsetQuantityAt(
   const ranged = clinicalDurationAt(context, cursor, true);
   if (ranged?.range) return {
     value: ranged.value, unit: ranged.unit, ranged: true,
-    bound: minimumLead ? "minimum" : maximumLead ? "maximum" : undefined, next: ranged.end
+    comparator: comparison?.comparator,
+    bound: comparison?.comparator === ">=" || minimumLead ? "minimum"
+      : comparison?.comparator === "<=" || maximumLead ? "maximum" : undefined, next: ranged.end
   };
   const value = valueToken.kind === LexKind.Number && valueToken.value !== undefined
     ? valueToken.value
@@ -2166,8 +2188,9 @@ export function quantityFirstActivityTimingRule(): HpsgLexicalRule<HpsgClauseCon
       return opaque ? [authoredEventOffset(context, opaque, "hpsg.lex.instruction.eventOffset.opaque")] : [];
     }
     const tokens = [...context.tokens.slice(start, quantity.next), ...window.tokens];
-    if (quantity.ranged || !window.definition) return [authoredEventOffset(context, tokens,
-      quantity.ranged ? "hpsg.lex.instruction.eventOffsetRange" : "hpsg.lex.instruction.eventOffset.activity")];
+    if (quantity.minutes === undefined || !window.definition) return [authoredEventOffset(context, tokens,
+      quantity.ranged ? "hpsg.lex.instruction.eventOffsetRange" : quantity.minutes === undefined
+        ? "hpsg.lex.instruction.eventOffset.comparison" : "hpsg.lex.instruction.eventOffset.activity")];
     const activityKey = window.definition.activity;
     const relation = window.definition?.relation;
     if (!activityKey || !relation) return [];
@@ -2293,7 +2316,8 @@ export function quantityFirstEventOffsetRule(): HpsgLexicalRule<HpsgClauseContex
       relationToken,
       ...eventTokens
     ];
-    if (quantity.ranged) return [authoredEventOffset(context, tokens)];
+    if (quantity.minutes === undefined) return [authoredEventOffset(context, tokens,
+      quantity.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison")];
     const { minutes, bound } = quantity;
     const schedule = bound === "minimum"
       ? { when: timings, offsetMin: minutes }
@@ -2363,7 +2387,8 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
       ...eventTokens,
       ...context.tokens.slice(offsetStart, quantity.next)
     ];
-    if (quantity.ranged) return [authoredEventOffset(context, tokens)];
+    if (quantity.minutes === undefined) return [authoredEventOffset(context, tokens,
+      quantity.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison")];
     const { minutes } = quantity;
     const schedule = bound === "minimum"
       ? { when: timings, offsetMin: minutes }
@@ -3432,6 +3457,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
 
     const timeOfDay: string[] = [];
+    let pendingSeparator: Token | undefined;
     while (cursor < context.limit) {
       const token = context.tokens[cursor];
       // Complete medication quantities own their numeric daughters, even after
@@ -3445,6 +3471,9 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!parsed) {
         break;
       }
+      // A separator belongs to the list only with its next complete clock.
+      // Keep an Oxford comma before AND outside the preceding clock daughter.
+      if (pendingSeparator) consumed.push(pendingSeparator);
       consumed.push(...parsed.tokens);
       timeOfDay.push(parsed.value);
       cursor += parsed.tokens.length;
@@ -3456,7 +3485,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!isClockListSeparator(separatorLower)) {
         break;
       }
-      consumed.push(separator);
+      pendingSeparator = separator;
       cursor += 1;
     }
 

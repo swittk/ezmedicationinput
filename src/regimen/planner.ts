@@ -38,7 +38,8 @@ import type { HpsgSigSegment } from '../hpsg/segmenter';
 import type { BoundaryPlan, BoundarySite, CoordinationConnectorKind, PlannerOptions, PlannerMetrics, PlanningInput, Proposal, ProbeSummary, Range, StructuralClaim } from '../hpsg/signature';
 import { frameActionDefinition, isMedicationAdministrationAdvice, instructionGraphPreparationOwnsDose } from '../instruction-graph';
 import { primaryDoseAmountOwner, amountSharesMeasuredAccompaniment } from '../instruction-graph-ownership';
-import { getMedicationInstructionAction, resolveMedicationInstructionAction, isMedicationWithholdingHeadCandidate } from '../instruction-action-terminology';
+import { getMedicationInstructionAction, resolveMedicationInstructionAction, isMedicationWithholdingHeadCandidate,
+  isRepeatedAdministrationAction, resolveMedicationInstructionActionForMethod } from '../instruction-action-terminology';
 import { resolveActionRelationSurface } from '../relation-terminology';
 import { parseAdditionalInstructions } from '../advice';
 import { grammaticalProposals, arbitrate, hasAdministrationAdjunct, canReceivePostposedOnset, hasContinuingRelativePhase } from './grammar';
@@ -1431,6 +1432,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           rightTargetCue: targetCue(rightStart, end),
           get left() { return leftValue ?? (leftValue = evidence.probe(start, site.start)); },
           get right() { return rightValue ?? (rightValue = evidence.probe(rightStart, end)); },
+          get rightRepeatsAdministration() {
+            const right = rightValue ??= evidence.probe(rightStart, end);
+            return isRepeatedAdministrationAction(resolveMedicationInstructionActionForMethod(right.clause.method, options));
+          },
           get rightHasProcedure() {
             // A registered administration head (inhale, nebulize, take, etc.)
             // is an ACTION too, but is NOT a nondose procedure. Marking any

@@ -4070,7 +4070,9 @@ describe("round65 preparation and application sites", () => {
     expect(standalone.meta.canonical.clauses[0].method?.text).toBe("Rinse");
     expect(standalone.meta.canonical.clauses[0].site?.text).toBe("skin");
     const shared = parsePublicSig("wash affected area then apply thin layer bid");
-    expect(shared.longText).toBe("Wash affected area; then apply a thin layer twice daily to the affected area.");
+    expect(shared.longText).toBe("Wash the affected area; then apply a thin layer twice daily to the affected area.");
+    expect(shared.meta.canonical.clauses[0].site?.text).toBe("affected area");
+    expect(shared.meta.canonical.clauses[0].schedule?.frequency).toBe(2);
   });
 });
 

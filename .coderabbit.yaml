@@ -7,6 +7,27 @@ reviews:
   profile: "chill"
   request_changes_workflow: false
   path_filters:
+    - "!test/selected-schedule-source-coverage.spec.ts"
+    - "!test/contextual-calendar-withholding.spec.ts"
+    - "!test/explicit-ocular-hold-target.spec.ts"
+    - "!test/weird-clinician-instructions.spec.ts"
+    - "!test/real-world-torture.spec.ts"
+    - "!test/real-world-torture-cases.json"
+    - "!test/qualified-meal-boundaries.spec.ts"
+    - "!test/prepared-activity-offset.spec.ts"
+    - "!test/qualified-offset-source-ownership.spec.ts"
+    - "!test/iv-runtime-course-ownership.spec.ts"
+    - "!test/prepared-offset-ownership.spec.ts"
+    - "!test/provider-clinician-object.spec.ts"
+    - "!test/current-opaque-native-coverage.spec.ts"
+    - "!test/thai-quantity-constituents.spec.ts"
+    - "!test/phase-target-linker.spec.ts"
+    - "!test/fronted-temporal-ownership.spec.ts"
+    - "!test/conditional-administration-order.spec.ts"
+    - "!test/qualified-patch-dose.spec.ts"
+    - "!test/prepared-use-boundaries.spec.ts"
+    - "!test/preparation-amount-ownership.spec.ts"
+    - "!test/opaque-numeric-event-boundary.spec.ts"
     - "!test/generated-warning-current-coverage.spec.ts"
     - "!test/selected-ocular-abbreviation.spec.ts"
     - "!test/positive-procedural-complements.spec.ts"
@@ -189,7 +210,3 @@ reviews:
 knowledge_base:
   code_guidelines:
     enabled: false
-    - "!test/fronted-temporal-ownership.spec.ts"
-    - "!test/conditional-administration-order.spec.ts"
-    - "!test/qualified-patch-dose.spec.ts"
-    - "!test/prepared-use-boundaries.spec.ts"

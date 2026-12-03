@@ -125,10 +125,23 @@ describe("Thai clinician free-text parsing", () => {
     expect(result.fhir.additionalInstruction?.map((item) => item.text)).toContain(
       "ห้ามสวนล้างช่องคลอด"
     );
-    expect(result.fhir.patientInstruction).toBe(
+    const preparation =
       "เขย่าขวดก่อนใช้; เทผลิตภัณฑ์ลงฝ่ามือ 1-2 มิลลิลิตร; " +
-      "ผสมน้ำเล็กน้อยถูให้เกิดฟอง ทำความสะอาดบริเวณภายนอกจุดซ่อนเร้น จากนั้นล้างด้วยน้ำสะอาด"
-    );
+      "ผสมน้ำเล็กน้อยถูให้เกิดฟอง ทำความสะอาดบริเวณภายนอกจุดซ่อนเร้น จากนั้นล้างด้วยน้ำสะอาด";
+    expect(result.fhir.patientInstruction).toBe(preparation);
+    for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
+      JSON.parse(JSON.stringify(result.dosageDetails))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.patientInstruction).toBe(preparation);
+      const actions = member.syntax?.instructionGraph?.actions ?? [];
+      expect(actions.map(action => action.predicate.lemma))
+        .toEqual(["shake", "pour", "mix", "rub", "clean", "rinse", "douche"]);
+      expect(actions[1].sourceText).toBe("เทผลิตภัณฑ์ลงฝ่ามือ 1-2 มิลลิลิตร");
+      expect(actions[1].args).toContainEqual(expect.objectContaining({
+        role: "amount", quantity: { range: { low: 1, high: 2 }, unit: "mL" }
+      }));
+      expect(actions[2].sourceText).toBe("ผสมน้ำเล็กน้อย");
+    }
     expect(result.meta.leftoverText).toBeUndefined();
     expect(lintSig(COMPLEX_THAI_SIG, { locale: "th" }).issues).toEqual([]);
   });

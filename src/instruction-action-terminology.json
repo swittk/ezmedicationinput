@@ -231,6 +231,7 @@
         "ผสม"
       ],
       "procedural": true,
+      "acceptsAmount": true,
       "externalCodings": [
         {
           "system": "http://snomed.info/sct",

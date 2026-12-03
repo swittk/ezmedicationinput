@@ -73,6 +73,7 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
       ...features,
       operators: features.operators.map(entry => ({ ...entry, pattern: singleConditionMatch(entry.pattern) })),
       stateLeads: features.stateLeads.map(singleConditionMatch),
+      activityConcernLead: features.activityConcernLead && singleConditionMatch(features.activityConcernLead),
       activityConcernTail: features.activityConcernTail && singleConditionMatch(features.activityConcernTail),
       boundaries: {
         frontedLead: singleConditionMatch(features.boundaries.frontedLead),
@@ -297,7 +298,10 @@ const EN_MODALITY: Partial<Record<AdviceModality, string>> = {
 
 const EN_ADAPTER: AdviceLocaleAdapter = {
   locale: "en",
-  medicationConditions: STOCK_MEDICATION_CONDITIONS,
+  medicationConditions: {
+    ...STOCK_MEDICATION_CONDITIONS,
+    activityConcernLead: /^(?:(?:you\s+)?have\s+|having\s+)?(?:trouble|difficulty)\s+(?:with\s+)?/iu
+  },
   referentIdentity: text => text.replace(/^(?:the|an?|some)\s+/u, ""),
   siteCoordination(text) {
     const match = text.match(/^(.+?)\s+(and|or)\s+(.+)$/iu);

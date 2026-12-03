@@ -1063,9 +1063,10 @@ export function composedAdviceCodingDefinition(
 
 /** Retain the selected occurrences whose complete qualifiers are represented by
  * the coding template. One unrepresented member does not invalidate its siblings;
- * source locations and registered lexical enrichment are not additional meaning. */
+ * source locations and registered lexical enrichment are not additional meaning.
+ * Association without a selected locale must retain every supplied predicate label. */
 export function adviceTemplateRepresentedActions(
-  frames: readonly AdviceFrame[], coding: Pick<FhirCoding, "system" | "code">, locale: string
+  frames: readonly AdviceFrame[], coding: Pick<FhirCoding, "system" | "code">, locale?: string
 ): AdviceFrame[] {
   const rule = coding.code && findRuleByCoding(coding.system ?? SNOMED_SYSTEM, coding.code);
   if (!rule || frames.length !== rule.frames.length) return [];
@@ -1073,7 +1074,7 @@ export function adviceTemplateRepresentedActions(
   const represented: AdviceFrame[] = [];
   for (const frame of frames) {
     if (frame.predicate.semanticComponents?.length) continue;
-    const selectedLabel = localizedValue(frame.predicate.i18n, locale);
+    const selectedLabel = locale === undefined ? undefined : localizedValue(frame.predicate.i18n, locale);
     const index = remaining.findIndex(template =>
       frame.predicate.lemma === template.predicate.lemma &&
       frame.predicate.semanticClass === template.predicate.semanticClass &&
@@ -1083,7 +1084,8 @@ export function adviceTemplateRepresentedActions(
       (frame.predicate.realizer === undefined || frame.predicate.realizer === template.predicate.realizer) &&
       (frame.predicate.realizerConfig === undefined || equalStructuredValues(frame.predicate.realizerConfig, template.predicate.realizerConfig)) &&
       preservesAdviceCodings(frame.predicate.codings, template.predicate.codings) &&
-      (selectedLabel === undefined || selectedLabel === localizedValue(template.predicate.i18n, locale)) &&
+      (locale === undefined ? preservesAdviceTranslations(frame.predicate.i18n, template.predicate.i18n)
+        : selectedLabel === undefined || selectedLabel === localizedValue(template.predicate.i18n, locale)) &&
       correspondingAdviceArguments(template.args, frame.args, (expected, actual) => {
         const literal = expected.normalized;
         if (actual.text !== expected.text && normalizeAdditionalInstructionKey(actual.text) !== literal ||

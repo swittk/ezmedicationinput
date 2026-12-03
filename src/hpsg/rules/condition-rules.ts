@@ -1,3 +1,4 @@
+import { hasPrecedingMedicationAmount } from "../quantity-lexicon";
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -23,7 +24,7 @@ import {
 } from "../../relation-terminology";
 import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, conditionalAdviceProgramAt, isConditionalAdviceFrame, hasConditionalAdviceBoundary, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
-import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS } from "../lexical-classes";
+import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { weekdayNominalAt, cadenceFirstFrequencyRule, compactIntervalRule, separatedIntervalRule, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum } from "./timing-rules";
@@ -402,6 +403,21 @@ function withholdsMedicationAdministration(
   if (!frame.args.length || frame.args.every(argument =>
       argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration ||
       argument.role === AdviceArgumentRole.Site && Boolean(argument.coding?.code))) {
+    // A complete calendar can select the already authored medication amount
+    // for an elliptical avoidance head. No physical or unresolved nominal,
+    // standalone calendar, or independent clause supplies that proof.
+    if (effect === "withhold-selected-dose" && frame.args.length && frame.args.every(argument => {
+      if (argument.role !== AdviceArgumentRole.Time) return false;
+      const span = actionArgumentSpan(context.state.input, frame, argument);
+      const tokens = span ? context.tokens.filter(token =>
+        span.start <= token.sourceStart && token.sourceEnd <= span.end) : [];
+      const calendar = weekdayNominalAt({ tokens, options: context.options }, 0);
+      return calendar && !calendar.alternative && calendar.end === tokens.length;
+    })) {
+      const head = context.tokens.findIndex(token => token.sourceStart === frame.span.start);
+      if (head > 0 && hasPrecedingMedicationAmount({ tokens: context.tokens, options: context.options, limit: head }, head))
+        return true;
+    }
     return effect === "withhold" && (!prohibitedAdministration ||
       action?.semanticClass === "administration" || action?.primaryAdministrationHead === true);
   }
@@ -461,6 +477,11 @@ function withholdsMedicationAdministration(
  * to the same typed dose-slot family. Thus BREAKFAST can select a BEFORE
  * BREAKFAST administration just as MORNING can, without rewriting either
  * surface form or widening ordinary food objects into medication doses. */
+const directionalMealEvents = new Set<EventTiming>();
+for (const relations of MEAL_TIMING_BY_RELATION.values()) {
+  for (const [meal, qualified] of relations) if (meal !== qualified) directionalMealEvents.add(qualified);
+}
+
 function doseTargetEventFamily(event: EventTiming): readonly EventTiming[] {
   const direct = DOSE_TARGET_EVENT_MEMBERS.get(event);
   if (direct) return direct;
@@ -584,8 +605,15 @@ function withholdingDoseTarget(
       if (!event) continue;
       if (!selector) selectors.push(selector = {});
       for (let offset = 0; offset < event.length; offset++) qualifierTokens.add(index + offset);
-      const members = doseTargetEventFamily(event.timing);
-      const clockRange = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event.timing);
+      // The lexical governor may sit just outside the Time nominal's span.
+      // Keep its exact qualified event even when the wider dose Object owns
+      // the same words. Only a bare nominal denotes the broader family.
+      const governor = index > 0 && context.tokens[index - 1].sourceStart >= frame.span.start
+        ? MEAL_RELATION_BY_TOKEN.get(words[index - 1]) : undefined;
+      const governed = governor && MEAL_TIMING_BY_RELATION.get(governor)?.get(event.timing);
+      const exactEvent = governed ?? (directionalMealEvents.has(event.timing) ? event.timing : undefined);
+      const members = exactEvent ? [exactEvent] : doseTargetEventFamily(event.timing);
+      const clockRange = exactEvent ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event.timing);
       if (clockRange) {
         (target.clockRanges ??= []).push({ ...clockRange });
         (selector.clockRanges ??= []).push({ ...clockRange });

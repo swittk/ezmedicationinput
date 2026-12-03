@@ -855,6 +855,22 @@ function isSingleAdministrationRepeat(
 ): boolean {
   return finiteCompletionCount(repeat) === 1 && isSingleAdministrationAllowance(repeat, explicitEvents);
 }
+/** Measured external placement needs an instant unless a separate clock
+ * or known time anchor already locates the administration. */
+function hasUnlocatedMeasuredActivity(repeat: CanonicalRecurrence | undefined): boolean {
+  return !repeat?.clocks?.length && !repeat?.anchors?.length &&
+    (parseActivityTimingExtensions(repeat)?.some(activity =>
+      activity.offset !== undefined || activity.offsetMin !== undefined || activity.offsetMax !== undefined) ?? false);
+}
+
+/** A clinic clock cannot locate a measured activity. An authored elapsed
+ * interval remains independently executable on the existing cadence path. */
+function requiresActivityClock(repeat: CanonicalRecurrence | undefined): boolean {
+  const unit = repeat?.periodUnit;
+  const elapsed = repeat?.period && (unit === DurationUnit.Hour || unit === DurationUnit.Minute || unit === DurationUnit.Second);
+  return !elapsed && hasUnlocatedMeasuredActivity(repeat);
+}
+
 /** A finite unused allowance can bound supply without defining a dose instant. */
 function isUntimedSupplyAllowance(
   dosage: CanonicalAdministration, repeat = dosage.schedule?.recurrence
@@ -1071,6 +1087,7 @@ function exactTimingEventOccurrences(
 ): string[] | undefined {
   if (!timing.explicitEvents?.length) return undefined;
   const whenCodes = repeat?.anchors ?? [];
+  const unresolvedActivity = hasUnlocatedMeasuredActivity(timing.recurrence);
   const unresolvedOffset = !!repeat && whenCodes.some(code => code !== TimingEvent.Immediate) &&
     resolvedEventOffsetMinutes(repeat) === null;
   const expanded = repeat ? expandWhenCodes(whenCodes, config, repeat, !repeat.clocks?.length) : [];
@@ -1218,6 +1235,14 @@ function exactTimingEventOccurrences(
       // Calendar membership belongs to the authored event day. Its lead/lag
       // can move the administration into another day without changing that selector.
       if (!day || !matchesCalendarDaySelection(day, calendarDays, timeZone)) continue;
+      if (unresolvedActivity) {
+        // A date may admit an administration without specifying its instant.
+        // Complete timestamps in this same list retain their independent proof.
+        if ((quantityEstimation || eventStatus) &&
+            (!repeat?.dayOfWeek?.length || arrayIncludes(repeat.dayOfWeek, getLocalWeekday(day, timeZone))))
+          partialEvent ||= possibleRangeMayIntersect(day.getTime(), addLocalDays(day, 1, timeZone).getTime(), false);
+        continue;
+      }
       if (unresolvedOffset) unresolvedOffsetEvent ||= offsetRangeMayIntersect(day,
         startOfLocalDay(addLocalDays(day, 1, timeZone), timeZone), true);
       if (expanded.length) {
@@ -1563,11 +1588,20 @@ function requireConsistentTimingCode(timing: CanonicalTiming | undefined): void 
 function unscheduledOccurrenceCapacity(
   dosage: CanonicalAdministration
 ): CanonicalOccurrenceCapExpr | undefined {
-  const repeat = dosage.schedule?.recurrence;
+  const timing = dosage.schedule;
+  if (timing?.explicitEvents?.length) return undefined;
+  const repeat = timing?.recurrence;
   const cap = getTimingOccurrenceCap(repeat);
+  // An authored civil-day frequency bounds use without supplying dose times.
+  if (repeat?.period === 1 && repeat.periodUnit === DurationUnit.Day &&
+      (repeat.periodMax === undefined || repeat.periodMax === 1) && !repeat.eventWindow &&
+      (!cap || cap.period === 1 && cap.periodUnit === DurationUnit.Day) && requiresActivityClock(repeat)) {
+    const maximum = positiveInteger(repeat.frequencyMax ?? repeat.frequency);
+    if (maximum !== undefined)
+      return cap && cap.max <= maximum ? cap : { max: maximum, period: 1, periodUnit: DurationUnit.Day };
+  }
   return cap &&
-    !dosage.schedule?.explicitEvents?.length &&
-    !dosage.schedule?.code &&
+    !timing?.code &&
     !repeat?.clocks?.length &&
     !repeat?.anchors?.length &&
     repeat?.frequency === undefined &&
@@ -6578,6 +6612,14 @@ function nextDueDosesSingle(
     }
   }
   if (courseEnd && from >= courseEnd) return [];
+  if (repeat && requiresActivityClock(timing?.recurrence)) {
+    const count = repeatOccurrenceCap(repeat);
+    if ((count === undefined || count > priorCount) && requiresCompleteSupplyTiming(options) &&
+        !hasUntimedSupplyCapacity(dosage))
+      throw new MedicationQuantityCalculationError("timing-required",
+        "The measured activity has no resolved administration times.");
+    return [];
+  }
   if (
     needsDerivedPriorCount &&
     effectiveOrderedAt &&
@@ -9013,6 +9055,8 @@ function calculateTotalUnitsSingle(
   const orderedAtDate = options.orderedAt === undefined ? null : coerceDate(options.orderedAt, "orderedAt");
   const config = resolveExecutionConfig(options, timeZone);
   const repeat = dosage.schedule?.recurrence;
+  const unresolvedActivity = !sourceDosage.schedule?.explicitEvents?.length &&
+    requiresActivityClock(sourceDosage.schedule?.recurrence);
   // Maximum-supply preparation has already realized executable bare codes.
   // Missing cadence is unknown, including conditional/capped scalar paths;
   // an explicit event list or already accepted event count still owns a plan.
@@ -9079,6 +9123,13 @@ function calculateTotalUnitsSingle(
       quantityCaps ?? executableQuantityCaps(dosage, context),
       capacityAllocations, rangePlan, supplyAccounting?.rangePrior, supplyAccounting?.capacityWindows
     );
+  } else if (repeat && unresolvedActivity) {
+    const cap = repeatOccurrenceCap(repeat);
+    const used = options.priorCount ?? recordedCountInWindow(options.priorDoseTimes, admissionStart, countFrom) ?? 0;
+    if (countFrom < endDay && (cap === undefined || cap > Math.floor(used)))
+      throw new MedicationQuantityCalculationError("timing-required",
+        "The measured activity has no resolved administration times.");
+    count = 0;
   } else if (rangePlan && !countOnlyRange) {
     const historyOrigin = admissionStart ?? countFrom;
     const concrete = measureRangedSchedule(dosage, options, countFrom, endDay, baseTime, historyOrigin, timeZone, lifetimeMaximum);
@@ -9186,8 +9237,8 @@ function calculateTotalUnitsSingle(
       selectedTimes = selected.times;
     }
   }
-  if (acceptedEventCount === undefined && countFrom < endDay && !rangePlan && !dosage.schedule?.explicitEvents?.length &&
-      maximalTiming.maximumRecurrence && dosage.schedule?.recurrence) {
+  if (acceptedEventCount === undefined && countFrom < endDay && !rangePlan && !unresolvedActivity &&
+      !dosage.schedule?.explicitEvents?.length && maximalTiming.maximumRecurrence && dosage.schedule?.recurrence) {
     // Scheduling keeps every stated clock/code as the concrete partial plan.
     // Numeric supply can still report the prescribed upper bound without
     // mutating or deleting those anchors on the caller's FHIR object.

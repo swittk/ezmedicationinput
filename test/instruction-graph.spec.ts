@@ -7818,6 +7818,10 @@ describe("object Time relation ownership", () => {
     ["Do not take the dose at 08:00", "08:00", AdviceRelation.On],
     ["Do not take the dose before 08:00", "08:00", AdviceRelation.Before],
     ["Do not take the dose after breakfast", "breakfast", AdviceRelation.After],
+    ["Do not take the dose before the morning meal", "the morning meal", AdviceRelation.Before],
+    ["Hold the dose after breakfast", "breakfast", AdviceRelation.After],
+    ["Omit the dose before breakfast", "breakfast", AdviceRelation.Before],
+    ["ห้ามรับประทานขนาดยาหลังอาหารเช้า", "อาหารเช้า", AdviceRelation.After],
     ["Rotate injection sites on Mondays", "Mondays", AdviceRelation.On],
     ["Rotate injection sites before 08:00", "08:00", AdviceRelation.Before],
     ["Do not lie down immediately", "immediately", undefined]
@@ -7831,6 +7835,21 @@ describe("object Time relation ownership", () => {
     const reopened = parseInstructionGraphExtension([buildInstructionGraphExtension({ sourceText: source, actions: [frame] })!]);
     expect(reopened?.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Time))
       .toMatchObject(JSON.parse(JSON.stringify(times)));
+  });
+
+  it("retains a caller's complete dose noun even when it contains a known event", () => {
+    const options: ParseOptions = { instructionConceptMap: {
+      "dose after breakfast": {
+        code: "clinic-meal-dose", role: AdviceArgumentRole.Object,
+        display: "clinic breakfast dose", i18n: { th: "ยามื้อเช้าตามคลินิก" }
+      }
+    } };
+    const source = "Do not take the dose after breakfast";
+    const [frame] = parseInstructionActions(source, 0, options);
+    expect(frame.sourceText).toBe(source);
+    expect(frame.args).toEqual([expect.objectContaining({
+      role: AdviceArgumentRole.Object, conceptId: "clinic-meal-dose", text: "the dose after breakfast"
+    })]);
   });
 
   it("keeps the same governor on a configured Time concept", () => {

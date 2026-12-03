@@ -447,12 +447,15 @@ function fixedVolumeOverTime(
   const unitShift = attachedUnit ? -1 : 0;
   if (!unit) return undefined;
   const numerator = volumeOrMassTerm(value, unit);
-  if (!numerator || numerator.dimension !== "volume") return undefined;
+  if (!numerator) return undefined;
   // IV may be written between a volume and its administration duration:
   // "Infuse 500 mL IV over 2 hours". License that exact route phrase as a
   // typed lexical contribution; don't reinterpret arbitrary intervening text.
   const routeStart = start + 2 + unitShift;
   const markedRoute = intravenousRouteAt(context, routeStart);
+  // A mass dose needs the explicit IV daughter before this dimensional runtime
+  // construction can own its duration. Other mass doses keep their selected method.
+  if (numerator.dimension !== "volume" && !markedRoute) return undefined;
   const shift = (markedRoute ? markedRoute.end - routeStart : 0) + unitShift;
   const overToken = context.tokens[start + 2 + shift];
   if (!overToken) return undefined;
