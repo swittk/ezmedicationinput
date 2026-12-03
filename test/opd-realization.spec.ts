@@ -1200,17 +1200,30 @@ describe("round36 selected Time output evidence", () => {
     expect(JSON.stringify(frame)).toBe(before);
   });
 
-  it("does not report an unrendered Time when a relation realizer selects Duration", () => {
+  it("preserves an emitted Time beside Duration without covering a different event", () => {
     const frame = parseInstructionActions("Remove patch after 8 hours")[0];
-    frame.args.push({ role: AdviceArgumentRole.Time, text: "the morning", normalized: EventTiming.Morning,
-      i18n: { en: "the morning", th: "ตอนเช้า" } });
     const clause = parsePublicSig("in the morning").meta.canonical.clauses[0];
-    const before = JSON.stringify(frame);
+    const durationOnly = JSON.stringify(frame);
     for (const locale of ["en", "th"]) {
       const coverage = { singleScheduledEvent: false };
       const text = realizeRichPrimaryWithCanonicalDose(frame, clause, locale, undefined, coverage);
       expect(text).toContain(locale === "en" ? "8 hours" : "8 ชั่วโมง");
       expect(text).not.toMatch(/morning|เช้า/u);
+      expect(coverage.singleScheduledEvent).toBe(false);
+    }
+    expect(JSON.stringify(frame)).toBe(durationOnly);
+
+    frame.args.push({ role: AdviceArgumentRole.Time, text: "the morning", normalized: EventTiming.Morning,
+      i18n: { en: "the morning", th: "ตอนเช้า" } });
+    const before = JSON.stringify(frame);
+    for (const locale of ["en", "th"]) {
+      const coverage = { singleScheduledEvent: false };
+      const text = realizeRichPrimaryWithCanonicalDose(frame, clause, locale, undefined, coverage);
+      expect(text).toContain(locale === "en" ? "8 hours" : "8 ชั่วโมง");
+      // The original frame's After relation also governs this supplied Time.
+      // It is emitted once, but After morning does not cover the Morning event.
+      expect(text).toContain(locale === "en" ? "after the morning" : "หลังตอนเช้า");
+      expect(text.match(locale === "en" ? /morning/gu : /เช้า/gu)).toHaveLength(1);
       expect(coverage.singleScheduledEvent).toBe(false);
     }
     expect(JSON.stringify(frame)).toBe(before);
@@ -1513,15 +1526,28 @@ describe("round38 live dose and action participant ownership", () => {
     ];
     const graph = { sourceText: "", sourceLocale: "en", primaryAdministrationSpan: frame.span, actions: [frame] };
     const row = { method: { text: "Swallow" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
-      timing: { repeat: { when: [EventTiming["Lunch"]] } }, extension: [buildInstructionGraphExtension(graph)!] };
-    for (const input of [row, toDosageDetails([row]), JSON.parse(JSON.stringify(toFhirR5Dosages([row])))]) {
+      timing: { repeat: { when: [EventTiming["Lunch"]] } }, extension: [
+        { url: DOSAGE_RENDERED_INSTRUCTION_R5_URL, extension: [
+          { url: "sourceHasStructuredEvents", valueBoolean: true }
+        ] },
+        buildInstructionGraphExtension(graph)!
+      ] };
+    const saved = JSON.stringify(row);
+    // The saved primary event has explicit ownership; the live schedule controls its display.
+    for (const input of [row, importCanonicalCourse(row),
+      JSON.parse(JSON.stringify(toDosageDetails([row]))),
+      JSON.parse(JSON.stringify(toFhirR5Dosages([row])))]) {
+      const before = JSON.stringify(input);
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(english).toContain("with lunch");
       expect(english).not.toContain("after lunch");
       expect(thai).toContain("พร้อมอาหารกลางวัน");
       expect(thai).not.toContain("หลังอาหารกลางวัน");
+      expect(english.match(/with lunch/gu)).toHaveLength(1);
+      expect(JSON.stringify(input)).toBe(before);
     }
+    expect(JSON.stringify(row)).toBe(saved);
     expect(parseInstructionGraphExtension(row.extension)!.actions[0].args[2].relation).toBe(AdviceRelation.After);
   });
 });

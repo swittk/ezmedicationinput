@@ -144,10 +144,15 @@ describe("HPSG permutation invariance", () => {
       predicate: "take",
       polarity: "negate",
       relation: "before",
-      activity: { role: "activity", normalized: "ว่ายน้ำ" },
+      activity: { role: "activity", coding: "http://snomed.info/sct|20461001" },
       opaque: 0,
       complete: true
     });
+    for (const variant of variants) {
+      expect(action(variant, "take")?.args).toContainEqual(expect.objectContaining({
+        role: "activity", text: "ว่ายน้ำ", normalized: "swimming", conceptId: "swimming"
+      }));
+    }
   });
 
   it("keeps every procedure-local WASH/AFTER-use order invariant", () => {

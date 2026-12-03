@@ -3954,6 +3954,23 @@ describe("parseSig core scenarios", () => {
     expect(caution.longText).toBe(
       "Take 1 tablet orally once daily. Should take with grapefruit juice."
     );
+    const source = "take 1 tab po daily, should take with grapefruit juice";
+    const parsed = parsePublicSig(source, { context: TAB_CONTEXT }), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].additionalInstruction).toHaveLength(1);
+      expect(rows[0].additionalInstruction?.[0]?.text).toBe("Should take with grapefruit juice");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally once daily. Should take with grapefruit juice.");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
 
     const warning = parseSig("take 10 ml po daily, might cause dizziness");
     expect(warning.fhir.additionalInstruction?.[0]?.text).toBe("Might cause dizziness");

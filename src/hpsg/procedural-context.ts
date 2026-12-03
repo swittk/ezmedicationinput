@@ -1,3 +1,4 @@
+import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
 import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
 import {
@@ -738,8 +739,14 @@ export function sourceRangeAttachmentClass(
   // their administration timing; other ingestion heads retain their valence.
   if (!selectedNominal && enclosing.predicate.lemma === "drink" &&
       definition?.semanticClass === "ingest" && !frameHasQuantifiedAmount(enclosing) &&
-      enclosing.args.some(arg => arg.role === AdviceArgumentRole.Object &&
-        !arg.quantity && !arg.relation && !arg.conceptId && !arg.coding?.code)) return "procedure";
+      enclosing.args.some(arg => {
+        if (arg.role !== AdviceArgumentRole.Object || arg.quantity || arg.relation ||
+            arg.conceptId || arg.coding?.code) return false;
+        // A complete registered style remains with its existing advice owner;
+        // the generic Object fallback is not proof of a beverage nominal.
+        const nominal = classifyArgument(arg.normalized ?? arg.text, true);
+        return nominal.role !== AdviceArgumentRole.Free || !nominal.conceptId;
+      })) return "procedure";
   if (definition?.adviceClauseHead) return "procedure";
   if (definition?.semanticClass === "administration_pattern") return "administration";
   const supplementalHydration = isSupplementalHydrationInstruction(enclosing, true) &&

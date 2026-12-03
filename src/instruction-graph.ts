@@ -1229,9 +1229,14 @@ function reconcileComposedAdviceCoding(
               if (!consumed || prefix.slice(consumed).trim()) return false;
               selectedStart = candidate.span.start;
             }
-            // An implicit adjunct is its own source occurrence. Its enclosing
-            // administration cannot replace that row with unrelated arguments.
-            if (candidate.span.start !== selectedStart) return false;
+            // An implicit adjunct is its own source occurrence. An explicit
+            // modal directive can own that complete adjunct, while a quantified
+            // enclosing administration cannot absorb an independent instruction.
+            const modalAdjunctOwner = frame.modality === undefined && candidate.modality !== undefined &&
+              candidate.predicate.lemma === frame.predicate.lemma && candidate.span.end === frame.span.end &&
+              candidate.args.length === frame.args.length &&
+              !candidate.args.some(argument => argument.role === AdviceArgumentRole.Amount);
+            if (candidate.span.start !== selectedStart && !modalAdjunctOwner) return false;
             const definition = frameActionDefinition(candidate);
             if (!definition || !candidate.predicate.display) return false;
             // A longer indexed head can supersede the legacy short predicate,

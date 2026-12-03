@@ -7,6 +7,7 @@ reviews:
   profile: "chill"
   request_changes_workflow: false
   path_filters:
+    - "!test/permutation-invariance.spec.ts"
     - "!test/negative-measured-activity.spec.ts"
     - "!test/local-immediacy-activity.spec.ts"
     - "!test/prepared-prn-ownership.spec.ts"

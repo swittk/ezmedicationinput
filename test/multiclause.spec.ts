@@ -7,7 +7,7 @@ import { composeCoordinatedTimingAnchors } from "../src/regimen/coordination-sco
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
 import { THAI_COURSE } from "../src/locales/course/th";
 import { ENGLISH_COURSE } from "../src/locales/course/en";
-import { withDosageEditProvenance, encodeR6SourceMetadata, PARALLEL_COMPONENT_PHASE_ORIGIN_URL } from "../src/dosage-course";
+import { withDosageEditProvenance, encodeR6SourceMetadata, PARALLEL_COMPONENT_PHASE_ORIGIN_URL, DOSAGE_RENDERED_INSTRUCTION_R5_URL } from "../src/dosage-course";
 import { toDosageDetails, registerMedicationDateResolver, projectCanonicalCourse, type CanonicalAdministration, fromFhirDosage, setDosageCondition } from "../src/index";
 import { formatCanonicalClause } from "../src/format";
 import { formatCanonicalCourse } from "../src/canonical/format-course";
@@ -1235,7 +1235,11 @@ describe("round 24: current facts and independent source wording", () => {
     const graph: CanonicalInstructionGraph = {
       sourceText: source, sourceLocale: "en", primaryAdministrationSpan: { start: 0, end: 4 }, actions
     };
+    // This supplied graph explicitly declares its primary event as schedule-owned.
     dosage.extension = [
+      { url: DOSAGE_RENDERED_INSTRUCTION_R5_URL, extension: [
+        { url: "sourceHasStructuredEvents", valueBoolean: true }
+      ] },
       ...(dosage.extension ?? []).filter(extension =>
         extension.url !== MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL),
       buildInstructionGraphExtension(graph)!
@@ -1243,11 +1247,17 @@ describe("round 24: current facts and independent source wording", () => {
     delete dosage.additionalInstruction;
     dosage.timing!.repeat!.when = [EventTiming.Morning];
     const saved = JSON.stringify(dosage);
-    const text = formatSig(dosage, "long", { locale: "th", realizationMode: "roundtrip" });
-    expect(text).toContain("1 เม็ด");
-    expect(text).toContain("เช้า");
-    expect(text).toContain("ช้าๆ");
-    expect(text).not.toMatch(/ก่อนนอน|bed|sleep/iu);
+    for (const input of [dosage, importCanonicalCourse(dosage),
+      JSON.parse(JSON.stringify(toFhirR5Dosages([dosage]))),
+      JSON.parse(JSON.stringify(toDosageDetails([dosage])))]) {
+      const before = JSON.stringify(input);
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "roundtrip" });
+      expect(text).toContain("1 เม็ด");
+      expect(text).toContain("เช้า");
+      expect(text).toContain("ช้าๆ");
+      expect(text).not.toMatch(/ก่อนนอน|bed|sleep/iu);
+      expect(JSON.stringify(input)).toBe(before);
+    }
     expect(JSON.stringify(dosage)).toBe(saved);
 
     // The ordinary parser also supplies this graph for a rich swallow action.
@@ -1780,7 +1790,10 @@ describe("round 26: known timing and quantity stay attached to their clinical ow
   it("cleans a surviving primary frame after an external bedtime-to-morning edit", () => {
     const source = "Take 1 tablet at bedtime";
     const row: FhirDosage = JSON.parse(JSON.stringify(parseSig(source).fhir[0]));
-    row.extension = [...(row.extension ?? []).filter(extension =>
+    // A graph attached by a caller needs its original event ownership declared.
+    row.extension = [{ url: DOSAGE_RENDERED_INSTRUCTION_R5_URL, extension: [
+      { url: "sourceHasStructuredEvents", valueBoolean: true }
+    ] }, ...(row.extension ?? []).filter(extension =>
       extension.url !== MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL), buildInstructionGraphExtension({
       sourceText: source, sourceLocale: "en", actions: parseInstructionActions(source)
     })!];
@@ -1791,12 +1804,18 @@ describe("round 26: known timing and quantity stay attached to their clinical ow
     }
     const edited = structuredClone(row);
     edited.timing!.repeat!.when = [EventTiming.Morning];
-    for (const locale of ["en", "th"]) for (const realizationMode of ["normalized", "roundtrip"] as const) {
-      const text = formatSig(edited, "long", { locale, realizationMode });
-      expect(text).toBe(locale === "en" ? "Take 1 tablet orally in the morning." :
-        realizationMode === "roundtrip" ? "รับประทาน 1 เม็ด เช้า." : "รับประทานครั้งละ 1 เม็ด ตอนเช้า.");
-      expect(text).not.toMatch(/bedtime|sleep|นอน/);
-      expect(text.match(locale === "en" ? /1 tablet/g : /1 เม็ด/g)).toHaveLength(1);
+    for (const input of [edited, importCanonicalCourse(edited),
+      JSON.parse(JSON.stringify(toFhirR5Dosages([edited]))),
+      JSON.parse(JSON.stringify(toDosageDetails([edited])))]) {
+      const before = JSON.stringify(input);
+      for (const locale of ["en", "th"]) for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode });
+        expect(text).toBe(locale === "en" ? "Take 1 tablet orally in the morning." :
+          realizationMode === "roundtrip" ? "รับประทาน 1 เม็ด เช้า." : "รับประทานครั้งละ 1 เม็ด ตอนเช้า.");
+        expect(text).not.toMatch(/bedtime|sleep|นอน/);
+        expect(text.match(locale === "en" ? /1 tablet/g : /1 เม็ด/g)).toHaveLength(1);
+      }
+      expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(edited.extension)).toBe(originalGraph);
   });
@@ -1809,16 +1828,27 @@ describe("round 26: known timing and quantity stay attached to their clinical ow
     const prefix = source + "; ";
     const later = parseInstructionActions(laterText, prefix.length)[0];
     later.sequenceIndex = 1;
-    row.extension = [...(row.extension ?? []).filter(extension =>
+    // Only the selected primary owns the structured event; the later action does not.
+    row.extension = [{ url: DOSAGE_RENDERED_INSTRUCTION_R5_URL, extension: [
+      { url: "sourceHasStructuredEvents", valueBoolean: true }
+    ] }, ...(row.extension ?? []).filter(extension =>
       extension.url !== MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL), buildInstructionGraphExtension({
       sourceText: prefix + laterText, sourceLocale: "en",
       primaryAdministrationSpan: { start: 0, end: 4 }, actions: [first, later]
     })!];
     row.timing!.repeat!.when = [EventTiming.Morning];
-    const text = formatSig(row, "long", { locale: "en", realizationMode: "roundtrip" });
-    expect(text).toContain("1 tablet orally in the morning");
-    expect(text).toContain("Take 2 tablets at bedtime");
-    expect(text).not.toContain("Take 1 tablet at bedtime");
+    const saved = JSON.stringify(row);
+    for (const input of [row, importCanonicalCourse(row),
+      JSON.parse(JSON.stringify(toFhirR5Dosages([row]))),
+      JSON.parse(JSON.stringify(toDosageDetails([row])))]) {
+      const before = JSON.stringify(input);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "roundtrip" });
+      expect(text).toContain("1 tablet orally in the morning");
+      expect(text).toContain("Take 2 tablets at bedtime");
+      expect(text).not.toContain("Take 1 tablet at bedtime");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(row)).toBe(saved);
   });
 
   it("preserves an explicitly replaced instruction text beside the edited schedule", () => {
