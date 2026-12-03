@@ -402,6 +402,19 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
 ];
 
 
+// Both vocabularies are complete module-owned snapshots. A phrase can only
+// match its first Word token; retain the original declaration-first order
+// within each bucket and leave complete matching to the same predicate.
+const LOCALE_PHRASES_BY_FIRST_WORD = new Map<string, LocalePhrase[]>();
+for (const phrases of [DECLARATIVE_LOCALE_PHRASES, THAI_PHRASES]) {
+  for (const phrase of phrases) {
+    const first = phrase.parts[0];
+    const bucket = LOCALE_PHRASES_BY_FIRST_WORD.get(first);
+    if (bucket) bucket.push(phrase);
+    else LOCALE_PHRASES_BY_FIRST_WORD.set(first, [phrase]);
+  }
+}
+
 const THAI_GRAMMAR_PREFIXES = getRelationSplitPrefixes("th");
 
 /** Intermediate locale passes reuse unchanged readonly lexical objects.
@@ -1026,14 +1039,11 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
       continue;
     }
 
+    const token = prepared[cursor];
+    const phraseCandidates = token.kind === LexKind.Word
+      ? LOCALE_PHRASES_BY_FIRST_WORD.get(token.lower) : undefined;
     let matchedPhrase: LocalePhrase | undefined;
-    for (const phrase of DECLARATIVE_LOCALE_PHRASES) {
-      if (phraseMatches(prepared, cursor, phrase)) {
-        matchedPhrase = phrase;
-        break;
-      }
-    }
-    if (!matchedPhrase) for (const phrase of THAI_PHRASES) {
+    if (phraseCandidates) for (const phrase of phraseCandidates) {
       if (phraseMatches(prepared, cursor, phrase)) {
         matchedPhrase = phrase;
         break;
@@ -1053,7 +1063,6 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
       cursor += englishRelation.length;
       continue;
     }
-    const token = prepared[cursor];
     // Thai digits in a compact comparative number retain their original
     // source while sharing the existing numeric grammar with ASCII digits.
     const clock = token.canonical ? undefined : englishCompactClockLexeme(token.lower);
@@ -1061,7 +1070,12 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
       (/^[~≈<>≥≤]/u.test(token.lower) && /[๐-๙]/u.test(token.lower)
         ? token.lower.replace(/[๐-๙]/gu, digit => String(digit.charCodeAt(0) - 0x0e50))
         : undefined);
-    normalized.push(canonical ? { ...token, canonical, ...(clock ? { kind: LexKind.TimeLike } : {}) } : { ...token });
+    const normalizedToken = Object.assign({}, token);
+    if (canonical) {
+      normalizedToken.canonical = canonical;
+      if (clock) normalizedToken.kind = LexKind.TimeLike;
+    }
+    normalized.push(normalizedToken);
     cursor += 1;
   }
 
