@@ -1123,8 +1123,8 @@ function exactTimingEventOccurrences(
     ? whenCodes.filter(code => code !== TimingEvent.Immediate).map(code => {
       const a = signedEventOffset(code, repeat.offsetMin!), b = signedEventOffset(code, repeat.offsetMax!);
       return { low: Math.min(a, b), high: Math.max(a, b),
-        clocks: expandWhenCodes([code], config,
-          { ...repeat, offset: 0, offsetMin: undefined, offsetMax: undefined }, !repeat.clocks?.length) };
+        clocks: selectDailyMealClockEntries(repeat, expandWhenCodes([code], config,
+          { ...repeat, offset: 0, offsetMin: undefined, offsetMax: undefined }, !repeat.clocks?.length)) };
     }) : undefined;
   const possibleRangeMayIntersect = (opening: number, closing: number, inclusiveEnd: boolean): boolean => {
     const first = Math.max(opening, begin.getTime());

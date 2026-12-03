@@ -51,6 +51,37 @@ describe("exact instants and measured external activities", () => {
 });
 
 describe("daily meal cardinality on explicit dates", () => {
+  it("excludes unselected meals when proving a ranged offset disjoint from supply", () => {
+    const row = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { event: ["2027-01-01"], repeat: { frequency: 1, period: 1,
+        periodUnit: "d" as const, when: ["AC"], extension: [
+          { url: TIMING_OFFSET_MIN_EXTENSION_URL, valueInteger: 30 },
+          { url: "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-max", valueInteger: 60 }
+        ] } } };
+    const query = { orderedAt: "2026-12-31T00:00:00Z", from: "2027-01-01T17:30:00Z",
+      timeZone: "UTC", eventClock: { CM: "08:00", CD: "12:30", CV: "18:30" },
+      durationValue: 30, durationUnit: "min" as const };
+    const before = JSON.stringify(row);
+    expect(calculateTotalUnits({ ...query, dosage: row })).toMatchObject({ totalUnits: 0, unit: "tab" });
+    expect(() => calculateTotalUnits({ ...query, dosage: row, from: "2027-01-01T07:00:00Z" }))
+      .toThrow(expect.objectContaining({ code: "timing-required" }));
+
+    const specific = { ...row, timing: { ...row.timing, repeat: { ...row.timing.repeat, when: ["ACM"] } } };
+    const exact = { ...row, timing: { ...row.timing, repeat: {
+      ...row.timing.repeat, extension: undefined, offset: 30
+    } } };
+    const authored = { ...row, timing: { ...row.timing, event: ["2027-01-01T17:45:00Z"] } };
+    for (const [dosage, totalUnits] of [[specific, 0], [exact, 0], [authored, 1]] as const) {
+      const saved = JSON.stringify(dosage);
+      expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits, unit: "tab" });
+      expect(JSON.stringify(dosage)).toBe(saved);
+    }
+    const returned = projectCanonicalCourse(importCanonicalCourse(row)).fhir[0];
+    expect(returned.timing?.event).toEqual(row.timing.event);
+    expect(returned.timing?.repeat).toMatchObject(row.timing.repeat);
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
   it.each([
     ["2026-01-05", "2026-01-05T07:30:00+00:00"],
     ["2026-01-05T12:15:00Z", "2026-01-05T12:15:00+00:00"]
