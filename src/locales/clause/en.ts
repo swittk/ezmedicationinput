@@ -14,7 +14,7 @@ import { canonicalClauseHasAdministrationSemantics } from "../../ir";
 import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type LocalizedTimingGrammar } from "../../localized-timing";
 
 import { appendClinicalConditionText, type SigLongContext, type SigDoseScope } from "../../i18n";
-import { getLocalizedCanonicalPrnReasonText, resolveLocatedPrnWording } from "../../prn";
+import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../../advice";
 import { getPrimitiveTranslation } from "../../fhir-translations";
@@ -756,7 +756,7 @@ function realizeGeneratedPrnReasonEnglish(
   const wording = resolveLocatedPrnWording(reason, localizedText);
   let composed = localizedText;
   if (wording?.symptom && localizedText && inferMedicationLocale(localizedText, "en") !== "en" &&
-      !localizedValue(reason.i18n, locale) && !localizedValue(coding?.i18n, locale)) {
+      !localizedValue(reason.i18n, locale) && !localizedValue(getPrnReasonTextFallbackI18n(reason), locale)) {
     const head = wording.symptom.i18n?.en ?? wording.symptom.text ?? wording.symptom.coding?.display;
     const site = wording.spatialRelation
       ? renderSpatialSiteEnglish(wording.spatialRelation, DEFAULT_ROUTE_GRAMMAR)?.text
@@ -1093,7 +1093,9 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   const renderedSite = clause.site ? formatSite(clause, resolveRouteGrammar(clause), false, words) : undefined;
   const sitePart = renderedSite?.text;
   if (sitePart) parts.push(sitePart);
-  if (schedule.period === undefined && schedule.periodMax !== undefined && schedule.periodUnit) {
+  if (schedule.frequencyWithinDay && frequencyDisplay(schedule, true)?.mode === "treatment-day-count") {
+    parts.push(describeFrequency(schedule, words)!);
+  } else if (schedule.period === undefined && schedule.periodMax !== undefined && schedule.periodUnit) {
     parts.push(describeFrequency(schedule, words)!);
   } else if (hasDailyRecurrenceAcrossClocks(schedule)) {
     parts.push("daily");
@@ -1250,9 +1252,14 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
   const integratedThinLayer = options?.realizationMode !== "roundtrip" &&
     !explicitDosePart &&
-    (clause.additionalInstructions ?? []).find((instruction) =>
-      instruction.coding?.code === SPREAD_THINLY_INSTRUCTION_CODE
-    );
+    (clause.additionalInstructions ?? []).find((instruction) => {
+      if (instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) return false;
+      const definition = findAdditionalInstructionDefinitionByCoding(
+        instruction.coding.system ?? SNOMED_SYSTEM, instruction.coding.code
+      );
+      const authored = instruction.i18n?.en ?? instruction.text ?? instruction.coding.display;
+      return definition && isStockAdditionalInstructionWording(authored, definition);
+    });
   const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? baseVerb);
   const directSiteObject = Boolean(
     !explicitDosePart && medicationInstructionActionLocaleRealizerConfig(

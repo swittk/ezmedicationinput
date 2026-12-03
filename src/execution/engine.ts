@@ -1100,7 +1100,8 @@ function exactTimingEventOccurrences(
   const unresolvedActivity = hasUnlocatedMeasuredActivity(timing.recurrence);
   const unresolvedOffset = !!repeat && whenCodes.some(code => code !== TimingEvent.Immediate) &&
     resolvedEventOffsetMinutes(repeat) === null;
-  const expanded = repeat ? expandWhenCodes(whenCodes, config, repeat, !repeat.clocks?.length) : [];
+  const expanded = repeat ? selectDailyMealClockEntries(repeat,
+    expandWhenCodes(whenCodes, config, repeat, !repeat.clocks?.length)) : [];
   for (const clock of repeat?.clocks ?? []) {
     expanded.push({ time: normalizeClock(clock), dayShift: 0 });
   }
@@ -9743,9 +9744,11 @@ function requireResolvedSuccessorSupplyWindow(
   course: CanonicalCourse, index: number, treatmentStart: Date,
   earliestCompletion: Date, latestCompletion: Date | undefined,
   options: NextDueDoseOptions, zone: string, queryStart: Date, queryEnd: Date,
-  sourceClock?: TreatmentWallClock, capClock?: TreatmentWallClock, eventCycleEnd?: Date
-): void {
-  if (earliestCompletion >= queryEnd || index + 1 >= course.stages.length) return;
+  sourceClock?: TreatmentWallClock, capClock?: TreatmentWallClock, eventCycleEnd?: Date,
+  accounting?: { cycleIndex?: number; cycleDefaultEnd?: Date; rollingUsage?: RollingCycleUsage;
+    rangeUsage?: RangeCycleUsage; capacityWindows?: Map<string, UnscheduledWindowPlan> }
+): (() => TreatmentStepWindow | undefined) | undefined {
+  if (earliestCompletion >= queryEnd || index + 1 >= course.stages.length) return undefined;
   // The successor's own offset, calendar and clocks can keep every dose
   // outside this query even after the earliest predecessor completion.
   // This diagnostic window never becomes the actual phase cutover.
@@ -9765,6 +9768,8 @@ function requireResolvedSuccessorSupplyWindow(
         candidateOnly: true, limit: 1
       };
       const current = administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin);
+      // Untimed capacity is inspected below; an empty due list cannot prove zero supply.
+      if (hasUntimedSupplyCapacity(current)) continue;
       const first = nextDueDoses(current, query)[0];
       if (!first) continue;
       const at = Date.parse(first);
@@ -9800,9 +9805,10 @@ function requireResolvedSuccessorSupplyWindow(
     }
     return successor;
   };
-  inspectCompletion(earliestCompletion, true);
+  const earliest = inspectCompletion(earliestCompletion, true);
+  let latest = earliest;
   if (latestCompletion && latestCompletion.getTime() !== earliestCompletion.getTime()) {
-    const latest = inspectCompletion(latestCompletion, true);
+    latest = inspectCompletion(latestCompletion, true);
     const witnessed = new Set<number>([earliestCompletion.getTime(), latestCompletion.getTime()]);
     for (const member of latest.administrations) {
       const current = administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin);
@@ -9834,6 +9840,83 @@ function requireResolvedSuccessorSupplyWindow(
       }
     }
   }
+  // The current stage may still add history or a pooled quota. Defer only
+  // this capacity proof until the existing accumulator has recorded it.
+  return () => {
+    const capacity: ResolvedAdministrationWindow[] = [];
+    const stage = course.stages[index + 1];
+    for (let memberIndex = 0; memberIndex < earliest.administrations.length; memberIndex++) {
+      const member = earliest.administrations[memberIndex], last = latest.administrations[memberIndex];
+      const dosage = member.administration, repeat = dosage.schedule?.recurrence;
+      if (!hasUntimedSupplyCapacity(dosage)) continue;
+      // The proof is the complete accounting window, not equality of sampled
+      // endpoint totals. Relative ends or calendar-displaced predecessor bounds
+      // can expose an interior opportunity; retain uncertainty for those shapes.
+      if (!latestCompletion || !last || last.administration !== dosage || (stage.count ?? 1) > 1 ||
+          isPreviousPhaseAnchor(stage.start?.anchor) || isPreviousPhaseAnchor(stage.end?.anchor) ||
+          isPreviousPhaseAnchor(dosage.phaseStart?.anchor) || isPreviousPhaseAnchor(dosage.phaseEnd?.anchor) ||
+          isPreviousPhaseAnchor(dosage.onsetReference) || dosage.phasePredecessors?.length)
+        throw unresolved();
+      const endFor = (window: TreatmentStepWindow, value: ResolvedAdministrationWindow) =>
+        minDate(queryEnd, cycleOwnedAdministrationEnd(window, value, eventCycleEnd) ?? accounting?.cycleDefaultEnd ?? null);
+      const fromFor = (value: ResolvedAdministrationWindow, end: Date) => {
+        const start = cycleOwnedAdministrationStart(value, treatmentStart);
+        const replay = phaseReplayFrom(value.administration, options, start.getTime(), end.getTime());
+        const begin = replay && replay > value.eligibleFrom ? replay : value.eligibleFrom;
+        return begin > queryStart ? begin : queryStart;
+      };
+      const firstEnd = endFor(earliest, member), lastEnd = endFor(latest, last);
+      // An elapsed scalar course length moves monotonically with its opening.
+      // Both resolved ends before the query prove expiry without a cutover.
+      // Calendar, anchored or still-active lengths retain the unresolved result.
+      const lengthUnit = parseBoundsDurationUnit(repeat?.courseLength);
+      if ((lengthUnit === DurationUnit.Second || lengthUnit === DurationUnit.Minute || lengthUnit === DurationUnit.Hour) &&
+          !repeat?.courseLengthRange && !dosage.anchoredLength &&
+          firstEnd <= queryStart && lastEnd <= queryStart) continue;
+      if (repeat?.courseLength || repeat?.courseLengthRange || dosage.anchoredLength) throw unresolved();
+      const firstFrom = fromFor(member, firstEnd), lastFrom = fromFor(last, lastEnd);
+      if (firstEnd <= queryStart && lastEnd <= queryStart || firstFrom >= queryEnd && lastFrom >= queryEnd) continue;
+      // With no predecessor-relative displacement/end, possible openings lie
+      // between the resolved bounds. Both must precede the same query/replay
+      // floor, so every opening exposes the same capacity opportunity set.
+      if (firstFrom.getTime() !== lastFrom.getTime() || firstEnd.getTime() !== lastEnd.getTime() ||
+          member.priorCount !== last.priorCount) throw unresolved();
+      const sourceIndex = member.sourceIndex ?? memberIndex;
+      const key = rollingCycleKey(index + 1, sourceIndex, dosage.sourceMember);
+      const history = accounting?.rollingUsage
+        ? rollingPriorTimes(accounting.rollingUsage, key, options.priorDoseTimes) : options.priorDoseTimes;
+      const delay = (getAdministrationOffsetMinutes(dosage) ?? 0) * 60000;
+      const historyStart = (value: ResolvedAdministrationWindow) => Math.max(
+        value.recurrenceOrigin.getTime() + delay, value.countEligibilityStart?.getTime() ?? -Infinity);
+      const count = repeat ? repeatOccurrenceCap(repeat) : undefined;
+      const quotaStart = (value: ResolvedAdministrationWindow) => dosage.sourceMember !== undefined && count !== undefined
+        ? (value.countEligibilityStart ?? value.recurrenceOrigin).getTime()
+        : Math.max(value.eligibleFrom.getTime(), treatmentStart.getTime());
+      const quotaEnd = (window: TreatmentStepWindow, value: ResolvedAdministrationWindow) =>
+        (dosage.sourceMember !== undefined && count !== undefined ? value.endExclusive
+          : cycleOwnedAdministrationEnd(window, value, eventCycleEnd))?.getTime() ??
+        accounting?.cycleDefaultEnd?.getTime() ?? Infinity;
+      for (const stamp of history ?? []) {
+        const at = coerceDate(stamp, "priorDoseTimes").getTime();
+        if (member.priorCount === undefined && count !== undefined &&
+            ((at >= historyStart(member) && at < firstFrom.getTime()) !==
+             (at >= historyStart(last) && at < lastFrom.getTime()) ||
+             (at >= quotaStart(member) && at < quotaEnd(earliest, member)) !==
+             (at >= quotaStart(last) && at < quotaEnd(latest, last)))) throw unresolved();
+      }
+      const firstQuota = (accounting?.cycleIndex ?? 0) + ":" + quotaStart(member);
+      const lastQuota = (accounting?.cycleIndex ?? 0) + ":" + quotaStart(last);
+      if (firstQuota !== lastQuota &&
+          (accounting?.capacityWindows?.get(key)?.windows.some(value =>
+            value.quota?.id === firstQuota || value.quota?.id === lastQuota) ||
+           accounting?.rangeUsage?.get(key)?.some(value => value.quota === firstQuota || value.quota === lastQuota)))
+        throw unresolved();
+      // Preserve original member indices for quota/history keys after omitting
+      // timed members. This supply-only window never resumes phase traversal.
+      capacity.push({ ...member, sourceIndex });
+    }
+    return capacity.length ? { ...earliest, administrations: capacity } : undefined;
+  };
 }
 
 /** Only forward dependencies let a query or authored global fence bound
@@ -10065,9 +10148,13 @@ function calculateCourseTotalUnits(
   const entries: SupplyEntry[] = [];
   let assumedOpenTransition = false;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
-  for (const { index, window } of treatmentStepWindows(
-    course, treatmentStart, zone, sourceClock, options, false, undefined, eventCycleEnd
-  )) {
+  const plannedWindows = treatmentStepWindows(
+    course, treatmentStart, zone, sourceClock, options, false, undefined, eventCycleEnd);
+  let invariantCapacity: PlannedTreatmentStep | undefined;
+  for (let planned = plannedWindows.next(); !planned.done || invariantCapacity; planned = plannedWindows.next()) {
+    const { index, window } = invariantCapacity ?? (planned.value as PlannedTreatmentStep);
+    invariantCapacity = undefined;
+    let proveCapacity: (() => TreatmentStepWindow | undefined) | undefined;
     if (!window.end && index + 1 < course.stages.length) {
       assumedOpenTransition = true;
       // An unresolved finite infusion must not make its dependent successor
@@ -10095,9 +10182,12 @@ function calculateCourseTotalUnits(
         if (!earliestCompletion || end > earliestCompletion) earliestCompletion = end;
         if (latest && (!latestCompletion || latest > latestCompletion)) latestCompletion = latest;
       }
-      if (unresolvedDuration && earliestCompletion) requireResolvedSuccessorSupplyWindow(
-        course, index, treatmentStart, earliestCompletion, latestCompletion,
-        options, zone, queryStart, queryEnd, sourceClock, window.capClock, eventCycleEnd);
+      if (unresolvedDuration && earliestCompletion) {
+        proveCapacity = requireResolvedSuccessorSupplyWindow(
+          course, index, treatmentStart, earliestCompletion, latestCompletion,
+          options, zone, queryStart, queryEnd, sourceClock, window.capClock, eventCycleEnd,
+          { cycleIndex, cycleDefaultEnd, rollingUsage, rangeUsage, capacityWindows });
+      }
     }
     for (let memberIndex=0;memberIndex<window.administrations.length;memberIndex++) {
       const member = window.administrations[memberIndex];
@@ -10210,6 +10300,9 @@ function calculateCourseTotalUnits(
         lifetimeUsage.set(key, (lifetimeUsage.get(key) ?? 0) + total.totalUnits);
       entries.push({ total, unit: measuredUnit.unit });
     }
+    const supplyWindow = proveCapacity?.();
+    if (supplyWindow) invariantCapacity = { index: index + 1,
+      stage: course.stages[index + 1], window: supplyWindow };
   }
   const result = sumCourseUnits(entries, options, undefined, unitResult);
   const assumptions: string[] = [];
@@ -10344,22 +10437,9 @@ export function calculateTotalUnits(options: CanonicalSupplyOptions): TotalUnits
   );
 }
 type ClockEntry = ExpandedTime;
-/** Occurrence enumeration, historical caps and totals use exactly the same clock defaults. */
-function resolveExplicitClockEntries(
-  repeat: CanonicalRecurrence,
-  config: NextDueDoseConfig,
-  dayFiltered: boolean,
-  requireComplete = true
-): ClockEntry[] {
-  const when = repeat.anchors ?? [],
-    clocks = repeat.clocks ?? [];
-  if (when.some(code => code !== TimingEvent.Immediate) && resolvedEventOffsetMinutes(repeat) === null &&
-      (requireComplete || !clocks.length)) unresolvedEventOffset();
-  // A named meal or measured event offset retains its existing event clock.
-  // Coarse dayparts without an offset keep the ordinary frequency-round policy.
-  const allowFallback = !clocks.length && (dayFiltered || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
-    resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
-  const entries = expandWhenCodes(when, config, repeat, allowFallback);
+/** Select the authored daily cardinality from the existing generic meal opportunities. */
+function selectDailyMealClockEntries(repeat: CanonicalRecurrence, entries: ExpandedTime[]): ExpandedTime[] {
+  const when = repeat.anchors ?? [], clocks = repeat.clocks ?? [];
   // An unspecific meal anchor supplies eligible opportunities. The authored
   // daily frequency selects evenly across those existing clocks, retaining
   // their event offsets rather than replacing them with institution clocks.
@@ -10383,9 +10463,27 @@ function resolveExplicitClockEntries(
     }
     return [];
   }
+  return entries;
+}
+/** Occurrence enumeration, historical caps and totals use exactly the same clock defaults. */
+function resolveExplicitClockEntries(
+  repeat: CanonicalRecurrence,
+  config: NextDueDoseConfig,
+  dayFiltered: boolean,
+  requireComplete = true
+): ClockEntry[] {
+  const when = repeat.anchors ?? [],
+    clocks = repeat.clocks ?? [];
+  if (when.some(code => code !== TimingEvent.Immediate) && resolvedEventOffsetMinutes(repeat) === null &&
+      (requireComplete || !clocks.length)) unresolvedEventOffset();
+  // A named meal or measured event offset retains its existing event clock.
+  // Coarse dayparts without an offset keep the ordinary frequency-round policy.
+  const allowFallback = !clocks.length && (dayFiltered || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
+    resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
+  const entries = expandWhenCodes(when, config, repeat, allowFallback);
   for (const clock of clocks) entries.push({ time: normalizeClock(clock), dayShift: 0 });
   if (clocks.length) entries.sort((a, b) => a.dayShift - b.dayShift || a.time.localeCompare(b.time));
-  return entries;
+  return selectDailyMealClockEntries(repeat, entries);
 }
 /** Whether a calendar-period frequency needs more days than its clock anchors.
  * @param repeat Typed frequency and calendar period.

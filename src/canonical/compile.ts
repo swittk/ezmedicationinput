@@ -27,7 +27,7 @@ import { selectPreferredSiteCoding } from "../body-site-spatial";
 import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
 import type { RouteCode } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
-import { additionalInstructionFallbackText } from "../advice";
+import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
 
 const quantity = (
@@ -599,7 +599,7 @@ function additionalInstructionsForAdministration(a: CanonicalAdministration): Ca
       code?.display === original.coding?.display && code?.version === original.coding?.version;
   };
   return a.additionalInstructions.map((instruction, index) => {
-    const coding = instruction.coding?.find((entry) => entry.code);
+    const coding = selectAdditionalInstructionCoding(instruction.coding);
     const text = additionalInstructionFallbackText(instruction, coding);
     const view = { text, coding };
     const original = source?.[index];

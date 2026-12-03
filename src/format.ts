@@ -787,34 +787,11 @@ export function formatNativeCanonicalClause(
   const offset = clause.schedule?.administrationOffsetMinutes;
   if (offset !== undefined && Number.isFinite(offset)) {
     const schedule = { ...clause.schedule, administrationOffsetMinutes: undefined };
-    const clocks = schedule.timeOfDay?.map(clock => {
-      const parts = clock.split(":").map(Number);
-      const seconds = parts[0] * 3600 + parts[1] * 60 + (parts[2] ?? 0) + offset * 60;
-      const day = Math.floor(seconds / 86400);
-      const normalized = ((seconds % 86400) + 86400) % 86400;
-      const hour = Math.floor(normalized / 3600);
-      const minute = Math.floor(normalized % 3600 / 60);
-      const second = normalized % 60;
-      return { day, clock: `${hour < 10 ? "0" : ""}${hour}:${minute < 10 ? "0" : ""}${minute}` +
-        (second ? `:${second < 10 ? "0" : ""}${second}` : "") };
-    });
-    const offsetNote = native.timing.offset(offset);
-    if (clocks?.length && !schedule.when?.length && clocks.every(value => Number.isFinite(value.day))) {
-      const sameDayShift = clocks.every(value => value.day === clocks[0].day) ? clocks[0].day : undefined;
-      if (sameDayShift === undefined) {
-        // Mixed-day clocks cannot safely be displayed as an unqualified
-        // same-day list. Retain their original times and state the actual
-        // elapsed offset once, without fabricating an event chronology.
-        return formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options,
-          authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, offsetNote);
-      }
-      schedule.timeOfDay = clocks.map(value => value.clock);
-      return formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options,
-        authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed,
-        sameDayShift === 0 ? undefined : native.timing.dayShift(sameDayShift));
-    }
+    // Elapsed displacement is relative to each resolved instant. A preview
+    // has no execution date or zone with which to substitute a wall clock.
     return formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options,
-      authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, offsetNote);
+      authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed,
+      offset === 0 ? undefined : native.timing.offset(offset));
   }
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);
   const longOptions = options?.realizationMode === "roundtrip" && options.sitePlacement === undefined

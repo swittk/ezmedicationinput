@@ -2616,12 +2616,14 @@ describe("CodeRabbit 2026-10-25 second review: compositional instruction fidelit
       .toEqual(row.modifierExtension);
   });
 
-  it("labels negative clock shifts correctly when an administration crosses to the previous day", () => {
+  it("retains negative elapsed time beside the authored clock", () => {
     const row = external(-120, ["01:00:00"]);
     const en = formatSig(row, "long", { locale: "en" });
     const th = formatSig(row, "long", { locale: "th" });
-    expect(en).toMatch(/previous day|day earlier/i);
-    expect(th).toMatch(/วันก่อน|วันก่อนหน้า/);
+    expect(en).toContain("1:00 am");
+    expect(en).toContain("120 minutes earlier each time");
+    expect(th).toContain("01:00");
+    expect(th).toContain("เร็วกว่าเวลาเดิมแต่ละครั้ง 120 นาที");
     expect(en).not.toMatch(/-1 days later/i);
   });
 
@@ -2635,11 +2637,11 @@ describe("CodeRabbit 2026-10-25 second review: compositional instruction fidelit
     expect(en).not.toMatch(/-1 days later/i);
   });
 
-  it("still shows an unchanged date or a uniform following-day rollover normally", () => {
+  it("keeps zero delay unqualified and a full elapsed day relative", () => {
     const original = external(0, ["08:00:00", "20:00:00"]);
     const next = external(1440, ["08:00:00", "20:00:00"]);
     expect(formatSig(original, "long", { locale: "en" })).not.toMatch(/day later|day earlier/);
-    expect(formatSig(next, "long", { locale: "en" })).toContain("following day");
+    expect(formatSig(next, "long", { locale: "en" })).toContain("1440 minutes later each time");
   });
 });
 

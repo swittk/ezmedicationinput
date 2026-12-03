@@ -24,7 +24,8 @@ import {
   AdviceModality,
   AdvicePolarity,
   AdviceRelation,
-  type AdviceFrame, type CanonicalSigClause, type CanonicalInstructionGraph, type ParseOptions, type MedicationInstructionActionInput
+  RouteCode,
+  type AdviceFrame, type CanonicalSigClause, type CanonicalInstructionGraph, type FhirR6DosageInstruction, type ParseOptions, type MedicationInstructionActionInput
 } from "../src/types";
 import type { CanonicalCourse } from "../src/canonical/course";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
@@ -2916,6 +2917,34 @@ describe("registered Thai empty-stomach wording", () => {
 
 
 describe("compiled doseless default directions", () => {
+
+  it.each([false, true])("retains graphless thin-layer advice with local coding first=%s", localFirst => {
+    const local = { system: "urn:clinic:advice", code: "clinic-thin", id: "local-advice" };
+    const thin = { system: SNOMED_SYSTEM, code: "420162004", id: "registered-advice" };
+    const instruction = { coding: localFirst ? [local, thin] : [thin, local] };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      route: { coding: [{ system: SNOMED_SYSTEM, code: RouteCode["Topical route"] }] },
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: "d" } },
+      additionalInstruction: [instruction]
+    }] }] };
+    const saved = structuredClone(input), native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    for (const dosage of [native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const course = importCanonicalCourse(dosage), member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toBeUndefined();
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const preview = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(preview).toContain("thin layer");
+      expect(preview).toContain("once daily");
+      const wire = projectCanonicalCourse(course);
+      for (const row of [wire.fhir[0], wire.fhirNext.step[0].component[0]]) {
+        const retained = row.additionalInstruction?.find(item => item.coding?.some(coding => coding.code === local.code));
+        expect(retained?.coding).toEqual(instruction.coding);
+        expect(row.doseAndRate?.some(amount => amount.doseQuantity || amount.doseRange) ?? false).toBe(false);
+      }
+    }
+    expect(input).toEqual(saved);
+  });
+
   it.each([
     { source: "Apply gently to lesion twice daily", en: "Apply the medication twice daily to the lesion. Apply gently.",
       th: "ทาเบาๆ บริเวณรอยโรค วันละ 2 ครั้ง." },

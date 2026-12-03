@@ -586,7 +586,8 @@ function weightQuantity(
       ...(periodTotal ? { dailyTotal: true } : {}),
       ...(total ? { reviewReason: "incomplete-weight-based-dose" as const } : {}),
       requiresPatientWeight: true
-    }, total ? { unit: `${scalar.unit}/kg` } : undefined, durationRangeSchedule(duration));
+    }, total ? { unit: `${scalar.unit}/kg` } : undefined, durationRangeSchedule(duration),
+      total ? undefined : WEIGHT_RATE_WARNING);
   }
 
   const rateTime = total ? undefined : periodUnit;

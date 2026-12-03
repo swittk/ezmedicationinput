@@ -5,6 +5,7 @@ import {
   FhirDayOfWeek,
   type FhirCoding,
   type FhirR6Coding,
+  type FhirR6Quantity,
   FhirPeriodUnit,
   PrnReasonDefinition,
   RouteCode,
@@ -2100,16 +2101,20 @@ export function stripUcumAnnotations(code: string, ungroupSingletons = false): s
  * unit labels and explicit UCUM expressions outside the simple-unit lexicon.
  */
 export function getDoseQuantityUnit(
-  quantity: { system?: string; code?: string; unit?: string } | undefined,
+  quantity: Pick<FhirR6Quantity, "system" | "code" | "unit" | "_system"> | undefined,
   includeOpaqueCode = true
 ): string {
   if (!quantity) return "";
   let code = quantity.code;
-  if (!includeOpaqueCode && code && (!quantity.system || quantity.system === "http://unitsofmeasure.org")) {
+  // Calculation mode cannot infer a namespace from a metadata-only system.
+  // Display mode and independently authored unit labels keep their fallbacks.
+  const codeUsesUnitSpelling = quantity.system === "http://unitsofmeasure.org" ||
+    (!quantity.system && (includeOpaqueCode || !quantity._system));
+  if (!includeOpaqueCode && code && codeUsesUnitSpelling) {
     // Keep the authored code and display untouched.
     code = stripUcumAnnotations(code, true);
   }
-  const fallbackCode = includeOpaqueCode || !quantity.system || quantity.system === "http://unitsofmeasure.org"
+  const fallbackCode = includeOpaqueCode || codeUsesUnitSpelling
     ? code : undefined;
   if (quantity.system === "http://standardterms.edqm.eu" && quantity.code) {
     return EDQM_UNIT_BY_CODE.get(quantity.code) ?? quantity.unit ?? fallbackCode ?? "";
@@ -2146,7 +2151,7 @@ export function getDoseQuantityUnit(
   }
   // A foreign code must not override the authored unit as a UCUM spelling.
   // Keep the existing lexical and opaque-label fallbacks for imported quantities.
-  const codedUnit = !quantity.system || quantity.system === "http://unitsofmeasure.org"
+  const codedUnit = codeUsesUnitSpelling
     ? recognizedUnit(code, quantity.system === "http://unitsofmeasure.org") : undefined;
   const dimensionalCode = !includeOpaqueCode && quantity.system === "http://unitsofmeasure.org"
     ? code || undefined : undefined;

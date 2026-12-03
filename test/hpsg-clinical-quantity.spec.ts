@@ -1,4 +1,5 @@
 import { lexInput } from "../src/lexer/lex";
+import { getDoseQuantityUnit } from "../src/maps";
 import { parseMedicationGuard } from "../src/medication-condition";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
@@ -23,7 +24,7 @@ import {
   toFhirR5Dosages
 } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
-import { EventTiming, FhirPeriodUnit, RouteCode, type FhirDosage, type FhirDosageDetails, type FhirQuantity, type ParseOptions } from "../src/types";
+import { EventTiming, FhirPeriodUnit, RouteCode, type FhirDosage, type FhirDosageDetails, type FhirQuantity, type FhirR6DosageInstruction, type FhirR6Quantity, type ParseOptions } from "../src/types";
 import { EMA_QUANTITY_COMPARATOR_EXTENSION_URL, getQuantityComparator } from "../src/fhir-quantity-operator";
 import { formatZonedIso } from "../src/execution/calendar";
 
@@ -7604,6 +7605,10 @@ describe("review89 shared weight denominator classification", () => {
   ("retains the administration duration or daily-total course bound for $source", fixture => {
     const parsed = parsePublicSig(fixture.source), before = fresh(parsed);
     const rate = fixture.headed || fixture.unit !== "mg/kg/day";
+    const warnings = parseClauseSign(fixture.source)?.warnings ?? [];
+    const weightRateWarning = "Weight-based rate: patientWeightKg is required to calculate the absolute medication amount.";
+    if (rate) expect(warnings).toContain(weightRateWarning);
+    else expect(warnings).not.toContain(weightRateWarning);
     const query = { from: "2027-01-05T00:00:00Z", orderedAt: "2027-01-05T00:00:00Z",
       timeZone: "UTC", durationValue: 4, durationUnit: FhirPeriodUnit.Hour, patientWeightKg: 70 };
     for (const row of [parsed.fhir[0], parsed.fhirNext.step[0].component[0]]) {
@@ -9069,4 +9074,73 @@ describe("bounded occurrence counts keep their complete selected head", () => {
       expect(course.instruction).toBe(source);
     }
   });
+});
+
+describe("metadata-only infusion denominator system", () => {
+  it.each(["metadata-only", "legacy-bare", "explicit-ucum"] as const)(
+    "preserves %s quantity metadata and computes only an established time unit", kind => {
+      const denominator: FhirR6Quantity = { value: 2, code: "h",
+        ...(kind === "metadata-only" ? { _system: { extension: [{
+          url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+        }] } } : kind === "explicit-ucum" ? {
+          system: "http://unitsofmeasure.org", _system: { id: "authored-system" }
+        } : {}) };
+      const input: FhirR6DosageInstruction = { step: [{ component: [{
+        timing: { repeat: { count: 1, duration: 1, durationUnit: "h" } },
+        doseAndRate: [{ rateRatio: {
+          numerator: { value: 100, unit: "mL", system: "http://unitsofmeasure.org", code: "mL" },
+          denominator
+        } }]
+      }] }] };
+      const saved = structuredClone(input), native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+      const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day };
+      for (const dosage of [native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+        const course = importCanonicalCourse(dosage);
+        expect(course.stages[0].administrations[0].amounts[0].rateRatio?.denominator).toEqual(denominator);
+        if (kind === "metadata-only") expect(() => calculateTotalUnits({ dosage, ...query }))
+          .toThrowError(expect.objectContaining({ code: "rate-units-unresolved" }));
+        else expect(calculateTotalUnits({ dosage, ...query })).toMatchObject({ totalUnits: 50, unit: "mL" });
+        const wire = projectCanonicalCourse(course);
+        for (const row of [wire.fhir[0], wire.fhirNext.step[0].component[0]])
+          expect(row.doseAndRate?.[0].rateRatio?.denominator).toEqual(denominator);
+      }
+      expect(input).toEqual(saved);
+    });
+
+  it.each(["metadata-only", "legacy-bare", "explicit-ucum"] as const)(
+    "preserves %s rate quantity without inferring a calculation namespace", kind => {
+      const rate: FhirR6Quantity = { value: 100, code: "mL/h",
+        ...(kind === "metadata-only" ? { _system: { extension: [{
+          url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+        }] } } : kind === "explicit-ucum" ? {
+          system: "http://unitsofmeasure.org", _system: { id: "authored-rate-system" }
+        } : {}) };
+      const input: FhirR6DosageInstruction = { step: [{ component: [{
+        timing: { repeat: { count: 1, duration: 1, durationUnit: "h" } },
+        doseAndRate: [{ rateQuantity: rate }]
+      }] }] };
+      const saved = structuredClone(input), native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+      const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day };
+      expect(getDoseQuantityUnit(rate)).toBe("mL/h");
+      for (const dosage of [native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+        const course = importCanonicalCourse(dosage);
+        expect(course.stages[0].administrations[0].amounts[0].rate).toEqual(rate);
+        if (kind === "metadata-only") expect(() => calculateTotalUnits({ dosage, ...query }))
+          .toThrowError(expect.objectContaining({ code: "rate-units-unresolved" }));
+        else expect(calculateTotalUnits({ dosage, ...query })).toMatchObject({ totalUnits: 100, unit: "mL" });
+        const wire = projectCanonicalCourse(course);
+        for (const row of [wire.fhir[0], wire.fhirNext.step[0].component[0]])
+          expect(row.doseAndRate?.[0].rateQuantity).toEqual(rate);
+      }
+      // An independently authored unit remains usable even when its code's
+      // system is unknown; preserve that label and the original metadata.
+      const labelled = structuredClone(input);
+      labelled.step[0].component[0].doseAndRate![0].rateQuantity = { ...rate, unit: "mL/h" };
+      expect(calculateTotalUnits({ dosage: labelled, ...query })).toMatchObject({ totalUnits: 100, unit: "mL" });
+      expect(projectCanonicalCourse(importCanonicalCourse(labelled)).fhirNext.step[0].component[0]
+        .doseAndRate?.[0].rateQuantity).toEqual({ ...rate, unit: "mL/h" });
+      expect(input).toEqual(saved);
+    });
 });

@@ -12,6 +12,7 @@ import type {
   DoseUnitKind,
   DoseUnitSemantics,
   DoseUnitTerminologyEntry,
+  FhirR6Quantity,
   MedicationContext,
   ParseOptions
 } from "./types";
@@ -261,11 +262,12 @@ export function isDiscreteUnit(unit: string): boolean {
 
 /** Interpret a quantity's time unit without changing its authored representation. */
 export function getQuantityDurationUnit(
-  quantity: { code?: string; unit?: string; system?: string } | undefined
+  quantity: Pick<FhirR6Quantity, "code" | "unit" | "system" | "_system"> | undefined
 ): FhirPeriodUnit | undefined {
-  // A local code belongs to its stated terminology, even if it spells a
-  // familiar UCUM symbol. Keep unknown durations available without guessing.
-  if (quantity?.code && quantity.system && quantity.system !== "http://unitsofmeasure.org") return undefined;
+  // A local or metadata-only system is not the legacy bare-code shorthand.
+  // Preserve the authored quantity when its code's time dimension is unknown.
+  if (quantity?.code && (quantity.system
+    ? quantity.system !== "http://unitsofmeasure.org" : quantity._system)) return undefined;
   let candidate = quantity?.code
     ? stripUcumAnnotations(quantity.code.trim(), true)
     : quantity?.unit?.trim();

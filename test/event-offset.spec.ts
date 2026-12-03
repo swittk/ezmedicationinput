@@ -14,7 +14,7 @@ import {
   toFhirR5Dosages
 } from "../src";
 import { parseSig } from "./helpers/r5-parser";
-import { AdviceArgumentRole, RouteCode, type ParseOptions } from "../src/types";
+import { AdviceArgumentRole, RouteCode, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
 
 describe("exact instants and measured external activities", () => {
   it.each([false, true])("retains the complete instants alongside a possible date-only event: %s", partial => {
@@ -45,6 +45,31 @@ describe("exact instants and measured external activities", () => {
       if (partial) expect(() => calculateTotalUnits(supply)).toThrow(expect.objectContaining({ code: "timing-required" }));
       else expect(calculateTotalUnits(supply)).toMatchObject({ totalUnits: 2, unit: "tab" });
       expect(calculateTotalUnits({ ...supply, durationValue: 1 })).toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+});
+
+describe("daily meal cardinality on explicit dates", () => {
+  it.each([
+    ["2026-01-05", "2026-01-05T07:30:00+00:00"],
+    ["2026-01-05T12:15:00Z", "2026-01-05T12:15:00+00:00"]
+  ])("keeps one daily meal opportunity without replacing an authored instant: %s", (event, expected) => {
+    const row = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { event: [event], repeat: { frequency: 1, period: 1,
+        periodUnit: "d" as const, when: ["AC"] } } };
+    const r6 = { step: [{ component: [JSON.parse(JSON.stringify(row))] }] };
+    const query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z",
+      timeZone: "UTC", eventClock: { CM: "08:00", CD: "12:30", CV: "18:30" },
+      mealOffsets: { AC: -30 }, limit: 5 };
+    for (const dosage of [row, r6, importCanonicalCourse(row)]) {
+      const before = JSON.stringify(dosage);
+      expect(nextDueDoses(dosage, query)).toEqual([expected]);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+      const returned = projectCanonicalCourse(importCanonicalCourse(dosage)).fhir[0];
+      expect(returned.timing?.event).toEqual([event]);
+      expect(returned.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", when: ["AC"] });
       expect(JSON.stringify(dosage)).toBe(before);
     }
   });
@@ -1974,5 +1999,63 @@ describe("procedure-relative Stop directions", () => {
         .toContain("once daily for 3 days; then stop");
       expect(nextDueDoses(input, query)).toEqual(ordinaryDays.slice(0, 3));
     }
+  });
+});
+
+describe("registered activity across supplied codings", () => {
+  it.each([false, true])("retains the full hemodialysis annotation with local coding first=%s", localFirst => {
+    const local = { system: "urn:clinic:activity", code: "HD", id: "local-activity" };
+    const snomed = { system: "http://snomed.info/sct", code: "302497006", id: "registered-activity" };
+    const activity = {
+      url: "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
+      extension: [
+        { url: "relation", valueCode: "after" },
+        { url: "activity", valueCodeableConcept: { coding: localFirst ? [local, snomed] : [snomed, local] } },
+        { url: "offset", valueQuantity: { value: 1, unit: "hour", system: "http://unitsofmeasure.org", code: "h",
+          _unit: { id: "authored-offset-unit" } } }
+      ]
+    };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: "d", extension: [activity] } }
+    }] }] };
+    const saved = structuredClone(input), native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
+      limit: 2, frequencyDefaults: { byFrequency: { "freq:1/d": ["09:00"] } } };
+    for (const dosage of [native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(member.schedule?.recurrence?.activityTiming).toMatchObject([
+        { relation: "after", offset: 60, activity: { text: "hemodialysis" } }
+      ]);
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "maximum" });
+      const wire = projectCanonicalCourse(importCanonicalCourse(dosage));
+      for (const row of [wire.fhir[0], wire.fhirNext.step[0].component[0]]) {
+        expect(row.timing?.repeat?.extension?.find(item => item.url === activity.url)).toEqual(activity);
+      }
+    }
+    expect(input).toEqual(saved);
+  });
+
+  it.each([
+    { text: "Authored dialysis session", display: "Clinic dialysis", expected: "Authored dialysis session" },
+    { display: "Clinic dialysis", expected: "Clinic dialysis" }
+  ])("retains supplied wording ahead of terminology: $expected", ({ text, display, expected }) => {
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      timing: { repeat: { extension: [{
+        url: "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
+        extension: [
+          { url: "relation", valueCode: "after" },
+          { url: "activity", valueCodeableConcept: { text, coding: [
+            { system: "urn:clinic:activity", code: "HD" },
+            { system: "http://snomed.info/sct", code: "302497006", display }
+          ] } },
+          { url: "offset", valueQuantity: { value: 1, code: "h", system: "http://unitsofmeasure.org" } }
+        ]
+      }] } }
+    }] }] };
+    expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.activityTiming)
+      .toMatchObject([{ relation: "after", offset: 60, activity: { text: expected } }]);
   });
 });

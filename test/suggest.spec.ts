@@ -1103,3 +1103,33 @@ describe("incomplete registered-provider advice prefixes", () => {
     }
   });
 });
+
+describe("reviewc88 PRN and site suggestion ownership", () => {
+  it("completes the caller vocabulary for an unregistered locale", () => {
+    expect(suggestSig("1 tab po prn doul", { locale: "eo", prnReasons: ["douleur"], limit: 5 }))
+      .toContain("1 tab po prn douleur");
+  });
+
+  it("preserves a registered provider's declining PRN hook", () => {
+    const previous = getSuggestLocaleAdapter("qvn");
+    let calls = 0;
+    const decline = () => { calls++; return undefined; };
+    try {
+      registerSuggestLocaleAdapter({ ...getSuggestLocaleAdapter("generic"), locale: "qvn",
+        directPrnCompletion: decline });
+      expect(suggestSig("1 tab po prn doul", { locale: "qvn", prnReasons: ["douleur"], limit: 5 }))
+        .not.toContain("1 tab po prn douleur");
+      expect(calls).toBeGreaterThan(0);
+      expect(getSuggestLocaleAdapter("qvn").directPrnCompletion).toBe(decline);
+    } finally { registerSuggestLocaleAdapter({ ...previous, locale: "qvn" }); }
+  });
+
+  it.each([
+    ["apply to แข", "apply to แขน", "apply toแขน"],
+    ["ทาที่แข", "ทาที่แขน", "ทาที่ แขน"]
+  ])("keeps the recognized lead's spacing for %s", (input, expected, rejected) => {
+    const suggestions = suggestSig(input, { locale: "th", limit: 10 });
+    expect(suggestions).toContain(expected);
+    expect(suggestions).not.toContain(rejected);
+  });
+});

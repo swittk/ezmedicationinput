@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AdviceArgumentRole as Role, AdvicePolarity, formatSig, parseSig } from "../src";
+import { AdviceArgumentRole as Role, AdvicePolarity, formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src";
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
 
 describe("selected site adjunct daughters", () => {
@@ -107,5 +107,30 @@ describe("selected site adjunct daughters", () => {
     const action = parseInstructionActionProgram(source).frames.find(frame => frame.predicate.lemma === "reapply");
     expect(action?.args).toContainEqual(expect.objectContaining({ role: Role.Object, text: "the marked area gently" }));
     expect(action?.args.some(arg => arg.role === Role.Site || arg.role === Role.Manner)).toBe(false);
+  });
+});
+
+describe("reviewc88 selected PRN extent order", () => {
+  it.each(["head-first", "full-first"])("preserves a full selected indication with %s coding precedence", order => {
+    const phrase = "pain to the left knee", source = "Apply 1 patch as needed for " + phrase + " daily";
+    const head = { text: "pain", resolution: { text: "pain",
+      coding: { system: "http://snomed.info/sct", code: "22253000" } } };
+    const full = { text: phrase, resolution: { text: phrase,
+      coding: { system: "http://snomed.info/sct", code: "22253000:363698007=82169009" } } };
+    const selections = order === "head-first" ? [head, full] : [full, head];
+    const options = { prnReasonSelections: selections }, saved = JSON.stringify(options);
+    const parsed = parseSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].site).toBeUndefined();
+      expect(rows[0].asNeededFor?.[0]).toMatchObject({ text: phrase, coding: [selections[0].resolution.coding] });
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "patch" });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(phrase);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(options)).toBe(saved);
   });
 });

@@ -17,7 +17,7 @@ import type { CanonicalCourse, CanonicalBoundary } from "../src/canonical/course
 import { canonicalFromFhir, canonicalToFhir, getAnchoredCourseDuration, parserStateFromFhir, TIMING_EVENT_WINDOW_EXTENSION_URL, TIMING_FREQUENCY_MIN_EXTENSION_URL, ADMINISTRATION_OFFSET_EXTENSION_URL, CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL } from "../src/fhir";
 import { buildBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
 import { getQuantityComparator, simpleQuantityForR5 } from "../src/fhir-quantity-operator";
-import { resolveSigLocalization, type SigFormatContext, registerSigLocalization } from "../src/i18n";
+import { resolveSigLocalization, resolveCourseLanguage, type SigFormatContext, registerSigLocalization } from "../src/i18n";
 import { parseInstructionActions, realizeInstructionAction, realizeInstructionGraph, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose } from "../src/instruction-graph";
 import { resolveMedicationInstructionActionByMethod } from "../src/instruction-action-terminology";
 import { buildInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
@@ -4346,6 +4346,45 @@ describe("review 21 locale facets and grammar number", () => {
     registerSigLocalization({ locale: "th-extra", course: ENGLISH_COURSE });
     expect(formatSig({ step: [{ component: [tablet] }] }, "long", { locale: "th-extra" }))
       .toBe(formatSig({ step: [{ component: [tablet] }] }, "long", { locale: "th" }));
+  });
+
+  it("uses the base course facet for partial per-call inheritance on both resolution paths", () => {
+    const inheritedTag = "reviewc88partial", formatLong = () => "LOCAL DOSE.";
+    registerSigLocalization({ locale: inheritedTag, formatLong });
+    const config = { locale: "th", inherit: inheritedTag };
+    const resolved = resolveSigLocalization("th", config)!;
+    expect(resolved.formatLong).toBe(formatLong);
+    expect(resolved.course).toBe(THAI_COURSE);
+    expect(resolveCourseLanguage("th", config)).toBe(THAI_COURSE);
+    expect(resolveCourseLanguage("th", config, resolved)).toBe(THAI_COURSE);
+    const source: FhirR6DosageInstruction = { safety: cap, step: [{ component: [tablet] }] };
+    const before = JSON.stringify(source);
+    const text = formatSig(source, "long", { locale: "th", i18n: config, realizationMode: "normalized" });
+    expect(text).toContain("LOCAL DOSE.");
+    expect(text).toContain("ตลอดแผนการใช้ยานี้:");
+    const nativeBase = resolveSigLocalization("th")!;
+    try {
+      registerSigLocalization({ locale: "th", formatLong: nativeBase.formatLong });
+      expect(resolveSigLocalization("th")!.course).toBeUndefined();
+      const nativeResolved = resolveSigLocalization("th", config)!;
+      expect(nativeResolved.course).toBeUndefined();
+      expect(nativeResolved.formatLong).toBe(formatLong);
+      expect(resolveCourseLanguage("th", config)).toBe(THAI_COURSE);
+      expect(resolveCourseLanguage("th", config, nativeResolved)).toBe(THAI_COURSE);
+      const nativeText = formatSig(source, "long", { locale: "th", i18n: config, realizationMode: "normalized" });
+      expect(nativeText).toContain("LOCAL DOSE.");
+      expect(nativeText).toContain("ตลอดแผนการใช้ยานี้:");
+    } finally {
+      registerSigLocalization(nativeBase);
+    }
+    registerSigLocalization({ locale: inheritedTag, formatLong, course: ENGLISH_COURSE });
+    const explicit = resolveSigLocalization("th", config)!;
+    expect(explicit.formatLong).toBe(formatLong);
+    expect(explicit.course).toBe(ENGLISH_COURSE);
+    expect(resolveCourseLanguage("th", config)).toBe(ENGLISH_COURSE);
+    expect(resolveCourseLanguage("th", config, explicit)).toBe(ENGLISH_COURSE);
+    expect(resolveCourseLanguage("th", { ...config, course: THAI_COURSE })).toBe(THAI_COURSE);
+    expect(JSON.stringify(source)).toBe(before);
   });
 
   it("uses singular administration for one and plural wording for multiple/ranged/limited counts", () => {

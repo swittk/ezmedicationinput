@@ -8006,6 +8006,45 @@ describe("review 89b followup timing: display-only daily execution", () => {
 });
 
 describe("review 89b followup timing: dependent duration-range opportunities", () => {
+  it("counts an invariant untimed PRN successor without choosing an infusion completion", () => {
+    const raw: FhirR6DosageInstruction = { step: [
+      { component: [{ doseAndRate: [{ rateQuantity: { value: 20, unit: "mL/h" } }], timing: { repeat: {
+        count: 1, frequency: 1, period: 1, periodUnit: Unit.Day, timeOfDay: ["08:00:00"],
+        duration: 1, durationMax: 2, durationUnit: Unit.Hour
+      } } }] },
+      { component: [{ doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }],
+        asNeeded: true, timing: { repeat: { count: 1 } } }] }
+    ] };
+    const native = importCanonicalCourse(raw), projected = projectCanonicalCourse(native);
+    for (const input of [raw, native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      const before = JSON.stringify(input), query = { ...BASE_OPTIONS,
+        orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T12:00:00Z" };
+      expect(nextDueDoses(input, { ...query, limit: 5 })).toEqual([]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 12, durationUnit: Unit.Hour }))
+        .toMatchObject({ totalUnits: 10, unit: "mL", quantityKind: "maximum" });
+      // At09:30 the loading may still be running; do not select an endpoint
+      // or invent a due timestamp to spend the successor's PRN allowance.
+      expect(() => calculateTotalUnits({ dosage: input, ...query, from: "2026-01-01T09:30:00Z",
+        durationValue: 15, durationUnit: Unit.Minute }))
+        .toThrow(expect.objectContaining({ code: "course-duration-unresolved" }));
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].timing?.repeat)
+        .toMatchObject({ duration: 1, durationMax: 2, durationUnit: Unit.Hour });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    // Every possible 09:00-10:00 opening has expired before noon when the
+    // independently supplied PRN successor has a one-hour elapsed course.
+    const expiredRaw = structuredClone(raw);
+    expiredRaw.step[1].component[0].timing!.repeat!.boundsDuration = { value: 1, unit: Unit.Hour };
+    const expiredNative = importCanonicalCourse(expiredRaw), expiredProjected = projectCanonicalCourse(expiredNative);
+    for (const input of [expiredRaw, expiredNative,
+      structuredClone(expiredProjected.fhir), structuredClone(expiredProjected.fhirNext)]) {
+      const before = JSON.stringify(input);
+      expect(calculateTotalUnits({ dosage: input, ...BASE_OPTIONS,
+        orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T12:00:00Z",
+        durationValue: 12, durationUnit: Unit.Hour })).toMatchObject({ totalUnits: 0, unit: "mL" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
   it.each([
     { name: "first interior", duration: 1, maximum: 3, from: "2026-01-01T09:50:00Z", total: undefined },
     { name: "next-day interior", duration: 1, maximum: 3, from: "2026-01-02T09:50:00Z", total: undefined },

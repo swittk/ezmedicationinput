@@ -13,6 +13,7 @@ import type { HpsgClinicalQuantityFeature } from "./hpsg/signature";
 import {
   buildAdditionalInstructionFramesFromCoding,
   additionalInstructionFallbackText,
+  selectAdditionalInstructionCoding,
   findAdditionalInstructionDefinitionByCoding
 } from "./advice";
 import { realizeInstructionAction, generateInstructionAdviceTranslations, instructionGraphAdministrationTechnique, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, sameTypedWarning, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
@@ -1076,9 +1077,18 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
     const relation = child("relation")?.valueCode;
     const activityConcept = child("activity")?.valueCodeableConcept;
     const coding = activityConcept?.coding?.find((candidate) => Boolean(candidate.code));
-    const definition = coding?.code ? getMedicationInstructionConcept(coding.code, coding.system) : undefined;
-    const text = activityConcept?.text ?? coding?.display ?? activityConcept?.coding?.[0]?.display ??
-      (definition?.role === "activity" ? definition.display : undefined);
+    let text = activityConcept?.text ?? coding?.display ??
+      activityConcept?.coding?.find((candidate) => Boolean(candidate.display))?.display;
+    if (text === undefined) {
+      for (const candidate of activityConcept?.coding ?? []) {
+        const definition = candidate.code
+          ? getMedicationInstructionConcept(candidate.code, candidate.system) : undefined;
+        if (definition?.role === "activity") {
+          text = definition.display;
+          break;
+        }
+      }
+    }
     if ((relation !== "before" && relation !== "after") || !text) continue;
     const i18n = getPrimitiveTranslations(activityConcept?._text) ?? {};
     result.push({
@@ -2262,7 +2272,7 @@ export function deserializeCanonicalContext(
   if (dosage.additionalInstruction?.length) {
     clause.additionalInstructions = [];
     for (const instruction of dosage.additionalInstruction) {
-      const coding = instruction.coding?.find((code) => Boolean(code.code));
+      const coding = selectAdditionalInstructionCoding(instruction.coding);
       const text = additionalInstructionFallbackText(instruction, coding);
       const ownedGraph = instruction.extension
         ? parseInstructionGraphExtension(instruction.extension) : undefined;
@@ -2665,7 +2675,7 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
 
   if (dosage.additionalInstruction?.length) {
     state.additionalInstructions = dosage.additionalInstruction.map((concept) => {
-      const coding = selectFirstCodingWithCode(concept);
+      const coding = selectAdditionalInstructionCoding(concept.coding);
       const text = additionalInstructionFallbackText(concept, coding);
       const sourceText = text ?? coding?.display ?? "";
       const ownedGraph = concept.extension

@@ -2564,6 +2564,22 @@ export function findAdditionalInstructionDefinitionByCoding(
   return findRuleByCoding(system, code)?.definition;
 }
 
+/** Select known advice meaning without reducing the original wire coding list. */
+export function selectAdditionalInstructionCoding<T extends { system?: string; code?: string }>(
+  codings: readonly T[] | undefined
+): T | undefined {
+  if (!codings?.length) return undefined;
+  if (codings.length === 1) return codings[0].code ? codings[0] : undefined;
+  let fallback: T | undefined;
+  for (const coding of codings) {
+    if (!coding.code) continue;
+    fallback ??= coding;
+    const system = codingSystemWithSnomedDefault(coding);
+    if (system && findRuleByCoding(system, coding.code)) return coding;
+  }
+  return fallback;
+}
+
 export const __test__: {
   createDefinitionFromSource(source: {
     system?: string;

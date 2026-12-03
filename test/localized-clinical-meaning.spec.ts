@@ -694,6 +694,34 @@ describe("retained authored clinical details", () => {
   });
 
   it.each([
+    { label: "code-only stock advice", text: undefined, translated: undefined, expected: "a thin layer", stock: true },
+    { label: "qualified advice", text: "Spread thinly on affected patches only", translated: undefined,
+      expected: "spread thinly on affected patches only", stock: false },
+    { label: "qualified English translation", text: "Apply thinly", translated: "Spread thinly on affected patches only",
+      expected: "spread thinly on affected patches only", stock: false }
+  ])("preserves effective thin-layer advice before folding: $label", fixture => {
+    const instruction = { ...(fixture.text ? { text: fixture.text } : {}),
+      coding: [{ system: SNOMED, code: "420162004" }],
+      ...(fixture.translated ? { _text: buildTranslationPrimitiveElement({ en: fixture.translated }) } : {})
+    };
+    const source = wire({
+      route: { coding: [{ system: SNOMED, code: RouteCode["Topical route"] }] },
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      additionalInstruction: [instruction]
+    }), before = JSON.stringify(source);
+    for (const input of views(source)) {
+      const text = normalized(input).toLowerCase();
+      expect(text).toContain(fixture.expected);
+      expect(text.split(fixture.expected)).toHaveLength(2);
+      if (!fixture.stock) expect(text).not.toContain("a thin layer");
+      const component = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(component.additionalInstruction).toEqual([instruction]);
+      expect(component.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+    }
+    expect(JSON.stringify(source)).toBe(before);
+  });
+
+  it.each([
     { text: undefined, translated: undefined, display: undefined, expected: "slowly" },
     { text: "Slowly", translated: undefined, display: "Slowly", expected: "slowly" },
     { text: "Swallow slowly with a full glass of water", translated: undefined, display: "Slowly",
@@ -1388,12 +1416,18 @@ describe("composed PRN wording without coded anatomy", () => {
       expect(normalized(input, "th")).toContain(thai);
   });
 
-  it("preserves an exact complete provider selection for an opaque located reason", () => {
+  it.each(["PRN map", "resolver", "async resolver"] as const)(
+    "preserves an exact complete provider selection for an opaque located reason from %s", async provider => {
     const phrase = "pain at marked area", translated = "ปวดตรงจุดที่ทำเครื่องหมายตามที่กำหนด";
-    const parsed = parseSig("1 tab po prn " + phrase, { locale: "en",
-      prnReasonMap: { [phrase]: { text: phrase,
-        coding: { system: SNOMED, code: "22253000", display: "Selected located pain" }, i18n: { th: translated } } }
-    });
+    const selected = { text: phrase,
+      coding: { system: SNOMED, code: "22253000", display: "Selected located pain" }, i18n: { th: translated } };
+    const options: ParseOptions = { locale: "en", ...(provider === "PRN map" ? { prnReasonMap: { [phrase]: selected } }
+      : provider === "resolver" ? { prnReasonResolvers: () => selected }
+      : { prnReasonResolvers: async () => selected }) };
+    const before = JSON.stringify(selected);
+    const parsed = provider === "async resolver" ? await parseSigAsync("1 tab po prn " + phrase, options)
+      : parseSig("1 tab po prn " + phrase, options);
+    expect(JSON.stringify(selected)).toBe(before);
     const reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
     expect(reason.text).toBe(phrase);
     expect(reason.coding![0]).toMatchObject({ code: "22253000", display: "Selected located pain" });
@@ -1407,6 +1441,35 @@ describe("composed PRN wording without coded anatomy", () => {
   });
 });
 
+
+describe("typed located PRN translation extent", () => {
+  it.each([
+    { label: "no Coding translation", display: "Itching", translated: undefined, complete: false },
+    { label: "focus-only Coding translation", display: "Itching", translated: "Itching", complete: false },
+    { label: "covering Coding translation", display: "คันที่หนังศีรษะ",
+      translated: "Clinic itching at the scalp", complete: true }
+  ])("composes English scalp wording with $label", fixture => {
+    const reason = { text: "คันที่หนังศีรษะ", coding: [{
+      system: SNOMED, code: "418363000:363698007=41695006", display: fixture.display,
+      ...(fixture.translated ? { _display: buildTranslationPrimitiveElement({ en: fixture.translated }) } : {})
+    }] };
+    const source = wire({ ...oral, asNeeded: true, asNeededFor: [reason] }), saved = JSON.stringify(source);
+    for (const input of views(source)) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        const text = normalized(input, "en", style).toLowerCase();
+        expect(text).toMatch(/itch/);
+        expect(text.split("scalp")).toHaveLength(2);
+        expect(text).not.toContain("คันที่หนังศีรษะ");
+        if (fixture.complete) expect(text).toContain("clinic itching at the scalp");
+      }
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].asNeededFor)
+        .toEqual([reason]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(source)).toBe(saved);
+  });
+});
 
 describe("registered symptom predicates before located-reason composition", () => {
   it.each([
@@ -2629,17 +2692,41 @@ describe("independent finding-site and administration-target scope", () => {
 });
 
 describe("administration delay before independent advice", () => {
+  it("keeps a fresh R6 elapsed delay relative across the spring-forward gap", () => {
+    const source = wire({ ...oral, timing: { repeat: {
+      frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["01:30:00"]
+    } }, modifierExtension: [{ url: ADMINISTRATION_OFFSET_EXTENSION_URL,
+      valueQuantity: { value: 60, code: "min" } }] });
+    const before = JSON.stringify(source);
+    for (const input of views(source)) {
+      const en = normalized(input, "en"), th = normalized(input, "th");
+      expect(en).toContain("1:30 am");
+      expect(en).toContain("60 minutes later each time");
+      expect(en).not.toContain("2:30 am");
+      expect(th).toContain("01:30");
+      expect(th).toContain("ช้ากว่าเวลาเดิมแต่ละครั้ง 60 นาที");
+      expect(nextDueDoses(input, { orderedAt: "2026-03-08T00:00:00-05:00",
+        from: "2026-03-08T00:00:00-05:00", timeZone: "America/New_York", limit: 1 }))
+        .toEqual(["2026-03-08T03:30:00-04:00"]);
+      const retained = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(retained.timing?.repeat?.timeOfDay).toEqual(["01:30:00"]);
+      expect(retained.modifierExtension).toEqual(source.step[0].component[0].modifierExtension);
+    }
+    expect(JSON.stringify(source)).toBe(before);
+  });
   const warning = { text: "Do not crush" };
   const cases = [
     { name: "elapsed delay", minutes: 30, clocks: undefined, shownClocks: { en: [], th: [] },
       en: "30 minutes later each time", th: "ช้ากว่าเวลาเดิมแต่ละครั้ง 30 นาที" },
-    { name: "next-day clock", minutes: 30, clocks: ["23:45:00"], shownClocks: { en: ["12:15 am"], th: ["00:15"] },
-      en: "the following day", th: "ในวันถัดไป" },
-    { name: "previous-day clock", minutes: -30, clocks: ["00:15:00"], shownClocks: { en: ["11:45 pm"], th: ["23:45"] },
-      en: "the previous day", th: "ในวันก่อนหน้า" },
+    { name: "next-day clock", minutes: 30, clocks: ["23:45:00"], shownClocks: { en: ["11:45 pm"], th: ["23:45"] },
+      en: "30 minutes later each time", th: "ช้ากว่าเวลาเดิมแต่ละครั้ง 30 นาที" },
+    { name: "previous-day clock", minutes: -30, clocks: ["00:15:00"], shownClocks: { en: ["12:15 am"], th: ["00:15"] },
+      en: "30 minutes earlier each time", th: "เร็วกว่าเวลาเดิมแต่ละครั้ง 30 นาที" },
     { name: "mixed-day clocks", minutes: 30, clocks: ["08:00:00", "23:45:00"], shownClocks: { en: ["8:00 am", "11:45 pm"], th: ["08:00", "23:45"] },
       en: "30 minutes later each time", th: "ช้ากว่าเวลาเดิมแต่ละครั้ง 30 นาที" },
-    { name: "same-day clock", minutes: 30, clocks: ["08:00:00"], shownClocks: { en: ["8:30 am"], th: ["08:30"] }, en: undefined, th: undefined }
+    { name: "same-day clock", minutes: 30, clocks: ["08:00:00"], shownClocks: { en: ["8:00 am"], th: ["08:00"] },
+      en: "30 minutes later each time", th: "ช้ากว่าเวลาเดิมแต่ละครั้ง 30 นาที" },
+    { name: "zero delay", minutes: 0, clocks: ["08:00:00"], shownClocks: { en: ["8:00 am"], th: ["08:00"] }, en: undefined, th: undefined }
   ];
   it.each(cases)("keeps $name on the administration across native and fresh projections", fixture => {
     for (const advice of [false, true]) {
@@ -2732,11 +2819,11 @@ describe("delayed advice-only and current clock realization", () => {
   });
 
   it.each([
-    { locale: "en", source: "Take 1 tablet at 08:00; do not crush", clocks: ["08:00:00"], shown: "8:30 am", note: undefined },
-    { locale: "en", source: "Take 1 tablet at 23:45; do not crush", clocks: ["23:45:00"], shown: "12:15 am", note: "the following day" },
-    { locale: "th", source: "รับประทาน 1 เม็ด เวลา 08:00 ห้ามบด", clocks: ["08:00:00"], shown: "08:30", note: undefined },
-    { locale: "th", source: "รับประทาน 1 เม็ด เวลา 23:45 ห้ามบด", clocks: ["23:45:00"], shown: "00:15", note: "ในวันถัดไป" }
-  ])("keeps already-current $locale $shown clocks beside a supplied source graph", fixture => {
+    { locale: "en", source: "Take 1 tablet at 08:00; do not crush", clocks: ["08:00:00"], shown: "8:00 am", note: "30 minutes later each time" },
+    { locale: "en", source: "Take 1 tablet at 23:45; do not crush", clocks: ["23:45:00"], shown: "11:45 pm", note: "30 minutes later each time" },
+    { locale: "th", source: "รับประทาน 1 เม็ด เวลา 08:00 ห้ามบด", clocks: ["08:00:00"], shown: "08:00", note: "ช้ากว่าเวลาเดิมแต่ละครั้ง 30 นาที" },
+    { locale: "th", source: "รับประทาน 1 เม็ด เวลา 23:45 ห้ามบด", clocks: ["23:45:00"], shown: "23:45", note: "ช้ากว่าเวลาเดิมแต่ละครั้ง 30 นาที" }
+  ])("keeps authored $locale $shown clocks and elapsed delay beside a supplied source graph", fixture => {
     const graph = parseSig(fixture.source, { locale: fixture.locale }).meta.canonical.clauses[0].instructionGraph!;
     const source = wire({ ...oral, timing: { repeat: { timeOfDay: fixture.clocks } },
       modifierExtension: [offset], extension: [buildInstructionGraphExtension(graph)!] });

@@ -7,6 +7,7 @@ import { administrationHasDatedSelectedStart } from "../src/canonical/course";
 import { canonicalToFhir, getTimingClocks } from "../src/fhir";
 import { DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL } from "../src/dosage-course";
 import { describe, expect, it } from "vitest";
+import { listMedicationSurfaceSegmenters, registerMedicationSurfaceSegmenter } from "../src";
 import type { FhirR6DosageInstruction, FhirDosage, CanonicalCourse, ParseOptions } from "../src";
 import { formatParseBatch, parseInstructionActions, importCanonicalCourse, projectCanonicalCourse, FhirPeriodUnit, FhirDayOfWeek, EventTiming } from "../src";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
@@ -10870,6 +10871,33 @@ describe("complete divided-dose count constituents", () => {
 
 
 describe("Thai mixed medication amounts", () => {
+  it("preserves the same mixed fraction with a non-segmenting Thai provider", () => {
+    const saved = listMedicationSurfaceSegmenters().find(provider => provider.locale === "th");
+    expect(saved).toBeDefined();
+    try {
+      registerMedicationSurfaceSegmenter({
+        locale: "th", script: /[ก-๙]/u,
+        segment: input => [{ segment: input, index: 0 }]
+      });
+      const source = "กิน ๑ ๑/๒ เม็ด", parsed = parseBatch(source, { locale: "th" });
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1.5, unit: "tab" });
+      expect(parsed.fhirNext.step[0].component[0].doseAndRate?.[0].doseQuantity)
+        .toMatchObject({ value: 1.5, unit: "tab" });
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        expect(course.stages[0].administrations[0].amounts[0].quantity).toMatchObject({ value: 1.5, unit: "tab" });
+        const repeat = course.stages[0].administrations[0].schedule?.recurrence;
+        expect(repeat?.frequency).toBeUndefined();
+        expect(repeat?.count).toBeUndefined();
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    } finally {
+      if (saved) registerMedicationSurfaceSegmenter(saved);
+    }
+  });
+
   it.each([
     ["รับประทาน ๑ ๑/๒ เม็ด วันละครั้ง", 1.5],
     ["กิน๑เม็ดครึ่งวันละครั้ง", 1.5],

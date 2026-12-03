@@ -823,6 +823,8 @@ function fragmentToken(token: LexToken, input: string, start: number, end: numbe
     canonical: undefined,
     kind: numericValue !== undefined ? LexKind.Number : LexKind.Word,
     value: numericValue,
+    fractionNumeral: numericValue !== undefined && numericValue > 0 && numericValue < 1 &&
+      /^[0-9๐-๙]+\/[0-9๐-๙]+$/u.test(original) ? true : undefined,
     low: undefined,
     high: undefined,
     sourceStart: start,

@@ -10778,6 +10778,35 @@ describe("divided treatment-day cadence wire annotations", () => {
 describe("S29 imported treatment-day cadence display", () => {
   const marker: FhirExtension = { url: TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL, valueBoolean: true };
   const query = { orderedAt: "2026-01-05T00:00:00Z", from: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+  it.each([false, true])("distinguishes the short three-day cadence with same-day grouping=%s", grouped => {
+    const repeat = { frequency: 2, period: 3, periodUnit: FhirPeriodUnit.Day,
+      ...(grouped ? { extension: [marker] } : {}) };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { repeat } };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [{ doseAndRate: row.doseAndRate, timing: row.timing }] }] };
+    const before = JSON.stringify([row, r6]);
+    for (const source of [row, r6]) {
+      const native = importCanonicalCourse(source);
+      expect(native.stages[0].administrations[0].schedule?.recurrence).toMatchObject({
+        frequency: 2, period: 3, periodUnit: FhirPeriodUnit.Day
+      });
+      for (const input of [source, native]) {
+        const short = formatSig(input, "short", { locale: "en", realizationMode: "normalized" });
+        if (grouped) {
+          expect(short).toContain("twice on each treatment day, every 3 days");
+          expect(short).not.toContain("2x/3d");
+        } else {
+          expect(short).toContain("2x/3d");
+          expect(short).not.toContain("on each treatment day");
+        }
+      }
+      const projected = projectCanonicalCourse(native);
+      for (const component of [projected.fhir[0], projected.fhirNext.step[0].component[0]]) {
+        expect(component.timing?.repeat).toMatchObject(repeat);
+        expect(component.doseAndRate).toEqual(row.doseAndRate);
+      }
+    }
+    expect(JSON.stringify([row, r6])).toBe(before);
+  });
   it.each([
     { label: "missing period unit", repeat: { frequency: 2, period: 2 },
       en: "Use 1 tablet.", th: "ใช้ครั้งละ 1 เม็ด." },
@@ -10801,6 +10830,8 @@ describe("S29 imported treatment-day cadence display", () => {
       for (const input of [source, native]) {
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(en);
         expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(th);
+        expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" }))
+          .not.toContain("on each treatment day");
       }
       const projected = projectCanonicalCourse(native);
       for (const component of [projected.fhir[0], projected.fhirNext.step[0].component[0]]) {
@@ -10834,6 +10865,8 @@ describe("S29 imported treatment-day cadence display", () => {
     for (const source of [row, r6]) {
       expect(formatSig(source, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Use 1 tablet twice on each treatment day, every 2 days.");
+      expect(formatSig(source, "short", { locale: "en", realizationMode: "normalized" }))
+        .toContain("twice on each treatment day, every 2 days");
       expect(formatSig(source, "long", { locale: "th", realizationMode: "normalized" }))
         .toBe("ใช้ครั้งละ 1 เม็ด วันละ 2 ครั้งในวันที่ใช้ยา ทุก 2 วัน.");
       expect(nextDueDoses(source, { ...query, limit: 4 })).toEqual([

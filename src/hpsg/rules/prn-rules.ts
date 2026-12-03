@@ -278,6 +278,7 @@ function selectedPrnReasonEnd(
   const selections = options?.prnReasonSelections;
   if (!options?.prnReasonMap && !options?.symptomMap &&
       (!selections || Array.isArray(selections) && !selections.length)) return undefined;
+  const selectionList = selections && (Array.isArray(selections) ? selections : [selections]);
   const parts = reasonTokens.slice();
   for (let cursor = start; cursor < context.limit; cursor++) {
     const token = context.tokens[cursor];
@@ -285,16 +286,17 @@ function selectedPrnReasonEnd(
     parts.push(token);
     const text = joinTokenText(parts);
     if (isKnownPrnReasonText(context, text)) return cursor + 1;
-    if (!selections) continue;
+    if (!selectionList) continue;
     const atom = parseLocatedPrnAtom(context, parts, undefined, { predicative: true });
     if (!atom) continue;
-    const selection = matchPrnReasonSelection(selections, atom.request);
-    if (selection) {
+    const combined = buildCombinedPrnReasonCanonical(atom.request);
+    for (const selection of selectionList) {
+      if (!selection) continue;
       const key = normalizeSymptomKey(selection.canonical ?? selection.text ?? "");
-      // Both full authored and site-plus-head keys select the indication;
-      // the shared matcher's head-only fallback still cannot choose its extent.
-      if (selection.range || key === atom.request.canonical ||
-          key === buildCombinedPrnReasonCanonical(atom.request)) return cursor + 1;
+      // Only complete extents choose this attachment. A head-only selection
+      // must not hide a later complete selection; coding keeps its own order.
+      if (!selection.range && key !== atom.request.canonical && key !== combined) continue;
+      if (matchPrnReasonSelection(selection, atom.request)) return cursor + 1;
     }
   }
   return undefined;

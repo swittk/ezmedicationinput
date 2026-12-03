@@ -74,9 +74,12 @@ export function directLocaleTimeSuggestions(locale: string, input: string, limit
  * unrelated input. Stock combined hooks already include their unchanged legacy
  * matcher; a provider's independent legacy override remains a real fallback. */
 export function completeLocalePrnSuggestions(
-  adapter: SuggestLocaleAdapter, input: string,
+  adapter: SuggestLocaleAdapter, locale: string, input: string,
   reasons: (locale?: string) => string[], limit: number
 ): string[] | undefined {
+  // Unregistered locales retain the English lead capability with the caller's
+  // selected vocabulary. Registered providers own even a declining hook.
+  if (!ADAPTERS.has(locale)) adapter = ADAPTERS.get("en")!;
   if (adapter.completePrn) {
     const result = adapter.completePrn(input, reasons, limit);
     if (result?.length) return result;
@@ -367,7 +370,8 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
     if (match) return { lead: match[1].trim(), partial: (match[2] ?? "").trim() };
     return EN_ADAPTER.matchBodySiteInput(input);
   },
-  joinBodySite: (lead, surface) => `${lead}${surface}`,
+  joinBodySite: (lead, surface) => THAI_SCRIPT.test(lead.slice(-1))
+    ? `${lead}${surface}` : EN_ADAPTER.joinBodySite(lead, surface),
   completePrn: completeThaiOrEnglishPrn,
   directPrnCompletion(input, reasons, limit) {
     return completeThaiOrEnglishPrn(input.trim().replace(/\s+/gu, " "), () => reasons, limit);

@@ -362,8 +362,15 @@ export function resolveCourseLanguage(locale?: string, config?: SigLocalizationC
   const inherited = config?.inherit ? registeredLocalization(config.inherit.toLowerCase()) : undefined;
   if (inherited?.course) return inherited.course;
   const key = (config?.locale ?? locale ?? "en").toLowerCase();
-  const selected = resolved ?? inherited ?? registeredLocalization(key);
-  return selected?.course ?? resolveNativeClauseRendering(selected).course;
+  const base = registeredLocalization(key);
+  const selected = resolved ?? inherited ?? base;
+  return selected?.course
+    ?? registeredNativeClauseRendering(inherited)?.course
+    ?? base?.course
+    ?? (registeredNativeClauseRendering(resolved)
+      ?? (config as NativeLocalization | undefined)?.[NATIVE_CLAUSE_RENDERING]
+      ?? registeredNativeClauseRendering(base)
+      ?? ENGLISH_NATIVE_RENDERING).course;
 }
 
 export type SigTranslation = SigLocalization;
