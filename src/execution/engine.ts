@@ -2354,6 +2354,7 @@ function measuredRateQuantity(
   let value: number | undefined;
   let unit: string | undefined;
   let code: string | undefined, system: string | undefined;
+  let systemMetadata: unknown;
   let comparator: CanonicalMeasure["comparator"];
   if (amount.rate?.value !== undefined) {
     // The UCUM code owns a coded rate's dimension; the display label may
@@ -2384,19 +2385,23 @@ function measuredRateQuantity(
     const per = denominatorUnit ? INFUSION_TIME_SECONDS[denominatorUnit] : undefined;
     if (per && denominator.value! > 0) {
       value = (numerator.value! / denominator.value!) * duration * seconds / per;
-      unit = numerator.unit ?? numerator.code;
+      // A code is not an independently authored label. Preserve namespace
+      // uncertainty so the shared quantity owner decides dimensional conversion.
+      unit = numerator.unit;
       code = numerator.code;
       system = numerator.system;
+      systemMetadata = "_system" in numerator ? numerator._system : undefined;
       comparator = measuredRateComparator(numerator.comparator, denominator.comparator);
     }
   }
   if (value === undefined || !Number.isFinite(value) || value < 0 ||
-      value === 0 && !durationEndpoint || !unit)
+      value === 0 && !durationEndpoint || !unit && !code)
     return undefined;
   const durationComparator = durationEndpoint ? getQuantityComparator(durationEndpoint) : recurrence?.occurrenceDurationComparator;
   if (durationComparator)
     comparator = measuredRateComparator(comparator, durationComparator, true);
   return { value, unit, ...(code ? { code } : {}), ...(system ? { system } : {}),
+    ...(systemMetadata !== undefined ? { _system: systemMetadata } : {}),
     ...(comparator ? { comparator } : {}) };
 }
 /** Existing exact scalar quantity owner shared by cap conversion and

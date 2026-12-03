@@ -7910,6 +7910,44 @@ describe("measured rates retain the coded numerator identity", () => {
     2, FhirPeriodUnit.Hour, matching ? daily : twiceDaily, matching ? 200 : 400, "U");
   });
 
+  it("keeps opaque ratio numerator codes out of concentration and container conversion", () => {
+    const absentSystem = { extension: [{
+      url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+    }] };
+    const candidates = [
+      { numerator: { value: 100, code: "mg", _system: absentSystem }, convertible: false },
+      { numerator: { value: 100, code: "mg", system: "urn:clinic:custom-units" }, convertible: false },
+      { numerator: { value: 100, code: "mg", system: ucum }, convertible: true },
+      { numerator: { value: 100, code: "mg", unit: "mg", _system: absentSystem }, convertible: true }
+    ];
+    const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day,
+      context: { strengthRatio: { numerator: { value: 100, unit: "mg" },
+        denominator: { value: 5, unit: "mL" } }, containerValue: 5, containerUnit: "mL" } };
+    for (const { numerator, convertible } of candidates) {
+      const input: FhirR6DosageInstruction = { renderedInstruction: "Infuse the supplied rate for one hour.",
+        step: [{ component: [{ timing: { repeat: { count: 1, duration: 1, durationUnit: FhirPeriodUnit.Hour } },
+          doseAndRate: [{ rateRatio: { numerator, denominator: { value: 1, code: "h", system: ucum } } }] }] }] };
+      const before = fresh(input);
+      const result = calculateTotalUnits({ ...options, dosage: input });
+      expect(result).toMatchObject({ totalUnits: 100, unit: "mg" });
+      if (convertible) expect(result).toMatchObject({
+        totalContainers: 1, totalContainerQuantity: { value: 5, unit: "mL" }
+      });
+      else {
+        expect(result.totalContainers).toBeUndefined();
+        expect(result.totalContainerQuantity).toBeUndefined();
+        const direct = fresh(input);
+        direct.step[0].component[0].doseAndRate = [{ doseQuantity: numerator }];
+        expect(calculateTotalUnits({ ...options, dosage: direct })).toEqual(result);
+      }
+      const returned = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext;
+      expect(returned.step[0].component[0].doseAndRate).toEqual(input.step[0].component[0].doseAndRate);
+      expect(returned.renderedInstruction).toBe(input.renderedInstruction);
+      expect(input).toEqual(before);
+    }
+  });
+
   it("keeps the equivalent ratio's authored numerator identity and label", () => {
     verify({ rateRatio: { numerator: { value: 50, unit: "enzyme units", system: ucum, code: "U{enzyme}",
       _code: { id: "authored-numerator-code" }, extension: [note] },
