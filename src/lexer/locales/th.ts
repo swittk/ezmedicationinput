@@ -466,12 +466,18 @@ function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[]): LexToken[] {
   return result;
 }
 
+function thaiSlashStartBefore(tokens: readonly LexToken[], end: number): number | undefined {
+  if (tokens[end - 2]?.original === "/") return end - 3;
+  if (tokens[end - 1]?.original.startsWith("/") || tokens[end - 2]?.original.endsWith("/")) return end - 2;
+  return undefined;
+}
+
 /** Fold only the newly emitted numeric daughters. A fraction waits for its
  * clinical unit, so date-shaped slash runs keep their source boundaries. */
 function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: string): void {
   result.push(token);
   const end = result.length;
-  let start: number, fraction = false;
+  let start: number;
   if (result[end - 2]?.original === ".") {
     const point = result[end - 2];
     // ICU separates the point from a compact leading decimal. The existing
@@ -509,20 +515,33 @@ function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: str
     result.splice(end - 3, 2, numeric);
     return;
   }
-  else if ((result[end - 3]?.original === "/" ||
-      result[end - 2]?.original.startsWith("/") || result[end - 3]?.original.endsWith("/")) &&
-      isClinicalNumericUnit(DEFAULT_UNIT_SYNONYMS[token.lower] ?? token.canonical ?? canonicalLocaleLexeme(token.lower) ?? token.lower)) {
-    if (result[end - 3]?.original === "/") start = end - 4;
-    else if (result[end - 2]?.original.startsWith("/") ||
-        result[end - 3]?.original.endsWith("/")) start = end - 3;
-    else return;
-    fraction = true;
-  } else return;
+  else {
+    const directStart = thaiSlashStartBefore(result, end - 1);
+    let rangeIndex = (directStart ?? end - 2) - 1;
+    const adjacent = result[rangeIndex];
+    // The upper endpoint may include a cardinal immediately before its fraction.
+    if ((directStart !== undefined && adjacent?.kind === LexKind.Number) ||
+        (directStart === undefined && result[end - 2]?.fractionNumeral)) rangeIndex--;
+    const range = result[rangeIndex];
+    const rangeStart = range && RANGE_CONNECTORS.has(range.canonical ?? range.lower)
+      ? thaiSlashStartBefore(result, rangeIndex) : undefined;
+    if (directStart === undefined && rangeStart === undefined) return;
+    const unit = DEFAULT_UNIT_SYNONYMS[token.lower] ?? token.canonical ?? canonicalLocaleLexeme(token.lower) ?? token.lower;
+    if (directStart !== undefined && isClinicalNumericUnit(unit)) {
+      const numeric = thaiNumericTokenAt(result, directStart, input);
+      if (numeric) result.splice(directStart, end - 1 - directStart, numeric);
+    }
+    if (rangeStart !== undefined && result[rangeIndex + 1]?.kind === LexKind.Number &&
+        DOSE_UNIT_CANONICALS.has(unit.toLowerCase())) {
+      const numeric = thaiNumericTokenAt(result, rangeStart, input);
+      if (numeric) result.splice(rangeStart, rangeIndex - rangeStart, numeric);
+    }
+    return;
+  }
   const numeric = thaiNumericTokenAt(result, start, input);
   if (!numeric) return;
   result.length = start;
   result.push(numeric);
-  if (fraction) result.push(token);
 }
 
 function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): LexToken[] {
@@ -855,6 +874,8 @@ function thaiNumericTokenAt(
     token.kind = LexKind.Word;
     token.value = undefined;
     token.canonical = comparator + value;
+  } else if (separator.original !== "." && value > 0 && value < 1) {
+    token.fractionNumeral = true;
   }
   token.surfaceIndices = [];
   for (const part of [whole, separator, fraction]) {

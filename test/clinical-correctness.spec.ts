@@ -10869,8 +10869,9 @@ describe("complete divided-dose count constituents", () => {
 });
 
 
-describe("Thai post-unit mixed medication amounts", () => {
+describe("Thai mixed medication amounts", () => {
   it.each([
+    ["รับประทาน ๑ ๑/๒ เม็ด วันละครั้ง", 1.5],
     ["กิน๑เม็ดครึ่งวันละครั้ง", 1.5],
     ["รับประทาน 1 เม็ดครึ่ง วันละครั้ง", 1.5],
     ["รับประทาน 2 เม็ดครึ่ง วันละครั้ง", 2.5],
@@ -10973,6 +10974,10 @@ describe("complete medication ranges with repeated units", () => {
     { source: "Take 1 mL to 2 milliliters daily", low: 1, high: 2, unit: "mL" },
     { source: "กิน 1.5 เม็ดถึง 2 เม็ดวันละครั้ง", low: 1.5, high: 2, unit: "tab" },
     { source: "กิน 1 ช้อนชาครึ่งถึง 2 ช้อนชา วันละครั้ง", low: 1.5, high: 2, unit: "tsp" },
+    { source: "รับประทาน ๑ ๑/๒ ถึง ๒ เม็ด วันละครั้ง", low: 1.5, high: 2, unit: "tab" },
+    { source: "รับประทาน ๑ ๑/๒–๒ เม็ด วันละครั้ง", low: 1.5, high: 2, unit: "tab" },
+    { source: "รับประทาน ๑ ๑/๒–๒ ๑/๒ เม็ด วันละครั้ง", low: 1.5, high: 2.5, unit: "tab" },
+    { source: "รับประทาน ๑ ๑/๒ ถึง ๒ 1/2 เม็ด วันละครั้ง", low: 1.5, high: 2.5, unit: "tab" },
     { source: "Take 1 1/2 to 2 tablets daily", low: 1.5, high: 2, unit: "tab" },
     { source: "Take 1 to 1 1/2 tablets daily", low: 1, high: 1.5, unit: "tab" },
     { source: "Take 1 1/2–2 1/2 tablets daily", low: 1.5, high: 2.5, unit: "tab" },
