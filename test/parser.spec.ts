@@ -3959,7 +3959,7 @@ describe("parseSig core scenarios", () => {
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      expect(course.stages.reduce((count, stage) => count + stage.administrations.length, 0)).toBe(1);
       const rows = projectCanonicalCourse(course).fhir;
       expect(rows).toHaveLength(1);
       expect(rows[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });

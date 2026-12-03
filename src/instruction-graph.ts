@@ -7,6 +7,7 @@ import {
   buildAdditionalInstructionFramesFromCoding,
   matchComposedAdviceCodings,
   preservesAdviceFrameFacts,
+  hasAdviceArgumentFacts,
   adviceCodingNeedsComposedScope,
   composedAdviceCodingDefinition,
   isStockAdditionalInstructionWording,
@@ -1162,6 +1163,63 @@ function scopeAdviceCodingFrames(
 }
 
 /**
+ * A coded bare style is a daughter of the selected explicit action when both
+ * own the same complete nominal. Keep the qualifier on that argument instead
+ * of inventing the advice template's implicit administration beside it.
+ */
+function attachSelectedAdviceManners(
+  instructions: readonly CanonicalAdditionalInstructionExpr[],
+  actionProgram: AdviceFrame[]
+): CanonicalAdditionalInstructionExpr[] {
+  const result = instructions.slice();
+  const attached = new Set<CanonicalAdditionalInstructionExpr>();
+  for (const instruction of instructions) {
+    const coding = instruction.coding;
+    const frame = instruction.frames?.length === 1 ? instruction.frames[0] : undefined;
+    const argument = frame?.args.length === 1 ? frame.args[0] : undefined;
+    if (!coding?.code || !frame || argument?.role !== AdviceArgumentRole.Free || !argument.conceptId ||
+        argument.relation || argument.quantity || frame.relation || frame.modality ||
+        frame.polarity === AdvicePolarity.Negate ||
+        normalizedInstructionSurface(frame.sourceText) !== normalizedInstructionSurface(argument.text) ||
+        !adviceTemplateRepresentedActions([frame], coding).length) continue;
+    const matchesNominal = (part: AdviceArgument): boolean => part.role === AdviceArgumentRole.Object &&
+      !hasAdviceArgumentFacts(part) &&
+      normalizedInstructionSurface(part.text) === normalizedInstructionSurface(argument.text);
+    const owners = actionProgram.filter(candidate =>
+      candidate.predicate.display && candidate.span.start < frame.span.start && frame.span.end <= candidate.span.end &&
+      candidate.polarity === frame.polarity && candidate.modality === frame.modality &&
+      candidate.args.filter(matchesNominal).length === 1);
+    if (owners.length !== 1) continue;
+    const owner = owners[0];
+    const rowIndex = result.findIndex(row => !row.coding?.code && row.frames?.length === 1 &&
+      row.frames[0].predicate.lemma === owner.predicate.lemma &&
+      row.frames[0].span.start === owner.span.start && row.frames[0].span.end === owner.span.end);
+    // A method-only administration still owns its usual coded style. This
+    // refinement requires an independently selected instruction occurrence.
+    if (rowIndex < 0) continue;
+    const argumentIndex = owner.args.findIndex(matchesNominal);
+    const args = owner.args.slice();
+    args[argumentIndex] = argument;
+    const candidate = { ...owner, args };
+    if (!composedCodedAdviceActions([candidate], coding).length) continue;
+    args[argumentIndex] = {
+      ...owner.args[argumentIndex], ...argument, role: AdviceArgumentRole.Manner, span: { ...frame.span },
+      coding: { ...coding },
+      i18n: { ...(coding.i18n ?? {}), ...(instruction.i18n ?? {}), ...(argument.i18n ?? {}) }
+    };
+    const selected = { ...owner, args };
+    actionProgram[actionProgram.indexOf(owner)] = selected;
+    result[rowIndex] = {
+      ...result[rowIndex], frames: [selected],
+      text: realizeInstructionAction(selected, "en"),
+      i18n: { ...(result[rowIndex].i18n ?? {}), th: realizeInstructionAction(selected, "th") }
+    };
+    attached.add(instruction);
+  }
+  return result.filter(instruction => !attached.has(instruction));
+}
+
+/**
  * HPSG-composed instruction meaning is the source of truth for structurally
  * scoped advice coding. Preliminary phrase-level coding can carry an
  * incomplete directive (notably the positive half of a negative coordination).
@@ -1369,7 +1427,7 @@ function reconcileComposedAdviceCoding(
   // "Take without chewing" frame may have been superseded by a true negated
   // subordinate action. Do not preserve that invalid positive instruction.
   if (reconciled.length || clause.additionalInstructions?.length) {
-    clause.additionalInstructions = reconciled;
+    clause.additionalInstructions = attachSelectedAdviceManners(reconciled, actionProgram);
   }
 }
 

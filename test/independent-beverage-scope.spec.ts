@@ -157,6 +157,78 @@ describe("independent unmeasured ingestion timing ownership", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
+  it.each([
+    { source: "Take 1 tablet daily; drink slowly", method: "Take", value: 1, unit: "tab",
+      total: 2, due: morningDue, primaryEnd: 4 },
+    { source: "Take 1 tablet daily, drink slowly", method: "Take", value: 1, unit: "tab",
+      total: 2, due: morningDue, primaryEnd: 4 },
+    { source: "Drink 10 mL twice daily; drink slowly", method: "Drink", value: 10, unit: "mL",
+      total: 40, due: ["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"], primaryEnd: 5 }
+  ])("keeps one coded manner occurrence on its independent selected action: $source", fixture => {
+    const parsed = parseSig(fixture.source), original = JSON.stringify(parsed);
+    for (const input of freshViews(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.reduce((all, stage) => all.concat(stage.administrations),
+        [] as typeof course.stages[number]["administrations"]);
+      expect(members).toHaveLength(1);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.method?.text).toBe(fixture.method);
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: fixture.value, unit: fixture.unit });
+      const graph = members[0].syntax?.instructionGraph!;
+      expect(graph.primaryAdministrationSpan).toEqual({ start: 0, end: fixture.primaryEnd });
+      expect(graph.actions).toHaveLength(1);
+      const action = graph.actions[0];
+      expect(action.predicate.lemma).toBe("drink");
+      expect(action.sourceText).toBe("drink slowly");
+      expect(action.args).toHaveLength(1);
+      expect(action.args[0]).toMatchObject({
+        role: AdviceArgumentRole.Manner, text: "slowly", conceptId: "slowly",
+        coding: { system: "http://snomed.info/sct", code: "419443000" },
+        i18n: { th: "ช้าๆ" }
+      });
+      expect(action.args[0].span).toEqual({ start: action.span.end - 6, end: action.span.end });
+      expect(members[0].syntax?.additionalInstructions).toHaveLength(1);
+      expect(members[0].syntax?.additionalInstructions?.[0].frames?.[0].predicate.lemma).toBe("drink");
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual(fixture.due);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.total, unit: fixture.unit });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/\bdrink slowly\b/giu)).toHaveLength(1);
+      expect(en).not.toMatch(/\btake slowly\b|\bdrink\./iu);
+      expect(th.match(/ดื่มช้าๆ/gu)).toHaveLength(1);
+      expect(th).not.toMatch(/รับประทานช้า|drink|slowly/iu);
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps a complete beverage object containing a style word at its existing owner", () => {
+    const source = "Take 1 tablet daily; drink water slowly";
+    const parsed = parseSig(source), original = JSON.stringify(parsed);
+    for (const input of freshViews(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const actions = course.stages[0].administrations[0].syntax?.instructionGraph?.actions ?? [];
+      expect(actions).toHaveLength(1);
+      expect(actions[0].predicate.lemma).toBe("drink");
+      expect(actions[0].args).toHaveLength(1);
+      expect(actions[0].args[0]).toMatchObject({ role: AdviceArgumentRole.Object,
+        text: "water slowly", normalized: "water slowly" });
+      expect(actions[0].args[0].conceptId).toBeUndefined();
+      expect(actions[0].args[0].coding).toBeUndefined();
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.match(/\bdrink water slowly\b/giu)).toHaveLength(1);
+      expect(en).not.toMatch(/\btake slowly\b/iu);
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual(morningDue);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
   it("preserves a registered medication Theme and its administration event", () => {
     const source = "Take 1 tablet at 08:00 daily; drink the medicine at bedtime";
     const parsed = parseSig(source);
