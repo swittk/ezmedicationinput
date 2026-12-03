@@ -71,24 +71,28 @@ function withScopeRequirements(
     match(context, start) {
       const conditions = getConditionFeatures(context);
       const signs = rule.match(context, start);
-      const admitted = opaqueSpans ? signs.filter(sign => !sign.tokens.some(token =>
+      const admitted = opaqueSpans?.length ? signs.filter(sign => !sign.tokens.some(token =>
         opaqueSpans.some(span => span.start < token.sourceEnd && token.sourceStart < span.end))) : signs;
       return admitted.map((sign) => {
         if (!sign.tokens.length || sign.type === "conditional-sign") return sign;
-        const sourceStart = Math.min(...sign.tokens.map((item) => item.sourceStart));
-        const sourceEnd = Math.max(...sign.tokens.map((item) => item.sourceEnd));
-        const requirements = conditions.filter((condition) =>
-          sourceStart >= condition.targetStart && sourceEnd <= condition.targetEnd
-        );
+        let sourceStart = Infinity, sourceEnd = -Infinity;
+        for (const token of sign.tokens) {
+          sourceStart = Math.min(sourceStart, token.sourceStart);
+          sourceEnd = Math.max(sourceEnd, token.sourceEnd);
+        }
         const existing = sign.synsem.nonlocal?.scopeRequirements ?? [];
-        const merged = [...existing];
-        for (const requirement of requirements) {
+        let merged = existing;
+        for (const requirement of conditions) {
+          if (!(sourceStart >= requirement.targetStart && sourceEnd <= requirement.targetEnd)) continue;
           if (!merged.some((candidate) =>
             candidate.sourceStart === requirement.sourceStart &&
             candidate.sourceEnd === requirement.sourceEnd &&
             candidate.targetStart === requirement.targetStart &&
             candidate.targetEnd === requirement.targetEnd
-          )) merged.push(requirement);
+          )) {
+            if (merged === existing) merged = [...existing];
+            merged.push(requirement);
+          }
         }
         const attachmentClass = sourceRangeAttachmentClass(
           context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site ||

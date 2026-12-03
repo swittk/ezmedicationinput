@@ -722,14 +722,12 @@ function mergeSchedule(
     administrationOffsetMinutes: mergeOptionalScalar(
       left.administrationOffsetMinutes, right.administrationOffsetMinutes
     ),
-    ...(left.relativeAdministrationInterval || right.relativeAdministrationInterval ? {
-      relativeAdministrationInterval: left.relativeAdministrationInterval ?? right.relativeAdministrationInterval
-    } : undefined),
+    relativeAdministrationInterval: left.relativeAdministrationInterval ?? right.relativeAdministrationInterval,
     boundsStart: mergeOptionalScalar(left.boundsStart, right.boundsStart),
     openEndedStart: left.openEndedStart ?? right.openEndedStart,
     boundsEnd: mergeOptionalScalar(left.boundsEnd, right.boundsEnd),
     frequency: mergeOptionalScalar(left.frequency, right.frequency),
-    ...(left.frequencyWithinDay || right.frequencyWithinDay ? { frequencyWithinDay: true as const } : undefined),
+    frequencyWithinDay: left.frequencyWithinDay ?? right.frequencyWithinDay,
     frequencyMax: mergeOptionalScalar(left.frequencyMax, right.frequencyMax),
     period: mergeOptionalScalar(left.period, right.period),
     periodMax: mergeOptionalScalar(left.periodMax, right.periodMax),

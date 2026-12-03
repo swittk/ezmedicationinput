@@ -2773,9 +2773,16 @@ function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
     };
   }
   const hyphenParts = firstLower.split("-");
-  const listParts = hyphenParts.length > 2
-    ? hyphenParts : splitByLexicalSeparators(firstLower, COMPACT_LIST_SEPARATORS);
-  if (listParts.length > 1) {
+  let listParts = hyphenParts.length > 2 ? hyphenParts : undefined;
+  if (!listParts) {
+    for (const separator of COMPACT_LIST_SEPARATORS) {
+      if (separator && firstLower.indexOf(separator) >= 0) {
+        listParts = splitByLexicalSeparators(firstLower, COMPACT_LIST_SEPARATORS);
+        break;
+      }
+    }
+  }
+  if (listParts && listParts.length > 1) {
     const days = listParts.map(dayFromSurface);
     if (days.every(Boolean)) return { end: start + 1, dayOfWeek: days as FhirDayOfWeek[],
       rule: "hpsg.lex.schedule.dayList.compact", score: 13 };

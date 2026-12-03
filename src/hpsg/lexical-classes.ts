@@ -1046,12 +1046,19 @@ export function doseComparatorNumberAt(
   return { comparator, ...(fraction ?? { value, numericIndex }) };
 }
 
+// Lexical spelling changes create new tokens; consumed instances are immutable.
+const normalizedTokenLowerCache = new WeakMap<LexToken, string>();
+
 export function normalizeTokenLower(token: LexToken): string {
+  const cached = normalizedTokenLowerCache.get(token);
+  if (cached !== undefined) return cached;
   const lower = (token.canonical ?? token.lower).replace(/[{};]/g, "");
   let start = 0, end = lower.length;
   while (lower.charCodeAt(start) === 46) start++;
   while (end > start && lower.charCodeAt(end - 1) === 46) end--;
-  return start === 0 && end === lower.length ? lower : lower.slice(start, end);
+  const normalized = start === 0 && end === lower.length ? lower : lower.slice(start, end);
+  normalizedTokenLowerCache.set(token, normalized);
+  return normalized;
 }
 
 function pad2(value: number): string {

@@ -170,11 +170,11 @@ export function administrationFromClause(
     const ranged = s.durationIsRange === true ||
       s.durationMax !== undefined && (s.durationMax !== s.duration || s.durationMaxComparator !== undefined ||
         s.durationMaxUnit !== undefined && s.durationMaxUnit !== s.durationUnit);
-    recurrence = {
+    recurrence = Object.assign({
       count: s.count,
       countMax: s.countMax,
       frequency: s.frequency,
-      ...(s.frequencyWithinDay ? { frequencyWithinDay: true as const } : {}),
+    }, s.frequencyWithinDay ? { frequencyWithinDay: true as const } : {}, {
       frequencyMax: s.frequencyMax,
       period: s.period,
       periodMax: s.periodMax,
@@ -211,7 +211,7 @@ export function administrationFromClause(
       clockWindow: s.clockWindow,
       eventWindow: s.eventWindow,
       occurrenceCap: s.occurrenceCap,
-    };
+    });
     if (s.sharedCount) recurrence.sharedCount = s.sharedCount;
     if (
       recurrence.frequency === undefined &&
@@ -254,13 +254,13 @@ export function administrationFromClause(
   const instructions = unresolvedLimits
     ? clause.additionalInstructions?.filter(instruction => !instruction.unresolvedMaximum)
     : clause.additionalInstructions;
-  const administration: CanonicalAdministration = {
-    kind: "administration",
+  const administration: CanonicalAdministration = Object.assign({
+    kind: "administration" as const,
     stageOrdinal,
     onsetDays: s?.treatmentStartOffsetDays,
     onsetReference: s?.phaseStartReference,
-    ...(phaseStart ? { phaseStart } : {}),
-    phaseEnd: relativeEnd ? { anchor: "unresolved",
+  }, phaseStart ? { phaseStart } : {}, {
+    phaseEnd: relativeEnd ? { anchor: "unresolved" as const,
       description: relativeEnd.spans.map(span => span.text).join(" ") } : undefined,
     syntax: clause,
     text,
@@ -304,7 +304,7 @@ export function administrationFromClause(
     anchoredLength,
     ...(limits?.length ? { safety: { maximaDeclared: true, ...(unresolvedLimits ? { requiresReview: true } : {}) } } : {}),
     limits,
-  };
+  });
   if (clause.site?.spatialRelation) administration.siteSpatialRelation = clause.site.spatialRelation;
   // Complete native wording can be owned without a dose or action graph.
   // Only the producer can identify its default output. A partial graph may

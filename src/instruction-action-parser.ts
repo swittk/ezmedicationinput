@@ -1684,15 +1684,16 @@ function terminalMannerArgument(
   for (let index = Math.max(start, endExclusive - 3); index < endExclusive; index += 1) {
     const surface = trimSemanticText(sourceFor(parts, index, endExclusive, input));
     const canonical = parts.slice(index, endExclusive).map(key).join(" ");
-    const declared = internalArgument(surface, surface, options) ??
-      internalArgument(canonical, surface, options);
-    const span = rangeFor(parts, index, endExclusive, offset);
+    const declared = resolveMedicationInstructionConcept(surface, options) ??
+      resolveMedicationInstructionConcept(canonical, options);
     if (declared?.role === AdviceArgumentRole.Manner)
-      return { start: index, argument: { ...declared, span } };
+      return { start: index, argument: { ...argumentFromConceptDefinition(declared, surface),
+        span: rangeFor(parts, index, endExclusive, offset) } };
     const modifier = resolveAdviceMannerModifier(canonical) ?? resolveAdviceMannerModifier(surface);
     if (modifier) return { start: index, argument: {
       role: AdviceArgumentRole.Manner, text: surface, normalized: modifier.lemma,
-      conceptId: modifier.lemma, i18n: { en: modifier.lemma, ...(modifier.i18n ?? {}) }, span
+      conceptId: modifier.lemma, i18n: { en: modifier.lemma, ...(modifier.i18n ?? {}) },
+      span: rangeFor(parts, index, endExclusive, offset)
     } };
   }
   return undefined;
@@ -1780,7 +1781,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (selectedManner) objectEnd = selectedManner.start;
   let typedLocalTimes: AdviceArgument[] | undefined;
   for (let index = argumentStart; index < objectEnd; index += 1) {
-    const candidate = internalArgument(key(parts[index]), parts[index].sourceText ?? parts[index].original, options) ??
+    const candidate = resolveMedicationInstructionConcept(key(parts[index]), options) ??
       timeArgumentFromParts(parts, index, index + 1, input, true, options, true) ??
       resolveCompoundAdviceNominalAt(parts, index)?.argument;
     if (candidate?.role === AdviceArgumentRole.Time || candidate?.role === AdviceArgumentRole.MealState) {
