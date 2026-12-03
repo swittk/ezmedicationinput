@@ -71,6 +71,7 @@ function withScopeRequirements(
     match(context, start) {
       const conditions = getConditionFeatures(context);
       const signs = rule.match(context, start);
+      if (!signs.length) return signs;
       const admitted = opaqueSpans?.length ? signs.filter(sign => !sign.tokens.some(token =>
         opaqueSpans.some(span => span.start < token.sourceEnd && token.sourceStart < span.end))) : signs;
       return admitted.map((sign) => {
@@ -104,20 +105,19 @@ function withScopeRequirements(
           const owned = context.clinicalCache.scheduleTokenIndices ??= new Set<number>();
           for (const token of sign.tokens) owned.add(token.index);
         }
-        const synsem = {
-          ...sign.synsem,
-          head: {
-            ...sign.synsem.head,
-            route: sign.synsem.head.route ? { ...sign.synsem.head.route, attachmentClass } : undefined,
-            dose: sign.synsem.head.dose ? { ...sign.synsem.head.dose, attachmentClass } : undefined,
-            schedule: sign.synsem.head.schedule ? { ...sign.synsem.head.schedule, attachmentClass } : undefined
-          },
-          valence: {
-            ...sign.synsem.valence,
-            site: sign.synsem.valence.site ? { ...sign.synsem.valence.site, attachmentClass } : undefined
-          },
-          nonlocal: { ...sign.synsem.nonlocal, scopeRequirements: merged }
-        };
+        // These are plain immutable feature records. Native shallow copies
+        // retain every field without per-property descriptor construction.
+        const head = Object.assign({}, sign.synsem.head);
+        head.route = head.route ? Object.assign({}, head.route, { attachmentClass }) : undefined;
+        head.dose = head.dose ? Object.assign({}, head.dose, { attachmentClass }) : undefined;
+        head.schedule = head.schedule ? Object.assign({}, head.schedule, { attachmentClass }) : undefined;
+        const valence = Object.assign({}, sign.synsem.valence);
+        valence.site = valence.site ? Object.assign({}, valence.site, { attachmentClass }) : undefined;
+        const synsem = Object.assign({}, sign.synsem, {
+          head,
+          valence,
+          nonlocal: Object.assign({}, sign.synsem.nonlocal, { scopeRequirements: merged })
+        });
         // Lexical constructions may already contain a typed phrase. Rebind
         // its SYNSEM while retaining its daughters; rebuilding it as a bare
         // word would erase the grammatical derivation and headed constraints.
@@ -127,7 +127,7 @@ function withScopeRequirements(
           ? combineSignFeatureStructures(left, right, sign.type,
             sign.construction?.headSide, synsem)!
           : signFeatureStructure(sign.type, synsem);
-        return { ...sign, synsem, fs };
+        return Object.assign({}, sign, { synsem, fs });
       });
     }
   };
