@@ -133,12 +133,68 @@ function withScopeRequirements(
   };
 }
 
+// Rule definitions contain no clause state. Each invocation receives its own
+// context, so ordinary chart probes can share their immutable grammar inventory.
+const CONDITION_RULE = conditionLexicalRule();
+const MEDICATION_GUARD_RULE = medicationGuardLexicalRule();
+const CALENDAR_EXCLUSION_RULE = calendarExclusionLexicalRule();
+const WEEKDAY_COMPLEMENT_RULE = weekdayComplementReferenceLexicalRule();
+const SCOPED_WEEKDAY_COMPLEMENT_RULE = withScopeRequirements(WEEKDAY_COMPLEMENT_RULE);
+const PROCEDURAL_RULE = proceduralActionLexicalRule();
+const LEXICAL_RULES = [
+  directiveMarkerLexicalRule(),
+  phaseAdjustmentLexicalRule(),
+  methodLexicalRule(),
+  routeLexicalRule(),
+  productLexicalRule(),
+  clinicalQuantityLexicalRule(),
+  maximumDosePerPeriodRule(),
+  multiplicativeDoseFrequencyRule(),
+  perTargetCountDoseRule(),
+  doseLexicalRule(),
+  cycleScheduleRule(),
+  calendarDateListRule(),
+  openEndedScheduleRule(),
+  compactIntervalRule(),
+  separatedIntervalRule(),
+  cadenceFirstImplicitSingleDoseRule(),
+  cadenceFirstFrequencyRule(),
+  separatedFrequencyRangeRule(),
+  singleOccurrencePhraseRule(),
+  countFrequencyRule(),
+  alternateEventCadenceRule(),
+  quantityFirstActivityTimingRule(),
+  quantityFirstEventOffsetRule(),
+  eventOffsetRule(),
+  eventTimingPhraseRule(),
+  monthlyDayOfMonthLexicalRule(),
+  dayRangeLexicalRule(),
+  timingLexicalRule(),
+  countAndDurationRule(),
+  timeOfDayRule(),
+  symptomAdjustmentLexicalRule(),
+  symptomOnsetPrnRule(),
+  prnLexicalRule(),
+  PROCEDURAL_RULE,
+  workflowLexicalRule(),
+  instructionLexicalRule(),
+  siteLexicalRule(),
+  bareSiteLexicalRule(),
+  fillerLexicalRule(),
+  connectorLexicalRule()
+];
+const SCOPED_LEXICAL_RULES = LEXICAL_RULES.map(rule => withScopeRequirements(rule));
+const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [{
+  id: "hpsg.phrase.unify-adjacent",
+  combine: (context, left, right) =>
+    combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent")
+}];
+const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
+  lexicalRules: [CONDITION_RULE, ...SCOPED_LEXICAL_RULES],
+  phraseRules: PHRASE_RULES
+};
+
 function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext> {
-  const combineRule: HpsgPhraseRule<HpsgClauseContext> = {
-    id: "hpsg.phrase.unify-adjacent",
-    combine: (_context, left, right) =>
-      combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent")
-  };
   // Only install clinical-adjunct constructions when lexical surface cues
   // occur. Ordinary BID/eye/route SIGs pay no extra sign/chart cost.
   const source = context.state.input;
@@ -151,58 +207,22 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
   const opaqueSpans = resolveOpaquePrnNominals(context).frontedConditionSpans;
-  const procedural = proceduralActionLexicalRule();
-  return {
-    lexicalRules: [
-      conditionLexicalRule(),
-      ...(hasMedicationGuardLead ? [medicationGuardLexicalRule()] : []),
-      ...(hasCalendarExclusion ? [calendarExclusionLexicalRule()] : []),
-      ...[
-      ...(hasWeekdayComplement ? [weekdayComplementReferenceLexicalRule()] : []),
-      directiveMarkerLexicalRule(),
-      phaseAdjustmentLexicalRule(),
-      methodLexicalRule(),
-      routeLexicalRule(),
-      productLexicalRule(),
-      clinicalQuantityLexicalRule(),
-      maximumDosePerPeriodRule(),
-      multiplicativeDoseFrequencyRule(),
-      perTargetCountDoseRule(),
-      doseLexicalRule(),
-      cycleScheduleRule(),
-      calendarDateListRule(),
-      openEndedScheduleRule(),
-      compactIntervalRule(),
-      separatedIntervalRule(),
-      cadenceFirstImplicitSingleDoseRule(),
-      cadenceFirstFrequencyRule(),
-      separatedFrequencyRangeRule(),
-      singleOccurrencePhraseRule(),
-      countFrequencyRule(),
-      alternateEventCadenceRule(),
-      quantityFirstActivityTimingRule(),
-      quantityFirstEventOffsetRule(),
-      eventOffsetRule(),
-      eventTimingPhraseRule(),
-      monthlyDayOfMonthLexicalRule(),
-      dayRangeLexicalRule(),
-      timingLexicalRule(),
-      countAndDurationRule(),
-      timeOfDayRule(),
-      symptomAdjustmentLexicalRule(),
-      symptomOnsetPrnRule(),
-      prnLexicalRule(),
-      procedural,
-      workflowLexicalRule(),
-      instructionLexicalRule(),
-      siteLexicalRule(),
-      bareSiteLexicalRule(),
-      fillerLexicalRule(),
-      connectorLexicalRule()
-      ].map(rule => withScopeRequirements(rule, rule === procedural ? undefined : opaqueSpans))
-    ],
-    phraseRules: [combineRule]
-  };
+  if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement && !opaqueSpans?.length)
+    return BASE_GRAMMAR;
+
+  const lexicalRules = [CONDITION_RULE];
+  if (hasMedicationGuardLead) lexicalRules.push(MEDICATION_GUARD_RULE);
+  if (hasCalendarExclusion) lexicalRules.push(CALENDAR_EXCLUSION_RULE);
+  if (hasWeekdayComplement) lexicalRules.push(opaqueSpans?.length
+    ? withScopeRequirements(WEEKDAY_COMPLEMENT_RULE, opaqueSpans)
+    : SCOPED_WEEKDAY_COMPLEMENT_RULE);
+  for (let index = 0; index < LEXICAL_RULES.length; index++) {
+    const rule = LEXICAL_RULES[index];
+    lexicalRules.push(opaqueSpans?.length && rule !== PROCEDURAL_RULE
+      ? withScopeRequirements(rule, opaqueSpans)
+      : SCOPED_LEXICAL_RULES[index]);
+  }
+  return { lexicalRules, phraseRules: PHRASE_RULES };
 }
 
 function hasUsefulAnalysis(sign: HpsgSign | undefined): sign is HpsgSign {
