@@ -3267,6 +3267,12 @@ describe("quantified withholding target ownership", () => {
           expect(inheritedGraph?.relations).toContainEqual(expect.objectContaining({
             kind: "if", toActionIndex: 0, text: "if dizzy,"
           }));
+          const condition = inheritedGraph!.relations!.find(relation => relation.kind === "if")!.condition!;
+          expect("operator" in condition).toBe(false);
+          if (!("operator" in condition)) {
+            expect(condition.span).toBeDefined();
+            expect(inheritedGraph!.sourceText!.slice(condition.span!.start, condition.span!.end)).toBe("dizzy");
+          }
           // The selected quantity owns the noun once; no duplicate opaque Object.
           expect(inheritedGraph?.actions[0].args).toEqual([expect.objectContaining({
             role: "amount", quantity: { value: 5, unit: "mL" }

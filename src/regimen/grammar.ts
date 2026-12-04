@@ -96,6 +96,21 @@ const hasPhaseBoundary = (clause: CanonicalSigClause) => Boolean(
   )
 );
 
+/** A repeated method can omit its amount when it starts a compatible cadence phase. */
+const hasSameAdministrationCadence = (facts: BoundaryFacts): boolean => {
+  const { left, right } = facts;
+  if (facts.site.kind !== 'sequence' || !left.hasDose || right.hasDose ||
+      !right.hasRecurringCadence || facts.rightAfterFirstAdministration ||
+      hasImplicitSingleCount(left.clause)) return false;
+  const leftMethod = left.clause.method?.coding, rightMethod = right.clause.method?.coding;
+  if (!leftMethod?.code || leftMethod.code !== rightMethod?.code ||
+      leftMethod.system !== rightMethod.system || leftMethod.version !== rightMethod.version) return false;
+  if (right.productFormKey && right.productFormKey !== left.productFormKey) return false;
+  const leftRoute = left.clause.route?.code, rightRoute = right.clause.route?.code;
+  if (rightRoute !== undefined && leftRoute !== undefined && rightRoute !== leftRoute) return false;
+  return !right.hasTargets || !targetSetsDiffer(left.targets, right.targets);
+};
+
 /** A source-unowned single count is an execution default, not a written
  * schedule or phase bound. Both boundary planning and cadence inheritance use
  * this same distinction before a later adjunct completes the administration. */
@@ -492,6 +507,26 @@ export function terminalAdministrationDelay(clause: CanonicalSigClause): number 
   return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+/** Repeated administrations retain their selected route and product identities. */
+const conflictingRepeatProduct = (facts: BoundaryFacts): boolean => {
+  const left = facts.left, right = facts.right;
+  const leftRoute = left.clause.route?.code, rightRoute = right.clause.route?.code;
+  if (leftRoute !== undefined && rightRoute !== undefined && leftRoute !== rightRoute) return true;
+  return Boolean(right.productFormKey && left.productFormKey && left.productFormKey !== right.productFormKey);
+};
+
+const REPEAT_EVENT_DAUGHTERS = [
+  constraint('connector.conjunction', f =>
+    f.site.kind === 'coordination' && f.connectorKind === 'conjunction' || f.site.kind === 'comma'),
+  constraint('left.complete-scheduled-dose', f => f.left.complete && f.left.hasDose && !f.left.prn &&
+    (f.left.hasRecurringCadence || Boolean(f.left.clause.schedule?.timeOfDay?.length ||
+      f.left.clause.schedule?.when?.length || f.left.clause.schedule?.calendarEvents?.length))),
+  constraint('right.measured-event', f => f.right.complete && !f.right.prn && f.right.hasOffset &&
+    Boolean(f.right.clause.schedule?.when?.length || f.right.clause.schedule?.activityTiming?.length)),
+  constraint('right.repeat-action', f => f.rightRepeatsAdministration),
+  constraint('right.not-procedural', f => !f.rightHasProcedure && !f.rightAfterFirstAdministration)
+];
+
 /** Rules inspect features only. Surface/locale recognition belongs to lexical and span producers. */
 export const CONSTRUCTIONS: readonly Construction[] = [
   { id: 'regimen.treatment-relative-phase-onset', priority: 805, relation: 'sequence',
@@ -532,18 +567,18 @@ export const CONSTRUCTIONS: readonly Construction[] = [
   ] },
   { id: 'regimen.repeated-administration-at-relative-event', priority: 896, relation: 'coordination',
     semanticLicense: 'additive-timing', constraints: [
-    constraint('connector.conjunction', f => f.site.kind === 'coordination' && f.connectorKind === 'conjunction'),
-    constraint('left.complete-scheduled-dose', f => f.left.complete && f.left.hasDose && !f.left.prn &&
-      (f.left.hasRecurringCadence || Boolean(f.left.clause.schedule?.timeOfDay?.length ||
-        f.left.clause.schedule?.when?.length || f.left.clause.schedule?.calendarEvents?.length))),
-    constraint('right.measured-event', f => f.right.complete && !f.right.prn && f.right.hasOffset &&
-      Boolean(f.right.clause.schedule?.when?.length || f.right.clause.schedule?.activityTiming?.length)),
+    ...REPEAT_EVENT_DAUGHTERS,
     constraint('right.compatible-repeat-action', f => {
+      if (conflictingRepeatProduct(f)) return false;
       const left = f.left.clause.method?.coding, right = f.right.clause.method?.coding;
-      return !!left?.code && left.code === right?.code && left.system === right.system && f.rightRepeatsAdministration;
-    }),
-    constraint('right.not-procedural', f => !f.rightHasProcedure && !f.rightAfterFirstAdministration)
+      return !!left?.code && left.code === right?.code && left.system === right.system;
+    })
   ] },
+  { id: 'regimen.independent-product-at-relative-event', priority: 897, relation: 'independent',
+    constraints: [
+      ...REPEAT_EVENT_DAUGHTERS,
+      constraint('products.distinct-or-different-routes', conflictingRepeatProduct)
+    ] },
   { id: 'regimen.conjunctive-distinct-event-offsets', priority: 890, relation: 'coordination',
     semanticLicense: 'event-timing-ellipsis', constraints: [
     constraint('connector.coordination', f => f.site.kind === 'coordination' || f.site.kind === 'comma'),
@@ -656,7 +691,8 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     ...scheduledRight,
     constraint('right.omitsHead-or-independent-phase', f => !f.right.hasHead || typedNextPoint(f) ||
       f.left.complete && f.left.method && f.left.hasSchedule && hasPhaseBoundary(f.left.clause) &&
-      f.right.method && Boolean(f.right.clause.dose?.unit || f.right.clause.clinicalQuantity)), usableLeft
+      f.right.method && (Boolean(f.right.clause.dose?.unit || f.right.clause.clinicalQuantity) ||
+        hasSameAdministrationCadence(f))), usableLeft
   ] },
   { id: 'regimen.target-phase-transition', priority: 770, relation: 'sequence',
     semanticLicense: 'target-transition', constraints: [

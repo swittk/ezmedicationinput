@@ -672,7 +672,8 @@ export interface EzDoseAndRate extends FhirDoseAndRate {
  */
 export type MedicationCondition =
   | { kind: "measurement"; name: string; operation: "gt" | "ge" | "lt" | "le" | "eq" | "ne"; value: number; unit?: string; text: string }
-  | { kind: "state"; name: string; text: string; expected: boolean }
+  | { kind: "state"; name: string; text: string; expected: boolean;
+      finding?: { system: string; code: string; version?: string; display?: string } }
   | { kind: "text"; text: string }
   | { kind: "not"; condition: MedicationCondition }
   | { kind: "all" | "any"; conditions: MedicationCondition[] };
@@ -1027,6 +1028,8 @@ export interface FormatOptions {
   includeTimesPerDaySummary?: boolean;
   /** Thai long-text site placement. `natural` uses route-sensitive Thai word order; `trailing` preserves the legacy trailing site phrase. */
   sitePlacement?: "natural" | "trailing";
+  /** In normalized long text, name both paired sites while retaining the per-target dose. Defaults to `each`. */
+  pairedSiteWording?: "each" | "both";
 }
 
 export interface FormatBatchOptions extends FormatOptions {
@@ -1109,6 +1112,8 @@ export interface BodySiteDefinition {
   perTargetText?: string;
   /** Locale-specific per-target surface, e.g. Thai `รูจมูกข้างละ`. */
   perTargetI18n?: Record<string, string>;
+  /** Localized qualifier in the explicit-pair form, e.g. `per eye` or `ทั้งสองข้าง`. */
+  pairedDoseScopeI18n?: Record<string, string>;
   /** Optional translations for different locales (e.g., { "th": "ตา" }) */
   i18n?: Record<string, string>;
   /**
@@ -1159,7 +1164,8 @@ export enum AdviceModality {
   Might = "might",
   Could = "could",
   Should = "should",
-  Must = "must"
+  Must = "must",
+  Need = "need"
 }
 
 export enum AdviceRelation {
@@ -1178,6 +1184,7 @@ export enum AdviceRelation {
   On = "on",
   To = "to",
   If = "if",
+  EvenIf = "even-if",
   Unless = "unless",
   When = "when",
   While = "while"
@@ -1198,6 +1205,7 @@ export enum AdviceArgumentRole {
   Amount = "amount",
   Duration = "duration",
   Time = "time",
+  Condition = "condition",
   Free = "free"
 }
 
@@ -1547,6 +1555,8 @@ export interface MedicationInstructionActionLocaleRealizerConfig {
   routePhrases?: Record<string, string>;
   /** Prefix for the duration of each administration occurrence. */
   administrationDurationPrefix?: string;
+  /** Locale wording for a selected procedural duration. */
+  proceduralDurationPrefix?: string;
 }
 
 export interface MedicationInstructionActionRealizerConfig {
@@ -1594,6 +1604,8 @@ export interface MedicationInstructionActionDefinition {
      * The selected-dose form requires an explicit medication object or a typed dose-slot target;
      * it never treats a bare avoidance verb, food object, or negation as withholding. */
     medicationConditionEffect?: "withhold" | "withhold-selected-dose";
+    /** Registered lexical governors of a local procedural duration. */
+    durationArgumentIntroducers?: string[];
     primaryConcepts?: string[];
     secondaryConcepts?: string[];
     implicitMatchedConcept?: string;
@@ -1655,8 +1667,14 @@ export interface MedicationInstructionActionInput
 }
 
 export interface MedicationInstructionConceptDefinition {
+  /** An instruction-owned Object retains its own temporal complements. */
+  localInstructionObject?: true;
   code: string;
   role: AdviceArgumentRole;
+  /** The registered activity can itself close an instruction predicate. */
+  conditionEvent?: true;
+  /** An authored following duration measures this selected activity. */
+  measuredActivity?: true;
   /** A complete unqualified nominal refers to the administration's selected site. */
   administrationSiteReference?: true;
   /** A registered compound noun may entail a second independently typed
@@ -2068,6 +2086,14 @@ export interface CanonicalCalendarEventExpr {
  */
 export interface CanonicalCycleDayConstraint {
   days: number[];
+  cycleConcept?: FhirR6Coding;
+  /** An authored treatment start ordinal, distinct from a day of eligibility. */
+  startDay?: number;
+  /** Maximum number of treatment days in one cycle. */
+  maxTreatmentDays?: number;
+  /** Authored event defining day one. */
+  dayOneEvent?: FhirR6Coding;
+  dayOneSourceText?: string;
   periodDays?: number;
   cycles?: number;
   anchor?: string;
@@ -2200,6 +2226,13 @@ export interface CanonicalAdditionalInstructionExpr {
   evidence?: CanonicalEvidence[];
 }
 
+/** A procedural condition reuses the existing coded argument at its leaves.
+ * Boolean scope is distinct from medication administration eligibility. */
+export type CanonicalInstructionCondition =
+  | (AdviceArgument & { aspect?: "persists" | "worsens" })
+  | { operator: "all" | "any"; operands: CanonicalInstructionCondition[] }
+  | { operator: "not"; operands: [CanonicalInstructionCondition] };
+
 export interface CanonicalInstructionRelation {
   /** Retained wire annotations are source data, never relationship semantics. */
   sourceId?: string;
@@ -2210,6 +2243,10 @@ export interface CanonicalInstructionRelation {
   fromActionIndex?: number;
   toActionIndex: number;
   text?: string;
+  /** A complete registered predicate selected for this instruction scope. */
+  condition?: CanonicalInstructionCondition;
+  /** Temporal adjunct of the complete predicate, separate from its action. */
+  conditionTiming?: AdviceArgument;
   span?: TextRange;
 }
 
@@ -2359,8 +2396,10 @@ export interface CanonicalSigClause {
   prn?: CanonicalPrnExpr;
   clinicalAdjuncts?: CanonicalClinicalAdjuncts;
   /** Closed HPSG condition ownership, projected into instruction-graph relations. */
-  instructionScopes?: Array<{ kind: AdviceRelation; span: TextRange; target: TextRange }>;
+  instructionScopes?: Array<{ kind: AdviceRelation; span: TextRange; target: TextRange; condition?: CanonicalInstructionCondition; conditionTiming?: AdviceArgument }>;
   patientInstruction?: string;
+  /** Explicit wording supplied on the FHIR patientInstruction primitive. */
+  patientInstructionI18n?: Record<string, string>;
   instructionGraph?: CanonicalInstructionGraph;
   additionalInstructions?: CanonicalAdditionalInstructionExpr[];
   leftovers: CanonicalSourceSpan[];
@@ -2558,6 +2597,36 @@ export interface NextDueDoseOptions {
   mealOffsets?: MealOffsetMap;
   frequencyDefaults?: FrequencyFallbackTimes;
   config?: NextDueDoseConfig;
+}
+
+/** Authored selectors that contributed to this occurrence. An anchor can
+ * resolve to a specific meal when the schedule names a generic meal. */
+export type DueDoseOrigin =
+  | { readonly kind: "anchor"; readonly code: string; readonly event?: string }
+  | { readonly kind: "clock" | "configured-clock"; readonly clock: string }
+  | { readonly kind: "date"; readonly value: string };
+
+/** Zero-based positions within the normalized input course, when known.
+ * Source member and authored track identities are retained independently. */
+export interface DueDoseSource {
+  readonly stageIndex?: number;
+  readonly administrationIndex?: number;
+  readonly sourceMember?: number;
+  readonly trackIndex?: number;
+}
+
+type ReadonlyClinicalFacts<T> = { readonly [Key in keyof T]: ReadonlyClinicalFacts<T[Key]> };
+
+/** One accepted scheduled opportunity. Its authored quantities may be
+ * ranged, rates, or otherwise dependent on clinical information. */
+export interface DueDose {
+  readonly time: string;
+  readonly administration: ReadonlyClinicalFacts<import("./canonical/course").CanonicalAdministration>;
+  readonly source?: DueDoseSource;
+  readonly origins?: readonly DueDoseOrigin[];
+  readonly asNeeded: boolean;
+  /** Whether a clinical condition was absent, assumed, or admitted by the evaluator. */
+  readonly condition: "none" | "assumed" | "evaluated";
 }
 
 /** Due times calculated with each ordered medication-instruction phase respected. */

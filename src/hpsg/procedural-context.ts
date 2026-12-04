@@ -1,6 +1,6 @@
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
-import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
+import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, actionFrameHasExplicitDirective, type InstructionActionProgram } from "../instruction-action-parser";
 import {
   isSupplementalHydrationInstruction, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
 } from "../instruction-graph";
@@ -17,7 +17,7 @@ import { LexKind } from "../lexer/token-types";
 import { dottedDoseUnitAt } from "../lexer/lex";
 import { FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
-import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, maximumOccurrenceAt, isIndependentMaximum } from "./rules/timing-rules";
+import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./rules/timing-rules";
 import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, prnAt, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
 
 type OpaqueSpans = NonNullable<InstructionActionProgram["opaqueSpans"]>;
@@ -34,12 +34,21 @@ function attachFrontedOpaqueConditions(
   if (!spans?.length) return;
   const { input, tokens } = context.state;
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(input));
-  let tokenIndex = 0, frameIndex = 0, floor = 0;
+  const cycles = cycleSchedulesForContext(context);
+  let tokenIndex = 0, frameIndex = 0, cycleIndex = 0, floor = 0;
   let expanded: OpaqueSpans | undefined;
   for (let index = 0; index < spans.length; index++) {
     const span = spans[index];
     while (frameIndex < frames.length && frames[frameIndex].span.end <= span.start) {
       floor = Math.max(floor, frames[frameIndex++].span.end);
+    }
+    while (cycleIndex < cycles.length && cycles[cycleIndex].start < span.start) cycleIndex++;
+    const cycle = cycles[cycleIndex];
+    if (cycle?.start === span.start && cycle.end === span.end && cycle.maxTreatmentDays !== undefined) {
+      // The complete schedule daughter owns this source beside the procedure.
+      expanded ??= spans.slice(0, index);
+      floor = span.end;
+      continue;
     }
     let head: HpsgClauseContext["tokens"][number] | undefined;
     while (tokenIndex < tokens.length && tokens[tokenIndex].sourceStart < span.start) {
@@ -56,12 +65,12 @@ function attachFrontedOpaqueConditions(
     }
     if (head && hasFrontedInstructionCondition(input, tokens, head, span.start, lexicon)) {
       const attached = { ...span, start: head.sourceStart, text: input.slice(head.sourceStart, span.end) };
-      (expanded ??= spans.slice())[index] = attached;
+      (expanded ??= spans.slice(0, index)).push(attached);
       (program.frontedConditionSpans ??= []).push(attached);
-    }
+    } else expanded?.push(span);
     floor = span.end;
   }
-  if (expanded) program.opaqueSpans = expanded;
+  if (expanded) program.opaqueSpans = expanded.length ? expanded : undefined;
 }
 
 /**
@@ -247,6 +256,20 @@ export function instructionActionsAreSequenced(
     token.sourceEnd <= endSource && ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(token)));
 }
 
+/** A later conditional head begins its own instruction. Repeated heads
+ * joined inside a Boolean predicate retain their shared predicate owner. */
+export function isIndependentAdviceConditionLead(
+  context: HpsgClauseContext, index: number, predicateEnd: number
+): boolean {
+  const token = context.tokens[index];
+  if (!token || token.sourceStart < predicateEnd) return false;
+  const relation = resolveActionRelationSurface(normalizeTokenLower(token));
+  if (!relationHasGrammarFeature(relation, "conditionalTail") ||
+      !(relationHasSemanticClass(relation, "conditional") || relationHasSemanticClass(relation, "concessive"))) return false;
+  const previous = context.tokens[index - 1];
+  return !previous || coordinationConnectorKind(normalizeTokenLower(previous)) === "unknown";
+}
+
 /** An independent typed maximum closes the same conditional source scope
  * as a hard clause boundary. Incomplete and predicate-owned counts do not. */
 export function hasConditionalAdviceBoundary(
@@ -256,7 +279,8 @@ export function hasConditionalAdviceBoundary(
     const token = context.tokens[index];
     if (token.sourceEnd > end) break;
     if (token.sourceStart < start) continue;
-    if (/^[;.!?]$/u.test(token.original)) return true;
+    if (/^[;.!?]$/u.test(token.original) ||
+        isIndependentAdviceConditionLead(context, index, predicateEnd)) return true;
     if (token.sourceStart < predicateEnd || !MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(token))) continue;
     const head = maximumCountLeadAt(context, index);
     const maximum = head && (maximumDosePerPeriodAt(context, index, head) ?? maximumOccurrenceAt(context, index, head));
@@ -270,7 +294,7 @@ export function hasConditionalAdviceBoundary(
 
 /** Compose the consecutive action daughters selected by one fronted condition. */
 export function proceduralInstructionProgram(
-  context: HpsgClauseContext, firstTargetIndex: number, frames: AdviceFrame[], end = context.state.input.length
+  context: HpsgClauseContext, firstTargetIndex: number, frames: AdviceFrame[], end = context.state.input.length, countedProgram = false
 ): AdviceFrame[] {
   const result = [frames[firstTargetIndex]];
   let previous = frames[firstTargetIndex];
@@ -282,8 +306,11 @@ export function proceduralInstructionProgram(
     // coordination. Its fronted condition must cover the complete group.
     const sharesProhibition = next.polaritySource === "shared" &&
       next.polarity === AdvicePolarity.Negate && previous.polarity === AdvicePolarity.Negate;
+    const localSibling = countedProgram && !gap.trim() && next.args.length > 0 &&
+      !next.args.some(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Site) &&
+      !frameActionDefinition(next, context.options)?.adviceClauseHead;
     if (/[.!?;]/u.test(gap) || hasConditionalAdviceBoundary(context, previous.span.end, next.span.start) ||
-        !sharesProhibition && !instructionActionsAreSequenced(context, previous.span.end, next.span.start)) break;
+        !sharesProhibition && !localSibling && !instructionActionsAreSequenced(context, previous.span.end, next.span.start)) break;
     result.push(next);
     previous = next;
   }
@@ -422,6 +449,23 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     if (!relationHasGrammarFeature(relation, "conditionalTail")) continue;
     const selectedProgram = (program ??= getProceduralActionProgram(context));
     const { frames } = selectedProgram;
+    const afterLead = context.state.input.slice(token.sourceEnd);
+    const counted = medicationConditionLexicalFeatures(
+      context.options?.locale ?? inferMedicationLocale(afterLead)).countedAdviceSituation?.(afterLead);
+    if (counted) {
+      const antecedentEnd = token.sourceEnd + counted.end;
+      const consequent = frames.find(candidate => candidate.span.start >= antecedentEnd &&
+        /^[\s,():]*$/u.test(context.state.input.slice(antecedentEnd, candidate.span.start)));
+      if (consequent && consequent.args.length > 0 && !consequent.args.some(arg =>
+          arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Site)) {
+        // The complete situation head owns its count. Its following undosed
+        // action has an independent Object/Time complement, not a dose.
+        owners.set(token.index, proceduralInstructionProgram(
+          context, frames.indexOf(consequent), frames, undefined, true));
+        continue;
+      }
+    }
+
     // A recognized onset directly after a quantified administration modifies
     // that dose. A procedural action with selected independent recurrence
     // likewise licenses a complete, adjacent indication for its own dose.
@@ -460,16 +504,22 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
       }
     }
     const measuredFollowUp = frame && hasMeasuredFirstAdministrationReference(frame);
-    const following = !frame || measuredFollowUp ? frames.find(candidate => candidate.span.start >= predicateEnd &&
-      (!ownsGuardMarker || !guard.alternative || candidate.span.start < guard.alternative.start) &&
-      !hasConditionalAdviceBoundary(context, token.sourceEnd, candidate.span.start, predicateEnd, token.index)) : undefined;
+    let overtConsequent = false;
+    const following = frames.find(candidate => {
+      if (candidate.span.start < predicateEnd ||
+          ownsGuardMarker && guard.alternative && candidate.span.start >= guard.alternative.start ||
+          hasConditionalAdviceBoundary(context, token.sourceEnd, candidate.span.start, predicateEnd, token.index)) return false;
+      if (!frame) return true;
+      overtConsequent = actionFrameHasExplicitDirective(context.tokens, candidate, context.options);
+      return Boolean(measuredFollowUp || overtConsequent);
+    });
     if (!frame && following && ownsGuardMarker && !guard.alternative && guard.administrationStart === following.span.start &&
         hasMeasuredFirstAdministrationReference(following) &&
         measuredFollowUpAfterPostfixGuard(context, frames, following, index, guard.start, predicateEnd)) continue;
-    // A delimited consequent still owns a fronted condition, even when a
-    // measured follow-up precedes the complete conditional instruction.
-    if (measuredFollowUp && following &&
-        instructionActionsAreSequenced(context, predicateEnd, following.span.start)) {
+    // An overt directive closes the fronted condition even beside a prior
+    // procedure; a delimited measured follow-up keeps its existing license.
+    if (following && (overtConsequent || measuredFollowUp &&
+        instructionActionsAreSequenced(context, predicateEnd, following.span.start))) {
       frame = following;
       postfix = false;
     } else frame ??= following;
@@ -574,6 +624,20 @@ export function conditionalAdviceOwnerAt(context: HpsgClauseContext, index: numb
   if (!program?.length) return undefined;
   const last = program[program.length - 1];
   return last.span.end <= context.tokens[index].sourceStart ? last : program[0];
+}
+
+/** Range of an explicitly selected counted-advice antecedent. */
+export function countedAdviceAntecedentAt(context:HpsgClauseContext,index:number):number|undefined {
+  const lead=context.tokens[index];
+  if(!lead || !relationHasGrammarFeature(resolveActionRelationSurface(lead.canonical??lead.lower),"conditionalTail"))return undefined;
+  const source=context.state.input.slice(lead.sourceEnd);
+  const counted=medicationConditionLexicalFeatures(context.options?.locale??inferMedicationLocale(source))
+    .countedAdviceSituation?.(source);
+  if(!counted)return undefined;
+  const end=lead.sourceEnd+counted.end;
+  const owner=conditionalAdviceOwnerAt(context,index);
+  return owner && owner.span.start>=end && /^[\s,():]*$/u.test(context.state.input.slice(end,owner.span.start))
+    ? end:undefined;
 }
 
 /** Whether this existing action daughter is governed as conditional advice. */
@@ -797,15 +861,16 @@ export function sourceRangeAttachmentClass(
       !enclosing.args.some(amount => amount.role === AdviceArgumentRole.Amount && amount.quantity && amount.span &&
         amount.span.start < span.end && span.start < amount.span.end));
   })) return "procedure";
-  // A selected Drink with an unresolved unmeasured direct Object keeps its
-  // local Time with that object. The opaque noun does not establish another
-  // medication event. Typed medication nominals and measured doses still own
-  // their administration timing; other ingestion heads retain their valence.
+  // A selected undosed Drink keeps its direct consumption nominal and local
+  // Time together. A registered Substance identity does not establish a dose.
+  // Typed medication nominals and measured amounts retain their administration
+  // timing; other ingestion heads retain their selected valence.
   if (!selectedNominal && enclosing.predicate.lemma === "drink" &&
       definition?.semanticClass === "ingest" && !frameHasQuantifiedAmount(enclosing) &&
       enclosing.args.some(arg => {
-        if (arg.role !== AdviceArgumentRole.Object || arg.quantity || arg.relation ||
-            arg.conceptId || arg.coding?.code) return false;
+        if (arg.quantity || arg.relation) return false;
+        if (arg.role === AdviceArgumentRole.Substance) return true;
+        if (arg.role !== AdviceArgumentRole.Object || arg.conceptId || arg.coding?.code) return false;
         // A complete registered style remains with its existing advice owner;
         // the generic Object fallback is not proof of a beverage nominal.
         const nominal = classifyArgument(arg.normalized ?? arg.text, true);

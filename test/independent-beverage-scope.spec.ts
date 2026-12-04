@@ -60,11 +60,18 @@ describe("independent unmeasured ingestion timing ownership", () => {
       const actions = members[0].syntax?.instructionGraph?.actions ?? [];
       const drinks = actions.filter(action => action.predicate.lemma === "drink");
       expect(drinks).toHaveLength(1);
-      const object = drinks[0].args.find(arg => arg.role === AdviceArgumentRole.Object)!;
+      const typedMilk = fixture.object === "milk" || fixture.object === "นม";
+      const object = drinks[0].args.find(arg => arg.role ===
+        (typedMilk ? AdviceArgumentRole.Substance : AdviceArgumentRole.Object))!;
       expect(object.text).toBe(fixture.object);
       expect(object.quantity).toBeUndefined();
-      expect(object.conceptId).toBeUndefined();
-      expect(object.coding).toBeUndefined();
+      if (typedMilk) {
+        expect(object.conceptId).toBe("milk");
+        expect(object.coding).toMatchObject({ system: "http://snomed.info/sct", code: "70813002" });
+      } else {
+        expect(object.conceptId).toBeUndefined();
+        expect(object.coding).toBeUndefined();
+      }
       expect(drinks[0].args.find(arg => arg.role === AdviceArgumentRole.Time)?.normalized)
         .toBe(fixture.localTime);
       expect(drinks[0].args.some(arg => arg.role === AdviceArgumentRole.Amount)).toBe(false);
@@ -74,7 +81,8 @@ describe("independent unmeasured ingestion timing ownership", () => {
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text.match(/\bdrink\b|ดื่ม/giu)).toHaveLength(1);
-        expect(text.split(fixture.object)).toHaveLength(2);
+        const renderedObject = typedMilk ? locale === "th" ? "นม" : "milk" : fixture.object;
+        expect(text.split(renderedObject)).toHaveLength(2);
         const reparsed = parseSig(text, { locale });
         expect(nextDueDoses(reparsed.meta.canonical.course!, { ...timing, limit: 2 })).toEqual(morningDue);
         expect(calculateTotalUnits({ dosage: reparsed.meta.canonical.course!, ...timing,
@@ -103,9 +111,41 @@ describe("independent unmeasured ingestion timing ownership", () => {
       }
     });
 
+  it("keeps a provider-typed undosed consumption nominal local and a medication nominal executable", () => {
+    const source = "Take 1 tablet every morning; drink clinic beverage at bedtime";
+    const parsed = parseSig(source, { instructionConceptMap: {
+      "clinic beverage": { code: "clinic-beverage", role: AdviceArgumentRole.Substance,
+        display: "clinic beverage", i18n: { th: "เครื่องดื่มของคลินิก" } }
+    } });
+    for (const input of freshViews(parsed)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.timing?.repeat?.when).toEqual(["MORN"]);
+      const drink = members[0].syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === "drink")!;
+      expect(drink.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Substance, conceptId: "clinic-beverage"
+      }));
+      expect(drink.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "HS" }));
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual(morningDue);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    const medicine = parseSig("Drink medication at bedtime");
+    for (const input of freshViews(medicine)) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.timing?.repeat?.when).toEqual(["HS"]);
+    }
+  });
+
   it.each([
     { object: "200 mL of water", value: 200 },
-    { object: "5 mL solution", value: 5 }
+    { object: "5 mL solution", value: 5 },
+    { object: "200 mL of milk", value: 200 }
   ])("preserves the separately measured fluid administration: $object", fixture => {
     const source = "Take 1 tablet at 08:00 daily; drink " + fixture.object + " at bedtime";
     const parsed = parseSig(source), original = JSON.stringify(parsed);

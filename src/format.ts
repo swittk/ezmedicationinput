@@ -10,7 +10,7 @@ import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClau
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
-import { quantityComparatorText } from "./localization";
+import { localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition } from "./instruction-graph";
 import { primaryDoseAmountOwner, quantityCoveredByDose } from "./instruction-graph-ownership";
@@ -20,6 +20,7 @@ import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructi
 import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
+import { usesExplicitPairedSiteWording } from "./body-site-target";
 
 const EMPTY_STOMACH_QUALIFIER_CODE = "717154004";
 
@@ -757,23 +758,38 @@ export function formatNativeCanonicalClause(
   const native = resolveNativeClauseRendering(localization);
   const cycle = clause.schedule?.cycleDayConstraint;
   if (cycle) {
+    const words = resolveCourseLanguage(localization?.locale, undefined, localization);
+    const coding = cycle.cycleConcept;
+    const named = coding?.code && getMedicationInstructionConcept(coding.code, coding.system);
+    const namedTiming = named && words.namedCycleTiming;
+    const event = cycle.dayOneEvent;
+    const dayOne = event?.code && getMedicationInstructionConcept(event.code, event.system);
+    const dayOneSource = cycle.dayOneSourceText?.trim();
+    const dayOneLabel = dayOne
+      ? localizedValue(dayOne.i18n, localization?.locale ?? "en") ?? dayOne.display
+      : event?.display?.trim();
+    const dayOneText = (dayOneLabel && words.cycleDayOneDefinition?.(dayOneLabel)) || dayOneSource;
     const retainedQualifier = cycle.sourceText.trim();
     const sourceQualifier = clause.sourceProjectionVerified === false ? "" : retainedQualifier;
     const alreadyRealized = style === "long" && sourceQualifier &&
       clause.additionalInstructions?.some(instruction => instruction.text?.trim() === sourceQualifier);
-    if (!alreadyRealized) {
+    if (namedTiming || dayOneText || !alreadyRealized) {
       // Current typed cycle fields own display after a source disagreement.
       // Keep their old wording in source, including a duplicate advice entry,
       // but do not replay that entry alongside the edited cycle.
+      const dropCycle = (namedTiming || clause.sourceProjectionVerified === false) && retainedQualifier;
+      const dropDefinition = dayOneText && dayOneSource;
+      const instructions = dropCycle || dropDefinition ? clause.additionalInstructions?.filter(instruction => {
+        const text = instruction.text?.trim();
+        return !(dropCycle && text === dropCycle || dropDefinition && text === dropDefinition);
+      }) : clause.additionalInstructions;
       const rendered = formatNativeCanonicalClause({ ...clause,
-        additionalInstructions: clause.sourceProjectionVerified === false && retainedQualifier
-          ? clause.additionalInstructions?.filter(instruction => instruction.text?.trim() !== retainedQualifier)
-          : clause.additionalInstructions,
+        additionalInstructions: instructions,
         schedule: { ...clause.schedule, cycleDayConstraint: undefined }
       }, style, localization, options, authoredPrimary, deferredDirections,
         sharedCountAlreadyDisplayed, administrationTimingNote);
-      let qualifier = sourceQualifier;
-      if (!qualifier) {
+      let qualifier = "";
+      if (namedTiming || !sourceQualifier) {
         let days = "";
         for (let index = 0; index < cycle.days.length;) {
           const first = cycle.days[index++];
@@ -782,11 +798,19 @@ export function formatNativeCanonicalClause(
             last = cycle.days[index++];
           days += (days ? ", " : "") + first + (last === first ? "" : "-" + last);
         }
-        qualifier = (resolveCourseLanguage(localization?.locale, undefined, localization)).unresolvedCycleTiming(
-          days, cycle.periodDays, cycle.cycles, cycle.anchor
-        );
+        if (namedTiming && named) {
+          const label = localizedValue(named.i18n, localization?.locale ?? "en") ?? named.display;
+          qualifier = namedTiming(label, days, cycle.startDay, cycle.maxTreatmentDays);
+          if (qualifier && (cycle.periodDays !== undefined || cycle.cycles !== undefined || cycle.anchor))
+            qualifier += "; " + words.unresolvedCycleTiming("", cycle.periodDays, cycle.cycles, cycle.anchor);
+        }
+        if (!qualifier && !sourceQualifier)
+          qualifier = words.unresolvedCycleTiming(days, cycle.periodDays, cycle.cycles, cycle.anchor);
       }
-      return `${rendered.replace(/[.。]$/u, "")}; ${qualifier.replace(/[.。]$/u, "")}.`;
+      qualifier ||= sourceQualifier;
+      const withCycle = !namedTiming && alreadyRealized ? rendered
+        : `${rendered.replace(/[.。]$/u, "")}; ${qualifier.replace(/[.。]$/u, "")}.`;
+      return dayOneText ? withCycle + " " + dayOneText.replace(/[.。]$/u, "") + "." : withCycle;
     }
   }
   const offset = clause.schedule?.administrationOffsetMinutes;
@@ -853,6 +877,7 @@ export function formatCanonicalClause(
       includeTimesPerDaySummary: Boolean(options?.includeTimesPerDaySummary),
       realizationMode: options?.realizationMode ?? "normalized",
       sitePlacement: resolvedSitePlacement(options),
+      pairedSiteWording: usesExplicitPairedSiteWording(options) ? "both" : "each",
       formatDefault,
       instructionActionMap: options?.instructionActionMap,
       resolvedMethod
@@ -870,6 +895,7 @@ export function formatCanonicalClause(
       includeTimesPerDaySummary: Boolean(options?.includeTimesPerDaySummary),
       realizationMode: options?.realizationMode ?? "normalized",
       sitePlacement: resolvedSitePlacement(options),
+      pairedSiteWording: usesExplicitPairedSiteWording(options) ? "both" : "each",
       formatDefault,
       instructionActionMap: options?.instructionActionMap,
       resolvedMethod

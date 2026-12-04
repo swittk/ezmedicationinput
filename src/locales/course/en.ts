@@ -28,6 +28,15 @@ const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
 };
 export const ENGLISH_COURSE: CourseLanguage = {
+  conditionFindingName: (fallback, translations, label) => translations?.en ?? label?.toLowerCase() ?? fallback,
+  cycleDayOneDefinition: event => `Count ${event} as day 1`,
+  namedCycleTiming: (cycle, days, startDay, maximum) => {
+    const clauses: string[] = [];
+    if (startDay !== undefined) clauses.push(`Starting on day ${startDay} of the ${cycle}`);
+    if (days) clauses.push(`On ${/[-,]/u.test(days) ? "days" : "day"} ${days} of the ${cycle}`);
+    if (maximum !== undefined) clauses.push(`For no more than ${maximum} ${maximum === 1 ? "day" : "days"} per ${cycle}`);
+    return clauses.join("; ");
+  },
   unresolvedCycleTiming: (days, periodDays, cycles, anchor) => {
     const details = [
       ...(days ? ["cycle days " + days] : []),

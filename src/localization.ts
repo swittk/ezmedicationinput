@@ -199,8 +199,11 @@ export interface CourseLanguage {
   ifLimitExceeded(action: string): string;
   eventWindow(start: string, end: string): string;
   unresolvedCycleTiming(days: string, periodDays?: number, cycles?: number, anchor?: string): string;
+  namedCycleTiming?(cycle: string, days: string, startDay?: number, maxTreatmentDays?: number): string;
+  cycleDayOneDefinition?(event: string): string;
   weekdayName(day: string): string;
   measurementName(name: string): string;
+  conditionFindingName?(fallback: string, translations?: Readonly<Record<string, string>>, label?: string): string;
   joinList(items: readonly string[]): string;
   timeUnit(unit: string, value: number | undefined): string | undefined;
   expression(kind: "dose" | "rate", detail: string | undefined): string;

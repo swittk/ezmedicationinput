@@ -478,6 +478,8 @@ class EvidenceContext {
       // A dimensional rate is an administration quantity, not a scalar dose.
       hasDose: Boolean(c.dose || c.clinicalQuantity),
       method: Boolean(c.method?.coding?.code || c.method?.text),
+      methodVerb: state.methodVerb,
+      productFormKey: state.productFormKey,
       hasSchedule: Boolean(s && (s.frequency !== undefined || s.frequencyMax !== undefined || s.period !== undefined ||
         s.periodMax !== undefined || s.duration !== undefined || s.durationMax !== undefined || s.boundsStart !== undefined ||
         s.boundsEnd !== undefined || s.count !== undefined || s.countMax !== undefined || s.timingCode || s.dayOfWeek?.length || s.when?.length ||
@@ -1508,7 +1510,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           get right() { return rightValue ?? (rightValue = evidence.probe(rightStart, end)); },
           get rightRepeatsAdministration() {
             const right = rightValue ??= evidence.probe(rightStart, end);
-            return isRepeatedAdministrationAction(resolveMedicationInstructionActionForMethod(right.clause.method, options));
+            const action = right.methodVerb
+              ? resolveMedicationInstructionAction(right.methodVerb, options)
+              : resolveMedicationInstructionActionForMethod(right.clause.method, options);
+            return isRepeatedAdministrationAction(action);
           },
           get rightHasProcedure() {
             // A registered administration head (inhale, nebulize, take, etc.)
@@ -1517,7 +1522,18 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             // "inhale 2 puffs OR nebulize 2.5 mg" alternatives.
             return rightActions().some((frame) => {
               const definition = frameActionDefinition(frame, options);
-              return definition?.procedural === true && definition.definesDose !== true;
+              if (definition?.procedural !== true || definition.definesDose === true) return false;
+              const right = rightValue ??= evidence.probe(rightStart, end);
+              const primary = right.clause.instructionGraph?.primaryAdministrationSpan;
+              if (!right.method || !right.hasSchedule || !primary) return true;
+              // Selected conditional advice following the administration does
+              // not turn that scheduled daughter into a procedural instruction.
+              const frameStart = frame.span.start - right.start;
+              const frameEnd = frame.span.end - right.start;
+              return !right.clause.instructionScopes?.some(scope =>
+                (scope.kind === 'if' || scope.kind === 'unless') &&
+                scope.span.start >= primary.end && scope.target.start >= primary.end &&
+                scope.target.start <= frameStart && scope.target.end >= frameEnd);
             });
           },
           get rightAfterFirstAdministration() { return rightActions().some(a =>

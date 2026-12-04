@@ -77,6 +77,19 @@ export function getPreferredCanonicalPrnReasonText(
   return coordinated ? joinCanonicalPrnReasonTexts(reasons, conjunction) : direct;
 }
 
+/** Match the complete registered symptom, allowing only its existing predicative state lead. */
+export function resolveWholePrnSymptom(text: string | undefined): SymptomDefinition | undefined {
+  if (!text) return undefined;
+  let definition = resolveSymptomDefinition(text);
+  if (!definition) {
+    // A registered state lead can wrap the same complete symptom label.
+    const stateText = normalizeMedicationConditionStateText(text,
+      medicationConditionLexicalFeatures(inferMedicationLocale(text, "en")));
+    if (stateText !== text) definition = resolveSymptomDefinition(stateText);
+  }
+  return definition;
+}
+
 /** A Coding label describes its focus, not an independently authored
  * complete reason. Only the same complete display/stock label can provide
  * fallback wording or translation. */
@@ -86,13 +99,7 @@ function prnReasonCodingCoversText(reason: CanonicalPrnReasonExpr): boolean {
   const text = reason.text?.trim();
   if (!text || coding.display && normalizeSymptomKey(text) === normalizeSymptomKey(coding.display))
     return true;
-  let definition = resolveSymptomDefinition(text);
-  if (!definition) {
-    // A registered state lead can wrap the same complete symptom label.
-    const stateText = normalizeMedicationConditionStateText(text,
-      medicationConditionLexicalFeatures(inferMedicationLocale(text, "en")));
-    if (stateText !== text) definition = resolveSymptomDefinition(stateText);
-  }
+  const definition = resolveWholePrnSymptom(text);
   return Boolean(definition?.coding?.code && definition.coding.code === coding.code &&
     codingSystemWithSnomedDefault(definition.coding) === codingSystemWithSnomedDefault(coding));
 }

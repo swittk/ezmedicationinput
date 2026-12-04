@@ -426,7 +426,7 @@ describe("round78 scoped additional-instruction translations", () => {
     { source: "Do not apply the patch if skin irritation occurs",
       en: "Do not apply patch if skin irritation occurs", th: "ห้ามแปะแผ่นแปะ if skin irritation occurs" },
     { source: "หากมีอาการระคายเคือง ห้ามตัดแผ่นแปะ",
-      en: "หากมีอาการระคายเคือง, do not cut patch", th: "หากมีอาการระคายเคือง ห้ามตัดแผ่นแปะ" }
+      en: "If irritation, do not cut patch", th: "หากมีอาการระคายเคือง ห้ามตัดแผ่นแปะ" }
   ])("keeps the complete condition and negation: $source", fixture => {
     const parsed = parsePublicSig(fixture.source, { locale: "th" });
     expect(parsed.meta.canonical.clauses).toHaveLength(1);

@@ -454,6 +454,7 @@ export function projectHpsgSignToState(
 
   const route = sign.synsem.head.route;
   if (route && route.attachmentClass !== "procedure") {
+    state.productFormKey = route.productFormKey;
     deps.setRoute(state, route.code, route.text);
   }
 
@@ -594,7 +595,9 @@ export function projectHpsgSignToState(
         scopes.push({
           kind: condition.relation,
           span: { start: condition.sourceStart, end: condition.sourceEnd },
-          target
+          target,
+          ...(condition.predicate ? { condition: condition.predicate } : {}),
+          ...(condition.predicateTiming ? { conditionTiming: condition.predicateTiming } : {})
         });
       }
     }

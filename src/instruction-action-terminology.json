@@ -20,7 +20,10 @@
       "display": "Cause",
       "aliases": [
         "cause",
-        "causes"
+        "causes",
+        "ทำให้",
+        "ทำให้เกิด",
+        "ก่อให้เกิด"
       ],
       "i18n": {
         "th": "ทำให้เกิด"
@@ -31,7 +34,9 @@
       "realizer": "default",
       "realizerConfig": {
         "locales": {
-          "en": { "finiteUnmodalLabel": "Causes" }
+          "en": {
+            "finiteUnmodalLabel": "Causes"
+          }
         }
       }
     },
@@ -755,6 +760,21 @@
       "preferredRelationSemanticClasses": [
         "interval"
       ]
+    },
+    {
+      "code": "resume-insertion",
+      "semanticClass": "course",
+      "display": "Resume insertion",
+      "i18n": { "th": "เหน็บยาต่อ" },
+      "aliases": ["resume insertion", "restart insertion", "เริ่มเหน็บต่อ", "เหน็บยาต่อ", "เริ่มเหน็บยาต่อ"],
+      "localeAliases": { "th": ["เริ่ม เหน็บ ต่อ", "เหน็บ ยา ต่อ", "เริ่ม เหน็บ ยา ต่อ"] },
+      "semanticComponents": [
+        { "role": "operation", "coding": { "system": "http://hl7.org/fhir/uv/cpg/CodeSystem/cpg-activity-type-cs", "code": "resume-activity", "display": "Resume an activity currently on hold" } },
+        { "role": "operation", "coding": { "system": "http://snomed.info/sct", "code": "421257003", "display": "Insert - dosing instruction imperative" } }
+      ],
+      "procedural": true,
+      "argumentParser": "duration-activity",
+      "realizer": "duration-activity"
     },
     {
       "code": "stop",
@@ -1585,10 +1605,12 @@
         "insert",
         "inserting",
         "สอด",
-        "สอดยา"
+        "สอดยา",
+        "เหน็บ",
+        "เหน็บยา"
       ],
-      "activityAliases": ["inserting", "สอด", "สอดยา"],
-      "dualUseActivityAliases": ["สอด", "สอดยา"],
+      "activityAliases": ["inserting", "สอด", "สอดยา", "เหน็บ", "เหน็บยา"],
+      "dualUseActivityAliases": ["สอด", "สอดยา", "เหน็บ", "เหน็บยา"],
       "procedural": false,
       "externalCodings": [
         {
@@ -2134,7 +2156,11 @@
     },
     {
       "code": "consult",
-      "coding": {"system": "http://snomed.info/sct", "code": "129430004", "display": "Consultation - action"},
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "129430004",
+        "display": "Consultation - action"
+      },
       "semanticClass": "medical_advice",
       "display": "Consult a doctor",
       "i18n": {
@@ -2146,7 +2172,9 @@
         "consult doctor",
         "seek medical advice",
         "seek medical attention",
-        "ปรึกษาแพทย์"
+        "ปรึกษาแพทย์",
+        "พบแพทย์",
+        "ไปพบแพทย์"
       ],
       "procedural": true,
       "safetyScopeTarget": true
@@ -2169,9 +2197,9 @@
       "semanticClass": "administration_pattern",
       "display": "Double",
       "i18n": { "th": "เพิ่มเป็นสองเท่า" },
-      "aliases": ["double"],
+      "aliases": ["double", "เพิ่มเป็นสองเท่า", "เพิ่มขนาดยาเป็นสองเท่า"],
       "procedural": true,
-      "realizer": "source-faithful"
+      "realizer": "default"
     },
     {
       "code": "adjust",
@@ -2620,6 +2648,195 @@
       "procedural": true,
       "argumentParser": "object-amount-material",
       "realizer": "object-amount-material"
+    },
+    {
+      "code": "return-for-medical-review",
+      "semanticClass": "medical_advice",
+      "display": "Return to see a doctor",
+      "i18n": {
+        "th": "กลับมาพบแพทย์"
+      },
+      "aliases": [
+        "return to see a doctor",
+        "return for medical review",
+        "กลับมาพบแพทย์",
+        "กลับไปพบแพทย์"
+      ],
+      "semanticComponents": [
+        {
+          "role": "activity",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "129430004",
+            "display": "Consultation - action"
+          }
+        }
+      ],
+      "procedural": true,
+      "safetyScopeTarget": true
+    },
+    {
+      "code": "separate-administration-from",
+      "semanticClass": "wait",
+      "display": "Separate from",
+      "i18n": {
+        "th": "เว้นห่างจาก"
+      },
+      "aliases": [
+        "separate from",
+        "space apart from",
+        "เว้นห่างจาก",
+        "เว้นระยะห่างจาก"
+      ],
+      "procedural": true,
+      "defaultForce": "warning",
+      "argumentParser": "object-duration",
+      "realizer": "default",
+      "argumentParserConfig": {
+        "durationArgumentIntroducers": [
+          "by"
+        ]
+      },
+      "realizerConfig": {
+        "locales": {
+          "en": {
+            "proceduralDurationPrefix": "by "
+          },
+          "th": {
+            "proceduralDurationPrefix": ""
+          }
+        }
+      },
+      "semanticComponents": [
+        {
+          "role": "operation",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "263869007",
+            "display": "Separate"
+          }
+        },
+        {
+          "role": "activity",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "18629005",
+            "display": "Administration of medication"
+          }
+        }
+      ]
+    },
+    {
+      "code": "start-medication-use",
+      "semanticClass": "course",
+      "display": "Start taking the medication",
+      "i18n": {
+        "th": "เริ่มรับประทานยา"
+      },
+      "aliases": [
+        "start taking the medication",
+        "start taking medication",
+        "start taking",
+        "begin taking the medication",
+        "เริ่มรับประทาน",
+        "เริ่มรับประทานยา",
+        "เริ่มกินยา"
+      ],
+      "procedural": true,
+      "argumentParser": "duration-activity",
+      "realizer": "duration-activity",
+      "externalCodings": [
+        {
+          "system": "http://snomed.info/sct",
+          "code": "306807008",
+          "display": "Recommendation to start drug treatment (procedure)"
+        }
+      ],
+      "semanticComponents": [
+        {
+          "role": "activity",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "18629005",
+            "display": "Administration of medication"
+          }
+        }
+      ]
+    },
+    {
+      "code": "start-new-medication-pack",
+      "semanticClass": "administration_pattern",
+      "display": "Start a new pack",
+      "i18n": {
+        "th": "เริ่มแผงใหม่"
+      },
+      "aliases": [
+        "start a new pack",
+        "start the next pack",
+        "เริ่มแผงใหม่",
+        "เริ่มยาแผงใหม่"
+      ],
+      "procedural": true,
+      "adviceClauseHead": true,
+      "argumentParser": "duration-activity",
+      "realizer": "duration-activity",
+      "continuationLicenses": [
+        {
+          "candidateAction": "stop-medication-use",
+          "previousConcepts": [
+            "after"
+          ]
+        }
+      ],
+      "semanticComponents": [
+        {
+          "role": "activity",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "18629005",
+            "display": "Administration of medication"
+          }
+        },
+        {
+          "role": "target-object",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "287011000036106",
+            "display": "Blister pack"
+          }
+        }
+      ]
+    },
+    {
+      "code": "be-medication-adverse-effect",
+      "semanticClass": "medical_advice",
+      "display": "Have side effects from the medication",
+      "i18n": {
+        "th": "เป็นผลข้างเคียงของยา"
+      },
+      "aliases": [
+        "be a side effect of the medication",
+        "be a side effect of medication",
+        "be a medication side effect",
+        "have side effects from the medication",
+        "เป็นผลข้างเคียงของยา",
+        "เป็นผลข้างเคียงของการใช้ยา"
+      ],
+      "procedural": true,
+      "adviceClauseHead": true,
+      "defaultForce": "warning",
+      "argumentParser": "default",
+      "realizer": "default",
+      "semanticComponents": [
+        {
+          "role": "activity",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "62014003",
+            "display": "Adverse reaction to drug"
+          }
+        }
+      ]
     }
   ]
 }

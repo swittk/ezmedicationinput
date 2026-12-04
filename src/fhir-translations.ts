@@ -5,17 +5,17 @@ import {
   FhirR6Extension
 } from "./types";
 import { quantityAnnotationExtensions } from "./fhir-quantity-operator";
+import { normalizeLocaleTag } from "./localization";
 
 export const FHIR_TRANSLATION_EXTENSION_URL =
   "http://hl7.org/fhir/StructureDefinition/translation";
+export const FHIR_LANGUAGE_EXTENSION_URL =
+  "http://hl7.org/fhir/StructureDefinition/language";
 
 const TRANSLATION_LANG_EXTENSION_URL = "lang";
 const TRANSLATION_CONTENT_EXTENSION_URL = "content";
 
-function normalizeLocaleKey(locale: string | undefined): string | undefined {
-  const trimmed = locale?.trim().toLowerCase();
-  return trimmed || undefined;
-}
+const normalizeLocaleKey = normalizeLocaleTag;
 
 export function cloneI18nRecord(
   i18n: Record<string, string> | undefined
@@ -61,7 +61,7 @@ export function clonePrimitiveElement(
   };
 }
 
-function buildTranslationExtension(locale: string, content: string): FhirExtension {
+function buildTranslationExtension(locale: string, content: string, type: "string" | "markdown" = "string"): FhirExtension {
   return {
     url: FHIR_TRANSLATION_EXTENSION_URL,
     extension: [
@@ -71,10 +71,76 @@ function buildTranslationExtension(locale: string, content: string): FhirExtensi
       },
       {
         url: TRANSLATION_CONTENT_EXTENSION_URL,
-        valueString: content
+        ...(type === "markdown" ? { valueMarkdown: content } : { valueString: content })
       }
     ]
   };
+}
+
+/** Write or clear one exact locale on the companion of a FHIR string or markdown primitive. */
+export function withPrimitiveTranslation(
+  element: FhirPrimitiveElement | undefined,
+  locale: string,
+  content: string | undefined,
+  type?: "string" | "markdown"
+): FhirPrimitiveElement | undefined;
+export function withPrimitiveTranslation(
+  element: FhirR6PrimitiveElement | undefined,
+  locale: string,
+  content: string | undefined,
+  type?: "string" | "markdown"
+): FhirR6PrimitiveElement | undefined;
+export function withPrimitiveTranslation(
+  element: FhirR6PrimitiveElement | undefined,
+  locale: string,
+  content: string | undefined,
+  type: "string" | "markdown" = "string"
+): FhirR6PrimitiveElement | undefined {
+  const tag = normalizeLocaleTag(locale);
+  const matches = (entry: FhirR6Extension) =>
+    entry.url === FHIR_TRANSLATION_EXTENSION_URL && getTranslationParts(entry).locale === tag;
+  if (content === undefined) {
+    if (!tag || !element?.extension?.some(matches)) return element;
+    const { extension, ...annotations } = element;
+    const remaining = extension!.filter(entry => !matches(entry));
+    return remaining.length ? { ...annotations, extension: remaining } : Object.keys(annotations).length ? annotations : undefined;
+  }
+  if (!tag || !content.trim()) return element;
+  const translation = buildTranslationExtension(tag, content, type);
+  let found = false;
+  const extension = (element?.extension ?? []).map(entry => {
+    if (!matches(entry)) return entry;
+    found = true;
+    const value = translation.extension![1];
+    return { ...entry, extension: entry.extension!.map(child => {
+      if (child.url !== TRANSLATION_CONTENT_EXTENSION_URL) return child;
+      const { valueString: _string, valueMarkdown: _markdown, ...annotation } = child;
+      return { ...annotation, ...value };
+    }) };
+  });
+  if (!found) extension.push(translation);
+  return { ...element, extension };
+}
+
+/** The explicit human language of the primitive's original value. */
+export function getPrimitiveLanguage(element: FhirR6PrimitiveElement | undefined): string | undefined {
+  return element?.extension?.find(entry => entry.url === FHIR_LANGUAGE_EXTENSION_URL)?.valueCode;
+}
+
+/** Annotate the original string or markdown value while retaining its translations. */
+export function withPrimitiveLanguage(element: FhirPrimitiveElement | undefined, locale: string): FhirPrimitiveElement;
+export function withPrimitiveLanguage(element: FhirR6PrimitiveElement | undefined, locale: string): FhirR6PrimitiveElement;
+export function withPrimitiveLanguage(element: FhirR6PrimitiveElement | undefined, locale: string): FhirR6PrimitiveElement {
+  const tag = normalizeLocaleTag(locale);
+  if (!tag || normalizeLocaleTag(getPrimitiveLanguage(element)) === tag) return element ?? {};
+  let found = false;
+  const extension = (element?.extension ?? []).map(entry => {
+    if (entry.url !== FHIR_LANGUAGE_EXTENSION_URL) return entry;
+    found = true;
+    return { ...entry, valueCode: tag };
+  });
+  if (!found) extension.push({ url: FHIR_LANGUAGE_EXTENSION_URL, valueCode: tag });
+  return { ...element, extension };
 }
 
 export function buildTranslationPrimitiveElement(
@@ -135,7 +201,7 @@ export function mergeTranslationPrimitiveElement(
   return nextExtensions.length ? { ...base, extension: nextExtensions } : base ? { ...base } : undefined;
 }
 
-function getTranslationParts(
+export function getTranslationParts(
   extension: FhirR6Extension
 ): { locale?: string; content?: string } {
   const parts = extension.extension ?? [];

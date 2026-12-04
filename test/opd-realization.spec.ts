@@ -1787,7 +1787,7 @@ describe("round39 independent graph arguments and current conditions", () => {
   it.each([
     ["Mix the tablet with water", "Mix tablet with water", "ผสมยาเม็ดกับน้ำ"],
     ["Mix the tablet with 100 mL water", "Mix tablet with 100 mL water", "ผสมยาเม็ดกับน้ำ 100 มิลลิลิตร"],
-    ["Mix the tablet with milk", "Mix tablet with milk", "ผสมยาเม็ดกับmilk"],
+    ["Mix the tablet with milk", "Mix tablet with milk", "ผสมยาเม็ดกับนม"],
     ["Mix with the tablet", "Mix with tablet", "ผสมด้วยยาเม็ด"],
     ["Dissolve 1 tablet in water", "Dissolve 1 tablet in water", "ละลาย1 เม็ดในน้ำ"]
   ])("keeps the head object and its companion distinct: %s", (source, english, thai) => {
@@ -1807,7 +1807,8 @@ describe("round39 independent graph arguments and current conditions", () => {
       const vehicle = graph.actions[0].args.find(arg => source.endsWith("milk")
         ? arg.text === "milk" : arg.conceptId === "water");
       expect(vehicle?.relation).toBe(AdviceRelation.With);
-      if (source.endsWith("milk")) expect(vehicle!.conceptId).toBeUndefined();
+      if (source.endsWith("milk")) expect(vehicle).toMatchObject({ conceptId: "milk",
+        coding: { system: "http://snomed.info/sct", code: "70813002" } });
     }
   });
 });

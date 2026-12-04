@@ -47,8 +47,11 @@ export interface MedicationInstructionConceptCodeSystem {
 }
 
 interface ConceptSource {
+  localInstructionObject?: true;
   code: string;
   role: AdviceArgumentRole;
+  conditionEvent?: true;
+  measuredActivity?: true;
   administrationSiteReference?: true;
   impliedArgument?: MedicationInstructionConceptDefinition["impliedArgument"];
   display: string;
@@ -161,6 +164,9 @@ function normalizeDefinition(sourceDefinition: ConceptSource): MedicationInstruc
   return {
     code: sourceDefinition.code,
     role: sourceDefinition.role,
+    localInstructionObject: sourceDefinition.localInstructionObject,
+    conditionEvent: sourceDefinition.conditionEvent,
+    measuredActivity: sourceDefinition.measuredActivity,
     administrationSiteReference: sourceDefinition.administrationSiteReference,
     impliedArgument: sourceDefinition.impliedArgument ? { ...sourceDefinition.impliedArgument } : undefined,
     display: sourceDefinition.display,
@@ -182,6 +188,9 @@ function normalizeCustomDefinition(
   return {
     code: input.code?.trim() || normalizedSurface.replace(/\s+/g, "-"),
     role: input.role ?? AdviceArgumentRole.Free,
+    localInstructionObject: input.localInstructionObject,
+    conditionEvent: input.conditionEvent,
+    measuredActivity: input.measuredActivity,
     administrationSiteReference: input.administrationSiteReference,
     impliedArgument: input.impliedArgument ? { ...input.impliedArgument } : undefined,
     display: input.display?.trim() || surface.trim() || normalizedSurface,
@@ -226,6 +235,23 @@ export function resolveMedicationInstructionConcept(
   if (custom) return custom;
   const definition = DEFAULT_BY_ALIAS.get(normalizeConceptSurface(surface));
   return definition;
+}
+
+export function argumentFromConceptDefinition(
+  definition: MedicationInstructionConceptDefinition,
+  sourceText: string
+): AdviceArgument {
+  const codings = medicationInstructionConceptCodings(definition);
+  return {
+    role: definition.role,
+    text: sourceText,
+    normalized: definition.display,
+    conceptId: definition.code,
+    ...(definition.components?.length ? { components: cloneMedicationInstructionConceptComponents(definition.components) } : {}),
+    coding: codings[0],
+    codings,
+    i18n: { en: definition.display, ...(definition.i18n ?? {}) }
+  };
 }
 
 export function getMedicationInstructionConcept(

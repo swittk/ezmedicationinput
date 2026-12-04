@@ -1,4 +1,4 @@
-import type { CanonicalScheduleExpr } from "./types";
+import type { CanonicalScheduleExpr, FormatOptions } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
 import { TIMING_ABBREVIATIONS } from "./maps";
 import { compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA } from "./hpsg/lexical-classes";
@@ -227,7 +227,7 @@ export function intervalTimingPreviewDescriptor(code: string): { period: number;
   return { period: normalized.value, periodUnit: normalized.unit };
 }
 
-export interface TimingSummaryOptions {
+export interface TimingSummaryOptions extends Pick<ParseOptions, "locale" | "i18n"> {
   /** Scoped vocabulary in the original parse/format request. Do not build
    * any second registry or retain it on the canonical clinical course. */
   instructionActionMap?: ParseOptions["instructionActionMap"];
@@ -235,6 +235,7 @@ export interface TimingSummaryOptions {
   groupMealTimingsByRelation?: boolean;
   includeTimesPerDaySummary?: boolean;
   sitePlacement?: "natural" | "trailing";
+  pairedSiteWording?: FormatOptions["pairedSiteWording"];
 }
 
 export type MealRelation = "before" | "after" | "with";

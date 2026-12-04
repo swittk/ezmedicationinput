@@ -6650,14 +6650,14 @@ describe("independent primary graph rendering owners", () => {
       const text = realizeInstructionAction(frame, locale);
       expect(text).toContain(locale === "en" ? "Do not swallow" : "ห้ามกลืน");
       expect(text).toContain(locale === "en" ? "tablet" : "ยาเม็ด");
-      if (accompanied) expect(text).toContain("milk");
+      if (accompanied) expect(text).toContain(locale === "en" ? "milk" : "นม");
       else expect(text).not.toContain("milk");
     }
     const row: FhirDosage = { extension: [buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en", actions: [frame] })!] };
     for (const input of [row, toDosageDetails([row])]) for (const locale of ["en", "th"]) {
       const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
       expect(text).toContain(locale === "en" ? "Do not swallow" : "ห้ามกลืน");
-      if (accompanied) expect(text).toContain("milk");
+      if (accompanied) expect(text).toContain(locale === "en" ? "milk" : "นม");
       else expect(text).not.toContain("milk");
     }
     expect(JSON.stringify(frame)).toBe(before);
@@ -12274,7 +12274,7 @@ describe("late coded warning occurrence ownership", () => {
   const crush = { lemma: "crush", en: "Do not crush", th: "บด" };
   const chew = { lemma: "chew", en: "Do not chew", th: "เคี้ยว" };
   const drive = { lemma: "drive", en: "Do not drive", th: "ขับรถ" };
-  const milk = { lemma: "take", en: "Do not take with milk", th: "milk" };
+  const milk = { lemma: "take", en: "Do not take with milk", th: "นม" };
   it.each([
     { body: "Do not take with milk or drink alcohol", siblings: [milk] },
     { body: "Do not crush, chew, or drink alcohol", siblings: [crush, chew] },
@@ -12724,7 +12724,7 @@ describe("complete coordinated directive temporal and modal scope", () => {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect.soft(en.match(/with milk/gu)).toHaveLength(1);
       expect.soft(en.match(/for 30 minutes/gu)).toHaveLength(2);
-      expect(th).toContain("milk");
+      expect(th).toContain("นม");
       expect.soft(th.match(/เป็นเวลา\s*30 นาที/gu)).toHaveLength(2);
     }
   });
@@ -12775,8 +12775,8 @@ describe("opaque authored warning group ownership", () => {
       warning: "Do not drive, crush, chew the tablet or break" },
     { source: "Take 1 tablet daily. Do not crush chew the tablet or break.",
       warning: "Do not crush chew the tablet or break" },
-    { source: "Take 1 tablet daily. Do not crush, chew water or milk.",
-      warning: "Do not crush, chew water or milk" },
+    { source: "Take 1 tablet daily. Do not crush, chew water or an unfamiliar material.",
+      warning: "Do not crush, chew water or an unfamiliar material" },
     { source: "รับประทาน 1 เม็ด วันละครั้ง ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักร",
       warning: "ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักร" }
   ])("retains one unproved authored group without a positive daughter: $warning", fixture => {
@@ -12816,6 +12816,7 @@ describe("opaque authored warning group ownership", () => {
 
   it.each([
     "Do not crush, chew food or water.",
+    "Do not crush, chew water or milk.",
     "Do not crush, chew with water or milk.",
     "Do not crush; chew 2 tablets.",
     "Do not crush, then chew 2 tablets.",
@@ -12825,6 +12826,12 @@ describe("opaque authored warning group ownership", () => {
     expect(actions.find(action => action.predicate.lemma === "crush")?.polarity).toBe(AdvicePolarity.Negate);
     expect(actions.find(action => action.predicate.lemma === "chew")).toBeDefined();
     expect(actions.find(action => action.predicate.lemma === "chew")?.polarity).not.toBe(AdvicePolarity.Negate);
+    if (source === "Do not crush, chew water or milk.") {
+      const object = actions.find(action => action.predicate.lemma === "chew")!.args[0];
+      expect(object).toMatchObject({ role: AdviceArgumentRole.Substance, text: "water or milk" });
+      expect(object.components?.filter(part => part.role === "head").map(part => part.coding?.code))
+        .toEqual(["11713004", "70813002"]);
+    }
   });
 });
 
@@ -15698,4 +15705,241 @@ describe("measured Crush remains an instruction amount", () => {
       else expect(nextDueDoses(input, { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 })).toEqual([]);
     }
   });
+});
+
+
+describe("original bilingual counseling action ownership", () => {
+  it.each([
+  {
+    "name": "iron",
+    "source": "Take 1 tablet orally once daily before breakfast. หากคลื่นไส้หรือระคายเคืองกระเพาะอาหารให้รับประทานพร้อมอาหาร เว้นห่างจากนม ชา กาแฟ และยาแคลเซียมอย่างน้อย 2 ชั่วโมง อาจทำให้อุจจาระดำหรือท้องผูก."
+  },
+  {
+    "name": "GU",
+    "source": "Take 1 capsule twice daily for 5 days. หากมีไข้ ปวดเอว ปัสสาวะแสบขัดมากขึ้น หรือมีเลือดปนในปัสสาวะให้กลับมาพบแพทย์."
+  },
+  {
+    "name": "vaginal candidiasis",
+    "source": "Insert 1 pessary vaginally at bedtime for 6 days. ห้ามรับประทานยา งดมีเพศสัมพันธ์และห้ามใช้ผ้าอนามัยแบบสอดระหว่างใช้ยา หากยังมีตกขาวหรือคันช่องคลอดหลังใช้ยาครบให้กลับมาพบแพทย์."
+  },
+  {
+    "name": "pregnancy",
+    "source": "Take 1 tablet orally once daily at bedtime. หากตั้งครรภ์หรือสงสัยว่าตั้งครรภ์ ให้ปรึกษาแพทย์ก่อนใช้ยา."
+  },
+  {
+    "name": "postpartum",
+    "source": "Apply a thin layer to the perineal wound twice daily. ล้างบริเวณแผลฝีเย็บด้วยน้ำสะอาด ซับให้แห้งก่อนทายา หากแผลบวมแดงหรือมีหนองให้พบแพทย์."
+  }
+])("selects the authored actions and local arguments for $name", ({ name, source }) => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const members = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    const member = members[0], actions = parseInstructionActions(source).slice(1);
+    expect(member.asNeeded).not.toBe(true);
+    expect(member.predicate).toBeUndefined();
+    expect(parsed.meta.canonical.course!.instruction).toBe(source);
+    for (const action of actions)
+      expect(source.slice(action.span.start, action.span.end)).toBe(action.sourceText);
+    if (name === "iron") {
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, anchors: ["ACM"] });
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["take", "separate-administration-from", "cause"]);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time,
+        normalized: "C", relation: AdviceRelation.With }));
+      expect(actions[1].args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
+        .toMatchObject({ value: 2, unit: "h", comparator: ">=" });
+      expect(actions[1].args.find(arg => arg.role === AdviceArgumentRole.Substance)?.components
+        ?.filter(part => part.role === "head").map(part => part.coding?.code))
+        .toEqual(["70813002", "16313001", "29263009", "438581000124107"]);
+      expect(actions[2].modality).toBe(AdviceModality.May);
+      expect(actions[2].args[0].components?.filter(part => part.role === "head").map(part => part.coding?.code))
+        .toEqual(["267055007", "14760008"]);
+      expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("Separate from milk, tea, coffee and calcium supplements by at least 2 hours");
+    } else if (name === "GU") {
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "cap" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, courseLength: { value: 5, unit: "d" } });
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["return-for-medical-review"]);
+    } else if (name === "vaginal candidiasis") {
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "pessary" });
+      expect(member.schedule?.recurrence).toMatchObject({ anchors: ["HS"], courseLength: { value: 6, unit: "d" } });
+      expect(member.schedule?.recurrence?.activityTiming).toBeUndefined();
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["take", "avoid", "use", "return-for-medical-review"]);
+      expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+      expect(actions[2].polarity).toBe(AdvicePolarity.Negate);
+      expect(actions[2].args).toContainEqual(expect.objectContaining({ conceptId: "tampon", coding: expect.objectContaining({ code: "79287008" }) }));
+      expect(actions[2].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Activity, conceptId: "use", relation: AdviceRelation.During }));
+    } else if (name === "pregnancy") {
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, anchors: ["HS"] });
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["consult"]);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Activity, conceptId: "use", relation: AdviceRelation.Before }));
+    } else {
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2 });
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["wash", "dry", "consult"]);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({ conceptId: "perineal-wound-site" }));
+      expect(actions[0].args).toContainEqual(expect.objectContaining({ conceptId: "clean_water", relation: AdviceRelation.With }));
+      expect(actions[1].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Activity, conceptId: "application", relation: AdviceRelation.Before }));
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("retains the authored separation governor and minimum on the existing English counterpart", () => {
+    const source = "Take 1 tablet daily. Separate from milk, tea, coffee and calcium supplements by at least 2 hours.";
+    const parsed = parsePublicSig(source), action = parsed.meta.canonical.clauses[0].instructionGraph?.actions[0];
+    expect(action?.predicate.lemma).toBe("separate-administration-from");
+    const duration = action?.args.find(arg => arg.role === AdviceArgumentRole.Duration);
+    expect(duration).toMatchObject({ text: "by at least 2 hours", quantity: { value: 2, unit: "h", comparator: ">=" } });
+    expect(source.slice(duration!.span!.start, duration!.span!.end)).toBe(duration!.text);
+    expect(action?.args.find(arg => arg.role === AdviceArgumentRole.Substance)?.components
+      ?.filter(part => part.role === "head").map(part => part.coding?.code))
+      .toEqual(["70813002", "16313001", "29263009", "438581000124107"]);
+  });
+
+  it("retains a partly unknown possible-effect list without inventing its clinical members", () => {
+    const source = "May cause nausea or an unfamiliar sensation.";
+    const graph = parsePublicSig(source).meta.canonical.clauses[0].instructionGraph!;
+    expect(graph.actions[0].modality).toBe(AdviceModality.May);
+    expect(graph.actions[0].args[0].text).toContain("unfamiliar sensation");
+    expect(graph.actions[0].args[0].components).toBeUndefined();
+    expect(graph.sourceText).toBe(source);
+  });
+});
+
+describe("original bilingual counseling integrated condition ownership", () => {
+  it.each([
+  {
+    "name": "iron",
+    "source": "Take 1 tablet orally once daily before breakfast. หากคลื่นไส้หรือระคายเคืองกระเพาะอาหารให้รับประทานพร้อมอาหาร เว้นห่างจากนม ชา กาแฟ และยาแคลเซียมอย่างน้อย 2 ชั่วโมง อาจทำให้อุจจาระดำหรือท้องผูก."
+  },
+  {
+    "name": "GU",
+    "source": "Take 1 capsule twice daily for 5 days. หากมีไข้ ปวดเอว ปัสสาวะแสบขัดมากขึ้น หรือมีเลือดปนในปัสสาวะให้กลับมาพบแพทย์."
+  },
+  {
+    "name": "vaginal candidiasis",
+    "source": "Insert 1 pessary vaginally at bedtime for 6 days. ห้ามรับประทานยา งดมีเพศสัมพันธ์และห้ามใช้ผ้าอนามัยแบบสอดระหว่างใช้ยา หากยังมีตกขาวหรือคันช่องคลอดหลังใช้ยาครบให้กลับมาพบแพทย์."
+  },
+  {
+    "name": "pregnancy",
+    "source": "Take 1 tablet orally once daily at bedtime. หากตั้งครรภ์หรือสงสัยว่าตั้งครรภ์ ให้ปรึกษาแพทย์ก่อนใช้ยา."
+  },
+  {
+    "name": "postpartum",
+    "source": "Apply a thin layer to the perineal wound twice daily. ล้างบริเวณแผลฝีเย็บด้วยน้ำสะอาด ซับให้แห้งก่อนทายา หากแผลบวมแดงหรือมีหนองให้พบแพทย์."
+  }
+])("keeps the authored actions and local arguments for $name", ({ name, source }) => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const variants = [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))];
+    for (const input of variants) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], graph = member.syntax?.instructionGraph;
+      expect(member.asNeeded).not.toBe(true);
+      expect(member.predicate).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      expect(graph?.sourceText).toBe(source);
+      const courseLength = member.schedule?.recurrence?.courseLength;
+      if (courseLength) expect(courseLength.code ?? courseLength.unit).toBe("d");
+      const actions = graph!.actions, conditionTargets = (graph!.relations ?? [])
+        .filter(relation => relation.kind === AdviceRelation.If).map(relation => relation.toActionIndex);
+      const relation = graph!.relations.find(value => value.kind === AdviceRelation.If)!;
+      const expectedPredicates: Record<string, unknown[]> = {
+        iron: [{ coding: { code: "422587007" } }, { conceptId: "stomach-irritation" }],
+        GU: [{ normalized: "Fever" }, { normalized: "Low back pain" },
+          { normalized: "Dysuria", aspect: "worsens" }, { coding: { code: "34436003" } }],
+        "vaginal candidiasis": [{ normalized: "Vaginal discharge", aspect: "persists" },
+          { normalized: "Vaginal itching" }],
+        pregnancy: [{ conceptId: "pregnancy-present" }, { conceptId: "possible-pregnancy" }],
+        postpartum: [{ conceptId: "wound-redness-swelling" }, { conceptId: "pus-present" }]
+      };
+      expect(relation.condition).toMatchObject({ operator: "any", operands: expectedPredicates[name] });
+      const operands = relation.condition && "operator" in relation.condition ? relation.condition.operands : [];
+      expect(operands).toHaveLength(expectedPredicates[name].length);
+      for (const operand of operands) if (!("operator" in operand)) {
+        expect(source.slice(operand.span!.start, operand.span!.end)).toBe(operand.text);
+        expect(operand.quantity).toBeUndefined();
+      }
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(english).not.toMatch(/[\u0E00-\u0E7F]/u);
+      if (name === "vaginal candidiasis") {
+        expect(relation.conditionTiming).toMatchObject({
+          role: AdviceArgumentRole.Activity, conceptId: "drug-course-completed", relation: AdviceRelation.After
+        });
+        expect(source.slice(relation.conditionTiming!.span!.start, relation.conditionTiming!.span!.end))
+          .toBe(relation.conditionTiming!.text);
+        expect(english).toContain("after completing the course of medication");
+        expect(english).toMatch(/do not use tampon during use/iu);
+      } else expect(relation.conditionTiming).toBeUndefined();
+      if (name === "iron") {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, anchors: ["ACM"] });
+        expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+        expect(actions.map(action => action.predicate.lemma)).toEqual(["take", "separate-administration-from", "cause"]);
+        expect(conditionTargets).toEqual([0]);
+        expect(actions[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time,
+          normalized: "C", relation: AdviceRelation.With }));
+        expect(actions[1].args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
+          .toMatchObject({ value: 2, unit: "h", comparator: ">=" });
+        expect(actions[1].args.find(arg => arg.role === AdviceArgumentRole.Substance)?.components
+          ?.filter(part => part.role === "head").map(part => part.coding?.code))
+          .toEqual(["70813002", "16313001", "29263009", "438581000124107"]);
+        expect(actions[2].modality).toBe(AdviceModality.May);
+        expect(actions[2].args[0].components?.filter(part => part.role === "head").map(part => part.coding?.code))
+          .toEqual(["267055007", "14760008"]);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toContain("Separate from milk, tea, coffee and calcium supplements by at least 2 hours");
+      } else if (name === "GU") {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "cap" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, courseLength: { value: 5 } });
+        expect(actions.map(action => action.predicate.lemma)).toEqual(["return-for-medical-review"]);
+        expect(conditionTargets).toEqual([0]);
+      } else if (name === "vaginal candidiasis") {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "pessary" });
+        expect(member.schedule?.recurrence).toMatchObject({ anchors: ["HS"], courseLength: { value: 6 } });
+        expect(member.schedule?.recurrence?.activityTiming).toBeUndefined();
+        expect(actions.map(action => action.predicate.lemma)).toEqual(["take", "avoid", "use", "return-for-medical-review"]);
+        expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+        expect(actions[2].polarity).toBe(AdvicePolarity.Negate);
+        expect(actions[2].args).toContainEqual(expect.objectContaining({ conceptId: "tampon", coding: expect.objectContaining({ code: "79287008" }) }));
+        expect(actions[2].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Activity, conceptId: "use", relation: AdviceRelation.During }));
+        expect(conditionTargets).toEqual([3]);
+      } else if (name === "pregnancy") {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, anchors: ["HS"] });
+        expect(actions.map(action => action.predicate.lemma)).toEqual(["consult"]);
+        expect(conditionTargets).toEqual([0]);
+        expect(actions[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Activity, conceptId: "use", relation: AdviceRelation.Before }));
+      } else {
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2 });
+        expect(actions.map(action => action.predicate.lemma)).toEqual(["wash", "dry", "consult"]);
+        expect(actions[0].args).toContainEqual(expect.objectContaining({ conceptId: "perineal-wound-site" }));
+        expect(actions[0].args).toContainEqual(expect.objectContaining({ conceptId: "clean_water", relation: AdviceRelation.With }));
+        expect(actions[1].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Activity, conceptId: "application", relation: AdviceRelation.Before }));
+        expect(conditionTargets).toEqual([2]);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([
+    ["กินเม็ดถัดไปตามเวลาปกติ", "next-medication-tablet", "usual-regimen-time"],
+    ["กินเม็ดที่ลืมล่าสุดทันที", "latest-missed-tablet", "immediacy"]
+  ])("retains the registered reference and its local Time daughter: %s", (source, reference, time) => {
+    const actions = parseInstructionActions(source);
+    expect(actions).toHaveLength(1);
+    expect(actions[0].predicate.lemma).toBe("take");
+    expect(actions[0].args).toMatchObject([
+      { role: AdviceArgumentRole.Object, conceptId: reference },
+      { role: AdviceArgumentRole.Time, conceptId: time }
+    ]);
+    const timing = actions[0].args[1];
+    expect(source.slice(timing.span!.start, timing.span!.end)).toBe(timing.text);
+  });
+
 });

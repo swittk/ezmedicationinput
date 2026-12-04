@@ -9,7 +9,17 @@ import { isSentenceBoundaryChar } from "./lexer/surface";
 export { parseMedicationGuard } from "./hpsg/constructions";
 export type { ParsedMedicationGuard } from "./hpsg/constructions";
 
+export interface CountedAdviceSituation {
+  end: number;
+  conceptId: string;
+  count: number;
+  unit:"tab"|"dose";
+  comparator?: ">=";
+  consecutive?: true;
+}
+
 export interface MedicationConditionLexicalFeatures {
+  countedAdviceSituation?(source: string): CountedAdviceSituation | undefined;
   operators: ReadonlyArray<{ operation: "ge" | "le" | "gt" | "lt"; pattern: RegExp }>;
   stateLeads: readonly RegExp[];
   /** A predicate-initial qualifier that selects a registered nonfinite activity. */
@@ -30,7 +40,14 @@ export interface MedicationConditionLexicalFeatures {
   tokenCue: RegExp;
   sourceCue: RegExp;
   calendar: {
-    cycle: { cue: RegExp; frame: string; startLead: RegExp; repeatCount: RegExp };
+    cycle: {
+      /** Whole-source admission for day, named-cycle and maximum constituents. */
+      cue: RegExp; frame: string; startLead: RegExp; repeatCount: RegExp;
+      dayPart?: string;
+      identifyNamedCycle?(surface: string): { conceptId: string; startsOnDay?: boolean } | undefined;
+      treatmentMaximum?: { cue: RegExp; frame: string };
+      dayOneDefinitions?: readonly { frame: string; cycleConceptId: string; eventConceptId: string }[];
+    };
     cue: RegExp;
     /** Registration-derived views for whole-source search and token-origin admission. */
     sourceCue?: RegExp;
@@ -42,6 +59,7 @@ export interface MedicationConditionLexicalFeatures {
     dayHeads: ReadonlySet<string>;
   };
   guardLead: RegExp;
+  intervalEligibilityLead?: RegExp;
   numericGuard: RegExp;
   contextDayGuard: RegExp;
   contextDayNominal: RegExp;
@@ -84,6 +102,7 @@ export interface MedicationGuardLeadLexeme {
   end: number;
   marker: "if" | "only-if" | "unless";
   circumstantial?: true;
+  intervalEligibility?: true;
 }
 
 /** Recognize a conditional marker's spelling, leaving its predicate licensing
@@ -104,8 +123,26 @@ export function medicationGuardLeadLexeme(source: string, licensedConsequent = f
   if (bare && bare.index < lead.index) lead = bare;
   return { start: lead.index, end: lead.index + lead[0].length,
     marker: lexicon.unlessLead.test(lead[0]) ? "unless" : lead === explicit ? "only-if" : "if",
+    ...(lead === explicit && lexicon.intervalEligibilityLead?.test(lead[0]) ? { intervalEligibility: true as const } : {}),
     ...(lead === circumstance ? { circumstantial: true as const } : {}) };
 
+}
+
+/** The cycle schedule and adjacent guards use the same provider-owned cap span. */
+export function* namedCycleTreatmentMaxima(
+  source: string, cycle: MedicationConditionLexicalFeatures["calendar"]["cycle"], start = 0, end = source.length
+): IterableIterator<{ start: number; end: number; days: number; conceptId: string }> {
+  const maximum = cycle.treatmentMaximum;
+  if (!maximum || !cycle.identifyNamedCycle) return;
+  const fragment = start === 0 && end === source.length ? source : source.slice(start, end);
+  if (!maximum.cue.test(fragment)) return;
+  const pattern = new RegExp(maximum.frame, "giu");
+  for (let match = pattern.exec(fragment); match; match = pattern.exec(fragment)) {
+    const days = Number(match[1]);
+    const named = cycle.identifyNamedCycle(match[2]);
+    if (named && Number.isInteger(days) && days >= 1 && days <= 366)
+      yield { start: start + match.index, end: start + match.index + match[0].length, days, conceptId: named.conceptId };
+  }
 }
 
 /** Lexical boundary spellings shared with the typed guard phrase. No result

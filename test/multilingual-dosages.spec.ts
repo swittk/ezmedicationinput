@@ -1,0 +1,529 @@
+import { describe, expect, it } from "vitest";
+import {
+  calculateTotalUnits, combineMultilingualDosages, FhirPeriodUnit, formatSig, fromFhir,
+  getPrimitiveLanguage, getPrimitiveTranslation, importCanonicalCourse, parseSig, projectCanonicalCourse, toFhirR5Dosages,
+  withPrimitiveLanguage, withPrimitiveTranslation
+} from "../src";
+import type { FhirCoding, FhirDosage, FhirR6DosageInstruction, FhirR6PrimitiveElement, MultilingualDosageInput } from "../src";
+import { DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, PRN_TRIGGER_PHASE_EXTENSION_URL } from "../src/fhir";
+
+const SNOMED = "http://snomed.info/sct";
+const timing = (frequency: number) => ({ repeat: { frequency, period: 1, periodUnit: FhirPeriodUnit.Day } });
+const tablet = (value = 1): FhirDosage => ({
+  route: { coding: [{ system: SNOMED, code: "26643006" }] },
+  timing: timing(2),
+  doseAndRate: [{ doseQuantity: { value, unit: "tab" } }]
+});
+const supply = (dosage: FhirDosage[] | FhirR6DosageInstruction, days: number) =>
+  calculateTotalUnits({ dosage, orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+    durationValue: days, durationUnit: FhirPeriodUnit.Day, timeZone: "UTC" });
+const simpleEnglish = "1 tab po bid";
+const simpleThai = "รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง";
+const pair = (lexical: string, other: MultilingualDosageInput) =>
+  combineMultilingualDosages({ en: parseSig(lexical, { locale: "en" }), th: other });
+
+function success(result: ReturnType<typeof combineMultilingualDosages>) {
+  expect(result.ok, result.ok ? undefined : JSON.stringify(result.conflicts)).toBe(true);
+  if (!result.ok) throw new Error("Expected agreement");
+  return result;
+}
+
+describe("combineMultilingualDosages", () => {
+  it("combines independently parsed bilingual prescriptions and retains authored SIGs", () => {
+    const th = parseSig(simpleThai, { locale: "th" }), en = parseSig(simpleEnglish, { locale: "en" });
+    const output = success(combineMultilingualDosages({ th, en }));
+    expect(output.primaryLocale).toBe("th");
+    expect(output.fhir).toHaveLength(1);
+    expect(output.fhirNext.renderedInstruction).toBe(simpleThai);
+    expect(getPrimitiveLanguage(output.fhirNext._renderedInstruction)).toBe("th");
+    expect(getPrimitiveTranslation(output.fhirNext._renderedInstruction, "en-US")).toBe(simpleEnglish);
+    expect(output.fhirNext._renderedInstruction?.extension?.find(entry => entry.url.endsWith("/translation"))
+      ?.extension?.find(entry => entry.url === "content")?.valueMarkdown).toBe(simpleEnglish);
+    expect(fromFhir(output.fhirNext).fhirNext._renderedInstruction).toEqual(output.fhirNext._renderedInstruction);
+    expect(projectCanonicalCourse(importCanonicalCourse(output.fhir)).fhirNext._renderedInstruction)
+      .toEqual(output.fhirNext._renderedInstruction);
+    expect(supply(output.fhir, 2)).toMatchObject({ totalUnits: 4, unit: "tab" });
+    expect(supply(output.fhirNext, 2)).toMatchObject({ totalUnits: 4, unit: "tab" });
+    expect(formatSig(output.fhirNext, "long", { locale: "th" })).toContain("วันละ 2 ครั้ง");
+    expect(formatSig(output.fhirNext, "long", { locale: "en" })).toContain("twice daily");
+    const reversed = success(combineMultilingualDosages({ th, en }, { primaryLocale: "en" }));
+    expect(reversed.fhirNext.renderedInstruction).toBe(simpleEnglish);
+  });
+
+  it("preserves two stages with independent Thai and English input and mixed interchange versions", () => {
+    const en = parseSig(`${simpleEnglish} x3d then 1 tab po qd`, { locale: "en" });
+    const th = parseSig(`${simpleThai} 3 วัน จากนั้น รับประทานครั้งละ 1 เม็ด วันละ 1 ครั้ง`, { locale: "th" });
+    const output = success(combineMultilingualDosages({ en: toFhirR5Dosages(en.fhir), th: th.fhirNext }));
+    expect(output.fhir.map(row => row.sequence)).toEqual([1, 2]);
+    expect(output.fhirNext.step?.map(step => step.component[0].timing?.repeat?.frequency)).toEqual([2, 1]);
+    expect(supply(output.fhir, 5).totalUnits).toBe(8);
+    expect(supply(output.fhirNext, 5).totalUnits).toBe(8);
+  });
+
+  it("aligns reordered concurrent left/right components by site without adding administrations", () => {
+    const th = parseSig("หยอดตาซ้ายครั้งละ 1 หยด วันละ 4 ครั้ง; หยอดตาขวาครั้งละ 1 หยด วันละ 2 ครั้ง", { locale: "th" });
+    const output = success(pair("1 drop OD BID; 1 drop OS QID", th));
+    expect(output.fhir).toHaveLength(2);
+    expect(output.fhirNext.step).toHaveLength(1);
+    expect(output.fhirNext.step?.[0].component.map(a => [
+      a.site?.concept?.coding?.[0].code, a.timing?.repeat?.frequency
+    ])).toEqual([["1290032005", 2], ["1290031003", 4]]);
+    expect(supply(output.fhir, 2)).toMatchObject({ totalUnits: 12, unit: "drop" });
+    expect(supply(output.fhirNext, 2)).toMatchObject({ totalUnits: 12, unit: "drop" });
+  });
+
+  it("keeps a bilateral dose and matches independently authored mixed-version quantities", () => {
+    const en = parseSig("1 drop OU BID");
+    const th = parseSig("หยอดตาทั้งสองข้างครั้งละ 1 หยด วันละ 2 ครั้ง", { locale: "th" });
+    const output = success(combineMultilingualDosages({ en: en.fhir[0], th: th.fhirNext }));
+    expect(output.fhirNext.step?.[0].component).toHaveLength(1);
+    expect(supply(output.fhir, 1)).toMatchObject({ totalUnits: 4, unit: "drop" });
+    const small: FhirDosage = { ...tablet(), doseAndRate: [{ doseQuantity: { value: 500, unit: "mg" } }] };
+    const large: FhirR6DosageInstruction = { step: [{ component: [
+      { timing: timing(2), route: small.route, doseAndRate: [{ doseQuantity: { value: 0.5, unit: "g" } }] }
+    ] }] };
+    const mass = success(combineMultilingualDosages({ en: small, fr: large }, { primaryLocale: "fr" }));
+    expect(mass.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 0.5, unit: "g" });
+  });
+
+  it.each([
+    ["{tbl}", undefined, true],
+    ["{tbl}", "tablets", true],
+    ["1", undefined, false],
+    ["1", "capsule", false]
+  ] as const)("applies current count identity for %s with alternate display %s", (code, translatedUnit, agrees) => {
+    const system = "http://unitsofmeasure.org";
+    const authored = { value: 2, system, code, unit: "tablet" };
+    const translated = { value: 2, system, code, ...(translatedUnit && { unit: translatedUnit }) };
+    const r5: FhirDosage = { ...tablet(), doseAndRate: [{ doseQuantity: authored }] };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [
+      { timing: r5.timing, route: r5.route, doseAndRate: [{ doseQuantity: translated }] }
+    ] }] };
+    const result = combineMultilingualDosages({ en: r5, th: r6 });
+    if (agrees) {
+      const output = success(result);
+      expect(output.fhir[0].doseAndRate?.[0].doseQuantity).toEqual(authored);
+      expect(output.fhirNext.step?.[0].component[0].doseAndRate?.[0].doseQuantity).toEqual(authored);
+    } else {
+      expect(result).toMatchObject({ ok: false, conflicts: [{ path: "stages[0].administrations[0].amounts" }] });
+    }
+  });
+
+  it("distinguishes independent bilateral totals from per-target doses in mixed versions", () => {
+    const site = { coding: [{ system: SNOMED, code: "40638003" }] };
+    const total: FhirDosage = {
+      site, route: { coding: [{ system: SNOMED, code: "54485002" }] }, timing: timing(2),
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }]
+    };
+    const other = (perTarget: boolean): FhirR6DosageInstruction => ({ step: [{ component: [{
+      site: { concept: site }, route: total.route, timing: total.timing, doseAndRate: total.doseAndRate,
+      ...(perTarget ? { modifierExtension: [{ url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: "per-target" }] } : {})
+    }] }] });
+    expect(combineMultilingualDosages({ en: total, th: other(true) })).toMatchObject({
+      ok: false, conflicts: [{ path: "stages[0].administrations[0].doseAllocation",
+        primary: "total", other: "per-target" }]
+    });
+    const output = success(combineMultilingualDosages({ en: total, th: other(false) }));
+    for (const dosage of [output.fhir, output.fhirNext])
+      expect(supply(dosage, 1)).toMatchObject({ totalUnits: 2, unit: "drop" });
+  });
+
+  it("reports an actual dose, cadence, site, or indication difference", () => {
+    expect(combineMultilingualDosages({ en: tablet(1), th: tablet(2) })).toMatchObject({
+      ok: false, conflicts: [{
+        locale: "th", primaryLocale: "en", path: "stages[0].administrations[0].amounts",
+        primary: [{ quantity: { value: 1 } }], other: [{ quantity: { value: 2 } }]
+      }]
+    });
+    expect(combineMultilingualDosages({ en: tablet(), th: { ...tablet(), timing: timing(3) } })).toMatchObject({
+      ok: false, conflicts: [{ path: "stages[0].administrations[0].schedule.recurrence.frequency", primary: 2, other: 3 }]
+    });
+    expect(pair("1 drop OD BID", parseSig("1 drop OS BID"))).toMatchObject({
+      ok: false, conflicts: [{ path: "stages[0].administrations[0].target" }]
+    });
+    expect(pair("1 tab po q4h prn headache", parseSig("1 tab po q4h prn fever"))).toMatchObject({
+      ok: false, conflicts: [{ path: "stages[0].administrations[0].asNeededFor" }]
+    });
+  });
+
+  it("reports a typed procedure duration conflict before asking to pair wording", () => {
+    const en = parseSig("Swish 10 mL for 30 seconds then spit", { locale: "en" }).fhir;
+    const thaiProcedure = (seconds: number) => parseSig(
+      `กลั้วปาก 10 มล. นาน ${seconds} วินาที แล้วบ้วนทิ้ง`, { locale: "th" }
+    ).fhirNext;
+    const typedDuration = (value: number) => ({
+      actions: expect.arrayContaining([expect.objectContaining({
+        args: expect.arrayContaining([expect.objectContaining({ role: "duration", quantity: { value, unit: "s" } })])
+      })])
+    });
+    const wording = "stages[0].administrations[0].patientInstruction";
+    const conflict = { ok: false, conflicts: [{ path: "stages[0].administrations[0].instructionGraph",
+      reason: "different-meaning", primary: typedDuration(30), other: typedDuration(45) }] };
+    const different = { en, th: thaiProcedure(45) };
+    expect(combineMultilingualDosages(different)).toMatchObject(conflict);
+    expect(combineMultilingualDosages(different, { pairedText: [wording] })).toMatchObject(conflict);
+
+    const equivalent = { en, th: thaiProcedure(30) };
+    expect(combineMultilingualDosages(equivalent)).toMatchObject({
+      ok: false, conflicts: [{ path: wording, reason: "unpaired-text" }]
+    });
+    const combined = success(combineMultilingualDosages(equivalent, { pairedText: [wording] }));
+    for (const output of [combined.fhir, combined.fhirNext]) {
+      const members = importCanonicalCourse(output).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].syntax?.instructionGraph).toMatchObject({ ...typedDuration(30), relations: [{ kind: "then" }] });
+    }
+  });
+
+  it("keeps qualified PRN text distinct from its finding code", () => {
+    const pain = { system: SNOMED, code: "22253000", display: "Pain" };
+    const indicated = (text: string): FhirDosage => ({
+      ...tablet(), asNeeded: true, asNeededFor: [{ text, coding: [pain] }]
+    });
+    const en = indicated("Pain while resting");
+    const slot = "stages[0].administrations[0].asNeededFor[0]";
+    expect(combineMultilingualDosages({ en, th: indicated("ปวดขณะเดิน") })).toMatchObject({
+      ok: false, conflicts: [{ path: slot, reason: "unpaired-text", primary: "Pain while resting", other: "ปวดขณะเดิน" }]
+    });
+    expect(combineMultilingualDosages({ en, th: indicated("ปวด") }, { pairedText: [slot] })).toMatchObject({
+      ok: false, conflicts: [{ path: slot, reason: "different-meaning" }]
+    });
+    const th = fromFhir(indicated("ปวดขณะพัก")).fhirNext;
+    const merged = success(combineMultilingualDosages({ en, th }, { pairedText: [slot] }));
+    for (const reason of [merged.fhir[0].asNeededFor, merged.fhirNext.step?.[0].component[0].asNeededFor]) {
+      expect(reason).toHaveLength(1);
+      expect(reason?.[0]).toMatchObject({ text: "Pain while resting", coding: [pain] });
+      expect(getPrimitiveTranslation(reason?.[0]._text, "th-TH")).toBe("ปวดขณะพัก");
+      expect(getPrimitiveLanguage(reason?.[0]._text)).toBe("en");
+    }
+    expect(formatSig(merged.fhirNext, "long", { locale: "th-TH" })).toContain("ปวดขณะพัก");
+    const regional = success(combineMultilingualDosages({ en, "th-TH": th }, { pairedText: [slot] }));
+    const reimported = fromFhir(regional.fhirNext).fhirNext.step?.[0].component[0].asNeededFor?.[0];
+    expect(getPrimitiveTranslation(reimported?._text, "th-TH")).toBe("ปวดขณะพัก");
+    const stock = success(combineMultilingualDosages({ en: indicated("Pain"), th: indicated("ปวด") }));
+    expect(stock.fhir[0].asNeededFor?.[0]._text).toBeUndefined();
+    expect(formatSig(stock.fhirNext, "long", { locale: "th-TH" })).toContain("ปวด");
+    const parsed = success(combineMultilingualDosages({
+      en: parseSig("1 tab po q4h prn pain"), th: parseSig("รับประทานครั้งละ 1 เม็ด ทุก 4 ชั่วโมง เมื่อปวด", { locale: "th" })
+    }));
+    expect(parsed.fhir[0].asNeededFor).toHaveLength(1);
+  });
+
+  it("reports onset as a distinct PRN trigger even with the same symptom coding", () => {
+    const reason = { text: "Migraine", coding: [{ system: SNOMED, code: "37796009" }] };
+    const onset = { ...reason, extension: [{ url: PRN_TRIGGER_PHASE_EXTENSION_URL, valueCode: "onset" }] };
+    const en = { ...tablet(), asNeeded: true, asNeededFor: [onset] };
+    const th = fromFhir({ ...tablet(), asNeeded: true, asNeededFor: [reason] }).fhirNext;
+    expect(combineMultilingualDosages({ en, th })).toMatchObject({
+      ok: false, conflicts: [{ path: "stages[0].administrations[0].asNeededFor[0].triggerPhase", primary: "onset" }]
+    });
+  });
+
+  it("requires an explicit pairing for opaque advice even when the dose agrees", () => {
+    const clinicalNote = { url: "https://example.org/fhir/StructureDefinition/instruction-note", valueString: "protocol A" };
+    const otherNote = { url: "https://example.org/fhir/StructureDefinition/instruction-reference", valueString: "A-14" };
+    const th = { ...tablet(), text: simpleThai, additionalInstruction: [{
+      text: "ใช้แก้วสีฟ้า", _text: { id: "blue-cup", extension: [clinicalNote] }
+    }] };
+    const en = { ...tablet(), text: "Take one tablet by mouth twice a day.", additionalInstruction: [{
+      text: "Use the blue cup", _text: { extension: [otherNote] }
+    }] };
+    const snapshot = structuredClone([th, en]);
+    const path = "stages[0].administrations[0].additionalInstructions[0]";
+    expect(combineMultilingualDosages({ "th-TH": th, "en-US": en })).toMatchObject({
+      ok: false, conflicts: [{ path, reason: "unpaired-text", other: "Use the blue cup" }]
+    });
+    const result = success(combineMultilingualDosages({ "th-TH": th, "en-US": en }, { pairedText: [path] }));
+    expect([th, en]).toEqual(snapshot);
+    expect(result.fhir[0].additionalInstruction?.[0]._text).toMatchObject({
+      id: "blue-cup", extension: expect.arrayContaining([clinicalNote, otherNote])
+    });
+    expect(getPrimitiveLanguage(result.fhir[0].additionalInstruction?.[0]._text)).toBe("th-th");
+    for (const dosage of [result.fhir, result.fhirNext]) {
+      expect(formatSig(dosage, "long", { locale: "en-US" })).toContain("Use the blue cup");
+      expect(formatSig(dosage, "long", { locale: "en-GB" })).toContain("ใช้แก้วสีฟ้า");
+      expect(formatSig(dosage, "long", { locale: "th-TH" })).toContain("ใช้แก้วสีฟ้า");
+    }
+    expect(combineMultilingualDosages({ th, en: tablet() }, { pairedText: [path] })).toMatchObject({
+      ok: false, conflicts: [{ reason: "different-meaning" }]
+    });
+  });
+
+  it("distinguishes differently coded advice even when text is explicitly paired", () => {
+    const advice = (code: string): FhirDosage => ({ ...tablet(), additionalInstruction: [
+      { text: "Follow label", coding: [{ system: SNOMED, code }] }
+    ] });
+    expect(combineMultilingualDosages({ en: advice("419822006"), th: advice("311504000") },
+      { pairedText: ["stages[0].administrations[0].additionalInstructions[0]"] })).toMatchObject({
+      ok: false, conflicts: [{ path: "stages[0].administrations[0].additionalInstructions[0]", reason: "different-meaning" }]
+    });
+  });
+
+  it.each(["Use the blue cup", "ใช้แก้วสีฟ้า"])("retains the alternate primitive ID for %s", text => {
+    const original = "Use the blue cup";
+    const en = { ...tablet(), additionalInstruction: [{ text: original }] };
+    const th = { ...tablet(), additionalInstruction: [{ text, _text: { id: "cup-instruction" } }] };
+    const output = success(combineMultilingualDosages({ en, th }, {
+      pairedText: ["stages[0].administrations[0].additionalInstructions[0]"]
+    }));
+    for (const row of [output.fhir[0], output.fhirNext.step?.[0].component[0]]) {
+      const advice = row?.additionalInstruction?.[0];
+      expect(advice).toMatchObject({ text: original, _text: { id: "cup-instruction" } });
+      expect(getPrimitiveTranslation(advice?._text, "th")).toBe(text === original ? undefined : text);
+    }
+    expect(th.additionalInstruction[0]._text).toEqual({ id: "cup-instruction" });
+  });
+
+  it("localizes equivalent coded warnings using the registered terminology", () => {
+    const en = parseSig("1 tab po bid avoid alcohol", { locale: "en" });
+    const th = parseSig(`${simpleThai} ห้ามดื่มแอลกอฮอล์`, { locale: "th" });
+    const result = success(combineMultilingualDosages({ th, en }));
+    const advice = result.fhirNext.step?.[0].component[0].additionalInstruction;
+    expect(advice?.flatMap(row => row.coding?.map(coding => coding.code) ?? [])).toEqual(["419822006"]);
+    expect(formatSig(result.fhirNext, "long", { locale: "th-TH" })).toContain("แอลกอฮอล์");
+    expect(formatSig(result.fhirNext, "long", { locale: "en-US" }).match(/avoid alcoholic drinks/gi)).toHaveLength(1);
+  });
+
+  it("matches independently supplied registered warning labels without pairing or copying their wording", () => {
+    const coding = [{ system: SNOMED, code: "419822006" }];
+    const english = "Avoid alcoholic drinks";
+    const thai = "หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์";
+    const advice = (text: string): FhirDosage => ({ ...tablet(), additionalInstruction: [{ coding, text }] });
+    const en = advice(english), th = fromFhir(advice(thai)).fhirNext;
+    const combined = success(combineMultilingualDosages({ en, "th-TH": th }));
+    for (const rows of [combined.fhir[0].additionalInstruction, combined.fhirNext.step?.[0].component[0].additionalInstruction]) {
+      expect(rows).toHaveLength(1);
+      expect(rows?.[0]).toMatchObject({ coding, text: english });
+      expect(getPrimitiveTranslation(rows?.[0]._text, "th-TH")).toBeUndefined();
+    }
+    expect(formatSig(combined.fhirNext, "long", { locale: "th-TH" })).toContain(thai);
+    const thaiPrimary = success(combineMultilingualDosages({ "th-TH": th, en }));
+    expect(thaiPrimary.fhir[0].additionalInstruction?.[0].text).toBe(thai);
+    expect(combineMultilingualDosages({ en, "th-TH": advice(`${thai}ขณะขับรถ`) })).toMatchObject({
+      ok: false, conflicts: [{ path: "stages[0].administrations[0].additionalInstructions[0]", reason: "unpaired-text" }]
+    });
+  });
+
+  it("requires pairing for advice with an explicitly unknown coding system", () => {
+    const english = "Avoid alcoholic drinks";
+    const thai = "หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์";
+    const code = "419822006";
+    const coding = [{ code, _system: { extension: [{
+      url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+    }] } }];
+    const advice = (text: string, codings: FhirCoding[] = coding): FhirDosage =>
+      ({ ...tablet(), additionalInstruction: [{ coding: codings, text }] });
+    const en = advice(english), th = fromFhir(advice(thai)).fhirNext;
+    const path = "stages[0].administrations[0].additionalInstructions[0]";
+    const inputs = { en, "th-TH": th };
+    expect(combineMultilingualDosages(inputs)).toMatchObject({
+      ok: false, conflicts: [{ path, reason: "unpaired-text" }]
+    });
+    const paired = success(combineMultilingualDosages(inputs, { pairedText: [path] }));
+    for (const row of [paired.fhir[0], paired.fhirNext.step?.[0].component[0]]) {
+      const warning = row?.additionalInstruction?.[0];
+      expect(warning?.coding).toEqual(coding);
+      expect(getPrimitiveTranslation(warning?._text, "th-TH")).toBe(thai);
+    }
+    expect(combineMultilingualDosages({ en: advice(english, [{ code }]), th: advice(thai, [{ code }]) }).ok).toBe(true);
+  });
+
+  it("keeps authored slowly advice when the requested English locale has no translation", () => {
+    const original = "Let the tablet dissolve slowly";
+    const regional = "Let the tablet dissolve gradually";
+    const base = "Wait for the tablet to dissolve slowly";
+    const advice = { text: original, coding: [{ system: SNOMED, code: "419443000" }],
+      _text: withPrimitiveTranslation(undefined, "en-US", regional) };
+    const translated = { ...advice, _text: withPrimitiveTranslation(advice._text, "en", base) };
+    const withAdvice = (instruction: FhirDosage["additionalInstruction"]) => ({ ...tablet(), additionalInstruction: instruction });
+    const cases = [
+      [withAdvice([translated]), "en-US", regional],
+      [withAdvice([translated]), "en-GB", base],
+      [withAdvice([advice]), "en-GB", original],
+      [withAdvice([{ text: "Slowly", coding: advice.coding }]), "en-US", "Take slowly."]
+    ] as const;
+    for (const [r5, locale, expected] of cases) {
+      for (const dosage of [r5, fromFhir(r5).fhirNext])
+        expect(formatSig(dosage, "long", { locale })).toContain(expected);
+    }
+  });
+
+  it("separates scoped clinical limits and unresolved independent conditions", () => {
+    const r5Cap = (value: number): FhirDosage => ({ ...tablet(), maxDosePerAdministration: { value, unit: "tab" } });
+    expect(combineMultilingualDosages({ en: r5Cap(1), th: r5Cap(2) })).toMatchObject({
+      ok: false, conflicts: [{ path: "stages[0].administrations[0].limits" }]
+    });
+    const r6Condition = (valueInteger: number): FhirR6DosageInstruction => ({
+      step: [{ component: [{ ...tablet(), condition: [{ code: { text: "Visit number" },
+        text: "For a selected visit", operation: "eq", valueInteger }] }] }]
+    });
+    expect(combineMultilingualDosages({ en: r6Condition(1), fr: r6Condition(2) })).toMatchObject({
+      ok: false, conflicts: [{ path: "stages[0].administrations[0].condition" }]
+    });
+  });
+
+  it("reports unmatched known modifiers and ambiguous parallel members", () => {
+    const limited = { ...tablet(), modifierExtension: [
+      { url: "https://example.org/fhir/StructureDefinition/pump-schedule", valueCode: "manual" }
+    ] };
+    expect(combineMultilingualDosages({ en: limited, th: tablet() })).toMatchObject({
+      ok: false, conflicts: [{ path: "stages[0].administrations[0].modifierExtension", reason: "uncompared-modifier" }]
+    });
+    const indistinguishable = [{ ...tablet(), sequence: 1 }, { ...tablet(), sequence: 1 }];
+    expect(combineMultilingualDosages({ en: indistinguishable, th: indistinguishable })).toMatchObject({
+      ok: false, conflicts: [{ path: "stages[0].administrations", reason: "ambiguous-alignment" }]
+    });
+  });
+
+  it("keeps authored patient instructions on their primitive fields", () => {
+    const en = { ...tablet(), patientInstruction: "Use the blue cup" };
+    const th = { ...tablet(), patientInstruction: "ใช้แก้วสีฟ้า" };
+    const output = success(combineMultilingualDosages({ en, th }, {
+      pairedText: ["stages[0].administrations[0].patientInstruction"]
+    }));
+    expect(output.fhir[0].patientInstruction).toBe(en.patientInstruction);
+    expect(getPrimitiveTranslation(output.fhir[0]._patientInstruction, "th-TH")).toBe(th.patientInstruction);
+    expect(formatSig(output.fhirNext, "long", { locale: "th-TH" })).toContain(th.patientInstruction);
+  });
+
+  it("retains unrelated wire annotations on their matched owners", () => {
+    const doseNote = { url: "https://example.org/fhir/StructureDefinition/dose-source", valueString: "prescriber" };
+    const timingNote = { url: "https://example.org/fhir/StructureDefinition/schedule-source", valueString: "clinic" };
+    const annotatedTranslation = {
+      id: "instruction-fr", url: "http://hl7.org/fhir/StructureDefinition/translation",
+      extension: [{ url: "lang", valueCode: "fr" },
+        { url: "content", valueMarkdown: "Prendre un comprimé deux fois par jour.\n" }]
+    };
+    const en = { ...tablet(), text: "Take 1 tablet by mouth twice daily." };
+    en.doseAndRate![0].extension = [doseNote];
+    const th: FhirR6DosageInstruction = {
+      renderedInstruction: simpleThai, _renderedInstruction: { extension: [annotatedTranslation] },
+      step: [{ component: [{ ...tablet(), timing: { ...timing(2), extension: [timingNote] } }] }]
+    };
+    const output = success(combineMultilingualDosages({ en, th }));
+    expect(output.fhir[0].doseAndRate?.[0].extension).toContainEqual(doseNote);
+    expect(output.fhirNext.step?.[0].component[0].timing?.extension).toContainEqual(timingNote);
+    expect(output.fhirNext._renderedInstruction?.extension).toContainEqual(annotatedTranslation);
+    expect(supply(output.fhirNext, 1).totalUnits).toBe(2);
+    expect(en.timing?.extension).toBeUndefined();
+  });
+});
+
+
+describe("review15 multilingual header metadata", () => {
+  const translationUrl = "http://hl7.org/fhir/StructureDefinition/translation";
+  const french = "Prendre un comprimé deux fois par jour.";
+  const spanish = "Tomar un comprimido dos veces al día.";
+  const annotation = (locale: string, value: string, id?: string) => ({
+    ...(id !== undefined ? { id } : {}),
+    url: translationUrl,
+    extension: [
+      { id: locale + "-lang", url: "lang", valueCode: locale },
+      { id: locale + "-content", url: "content", valueString: value,
+        _valueString: { id: locale + "-value", extension: [
+          { url: "https://example.org/fhir/StructureDefinition/translation-source", valueString: "provided" }
+        ] } }
+    ]
+  });
+  const translations = (element: FhirR6PrimitiveElement | undefined, locale: string) =>
+    element?.extension?.filter(item => item.url === translationUrl &&
+      item.extension?.some(part => part.url === "lang" && part.valueCode === locale)) ?? [];
+
+  it("promotes carried and incoming row translations to annotated markdown only on the course header", () => {
+    const carried = annotation("es", spanish, "carried-es"), incoming = annotation("fr", french, "incoming-fr");
+    const note = { url: "https://example.org/fhir/StructureDefinition/text-note", valueString: "keep" };
+    const en: FhirDosage = { ...tablet(), text: simpleEnglish, _text: { id: "primary-text", extension: [carried, note] } };
+    const th: FhirDosage = { ...tablet(), text: simpleThai, _text: { extension: [incoming] } };
+    const before = JSON.stringify({ en, th });
+    const output = success(combineMultilingualDosages({ en, th }));
+    expect(output.fhirNext.renderedInstruction).toBe(simpleEnglish);
+    expect(output.fhirNext._renderedInstruction?.id).toBe("primary-text");
+    expect(output.fhirNext._renderedInstruction?.extension).toContainEqual(note);
+    for (const [locale, value, supplied] of [["es", spanish, carried], ["fr", french, incoming]] as const) {
+      const [header] = translations(output.fhirNext._renderedInstruction, locale);
+      expect(header.id).toBe(supplied.id);
+      expect(header.extension?.find(part => part.url === "lang")).toEqual(supplied.extension[0]);
+      expect(header.extension?.find(part => part.url === "content")).toEqual({
+        id: locale + "-content", url: "content", valueMarkdown: value,
+        _valueMarkdown: { id: locale + "-value", extension: [
+          { url: "https://example.org/fhir/StructureDefinition/translation-source", valueString: "provided" }
+        ] }
+      });
+      for (const row of [output.fhir[0], output.fhirNext.step![0].component[0]]) {
+        expect(translations(row._text, locale)).toEqual([supplied]);
+      }
+    }
+    expect(supply(output.fhir, 1)).toMatchObject({ totalUnits: 2, unit: "tab" });
+    expect(supply(output.fhirNext, 1)).toMatchObject({ totalUnits: 2, unit: "tab" });
+    expect(JSON.stringify({ en, th })).toBe(before);
+  });
+
+  it.each([false, true])("marks an adopted Thai header before a later locale is merged (third=%s)", third => {
+    const en = tablet();
+    const th: FhirR6DosageInstruction = { renderedInstruction: simpleThai, step: [{ component: [tablet()] }] };
+    const fr: FhirR6DosageInstruction = { renderedInstruction: french, step: [{ component: [tablet()] }] };
+    const inputs: Record<string, MultilingualDosageInput> = { en, th };
+    if (third) inputs.fr = fr;
+    const before = JSON.stringify(inputs);
+    const output = success(combineMultilingualDosages(inputs));
+    expect(output.primaryLocale).toBe("en");
+    expect(output.fhirNext.renderedInstruction).toBe(simpleThai);
+    expect(getPrimitiveLanguage(output.fhirNext._renderedInstruction)).toBe("th");
+    expect(getPrimitiveTranslation(output.fhirNext._renderedInstruction, "fr")).toBe(third ? french : undefined);
+    expect(projectCanonicalCourse(importCanonicalCourse(output.fhir)).fhirNext._renderedInstruction)
+      .toEqual(output.fhirNext._renderedInstruction);
+    expect(supply(output.fhirNext, 1).totalUnits).toBe(2);
+    expect(JSON.stringify(inputs)).toBe(before);
+  });
+
+  it.each([undefined, "primary-fr"])("retains a matching translation ID with primary precedence (%s)", primaryId => {
+    const en: FhirDosage = { ...tablet(), text: simpleEnglish,
+      _text: { extension: [annotation("fr", french, primaryId)] } };
+    const th: FhirDosage = { ...tablet(), text: simpleThai,
+      _text: { extension: [annotation("fr", french, "incoming-fr")] } };
+    const before = JSON.stringify({ en, th });
+    const output = success(combineMultilingualDosages({ en, th }));
+    for (const element of [output.fhirNext._renderedInstruction, output.fhir[0]._text,
+      output.fhirNext.step![0].component[0]._text]) {
+      const matches = translations(element, "fr");
+      expect(matches).toHaveLength(1);
+      expect(matches[0].id).toBe(primaryId ?? "incoming-fr");
+      expect(getPrimitiveTranslation(element, "fr")).toBe(french);
+    }
+    expect(JSON.stringify({ en, th })).toBe(before);
+  });
+
+  it("still reports different wording for the same translation locale", () => {
+    const en = { ...tablet(), text: simpleEnglish, _text: { extension: [annotation("fr", french)] } };
+    const th = { ...tablet(), text: simpleThai,
+      _text: { extension: [annotation("fr", "Autre instruction.", "incoming-fr")] } };
+    expect(combineMultilingualDosages({ en, th })).toMatchObject({
+      ok: false, conflicts: expect.arrayContaining([expect.objectContaining({
+        path: "instruction[fr]", reason: "different-translation", primary: french, other: "Autre instruction."
+      })])
+    });
+  });
+});
+
+describe("FHIR primitive wording", () => {
+  it("retains other annotations and languages and selects exact regional then base advice", () => {
+    const note = { url: "https://example.org/fhir/StructureDefinition/text-note", valueString: "original" };
+    const original = { id: "note", extension: [note] };
+    const base = withPrimitiveTranslation(original, "en", "Use the cup");
+    const regional = withPrimitiveTranslation(base, "en-US", "Use the blue cup");
+    const element = withPrimitiveLanguage(withPrimitiveTranslation(regional, "th-TH", "ใช้แก้วสีฟ้า"), "th");
+    const dose = { ...tablet(), additionalInstruction: [{ text: "ใช้แก้ว", _text: element }] };
+    expect(original).toEqual({ id: "note", extension: [note] });
+    expect(element.id).toBe("note");
+    expect(element.extension?.[0]).toBe(note);
+    expect(getPrimitiveLanguage(element)).toBe("th");
+    expect(formatSig(dose, "long", { locale: "en-US" })).toContain("Use the blue cup");
+    expect(formatSig(dose, "long", { locale: "en-GB" })).toContain("Use the cup");
+    expect(formatSig(dose, "long", { locale: "th-TH" })).toContain("ใช้แก้วสีฟ้า");
+    expect(formatSig(dose, "long", { locale: "fr" })).toContain("ใช้แก้ว");
+    const cleared = withPrimitiveTranslation(element, "en-US", undefined);
+    expect(getPrimitiveTranslation(cleared, "en-US")).toBe("Use the cup");
+    expect(getPrimitiveTranslation(cleared, "th-TH")).toBe("ใช้แก้วสีฟ้า");
+    expect(formatSig(tablet(), "long", { locale: "en-US" })).toBe("Take 1 tablet orally twice daily.");
+  });
+});

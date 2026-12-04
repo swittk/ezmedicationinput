@@ -339,6 +339,11 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const methodDefinition = joined ?? resolveMedicationAdministrationMethod(verb, context.options);
     if (!methodDefinition || isInstructionConditionActivity(context.tokens, start, methodDefinition, verb)) return [];
+    // A complete available product nominal owns its internal method-like word.
+    // Punctuation or an already consumed daughter cannot establish that nominal.
+    const productNominal = !joined && start > 0 ? tokensAvailable(context, start - 1, 2) : undefined;
+    const productPrefix = productNominal && normalizeTokenLower(productNominal[0]);
+    if (productPrefix && !isPunctuation(productPrefix) && productRouteHint(productPrefix + " " + verb)) return [];
     const headClass = sourceRangeAttachmentClass(context, first.sourceStart, token.sourceEnd);
     const routeOverride = methodDefinition.methodRouteOverride;
     const verbRouteHint = methodDefinition.verbRouteHint;
@@ -358,6 +363,7 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           method: {
             verb,
             headClass,
+            supportVerb: methodDefinition.supportVerb ? true : undefined,
             coding: cloneMethodCoding(methodDefinition.administrationMethod)
           },
           route: route ? { code: route.code, text: route.text } : undefined
@@ -681,7 +687,7 @@ export function productLexicalRule(cacheLookahead = false): HpsgLexicalRule<Hpsg
           tokens: method ? [previous, ...tokens] : tokens,
           synsem: {
             head: {
-              route: { code: route, text: ROUTE_TEXT[route] },
+              route: { code: route, text: ROUTE_TEXT[route], productFormKey: productPhrase },
               method: method && previousVerb
                 ? {
                   verb: previousVerb,

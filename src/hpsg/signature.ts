@@ -2,6 +2,8 @@ import type { HpsgSigSegment } from "./segmenter";
 import type { CanonicalEvidence, CanonicalSigClause, CanonicalScheduleExpr, ParseOptions } from "../types";
 import type { MedicationDateListMatch } from "../date-interpretation";
 import {
+  AdviceArgument,
+  CanonicalInstructionCondition,
   AdviceFrame,
   AdviceRelation,
   CanonicalDoseRange,
@@ -111,6 +113,8 @@ export interface HpsgConstruction {
 
 export interface HpsgMethodFeature {
   verb: string;
+  /** An unqualified registered support head admits a more specific method. */
+  supportVerb?: true;
   headClass?: "administration" | "procedure";
   text?: string;
   textElement?: FhirPrimitiveElement;
@@ -119,6 +123,7 @@ export interface HpsgMethodFeature {
 
 export interface HpsgRouteFeature {
   code: RouteCode;
+  productFormKey?: string;
   attachmentClass?: "administration" | "procedure";
   text?: string;
 }
@@ -183,6 +188,8 @@ export interface HpsgConditionFeature {
   relation: AdviceRelation;
   text: string;
   fullText: string;
+  predicate?: CanonicalInstructionCondition;
+  predicateTiming?: AdviceArgument;
   sourceStart: number;
   sourceEnd: number;
   targetStart: number;
@@ -212,6 +219,7 @@ export interface HpsgGuardFeature {
   expression?: HpsgGuardExpression;
   operator?: "all" | "any" | "not";
   marker?: "if" | "only-if" | "unless";
+  intervalEligibility?: true;
   licensesBareIf?: true;
 }
 
@@ -592,6 +600,8 @@ export interface ProbeSummary extends Range {
   hasClocks: boolean;
   hasOffset: boolean;
   method: boolean;
+  methodVerb?: string;
+  productFormKey?: string;
   prn: boolean;
   clocks: readonly string[];
   conditionStarts: readonly number[];

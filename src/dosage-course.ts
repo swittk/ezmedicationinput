@@ -472,7 +472,7 @@ function replacementExtensions(
 
 const CONDITION_FIELDS={
   measurement:new Set(["kind","name","operation","value","unit","text"]),
-  state:new Set(["kind","name","text","expected"]),
+  state:new Set(["kind","name","text","expected","finding"]),
   text:new Set(["kind","text"]),
   not:new Set(["kind","condition"]),
   multiple:new Set(["kind","conditions"])
@@ -494,11 +494,14 @@ function isMedicationCondition(value: unknown, depth = 0): value is MedicationCo
         typeof candidate.value === "number" && Number.isFinite(candidate.value) &&
         (candidate.unit === undefined || typeof candidate.unit === "string") &&
         typeof candidate.text === "string" && candidate.text.length > 0;
-    case "state":
+    case "state": {
+      const finding = candidate.finding as { system?: unknown; code?: unknown } | null | undefined;
       return hasOnlyKeys(candidate, CONDITION_FIELDS.state) &&
         typeof candidate.name === "string" && candidate.name.length > 0 &&
         typeof candidate.text === "string" && candidate.text.length > 0 &&
-        typeof candidate.expected === "boolean";
+        typeof candidate.expected === "boolean" &&
+        (finding === undefined || finding !== null && typeof finding.system === "string" && typeof finding.code === "string");
+    }
     case "text":
       return hasOnlyKeys(candidate, CONDITION_FIELDS.text) &&
         typeof candidate.text === "string" && candidate.text.length > 0;
@@ -803,7 +806,7 @@ export function conditionToR6(condition: MedicationCondition, context?: {
   if (condition.kind === "state") {
     return {
       code: { coding: [{ system: CONDITION_CODE_SYSTEM, code: "problem-presents", display: "Problem Presents" }] },
-      details: { text: condition.name },
+      details: { text: condition.name, ...(condition.finding ? { coding: [condition.finding] } : {}) },
       operation: "eq",
       valueBoolean: condition.expected,
       text: condition.text
@@ -860,13 +863,24 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
     if (name !== undefined) break;
   }
   name ??= label;
-  if (problem && value.valueBoolean !== undefined &&
+  if (value.valueBoolean !== undefined &&
       (value.operation === undefined && value._operation === undefined ||
         value.operation === "eq" || value.operation === "ne")) {
     for (const coding of value.code?.coding ?? []) {
       if (coding.code !== "problem-presents" || coding.system && coding.system !== CONDITION_CODE_SYSTEM) continue;
-      return { kind: "state", name: problem, expected: value.operation === "ne" ? !value.valueBoolean : value.valueBoolean,
-        text: value.text ?? problem };
+      let finding: Extract<MedicationCondition, { kind: "state" }>["finding"];
+      for (const detail of value.details?.coding ?? []) {
+        const { system, code, version, display } = detail;
+        if (!system || !code) continue;
+        finding = { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) };
+        break;
+      }
+      const stateName = problem ?? finding?.code;
+      if (!stateName) continue;
+      return {
+        kind: "state", name: stateName, expected: value.operation === "ne" ? !value.valueBoolean : value.valueBoolean,
+        text: value.text ?? stateName, ...(finding ? { finding } : {})
+      };
     }
   }
   if (value.valueQuantity?.value !== undefined && value.operation && name &&
@@ -2668,7 +2682,7 @@ const PREDICATE: Record<string, BridgeField> = {
   kind: { value: "valueCode" }, name: { value: "valueString" },
   operation: { value: "valueCode" }, value: { value: "valueDecimal" },
   unit: { value: "valueString" }, text: { value: "valueString" },
-  expected: { value: "valueBoolean" }
+  expected: { value: "valueBoolean" }, finding: { value: "valueCoding" }
 };
 PREDICATE.condition = { fields: PREDICATE };
 PREDICATE.conditions = { fields: PREDICATE, repeated: true };

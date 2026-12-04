@@ -27,6 +27,18 @@ describe("contextual complete withholding calendars", () => {
     }
     expect(JSON.stringify(parsed)).toBe(original);
   });
+  it.each([
+    ["need not", false], ["do not", true], ["must not", true]
+  ] as const)("keeps the selected necessity distinct from a prohibition: %s", (directive, excluded) => {
+    const parsed = parseSig("Take 1 tablet daily, " + directive + " take the dose on Mondays");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.timing?.repeat?.dayOfWeek?.includes("mon")).toBe(excluded ? false : undefined);
+      expect(nextDueDoses(input, { ...query, limit: 7 }).some(time => time.startsWith("2027-01-04"))).toBe(!excluded);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
   it.each(["avoid milk on Monday and Wednesday", "avoid a green jar on Monday and Wednesday", "avoid on Monday or Wednesday"])
   ("does not turn an independent or unresolved target into withholding: %s", tail => {
     const parsed = parseSig(english + tail);

@@ -6056,14 +6056,15 @@ describe("independent interchange scope and quantity annotations", () => {
       expect(input).toEqual(before);
     });
 
-  it("keeps an unknown coded subject unresolved and preserves its source", () => {
+  it("keeps a complete custom-coded Boolean subject and preserves its source", () => {
     const condition: FhirR6DosageCondition = {
       code: { coding: [{ code: "problem-presents" }] },
       details: { coding: [{ system: "urn:clinic:unregistered", code: "422587007" }] },
       operation: "ne", valueBoolean: false, text: "Clinic-specific condition"
     };
     const input = course({ condition: [condition] });
-    expect(getDosageCondition(toFhirR5Dosages(input)[0])).toEqual({ kind: "text", text: condition.text });
+    expect(getDosageCondition(toFhirR5Dosages(input)[0])).toEqual({ kind: "state", name: "422587007", expected: true,
+      text: condition.text, finding: { system: "urn:clinic:unregistered", code: "422587007" } });
     expect(courseToR6(importCanonicalCourse(input)).step![0].component[0].condition).toEqual([condition]);
   });
 

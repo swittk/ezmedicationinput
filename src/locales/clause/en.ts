@@ -24,7 +24,7 @@ import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../l
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { bodySiteTargetScope, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "../../body-site-target";
+import { bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
@@ -830,7 +830,7 @@ function formatSite(
   clause: CanonicalSigClause,
   grammar: RouteGrammar,
   directObject = false,
-  words: CourseLanguage = ENGLISH_COURSE, locale = "en"
+  words: CourseLanguage = ENGLISH_COURSE, locale = "en", explicitPair = false
 ): RenderedBodySite | undefined {
   let text = clause.site?.text?.trim();
   let resolvedSite = text ? resolveBodySitePhrase(text) : undefined;
@@ -882,8 +882,11 @@ function formatSite(
   }
   const perTargetDose = doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit, clause.dose?.allocation);
   const perTargetNoun = perTargetDose ? resolvedSite?.definition?.perTargetText : undefined;
-  let noun = perTargetNoun ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
-  if (perTargetNoun && resolvedSite?.nominalModifiers?.length) noun += " " + resolvedSite.nominalModifiers.join(" ");
+  const pairedScope = explicitPair && perTargetNoun
+    ? pairedSiteDoseScope(clause.site?.administrationTargetCount, resolvedSite, "en") : undefined;
+  const compactNoun = pairedScope ? undefined : perTargetNoun;
+  let noun = compactNoun ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
+  if (compactNoun && resolvedSite?.nominalModifiers?.length) noun += " " + resolvedSite.nominalModifiers.join(" ");
   noun += bodySiteTargetScopeSuffix(clause, resolvedSite, Boolean(perTargetNoun), words);
   // A broader authored site and an independent spatial target both contribute
   // to the phrase. Already complete source wording owns the same target once.
@@ -895,6 +898,7 @@ function formatSite(
     renderedSpatialSite?.modifierText && lower.includes(renderedSpatialSite.modifierText.toLowerCase()) ||
     spatial?.relationText && targetText && lower.includes(`${spatial.relationText} ${targetText}`.toLowerCase()));
   if (spatialSite && !spatialIncluded) noun += ` ${renderedSpatialSite?.modifierText ?? spatialSite}`;
+  if (pairedScope) noun += ` (dose ${pairedScope})`;
   const wordingCoding = resolvedSite?.features.kind === "locative" ? undefined : resolvedSite?.coding;
   const spatialRelation = !spatialSite || spatialIncluded ? resolvedSite?.spatialRelation : undefined;
   if (resolvedSite?.features.kind === "locative" || directObject)
@@ -1230,6 +1234,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   administrationTimingNote?: string): string {
   const adapterLocale = getInstructionActionLocaleAdapter(requestedLocale).locale;
   const locale = baseLanguageTag(requestedLocale) === baseLanguageTag(adapterLocale) ? requestedLocale : adapterLocale;
+  const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
+    ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : locale;
   const condition = clause.clinicalAdjuncts?.condition;
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const hasCalendarQualifiers = Boolean(clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length);
@@ -1246,7 +1252,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       const system = codingSystemWithSnomedDefault(instruction.coding);
       const definition = system !== undefined
         ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
-      const authored = instruction.i18n?.en ?? instruction.text ?? instruction.coding.display;
+      const authored = localizedValue(instruction.i18n, adviceLocale) ?? instruction.text ?? instruction.coding.display;
       return definition && isStockAdditionalInstructionWording(authored, definition);
     });
   const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? baseVerb);
@@ -1260,7 +1266,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     integratedThinLayer ? "a thin layer" :
     !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
   );
-  const renderedSite = formatSite(clause, grammar, directSiteObject, words, locale);
+  const renderedSite = formatSite(clause, grammar, directSiteObject, words, locale,
+    Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options));
   const sitePart = renderedSite?.text;
   const roundTrip = options?.realizationMode === "roundtrip";
   let routePart = shouldSuppressRoutePhrase(clause, grammar, baseVerb)
@@ -1402,7 +1409,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     clause.instructionGraph?.relations?.length ? [] : undefined;
   const positionedGraph = Boolean(clause.instructionGraph?.primaryAdministrationSpan);
   const positionedRoundTrip = Boolean(roundTrip && positionedGraph);
-  const instructionPreview = realizeClauseInstructions(clause, locale, {
+  const instructionPreview = realizeClauseInstructions(clause, adviceLocale, {
     includeWarnings: true,
     omitCanonicalAdministration: clause,
     instructionActionMap: options?.instructionActionMap,
@@ -1410,7 +1417,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     roundtripSafe: roundTrip,
     omitRenderedAction: primaryGraphAction ?? richPrimaryGraphAction,
     primaryConditions
-  }, instruction => formatAdditionalInstruction(instruction, baseVerb),
+  }, instruction => formatAdditionalInstruction(instruction, baseVerb, adviceLocale),
     integratedThinLayer ? [integratedThinLayer] : []);
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;
@@ -1511,18 +1518,19 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   return compose(`${verb} ${body}.`);
 }
 
-function formatAdditionalInstruction(instruction: CanonicalAdditionalInstructionExpr, verb: string): string | undefined {
+function formatAdditionalInstruction(instruction: CanonicalAdditionalInstructionExpr, verb: string, locale: string): string | undefined {
   const system = codingSystemWithSnomedDefault(instruction.coding);
+  const translation = localizedValue(instruction.i18n, locale);
   let text: string | undefined;
   if (instruction.coding?.code === SLOWLY_QUALIFIER_CODE) {
     const definition = system !== undefined
       ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
-    const authored = instruction.i18n?.en ?? instruction.text ?? instruction.coding.display;
-    text = definition && isStockAdditionalInstructionWording(authored, definition)
+    const authored = translation ?? instruction.text ?? instruction.coding.display;
+    text = !translation && definition && isStockAdditionalInstructionWording(authored, definition)
       ? verb ? `${verb} slowly` : "Slowly"
       : authored;
-  } else if (!instruction.i18n?.en && isEmptyStomachInstruction(instruction)) text = "On an empty stomach";
-  else text = instruction.i18n?.en ?? instruction.text ?? instruction.coding?.display ?? (
+  } else if (!translation && isEmptyStomachInstruction(instruction)) text = "On an empty stomach";
+  else text = translation ?? instruction.text ?? instruction.coding?.display ?? (
     instruction.coding?.code && system !== undefined
       ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code)?.text : undefined
   );

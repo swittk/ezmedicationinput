@@ -105,8 +105,7 @@ import {
   mapIntervalUnit
 } from "./hpsg/timing-lexicon";
 import {
-  cloneMedicationInstructionConceptComponents,
-  medicationInstructionConceptCodings,
+  argumentFromConceptDefinition,
   medicationInstructionConceptSpanLimit,
   resolveMedicationInstructionConcept,
   isMedicationDosageFormConcept,
@@ -451,24 +450,6 @@ function internalArgument(
   return definition && argumentFromConceptDefinition(definition, sourceText);
 }
 
-function argumentFromConceptDefinition(
-  definition: MedicationInstructionConceptDefinition,
-  sourceText: string
-): AdviceArgument {
-  const codings = medicationInstructionConceptCodings(definition);
-  const preferredCoding = codings[0];
-  return {
-    role: definition.role,
-    text: sourceText,
-    normalized: definition.display,
-    conceptId: definition.code,
-    ...(definition.components?.length ? { components: cloneMedicationInstructionConceptComponents(definition.components) } : {}),
-    coding: preferredCoding,
-    codings,
-    i18n: { en: definition.display, ...(definition.i18n ?? {}) }
-  };
-}
-
 function semanticArgumentBounds(
   parts: Lexeme[],
   start: number,
@@ -736,14 +717,18 @@ function argumentCoordinationMembers(parts: Lexeme[], start: number, endExclusiv
 
 /** A temporal governor can select a complete registered Activity nominal
  * without introducing an executable clock or an opaque connector Time. */
-function knownTemporalActivity(
-  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions
+export function knownTemporalActivity(
+  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions,
+  measuredOnly = false
 ): AdviceArgument | undefined {
   if (start >= end) return undefined;
   const text = trimSemanticText(sourceFor(parts, start, end, input));
-  const argument = internalArgument(text, text, options) ??
-    internalArgument(parts.slice(start, end).map(key).join(" "), text, options);
-  if (argument?.role === AdviceArgumentRole.Activity) return argument;
+  const definition = resolveMedicationInstructionConcept(text, options) ??
+    resolveMedicationInstructionConcept(parts.slice(start, end).map(key).join(" "), options);
+  if (definition?.role === AdviceArgumentRole.Activity)
+    return !measuredOnly || definition.measuredActivity ? argumentFromConceptDefinition(definition, text) : undefined;
+  if (measuredOnly) return undefined;
+  const argument = definition && argumentFromConceptDefinition(definition, text);
   // A complete administration head can declare its event nominal independently
   // of its imperative alias (including compounds supplied by a locale lexer).
   if (!argument && start + 1 === end) {
@@ -930,10 +915,32 @@ function coordinatedTypedArgumentFromParts(
     }
   }
   if (members.length < 2) return undefined;
+  // A final homogeneous coordinator licenses the preceding list of complete
+  // registered substances. Preserve a known multiword noun as one daughter.
+  const finalConnector = coordinationConnectorKind(members[members.length - 1].connector);
+  if ((finalConnector === "conjunction" || finalConnector === "disjunction") &&
+      members.every((member, index) => index === 0 || member.connector === "," ||
+        coordinationConnectorKind(member.connector) === finalConnector)) {
+    for (let index = 0; index < members.length; index++) {
+      const member = members[index];
+      if (member.end - member.start < 2 || member.end - member.start > 8 ||
+          resolveMedicationInstructionConcept(parts.slice(member.start, member.end).map(key).join(" "), options)) continue;
+      const nouns = parts.slice(member.start, member.end);
+      if (!nouns.every((noun, offset) =>
+          resolveMedicationInstructionConcept(key(noun), options)?.role === AdviceArgumentRole.Substance &&
+          (!offset || nouns[offset - 1].sourceEnd === noun.sourceStart ||
+            /^\s+$/u.test(input.slice(nouns[offset - 1].sourceEnd, noun.sourceStart))))) continue;
+      const daughters = nouns.map((_, offset) => ({ start: member.start + offset,
+        end: member.start + offset + 1, connector: offset ? "," : member.connector }));
+      members.splice(index, 1, ...daughters);
+      index += daughters.length - 1;
+    }
+  }
   const daughters = members.map((member) => {
     const text = trimSemanticText(sourceFor(parts, member.start, member.end, input));
     const canonical = parts.slice(member.start, member.end).map(key).join(" ");
-    return internalArgument(canonical, text, options) ?? codingFromSite(text, options);
+    return internalArgument(canonical, text, options) ?? codingFromSite(text, options) ??
+      resolveAdviceNominalArgument(canonical, text);
   });
   const first = daughters[0];
   if (!first?.role || [
@@ -960,11 +967,22 @@ function coordinatedTypedArgumentFromParts(
     }
   );
   const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
+  const codedNominals = first.role === AdviceArgumentRole.Object &&
+    daughters.every(daughter => daughter?.coding?.code && daughter.conceptId === daughter.coding.code) ||
+    first.role === AdviceArgumentRole.Substance &&
+    daughters.every(daughter => daughter?.coding?.code && daughter.coding.system === SNOMED_SYSTEM);
+  const components: AdviceArgument["components"] = codedNominals ? [] : undefined;
+  if (components) for (let index = 0; index < daughters.length; index++) {
+    if (index) components.push({ role: "qualifier", text: members[index].connector });
+    const daughter = daughters[index]!;
+    components.push({ role: "head", text: daughter.normalized ?? daughter.text, coding: daughter.coding });
+  }
   return {
     role: first.role,
     text,
     normalized: i18n?.en ?? text.toLowerCase(),
-    i18n
+    i18n,
+    ...(components ? { components } : {})
   };
 }
 
@@ -1820,8 +1838,19 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         }
         break;
       }
-      const times = timeArgumentsFromParts(parts, index, objectEnd, input, offset,
-        undefined, objectEnd, options, true, true);
+      // A registered administration reference can select a complete registered
+      // Time nominal without promoting that local time into the regimen.
+      const reference = index > argumentStart
+        ? resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, index), options)
+        : undefined;
+      const referenceTime = reference?.role === AdviceArgumentRole.Object && reference.localInstructionObject === true
+        ? internalArgument(canonicalTokenRange(parts, index, objectEnd),
+            trimSemanticText(sourceFor(parts, index, objectEnd, input)), options)
+        : undefined;
+      const times = referenceTime?.role === AdviceArgumentRole.Time
+        ? [{ ...referenceTime, span: rangeFor(parts, index, objectEnd, offset) }]
+        : timeArgumentsFromParts(parts, index, objectEnd, input, offset,
+            undefined, objectEnd, options, true, true);
       if (!times) continue;
       typedLocalTimes = times;
       objectEnd = index;
@@ -1893,7 +1922,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const fallbackRole = relationHasGrammarFeature(relation, "activityFallback")
       ? AdviceArgumentRole.Activity : undefined;
     const complement = relationDuration ??
-      (fallbackRole === AdviceArgumentRole.Activity
+      (relationHasSemanticClass(relation, "temporal")
         ? knownTemporalActivity(parts, relIndex + 1, relationTargetEnd, input, options) : undefined) ??
       argumentFromParts(parts, relIndex + 1, relationTargetEnd, input, fallbackRole, options);
     // Complete registered sites retain priority. Only an unresolved locative
@@ -2095,17 +2124,30 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
 };
 const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relIndex, duration } = c;
-  const durationIndex = duration?.span ? partIndexForAbsoluteSourceStart(parts, duration.span.start, offset) : undefined;
+  let durationIndex = duration?.span ? partIndexForAbsoluteSourceStart(parts, duration.span.start, offset) : undefined;
+  if (duration?.span && durationIndex !== undefined && durationIndex > argumentStart &&
+      (c.definition.argumentParserConfig?.durationArgumentIntroducers?.indexOf(key(parts[durationIndex - 1])) ?? -1) >= 0) {
+    durationIndex--;
+    duration.text = sourceFor(parts, durationIndex,
+      partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) ?? segmentEnd, input);
+    duration.span = { ...duration.span, start: offset + parts[durationIndex].sourceStart };
+  }
   let objectEnd = durationIndex !== undefined ? durationIndex : segmentEnd;
   if (relIndex >= argumentStart && relIndex < objectEnd) objectEnd = relIndex;
   // Temporal relation daughters belong to the same action. When an opaque
   // day/calendar qualifier is not executable, keep it as an editable Time
   // argument rather than rendering an unconditional withholding directive.
   let localTime = relIndex >= argumentStart && relIndex + 1 < segmentEnd &&
-    (!duration || durationIndex !== undefined && durationIndex >= c.relationTargetEnd) && !c.conditionalTail &&
-    relationHasGrammarFeature(c.relation, "timeComplement")
-      ? timeArgumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, true, options, true) ??
-        argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, AdviceArgumentRole.Time, options)
+    (!duration || durationIndex !== undefined && durationIndex >= c.relationTargetEnd) && !c.conditionalTail
+      ? relationHasGrammarFeature(c.relation, "timeComplement")
+        ? timeArgumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, true, options, true) ??
+          argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, AdviceArgumentRole.Time, options)
+        // A temporal event nominal remains an Activity; it never becomes an
+        // executable clock or steals its governor's preceding object.
+        : relationHasSemanticClass(c.relation, "temporal") &&
+            relationHasGrammarFeature(c.relation, "activityFallback")
+          ? knownTemporalActivity(parts, relIndex + 1, c.relationTargetEnd, input, options)
+          : undefined
       : undefined;
   if (localTime?.role === AdviceArgumentRole.Time &&
       weekdayNominalAt({ tokens: parts, options, limit: c.relationTargetEnd }, relIndex + 1)?.end === c.relationTargetEnd) {
@@ -2420,7 +2462,10 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (times) for (const time of times) pushArgument(args, time);
       else {
         const nominal = argumentFromParts(parts, relIndex + 1, materialEnd, input, undefined, options);
-        const role = nominal?.conceptId ? nominal.role : AdviceArgumentRole.Material;
+        // This valence selects a medium. New substance coding enriches that
+        // Material without replacing its role; registered instruments stay typed.
+        const role = nominal?.conceptId && nominal.role !== AdviceArgumentRole.Substance
+          ? nominal.role : AdviceArgumentRole.Material;
         const companion = quantifiedEntityArgument(
           parts, relIndex + 1, materialEnd, input, offset, role, options);
         if (companion) companion.relation = c.relation;
@@ -2774,12 +2819,39 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     : c.relIndex >= 0
       ? c.relIndex + 1
       : durationTailStart ?? c.argumentStart;
-  let activity = activityStart !== undefined && activityStart < c.segmentEnd
-    ? knownTemporalActivity(c.parts, activityStart, c.segmentEnd, c.input, c.options) ??
-      argumentFromParts(c.parts, activityStart, c.segmentEnd, c.input, AdviceArgumentRole.Activity, c.options)
-    : undefined;
+  // A complete registered event closes before the next temporal governor.
+  // Keep the existing full extent for unresolved or internally modified activities.
+  let activityEnd = c.segmentEnd;
+  let activity: AdviceArgument | undefined;
+  let measuredActivity = false;
+  if (duration?.span && duration.quantity && activityStart !== undefined &&
+      relationHasSemanticClass(c.relation, "temporal")) {
+    // The selected event nominal, not the advised administration, owns this
+    // following measure. Consult its registered valence at this bounded span.
+    for (let index = activityStart + 1; index < c.segmentEnd; index++) {
+      const start = c.offset + c.parts[index].sourceStart;
+      if (start < duration.span.start) continue;
+      if (start === duration.span.start) {
+        activity = knownTemporalActivity(c.parts, activityStart, index, c.input, c.options, true);
+        if (activity) {
+          activityEnd = index;
+          measuredActivity = true;
+        }
+      }
+      break;
+    }
+  }
+  if (!activity && activityStart !== undefined && activityStart < c.segmentEnd) {
+    if (activityStart === c.relIndex + 1 && c.relationTargetEnd < c.segmentEnd &&
+        relationHasGrammarFeature(actionArgumentRelation(key(c.parts[c.relationTargetEnd])), "activityFallback")) {
+      activity = knownTemporalActivity(c.parts, activityStart, c.relationTargetEnd, c.input, c.options);
+      if (activity) activityEnd = c.relationTargetEnd;
+    }
+    activity ??= knownTemporalActivity(c.parts, activityStart, activityEnd, c.input, c.options) ??
+      argumentFromParts(c.parts, activityStart, activityEnd, c.input, AdviceArgumentRole.Activity, c.options);
+  }
   if (activity && activityStart !== undefined) {
-    const bounds = semanticArgumentBounds(c.parts, activityStart, c.segmentEnd);
+    const bounds = semanticArgumentBounds(c.parts, activityStart, activityEnd);
     activity = {
       ...activity,
       span: {
@@ -2790,7 +2862,8 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     // The selected temporal governor belongs to the Activity; local Time
     // remains independently governed, including an unmarked immediacy modifier.
     if (activity.role === AdviceArgumentRole.Activity &&
-        (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After)) {
+        (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After ||
+          c.relation === AdviceRelation.Until && activity.conceptId)) {
       activity.relation = c.relation;
       // Only Stop licenses a bare adjacent measure as an event offset.
       // Other precautions keep their elapsed Duration and Activity separate.
@@ -2808,7 +2881,11 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (activity) activity.role = configured?.implicitMatchedRole ?? AdviceArgumentRole.Activity;
     }
   }
-  const args = parsedArgs(duration, localTime, activity);
+  if (measuredActivity && activity && duration?.quantity) {
+    activity = { ...activity, quantity: duration.quantity,
+      span: { start: activity.span!.start, end: duration.span!.end } };
+  }
+  const args = parsedArgs(measuredActivity ? undefined : duration, localTime, activity);
   return relationInDuration ? { args, ownsFrameRelation: true, tailRelationIndex } : { args };
 };
 const PREPOSED_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
@@ -3329,6 +3406,10 @@ function directivePrefixMatches(parts: Lexeme[], index: number, prefix: (typeof 
 
 type ActionDirectiveSelection = Omit<PrefixedActionMatch, "match"> & { match?: ActionMatch };
 
+const ACTION_MODAL_DIRECTIVE_LEADS = new Set(
+  ACTION_DIRECTIVE_PREFIXES.filter(prefix => prefix.modality).map(prefix => prefix.parts[0])
+);
+
 /** A nominal governor does not turn an objectless relational complement
  * into a separate imperative merely because its noun also names an action. */
 function actionCandidateIsNominalComplement(
@@ -3367,7 +3448,11 @@ function prefixedActionAt(
   coordinated = false
 ): ActionDirectiveSelection | undefined {
   let unresolved: ActionDirectiveSelection | undefined;
-  const prefixStart = ACTION_DIRECTIVE_SUBJECTS.has(key(parts[index])) ? index + 1 : index;
+  // The selected product can be the subject of a following modal effect.
+  // Check its registered identity only beside an existing directive prefix.
+  const productSubject = ACTION_MODAL_DIRECTIVE_LEADS.has(key(parts[index + 1])) &&
+    resolveMedicationInstructionConcept(key(parts[index]), options)?.code === "product";
+  const prefixStart = productSubject || ACTION_DIRECTIVE_SUBJECTS.has(key(parts[index])) ? index + 1 : index;
   const prefixes = coordinated || ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))
     ? ACTION_COORDINATED_DIRECTIVE_PREFIXES : ACTION_DIRECTIVE_PREFIXES;
   for (const prefix of prefixes) {
@@ -3388,6 +3473,7 @@ function prefixedActionAt(
         unresolved = { actionIndex, polarity: prefix.polarity, modality: prefix.modality, force: prefix.force };
       continue;
     }
+    if (productSubject && (!prefix.modality || match.definition.semanticClass !== "effect")) continue;
     const nominalGovernor = actionMatchAt(parts, prefixStart, options);
     if (nominalGovernor?.length === prefix.parts.length &&
         actionCandidateIsNominalComplement(parts, actionIndex, nominalGovernor.definition, options)) continue;
@@ -3421,6 +3507,15 @@ export function isNegativeAdministrationAbility(parts: Lexeme[], options?: Parse
       (directive.modality !== AdviceModality.Can && directive.modality !== AdviceModality.Could)) return false;
   const action = directive.match.definition;
   return Boolean(action.primaryAdministrationHead || action.definesDose && action.administrationMethod);
+}
+
+/** An overt, licensed directive prefix can close a fronted advice condition. */
+export function actionFrameHasExplicitDirective(
+  parts: Lexeme[], frame: AdviceFrame, options?: ParseOptions
+): boolean {
+  const start = parts.findIndex(part => part.sourceStart === frame.span.start);
+  const prefixed = start < 0 ? undefined : prefixedActionAt(parts, start, options);
+  return prefixed !== undefined && actionDirectiveLicenseAt(parts, prefixed.actionIndex) === true;
 }
 
 /** Preserve the lexical daughter while the conditional owner selects whether
@@ -3568,7 +3663,15 @@ function actionCandidateBelongsToCurrentFrame(
         }
       }
     }
-    if (relationOwnsComplement && previousNominal === nominal.role) return true;
+    // A candidate selecting its own registered object is an action, not the
+    // bare noun member licensed above (e.g. a drink versus drink alcohol).
+    const followingObject = candidateDefinition?.acceptsAmount
+      ? resolveMedicationInstructionConcept(next, options) : undefined;
+    const hasObject = followingObject && [
+      AdviceArgumentRole.Object, AdviceArgumentRole.Substance, AdviceArgumentRole.Material,
+      AdviceArgumentRole.Theme, AdviceArgumentRole.Site, AdviceArgumentRole.Container
+    ].indexOf(followingObject.role) >= 0;
+    if (relationOwnsComplement && previousNominal === nominal.role && !hasObject) return true;
   }
 
   for (const license of current.continuationLicenses ?? []) {
@@ -3610,6 +3713,14 @@ function preposedActionRelation(
   withholding: boolean,
   options?: ParseOptions
 ): PreposedActionRelation | undefined {
+  // A fronted qualifier belongs to the same instruction as its action.
+  // Keep an earlier sentence's calendar with its already selected regimen.
+  for (let index = actionStart - 1; index >= cursor; index--) {
+    if (/^[;.!?]$/u.test(parts[index].original)) {
+      cursor = index + 1;
+      break;
+    }
+  }
   if (cursor >= actionStart) return undefined;
   const relation = resolveActionRelationSurfaceByGrammarFeature(
     key(parts[cursor]),
@@ -3841,6 +3952,9 @@ function actionTailIsRegimenModifier(
   if (!negatedAction && (governedComplement || definition?.semanticClass === "prepare" && definition.definesDose ||
       definitionCanRepresentPrimaryAdministration(definition)) && DURATION_LEAD_TOKENS.has(token)) {
     if (firstAdministrationTime) return false;
+    const object = index > argumentStart
+      ? resolveMedicationInstructionConcept(sourceFor(parts, argumentStart, index, input).trim(), options) : undefined;
+    if (object?.role === AdviceArgumentRole.Object && object.localInstructionObject) return false;
     const duration = durationNominalAt(parts, index)?.synsem.head.schedule;
     if (duration?.durationUnit && duration.durationUnit !== FhirPeriodUnit.Minute &&
         duration.durationUnit !== FhirPeriodUnit.Hour) return true;

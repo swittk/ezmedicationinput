@@ -89,6 +89,7 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
       tokenCue: singleConditionMatch(features.tokenCue),
       sourceCue: singleConditionMatch(features.sourceCue),
       guardLead: singleConditionMatch(features.guardLead),
+      intervalEligibilityLead: features.intervalEligibilityLead && singleConditionMatch(features.intervalEligibilityLead),
       numericGuard: singleConditionMatch(features.numericGuard),
       contextDayGuard: singleConditionMatch(features.contextDayGuard),
       contextDayNominal: singleConditionMatch(features.contextDayNominal),
@@ -114,7 +115,11 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
             ? new RegExp(calendar.cycle.cue.source, calendar.cycle.cue.flags.replace(/[gy]/g, ""))
             : calendar.cycle.cue,
           startLead: singleConditionMatch(calendar.cycle.startLead),
-          repeatCount: singleConditionMatch(calendar.cycle.repeatCount)
+          repeatCount: singleConditionMatch(calendar.cycle.repeatCount),
+          treatmentMaximum: calendar.cycle.treatmentMaximum && {
+            ...calendar.cycle.treatmentMaximum,
+            cue: singleConditionMatch(calendar.cycle.treatmentMaximum.cue)
+          }
         }
       }
     };
@@ -181,7 +186,11 @@ function capitalizeSentence(value: string): string {
 const CYCLE_WORDS = lexicalSource.cycleWords;
 const CYCLE_DAY_LIST = `${CYCLE_WORDS.dayPart}(?:${CYCLE_WORDS.listSeparator}${CYCLE_WORDS.dayPart})*`;
 const CYCLE_NAMED_DAY_LEAD = `(?:${CYCLE_WORDS.startLead}\\s+)?(?:\\bon\\s+)?${CYCLE_WORDS.name}\\s+days?\\s+`;
-const CYCLE_DAY_FRAME = `(?:(${CYCLE_NAMED_DAY_LEAD})|${CYCLE_WORDS.dayLead})(${CYCLE_DAY_LIST})(?:\\s+(?:of\\s+)?${CYCLE_WORDS.periodLead}(\\d{1,3})\\s*[-–]?\\s*${CYCLE_WORDS.periodUnit}(?:\\s+cycles?\\b)?)?(?:\\s+(of\\s+(?:the\\s+)?${CYCLE_WORDS.name}))?`;
+const MENSTRUAL_CYCLE_NAME = String.raw`(?:\bmenstrual\s+cycle\b|รอบ(?:ประจำ)?เดือน)`;
+const MENSTRUAL_CYCLE_CUE = new RegExp(MENSTRUAL_CYCLE_NAME, "iu");
+const CYCLE_ORDINAL_START = /^(?:starting\b|from\b|เริ่ม|ตั้งแต่)/iu;
+const CYCLE_DAY_FRAME = `(?:(${CYCLE_NAMED_DAY_LEAD})|${CYCLE_WORDS.dayLead})(${CYCLE_DAY_LIST})(?:\\s+(?:of\\s+)?${CYCLE_WORDS.periodLead}(\\d{1,3})\\s*[-–]?\\s*${CYCLE_WORDS.periodUnit}(?:\\s+cycles?\\b)?)?(\\s+of\\s+(?:the\\s+)?${CYCLE_WORDS.name}|\\s*ของ\\s*รอบ(?:ประจำ)?เดือน)?`;
+const CYCLE_TREATMENT_MAXIMUM_FRAME = String.raw`(?:\b(?:do\s+not\s+(?:take|use)\s+(?:for\s+)?(?:more\s+than|longer\s+than)|(?:for\s+)?(?:no\s+more\s+than|at\s+most|maximum(?:\s+of)?))\s+|(?:ห้าม(?:รับประทาน|กิน|ใช้)(?:ยา)?\s*เกิน|ไม่\s*เกิน|สูงสุด)\s*)(\d{1,3})\s*(?:days?\s+(?:per|in\s+each)\s+(?:(?:the|a)\s+)?|วัน\s*(?:ต่อ|ในแต่ละ)\s*)(${MENSTRUAL_CYCLE_NAME})`;
 
 const STOCK_MEDICATION_CONDITIONS: MedicationConditionLexicalFeatures = (() => {
 const conditionLexicon = lexicalSource.medicationConditionLexicon;
@@ -239,6 +248,24 @@ const CIRCUMSTANTIAL_GUARD_LEAD = new RegExp(
 const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
 
   return {
+    countedAdviceSituation(source) {
+      const en = source.match(/^\s*(?:you\s+)?(?:miss(?:ed)?|forget)\s+(?:(at least)\s+)?(\d+|one|two|three)(\s+or\s+more)?\s+(?:(consecutive)\s+)?(contraceptive pills?|hormone tablets?|hormonal pills?|doses?)\b/iu);
+      if (en) {
+        const value = ({one:1,two:2,three:3} as Record<string,number>)[en[2].toLowerCase()] ?? Number(en[2]);
+        if (!Number.isSafeInteger(value) || value<1) return undefined;
+        const target = en[5].toLowerCase();
+        return {end:en[0].length,conceptId:target.startsWith("contraceptive") ? "missed-contraceptive-pill" :
+          target.startsWith("hormon") ? "missed-hormone-tablet" : "missed-medication-dose",
+          count:value,unit:target.startsWith("dose")?"dose":"tab",...(en[1]||en[3]?{comparator:">=" as const}:{}),...(en[4]?{consecutive:true as const}:{})};
+      }
+      const th = source.match(/^\s*ลืม(?:กิน|รับประทาน|ใช้)?\s*(ยาเม็ดฮอร์โมน|ยาเม็ดคุมกำเนิด|ยาคุมกำเนิด|ยาคุม|ยา)\s*(ตั้งแต่|อย่างน้อย)?\s*(\d+)\s*(เม็ด|ครั้ง)(ขึ้นไป)?\s*(ติดต่อกัน)?/u);
+      if (!th) return undefined;
+      const value=Number(th[3]);
+      if (!Number.isSafeInteger(value)||value<1 || (th[1]==="ยา")!==(th[4]==="ครั้ง")) return undefined;
+      return {end:th[0].length,conceptId:th[1]==="ยาเม็ดฮอร์โมน" ? "missed-hormone-tablet" :
+        th[1]==="ยา" ? "missed-medication-dose" : "missed-contraceptive-pill",
+        count:value,unit:th[4]==="ครั้ง"?"dose":"tab",...(th[2]||th[5]?{comparator:">=" as const}:{}),...(th[6]?{consecutive:true as const}:{})};
+    },
     operators: OPERATOR_MEANINGS,
     comparisonOperator: new RegExp(OPERATOR, "giu"),
     stateLeads: STATE_LEADS,
@@ -251,9 +278,21 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
     tokenCue: MEDICATION_GUARD_TOKEN_CUE,
     sourceCue: new RegExp(conditionLexicon.sourceCue, "iu"),
     calendar: {
-      cycle: { cue: new RegExp(lexicalSource.cycleDayCue, "iu"), frame: CYCLE_DAY_FRAME,
+      cycle: { cue: new RegExp(lexicalSource.cycleDayCue + "|" + MENSTRUAL_CYCLE_NAME, "iu"), frame: CYCLE_DAY_FRAME,
         startLead: new RegExp(`^\\s+${CYCLE_WORDS.startLead}\\s*`, "iu"),
-        repeatCount: new RegExp(`^\\s+${CYCLE_WORDS.repeatCount}`, "iu") },
+        repeatCount: new RegExp(`^\\s+${CYCLE_WORDS.repeatCount}`, "iu"),
+        dayPart: CYCLE_WORDS.dayPart,
+        identifyNamedCycle(surface) {
+          if (MENSTRUAL_CYCLE_CUE.test(surface))
+            return { conceptId: "menstrual-cycle", startsOnDay: CYCLE_ORDINAL_START.test(surface) };
+        },
+        treatmentMaximum: { cue: MENSTRUAL_CYCLE_CUE, frame: CYCLE_TREATMENT_MAXIMUM_FRAME },
+        dayOneDefinitions: [{
+          frame: String.raw`(?:\bcount\s+(?:the\s+)?first\s+day\s+of\s+(?:menstruation|menstrual\s+bleeding|(?:your|the)\s+period)\s+as\s+day\s*1\b|\bday\s*1\s+(?:is|means)\s+(?:the\s+)?first\s+day\s+of\s+(?:menstruation|menstrual\s+bleeding|(?:your|the)\s+period)\b|นับ\s*วันแรกที่\s*(?:มี\s*)?ประจำเดือน(?:เริ่มมา|มา)?\s*เป็น\s*วันที่\s*1(?!\d))`,
+          cycleConceptId: "menstrual-cycle",
+          eventConceptId: "menstrual-cycle-onset-anchor"
+        }]
+      },
       cue: new RegExp(lexicalSource.calendarExclusionCue, "iu"),
       weekdays: lexicalSource.calendarWeekdayLexemes.map(entry => ({
         day: entry.day as FhirDayOfWeek,
@@ -269,6 +308,7 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
       dayHeads: new Set(lexicalSource.calendarExclusionDayHeads)
     },
     guardLead: GUARD_LEAD,
+    intervalEligibilityLead: /^(?:only\s+(?:during|when)\b|เฉพาะ(?:ช่วงที่|ในช่วงที่|วันที่))/iu,
     numericGuard: NUMERIC_IF_GUARD,
     contextDayGuard: CONTEXT_DAY_IF_GUARD,
     contextDayNominal: CONTEXT_DAY_NOMINAL,
@@ -293,7 +333,8 @@ const EN_MODALITY: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.Might]: "Might",
   [AdviceModality.Could]: "Could",
   [AdviceModality.Should]: "Should",
-  [AdviceModality.Must]: "Must"
+  [AdviceModality.Must]: "Must",
+  [AdviceModality.Need]: "Need to"
 };
 
 const EN_ADAPTER: AdviceLocaleAdapter = {
@@ -318,7 +359,9 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
   realize({ frame, predicate, realizerProfile, argText, modalityText, relationText, typedText }) {
     if (typedText !== undefined) return typedText;
     if (frame.polarity === AdvicePolarity.Negate) {
-      let text = `${frame.modality === AdviceModality.Must ? "Must not" : "Do not"} ${predicate}`;
+      const prefix = frame.modality === AdviceModality.Need ? "Need not"
+        : frame.modality === AdviceModality.Must ? "Must not" : "Do not";
+      let text = `${prefix} ${predicate}`;
       if (relationText) text += ` ${relationText}`;
       if (argText) text += ` ${argText}`;
       return text;
@@ -341,7 +384,8 @@ const TH_MODALITY: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.Might]: "อาจ",
   [AdviceModality.Could]: "อาจ",
   [AdviceModality.Should]: "ควร",
-  [AdviceModality.Must]: "ต้อง"
+  [AdviceModality.Must]: "ต้อง",
+  [AdviceModality.Need]: "จำเป็นต้อง"
 };
 
 const TH_ADAPTER: AdviceLocaleAdapter = {

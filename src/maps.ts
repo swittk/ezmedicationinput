@@ -319,6 +319,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         administrationTargetCount: 2,
         perTargetText: "each eye",
         perTargetI18n: { th: "ตาข้างละ" },
+        pairedDoseScopeI18n: { en: "per eye", th: "ทั้งสองข้าง" },
         i18n: { th: "ตาทั้งสองข้าง" },
         routeHint: RouteCode["Ophthalmic route"]
       }
@@ -348,6 +349,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         administrationTargetCount: 2,
         perTargetText: "each ear",
         perTargetI18n: { th: "หูข้างละ" },
+        pairedDoseScopeI18n: { en: "per ear", th: "ทั้งสองข้าง" },
         routeHint: RouteCode["Otic route"]
       }
     },
@@ -452,6 +454,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         administrationTargetCount: 2,
         perTargetText: "each nostril",
         perTargetI18n: { th: "รูจมูกข้างละ" },
+        pairedDoseScopeI18n: { en: "per nostril", th: "ทั้งสองข้าง" },
         i18n: { th: "รูจมูกทั้งสองข้าง" },
         routeHint: RouteCode["Nasal route"]
       }
@@ -638,6 +641,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         text: "both elbows",
         perTargetText: "each of the elbows",
         perTargetI18n: { th: "ข้อศอกข้างละ" },
+        pairedDoseScopeI18n: { en: "per elbow", th: "ทั้งสองข้าง" },
         i18n: { th: "ข้อศอกทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
       }
@@ -752,6 +756,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         text: "both knees",
         perTargetText: "each of the knees",
         perTargetI18n: { th: "เข่าข้างละ" },
+        pairedDoseScopeI18n: { en: "per knee", th: "ทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -786,6 +791,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         text: "both ankles",
         perTargetText: "each of the ankles",
         perTargetI18n: { th: "ข้อเท้าข้างละ" },
+        pairedDoseScopeI18n: { en: "per ankle", th: "ทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -1301,6 +1307,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         text: "both breasts",
         perTargetText: "each of the breasts",
         perTargetI18n: { th: "เต้านมข้างละ" },
+        pairedDoseScopeI18n: { en: "per breast", th: "ทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -1653,6 +1660,15 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         coding: { code: "45292006", display: "Vulval structure" },
         text: "external vulva",
         i18n: { th: "อวัยวะเพศหญิงภายนอก" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["vaginal opening", "vaginal introitus", "introitus of vagina", "ปากช่องคลอด", "บริเวณปากช่องคลอด"],
+      definition: {
+        coding: { code: "181446000", display: "Entire introitus of vagina" },
+        text: "vaginal opening",
+        i18n: { th: "ปากช่องคลอด" },
         routeHint: RouteCode["Topical route"]
       }
     },

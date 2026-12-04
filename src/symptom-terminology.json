@@ -2241,7 +2241,9 @@
         "text": "Blood in urine",
         "aliases": [
           "ปัสสาวะเป็นเลือด",
-          "ฉี่เป็นเลือด"
+          "ฉี่เป็นเลือด",
+          "มีเลือดปนในปัสสาวะ",
+          "เลือดปนในปัสสาวะ"
         ],
         "i18n": {
           "th": "ปัสสาวะเป็นเลือด"
@@ -2348,12 +2350,15 @@
         "aliases": [
           "ประจำเดือนออกมาก",
           "ประจำเดือนมาก",
-          "ประจำเดือนมามาก"
+          "ประจำเดือนมามาก",
+          "เลือดประจำเดือนออกมาก",
+          "มีเลือดประจำเดือนออกมาก"
         ],
         "i18n": {
           "th": "ประจำเดือนออกมาก"
         },
         "conditionI18n": {
+          "en": "heavy menstrual bleeding",
           "th": "ประจำเดือนออกมาก"
         }
       }
@@ -2379,6 +2384,70 @@
         },
         "conditionI18n": {
           "th": "มีเลือดออกทางช่องคลอด"
+        }
+      }
+    },
+    {
+      "names": [
+        "black feces",
+        "black stools",
+        "black stool"
+      ],
+      "definition": {
+        "coding": {
+          "system": "http://snomed.info/sct",
+          "code": "267055007",
+          "display": "Black feces"
+        },
+        "text": "Black stools",
+        "aliases": [
+          "อุจจาระดำ",
+          "อุจจาระสีดำ"
+        ],
+        "i18n": {
+          "th": "อุจจาระดำ"
+        }
+      }
+    },
+    {
+      "names": [
+        "breast tenderness",
+        "tenderness of breast",
+        "tender breasts"
+      ],
+      "definition": {
+        "coding": {
+          "system": "http://snomed.info/sct",
+          "code": "55222007",
+          "display": "Tenderness of breast"
+        },
+        "text": "Breast tenderness",
+        "aliases": [
+          "คัดตึงเต้านม",
+          "เจ็บตึงเต้านม"
+        ],
+        "i18n": {
+          "th": "คัดตึงเต้านม"
+        }
+      }
+    },
+    {
+      "names": [
+        "abnormal vaginal bleeding"
+      ],
+      "definition": {
+        "coding": {
+          "system": "http://snomed.info/sct",
+          "code": "301822002",
+          "display": "Abnormal vaginal bleeding"
+        },
+        "text": "Abnormal vaginal bleeding",
+        "aliases": [
+          "เลือดออกผิดปกติทางช่องคลอด",
+          "มีเลือดออกผิดปกติทางช่องคลอด"
+        ],
+        "i18n": {
+          "th": "เลือดออกผิดปกติทางช่องคลอด"
         }
       }
     }

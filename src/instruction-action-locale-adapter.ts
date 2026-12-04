@@ -90,10 +90,15 @@ export interface InstructionActionLocaleAdapter {
   applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
   parseConditionPersistence(body: string): { body: string; persists: boolean };
   renderConditionBody(base: string, conditionForm: string | undefined, persists: boolean): string;
+  parseConditionWorsening?(body: string): string | undefined;
+  renderConditionWorsening?(body: string): string;
+  renderCountedAdviceSituation?(condition: AdviceArgument): string | undefined;
+  joinConditionOperands?(operator: "all" | "any" | "not", operands: string[]): string;
   joinConditionLead(lead: string, body: string): string;
   conditionalContinuation(text: string, imperative: boolean, precedingText?: string): string;
   postposedCondition(text: string, precedingText?: string): string;
-  sequenceSeparator(): string;
+  sequenceSeparator(sharedGuard?: boolean): string;
+  coordinatedAdviceSeparator?(moreSiblings?: boolean): string;
   continuationText(text: string, understood: boolean): string;
   withAuthoredDirections?(current: string, source: string): string;
   /** Return undefined to retain an explicit relation for an unrecognized Time. */
@@ -325,12 +330,12 @@ function negatedAttachmentArguments(c: InstructionActionRealizationInput): {
 const EN_NEGATED_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "May not ", [AdviceModality.Can]: "Cannot ",
   [AdviceModality.Might]: "Might not ", [AdviceModality.Could]: "Could not ",
-  [AdviceModality.Should]: "Should not ", [AdviceModality.Must]: "Must not "
+  [AdviceModality.Should]: "Should not ", [AdviceModality.Must]: "Must not ", [AdviceModality.Need]: "Need not "
 };
 export const EN_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "May ", [AdviceModality.Can]: "Can ",
   [AdviceModality.Might]: "Might ", [AdviceModality.Could]: "Could ",
-  [AdviceModality.Should]: "Should ", [AdviceModality.Must]: "Must "
+  [AdviceModality.Should]: "Should ", [AdviceModality.Must]: "Must ", [AdviceModality.Need]: "Need to "
 };
 
 // A selected clock choice can retain an opaque suffix. Its complete leading
@@ -369,7 +374,7 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
  * A supplied elapsed prefix retains the valence's existing For wording;
  * other explicit governors always use their registered duration wording. */
 export function realizeDurationArgument(
-  input: Pick<InstructionActionRealizationInput, "frame" | "locale" | "duration">,
+  input: Pick<InstructionActionRealizationInput, "frame" | "locale" | "duration" | "realizerConfig">,
   elapsedPrefix?: string
 ): string | undefined {
   if (!input.duration) return undefined;
@@ -378,6 +383,8 @@ export function realizeDurationArgument(
     return joinLocalizedTokens(input.locale, [
       localizeAdviceRelation(relation, input.locale, "duration") ?? relation, input.duration
     ]);
+  if (elapsedPrefix === undefined && input.realizerConfig)
+    elapsedPrefix = medicationInstructionActionLocaleRealizerConfig(input.realizerConfig, input.locale)?.proceduralDurationPrefix;
   if (elapsedPrefix === undefined) {
     const profile = localeRealizationProfile(input.locale);
     elapsedPrefix = profile.durationPrefix ? profile.durationPrefix + profile.tokenSeparator : "";
@@ -578,6 +585,8 @@ function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | un
 }
 
 function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
+  if (selected?.conceptId === "usual-regimen-time") return "at the usual time";
+  if (selected?.conceptId === "remembered-dose-time" && !relation) return time;
   if (!relation && selected?.conceptId === "after-first-administration" && (selected.quantity?.value !== undefined || selected.quantity?.range)) {
     const anchor = localizedValue(selected.i18n, locale);
     return anchor ? time + " " + anchor : selected.text || time;
@@ -749,7 +758,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
 const TH_NEGATED_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "อาจไม่", [AdviceModality.Can]: "ไม่สามารถ",
   [AdviceModality.Might]: "อาจไม่", [AdviceModality.Could]: "อาจไม่",
-  [AdviceModality.Should]: "ไม่ควร", [AdviceModality.Must]: "ห้าม"
+  [AdviceModality.Should]: "ไม่ควร", [AdviceModality.Must]: "ห้าม", [AdviceModality.Need]: "ไม่ต้อง"
 };
 /** Shared stock wording; registered advice/action callbacks keep their own output. */
 export function thaiNegatedModalityPrefix(frame: AdviceFrame): string {
@@ -761,7 +770,7 @@ export function thaiNegatedModalityPrefix(frame: AdviceFrame): string {
 export const TH_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "อาจ", [AdviceModality.Can]: "สามารถ",
   [AdviceModality.Might]: "อาจ", [AdviceModality.Could]: "อาจ",
-  [AdviceModality.Should]: "ควร", [AdviceModality.Must]: "ต้อง"
+  [AdviceModality.Should]: "ควร", [AdviceModality.Must]: "ต้อง", [AdviceModality.Need]: "จำเป็นต้อง"
 };
 
 function thaiAsciiSeparated(value: string | undefined): string {
@@ -775,6 +784,7 @@ function renderThaiRelationDuration(c: InstructionActionRealizationInput): strin
 }
 
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
+  if (selected?.conceptId === "usual-regimen-time") return "ตามเวลาปกติ";
   if (!relation && selected?.conceptId === "after-first-administration" && (selected.quantity?.value !== undefined || selected.quantity?.range)) {
     const anchor = localizedValue(selected.i18n, locale);
     return anchor ? anchor + thaiAsciiSeparated(time) : selected.text || time;
@@ -1070,7 +1080,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "without";
       return `${head}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""} ${relation} ${relationTarget}`;
     }
-    const temporalRelation = !c.activity && c.time ? c.timeRelation : c.frame.relation;
+    const temporalRelation = c.activity ? c.selectedActivity?.relation ?? c.frame.relation
+      : c.time ? c.timeRelation : c.frame.relation;
     if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
@@ -1096,6 +1107,27 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const normalized = lowerInitial(base);
     return persists ? `${normalized} persists` : normalized;
   },
+  parseConditionWorsening(body) {
+    return body.match(/^(.+?)\s+(?:worsens?|gets? worse)$/iu)?.[1].trim();
+  },
+  renderConditionWorsening(body) { return `${body} worsens`; },
+  renderCountedAdviceSituation(condition) {
+    const count=condition.quantity?.value;
+    if (count===undefined) return undefined;
+    const noun=condition.conceptId==="missed-contraceptive-pill" ? "contraceptive pill" :
+      condition.conceptId==="missed-hormone-tablet" ? "hormone tablet" :
+      condition.conceptId==="missed-medication-dose" ? "dose" : undefined;
+    if (!noun) return undefined;
+    const minimum=condition.quantity?.comparator===">=";
+    const consecutive=condition.components?.some(part=>part.role==="qualifier"&&part.text==="consecutive");
+    return "you miss "+(minimum?"at least ":"")+count+(consecutive?" consecutive ":" ")+noun+(count!==1?"s":"");
+  },
+  joinConditionOperands(operator, operands) {
+    if (operator === "not") return "not (" + operands[0] + ")";
+    const connector = operator === "all" ? " and " : " or ";
+    return operands.length > 2 ? operands.slice(0,-1).join(", ") + "," + connector + operands[operands.length-1]
+      : operands.join(connector);
+  },
   joinConditionLead(lead, body) { return `${lead} ${body}`.trim(); },
   conditionalContinuation(text) {
     const lowered = lowerInitial(text);
@@ -1103,7 +1135,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return `, ${scoped}`;
   },
   postposedCondition(text) { return ` ${text}`; },
-  sequenceSeparator() { return "; then "; },
+  sequenceSeparator(sharedGuard) { return sharedGuard ? ", then " : "; then "; },
+  coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? ", " : " and "; },
   continuationText(text, understood) { return understood ? lowerInitial(text) : text; }
 };
 
@@ -1231,7 +1264,8 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "โดยไม่";
       return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${relation}${relationTarget}`;
     }
-    const temporalRelation = !c.activity && c.time ? c.timeRelation : c.frame.relation;
+    const temporalRelation = c.activity ? c.selectedActivity?.relation ?? c.frame.relation
+      : c.time ? c.timeRelation : c.frame.relation;
     if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
@@ -1257,6 +1291,25 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const body = conditionForm ?? base;
     return persists ? `ยัง${body}` : body;
   },
+  parseConditionWorsening(body) {
+    return body.match(/^(.+?)(?:มากขึ้น|แย่ลง)$/u)?.[1].trim();
+  },
+  renderConditionWorsening(body) { return body + "มากขึ้น"; },
+  renderCountedAdviceSituation(condition) {
+    const count=condition.quantity?.value;
+    if(count===undefined)return undefined;
+    const noun=condition.conceptId==="missed-contraceptive-pill" ? "ยาเม็ดคุมกำเนิด" :
+      condition.conceptId==="missed-hormone-tablet" ? "ยาเม็ดฮอร์โมน" :
+      condition.conceptId==="missed-medication-dose" ? "ยา" : undefined;
+    if(!noun)return undefined;
+    const consecutive=condition.components?.some(part=>part.role==="qualifier"&&part.text==="consecutive");
+    return "ลืม"+noun+(condition.quantity?.comparator===">="?"ตั้งแต่ ":" ")+count+
+      (condition.conceptId==="missed-medication-dose"?" ครั้ง":" เม็ด")+(consecutive?"ติดต่อกัน":"");
+  },
+  joinConditionOperands(operator, operands) {
+    return operator === "not" ? "ไม่ (" + operands[0] + ")"
+      : operands.join(operator === "all" ? " และ " : " หรือ ");
+  },
   joinConditionLead(lead, body) { return `${lead}${body}`.trim(); },
   conditionalContinuation(text, imperative, precedingText) {
     const continuation = `${imperative && !text.trim().startsWith("ให้") ? "ให้" : ""}${text}`;
@@ -1270,6 +1323,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       ? text : ` ${text}`;
   },
   sequenceSeparator() { return " จากนั้น"; },
+  coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? " " : " และ"; },
   continuationText(text) { return text; }
 };
 

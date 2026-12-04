@@ -108,6 +108,7 @@ contract, not a datatype name or release tag absent from the JSON. Objects in
 the structural overlap are accepted, including text-only `renderedInstruction`
 objects and structured dosages using shared fields. Acceptance does not identify
 which release produced the object or add support for the September schema.
+
 TypeScript callers of the earlier R6 draft should replace `FhirR6DosageDetails`
 with `FhirR6DosageInstruction`. Its `step` property is optional, matching the
 current wire contract:
@@ -143,6 +144,114 @@ removing a step changes that predecessor; a first step has no predecessor and
 leaves the relation unresolved.
 The existing R5 course metadata preserves this boundary and its annotations
 through saves. Patient-facing wording comes from the course language facet.
+
+### Compose independently authored language versions
+
+`combineMultilingualDosages` accepts parsed batches, single R5 `Dosage` values,
+ordered R5 arrays, and current R6 `DosageInstruction` values in the same call.
+
+```ts
+import { combineMultilingualDosages, getPrimitiveTranslation, parseSig } from "ezmedicationinput";
+
+const result = combineMultilingualDosages({
+  "th-TH": parseSig("รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง", { locale: "th" }),
+  "en-US": parseSig("Take 1 tablet by mouth twice daily", { locale: "en" }),
+});
+
+if (result.ok) {
+  const { fhir, fhirNext } = result; // Strict R5 rows and one current R6 course
+  const english = getPrimitiveTranslation(fhirNext._renderedInstruction, "en-US");
+} else {
+  console.log(result.conflicts); // Locale, clinical path and submitted values
+}
+```
+
+The first locale key owns the original wording and authored quantities. Use
+`{ primaryLocale: "en-US" }` to select a different original. Stage order comes
+from the clinical course. Concurrent members need a unique correspondence, such
+as distinct coded sites or authored clock times. A missing clinical fact, a
+different fact, or an ambiguous match returns a conflict.
+
+The locale keys identify clinician-supplied language versions of the full SIG.
+Structured facts are compared independently of that wording. To associate opaque
+supplemental instructions or PRN wording, pass their conflict paths in `pairedText`, for example
+`["stages[0].administrations[0].additionalInstructions[0]"]`. Only use paths for
+wording you have confirmed conveys the same instruction. Both slots must have
+wording and their structured context must agree.
+
+Original wording and embedded translations travel on the relevant primitive
+companions, such as `_renderedInstruction`, `additionalInstruction[]._text`, or
+`asNeededFor[]._text`.
+Use `getPrimitiveTranslation` or `getPrimitiveTranslations` to read them.
+`withPrimitiveTranslation` and `withPrimitiveLanguage` return new companion
+values while preserving the other annotations. Pass `"markdown"` as the fourth
+argument of `withPrimitiveTranslation` when writing R6 `renderedInstruction`,
+or pass `undefined` as the content to clear one exact locale.
+
+### Compare dosages without composing or executing them
+
+`compareDosages` uses the same complete clinical agreement traversal as
+`combineMultilingualDosages`. It accepts native courses or administrations,
+parsed results, R5/EzDosage rows or ordered arrays, and R6 instructions. Existing
+native courses are reused and wire inputs are imported once. The boolean helper uses that same kernel with diagnostic collection disabled;
+Structural/Permissive same-reference calls exit immediately and direct saved-data
+comparison does not construct diagnostic paths. The comparison
+does not parse source prose, project the input to another FHIR version, schedule
+doses, or mutate caller data.
+
+```ts
+import { areDosagesEquivalent, compareDosages, parseSig } from "ezmedicationinput";
+
+const english = parseSig("1 tab po bid", { locale: "en" });
+const thai = parseSig("รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง", { locale: "th" });
+const result = compareDosages(english, thai);
+// { status: "equivalent", differences: [] }
+
+const same = areDosagesEquivalent(english, thai); // true only for "equivalent"
+const changed = compareDosages(english, parseSig("2 tabs po bid"));
+// status: "different"; differences contain the canonical path and both values
+
+const savedDataChanged = !areDosagesEquivalent(english.fhir, thai.fhir, {
+  mode: "permissive",
+});
+```
+
+| Mode | Compared data and defaults |
+| --- | --- |
+| `clinical` (default) | Native clinical meaning, proven registered unit conversions, unordered event sets, and uniquely aligned parallel members. Unknown units or unmodeled clinical content produce `indeterminate`. |
+| `structural` | The supplied representation, with exact values, array order, authored text, IDs, and metadata. For a parsed batch it selects `fhirNext`; for a parsed single result it selects `fhir`, excluding parser diagnostics. |
+| `permissive` | Structural legacy change detection: normalizes absent/undefined and empty optional arrays, ignores dosage-row and dose-entry IDs, and compares event/weekday/clock arrays as multisets. Duplicate counts, row/phase order, null, and nested metadata IDs remain significant. |
+| `custom` | Clinical comparison with explicit `policy` overrides. |
+
+A clinical difference is established independently of incidental wording or
+generated names. Phases, predecessor dependencies, choices, shared allowances,
+independent tracks, relative boundaries, route/site/allocation, quantities,
+PRN conditions, maxima, and material advice remain significant. Registered
+mass or volume conversions do not infer product strength, and calendar months
+are not assumed to have a fixed number of days. An ambiguous correspondence or
+unpaired supplemental text is `indeterminate`, rather than a claim of equality.
+
+The `policy` options are `units` (`registered` or `exact`),
+`missingUnits`/`unknownUnits` (`indeterminate` or `exact`),
+`unknownContent` (`indeterminate`, `exact`, or `ignore`),
+`ordering` (`clinical`, `preserve`, or `multiset`),
+`narrative` (`clinical`, `preserve`, or `ignore`),
+`generatedIds` (`ignore` or `preserve`), and
+`emptyValues` (`absent` or `preserve`). Use exact or ignored unknown content
+only when the caller has established that policy for its use case. Ordering
+options never erase phase order, instruction order, or relationship bindings.
+Structural modes compare the supplied data shape; unit and unknown-content
+interpretation belong to Clinical/Custom. The `emptyValues` switch applies to
+Structural/Permissive; clinical import already normalizes absent optional
+collections.
+
+For example, `{ mode: "custom", policy: { units: "exact",
+narrative: "preserve" } }` preserves authored quantity units and full SIG text.
+`primaryLocale`, `otherLocale`, and `pairedText` can establish confirmed
+supplemental wording associations using the same paths as multilingual
+composition. A `resolveAnchor(boundary, side)` callback can return a shared
+identity for an otherwise unresolved external anchor; retained displacement
+still has to agree. It supplies context, not a guessed date or a schedule.
 
 ### R5 clocks alongside event-based timing
 
@@ -290,6 +399,9 @@ Formatting options:
   wording, preserves source-faithful clinician text when the semantic graph has
   same-locale provenance, and realizes typed graph semantics across locales.
 - `i18n`: overrides or augments the registered localization callbacks.
+- `pairedSiteWording`: defaults to `"each"`. In normalized long text, use
+  `"both"` to name both sites and retain the per-site dose, for example
+  “Instill 1 drop in both eyes (dose per eye)” or “หยอดตาข้างละ 1 หยด ให้ครบทั้งสองข้าง”.
 - `groupMealTimingsByRelation`: compacts repeated meal relation phrases when all
   meal anchors share the same relation.
   Example EN: `after breakfast, lunch and dinner`
@@ -960,6 +1072,32 @@ const schedule = nextDueDoses(fhir, {
 
 // → ["2024-01-01T12:30:00+07:00", "2024-01-01T18:30:00+07:00", ...]
 ```
+
+Use `nextDueDosesDetailed(input, options)` when a caller also needs the dose
+that goes with each timestamp. It accepts the same inputs and options, and
+preserves the same order and simultaneous administrations.
+
+```ts
+import { nextDueDosesDetailed, parseSig } from "ezmedicationinput";
+
+const prescription = parseSig("1 tablet at 08:00 and 2 tablets at 20:00");
+const doses = nextDueDosesDetailed(prescription, {
+  from: "2026-01-05T00:00:00Z",
+  orderedAt: "2026-01-05T00:00:00Z",
+  timeZone: "UTC",
+  limit: 2
+});
+const amounts = doses.map(dose => dose.administration.amounts?.[0]?.quantity?.value);
+// [1, 2]
+```
+
+Each result includes the readonly canonical administration and, when known,
+its normalized course position and selected clock, event or date origins.
+An anchor for a generic meal can include the particular selected meal.
+`asNeeded` and `condition` distinguish PRN and conditional opportunities
+from routine scheduling. A condition is `assumed` without an evaluator and
+`evaluated` when the supplied evaluator admits it. Ranges, rates, and unknown
+amounts retain their authored forms. Use `nextDueDoses` for timestamps alone.
 
 Key rules:
 

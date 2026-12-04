@@ -95,7 +95,8 @@ function withScopeRequirements(
             merged.push(requirement);
           }
         }
-        const attachmentClass = sourceRangeAttachmentClass(
+        const attachmentClass = sign.synsem.head.schedule?.cycleDayConstraint?.maxTreatmentDays !== undefined
+          ? "administration" : sourceRangeAttachmentClass(
           context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site ||
             sign.synsem.head.schedule?.maxDosePerPeriod?.length ||
             sign.synsem.head.schedule?.maxDosePerAdministration?.length || sign.synsem.head.schedule?.occurrenceCap ||

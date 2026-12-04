@@ -1,3 +1,4 @@
+import { TIMING_ACTIVITY_WINDOW_EXTENSION_URL } from "../fhir";
 /**
  * Direct CanonicalCourse -> R5 writer.
  *
@@ -278,6 +279,63 @@ export function projectNativeR5Administration(
   if (delta.component || delta.timingOffsets)
     attachR5RetainedRow(row, { rowIndex: 0, sequence: sequence ?? 1, stepCount: 1, ...delta });
   return row;
+}
+
+/** Detach a structured R5 modifier marker without emitting non-JSON optional
+ * fields. A missing optional property and an explicit undefined are identical
+ * in FHIR, but in-memory consumers cannot validate the latter as JSON.
+ * Recurses only for emitted course/activity markers, not ordinary single dosages.
+ * @param value Source FHIR marker or nested datatype value.
+ */
+function cloneDefinedExtensionValue<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(part => cloneDefinedExtensionValue(part)) as T;
+  if (value === null || typeof value !== "object") return value;
+  const result = { ...value };
+  for (const key of Object.keys(result) as (keyof T)[]) {
+    if (result[key] === undefined) delete result[key];
+    else result[key] = cloneDefinedExtensionValue(result[key]);
+  }
+  return result;
+}
+
+/** Normalize emitted course and activity-timing markers without touching
+ * unfamiliar user-provided extensions. Ordinary R5 dosages cost only
+ * cheap presence checks for these known semantic markers.
+ * @param rows New FHIR dosage rows owned by the bridge.
+ */
+export function normalizeEmittedSemanticMarkers(rows: FhirDosage[], keepExtendedSource = false): FhirDosage[] {
+  let output = rows;
+  for (let index = 0; index < rows.length; index++) {
+    const source = rows[index];
+    const course = source.modifierExtension?.some(extension => extension.url === DOSAGE_DETAILS_R5_URL);
+    const activity = source.timing?.repeat?.extension?.some(extension =>
+      extension.url === TIMING_ACTIVITY_WINDOW_EXTENSION_URL);
+    if (!course && !activity) continue;
+    // Only known emitted markers need JSON-normalized copies. The extended
+    // preview may retain its original source annotations, so detach just
+    // those rows rather than deep-cloning an entire returned course.
+    if (keepExtendedSource) {
+      if (output === rows) output = rows.slice();
+      output[index] = { ...source };
+    }
+    const row = output[index];
+    if (course) {
+      row.modifierExtension = row.modifierExtension?.map(extension =>
+        extension.url === DOSAGE_DETAILS_R5_URL
+          ? cloneDefinedExtensionValue(extension) : extension
+      );
+    }
+    const repeat = row.timing?.repeat;
+    if (activity && repeat) {
+      row.timing = { ...row.timing, repeat: {
+        ...repeat,
+        extension: repeat.extension?.map(extension =>
+          extension.url === TIMING_ACTIVITY_WINDOW_EXTENSION_URL
+            ? cloneDefinedExtensionValue(extension) : extension)
+      } };
+    }
+  }
+  return output;
 }
 
 /** Native course metadata is serialized once into its FINAL R5 extension

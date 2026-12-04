@@ -2631,7 +2631,9 @@ describe("rebased HPSG instruction scopes", () => {
     expect(scope).toEqual({
       kind: "if",
       span: { start: source.indexOf(antecedent), end: source.indexOf(antecedent) + antecedent.length },
-      target: { start: source.indexOf(consequent), end: source.indexOf(consequent) + consequent.length }
+      target: { start: source.indexOf(consequent), end: source.indexOf(consequent) + consequent.length },
+      condition: expect.objectContaining({ role: AdviceArgumentRole.Condition, conceptId: "missed-medication-dose",
+        span: { start: source.indexOf("you miss a dose"), end: source.indexOf("you miss a dose") + "you miss a dose".length } })
     });
     expect(source.slice(scope.span.start, scope.span.end)).toBe(antecedent);
     expect(source.slice(scope.target.start, scope.target.end)).toBe(consequent);
@@ -2947,7 +2949,7 @@ describe("independent clinical conditions and coded quantity meaning", () => {
     expect(predicate).toMatchObject({ kind: "state", name: "Nausea", expected: false });
     expect(evaluateMedicationCondition(predicate, { Nausea: false })).toBe(true);
     expect(evaluateMedicationCondition(predicate, { Nausea: true })).toBe(false);
-    expect(formatSig(input)).toContain("only if not Nausea");
+    expect(formatSig(input)).toContain("only if not nausea");
     expect(projectCanonicalCourse(course).fhirNext.step[0].component[0].condition)
       .toEqual(input.step[0].component[0].condition);
   });
@@ -3943,7 +3945,39 @@ describe("scoped warning ownership with a registered course provider", () => {
       const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
       expect(text.match(/4 clinic administrations/gu)).toHaveLength(1);
       expect(text.split(warning)).toHaveLength(2);
+      expect(text).not.toContain(warning + " 1 tablet");
       expect(text).not.toContain("Do not take the 1 tablet morning dose");
+      expect(text).toContain("1 tablet orally at 8:00 am unless dizzy");
+      const evening = text.match(/1 tablet orally at 8:00 pm[^;.]*[;.]?/u)?.[0];
+      expect(evening).toBeDefined();
+      expect(evening).not.toMatch(/\b(?:unless|only if)\b/u);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.input).toBe(source);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+  });
+
+  it("honors an explicit requested-locale condition label with an inherited action adapter", () => {
+    const locale = "x-clinic-warning";
+    registerSigLocalization({ locale, inherit: "en", course: {
+      ...resolveSigLocalization("en")!.course!,
+      administrations: count => count + " clinic administrations"
+    } });
+    const label = "clinic dizziness";
+    const source = "Take 1 tablet at 08:00 and 20:00 for 4 doses. If dizzy, do not take the 1-tablet morning dose.";
+    const parsed = parseSig(source, { instructionConceptMap: { dizzy: {
+      code: "clinic-dizziness", role: AdviceArgumentRole.Condition, display: "dizziness",
+      i18n: { [locale]: label },
+      coding: { system: "urn:clinic:condition", code: "dizziness", display: "Dizziness" }
+    } } });
+    expect(parsed.meta.canonical.clauses.some(clause => clause.instructionGraph?.relations.some(relation =>
+      relation.condition && !("operator" in relation.condition) && relation.condition.i18n?.[locale] === label))).toBe(true);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+      expect(text).toContain("If " + label);
+      expect(text.match(/4 clinic administrations/gu)).toHaveLength(1);
       expect(text).toContain("1 tablet orally at 8:00 am unless dizzy");
       const evening = text.match(/1 tablet orally at 8:00 pm[^;.]*[;.]?/u)?.[0];
       expect(evening).toBeDefined();

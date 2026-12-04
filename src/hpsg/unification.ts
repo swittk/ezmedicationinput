@@ -85,11 +85,20 @@ function mergeMethod(
   const leftClass = left.headClass ?? "administration";
   const rightClass = right.headClass ?? "administration";
   if (leftClass !== rightClass) return leftClass === "administration" ? left : right;
-  if (left.verb !== right.verb) return undefined;
+  if (left.verb !== right.verb) {
+    // A generic support head adds no competing administration method. The
+    // specific selected head owns the dose, including a later eligibility
+    // adjunct. Product-specialized heads and distinct specific methods keep
+    // their existing incompatibility.
+    if (left.supportVerb && !left.text && !right.supportVerb) return right;
+    if (right.supportVerb && !right.text && !left.supportVerb) return left;
+    return undefined;
+  }
   const preferred = (right.text?.length ?? 0) > (left.text?.length ?? 0) ? right : left;
   const other = preferred === left ? right : left;
   return {
     verb: left.verb,
+    supportVerb: left.supportVerb ?? right.supportVerb,
     headClass: leftClass,
     text: preferred.text ?? other.text,
     textElement: preferred.textElement ?? other.textElement,
@@ -119,21 +128,23 @@ function mergeRoute(
   if (!right) return left;
   const preferred = preferredAttachment(left, right);
   if (preferred) return preferred;
+  const productFormKey = left.productFormKey ?? right.productFormKey;
+  if (left.productFormKey && right.productFormKey && left.productFormKey !== right.productFormKey) return undefined;
   const mergedClass = attachmentClass(left.attachmentClass);
+  let merged: HpsgRouteFeature;
   if (left.code === right.code) {
-    return {
+    merged = {
       code: left.code,
       attachmentClass: mergedClass,
       text: mergeOptionalScalar(left.text, right.text)
     };
-  }
-  if (context.isCompatibleRouteRefinement(left.code, right.code)) {
-    return { code: right.code, attachmentClass: mergedClass, text: right.text };
-  }
-  if (context.isCompatibleRouteRefinement(right.code, left.code)) {
-    return { code: left.code, attachmentClass: mergedClass, text: left.text };
-  }
-  return undefined;
+  } else if (context.isCompatibleRouteRefinement(left.code, right.code)) {
+    merged = { code: right.code, attachmentClass: mergedClass, text: right.text };
+  } else if (context.isCompatibleRouteRefinement(right.code, left.code)) {
+    merged = { code: left.code, attachmentClass: mergedClass, text: left.text };
+  } else return undefined;
+  if (productFormKey) merged.productFormKey = productFormKey;
+  return merged;
 }
 
 function mergeSite(
@@ -665,6 +676,47 @@ function sameEventWindow(
   return !left || !right || left.start === right.start && left.end === right.end;
 }
 
+type CycleConstraint = NonNullable<HpsgScheduleFeature["cycleDayConstraint"]>;
+
+function sameCycleCoding(left: NonNullable<CycleConstraint["cycleConcept"]>, right: NonNullable<CycleConstraint["cycleConcept"]>): boolean {
+  return left.system === right.system && left.code === right.code && sameOptionalScalar(left.version, right.version);
+}
+
+function mergeCycleConstraints(left: CycleConstraint, right: CycleConstraint): CycleConstraint | undefined {
+  if (equalStructuredValues(left, right)) return left;
+  const domain = left.cycleConcept, otherDomain = right.cycleConcept;
+  if (!domain || !otherDomain || !sameCycleCoding(domain, otherDomain) ||
+      left.dayOneEvent && right.dayOneEvent && !sameCycleCoding(left.dayOneEvent, right.dayOneEvent) ||
+      !sameOptionalScalar(left.startDay, right.startDay) ||
+      !sameOptionalScalar(left.maxTreatmentDays, right.maxTreatmentDays) ||
+      !sameOptionalScalar(left.periodDays, right.periodDays) ||
+      !sameOptionalScalar(left.cycles, right.cycles) ||
+      !sameOptionalScalar(left.anchor, right.anchor) ||
+      left.days.length && right.days.length && !equalStructuredValues(left.days, right.days)) return undefined;
+  const unresolved = "missing-or-unresolved-cycle-anchor";
+  if (left.reason !== right.reason && left.reason !== unresolved && right.reason !== unresolved) return undefined;
+  const leftOrdinal = left.days.length > 0 || left.startDay !== undefined;
+  const rightOrdinal = right.days.length > 0 || right.startDay !== undefined;
+  const primary = leftOrdinal || !rightOrdinal && (!left.dayOneEvent || right.dayOneEvent) ? left : right;
+  return {
+    ...primary,
+    // A composed cycle keeps both authored qualifiers. A containing source
+    // already retains its smaller daughter without duplicating that wording.
+    sourceText: left.sourceText.includes(right.sourceText) ? left.sourceText
+      : right.sourceText.includes(left.sourceText) ? right.sourceText
+      : left.sourceText + " " + right.sourceText,
+    days: left.days.length ? left.days : right.days,
+    startDay: left.startDay ?? right.startDay,
+    maxTreatmentDays: left.maxTreatmentDays ?? right.maxTreatmentDays,
+    dayOneEvent: left.dayOneEvent ?? right.dayOneEvent,
+    dayOneSourceText: left.dayOneSourceText ?? right.dayOneSourceText,
+    periodDays: left.periodDays ?? right.periodDays,
+    cycles: left.cycles ?? right.cycles,
+    anchor: left.anchor ?? right.anchor,
+    reason: left.reason === unresolved ? right.reason : left.reason
+  };
+}
+
 function mergeSchedule(
   left: HpsgScheduleFeature | undefined,
   right: HpsgScheduleFeature | undefined
@@ -674,9 +726,11 @@ function mergeSchedule(
   const preferred = preferredAttachment(left, right);
   if (preferred) return preferred;
   const mergedClass = attachmentClass(left.attachmentClass);
+  const cycleConstraint = left.cycleDayConstraint && right.cycleDayConstraint
+    ? mergeCycleConstraints(left.cycleDayConstraint, right.cycleDayConstraint)
+    : left.cycleDayConstraint ?? right.cycleDayConstraint;
   if (
-    (left.cycleDayConstraint && right.cycleDayConstraint &&
-      !equalStructuredValues(left.cycleDayConstraint, right.cycleDayConstraint)) ||
+    (left.cycleDayConstraint && right.cycleDayConstraint && !cycleConstraint) ||
     !sameOptionalScalar(left.timingCode, right.timingCode) ||
     !sameOptionalScalar(left.timingReference, right.timingReference) ||
     !sameOptionalScalar(left.treatmentStartOffsetDays, right.treatmentStartOffsetDays) ||
@@ -720,7 +774,7 @@ function mergeSchedule(
   }
   return {
     attachmentClass: mergedClass,
-    cycleDayConstraint: left.cycleDayConstraint ?? right.cycleDayConstraint,
+    cycleDayConstraint: cycleConstraint,
     sourceRanges: appendUniqueStructured(left.sourceRanges, right.sourceRanges),
     timingCode: mergeOptionalScalar(left.timingCode, right.timingCode),
     timingReference: mergeOptionalScalar(left.timingReference, right.timingReference),

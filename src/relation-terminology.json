@@ -190,7 +190,9 @@
       "grammar": {
         "preposedAction": true,
         "detectInActionGap": true,
-        "roundtripRichRelation": true
+        "roundtripRichRelation": true,
+        "activityFallback": true,
+        "negatedRelationTarget": true
       },
       "localeLexemes": {
         "th": [
@@ -624,6 +626,44 @@
         "conditionalTail": true,
         "detectInActionGap": true,
         "roundtripRichRelation": true,
+        "conditionalInstructionExclusive": true
+      }
+    },
+    {
+      "relation": "even-if",
+      "actionSurfaces": [
+        "even if",
+        "even-if",
+        "although"
+      ],
+      "adviceSurfaces": [],
+      "localeLexemes": {
+        "th": [
+          {
+            "surface": "แม้ว่า",
+            "canonical": "even-if"
+          },
+          {
+            "surface": "แม้",
+            "canonical": "even-if"
+          }
+        ],
+        "en": [
+          {
+            "surface": "even if",
+            "canonical": "even-if"
+          }
+        ]
+      },
+      "realization": {
+        "en": "even if",
+        "th": "แม้ว่า"
+      },
+      "semanticClass": "concessive",
+      "grammar": {
+        "conditionScope": true,
+        "conditionalTail": true,
+        "detectInActionGap": true,
         "conditionalInstructionExclusive": true
       }
     }
