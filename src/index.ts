@@ -74,6 +74,9 @@ export type { CanonicalCourse, CanonicalStage, CanonicalAdministration,
   CanonicalDoseLimit, CanonicalMeasure, CanonicalRange, CanonicalRatio,
   CanonicalScheduleInput, CanonicalSupplyOptions } from "./canonical/course";
 export { importCanonicalCourse } from "./adapters/canonical-course";
+export { compareDosages, areDosagesEquivalent } from "./canonical/dosage-agreement";
+export type { DosageComparisonInput, DosageComparisonMode, DosageComparisonOptions,
+  DosageComparisonPolicy, DosageComparisonResult, DosageDifference } from "./canonical/dosage-agreement";
 export { combineMultilingualDosages } from "./combine-multilingual-dosages";
 export type {
   CombineMultilingualDosagesOptions, CombineMultilingualDosagesResult, MultilingualDosageConflict, MultilingualDosageInput

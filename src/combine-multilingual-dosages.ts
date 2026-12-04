@@ -1,24 +1,18 @@
 import {
   courseToR6, importCanonicalCourse, R5_SOURCE_ONLY_MAXIMUM_URL, R6_DRAFT_STEPS_SOURCE_URL,
-  R6_SCOPED_SAFETY_MODIFIER_URL, R6_SINGLE_STEP_SAFETY_SOURCE_URL
+  R6_SINGLE_STEP_SAFETY_SOURCE_URL
 } from "./adapters/canonical-course";
 import { normalizeEmittedSemanticMarkers, projectNativeR5Course } from "./adapters/r5-course";
 import {
-  administrationDifference, adviceUsesStockWording, comparableAdviceIndices, courseDifference,
-  memberSiteIdentity, memberTimingIdentity, prnUsesStockWording, sameDuration, stageDifference
+  agreeCanonicalCourses, adviceUsesStockWording, comparableAdviceIndices, prnUsesStockWording
 } from "./canonical/dosage-agreement";
 import type { DosageDifference } from "./canonical/dosage-agreement";
-import { administrationHasAmountFacts } from "./canonical/course";
 import type { CanonicalAdministration, CanonicalCourse } from "./canonical/course";
 import {
-  COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, DOSAGE_ALTERNATIVE_CHOICE_URL,
-  DOSAGE_CONDITION_R5_URL, DOSAGE_DETAILS_R5_URL, DOSAGE_EXCLUDED_DATES_R5_URL,
   DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, DOSAGE_RECONCILIATION_SOURCE_URL, DOSAGE_RENDERED_INSTRUCTION_R5_URL,
-  DOSAGE_RETAINED_R5_SEQUENCE_URL, getDosageCondition,
-  PARALLEL_COMPONENT_PHASE_ORIGIN_URL
+  DOSAGE_RETAINED_R5_SEQUENCE_URL
 } from "./dosage-course";
 import {
-  ADMINISTRATION_OFFSET_EXTENSION_URL, ANCHORED_COURSE_DURATION_EXTENSION_URL, CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,
   INFUSION_CARRIER_MATERIAL_EXTENSION_URL, INFUSION_CARRIER_VOLUME_EXTENSION_URL
 } from "./fhir";
 import {
@@ -61,129 +55,12 @@ interface Source {
   parsed: boolean;
 }
 
-interface MemberPair {
-  left: CanonicalAdministration;
-  right: CanonicalAdministration;
-  path: string;
-}
-
-const comparedModifiers = new Set([
-  COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, DOSAGE_ALTERNATIVE_CHOICE_URL,
-  DOSAGE_CONDITION_R5_URL, DOSAGE_DETAILS_R5_URL, DOSAGE_EXCLUDED_DATES_R5_URL, PARALLEL_COMPONENT_PHASE_ORIGIN_URL,
-  ADMINISTRATION_OFFSET_EXTENSION_URL, ANCHORED_COURSE_DURATION_EXTENSION_URL,
-  CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, R6_SCOPED_SAFETY_MODIFIER_URL
-]);
 const sourceOwnedExtensions = new Set([
   DOSAGE_RENDERED_INSTRUCTION_R5_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL,
   DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL, R5_SOURCE_ONLY_MAXIMUM_URL,
   R6_DRAFT_STEPS_SOURCE_URL, R6_SINGLE_STEP_SAFETY_SOURCE_URL, INFUSION_CARRIER_MATERIAL_EXTENSION_URL,
   INFUSION_CARRIER_VOLUME_EXTENSION_URL
 ]);
-
-type WireMetadata = Pick<FhirR6Dosage, "extension" | "modifierExtension">;
-function opaqueModifiers(owner: WireMetadata | undefined): FhirR6Extension[] | undefined {
-  return owner?.modifierExtension?.filter(entry => !comparedModifiers.has(entry.url));
-}
-
-function compareModifiers(
-  left: WireMetadata | undefined, right: WireMetadata | undefined, path: string
-): Omit<MultilingualDosageConflict, "locale" | "primaryLocale"> | undefined {
-  const primary = opaqueModifiers(left) ?? [], other = opaqueModifiers(right) ?? [];
-  if (!equalStructuredValues(primary, other))
-    return { path: path + "modifierExtension", primary, other, reason: "uncompared-modifier" };
-  return undefined;
-}
-
-/** The native text fallback is a display value, not the identity of an unknown R6 condition choice. */
-function unmodeledConditions(a: CanonicalAdministration) {
-  const source = a.provenance?.retained?.condition ?? (a.provenance?.data as FhirR6Dosage | undefined)?.condition;
-  return (source ?? []).filter(condition => {
-    const native = getDosageCondition({ condition: [condition] });
-    const details = condition.details;
-    if (native?.kind === "text" || condition.modifierExtension?.length) return true;
-    if (!details?.coding?.length) return false;
-    return native?.kind !== "state" || details.coding.length !== 1 ||
-      !equalStructuredValues(details.coding[0], native.finding) ||
-      Object.keys(details).some(key => key !== "text" && key !== "coding");
-  });
-}
-
-/** Keep concurrency order from the primary. Different sites give a stable member identity across independently supplied wire order. */
-function alignMembers(left: CanonicalAdministration[], right: CanonicalAdministration[],
-  identity: (member: CanonicalAdministration) => string | undefined
-): CanonicalAdministration[] | undefined {
-  if (left.length !== right.length) return undefined;
-  if (left.length <= 1) return right;
-  const bySite = new Map<string, CanonicalAdministration>();
-  for (const member of right) {
-    const key = identity(member);
-    if (key === undefined || bySite.has(key)) return undefined;
-    bySite.set(key, member);
-  }
-  const aligned: CanonicalAdministration[] = [];
-  for (const member of left) {
-    const key = identity(member);
-    const corresponding = key === undefined ? undefined : bySite.get(key);
-    if (!corresponding) return undefined;
-    aligned.push(corresponding);
-    bySite.delete(key!);
-  }
-  return aligned;
-}
-
-function bindIdentity<T>(forward: Map<T, T>, reverse: Set<T>, left: T, right: T): boolean {
-  if (forward.has(left)) return forward.get(left) === right;
-  if (reverse.has(right)) return false;
-  forward.set(left, right);
-  reverse.add(right);
-  return true;
-}
-
-function sameBindings(
-  pairs: readonly MemberPair[], before: CanonicalCourse, after: CanonicalCourse
-): DosageDifference | undefined {
-  const members = new Map<number, number>();
-  const reverse = new Set<number>();
-  const groups = new Map<string, string>();
-  const reverseGroups = new Set<string>();
-  const branches = new Map<string, { forward: Map<string, string>; reverse: Set<string> }>();
-  const allowances = new Map<string, string>();
-  const reverseAllowances = new Set<string>();
-  for (const pair of pairs) {
-    const a = pair.left.sourceMember, b = pair.right.sourceMember;
-    if (a === undefined && b === undefined) continue;
-    if (a === undefined || b === undefined || !bindIdentity(members, reverse, a, b))
-      return { path: pair.path + ".sourceMember", primary: a, other: b, reason: "ambiguous-alignment" };
-  }
-  for (const pair of pairs) {
-    const a = pair.left, b = pair.right;
-    const primary = a.phasePredecessors?.map(member => members.get(member));
-    if (!equalStructuredValues(primary, b.phasePredecessors))
-      return { path: pair.path + ".phasePredecessors", primary: a.phasePredecessors,
-        other: b.phasePredecessors, reason: "different-meaning" };
-    const allowance = a.schedule?.recurrence?.sharedCount, otherAllowance = b.schedule?.recurrence?.sharedCount;
-    if (allowance && otherAllowance && !bindIdentity(allowances, reverseAllowances, allowance.groupId, otherAllowance.groupId))
-      return { path: pair.path + ".schedule.recurrence.sharedCount", primary: allowance, other: otherAllowance,
-        reason: "different-meaning" };
-    if (!a.choice && !b.choice) continue;
-    const x = a.choice, y = b.choice;
-    if (!x || !y || !bindIdentity(groups, reverseGroups, x.groupId, y.groupId))
-      return { path: pair.path + ".choice", primary: x, other: y, reason: "different-meaning" };
-    let group = branches.get(x.groupId);
-    if (!group) branches.set(x.groupId, group = { forward: new Map(), reverse: new Set() });
-    if (!bindIdentity(group.forward, group.reverse, x.branchId, y.branchId))
-      return { path: pair.path + ".choice", primary: x, other: y, reason: "different-meaning" };
-  }
-  const tracks = before.trackCycles ?? [], other = after.trackCycles ?? [];
-  const byMember = new Map(other.map(track => [track.members[0], track]));
-  if (tracks.length !== other.length || tracks.some(track => {
-    const ids = track.members.map(member => members.get(member));
-    const target = byMember.get(ids[0]!);
-    return !target || !equalStructuredValues(ids, target.members) || !sameDuration(track.interval, target.interval) ||
-      track.count !== target.count || track.countUnresolved !== target.countUnresolved;
-  })) return { path: "trackCycles", primary: tracks, other, reason: "different-meaning" };
-  return undefined;
-}
 
 function addExtensions(
   base: FhirR6Extension[] | undefined, source: FhirR6Extension[] | undefined,
@@ -309,58 +186,20 @@ function combinePair(before: Source, after: Source, current: CanonicalCourse, pa
     conflicts.push({ ...conflict, primaryLocale: before.locale, locale: after.locale });
     return current;
   };
-  const headerConflict = courseDifference(left, right) ?? compareModifiers(left.provenance?.data, right.provenance?.data, "");
-  if (headerConflict) return report(headerConflict);
-  if (left.stages.length !== right.stages.length)
-    return report({ path: "stages.length", primary: left.stages.length, other: right.stages.length, reason: "different-meaning" });
-
-  const pairs: MemberPair[] = [];
-  let hasTypedAdministration = false;
+  const agreement = agreeCanonicalCourses(left, right, {
+    primaryLocale: before.locale, otherLocale: after.locale, pairedText
+  });
+  if (agreement.difference) return report(agreement.difference);
   const stages = [];
-  const wording = { primaryLocale: before.locale, otherLocale: after.locale, pairedText };
+  let pairIndex = 0;
   for (let i = 0; i < left.stages.length; i++) {
-    const a = left.stages[i], b = right.stages[i], path = `stages[${i}]`;
-    const difference = stageDifference(a, b, path) ?? compareModifiers(a.provenance, b.provenance, path + ".");
-    if (difference) return report(difference);
-    const aligned = alignMembers(a.administrations, b.administrations, memberSiteIdentity) ??
-      alignMembers(a.administrations, b.administrations, member => {
-        const timing = memberTimingIdentity(member);
-        return timing && `${memberSiteIdentity(member) ?? ""}/${timing}`;
-      });
-    if (!aligned) {
-      if (a.administrations.length !== b.administrations.length)
-        return report({ path: path + ".administrations.length", primary: a.administrations.length,
-          other: b.administrations.length, reason: "different-meaning" });
-      const mismatch = a.administrations.map((member, index) => administrationDifference(member, b.administrations[index],
-        `${path}.administrations[${index}]`, wording)).find(Boolean);
-      if (mismatch) return report(mismatch);
-      return report({ path: path + ".administrations", primary: a.administrations.map(memberSiteIdentity),
-        other: b.administrations.map(memberSiteIdentity), reason: "ambiguous-alignment" });
+    const step = current.stages[i], administrations = [];
+    for (let j = 0; j < left.stages[i].administrations.length; j++) {
+      const pair = agreement.pairs[pairIndex++];
+      administrations.push(mergeMember(pair.left, step.administrations[j], pair.right, pair.path, before, after, conflicts));
     }
-    const administrations = [];
-    for (let j = 0; j < aligned.length; j++) {
-      const first = a.administrations[j], translated = aligned[j], memberPath = `${path}.administrations[${j}]`;
-      const conflict = administrationDifference(first, translated, memberPath, wording) ??
-        compareModifiers(first.provenance?.data, translated.provenance?.data, memberPath + ".") ??
-        compareModifiers(first.schedule?.provenance, translated.schedule?.provenance, memberPath + ".schedule.");
-      if (conflict) return report(conflict);
-      const primaryConditions = unmodeledConditions(first), otherConditions = unmodeledConditions(translated);
-      if (!equalStructuredValues(primaryConditions, otherConditions))
-        return report({ path: memberPath + ".condition", primary: primaryConditions, other: otherConditions,
-          reason: "different-meaning" });
-      hasTypedAdministration ||= Boolean(administrationHasAmountFacts(first) || first.schedule?.recurrence?.period !== undefined ||
-        first.schedule?.recurrence?.clocks?.length || first.schedule?.recurrence?.anchors?.length || first.schedule?.explicitEvents?.length ||
-        first.route?.coding?.length || first.method?.coding?.length || first.target?.coding?.length);
-      pairs.push({ left: first, right: translated, path: memberPath });
-      administrations.push(mergeMember(first, current.stages[i].administrations[j], translated, memberPath, before, after, conflicts));
-    }
-    const step = current.stages[i];
-    stages.push({ ...step, administrations, provenance: mergeAnnotations(step.provenance ?? {}, b.provenance) });
+    stages.push({ ...step, administrations, provenance: mergeAnnotations(step.provenance ?? {}, right.stages[i].provenance) });
   }
-  if (!hasTypedAdministration)
-    return report({ path: "stages", primary: left.instruction, other: right.instruction, reason: "ambiguous-alignment" });
-  const dependency = sameBindings(pairs, left, right);
-  if (dependency) return report(dependency);
   const header = (source: Source, clinicalCourse: CanonicalCourse): Wording => {
     const only = clinicalCourse.stages.length === 1 && clinicalCourse.stages[0].administrations.length === 1
       ? clinicalCourse.stages[0].administrations[0] : undefined;

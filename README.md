@@ -188,6 +188,69 @@ values while preserving the other annotations. Pass `"markdown"` as the fourth
 argument of `withPrimitiveTranslation` when writing R6 `renderedInstruction`,
 or pass `undefined` as the content to clear one exact locale.
 
+### Compare dosages without composing or executing them
+
+`compareDosages` uses the same complete clinical agreement traversal as
+`combineMultilingualDosages`. It accepts native courses or administrations,
+parsed results, R5/EzDosage rows or ordered arrays, and R6 instructions. Existing
+native courses are reused and wire inputs are imported once. The comparison
+does not parse source prose, project the input to another FHIR version, schedule
+doses, or mutate caller data.
+
+```ts
+import { areDosagesEquivalent, compareDosages, parseSig } from "ezmedicationinput";
+
+const english = parseSig("1 tab po bid", { locale: "en" });
+const thai = parseSig("รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง", { locale: "th" });
+const result = compareDosages(english, thai);
+// { status: "equivalent", differences: [] }
+
+const same = areDosagesEquivalent(english, thai); // true only for "equivalent"
+const changed = compareDosages(english, parseSig("2 tabs po bid"));
+// status: "different"; differences contain the canonical path and both values
+
+const savedDataChanged = !areDosagesEquivalent(english.fhir, thai.fhir, {
+  mode: "permissive",
+});
+```
+
+| Mode | Compared data and defaults |
+| --- | --- |
+| `clinical` (default) | Native clinical meaning, proven registered unit conversions, unordered event sets, and uniquely aligned parallel members. Unknown units or unmodeled clinical content produce `indeterminate`. |
+| `structural` | The supplied representation, with exact values, array order, authored text, IDs, and metadata. For a parsed batch it selects `fhirNext`; for a parsed single result it selects `fhir`, excluding parser diagnostics. |
+| `permissive` | Structural legacy change detection: normalizes absent/undefined and empty optional arrays, ignores dosage-row and dose-entry IDs, and compares event/weekday/clock arrays as multisets. Duplicate counts, row/phase order, null, and nested metadata IDs remain significant. |
+| `custom` | Clinical comparison with explicit `policy` overrides. |
+
+A clinical difference is established independently of incidental wording or
+generated names. Phases, predecessor dependencies, choices, shared allowances,
+independent tracks, relative boundaries, route/site/allocation, quantities,
+PRN conditions, maxima, and material advice remain significant. Registered
+mass or volume conversions do not infer product strength, and calendar months
+are not assumed to have a fixed number of days. An ambiguous correspondence or
+unpaired supplemental text is `indeterminate`, rather than a claim of equality.
+
+The `policy` options are `units` (`registered` or `exact`),
+`missingUnits`/`unknownUnits` (`indeterminate` or `exact`),
+`unknownContent` (`indeterminate`, `exact`, or `ignore`),
+`ordering` (`clinical`, `preserve`, or `multiset`),
+`narrative` (`clinical`, `preserve`, or `ignore`),
+`generatedIds` (`ignore` or `preserve`), and
+`emptyValues` (`absent` or `preserve`). Use exact or ignored unknown content
+only when the caller has established that policy for its use case. Ordering
+options never erase phase order, instruction order, or relationship bindings.
+Structural modes compare the supplied data shape; unit and unknown-content
+interpretation belong to Clinical/Custom. The `emptyValues` switch applies to
+Structural/Permissive; clinical import already normalizes absent optional
+collections.
+
+For example, `{ mode: "custom", policy: { units: "exact",
+narrative: "preserve" } }` preserves authored quantity units and full SIG text.
+`primaryLocale`, `otherLocale`, and `pairedText` can establish confirmed
+supplemental wording associations using the same paths as multilingual
+composition. A `resolveAnchor(boundary, side)` callback can return a shared
+identity for an otherwise unresolved external anchor; retained displacement
+still has to agree. It supplies context, not a guessed date or a schedule.
+
 ### R5 clocks alongside event-based timing
 
 For mixed schedules such as `1 tab with meals and @ 10:00`, the R5
