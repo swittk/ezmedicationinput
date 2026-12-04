@@ -538,7 +538,7 @@ export function appendLongAdministrationTiming(
   }
   if (timing.eventWindow) parts.push(timing.eventWindow);
   if (timing.clockWindow) parts.push(timing.clockWindow);
-  for (const activity of timing.activities) parts.push(activity);
+  if (!richTiming) for (const activity of timing.activities) parts.push(activity);
   if (timing.calendarEvents) parts.push(timing.calendarEvents);
   if (timing.dayOfWeek) parts.push(timing.dayOfWeek);
   if (timing.dayOfMonth) parts.push(timing.dayOfMonth);
@@ -563,6 +563,9 @@ export function richGraphAdministrationTail(
   const actionHasSite = !canonicalSiteOwnsPrimaryPhrase(clause) &&
     action.args.some((arg) => arg.role === AdviceArgumentRole.Site);
   if (parts.site && !actionHasSite) result.push(parts.site);
+  // Finish this administration's regimen/site before an event's own wording,
+  // so the cadence cannot be read as modifying the preparatory activity.
+  for (const activity of timing.activities) result.push(activity);
   return result;
 }
 

@@ -44,6 +44,7 @@ import {
 } from "./types";
 import { type ActionDefinition, SNOMED_SYSTEM, codingFromSite } from "./instruction-action-parser";
 import { resolveBodySitePhrase } from "./body-site-grammar";
+import { localizedInstructionConceptText } from "./instruction-concept-terminology";
 
 export function frameActionDefinition(
   frame: AdviceFrame,
@@ -507,6 +508,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
     schedule?.offsetMax !== undefined;
   const hasClocks = Boolean(schedule?.timeOfDay?.length);
   const hasCourseDuration = schedule?.duration !== undefined || schedule?.durationMax !== undefined;
+  const hasActivities = Boolean(schedule?.activityTiming?.length);
   const ownsClocks = clause.sourceHasStructuredClocks === true;
   // A saved false means the graph event was independent. Native clauses
   // without source evidence keep their existing schedule-owned interpretation.
@@ -516,10 +518,25 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   const ownsSite = Boolean(site) || clause.sourceHasStructuredSite === true;
   // Both callers have already selected the source primary. A simultaneous
   // method edit cannot revoke its current schedule/site ownership.
-  if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !hasCourseDuration && !ownsSite) return frame;
+  if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !hasCourseDuration && !hasActivities && !ownsSite) return frame;
   const args: AdviceArgument[] = [];
   let changed = false, removedFrameTime = false, retainedFrameTime = false, removedFrameDuration = false;
   for (const arg of frame.args) {
+    // The current schedule can own the identical registered activity phrase.
+    // Require complete text, relation, coding and selected locale wording;
+    // an independent or opaque activity keeps its original graph realization.
+    if (arg.role === AdviceArgumentRole.Activity && arg.coding?.code && !arg.quantity &&
+        schedule?.activityTiming?.some(timing =>
+          timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined &&
+          timing.relation === (arg.relation ?? frame.relation) && timing.activity.text.trim() === arg.text.trim() &&
+          timing.activity.coding?.code === arg.coding?.code &&
+          timing.activity.coding?.system === arg.coding?.system && timing.activity.coding?.version === arg.coding?.version &&
+          Object.keys(arg.i18n ?? {}).every(locale => arg.i18n![locale] === localizedInstructionConceptText(timing.activity, locale) ||
+            arg.i18n![locale] === timing.activity.text))) {
+      changed = true;
+      if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) removedFrameTime = true;
+      continue;
+    }
     // The canonical course renders the same selected duration once. Match all
     // quantity endpoints, units and comparators; a different local duration
     // remains an independent action argument.

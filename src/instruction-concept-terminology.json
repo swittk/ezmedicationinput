@@ -572,6 +572,33 @@
       ]
     },
     {
+      "code": "different-eye-drop-administration",
+      "role": "activity",
+      "display": "different eye drops",
+      "i18n": {
+        "th": "การหยอดยาตาต่างชนิด"
+      },
+      "aliases": [
+        "different eye drops",
+        "การหยอดยาตาต่างชนิด"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "eye drops",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "225698005",
+            "display": "Instillation of eye drops to eye"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "different types"
+        }
+      ]
+    },
+    {
       "code": "eye_drop_administration",
       "coding": {"system": "http://snomed.info/sct", "code": "225698005", "display": "Instillation of eye drops to eye"},
       "role": "activity",
@@ -619,6 +646,26 @@
         "sex",
         "มีเพศสัมพันธ์",
         "เพศสัมพันธ์"
+      ]
+    },
+    {
+      "code": "cleaning",
+      "role": "activity",
+      "display": "cleaning",
+      "i18n": {
+        "th": "การทำความสะอาด"
+      },
+      "aliases": [
+        "cleaning",
+        "cleansing",
+        "การทำความสะอาด"
+      ],
+      "externalCodings": [
+        {
+          "system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl",
+          "code": "C65076",
+          "display": "Clean"
+        }
       ]
     },
     {

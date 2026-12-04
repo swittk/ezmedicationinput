@@ -16061,9 +16061,16 @@ describe("preparation ownership across sentence boundaries", () => {
       expect(application?.args.some(argument => argument.text.includes("consult"))).toBe(false);
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text.toLowerCase()).toContain(fixture.activity);
-        expect(text.match(/perineal wound/gu)).toHaveLength(1);
-        expect(text.toLowerCase().match(/cleaning/gu)).toHaveLength(1);
+        const activity = locale === "en" || fixture.activity !== "cleaning" ? fixture.activity : "การทำความสะอาด";
+        const site = locale === "en" ? "perineal wound" : "แผลฝีเย็บ";
+        const frequency = locale === "en" ? "twice daily" : "วันละ 2 ครั้ง";
+        // Placement is a separate oracle from occurrence counts: the cadence
+        // and target belong to Apply, before the preparation's own wording.
+        expect(text.toLowerCase().indexOf(activity)).toBeGreaterThan(text.indexOf(frequency));
+        expect(text.toLowerCase().indexOf(activity)).toBeGreaterThan(text.indexOf(site));
+        expect(text.toLowerCase()).toContain(activity);
+        expect(text.split(site)).toHaveLength(2);
+        expect(text.toLowerCase().split(activity)).toHaveLength(2);
         if (locale === "en") {
           expect(text.match(/twice daily/gu)).toHaveLength(1);
           expect(text.match(/thinly|thin layer/gu)).toHaveLength(1);

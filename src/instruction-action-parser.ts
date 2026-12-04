@@ -2332,7 +2332,18 @@ function trailingTimeArgument(
 }
 
 const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
-  const time = trailingTimeArgument(c.parts, c.argumentStart, c.segmentEnd, c.input, c.options);
+  let time = trailingTimeArgument(c.parts, c.argumentStart, c.segmentEnd, c.input, c.options);
+  if (!time && c.relIndex >= c.argumentStart && c.duration?.quantity && c.duration.span &&
+      (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After)) {
+    const bounds = semanticArgumentBounds(c.parts, c.relIndex + 1, c.relationTargetEnd);
+    const first = c.parts[bounds.start], last = c.parts[bounds.endExclusive - 1];
+    const text = sourceFor(c.parts, bounds.start, bounds.endExclusive, c.input);
+    // A complete measured relative time belongs to this procedure's Time
+    // daughter. Exact caller nominals still precede the shared duration grammar.
+    if (first && last && !resolveMedicationInstructionConcept(text, c.options) &&
+        c.duration.span.start === c.offset + first.sourceStart && c.duration.span.end === c.offset + last.sourceEnd)
+      time = { start: bounds.start, argument: { ...c.duration, role: AdviceArgumentRole.Time, relation: c.relation } };
+  }
   const timeRelation = time && c.relIndex >= c.argumentStart && c.relIndex < time.start &&
     relationHasGrammarFeature(c.relation, "timeComplement") &&
     c.parts.slice(c.relIndex + 1, time.start).every(part => EVENT_ARTICLE_TOKENS.has(key(part)));
@@ -2341,7 +2352,7 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     objectEnd > c.argumentStart
       ? argumentFromParts(c.parts, c.argumentStart, objectEnd, c.input, AdviceArgumentRole.Object, c.options)
       : undefined,
-    timeRelation ? { ...time.argument, relation: c.relation } : time?.argument
+    time && timeRelation ? { ...time.argument, relation: c.relation } : time?.argument
   ) };
 };
 

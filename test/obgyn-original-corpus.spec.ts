@@ -81,3 +81,55 @@ describe("known registered clinical condition wording", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+// Exact owner-reported preparation siblings; quantities and action ownership
+// are independently asserted beside natural target-language wording.
+describe("known registered preparation and device wording", () => {
+  it.each([
+    { source: "1 drop OU bid; wait 5 minutes between different eye drops", frequency: 2,
+      en: "Wait 5 minutes between different eye drops", th: "รอ 5 นาที ระหว่างการหยอดยาตาต่างชนิด", action: "wait" },
+    { source: "1 drop OU qid; remove contact lenses before use and reinsert after 15 minutes", frequency: 4,
+      en: "Remove contact lenses before use and reinsert after 15 minutes", th: "เอาคอนแทคเลนส์ออกก่อนใช้", action: "reinsert" }
+  ])("localizes complete known concepts with their original typed measures: $source", fixture => {
+    const parsed = parseSig(fixture.source), original = JSON.stringify(parsed);
+    const seen = new Map<string, string>();
+    for (const view of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(view), course = importCanonicalCourse(view);
+      const administrations = course.stages.flatMap(stage => stage.administrations);
+      expect(administrations).toHaveLength(1);
+      const row = administrations[0];
+      expect(row.amounts).toHaveLength(1);
+      expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(row.targetCount).toBe(2);
+      expect(row.doseAllocation).toBe("per-target");
+      expect(row.schedule?.recurrence).toMatchObject({ frequency: fixture.frequency, period: 1, periodUnit: "d" });
+      const actions = row.syntax?.instructionGraph?.actions ?? [];
+      const selected = actions.find(action => action.predicate.lemma === fixture.action);
+      expect(selected).toBeDefined();
+      if (fixture.action === "wait") {
+        expect(selected?.args).toContainEqual(expect.objectContaining({ role: "duration", quantity: { value: 5, unit: "min" } }));
+        expect(selected?.args).toContainEqual(expect.objectContaining({ role: "activity", conceptId: "different-eye-drop-administration" }));
+      } else {
+        expect(selected?.args).toContainEqual(expect.objectContaining({ role: "time", relation: "after", quantity: { value: 15, unit: "min" } }));
+        expect(selected?.args.some(argument => argument.role === "duration")).toBe(false);
+        expect(actions.find(action => action.predicate.lemma === "remove")?.args).toContainEqual(
+          expect.objectContaining({ role: "activity", conceptId: "use", relation: "before" }));
+      }
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(view, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(fixture[locale]);
+        if (locale === "th") {
+          expect(text).not.toMatch(/different|eye drops|contact lenses|use|reinsert|minutes/iu);
+          if (fixture.action === "reinsert") expect(text).toMatch(/ใส่กลับ\s*หลัง\s*15\s*นาที/u);
+        } else if (fixture.action === "reinsert") expect(text).not.toContain("reinsert for");
+        if (seen.has(locale)) expect(text).toBe(seen.get(locale));
+        else seen.set(locale, text);
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(view)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

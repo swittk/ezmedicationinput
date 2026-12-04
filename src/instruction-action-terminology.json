@@ -1132,6 +1132,39 @@
       "procedural": true
     },
     {
+      "code": "reinsert",
+      "argumentParser": "object-time",
+      "realizer": "object-time",
+      "semanticClass": "manipulate",
+      "display": "Reinsert",
+      "i18n": {
+        "th": "ใส่กลับ"
+      },
+      "aliases": [
+        "reinsert",
+        "ใส่กลับ"
+      ],
+      "procedural": true,
+      "semanticComponents": [
+        {
+          "role": "operation",
+          "coding": {
+            "system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl",
+            "code": "C47886",
+            "display": "Repeat"
+          }
+        },
+        {
+          "role": "technique",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "738993004",
+            "display": "Insert"
+          }
+        }
+      ]
+    },
+    {
       "code": "replace",
       "coding": {"system": "http://snomed.info/sct", "code": "282089006", "display": "Replacement - action"},
       "semanticClass": "manipulate",

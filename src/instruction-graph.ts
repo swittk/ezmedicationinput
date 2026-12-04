@@ -2425,7 +2425,8 @@ function sameTimeConstraint(left: AdviceArgument, right: AdviceArgument, inherit
 
 function realizeAction(
   frame: AdviceFrame, locale: string, roundtripSafe = false,
-  coverage?: { singleScheduledEvent: boolean }, clause?: CanonicalSigClause, useAdviceWording = true
+  coverage?: { singleScheduledEvent: boolean }, clause?: CanonicalSigClause, useAdviceWording = true,
+  trailingPreparations?: string[]
 ): string {
   const registeredWording = useAdviceWording && hasRegisteredAdviceWording(locale);
   const advice = useAdviceWording ? getAdviceLocaleAdapter(locale) : getDefaultAdviceLocaleAdapter(locale);
@@ -2606,7 +2607,13 @@ function realizeAction(
         localizeAdviceRelation(adjunct.relation!, locale) ?? adjunct.relation, value
       ]);
       if (!temporalPhrase) continue;
-      temporalPhrases.push(temporalPhrase);
+      // A primary administration's regimen and site must precede a separate
+      // preparation, so its cadence cannot appear to modify that preparation.
+      // This output partition leaves the typed graph and provider wording intact.
+      if (trailingPreparations && !registeredWording && adjunct.role === AdviceArgumentRole.Activity &&
+          !adjunct.quantity && (adjunct.relation === AdviceRelation.Before || adjunct.relation === AdviceRelation.After))
+        trailingPreparations.push(temporalPhrase);
+      else temporalPhrases.push(temporalPhrase);
       if (coverage && clause && timeArgumentCoversSingleScheduledEvent(frame, adjunct, clause))
         coverage.singleScheduledEvent = true;
     }
@@ -2676,7 +2683,8 @@ export function realizeRichPrimaryWithCanonicalDose(
   options?: Pick<ParseOptions, "instructionActionMap" | "realizationMode">,
   coverage?: { singleScheduledEvent: boolean },
   amountOwner: PrimaryDoseAmountOwner | null | undefined =
-    clause.instructionGraph ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) : undefined
+    clause.instructionGraph ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) : undefined,
+  trailingPreparations?: string[]
 ): string {
   const sourceFrame = frame;
   const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
@@ -2725,11 +2733,11 @@ export function realizeRichPrimaryWithCanonicalDose(
   const dose = clause.dose;
   if (!dose || frame.args.some(arg =>
     arg.role === AdviceArgumentRole.Amount && arg.quantity) ||
-    (dose.value === undefined && !dose.range)) return realizeAction(frame, locale, false, coverage, clause);
+    (dose.value === undefined && !dose.range)) return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations);
   // A preceding preparation already supplies the unchanged amount. Add the
   // live dose only when no independently rendered owner still supplies it.
   if (amountOwner && amountOwner.action !== sourceFrame)
-    return realizeAction(frame, locale, false, coverage, clause);
+    return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations);
   const { value, range, unit, comparator } = dose;
   return realizeAction({
     ...frame, sourceText: "",
@@ -2737,7 +2745,7 @@ export function realizeRichPrimaryWithCanonicalDose(
       role: AdviceArgumentRole.Amount,
       text: "", quantity: { value, range, unit, comparator }
     }, ...frame.args.filter(arg => arg.role !== AdviceArgumentRole.Amount)]
-  }, locale, false, coverage, clause);
+  }, locale, false, coverage, clause, true, trailingPreparations);
 }
 
 function conditionRelationBody(text: string, kind: AdviceRelation): string | undefined {

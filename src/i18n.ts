@@ -1654,8 +1654,14 @@ function formatSiteThai(
         ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
         : translateSpatialSiteThai(undefined, clause.site?.spatialRelation))
       : undefined;
+  // A complete registered instruction Site may be composite, without one
+  // anatomy code. Explicit wording and typed anatomy keep their precedence.
+  const registeredSite = text && !clause.site?.coding && !clause.site?.spatialRelation
+    ? resolveMedicationInstructionConcept(text) : undefined;
+  const registeredSiteTranslation = registeredSite?.role === AdviceArgumentRole.Site
+    ? localizedValue(registeredSite.i18n, "th") : undefined;
   let translated = perTarget ?? selectedTranslation ?? structuralTranslation ??
-    resolvedSite?.siteI18n?.th ?? (text
+    resolvedSite?.siteI18n?.th ?? registeredSiteTranslation ?? (text
       ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
       : translateSpatialSiteThai(undefined, clause.site?.spatialRelation)) ?? codingCode;
   if (!translated && clause.site?.spatialRelation) {
@@ -2447,8 +2453,9 @@ function formatLongThai(
     ? { singleScheduledEvent: false } : undefined;
   const amountOwner = richPrimaryGraphAction && clause.instructionGraph
     ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) ?? null : undefined;
+  const richPrimaryPreparations: string[] | undefined = options?.realizationMode === "roundtrip" ? undefined : [];
   const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner)
+    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   const prnCanAttachToVerb = segments.length === 0;
@@ -2495,7 +2502,7 @@ function formatLongThai(
       })
     : [];
   const richGraphAdministrationText = richPrimaryGraphText
-    ? [richPrimaryGraphText, ...graphRegimenTail].filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
+    ? [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? [])].filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
     : undefined;
   const roundTrip = options?.realizationMode === "roundtrip";
   const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =

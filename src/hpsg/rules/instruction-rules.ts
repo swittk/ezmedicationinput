@@ -1015,7 +1015,27 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
     ? { text: activity.display, i18n: activity.i18n, coding: activity.coding }
     : { text: eventText };
   const range = rangeFromTokens(tokens);
-  if (!range || preparedUseOwnsActivity(context, range.start, range.end) ||
+  if (!range) return undefined;
+  const frames = getProceduralFrames(context);
+  // A selected complete Activity keeps its object and modifiers. A registered
+  // prefix cannot donate the rest of that nominal to the medication's site.
+  if (frames.some(frame => frame.args.some(argument => {
+    if (argument.role !== AdviceArgumentRole.Activity) return false;
+    const owned = actionArgumentSpan(context.state.input, frame, argument);
+    return owned && range.start <= owned.start && owned.start < range.end && range.end < owned.end;
+  }))) return undefined;
+  // A bare fronted event is still an instruction fragment until a local
+  // administration owns it. Planner prefix probes must not manufacture a
+  // separate Take before the following procedural head has arrived.
+  const localAdministration = frames.some(frame => {
+    const definition = frameActionDefinition(frame, context.options);
+    if (!definition || definition.procedural && !definition.primaryAdministrationHead) return false;
+    const gap = frame.span.end <= range.start ? context.state.input.slice(frame.span.end, range.start)
+      : frame.span.start >= range.end ? context.state.input.slice(range.end, frame.span.start) : "";
+    return !/[.!?;]/u.test(gap);
+  });
+  if (!localAdministration && !hasPrecedingMedicationAmount(context, start)) return undefined;
+  if (preparedUseOwnsActivity(context, range.start, range.end) ||
       sourceRangeAttachmentClass(context, range.start, range.end) !== "administration" ||
       followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
     return undefined;
@@ -1510,10 +1530,16 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const qualifiedNominal = context.options?.instructionConceptMap && qualifiedEventAdviceAt(context, bodyStart);
     const providerNominal = qualifiedNominal?.start === bodyStart && qualifiedNominal.end === cursor
       ? parseTypedConceptInstruction(text, range, "take", context, bodyStart + 1) : undefined;
-    const adviceInstructions = boundedTemporalNominal ? [{ text }] : completeInstructions ?? (selectedInstruction
+    const relativeActivity = !selectedInstruction &&
+      (bodyRelation === AdviceRelation.Before || bodyRelation === AdviceRelation.After) &&
+      activityEventNominalAt(context, bodyStart + 1)?.end === cursor;
+    // The activity's temporal governor does not license an omitted Take.
+    // A complete schedule was admitted above; this remaining fragment keeps
+    // its source so the following procedural action can own it.
+    const adviceInstructions = boundedTemporalNominal || relativeActivity ? [{ text }] : completeInstructions ?? (selectedInstruction
       ? [selectedInstruction] : providerNominal ? [providerNominal] : parseInstructionCandidates(text, range));
     const hasCodedAdvice = adviceInstructions.some((instruction) => Boolean(instruction.coding?.code));
-    const typedInstruction = boundedTemporalNominal || hasCodedAdvice || selectedInstruction
+    const typedInstruction = boundedTemporalNominal || relativeActivity || hasCodedAdvice || selectedInstruction
       ? undefined
       : parseTypedConceptInstruction(text, range, predicate, context);
     const instructions = typedInstruction ? [typedInstruction] : adviceInstructions;
