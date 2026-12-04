@@ -430,9 +430,10 @@ function isFrontedEvidence(clause: CanonicalSigClause, category: 'schedule' | 'p
   return Boolean(adjunct && head && adjunct.end <= head.start);
 }
 
-function isTrailingEvidence(clause: CanonicalSigClause, category: 'schedule' | 'prn'): boolean {
+function isTrailingEvidence(clause: CanonicalSigClause, category: 'schedule' | 'prn' | 'condition'): boolean {
   const adjunct = evidenceBounds(clause, category);
-  const dose = evidenceBounds(clause, 'dose');
+  const dose = evidenceBounds(clause, 'dose') ??
+    (category === 'condition' ? evidenceBounds(clause, 'schedule') : undefined);
   return Boolean(adjunct && dose && adjunct.start >= dose.end);
 }
 
@@ -2086,8 +2087,9 @@ function scopeFrontedMedicationCondition(
   if (!clinical?.condition || clinical.conditionTarget ||
       relation.kind !== 'coordination' ||
       relation.semanticLicense !== 'dose-continuation' && relation.semanticLicense !== 'target-transition' &&
-      relation.semanticLicense !== 'event-timing-ellipsis' ||
-      hasEvidence(recipient, 'method') || !isFrontedEvidence(donor, 'condition')) return false;
+      relation.semanticLicense !== 'event-timing-ellipsis' && relation.semanticLicense !== 'additive-timing' ||
+      hasEvidence(recipient, 'method') && relation.semanticLicense !== 'additive-timing' ||
+      !isFrontedEvidence(donor, 'condition')) return false;
   const target = recipient.clinicalAdjuncts ?? (recipient.clinicalAdjuncts = {});
   composeMedicationCondition(target, clinical.condition, Boolean(clinical.calendarDayCondition &&
     equalStructuredValues(clinical.calendarDayCondition, clinical.condition)));
@@ -2425,7 +2427,7 @@ export function applyCoordinatedCadenceScopes(
       (eventEllipsis || selected.semantic.construction.operation === 'share-trailing-adjuncts' ||
        scheduleMerge.fields.length > 0 || copyPrn);
     const copyCondition = Boolean(clinicalSharing && positiveGuard &&
-      !targetClinical?.condition);
+      isTrailingEvidence(donorClause, 'condition') && !targetClinical?.condition);
     const copyExcludedWeekdays = Boolean(clinicalSharing &&
       donorClinical?.excludedWeekdays?.length &&
       scheduleMerge.fields.indexOf('dayOfWeek') >= 0);

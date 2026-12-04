@@ -1118,17 +1118,33 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   };
   const probeEnd = (rightIndex: number, broad = false) =>
     probeBoundary(rightIndex, broad)?.start ?? input.length;
+  // The registered marker admits a bounded chart probe; the selected typed
+  // condition and its source ranges still have to prove the fronted scope.
+  const hasFrontedGuardLead = (from: number, to: number): boolean => {
+    const source = input.slice(from, to);
+    const lead = medicationGuardLeadLexeme(source, false, guardLexicon);
+    return Boolean(lead && /^[\s,]*$/u.test(source.slice(0, lead.start)));
+  };
+  const hasFrontedCondition = (full: ProbeSummary, comma: number): boolean => {
+    const clinical = full.clause.clinicalAdjuncts;
+    return Boolean(clinical?.condition && !clinical.conditionTarget &&
+      clinical.localRanges?.some(range => full.start + range.end <= comma));
+  };
   // A fronted onset and its selected dose/adjustment are one right daughter.
   // Reuse this bounded chart proof for explicit sequence and punctuation seams.
   const frontedAdministrationEnd = (
-    rightStart: number, end: number, nextBoundary: BoundarySite | undefined, requireContinuation: boolean
+    rightStart: number, end: number, nextBoundary: BoundarySite | undefined, requireContinuation: boolean,
+    allowEventTimingEllipsis = false
   ): number => {
     if (!nextBoundary) return end;
     const adjustmentBoundary = nextBoundary.kind === 'sequence' &&
       phaseAdjustmentAt(tokens, nextBoundary.rightIndex);
     if (nextBoundary.kind !== 'comma' && !adjustmentBoundary) return end;
     const prefix = evidence.probe(rightStart, end);
-    if (prefix.hasHead || prefix.hasDose || !(prefix.prn || prefix.hasSchedule ||
+    if (prefix.hasHead || prefix.hasDose) return end;
+    const guardLead = allowEventTimingEllipsis && !prefix.prn && !prefix.hasSchedule &&
+      hasFrontedGuardLead(rightStart, end);
+    if (!(prefix.prn || prefix.hasSchedule || guardLead ||
         prefix.clause.schedule?.treatmentStartOffsetDays !== undefined || prefix.clause.schedule?.phaseStartReference)) return end;
     // Only a selected relative onset governs a following adjustment. A complete
     // event/course daughter before THEN keeps its own bound and cannot borrow
@@ -1138,8 +1154,13 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         !prefix.clause.schedule?.phaseStartReference) return end;
     const administrationEnd = probeEnd(nextBoundary.rightIndex);
     const full = evidence.probe(rightStart, administrationEnd);
-    return full.complete && full.hasDose &&
-      (!(requireContinuation || adjustmentBoundary) || prefix.prn || full.clause.regimenAdjustment ||
+    // A fronted PRN or typed condition can qualify an omitted event dose
+    // without changing one into the other.
+    const guarded = prefix.prn || guardLead && hasFrontedCondition(full, end);
+    const timedEllipsis = allowEventTimingEllipsis && guarded && !full.hasDose && !full.method &&
+      full.hasOffset && Boolean(full.clause.schedule?.when?.length);
+    return full.complete && (full.hasDose || timedEllipsis) &&
+      (!(requireContinuation || adjustmentBoundary) || guarded || full.clause.regimenAdjustment ||
         hasContinuingRelativePhase(full.clause, full.relativeAdministrationInterval)) ? administrationEnd : end;
   };
   const hasUnit = (a: number, b: number) => tokens.some((t, i) => i >= a && t.sourceStart < b && Boolean(normalizeUnit(lexeme(t), options)));
@@ -1388,7 +1409,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           }
         }
         if (site.kind === 'sequence' || site.kind === 'comma' || site.kind === 'coordination')
-          end = frontedAdministrationEnd(rightStart, end, nextBoundary, site.kind !== 'sequence');
+          end = frontedAdministrationEnd(rightStart, end, nextBoundary, site.kind !== 'sequence',
+            site.kind === 'coordination' && semanticConnectorKind(site) === 'conjunction');
         // A prepared dose and its following administration form one right
         // daughter. The ordinary short probe stops at their internal connector;
         // extend by that one constituent only when selected HPSG ownership
@@ -1513,9 +1535,13 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           // independent administration before this comma. The prefix probe is
           // shared with the grammatical proposals above.
           const prefix = evidence.probe(start, site.start);
-          const fronted = inheritedAdministration && !prefix.hasHead && !prefix.hasDose && prefix.hasSchedule
-            ? evidence.probe(start, end) : undefined;
-          if (fronted?.complete && fronted.hasDose) {
+          const guardLead = inheritedAdministration && !prefix.hasHead && !prefix.hasDose &&
+            !prefix.prn && !prefix.hasSchedule && hasFrontedGuardLead(start, site.start);
+          const fronted = inheritedAdministration && !prefix.hasHead && !prefix.hasDose &&
+            (prefix.hasSchedule || prefix.prn || guardLead) ? evidence.probe(start, end) : undefined;
+          const guarded = prefix.prn || Boolean(guardLead && fronted && hasFrontedCondition(fronted, site.start));
+          if (fronted?.complete && (!guardLead || guarded) &&
+              (fronted.hasDose || guarded && fronted.hasOffset && Boolean(fronted.clause.schedule?.when?.length))) {
             proposals.push(keep('regimen.fronted-adjunct', 850, 'whole.completeWithFrontedAdjunct', true));
           } else if (prefix.complete && prefix.clause.route && !prefix.hasHead && !prefix.hasSchedule && !prefix.prn) {
             proposals.push(keep('structure.route-complement', 500, 'left.typed-route-only', true));

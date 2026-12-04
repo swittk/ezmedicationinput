@@ -4787,3 +4787,96 @@ describe("phase dependencies and shared allowances in standalone and course prev
     }
   });
 });
+
+describe("shared guard and explicit onset ownership", () => {
+  it.each([true, false])("keeps a fronted guard on the original and repeated application: %s", guarded => {
+    const source = (guarded ? "Only if the skin is intact, " : "") +
+      "apply 1 g to the left knee at 08:00 and reapply 30 minutes after bathing";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts[0].quantity)).toMatchObject([
+        { value: 1, unit: "g" }, { value: 1, unit: "g" }
+      ]);
+      for (const member of members) {
+        if (guarded) expect(member.predicate).toMatchObject({
+          kind: "state", name: "the skin is intact", expected: true
+        });
+        else expect(member.predicate).toBeUndefined();
+      }
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toContain("30 minutes after bathing");
+      expect(preview.match(/skin is intact/gu)?.length ?? 0).toBe(guarded ? 2 : 0);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each(["and, if nauseated,", "and if nauseated,", "and"])(
+    "keeps a daughter-fronted condition on the dinner dose: %s", connector => {
+      const parsed = parsePublicSig("Take 1 tablet 30 minutes before breakfast " + connector + " 15 minutes after dinner");
+      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(2);
+        expect(members.map(member => member.amounts[0].quantity)).toMatchObject([
+          { value: 1, unit: "tab" }, { value: 1, unit: "tab" }
+        ]);
+        expect(members[0].asNeeded).not.toBe(true);
+        expect(members[0].predicate).toBeUndefined();
+        expect(members[1].asNeeded === true).toBe(connector !== "and");
+        expect(members[0].schedule?.recurrence).toMatchObject({ anchors: ["ACM"], offset: 30 });
+        expect(members[1].schedule?.recurrence).toMatchObject({ anchors: ["PCV"], offset: 15 });
+        expect(formatSig(members[0], "long", { locale: "en" })).not.toContain("nauseated");
+        if (connector !== "and") expect(formatSig(members[1], "long", { locale: "en" })).toContain("nauseated");
+        expect(input).toEqual(before);
+      }
+    }
+  );
+
+  it.each([
+    ["and, only if nauseated,", ""], ["and only if nauseated,", ""],
+    ["and, only if nauseated,", "take 1 tablet "], ["and only if nauseated,", "take 1 tablet "]
+  ])("keeps a typed daughter condition distinct from PRN: %s %s", (connector, dose) => {
+    const parsed = parsePublicSig("Take 1 tablet 30 minutes before breakfast " + connector + " " + dose + "15 minutes after dinner");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts[0].quantity)).toMatchObject([
+        { value: 1, unit: "tab" }, { value: 1, unit: "tab" }
+      ]);
+      expect(members.every(member => member.asNeeded !== true)).toBe(true);
+      expect(members[0].predicate).toBeUndefined();
+      expect(members[1].predicate).toMatchObject({ kind: "state", name: "nauseated", expected: true });
+      expect(members[0].schedule?.recurrence).toMatchObject({ anchors: ["ACM"], offset: 30 });
+      expect(members[1].schedule?.recurrence).toMatchObject({ anchors: ["PCV"], offset: 15 });
+      expect(formatSig(members[0], "long", { locale: "en" })).not.toContain("nauseated");
+      expect(formatSig(members[1], "long", { locale: "en" })).toContain("only if nauseated");
+      expect(input).toEqual(before);
+    }
+  });
+
+  it.each([true, false])("preserves an authored month onset independently of a dated predecessor: %s", relative => {
+    const parsed = parsePublicSig("Take 1 tablet daily until 2026-12-20, then " +
+      (relative ? "in 1 month " : "") + "take 2 tablets daily for 3 days");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const next = course.stages[1], recurrence = next.administrations[0].schedule?.recurrence;
+      expect(next.administrations[0].amounts[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      if (relative) {
+        expect(next.start).toMatchObject({ anchor: "treatment-start", displacement: { value: 1, unit: "mo" } });
+        expect(recurrence?.calendarWindow).toBeUndefined();
+        expect(recurrence?.courseLength).toMatchObject({ value: 3 });
+      } else {
+        expect(recurrence?.calendarWindow).toEqual({ start: "2026-12-21", end: "2026-12-23" });
+      }
+      const query = { dosage: input, orderedAt: "2026-12-04T00:00:00Z", timeZone: "UTC", durationValue: 3, durationUnit: "d" as const };
+      expect(calculateTotalUnits({ ...query, from: "2026-12-21T00:00:00Z" }).totalUnits).toBe(relative ? 0 : 6);
+      expect(calculateTotalUnits({ ...query, from: "2027-01-04T00:00:00Z" }).totalUnits).toBe(relative ? 6 : 0);
+      expect(input).toEqual(before);
+    }
+  });
+});

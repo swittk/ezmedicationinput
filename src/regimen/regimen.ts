@@ -900,7 +900,7 @@ export function scopeSequentialPhaseSemantics(
         }
         continue;
       }
-      if (!schedule.boundsStart && !schedule.phaseStartReference &&
+      if (!states[index]?.relativePhaseStart && !schedule.boundsStart && !schedule.phaseStartReference &&
           schedule.treatmentStartOffsetDays === undefined && start) {
         schedule.boundsStart = start;
         fields.push('boundsStart');
