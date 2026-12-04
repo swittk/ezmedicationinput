@@ -275,7 +275,8 @@ describe("heterogeneous multi-dose regimens", () => {
       expect(item.fhir.additionalInstruction).toEqual([
         expect.objectContaining({ text: "do not take if low blood pressure" })
       ]);
-      expect(item.longText).toContain("Do not take if low blood pressure.");
+      expect(item.longText).toContain("unless low blood pressure.");
+      expect(item.longText.toLowerCase().split("low blood pressure")).toHaveLength(2);
       expect(getDosageCondition(item.fhir)).toMatchObject({ kind: "not", condition: { kind: "state", expected: true } });
       expect(item.meta.leftoverText).toBeUndefined();
     }
@@ -421,7 +422,8 @@ describe("heterogeneous multi-dose regimens", () => {
     );
     expect(result.count).toBe(3);
     for (const item of result.items) {
-      expect(item.longText).toContain("ห้ามรับประทานหากความดันโลหิตต่ำ.");
+      expect(item.longText).toContain("เว้นแต่ ความดันโลหิตต่ำ");
+      expect(item.longText.split("ความดันโลหิตต่ำ")).toHaveLength(2);
       expect(getDosageCondition(item.fhir)).toMatchObject({ kind: "not", condition: { kind: "state", expected: true } });
       expect(item.fhir.additionalInstruction).toEqual([
         expect.objectContaining({ text: "ห้ามรับประทานหากความดันโลหิตต่ำ" })
@@ -3170,7 +3172,8 @@ describe("round60 typed meaning and interchange ownership", () => {
       instructionActionMap: { abstain: { code: "withhold-administration", display: "Custom abstain" } }
     } : undefined;
     const result = parseSig("Take 1 tablet daily. If dizzy, omit the dose.", options);
-    const expected = { kind: "not", condition: { kind: "state", name: "dizzy", expected: true, text: "dizzy" } };
+    const expected = { kind: "not", condition: { kind: "state", name: "dizzy", expected: true, text: "dizzy",
+      finding: { system: "http://snomed.info/sct", code: "404640003", display: "Dizziness" } } };
     for (const course of [result.meta.canonical.course, courseFromR6(fresh(result.fhirNext)),
       courseFromR6(toDosageDetails(fresh(toFhirR5Dosages(result.fhirNext))))]) {
       const a = course.stages[0].administrations[0];
@@ -4877,6 +4880,76 @@ describe("shared guard and explicit onset ownership", () => {
       expect(calculateTotalUnits({ ...query, from: "2026-12-21T00:00:00Z" }).totalUnits).toBe(relative ? 0 : 6);
       expect(calculateTotalUnits({ ...query, from: "2027-01-04T00:00:00Z" }).totalUnits).toBe(relative ? 6 : 0);
       expect(input).toEqual(before);
+    }
+  });
+});
+
+describe("selected withholding occurrence realization", () => {
+  it.each([
+    { source: "1 tab po PC PRN constipation, take with plenty of water, do not take when having fever", kind: "state", needle: "fever", expected: 1, water: true },
+    { source: "1 tab po PC PRN constipation, do not take if you have a fever", kind: "state", needle: "fever", expected: 1 },
+    { source: "1 tab po daily, do not take if rash develops", kind: "state", needle: "rash develops", expected: 1 },
+    { source: "1 tab po daily, hold if systolic BP below 90", kind: "measurement", needle: "systolic", expected: 1 },
+    { source: "1 tab po daily, do not take on Sunday", kind: "calendar", needle: "sunday", expected: 1 },
+    { source: "1 tab po daily, do not take if fever; call clinic if fever", kind: "state", needle: "fever", expected: 2, callback: true }
+  ])("realizes one selected withholding occurrence: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source);
+    const inputs = [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)) as typeof parsed.fhir,
+      JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext];
+    for (const input of inputs) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      const administration = course.stages[0].administrations[0];
+      const en = formatSig(input, "long", { locale: "en" });
+      const th = formatSig(input, "long", { locale: "th" });
+      expect.soft(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(administration.text).toBe(fixture.source);
+      expect.soft(administration.syntax?.instructionGraph?.sourceText).toBe(fixture.source);
+      expect.soft(en.toLowerCase().split(fixture.needle).length - 1).toBe(fixture.expected);
+      expect.soft(en.toLowerCase()).not.toContain("do not take");
+      if (fixture.kind === "calendar") {
+        expect.soft(administration.excludedWeekdays).toEqual(["sun"]);
+        expect.soft(administration.schedule?.recurrence?.dayOfWeek).not.toContain("sun");
+      } else {
+        expect.soft(administration.predicate).toMatchObject({ kind: "not", condition: { kind: fixture.kind } });
+      }
+      if (fixture.needle === "fever") {
+        expect.soft(administration.predicate).toMatchObject({
+          kind: "not", condition: { kind: "state", name: "fever",
+            finding: { system: "http://snomed.info/sct", code: "386661006" } }
+        });
+        expect.soft(th).toContain("มีไข้");
+        expect.soft(th.toLowerCase()).not.toContain("fever");
+      }
+      if (fixture.water) {
+        expect.soft(en).toContain("Take with plenty of water.");
+        expect.soft(th).toContain("น้ำดื่มจำนวนมาก");
+        expect.soft(administration.additionalInstructions).toEqual(expect.arrayContaining([
+          expect.objectContaining({ text: "Take with plenty of water" }),
+          expect.objectContaining({ text: "do not take when having fever" })
+        ]));
+      }
+      if (fixture.callback) {
+        expect.soft(en.toLowerCase()).toContain("call clinic if fever");
+        expect.soft(administration.syntax?.instructionGraph?.actions).toHaveLength(2);
+      }
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    ["1 tab po daily, avoid driving if drowsy", "Avoid driving if drowsy."],
+    ["1 tab po daily, stop if rash develops", "stop if rash develops."]
+  ])("keeps an independent warning or stop action: %s", (source, expected) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)) as typeof parsed.fhir,
+      JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext]) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en" })).toContain(expected);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].predicate).toBeUndefined();
+      expect(JSON.stringify(input)).toBe(before);
     }
   });
 });

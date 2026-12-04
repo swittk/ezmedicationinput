@@ -2745,6 +2745,47 @@ function conditionRelationBody(text: string, kind: AdviceRelation): string | und
   return body || undefined;
 }
 
+/** A selected implicit medication-withholding action can be expressed by the
+ * current administration guard. Keep the graph and advice intact; only this
+ * exact action and its incoming condition occurrences share realization.
+ * Explicit targets and unrecognized qualifiers remain independently rendered. */
+function canonicalWithholdingOccurrence(
+  graph: CanonicalInstructionGraph, actionIndex: number, clause: CanonicalSigClause
+): CanonicalInstructionRelation[] | undefined {
+  const clinical = clause.clinicalAdjuncts;
+  if (!clinical || !clinical.condition && !clinical.excludedWeekdays?.length) return undefined;
+  const frame = graph.actions[actionIndex];
+  if (frame.modality !== undefined) return undefined;
+  const definition = instructionActionDefinitionForRealization(frame);
+  const prohibitedAdministration = frame.polarity === AdvicePolarity.Negate &&
+    (frame.predicate.semanticClass === "administration" || frame.predicate.semanticClass === "ingest") &&
+    (definition?.primaryAdministrationHead || definition?.definesDose && definition.administrationMethod);
+  if (!prohibitedAdministration && (frame.polarity === AdvicePolarity.Negate ||
+      frame.predicate.semanticClass !== "withhold-administration")) return undefined;
+  const incoming: CanonicalInstructionRelation[] = [];
+  for (const relation of graph.relations ?? []) {
+    // An independently ordered/dependent action still owns that relationship.
+    if (relation.fromActionIndex === actionIndex) return undefined;
+    if (relation.toActionIndex !== actionIndex) continue;
+    if (relation.fromActionIndex !== undefined) return undefined;
+    incoming.push(relation);
+  }
+  if (!frame.args.length && clinical.condition && incoming.length && incoming.every(relation => {
+    if (!relation.span || !relation.text || !relationHasGrammarFeature(relation.kind, "conditionScope")) return false;
+    const body = conditionRelationBody(relation.text, relation.kind);
+    return Boolean(body && primaryConditionOwnsSource(clinical.condition!,
+      normalizedInstructionSurface(body), relation.kind !== AdviceRelation.Unless));
+  })) return incoming;
+  // Complete normalized weekday daughters can share the existing exclusion.
+  // No text, object, dose or site is reinterpreted as a calendar/medication target.
+  const days = clinical.excludedWeekdays;
+  if (!incoming.length && days?.length && frame.args.length &&
+      frame.args.every(argument => argument.role === AdviceArgumentRole.Time &&
+        argument.normalized !== undefined && days.some(day => day === argument.normalized)) &&
+      days.every(day => frame.args.some(argument => argument.normalized === day))) return [];
+  return undefined;
+}
+
 /** A live guard subsumes retained graph wording only when every permitted
  * alternative still requires that condition; no graph reparse is needed. */
 function primaryConditionOwnsSource(
@@ -3397,6 +3438,18 @@ function realizeInstructionGraphInternal(
     // action. Resolve that one target even when the action is outside PRE.
     if (!inPosition && !(position === "pre" && primaryAction >= 0 &&
         sourceFrame === graph.actions[primaryAction] && options?.omitCanonicalAdministration)) continue;
+    const withholding = options?.omitCanonicalAdministration?.clinicalAdjuncts
+      ? canonicalWithholdingOccurrence(graph, actionIndex, options.omitCanonicalAdministration) : undefined;
+    if (withholding) {
+      coveredRanges?.push(sourceFrame.span);
+      coveredActions?.add(actionIndex);
+      representedActions?.add(actionIndex);
+      for (const relation of withholding) {
+        if (relation.span) coveredRanges?.push(relation.span);
+        if (preview) (coveredConditions ??= new Set()).add(relation);
+      }
+      continue;
+    }
     const frameSource = omittedSources.length ? normalizedInstructionSurface(sourceFrame.sourceText) : undefined;
     // A partial text overlap is not evidence that an independent action was
     // rendered. In particular, it cannot erase one half of a prohibition.
