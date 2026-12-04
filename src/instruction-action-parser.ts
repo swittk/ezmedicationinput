@@ -717,7 +717,7 @@ function argumentCoordinationMembers(parts: Lexeme[], start: number, endExclusiv
 
 /** A temporal governor can select a complete registered Activity nominal
  * without introducing an executable clock or an opaque connector Time. */
-function knownTemporalActivity(
+export function knownTemporalActivity(
   parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions
 ): AdviceArgument | undefined {
   if (start >= end) return undefined;
@@ -1801,8 +1801,19 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         }
         break;
       }
-      const times = timeArgumentsFromParts(parts, index, objectEnd, input, offset,
-        undefined, objectEnd, options, true, true);
+      // A registered administration reference can select a complete registered
+      // Time nominal without promoting that local time into the regimen.
+      const reference = index > argumentStart
+        ? resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, index), options)
+        : undefined;
+      const referenceTime = reference?.role === AdviceArgumentRole.Object && reference.localInstructionObject === true
+        ? internalArgument(canonicalTokenRange(parts, index, objectEnd),
+            trimSemanticText(sourceFor(parts, index, objectEnd, input)), options)
+        : undefined;
+      const times = referenceTime?.role === AdviceArgumentRole.Time
+        ? [{ ...referenceTime, span: rangeFor(parts, index, objectEnd, offset) }]
+        : timeArgumentsFromParts(parts, index, objectEnd, input, offset,
+            undefined, objectEnd, options, true, true);
       if (!times) continue;
       typedLocalTimes = times;
       objectEnd = index;
@@ -3832,6 +3843,9 @@ function actionTailIsRegimenModifier(
   if (!negatedAction && (governedComplement || definition?.semanticClass === "prepare" && definition.definesDose ||
       definitionCanRepresentPrimaryAdministration(definition)) && DURATION_LEAD_TOKENS.has(token)) {
     if (firstAdministrationTime) return false;
+    const object = index > argumentStart
+      ? resolveMedicationInstructionConcept(sourceFor(parts, argumentStart, index, input).trim(), options) : undefined;
+    if (object?.role === AdviceArgumentRole.Object && object.localInstructionObject) return false;
     const duration = durationNominalAt(parts, index)?.synsem.head.schedule;
     if (duration?.durationUnit && duration.durationUnit !== FhirPeriodUnit.Minute &&
         duration.durationUnit !== FhirPeriodUnit.Hour) return true;

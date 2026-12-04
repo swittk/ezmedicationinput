@@ -1661,6 +1661,8 @@ export interface MedicationInstructionActionInput
 }
 
 export interface MedicationInstructionConceptDefinition {
+  /** An instruction-owned Object retains its own temporal complements. */
+  localInstructionObject?: true;
   code: string;
   role: AdviceArgumentRole;
   /** The registered activity can itself close an instruction predicate. */
@@ -2216,6 +2218,13 @@ export interface CanonicalAdditionalInstructionExpr {
   evidence?: CanonicalEvidence[];
 }
 
+/** A procedural condition reuses the existing coded argument at its leaves.
+ * Boolean scope is distinct from medication administration eligibility. */
+export type CanonicalInstructionCondition =
+  | (AdviceArgument & { aspect?: "persists" | "worsens" })
+  | { operator: "all" | "any"; operands: CanonicalInstructionCondition[] }
+  | { operator: "not"; operands: [CanonicalInstructionCondition] };
+
 export interface CanonicalInstructionRelation {
   /** Retained wire annotations are source data, never relationship semantics. */
   sourceId?: string;
@@ -2227,7 +2236,9 @@ export interface CanonicalInstructionRelation {
   toActionIndex: number;
   text?: string;
   /** A complete registered predicate selected for this instruction scope. */
-  condition?: AdviceArgument;
+  condition?: CanonicalInstructionCondition;
+  /** Temporal adjunct of the complete predicate, separate from its action. */
+  conditionTiming?: AdviceArgument;
   span?: TextRange;
 }
 
@@ -2377,7 +2388,7 @@ export interface CanonicalSigClause {
   prn?: CanonicalPrnExpr;
   clinicalAdjuncts?: CanonicalClinicalAdjuncts;
   /** Closed HPSG condition ownership, projected into instruction-graph relations. */
-  instructionScopes?: Array<{ kind: AdviceRelation; span: TextRange; target: TextRange; condition?: AdviceArgument }>;
+  instructionScopes?: Array<{ kind: AdviceRelation; span: TextRange; target: TextRange; condition?: CanonicalInstructionCondition; conditionTiming?: AdviceArgument }>;
   patientInstruction?: string;
   /** Explicit wording supplied on the FHIR patientInstruction primitive. */
   patientInstructionI18n?: Record<string, string>;

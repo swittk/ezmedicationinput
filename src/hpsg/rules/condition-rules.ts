@@ -15,14 +15,14 @@ import {
   parseMedicationDateListAt
 } from "../../date-interpretation";
 import { resolveMedicationInstructionAction, medicationInstructionActionTypedWithholdingTarget, refineMedicationInstructionWithholdingSense } from "../../instruction-action-terminology";
-import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
-import { guardHasMeasurement, parseMedicationGuard, scopeMedicationGuardSign, type ParsedMedicationGuard } from "../constructions";
+import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { closedInstructionPredicate, guardHasMeasurement, parseMedicationGuard, scopeMedicationGuardSign, type ParsedMedicationGuard } from "../constructions";
 import {
   relationHasGrammarFeature,
   relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
+import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
@@ -1180,21 +1180,6 @@ function conditionTokens(
   );
 }
 
-/** Close a registered predicate within the already selected condition daughter. */
-function registeredInstructionPredicate(context: HpsgClauseContext, start: number, end: number) {
-  const { input } = context.state;
-  while (start < end && /\s/u.test(input[start])) start++;
-  while (end > start && /[\s,.;!?]/u.test(input[end - 1])) end--;
-  if (start >= end) return undefined;
-  const text = input.slice(start, end);
-  const concept = resolveMedicationInstructionConcept(text, context.options);
-  if (!concept?.conditionEvent && concept?.role !== AdviceArgumentRole.Condition) return undefined;
-  const argument = argumentFromConceptDefinition(concept, text);
-  argument.role = AdviceArgumentRole.Condition;
-  argument.span = { start, end };
-  return argument;
-}
-
 /** The selected guard already owns its complete Boolean predicate and any
  * independent-limit boundary; the condition consumer retains that extent. */
 function postfixConditionEnd(
@@ -1282,6 +1267,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       guard = parseMedicationGuard(context.state.input, context.tokens, undefined, context.options,
         { relation, start: lead.sourceStart, markerEnd });
     }
+    const countedAntecedent = selectedOwner ? countedAdviceAntecedentAt(context, start) : undefined;
+    if (countedAntecedent !== undefined) guard = undefined;
     const postfixOwner = selectedOwner && selectedOwner.span.end <= lead.sourceStart ? selectedOwner : undefined;
     let nextIndex = -1;
     for (let index = 0; !postfixOwner && index < frames.length; index++) {
@@ -1291,7 +1278,7 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // An activity inside the admitted predicate is not its consequent.
       if (guard && guard.start <= frame.span.start && frame.span.start < guard.end) continue;
       // A completed directive ends this conditional's target search.
-      if (hasConditionalAdviceBoundary(context, lead.sourceEnd, frame.span.start, guard?.end ?? lead.sourceEnd, start)) break;
+      if (hasConditionalAdviceBoundary(context, lead.sourceEnd, frame.span.start, countedAntecedent ?? guard?.end ?? lead.sourceEnd, start)) break;
       // Select the positive dose before procedural eligibility can skip it.
       // Its clinical condition cannot transfer to later counseling.
       if (targetHasClinicalCondition(context, start, frame, guard)) {
@@ -1304,7 +1291,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
     }
     if (nextIndex >= 0) {
-      const program = prefixProgram(context, nextIndex, frames, guard?.alternative?.start);
+      const program = countedAntecedent !== undefined ? conditionalAdviceProgramAt(context, start)!
+        : prefixProgram(context, nextIndex, frames, guard?.alternative?.start);
       const targetStart = program[0].span.start;
       const targetEnd = program[program.length - 1].span.end;
       const tokens = conditionTokens(context, lead.sourceStart, targetStart);
@@ -1317,7 +1305,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const condition: HpsgConditionFeature = {
         relation, text, fullText, sourceStart: lead.sourceStart, sourceEnd: conditionEnd,
         targetStart, targetEnd, safety, frames: program,
-        predicate: registeredInstructionPredicate(context, markerEnd, conditionEnd)
+        ...closedInstructionPredicate(context.state.input, context.tokens, markerEnd, conditionEnd,
+          medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(text)), context.options)
       };
       const withheld = withholdingAdjunct(context, condition, markerEnd, guard);
       return [lexicalSign({
@@ -1364,7 +1353,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const condition: HpsgConditionFeature = {
       relation, text, fullText, sourceStart: lead.sourceStart, sourceEnd,
       targetStart, targetEnd: previous.span.end, safety, frames: program,
-      predicate: registeredInstructionPredicate(context, markerEnd, sourceEnd)
+      ...closedInstructionPredicate(context.state.input, context.tokens, markerEnd, sourceEnd,
+          medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(text)), context.options)
     };
     const withheld = withholdingAdjunct(context, condition, markerEnd, guard);
     return [lexicalSign({

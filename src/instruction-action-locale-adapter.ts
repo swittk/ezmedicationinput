@@ -90,10 +90,15 @@ export interface InstructionActionLocaleAdapter {
   applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
   parseConditionPersistence(body: string): { body: string; persists: boolean };
   renderConditionBody(base: string, conditionForm: string | undefined, persists: boolean): string;
+  parseConditionWorsening?(body: string): string | undefined;
+  renderConditionWorsening?(body: string): string;
+  renderCountedAdviceSituation?(condition: AdviceArgument): string | undefined;
+  joinConditionOperands?(operator: "all" | "any" | "not", operands: string[]): string;
   joinConditionLead(lead: string, body: string): string;
   conditionalContinuation(text: string, imperative: boolean, precedingText?: string): string;
   postposedCondition(text: string, precedingText?: string): string;
-  sequenceSeparator(): string;
+  sequenceSeparator(sharedGuard?: boolean): string;
+  coordinatedAdviceSeparator?(moreSiblings?: boolean): string;
   continuationText(text: string, understood: boolean): string;
   withAuthoredDirections?(current: string, source: string): string;
   /** Return undefined to retain an explicit relation for an unrecognized Time. */
@@ -578,6 +583,8 @@ function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | un
 }
 
 function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
+  if (selected?.conceptId === "usual-regimen-time") return "at the usual time";
+  if (selected?.conceptId === "remembered-dose-time" && !relation) return time;
   if (!relation && selected?.conceptId === "after-first-administration" && (selected.quantity?.value !== undefined || selected.quantity?.range)) {
     const anchor = localizedValue(selected.i18n, locale);
     return anchor ? time + " " + anchor : selected.text || time;
@@ -775,6 +782,7 @@ function renderThaiRelationDuration(c: InstructionActionRealizationInput): strin
 }
 
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
+  if (selected?.conceptId === "usual-regimen-time") return "ตามเวลาปกติ";
   if (!relation && selected?.conceptId === "after-first-administration" && (selected.quantity?.value !== undefined || selected.quantity?.range)) {
     const anchor = localizedValue(selected.i18n, locale);
     return anchor ? anchor + thaiAsciiSeparated(time) : selected.text || time;
@@ -1096,6 +1104,27 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const normalized = lowerInitial(base);
     return persists ? `${normalized} persists` : normalized;
   },
+  parseConditionWorsening(body) {
+    return body.match(/^(.+?)\s+(?:worsens?|gets? worse)$/iu)?.[1].trim();
+  },
+  renderConditionWorsening(body) { return `${body} worsens`; },
+  renderCountedAdviceSituation(condition) {
+    const count=condition.quantity?.value;
+    if (count===undefined) return undefined;
+    const noun=condition.conceptId==="missed-contraceptive-pill" ? "contraceptive pill" :
+      condition.conceptId==="missed-hormone-tablet" ? "hormone tablet" :
+      condition.conceptId==="missed-medication-dose" ? "dose" : undefined;
+    if (!noun) return undefined;
+    const minimum=condition.quantity?.comparator===">=";
+    const consecutive=condition.components?.some(part=>part.role==="qualifier"&&part.text==="consecutive");
+    return "you miss "+(minimum?"at least ":"")+count+(consecutive?" consecutive ":" ")+noun+(count!==1||minimum?"s":"");
+  },
+  joinConditionOperands(operator, operands) {
+    if (operator === "not") return "not (" + operands[0] + ")";
+    const connector = operator === "all" ? " and " : " or ";
+    return operands.length > 2 ? operands.slice(0,-1).join(", ") + "," + connector + operands[operands.length-1]
+      : operands.join(connector);
+  },
   joinConditionLead(lead, body) { return `${lead} ${body}`.trim(); },
   conditionalContinuation(text) {
     const lowered = lowerInitial(text);
@@ -1103,7 +1132,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return `, ${scoped}`;
   },
   postposedCondition(text) { return ` ${text}`; },
-  sequenceSeparator() { return "; then "; },
+  sequenceSeparator(sharedGuard) { return sharedGuard ? ", then " : "; then "; },
+  coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? ", " : " and "; },
   continuationText(text, understood) { return understood ? lowerInitial(text) : text; }
 };
 
@@ -1257,6 +1287,25 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const body = conditionForm ?? base;
     return persists ? `ยัง${body}` : body;
   },
+  parseConditionWorsening(body) {
+    return body.match(/^(.+?)(?:มากขึ้น|แย่ลง)$/u)?.[1].trim();
+  },
+  renderConditionWorsening(body) { return body + "มากขึ้น"; },
+  renderCountedAdviceSituation(condition) {
+    const count=condition.quantity?.value;
+    if(count===undefined)return undefined;
+    const noun=condition.conceptId==="missed-contraceptive-pill" ? "ยาเม็ดคุมกำเนิด" :
+      condition.conceptId==="missed-hormone-tablet" ? "ยาเม็ดฮอร์โมน" :
+      condition.conceptId==="missed-medication-dose" ? "ยา" : undefined;
+    if(!noun)return undefined;
+    const consecutive=condition.components?.some(part=>part.role==="qualifier"&&part.text==="consecutive");
+    return "ลืม"+noun+(condition.quantity?.comparator===">="?"ตั้งแต่ ":" ")+count+
+      (condition.conceptId==="missed-medication-dose"?" ครั้ง":" เม็ด")+(consecutive?"ติดต่อกัน":"");
+  },
+  joinConditionOperands(operator, operands) {
+    return operator === "not" ? "ไม่ (" + operands[0] + ")"
+      : operands.join(operator === "all" ? " และ " : " หรือ ");
+  },
   joinConditionLead(lead, body) { return `${lead}${body}`.trim(); },
   conditionalContinuation(text, imperative, precedingText) {
     const continuation = `${imperative && !text.trim().startsWith("ให้") ? "ให้" : ""}${text}`;
@@ -1270,6 +1319,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       ? text : ` ${text}`;
   },
   sequenceSeparator() { return " จากนั้น"; },
+  coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? " " : " และ"; },
   continuationText(text) { return text; }
 };
 

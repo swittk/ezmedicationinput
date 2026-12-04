@@ -3,6 +3,7 @@ import type { CanonicalEvidence, CanonicalSigClause, CanonicalScheduleExpr, Pars
 import type { MedicationDateListMatch } from "../date-interpretation";
 import {
   AdviceArgument,
+  CanonicalInstructionCondition,
   AdviceFrame,
   AdviceRelation,
   CanonicalDoseRange,
@@ -184,7 +185,8 @@ export interface HpsgConditionFeature {
   relation: AdviceRelation;
   text: string;
   fullText: string;
-  predicate?: AdviceArgument;
+  predicate?: CanonicalInstructionCondition;
+  predicateTiming?: AdviceArgument;
   sourceStart: number;
   sourceEnd: number;
   targetStart: number;

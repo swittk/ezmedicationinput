@@ -75,6 +75,7 @@ import {
   AdviceRelation,
   CanonicalDoseExpr,
   CanonicalInstructionCoverage,
+  CanonicalInstructionCondition,
   CanonicalInstructionGraph,
   CanonicalInstructionRelation,
   CanonicalSigClause,
@@ -528,9 +529,18 @@ function buildInstructionRelations(
   actions: AdviceFrame[],
   opaqueSpans: CanonicalSourceSpan[],
   primary: CanonicalInstructionGraph["primaryAdministrationSpan"],
-  sourceOwners?: readonly TextRange[]
+  sourceOwners?: readonly TextRange[],
+  selectedGuards?: readonly CanonicalInstructionRelation[]
 ): CanonicalInstructionRelation[] {
   const relations: CanonicalInstructionRelation[] = [];
+  let countedPrograms: Map<number, CanonicalInstructionRelation> | undefined;
+  for (const guard of selectedGuards ?? []) {
+    const condition = guard.condition;
+    if (guard.fromActionIndex !== undefined || !guard.span || !condition ||
+        "operator" in condition || !condition.quantity ||
+        guard.span.end > actions[guard.toActionIndex]?.span.start) continue;
+    (countedPrograms ??= new Map()).set(guard.toActionIndex, guard);
+  }
   for (let index = 1; index < actions.length; index += 1) {
     const previous = actions[index - 1];
     const current = actions[index];
@@ -552,6 +562,15 @@ function buildInstructionRelations(
       if (hasSelectedSource && end <= start) continue;
       const source = end > start ? input.slice(start, end) : "";
       const trimmed = source.trim();
+      const beforeGuard = countedPrograms?.get(index - 1), afterGuard = countedPrograms?.get(index);
+      const sameCountedProgram = beforeGuard && afterGuard && beforeGuard.kind === afterGuard.kind &&
+        beforeGuard.span?.start === afterGuard.span?.start && beforeGuard.span?.end === afterGuard.span?.end &&
+        equalStructuredValues(beforeGuard.condition, afterGuard.condition);
+      const coordinatedProgram = sameCountedProgram && (!trimmed || trimmed === "," ||
+        coordinationConnectorKind(trimmed.replace(/^,\s*/u, "")) === "conjunction") &&
+        !lexInput(source).some(part => ACTION_SEQUENCE_MARKERS.has(key(part)));
+      // Plain coordination contributes no temporal edge in the current graph.
+      if (coordinatedProgram) continue;
       const explicitRelation = relationFromSourceText(source);
       const onlyStructuralGap = !trimmed || /^[,;:.()\-]+$/.test(trimmed);
       // Removing selected source does not invent an implicit sequence.
@@ -978,6 +997,7 @@ function conditionRelationsFromHpsgScopes(
         toActionIndex: target,
         text,
         ...(scope.condition ? { condition: scope.condition } : {}),
+        ...(scope.conditionTiming ? { conditionTiming: scope.conditionTiming } : {}),
         span: { ...scope.span }
       });
     }
@@ -1028,7 +1048,7 @@ export function refreshInstructionGraphDerivedState(
   if (selectedOpaqueSpans?.length) (sourceOwners ??= []).push(...selectedOpaqueSpans);
   if (selectedGapSpans?.length) (sourceOwners ??= []).push(...selectedGapSpans);
   const relations = buildInstructionRelations(
-    graph.sourceText, graph.actions, opaqueSpans, graph.primaryAdministrationSpan, sourceOwners
+    graph.sourceText, graph.actions, opaqueSpans, graph.primaryAdministrationSpan, sourceOwners, preserved
   );
   for (const relation of preserved) {
     if (!relations.some(candidate =>
@@ -1178,9 +1198,10 @@ function scopeAdviceCodingFrames(
   const scoped = frames.slice();
   for (const relation of relations) {
     const frame = scoped[relation.toActionIndex];
-    const body = relation.condition?.text ?? conditionRelationBody(relation.text ?? "", relation.kind);
+    const predicate = relation.condition && !("operator" in relation.condition) ? relation.condition : undefined;
+    const body = predicate?.text ?? conditionRelationBody(relation.text ?? "", relation.kind);
     scoped[relation.toActionIndex] = { ...frame, relation: relation.kind,
-      args: body ? [...frame.args, { ...(relation.condition ?? { role: AdviceArgumentRole.Free, text: body }),
+      args: body ? [...frame.args, { ...(predicate ?? { role: AdviceArgumentRole.Free, text: body }),
         relation: relation.kind, span: relation.span }] : frame.args };
   }
   return scoped;
@@ -2690,6 +2711,37 @@ function primaryConditionOwnsSource(
   return negative === negativeLeaf && normalizedInstructionSurface(condition.text) === source;
 }
 
+function sameCountedInstructionConditionScope(
+  left: CanonicalInstructionRelation | undefined, right: CanonicalInstructionRelation | undefined
+): boolean {
+  return Boolean(left?.condition && right?.condition &&
+    !("operator" in left.condition) && left.condition.quantity &&
+    !("operator" in right.condition) && right.condition.quantity && left.span && right.span &&
+    left.kind === right.kind && left.span.start === right.span.start && left.span.end === right.span.end &&
+    equalStructuredValues(left.condition, right.condition) &&
+    equalStructuredValues(left.conditionTiming, right.conditionTiming));
+}
+
+function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string): string | undefined {
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  if ("operator" in condition) {
+    if (!adapter.joinConditionOperands) return undefined;
+    const parts: string[] = [];
+    for (const operand of condition.operands) {
+      const text = realizeCodedCondition(operand, locale);
+      if (!text) return undefined;
+      parts.push("operator" in operand && operand.operator !== condition.operator ? "(" + text + ")" : text);
+    }
+    return adapter.joinConditionOperands(condition.operator, parts);
+  }
+  const counted = condition.quantity && adapter.renderCountedAdviceSituation?.(condition);
+  if (counted) return counted;
+  const base = translatedArgumentConcept(condition, locale);
+  const text = adapter.renderConditionBody(base, localizedValue(condition.i18n, locale), condition.aspect === "persists");
+  return condition.aspect === "worsens" ? adapter.renderConditionWorsening?.(text) : text;
+}
+
+
 function localizeConditionRelationText(
   relation: CanonicalInstructionRelation,
   sourceLocale: string,
@@ -2701,7 +2753,7 @@ function localizeConditionRelationText(
   const targetLanguage = baseLanguageTag(targetLocale) ?? targetLocale.toLowerCase();
   if (sourceLanguage === targetLanguage) return text;
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
-  const predicate = relation.condition && localizedValue(relation.condition.i18n, targetLocale);
+  const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale);
   if (predicate) return targetAdapter.joinConditionLead(
     localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, predicate);
   const rawBody = conditionRelationBody(text, relation.kind);
@@ -3334,6 +3386,9 @@ function realizeInstructionGraphInternal(
     understood: boolean;
     actionIndex?: number;
     conditionTargetActionIndex?: number;
+    conditionRelation?: CanonicalInstructionRelation;
+    emittedGuard?: CanonicalInstructionRelation;
+    sharedGuardContinuation?: true;
     postposedCondition?: true;
     warning?: boolean;
     sourceReplayed?: boolean;
@@ -3595,7 +3650,8 @@ function realizeInstructionGraphInternal(
       end: relation.span.end,
       text: condition.text,
       understood: false,
-      conditionTargetActionIndex: relation.toActionIndex
+      conditionTargetActionIndex: relation.toActionIndex,
+      conditionRelation: relation
     });
   }
   if (preview) {
@@ -3776,6 +3832,18 @@ function realizeInstructionGraphInternal(
         previous = beforePrimary ? prePrevious : postPrevious;
       }
     }
+    const nextNode = nodes[nodeIndex + 1];
+    if (node.conditionTargetActionIndex !== undefined && nextNode?.actionIndex === node.conditionTargetActionIndex &&
+        previous?.understood && previous.actionIndex !== undefined &&
+        sameCountedInstructionConditionScope(previous.emittedGuard, node.conditionRelation)) {
+      const edge = graph.relations?.find(relation => relation.fromActionIndex === previous!.actionIndex &&
+        relation.toActionIndex === node.conditionTargetActionIndex);
+      if (!edge || edge.kind === AdviceRelation.Then) {
+        nextNode.sharedGuardContinuation = true;
+        nextNode.emittedGuard = node.conditionRelation;
+        continue;
+      }
+    }
     const presentSentence = node.actionIndex !== undefined && node.rowIndex === undefined
       ? preview?.presentGraphAction : undefined;
     if (!previous) output = presentSentence
@@ -3790,6 +3858,7 @@ function realizeInstructionGraphInternal(
         ACTION_DISCOURSE_CONNECTORS.has(normalizedInstructionSurface(previous.text)) &&
         !graph.sourceText.slice(previous.end, node.start).trim();
       if (conditional) {
+        node.emittedGuard = previous.conditionRelation;
         const target = conditionTargets.get(node.actionIndex);
         const adapter = node.actionIndex !== undefined && sourceScopedActions?.has(node.actionIndex)
           ? getInstructionActionLocaleAdapter(sourceLocale) : localeAdapter;
@@ -3821,7 +3890,12 @@ function realizeInstructionGraphInternal(
             if (connector) actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[connector], locale) ?? connector;
           }
         }
-        if (actionConnector) {
+        if (node.sharedGuardContinuation && previous.emittedGuard &&
+            !relationHasSemanticClass(explicitRelation?.kind, "sequence")) {
+          const moreSiblings = sameCountedInstructionConditionScope(node.emittedGuard, nodes[nodeIndex + 1]?.conditionRelation);
+          output += localeAdapter.coordinatedAdviceSeparator?.(moreSiblings) ?? "; ";
+          output += localeAdapter.continuationText(node.text, true);
+        } else if (actionConnector) {
           // Plain authored coordination has no temporal edge. Preserve its
           // registered connective so realization cannot manufacture THEN.
           output += " " + actionConnector + " " + localeAdapter.continuationText(node.text, true);
@@ -3837,7 +3911,7 @@ function realizeInstructionGraphInternal(
             node.actionIndex === undefined && node.conditionTargetActionIndex === undefined) &&
             previous.end <= node.start && /[.;!?]/u.test(graph.sourceText.slice(previous.end, node.start));
           const sentence = !sequence && (previous.rowIndex !== undefined || node.rowIndex !== undefined || opaqueBoundary);
-          output += sequence ? localeAdapter.sequenceSeparator() : sentence ? ". " : "; ";
+          output += sequence ? localeAdapter.sequenceSeparator(node.sharedGuardContinuation) : sentence ? ". " : "; ";
           const text = sentence && presentSentence
             ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "")
             : sentence && node.actionIndex === undefined && node.conditionTargetActionIndex === undefined &&

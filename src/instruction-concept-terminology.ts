@@ -47,6 +47,7 @@ export interface MedicationInstructionConceptCodeSystem {
 }
 
 interface ConceptSource {
+  localInstructionObject?: true;
   code: string;
   role: AdviceArgumentRole;
   conditionEvent?: true;
@@ -162,6 +163,7 @@ function normalizeDefinition(sourceDefinition: ConceptSource): MedicationInstruc
   return {
     code: sourceDefinition.code,
     role: sourceDefinition.role,
+    localInstructionObject: sourceDefinition.localInstructionObject,
     conditionEvent: sourceDefinition.conditionEvent,
     administrationSiteReference: sourceDefinition.administrationSiteReference,
     impliedArgument: sourceDefinition.impliedArgument ? { ...sourceDefinition.impliedArgument } : undefined,
@@ -184,6 +186,7 @@ function normalizeCustomDefinition(
   return {
     code: input.code?.trim() || normalizedSurface.replace(/\s+/g, "-"),
     role: input.role ?? AdviceArgumentRole.Free,
+    localInstructionObject: input.localInstructionObject,
     conditionEvent: input.conditionEvent,
     administrationSiteReference: input.administrationSiteReference,
     impliedArgument: input.impliedArgument ? { ...input.impliedArgument } : undefined,

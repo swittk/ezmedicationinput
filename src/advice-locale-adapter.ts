@@ -248,6 +248,24 @@ const CIRCUMSTANTIAL_GUARD_LEAD = new RegExp(
 const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
 
   return {
+    countedAdviceSituation(source) {
+      const en = source.match(/^\s*(?:you\s+)?(?:miss(?:ed)?|forget)\s+(?:(at least)\s+)?(\d+|one|two|three)(\s+or\s+more)?\s+(?:(consecutive)\s+)?(contraceptive pills?|hormone tablets?|hormonal pills?|doses?)\b/iu);
+      if (en) {
+        const value = ({one:1,two:2,three:3} as Record<string,number>)[en[2].toLowerCase()] ?? Number(en[2]);
+        if (!Number.isSafeInteger(value) || value<1) return undefined;
+        const target = en[5].toLowerCase();
+        return {end:en[0].length,conceptId:target.startsWith("contraceptive") ? "missed-contraceptive-pill" :
+          target.startsWith("hormon") ? "missed-hormone-tablet" : "missed-medication-dose",
+          count:value,unit:target.startsWith("dose")?"dose":"tab",...(en[1]||en[3]?{comparator:">=" as const}:{}),...(en[4]?{consecutive:true as const}:{})};
+      }
+      const th = source.match(/^\s*ลืม(?:กิน|รับประทาน|ใช้)?\s*(ยาเม็ดฮอร์โมน|ยาเม็ดคุมกำเนิด|ยาคุมกำเนิด|ยาคุม|ยา)\s*(ตั้งแต่|อย่างน้อย)?\s*(\d+)\s*(เม็ด|ครั้ง)(ขึ้นไป)?\s*(ติดต่อกัน)?/u);
+      if (!th) return undefined;
+      const value=Number(th[3]);
+      if (!Number.isSafeInteger(value)||value<1 || (th[1]==="ยา")!==(th[4]==="ครั้ง")) return undefined;
+      return {end:th[0].length,conceptId:th[1]==="ยาเม็ดฮอร์โมน" ? "missed-hormone-tablet" :
+        th[1]==="ยา" ? "missed-medication-dose" : "missed-contraceptive-pill",
+        count:value,unit:th[4]==="ครั้ง"?"dose":"tab",...(th[2]||th[5]?{comparator:">=" as const}:{}),...(th[6]?{consecutive:true as const}:{})};
+    },
     operators: OPERATOR_MEANINGS,
     comparisonOperator: new RegExp(OPERATOR, "giu"),
     stateLeads: STATE_LEADS,

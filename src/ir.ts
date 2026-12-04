@@ -3,6 +3,7 @@ import { ParserState, Token } from "./parser-state";
 import {
   CanonicalEvidence,
   CanonicalAdditionalInstructionExpr,
+  CanonicalInstructionCondition,
   CanonicalSigClause,
   CanonicalSourceSpan,
   FhirCoding,
@@ -259,6 +260,12 @@ export function shiftCanonicalSigClauses(
     span.start += offset;
     span.end += offset;
   };
+  const shiftInstructionConditionSpans = (condition: CanonicalInstructionCondition | undefined): void => {
+    if (!condition) return;
+    if ("operator" in condition) {
+      for (const operand of condition.operands) shiftInstructionConditionSpans(operand);
+    } else shiftSpan(condition.span);
+  };
   const shiftEvidenceSpans = (evidence: CanonicalEvidence[] | undefined): void => {
     for (const entry of evidence ?? []) for (const span of entry.spans) shiftSpan(span);
   };
@@ -307,6 +314,8 @@ export function shiftCanonicalSigClauses(
     for (const scope of clause.instructionScopes ?? []) {
       shiftSpan(scope.span);
       shiftSpan(scope.target);
+      shiftInstructionConditionSpans(scope.condition);
+      shiftSpan(scope.conditionTiming?.span);
     }
 
     const graph = clause.instructionGraph;
@@ -317,7 +326,11 @@ export function shiftCanonicalSigClauses(
     }
     for (const connector of graph?.connectorSpans ?? []) shiftSpan(connector);
     for (const opaque of graph?.opaqueSpans ?? []) shiftSpan(opaque);
-    for (const relation of graph?.relations ?? []) shiftSpan(relation.span);
+    for (const relation of graph?.relations ?? []) {
+      shiftSpan(relation.span);
+      shiftInstructionConditionSpans(relation.condition);
+      shiftSpan(relation.conditionTiming?.span);
+    }
 
     for (const instruction of clause.additionalInstructions ?? []) {
       shiftEvidenceSpans(instruction.evidence);

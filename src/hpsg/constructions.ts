@@ -1,3 +1,4 @@
+import { getInstructionActionLocaleAdapter } from "../instruction-action-locale-adapter";
 import { inferMedicationLocale } from "../locale-detection";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import {
@@ -10,10 +11,10 @@ import { LexKind } from "../lexer/token-types";
 import { resolveSymptomDefinition } from "../symptom-terminology";
 import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
 import type { Token } from "../parser-state";
-import type { MedicationCondition, ParseOptions, TextRange } from "../types";
-import { actionMatchAt, isNegativeAdministrationAbility, key } from "../instruction-action-parser";
+import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
+import { actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
-import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
+import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
@@ -636,6 +637,7 @@ interface GuardConstituentContext {
   range: { start: number; end: number };
   /** Licensed by a registered withholding action with a medication-dose object. */
   withholdingConsequent?: true;
+  proceduralList?: true;
 }
 
 /** A coordinate can share only the last explicitly typed measurement head. */
@@ -770,22 +772,30 @@ const GUARD_NEGATED_PREDICATE: HpsgPhraseRule<GuardConstituentContext> = {
   }
 };
 
+/** Overt and list-elliptic coordination share the same typed mother. */
+function coordinateGuardPredicates(left: HpsgSign, right: HpsgSign,
+  operator: "all" | "any", rule: string): HpsgSign | undefined {
+  const first = left.synsem.cont.guard, tail = right.synsem.cont.guard;
+  if (!first?.expression || !tail?.expression) return undefined;
+  const last = bindGuardMeasurementHead(tail.expression, guardMeasurementHead(first.expression));
+  const parts = first.expression.kind === "coordination" && first.expression.operator === operator
+    ? [...first.expression.parts, last] : [first.expression, last];
+  return guardMother(left, right, "guard-predicate-phrase", {
+    head: {}, valence: {}, cont: { guard: {
+      expression: { kind: "coordination", operator, parts },
+      ...(first.marker && first.marker === tail.marker ? { marker: first.marker } : {}),
+      ...(first.licensesBareIf || tail.licensesBareIf ? { licensesBareIf: true as const } : {})
+    } }
+  }, rule);
+}
+
 /** Boolean coordination and measurement-head ellipsis share this construction. */
 const GUARD_PREDICATE_COORDINATION: HpsgPhraseRule<GuardConstituentContext> = {
   id: "hpsg.cx.guard.predicate-coordination",
   combine(_context, left, right) {
-    const first = left.synsem.cont.guard, tail = right.synsem.cont.guard;
-    if (!first?.expression || !tail?.expression || (tail.operator !== "all" && tail.operator !== "any")) return undefined;
-    const last = bindGuardMeasurementHead(tail.expression, guardMeasurementHead(first.expression));
-    const parts = first.expression.kind === "coordination" && first.expression.operator === tail.operator
-      ? [...first.expression.parts, last] : [first.expression, last];
-    return guardMother(left, right, "guard-predicate-phrase", {
-      head: {}, valence: {}, cont: { guard: {
-        expression: { kind: "coordination", operator: tail.operator, parts },
-        ...(first.marker && first.marker === tail.marker ? { marker: first.marker } : {}),
-        ...(first.licensesBareIf || tail.licensesBareIf ? { licensesBareIf: true as const } : {})
-      } }
-    }, this.id);
+    const operator = right.synsem.cont.guard?.operator;
+    return operator === "all" || operator === "any"
+      ? coordinateGuardPredicates(left, right, operator, this.id) : undefined;
   }
 };
 
@@ -915,9 +925,54 @@ function guardPredicateConstituent(
     return lexicalSign({ type: "guard-predicate-sign", rule: "hpsg.lex.guard.predicate-atom", tokens: members,
       synsem: { head: {}, valence: {}, cont: { guard } }, score: members.length });
   };
-  const whole = medicationConditionAtomLexeme(context.source.slice(start, end), context.lexicon);
+  const surface = context.source.slice(start, end);
+  const counted = context.lexicon.countedAdviceSituation?.(surface);
+  if (counted && !surface.slice(counted.end).trim()) return atom(start, end);
+  const whole = medicationConditionAtomLexeme(surface, context.lexicon);
   if (whole.licensesBareIf && whole.expression?.kind === "predicate" &&
       whole.expression.value.kind === "text" && !whole.expression.dayInvariant) return atom(start, end);
+  const terms = conditionSourceLexemes(context.source, start, end, context.lexicon);
+  // Only a procedural list with an overt, uniform closing coordinator can
+  // license unmarked members. Every member must be an exact coded predicate;
+  // unknown prose and mixed Boolean groups retain their original atom.
+  const closing = context.proceduralList && terms.length > 2 ? terms[terms.length - 2].operator : undefined;
+  const listOperator = closing && terms.every(term => !term.operator || term.operator === closing) ? closing : undefined;
+  const knownLeaf = (from: number, to: number): boolean => {
+    const raw = context.source.slice(from, to).trim();
+    const lexical = medicationConditionAtomLexeme(raw, context.lexicon).expression;
+    return lexical?.kind === "predicate" &&
+      (lexical.value.kind === "state" || lexical.value.kind === "text") &&
+      !!instructionConditionAtom(raw, context.options, lexical.value.kind === "state" ? lexical.value.name : undefined);
+  };
+  const listAtom = (from: number, to: number): HpsgSign | undefined => {
+    if (!listOperator || knownLeaf(from, to)) return undefined;
+    const members = tokenRange(from, to);
+    if (members.length < 2 || members.length > 32) return undefined;
+    let cursor = 0, count = 0;
+    let result: HpsgSign | undefined;
+    while (cursor < members.length) {
+      if (members[cursor].original === ",") return undefined;
+      let selectedEnd = -1;
+      for (let last = Math.min(cursor + 7, members.length - 1); last >= cursor; last--) {
+        const next = members[last + 1];
+        if (members[last].original === ",") continue;
+        if (next && next.original !== "," &&
+            !/^\s+$/u.test(context.source.slice(members[last].sourceEnd, next.sourceStart))) continue;
+        if (knownLeaf(members[cursor].sourceStart, members[last].sourceEnd)) {
+          selectedEnd = last; break;
+        }
+      }
+      if (selectedEnd < 0 || ++count > 8) return undefined;
+      const daughter = atom(members[cursor].sourceStart, members[selectedEnd].sourceEnd);
+      if (!daughter) return undefined;
+      result = result ? coordinateGuardPredicates(result, daughter, listOperator,
+        "hpsg.cx.guard.predicate-list-coordination") : daughter;
+      if (!result) return undefined;
+      cursor = selectedEnd + 1;
+      if (members[cursor]?.original === ",") cursor++;
+    }
+    return count > 1 ? result : undefined;
+  };
   const nodes: HpsgSign[] = [], operators: HpsgSign[] = [];
   const reduce = (values = nodes, joins = operators): boolean => {
     const operator = joins.pop(), right = values.pop(), left = values.pop();
@@ -942,7 +997,7 @@ function guardPredicateConstituent(
         expression: { kind: "negation", operand: guard.expression } } }
     }, "hpsg.cx.guard.coordinated-marker", "right");
   };
-  for (const term of conditionSourceLexemes(context.source, start, end, context.lexicon)) {
+  for (const term of terms) {
     if (!term.operator) {
       const repeated = context.marker === "unless" && operators.length
         ? medicationGuardLeadLexeme(context.source.slice(term.start, term.end), true, context.lexicon) : undefined;
@@ -963,7 +1018,8 @@ function guardPredicateConstituent(
         if (!sign) return undefined;
         nodes.push(sign);
       } else {
-        const sign = atom(term.start, term.end, operators.length > 0);
+        const sign = listOperator ? listAtom(term.start, term.end) ??
+          atom(term.start, term.end, operators.length > 0) : atom(term.start, term.end, operators.length > 0);
         if (!sign) return undefined;
         nodes.push(sign);
       }
@@ -986,6 +1042,120 @@ function guardPredicateConstituent(
     return clauses[0];
   }
   return nodes.length === 1 ? nodes[0] : atom(start, end);
+}
+
+function instructionConditionAtom(body: string, options?: ParseOptions, normalized?: string): CanonicalInstructionCondition | undefined {
+  const locale = inferMedicationLocale(body, options?.locale);
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  const counted = medicationConditionLexicalFeatures(locale).countedAdviceSituation?.(body);
+  if (counted && !body.slice(counted.end).trim()) {
+    const concept = resolveMedicationInstructionConcept(counted.conceptId, options);
+    if (concept?.role === AdviceArgumentRole.Condition) {
+      const leaf = argumentFromConceptDefinition(concept,body);
+      const components = leaf.components ?? (leaf.coding ? [{role:"head" as const,text:leaf.normalized ?? body,coding:leaf.coding}] : []);
+      if (counted.consecutive) components.push({role:"qualifier",text:"consecutive"});
+      const quantity = {value:counted.count,unit:counted.unit,...(counted.comparator ? {comparator:counted.comparator}: {})};
+      // The code belongs to the underlying situation, not the entire
+      // counted proposition. Preserve a typed quantity and composition.
+      const result:AdviceArgument = {...leaf,normalized:body,coding:undefined,codings:undefined,components,quantity};
+      const i18n:Record<string,string> = {};
+      for(const language of Object.keys(leaf.i18n??{})){
+        const provider=getInstructionActionLocaleAdapter(language);
+        const rendered=provider.locale===language ? provider.renderCountedAdviceSituation?.(result) : undefined;
+        if(rendered)i18n[language]=rendered;
+      }
+      i18n[locale]=body;
+      return {...result,i18n};
+    }
+  }
+  const persistence = adapter.parseConditionPersistence(body);
+  const worsening = !persistence.persists && adapter.parseConditionWorsening?.(body);
+  const surface = worsening || persistence.body;
+  const definition = resolveMedicationInstructionConcept(surface, options);
+  let leaf: AdviceArgument | undefined;
+  if (definition?.role === AdviceArgumentRole.Condition || definition?.conditionEvent) {
+    leaf = { ...argumentFromConceptDefinition(definition, body), role: AdviceArgumentRole.Condition };
+  } else {
+    const symptom = resolveSymptomDefinition(surface, options?.symptomMap) ??
+      (!persistence.persists && !worsening && normalized && normalized !== surface
+        ? resolveSymptomDefinition(normalized, options?.symptomMap) : undefined);
+    if (symptom?.coding) {
+      leaf = { role: AdviceArgumentRole.Condition, text: body,
+        normalized: symptom.text ?? symptom.coding.display ?? surface,
+        coding: symptom.coding, codings: [symptom.coding],
+        i18n: { ...symptom.i18n, ...symptom.conditionI18n } };
+    }
+  }
+  if (!leaf) return undefined;
+  const aspect = persistence.persists ? "persists" : worsening ? "worsens" : undefined;
+  if (!aspect) return leaf;
+  // Separate standard-coded aspects, not equivalent codes for the whole
+  // finding or a claim that this patient currently has the finding.
+  const coding = aspect === "persists"
+    ? {system:"http://snomed.info/sct", code:"130965009", display:"Persistence (finding)"}
+    : {system:"http://snomed.info/sct", code:"230993007", display:"Worsening (qualifier value)"};
+  return {...leaf, aspect, components:[...(leaf.components ?? []),
+    {role:"qualifier", text: coding.display, coding}]};
+}
+
+function instructionConditionValue(predicate: MedicationCondition, options: ParseOptions | undefined,
+  evidence: { source: string; cursor: number; end: number }): CanonicalInstructionCondition | undefined {
+  if (predicate.kind === "all" || predicate.kind === "any") {
+    const operands: CanonicalInstructionCondition[] = [];
+    for (const member of predicate.conditions) {
+      const operand = instructionConditionValue(member, options, evidence);
+      if (!operand) return undefined;
+      operands.push(operand);
+    }
+    return operands.length ? {operator: predicate.kind, operands} : undefined;
+  }
+  if (predicate.kind === "not") {
+    const operand = instructionConditionValue(predicate.condition, options, evidence);
+    return operand && {operator: "not", operands: [operand]};
+  }
+  if (predicate.kind !== "state" && predicate.kind !== "text") return undefined;
+  const leaf = instructionConditionAtom(predicate.text, options, predicate.kind === "state" ? predicate.name : undefined);
+  if (leaf && !("operator" in leaf)) {
+    const start = evidence.source.indexOf(predicate.text, evidence.cursor);
+    if (start >= evidence.cursor && start + predicate.text.length <= evidence.end) {
+      leaf.span = { start, end: start + predicate.text.length };
+      evidence.cursor = leaf.span.end;
+    }
+  }
+  return leaf && predicate.kind === "state" && !predicate.expected ? {operator: "not", operands: [leaf]} : leaf;
+}
+
+/** The same predicate constituent is also the daughter of a procedural
+ * advice conditional. It need not license a medication administration guard. */
+export function closedInstructionPredicate(
+  source: string, tokens: Token[], start: number, end: number,
+  lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions
+): Pick<import("./signature").HpsgConditionFeature, "predicate" | "predicateTiming"> {
+  // A terminal, explicitly governed registered activity is the event
+  // adjunct of the entire closed predicate. Reuse the action valence's
+  // exact lexical resolver; do not infer a time from an unknown phrase.
+  let predicateEnd = end;
+  let predicateTiming: AdviceArgument | undefined;
+  let last = tokens.length;
+  while (last > 0 && (tokens[last - 1].sourceEnd > end ||
+      /^[,.;!?]$/u.test(tokens[last - 1].original))) last--;
+  for (let index = last - 2; index >= 0 && tokens[index].sourceStart > start; index--) {
+    const relation = resolveActionRelationSurface(normalizeTokenLower(tokens[index]));
+    if (!relationHasSemanticClass(relation, "temporal") ||
+        !relationHasGrammarFeature(relation, "conditionScope") ||
+        !relationHasGrammarFeature(relation, "activityFallback")) continue;
+    const activity = knownTemporalActivity(tokens, index + 1, last, source, options);
+    if (!activity?.conceptId) continue;
+    predicateEnd = tokens[index].sourceStart;
+    predicateTiming = { ...activity, relation };
+    break;
+  }
+  const context: GuardConstituentContext = { source, lexicon, range: { start, end: predicateEnd },
+    proceduralList: true, options };
+  const sign = guardPredicateConstituent(context, tokens, start, predicateEnd);
+  const expression = sign?.synsem.cont.guard?.expression;
+  return expression ? { predicate: instructionConditionValue(guardPredicateValue(expression), options, { source, cursor: start, end: predicateEnd }),
+    ...(predicateTiming ? { predicateTiming } : {}) } : {};
 }
 
 /** An opaque consequent can select a closed predicate without exporting a

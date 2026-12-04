@@ -8,6 +8,7 @@ import {
   AdviceModality,
   AdvicePolarity,
   AdviceRelation,
+  CanonicalInstructionCondition,
   CanonicalInstructionCoverage,
   CanonicalInstructionGraph,
   CanonicalInstructionRelation,
@@ -459,7 +460,8 @@ export function buildInstructionGraphExtension(
     add(relationNested, valueInteger("fromActionIndex", relation.fromActionIndex));
     add(relationNested, valueInteger("toActionIndex", relation.toActionIndex));
     add(relationNested, valueString("text", relation.text));
-    if (relation.condition) relationNested.push({ ...buildArgumentExtension(relation.condition), url: "condition" });
+    if (relation.condition) relationNested.push(buildConditionExtension(relation.condition));
+    if (relation.conditionTiming) relationNested.push({ ...buildArgumentExtension(relation.conditionTiming), url: "conditionTiming" });
     if (relation.span) {
       add(relationNested, valueInteger("spanStart", relation.span.start));
       add(relationNested, valueInteger("spanEnd", relation.span.end));
@@ -917,11 +919,44 @@ function retainIncompleteSpanFields(
   return source;
 }
 
+function buildConditionExtension(condition: CanonicalInstructionCondition): FhirExtension {
+  if ("operator" in condition) return {url: "condition", extension: [
+    {url: "operator", valueCode: condition.operator},
+    ...condition.operands.map(buildConditionExtension)
+  ]};
+  const leaf = buildArgumentExtension(condition);
+  const nested = leaf.extension ?? [];
+  if (condition.aspect) nested.push({url: "aspect", valueCode: condition.aspect});
+  return {...leaf, url: "condition", extension: nested};
+}
+
+function parseConditionExtension(extension: FhirExtension): CanonicalInstructionCondition | undefined {
+  const operator = extension.extension?.find(child => child.url === "operator")?.valueCode;
+  if (operator === "all" || operator === "any" || operator === "not") {
+    const operands: CanonicalInstructionCondition[] = [];
+    for (const field of extension.extension ?? []) {
+      if (field.url !== "condition") continue;
+      const child = parseConditionExtension(field);
+      if (!child) return undefined;
+      operands.push(child);
+    }
+    if (operator === "not") return operands.length === 1 ? {operator, operands: [operands[0]]} : undefined;
+    return operands.length > 1 ? {operator, operands} : undefined;
+  }
+  const aspect = extension.extension?.find(child => child.url === "aspect")?.valueCode;
+  const leaf = parseArgumentExtension(aspect === "persists" || aspect === "worsens"
+    ? {...extension, extension: extension.extension?.filter(child => child.url !== "aspect")} : extension);
+  return leaf?.role === AdviceArgumentRole.Condition
+    ? {...leaf, ...(aspect === "persists" || aspect === "worsens" ? {aspect} : {})}
+    : undefined;
+}
+
 function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelation|undefined {
   let coding:FhirExtension|undefined,kind:FhirExtension|undefined,to:FhirExtension|undefined,from:FhirExtension|undefined,
     start:FhirExtension|undefined,end:FhirExtension|undefined,text:FhirExtension|undefined;
   let sourceExtensions:FhirExtension[]|undefined;
-  let condition: AdviceArgument | undefined;
+  let condition: CanonicalInstructionCondition | undefined;
+  let conditionTiming: AdviceArgument | undefined;
   for(const field of extension.extension??[])switch(field.url){
     case "kindCoding":
       if(!coding)coding=field;
@@ -948,9 +983,15 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
       if(!text)text=field;
       if(hasFieldMetadata(field,"valueString"))(sourceExtensions??=[]).push(field);
       break;
+    case "conditionTiming": {
+      const argument = conditionTiming ? undefined : parseArgumentExtension(field);
+      if (argument?.role === AdviceArgumentRole.Activity && argument.relation) conditionTiming = argument;
+      else (sourceExtensions ??= []).push(field);
+      break;
+    }
     case "condition": {
-      const predicate = condition ? undefined : parseArgumentExtension(field);
-      if (predicate?.role === AdviceArgumentRole.Condition) condition = predicate;
+      const predicate = condition ? undefined : parseConditionExtension(field);
+      if (predicate) condition = predicate;
       else (sourceExtensions ??= []).push(field);
       break;
     }
@@ -962,6 +1003,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   sourceExtensions = retainIncompleteSpanFields(start, end, sourceExtensions);
   return {kind:relation,...(value ? {sourceKindCoding:readCoding(value)} : {}),fromActionIndex:from?.valueInteger,toActionIndex:to.valueInteger,text:text?.valueString,
     ...(condition ? { condition } : {}),
+    ...(conditionTiming ? { conditionTiming } : {}),
     ...(extension.id !== undefined ? {sourceId:extension.id} : {}),
     ...(sourceExtensions ? {sourceExtensions} : {}),
     span:start?.valueInteger!==undefined&&end?.valueInteger!==undefined?{start:start.valueInteger,end:end.valueInteger}:undefined};

@@ -279,7 +279,7 @@ export function hasConditionalAdviceBoundary(
 
 /** Compose the consecutive action daughters selected by one fronted condition. */
 export function proceduralInstructionProgram(
-  context: HpsgClauseContext, firstTargetIndex: number, frames: AdviceFrame[], end = context.state.input.length
+  context: HpsgClauseContext, firstTargetIndex: number, frames: AdviceFrame[], end = context.state.input.length, countedProgram = false
 ): AdviceFrame[] {
   const result = [frames[firstTargetIndex]];
   let previous = frames[firstTargetIndex];
@@ -291,8 +291,11 @@ export function proceduralInstructionProgram(
     // coordination. Its fronted condition must cover the complete group.
     const sharesProhibition = next.polaritySource === "shared" &&
       next.polarity === AdvicePolarity.Negate && previous.polarity === AdvicePolarity.Negate;
+    const localSibling = countedProgram && !gap.trim() && next.args.length > 0 &&
+      !next.args.some(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Site) &&
+      !frameActionDefinition(next, context.options)?.adviceClauseHead;
     if (/[.!?;]/u.test(gap) || hasConditionalAdviceBoundary(context, previous.span.end, next.span.start) ||
-        !sharesProhibition && !instructionActionsAreSequenced(context, previous.span.end, next.span.start)) break;
+        !sharesProhibition && !localSibling && !instructionActionsAreSequenced(context, previous.span.end, next.span.start)) break;
     result.push(next);
     previous = next;
   }
@@ -431,6 +434,23 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     if (!relationHasGrammarFeature(relation, "conditionalTail")) continue;
     const selectedProgram = (program ??= getProceduralActionProgram(context));
     const { frames } = selectedProgram;
+    const afterLead = context.state.input.slice(token.sourceEnd);
+    const counted = medicationConditionLexicalFeatures(
+      context.options?.locale ?? inferMedicationLocale(afterLead)).countedAdviceSituation?.(afterLead);
+    if (counted) {
+      const antecedentEnd = token.sourceEnd + counted.end;
+      const consequent = frames.find(candidate => candidate.span.start >= antecedentEnd &&
+        /^[\s,():]*$/u.test(context.state.input.slice(antecedentEnd, candidate.span.start)));
+      if (consequent && consequent.args.length > 0 && !consequent.args.some(arg =>
+          arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Site)) {
+        // The complete situation head owns its count. Its following undosed
+        // action has an independent Object/Time complement, not a dose.
+        owners.set(token.index, proceduralInstructionProgram(
+          context, frames.indexOf(consequent), frames, undefined, true));
+        continue;
+      }
+    }
+
     // A recognized onset directly after a quantified administration modifies
     // that dose. A procedural action with selected independent recurrence
     // likewise licenses a complete, adjacent indication for its own dose.
@@ -583,6 +603,20 @@ export function conditionalAdviceOwnerAt(context: HpsgClauseContext, index: numb
   if (!program?.length) return undefined;
   const last = program[program.length - 1];
   return last.span.end <= context.tokens[index].sourceStart ? last : program[0];
+}
+
+/** Range of an explicitly selected counted-advice antecedent. */
+export function countedAdviceAntecedentAt(context:HpsgClauseContext,index:number):number|undefined {
+  const lead=context.tokens[index];
+  if(!lead || !relationHasGrammarFeature(resolveActionRelationSurface(lead.canonical??lead.lower),"conditionalTail"))return undefined;
+  const source=context.state.input.slice(lead.sourceEnd);
+  const counted=medicationConditionLexicalFeatures(context.options?.locale??inferMedicationLocale(source))
+    .countedAdviceSituation?.(source);
+  if(!counted)return undefined;
+  const end=lead.sourceEnd+counted.end;
+  const owner=conditionalAdviceOwnerAt(context,index);
+  return owner && owner.span.start>=end && /^[\s,():]*$/u.test(context.state.input.slice(end,owner.span.start))
+    ? end:undefined;
 }
 
 /** Whether this existing action daughter is governed as conditional advice. */

@@ -595,7 +595,8 @@ export function projectHpsgSignToState(
           kind: condition.relation,
           span: { start: condition.sourceStart, end: condition.sourceEnd },
           target,
-          ...(condition.predicate ? { condition: condition.predicate } : {})
+          ...(condition.predicate ? { condition: condition.predicate } : {}),
+          ...(condition.predicateTiming ? { conditionTiming: condition.predicateTiming } : {})
         });
       }
     }

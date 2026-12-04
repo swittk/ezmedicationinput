@@ -9,7 +9,17 @@ import { isSentenceBoundaryChar } from "./lexer/surface";
 export { parseMedicationGuard } from "./hpsg/constructions";
 export type { ParsedMedicationGuard } from "./hpsg/constructions";
 
+export interface CountedAdviceSituation {
+  end: number;
+  conceptId: string;
+  count: number;
+  unit:"tab"|"dose";
+  comparator?: ">=";
+  consecutive?: true;
+}
+
 export interface MedicationConditionLexicalFeatures {
+  countedAdviceSituation?(source: string): CountedAdviceSituation | undefined;
   operators: ReadonlyArray<{ operation: "ge" | "le" | "gt" | "lt"; pattern: RegExp }>;
   stateLeads: readonly RegExp[];
   /** A predicate-initial qualifier that selects a registered nonfinite activity. */

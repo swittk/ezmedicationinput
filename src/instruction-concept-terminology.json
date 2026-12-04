@@ -290,7 +290,7 @@
       "role": "time",
       "display": "the same time",
       "i18n": { "th": "เวลาเดิม" },
-      "aliases": ["same time", "the same time", "usual time", "the usual time", "เวลาเดิม"]
+      "aliases": ["same time", "the same time", "เวลาเดิม"]
     },
     {
       "code": "each-dose",
@@ -1159,6 +1159,319 @@
           "code": "71192002",
           "display": "Peritoneal dialysis"
         }
+      ]
+    },
+    {
+      "code": "missed-contraceptive-pill",
+      "role": "condition",
+      "display": "you miss a contraceptive pill",
+      "i18n": {
+        "th": "ลืมยาเม็ดคุมกำเนิด"
+      },
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "315604002",
+        "display": "Missed contraceptive pill (situation)"
+      },
+      "aliases": [
+        "missed contraceptive pill",
+        "you miss a contraceptive pill",
+        "you forget a contraceptive pill",
+        "ลืมยาเม็ดคุมกำเนิด",
+        "ลืมกินยาคุม",
+        "ลืมกินยาเม็ดคุมกำเนิด"
+      ]
+    },
+    {
+      "code": "missed-medication-dose",
+      "role": "condition",
+      "display": "you miss a dose",
+      "i18n": {
+        "th": "ลืมใช้ยา"
+      },
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "1269470004",
+        "display": "Individual dose of drug or medicament not taken (situation)"
+      },
+      "aliases": [
+        "missed dose",
+        "you miss a dose",
+        "a dose is missed",
+        "you forget a dose",
+        "ลืมใช้ยา",
+        "ลืมกินยา",
+        "ลืมรับประทานยา",
+        "ลืมเหน็บยา",
+        "ลืมหยอดยา",
+        "ลืมพ่นยา"
+      ]
+    },
+    {
+      "code": "missed-hormone-tablet",
+      "role": "condition",
+      "display": "you miss a hormone tablet",
+      "i18n": {
+        "th": "ลืมยาเม็ดฮอร์โมน"
+      },
+      "aliases": [
+        "you miss a hormone tablet",
+        "you miss a hormonal pill",
+        "ลืมยาเม็ดฮอร์โมน",
+        "ลืมกินยาเม็ดฮอร์โมน",
+        "ลืมรับประทานยาเม็ดฮอร์โมน"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "missed dose",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "1269470004",
+            "display": "Individual dose of drug or medicament not taken (situation)"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "hormone-containing product",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "22091006",
+            "display": "Hormone-containing product"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "tablet",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "732936001",
+            "display": "Tablet"
+          }
+        }
+      ]
+    },
+    {
+      "code": "latest-missed-tablet",
+      "role": "object",
+      "localInstructionObject": true,
+      "display": "the most recent missed pill",
+      "i18n": {
+        "th": "เม็ดที่ลืมล่าสุด"
+      },
+      "aliases": [
+        "the most recent missed pill",
+        "most recent missed pill",
+        "latest missed pill",
+        "เม็ดที่ลืมล่าสุด",
+        "เม็ดที่ลืมครั้งล่าสุด"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "tablet",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "732936001",
+            "display": "Tablet"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "missed dose",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "1269470004",
+            "display": "Individual dose of drug or medicament not taken (situation)"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "most recent"
+        }
+      ]
+    },
+    {
+      "code": "earlier-missed-tablets",
+      "role": "object",
+      "localInstructionObject": true,
+      "display": "the earlier missed pills",
+      "i18n": {
+        "th": "เม็ดที่ลืมก่อนหน้านั้น"
+      },
+      "aliases": [
+        "the earlier missed pills",
+        "earlier missed pills",
+        "เม็ดที่ลืมก่อนหน้านั้น",
+        "เม็ดที่ลืมก่อนหน้านี้"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "tablets",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "732936001",
+            "display": "Tablet"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "missed dose",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "1269470004",
+            "display": "Individual dose of drug or medicament not taken (situation)"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "previous",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "9130008",
+            "display": "Previous"
+          }
+        }
+      ]
+    },
+    {
+      "code": "other-missed-tablets",
+      "role": "object",
+      "localInstructionObject": true,
+      "display": "the other missed pills",
+      "i18n": {
+        "th": "เม็ดอื่นที่ลืม"
+      },
+      "aliases": [
+        "the other missed pills",
+        "other missed pills",
+        "เม็ดอื่นที่ลืม"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "tablets",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "732936001",
+            "display": "Tablet"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "missed dose",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "1269470004",
+            "display": "Individual dose of drug or medicament not taken (situation)"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "other",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "74964007",
+            "display": "Other"
+          }
+        }
+      ]
+    },
+    {
+      "code": "next-medication-tablet",
+      "role": "object",
+      "localInstructionObject": true,
+      "display": "the next pill",
+      "i18n": {
+        "th": "เม็ดถัดไป"
+      },
+      "aliases": [
+        "the next pill",
+        "next pill",
+        "the next tablet",
+        "next tablet",
+        "เม็ดถัดไป",
+        "ยาเม็ดถัดไป"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "tablet",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "732936001",
+            "display": "Tablet"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "next"
+        }
+      ]
+    },
+    {
+      "code": "remembered-dose-time",
+      "role": "time",
+      "display": "as soon as you remember",
+      "i18n": {
+        "th": "ทันทีที่นึกได้"
+      },
+      "aliases": [
+        "as soon as you remember",
+        "as soon as you remember it",
+        "ทันทีที่นึกได้",
+        "ทันทีที่จำได้"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "remembering"
+        },
+        {
+          "role": "qualifier",
+          "text": "immediate",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "88694003",
+            "display": "Immediate"
+          }
+        }
+      ]
+    },
+    {
+      "code": "usual-regimen-time",
+      "role": "time",
+      "display": "the usual time",
+      "i18n": {
+        "th": "เวลาปกติ"
+      },
+      "aliases": [
+        "usual time",
+        "the usual time",
+        "regular time",
+        "the regular time",
+        "เวลาปกติ",
+        "ตามเวลาปกติ"
+      ]
+    },
+    {
+      "code": "condom",
+      "localInstructionObject": true,
+      "role": "object",
+      "display": "condom",
+      "i18n": {
+        "th": "ถุงยางอนามัย"
+      },
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "706506000",
+        "display": "Condom (physical object)"
+      },
+      "aliases": [
+        "condom",
+        "condoms",
+        "ถุงยางอนามัย"
       ]
     }
   ]

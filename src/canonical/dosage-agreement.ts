@@ -16,7 +16,7 @@ import {
 } from "../timing-summary";
 import { AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
 import type {
-  AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, FhirCodeableConcept, FhirCoding, MedicationCondition
+  AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { convertQuantityValue, getQuantityComparisonUnit, sameConvertedQuantityValue } from "../utils/units";
@@ -402,6 +402,17 @@ export function adviceUsesStockWording(row: CanonicalConcept): boolean {
   return false;
 }
 
+function sameInstructionCondition(left: CanonicalInstructionCondition, right: CanonicalInstructionCondition): boolean {
+  if ("operator" in left || "operator" in right) {
+    if (!("operator" in left) || !("operator" in right) || left.operator !== right.operator ||
+        left.operands.length !== right.operands.length) return false;
+    for (let index = 0; index < left.operands.length; index++)
+      if (!sameInstructionCondition(left.operands[index], right.operands[index])) return false;
+    return true;
+  }
+  return left.aspect === right.aspect && sameArgumentMeaning(left, right);
+}
+
 export function administrationDifference(
   left: CanonicalAdministration, right: CanonicalAdministration, path: string, wording: WordingAgreement
 ): DosageDifference | undefined {
@@ -439,7 +450,8 @@ export function administrationDifference(
           const other = right[index];
           return relation.kind === other.kind && relation.fromActionIndex === other.fromActionIndex &&
             relation.toActionIndex === other.toActionIndex &&
-            equivalent(relation.condition, other.condition, sameArgumentMeaning);
+            equivalent(relation.condition, other.condition, sameInstructionCondition) &&
+            equivalent(relation.conditionTiming, other.conditionTiming, sameArgumentMeaning);
         })))
     return { path: `${path}.instructionGraph`, primary: leftGraph, other: rightGraph, reason: "different-meaning" };
 

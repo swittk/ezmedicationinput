@@ -3,7 +3,7 @@ import {
   combineMultilingualDosages, formatSig, importCanonicalCourse, parseInstructionGraphExtension, parseSig,
   projectCanonicalCourse, toFhirR5Dosages
 } from "../src";
-import { AdviceArgumentRole, AdviceRelation } from "../src/types";
+import { AdviceArgumentRole, AdviceRelation, CanonicalInstructionCondition } from "../src/types";
 
 const holdSources = [
   "Insert 1 tablet vaginally once daily at bedtime. หากมีประจำเดือนให้หยุดยา เริ่มเหน็บต่อหลังประจำเดือนหมด.",
@@ -97,6 +97,32 @@ describe("scoped menstrual events", () => {
       expect(source.slice(predicate?.span?.start, predicate?.span?.end)).toBe("the dressing is saturated");
     }
     expect(parseSig(source).meta.canonical.clauses[0].instructionGraph?.relations?.[0].condition).toBeUndefined();
+  });
+
+  it.each([
+    { predicate: "the dressing is saturated", leaves: ["the dressing is saturated"] },
+    { predicate: "the dressing is saturated or fever", leaves: ["the dressing is saturated", "fever"] }
+  ])("rebases every typed predicate leaf in a later segment: $predicate", ({ predicate, leaves }) => {
+    const source = "1 tab PO QAM x7d; 2 tabs PO HS x7d. If " + predicate + ", wait ten minutes.";
+    const parsed = parseSig(source, {
+      instructionConceptMap: {
+        "the dressing is saturated": {
+          role: AdviceArgumentRole.Condition, coding: { system: "urn:example:clinic", code: "saturated-dressing" }
+        }
+      }
+    });
+    const clause = parsed.meta.canonical.clauses[1];
+    expect(parsed.meta.canonical.clauses).toHaveLength(2);
+    const leafTexts = (condition: CanonicalInstructionCondition): string[] => "operator" in condition
+      ? condition.operands.flatMap(leafTexts)
+      : [source.slice(condition.span?.start, condition.span?.end)];
+    const scope = clause.instructionScopes?.find(value => value.kind === AdviceRelation.If);
+    const relation = clause.instructionGraph?.relations.find(value => value.kind === AdviceRelation.If);
+    expect(scope?.condition).toBeDefined();
+    expect(relation?.condition).toBeDefined();
+    expect(leafTexts(scope!.condition!)).toEqual(leaves);
+    expect(leafTexts(relation!.condition!)).toEqual(leaves);
+    expect(source.slice(scope!.span.start, scope!.span.end)).toContain(predicate);
   });
 
   it("compares the typed wait predicate across paired English and Thai wording", () => {
