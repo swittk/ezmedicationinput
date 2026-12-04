@@ -625,7 +625,7 @@ function buildAdviceFrameTemplateArgument(
     text: source.text,
     normalized: normalizeAdditionalInstructionKey(source.text),
     conceptId: source.conceptId,
-    relation: role === AdviceArgumentRole.Free ? relation : undefined,
+    relation: role === AdviceArgumentRole.Free || role === AdviceArgumentRole.Condition ? relation : undefined,
     coding: codings?.[0], codings,
     i18n: concept ? { en: concept.display, ...concept.i18n } : undefined
   };

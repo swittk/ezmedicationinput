@@ -710,7 +710,7 @@
               "role": "object",
               "text": "or operate machinery"
             },
-            { "role": "free", "text": "affected" }
+            { "role": "condition", "text": "affected" }
           ]
         }
       ],
@@ -746,7 +746,8 @@
                 {
                   "roles": [
                     "free",
-                    "object"
+                    "object",
+                    "condition"
                   ],
                   "value": "affected"
                 },
@@ -799,7 +800,7 @@
               "role": "object",
               "text": "or operate machinery"
             },
-            { "role": "free", "text": "affected" }
+            { "role": "condition", "text": "affected" }
           ]
         },
         {
@@ -849,7 +850,8 @@
                 {
                   "roles": [
                     "free",
-                    "object"
+                    "object",
+                    "condition"
                   ],
                   "value": "affected"
                 },
@@ -944,7 +946,7 @@
               "role": "object",
               "text": "or operate machinery"
             },
-            { "role": "free", "text": "affected" }
+            { "role": "condition", "text": "affected" }
           ]
         },
         {

@@ -1237,7 +1237,7 @@ function scopeAdviceCodingFrames(
     const predicate = relation.condition && !("operator" in relation.condition) ? relation.condition : undefined;
     const body = predicate?.text ?? conditionRelationBody(relation.text ?? "", relation.kind);
     scoped[relation.toActionIndex] = { ...frame, relation: relation.kind,
-      args: body ? [...frame.args, { ...(predicate ?? { role: AdviceArgumentRole.Free, text: body }),
+      args: body ? [...frame.args, { ...(predicate ?? { role: AdviceArgumentRole.Condition, text: body }),
         relation: relation.kind, span: relation.span }] : frame.args };
   }
   return scoped;
