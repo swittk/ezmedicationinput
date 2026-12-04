@@ -844,8 +844,11 @@ export function isIndependentMaximum(
       predicateScope === "condition") return false;
   const nextIndex = maximum.headStart + maximum.tokens.length;
   const next = nextIndex < (context.limit ?? context.tokens.length) ? context.tokens[nextIndex] : undefined;
-  return !next || endSource !== undefined && next.sourceStart >= endSource ||
-    isPunctuation(normalizeTokenLower(next)) || coordinationConnectorKind(next.original) !== "unknown";
+  if (!next || endSource !== undefined && next.sourceStart >= endSource) return true;
+  const nextSurface = normalizeTokenLower(next);
+  // A selected indication and complete medication cap end before a sequence.
+  return isPunctuation(nextSurface) || coordinationConnectorKind(next.original) !== "unknown" ||
+    predicateScope === "prn" && ACTION_SEQUENCE_MARKERS.has(nextSurface);
 }
 
 function frequencyRangeConnector(token: Token | undefined): boolean {

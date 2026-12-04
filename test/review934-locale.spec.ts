@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { parseSig, parseInstructionActions, formatSig, toDosageDetails, suggestSig,
   getSuggestLocaleAdapter, registerSuggestLocaleAdapter, registerSigLocalization,
-  RouteCode, AdviceArgumentRole, AdviceRelation, importCanonicalCourse, projectCanonicalCourse, type FhirDosage } from "../src/index";
+  RouteCode, AdviceArgumentRole, AdviceRelation, importCanonicalCourse, projectCanonicalCourse,
+  calculateTotalUnits, nextDueDoses, type FhirDosage } from "../src/index";
 import { primaryActionCoveredByCanonicalClause } from "../src/instruction-graph-ownership";
 import { buildInstructionGraph, realizeInstructionGraph, realizeInstructionAction } from "../src/instruction-graph";
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
@@ -26,14 +27,76 @@ describe("review934 locale and procedural meaning", () => {
     expect(parsed.meta.canonical.clauses[0].schedule?.offset).toBe(30);
     expect(parseSig("กิน 1 เม็ดครึ่ง ก่อนอาหาร").fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1.5);
   });
-  it("closes a state-led PRN indication before an independent cap and action", () => {
-    for (const reason of ["pain", "the patient has pain"]) {
-      const parsed = parseSig(`Take 1 tablet if ${reason} and no more than 3 doses per day and wash the bottle`);
-      const clause = parsed.meta.canonical.clauses[0];
-      expect(clause.prn?.enabled).toBe(true);
-      expect(clause.schedule?.occurrenceCap).toMatchObject({ max: 3, period: 1, periodUnit: "d" });
-      expect(clause.instructionGraph?.actions.some(frame => frame.predicate.lemma === "wash")).toBe(true);
-      expect(formatSig(parsed.fhirNext, "long", { locale: "en" })).not.toContain("If the patient has pain and no more");
+  it.each([
+    {
+      source: "Take 1 tablet if pain and no more than 3 doses per day and wash the bottle",
+      reason: "pain", code: "22253000", max: 3, period: 1, periodUnit: "d",
+      action: "wash the bottle", doseUnit: "tab", locale: "en"
+    },
+    {
+      source: "Take 1 tablet if the patient has pain and no more than 3 doses per day and wash the bottle",
+      reason: "the patient has pain", code: "22253000", max: 3, period: 1, periodUnit: "d",
+      action: "wash the bottle", doseUnit: "tab", locale: "en"
+    },
+    {
+      source: "Take 1 capsule if the patient has nausea and no more than 2 doses in 24 hours and wash the cup",
+      reason: "the patient has nausea", code: "422587007", max: 2, period: 24, periodUnit: "h",
+      action: "wash the cup", doseUnit: "cap", locale: "en"
+    },
+    {
+      source: "กิน 1 เม็ด ถ้าปวด ไม่เกิน 2 ครั้งต่อวัน; ล้างแก้ว",
+      reason: "ปวด", code: "22253000", max: 2, period: 1, periodUnit: "d",
+      action: "ล้างแก้ว", doseUnit: "tab", locale: "th"
+    },
+    {
+      source: "กิน 1 เม็ด ถ้าปวด ไม่เกิน 2 ครั้งต่อวัน แล้วล้างแก้ว",
+      reason: "ปวด", code: "22253000", max: 2, period: 1, periodUnit: "d",
+      action: "ล้างแก้ว", doseUnit: "tab", locale: "th"
+    }
+  ])("keeps PRN, cap and independent wash ownership in $source", row => {
+    const parsed = parseSig(row.source, { locale: row.locale });
+    expect(parsed.fhirNext.renderedInstruction).toBe(row.source);
+    for (const token of lexInput(row.source)) {
+      expect(token.sourceText).toBe(row.source.slice(token.sourceStart, token.sourceEnd));
+    }
+    const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: row.doseUnit });
+      expect(member.asNeeded).toBe(true);
+      expect(member.syntax?.prn?.reason).toMatchObject({ text: row.reason, coding: { code: row.code } });
+      expect(member.schedule?.recurrence?.occurrenceCap).toEqual({
+        max: row.max, period: row.period, periodUnit: row.periodUnit
+      });
+      expect(member.syntax?.instructionGraph?.actions).toMatchObject([
+        { predicate: { lemma: "wash" }, sourceText: row.action }
+      ]);
+      expect(member.syntax?.instructionGraph?.relations).not.toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: "if" })
+      ]));
+      expect(member.predicate).toBeUndefined();
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: row.max, unit: row.doseUnit, quantityKind: "maximum" });
+      expect(formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" })).toContain(row.action);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("keeps a numerical trigger beside its cap without creating PRN ownership", () => {
+    const source = "Take 1 capsule if temperature is over 38 C and no more than 2 doses per day";
+    const parsed = parseSig(source);
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "cap" });
+      expect(member.predicate).toMatchObject({ name: "temperature", operation: "gt", value: 38, unit: "C" });
+      expect(member.asNeeded).toBeFalsy();
+      expect(member.schedule?.recurrence?.occurrenceCap).toEqual({ max: 2, period: 1, periodUnit: "d" });
+      expect(JSON.stringify(input)).toBe(before);
     }
   });
   it("preserves approximate procedural duration and leaves exact duration exact", () => {
