@@ -861,15 +861,16 @@ export function sourceRangeAttachmentClass(
       !enclosing.args.some(amount => amount.role === AdviceArgumentRole.Amount && amount.quantity && amount.span &&
         amount.span.start < span.end && span.start < amount.span.end));
   })) return "procedure";
-  // A selected Drink with an unresolved unmeasured direct Object keeps its
-  // local Time with that object. The opaque noun does not establish another
-  // medication event. Typed medication nominals and measured doses still own
-  // their administration timing; other ingestion heads retain their valence.
+  // A selected undosed Drink keeps its direct consumption nominal and local
+  // Time together. A registered Substance identity does not establish a dose.
+  // Typed medication nominals and measured amounts retain their administration
+  // timing; other ingestion heads retain their selected valence.
   if (!selectedNominal && enclosing.predicate.lemma === "drink" &&
       definition?.semanticClass === "ingest" && !frameHasQuantifiedAmount(enclosing) &&
       enclosing.args.some(arg => {
-        if (arg.role !== AdviceArgumentRole.Object || arg.quantity || arg.relation ||
-            arg.conceptId || arg.coding?.code) return false;
+        if (arg.quantity || arg.relation) return false;
+        if (arg.role === AdviceArgumentRole.Substance) return true;
+        if (arg.role !== AdviceArgumentRole.Object || arg.conceptId || arg.coding?.code) return false;
         // A complete registered style remains with its existing advice owner;
         // the generic Object fallback is not proof of a beverage nominal.
         const nominal = classifyArgument(arg.normalized ?? arg.text, true);
