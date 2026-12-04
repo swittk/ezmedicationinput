@@ -4910,7 +4910,12 @@ describe("selected withholding occurrence realization", () => {
       expect.soft(en.toLowerCase()).not.toContain("do not take");
       if (fixture.kind === "calendar") {
         expect.soft(administration.excludedWeekdays).toEqual(["sun"]);
-        expect.soft(administration.schedule?.recurrence?.dayOfWeek).not.toContain("sun");
+        expect.soft(administration.schedule?.recurrence?.dayOfWeek).toEqual(["mon", "tue", "wed", "thu", "fri", "sat"]);
+        expect.soft(en).toBe("Take 1 tablet orally once daily except Sunday.");
+        expect.soft(th).toContain("ยกเว้นวันอาทิตย์");
+        expect.soft(th).not.toContain("จันทร์");
+        expect.soft(formatSig(input, "short", { locale: "en" })).not.toContain("Mon");
+        expect.soft(formatSig(input, "short", { locale: "th" })).not.toContain("จันทร์");
       } else {
         expect.soft(administration.predicate).toMatchObject({ kind: "not", condition: { kind: fixture.kind } });
       }

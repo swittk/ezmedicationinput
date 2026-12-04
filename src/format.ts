@@ -28,6 +28,17 @@ export function scheduleOf(clause: CanonicalSigClause): CanonicalScheduleExpr {
   return clause.schedule ?? {};
 }
 
+/** The explicit exclusion owns a complete weekday-complement label.
+ * Keep the full schedule for cadence and execution; only its list is redundant. */
+export function calendarExclusionOwnsWeekdayDisplay(clause: CanonicalSigClause): boolean {
+  const schedule = clause.schedule, days = schedule?.dayOfWeek;
+  const excluded = clause.clinicalAdjuncts?.excludedWeekdays;
+  if (!days?.length || !excluded?.length || schedule?.weekdayOrdinal !== undefined) return false;
+  const allowedSet = new Set(days), excludedSet = new Set(excluded);
+  return allowedSet.size + excludedSet.size === 7 &&
+    days.every(day => !excludedSet.has(day));
+}
+
 /** A method can name a registered manner rather than an action head. */
 export function registeredMethodManner(
   method: CanonicalSigClause["method"],
