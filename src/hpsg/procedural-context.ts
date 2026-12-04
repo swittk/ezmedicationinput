@@ -975,9 +975,12 @@ export function sourceRangeAttachmentClass(
       // administration; its hygiene verb must not become an omitted dose head.
       const headIndex = context.tokens.findIndex(token => token.sourceStart >= enclosing!.span.start);
       const previous = headIndex > 0 ? context.tokens[headIndex - 1] : undefined;
-      if (previous && (previous.original === "," ||
+      const adjacentAction = preceding && preceding.span.end <= enclosing.span.start &&
+        !context.state.input.slice(preceding.span.end, enclosing.span.start).trim() &&
+        !enclosing.args.some(arg => arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration);
+      if ((adjacentAction || previous && (previous.original === "," ||
           ACTION_SEQUENCE_RELATION_SURFACES.has(normalizeTokenLower(previous)) ||
-          coordinationConnectorKind(normalizeTokenLower(previous)) === "conjunction") &&
+          coordinationConnectorKind(normalizeTokenLower(previous)) === "conjunction")) &&
           hasAdministrationBefore(context, frames, enclosing.span.start, true)) return "procedure";
       // An explicit BEFORE/AFTER event link keeps the hygiene action local;
       // its following medication event owns its own dose or anatomical site.

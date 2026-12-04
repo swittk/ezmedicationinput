@@ -200,8 +200,16 @@ export function bodySiteModifierNominalAt(
       remainingWords--;
     }
     if (end <= index + 1) continue;
-    const resolved = resolveBodySiteLexeme(parts.slice(start, end).map(part => part.original).join(" "),
-      customSiteMap, context);
+    const daughter = parts.slice(start, end);
+    const authored = daughter.map(part => part.original).join(" ");
+    let resolved = resolveBodySiteLexeme(authored, customSiteMap, context);
+    if (!resolved?.coding && !resolved?.definition) {
+      // The lexer already selected the modifier's meaning. Keep the anatomical
+      // head's exact authored/provider identity while composing that modifier.
+      const selected = daughter.map(part => isBodySiteNominalModifier(normalizeTokenLower(part))
+        ? normalizeTokenLower(part) : part.original).join(" ");
+      if (selected !== authored) resolved = resolveBodySiteLexeme(selected, customSiteMap, context);
+    }
     if (resolved?.coding || resolved?.definition) {
       nominalEnd = end;
       site = resolved;
@@ -1200,7 +1208,10 @@ export function resolveBodySiteLexeme(
   const terminal = directDefinition ? undefined
     : modifiedBodySiteDefinition(canonical, customSiteMap, Boolean(context?.allowTerminalModifierInheritance));
   const baseDefinition = directDefinition ?? terminal?.definition;
-  const finalDisplayText = directDefinition?.text ?? displayText;
+  const finalDisplayText = directDefinition?.text ??
+    (terminal?.modifiers.length && terminal.definition.text &&
+      normalizeBodySiteKey(terminal.definition.text) !== terminal.canonical
+      ? composeBodySiteNominalModifiers(terminal.definition.text, terminal.modifiers) : displayText);
   let inheritedDefinition: BodySiteDefinition | undefined;
   if (!baseDefinition) {
     const candidateFeatures = parseBodySiteFeatures(finalDisplayText, undefined, customSiteMap);

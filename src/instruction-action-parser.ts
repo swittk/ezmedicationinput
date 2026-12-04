@@ -428,6 +428,12 @@ export function codingFromSite(text: string, options?: ParseOptions): AdviceArgu
     bodySiteContext: options?.context?.bodySiteContext,
     allowTerminalModifierInheritance: true
   });
+  return argumentFromResolvedSite(resolved, text);
+}
+
+function argumentFromResolvedSite(
+  resolved: ReturnType<typeof resolveBodySitePhrase>, text: string
+): AdviceArgument | undefined {
   if (!resolved || (!resolved.coding && !resolved.definition && !resolved.siteI18n)) return undefined;
   return {
     role: AdviceArgumentRole.Site,
@@ -684,7 +690,14 @@ function argumentFromParts(
     // constructional fallback. The fallback is only for opaque/free text.
     return direct;
   }
-  const resolvedSite = codingFromSite(text, options);
+  let resolvedSite = codingFromSite(text, options);
+  if (!resolvedSite && isBodySiteNominalModifier(key(parts[start]))) {
+    const nominal = bodySiteModifierNominalAt(parts, start, options?.siteCodeMap, {
+      bodySiteContext: options?.context?.bodySiteContext, allowTerminalModifierInheritance: true
+    }, endExclusive);
+    if (nominal?.start === start && nominal.end === endExclusive)
+      resolvedSite = argumentFromResolvedSite(nominal.site, text);
+  }
   if (resolvedSite) {
     if (preferredRole === AdviceArgumentRole.Destination) resolvedSite.role = AdviceArgumentRole.Destination;
     return resolvedSite;
@@ -802,6 +815,33 @@ function timeArgumentsFromParts(
     }
   }
   const members = argumentCoordinationMembers(parts, start, endExclusive);
+  // Adjacent Thai event nominals share the same selected schedule list.
+  // Require complete registered daughters and contiguous source characters;
+  // an unknown tail or a complete configured nominal keeps its own meaning.
+  if (members.length === 1 && start + 1 < endExclusive &&
+      parts[start].sourceEnd === parts[start + 1].sourceStart &&
+      parts[start].compactEventCoordination && parts[start + 1].compactEventCoordination) {
+    const source = sourceFor(parts, start, endExclusive, input);
+    const completeNominal = options?.instructionConceptMap &&
+      (internalArgument(source, source, options) ??
+        internalArgument(canonicalTokenRange(parts, start, endExclusive), source, options));
+    if (completeNominal) return completeNominal.role === AdviceArgumentRole.Time ||
+        completeNominal.role === AdviceArgumentRole.MealState
+      ? [{ ...completeNominal, relation, span: rangeFor(parts, start, endExclusive, offset) }] : undefined;
+    const adjacent: typeof members = [];
+    for (let index = start; index < endExclusive;) {
+      const event = eventTimingExpressionAt(parts, index);
+      const next = event && index + event.length;
+      if (!next || next > endExclusive || !parts[index].compactEventCoordination || index > start &&
+          parts[index - 1].sourceEnd !== parts[index].sourceStart) {
+        adjacent.length = 0;
+        break;
+      }
+      adjacent.push({ start: index, end: next, connector: "" });
+      index = next;
+    }
+    if (adjacent.length > 1) members.splice(0, 1, ...adjacent);
+  }
   let coordinatedEnd = endExclusive;
   // Bound the Time daughters before selecting their connective. A later
   // nominal relation owns its own words and any coordination within them.
@@ -1921,7 +1961,9 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // The typed Amount already owns its exact source phrase and span. A second
   // untyped copy must not turn a recognized qualified quantity into opaque text.
   const amountOnly = object?.role === AdviceArgumentRole.Object && c.amount?.quantity &&
-    object.text === c.amount.text;
+    (object.text === c.amount.text || c.amount.span &&
+      c.amount.span.start === offset + parts[argumentStart]?.sourceStart &&
+      c.amount.span.end === offset + parts[objectEnd - 1]?.sourceEnd);
   const args = parsedArgs(amountOnly ? undefined : object, finalManner);
   for (const time of typedLocalTimes ?? []) pushArgument(args, time);
   const durationSpan = duration?.span;

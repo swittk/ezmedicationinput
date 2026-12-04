@@ -29,6 +29,38 @@ import { parseSig, parseSigAsync } from "./helpers/r5-parser";
 import { parseSig as parsePublicSig, nextDueDoses, calculateTotalUnits, importCanonicalCourse, projectCanonicalCourse, TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL } from "../src/index";
 
 describe("procedural instruction graph", () => {
+  it("retains the original Thai cleansing quantity, dayparts and external-only site once", () => {
+    const source = "ใช้ 1-2 มล. เช้าเย็น เขย่าขวดก่อนใช้ เทลงฝ่ามือ ผสมน้ำเล็กน้อยแล้วถูให้เกิดฟอง ใช้ล้างเฉพาะอวัยวะเพศภายนอก แล้วล้างออกด้วยน้ำสะอาด ห้ามสวนล้างช่องคลอด";
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const inputs = [parsed.meta.canonical.course,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))];
+    for (const input of inputs) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].range).toMatchObject({ low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" } });
+      expect(members[0].schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).not.toMatch(/[\u0e00-\u0e7f]/u);
+      expect(en.match(/morning/gi)).toHaveLength(1);
+      expect(en.match(/evening/gi)).toHaveLength(1);
+      expect(en.match(/external genitalia/gi)).toHaveLength(1);
+      expect(en.match(/\bmL\b/g)).toHaveLength(1);
+      expect(en).toMatch(/only/i);
+      expect(en).toContain("Do not douche the vagina");
+      expect(th).toMatch(/เฉพาะ|เท่านั้น/u);
+      expect(th).toContain("ห้ามสวนล้างช่องคลอด");
+      expect(members[0].syntax?.instructionGraph?.actions.map(action => action.predicate.lemma)
+        .filter(lemma => lemma !== "use"))
+        .toEqual(["shake", "pour", "mix", "rub", "wash", "rinse", "douche"]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
   it.each([
     ["If you experience blurred or double vision, stop use and consult a doctor", ["stop", "consult"]],
     ["If you experience double vision, stop using the medicine and consult a doctor", ["stop", "consult"]],
