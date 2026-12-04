@@ -927,6 +927,7 @@ describe("ranged event source without an independent cadence", () => {
     ["Take 1 tablet 30-60 minutes before meals", "30-60 minutes before meals"],
     ["Take 1 tablet 1-2 hours after meals", "1-2 hours after meals"],
     ["Take 1 tablet 15 to 30 minutes before breakfast", "15 to 30 minutes before breakfast"],
+    ["Take 1 tablet between 30 and 60 minutes before breakfast", "between 30 and 60 minutes before breakfast"],
     ["รับประทาน 1 เม็ด 30-60 นาที ก่อนอาหาร", "30-60 นาที ก่อนอาหาร"],
     ["Take 1 tablet after meals within 30-60 minutes", "after meals within 30-60 minutes"],
     ["Take 1 tablet within 1-2 hours after taking", "within 1-2 hours after taking"],

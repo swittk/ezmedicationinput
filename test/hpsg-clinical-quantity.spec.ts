@@ -8591,6 +8591,42 @@ describe("weighted daily-total denominator classification", () => {
 
 
 describe("infusion course and occurrence duration ownership", () => {
+  it("retains the upper repeated-unit endpoint of a FOR administration duration", () => {
+    const source = "Infuse for 30 minutes to 1 hour", parsed = parsePublicSig(source);
+    const original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.length ?? 0).toBe(0);
+      expect(members[0].schedule?.recurrence).toMatchObject({
+        occurrenceDuration: 30, occurrenceDurationMax: 60, occurrenceDurationUnit: "min"
+      });
+      // An omitted amount does not license the finite measured-administration default.
+      expect(members[0].schedule?.recurrence?.count).toBeUndefined();
+      expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("keeps a repeated-unit FOR range after cadence on the course owner", () => {
+    const source = "Infuse 100 mL every 8 hours for 24 hours to 2 days", parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 100, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ period: 8, periodUnit: "h",
+        courseLengthRange: { low: { value: 24 }, high: { value: 48 } } });
+      const range = member.schedule?.recurrence?.courseLengthRange;
+      for (const endpoint of [range?.low, range?.high]) expect(endpoint?.code ?? endpoint?.unit).toBe("h");
+      expect(member.schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+      expect(member.schedule?.recurrence?.occurrenceDurationMax).toBeUndefined();
+      expect(member.schedule?.recurrence?.occurrenceDurationRange).toBeUndefined();
+      expect(course.instruction).toBe(source);
+    }
+  });
+
   const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC" };
   it.each([
     ["Infuse 100 mL every 8 hours for 24 hours", 24, FhirPeriodUnit.Hour],
@@ -9219,6 +9255,25 @@ describe("review934 elapsed administration composition", () => {
     }
     expect(parsed.meta.canonical.clauses[0].clinicalQuantity?.numerator).toMatchObject({ value: 30, unit: "mL" });
   });
+  it("retains both fractional runtime endpoints and their shared unit complement", () => {
+    const source = "Infuse 100 mL over half to three quarters of an hour", parsed = parsePublicSig(source);
+    const original = JSON.stringify(parsed);
+    for (const dosage of [parsed, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(dosage), course = importCanonicalCourse(dosage);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 100, unit: "mL" });
+      expect(members[0].schedule?.recurrence?.occurrenceDurationRange).toMatchObject({
+        low: { value: 0.5, unit: "h" }, high: { value: 0.75, unit: "h" }
+      });
+      expect(members[0].schedule?.recurrence?.count).toBe(1);
+      expect(members[0].target).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
   it.each(["between 30 minutes and 1 hour", "30 minutes to 1 hour"])("retains both duration daughters: %s", duration => {
     const source = "Infuse 100 mL over " + duration, parsed = parsePublicSig(source);
     for (const dosage of [parsed, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {

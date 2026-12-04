@@ -422,13 +422,21 @@ function clinicalDurationUnit(surface: string): FhirPeriodUnit | undefined {
     (INSTRUCTION_DURATION_UNITS.get(surface) === FhirPeriodUnit.Second ? FhirPeriodUnit.Second : undefined);
 }
 
+export interface ClinicalDurationMatch {
+  value: number;
+  maximum?: number;
+  unit: FhirPeriodUnit;
+  unitSurface: string;
+  comparator?: CanonicalScheduleExpr["administrationDurationComparator"];
+  range?: CanonicalScheduleExpr["administrationDurationRange"];
+  end: number;
+}
+
 /** One elapsed-duration daughter shared by infusion amounts and dose-limit periods. */
 export function clinicalDurationAt(
   context: QuantityLexicalContext, start: number, allowRange = false,
   unitForSurface = clinicalDurationUnit
-): { value: number; maximum?: number; unit: FhirPeriodUnit; unitSurface: string;
-  comparator?: CanonicalScheduleExpr["administrationDurationComparator"];
-  range?: CanonicalScheduleExpr["administrationDurationRange"]; end: number } | undefined {
+): ClinicalDurationMatch | undefined {
   let token = context.tokens[start];
   if (!token || !quantityTokenAvailable(context, start)) return undefined;
   const pairedConnector = allowRange ? RANGE_HEAD_CONNECTORS.get(normalizeTokenLower(token)) : undefined;
@@ -437,7 +445,12 @@ export function clinicalDurationAt(
   const ranged = allowRange && doseRangeNumberAt(context.tokens, start,
     context.limit ?? context.tokens.length, false, clinicalDurationNumber);
   if (ranged) {
-    const unitIndex = ranged.numericIndex + 1;
+    let unitIndex = ranged.numericIndex + 1;
+    // The upper fractional endpoint selects the same unit complement as a scalar.
+    if (DOSE_FRACTION_DENOMINATOR_WORDS.has(normalizeTokenLower(context.tokens[ranged.numericIndex]))) {
+      while (quantityTokenAvailable(context, unitIndex) &&
+          DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(context.tokens[unitIndex]))) unitIndex++;
+    }
     for (let index = start + 1; index <= unitIndex; index++) {
       if (!quantityTokenAvailable(context, index)) return undefined;
     }
@@ -484,22 +497,28 @@ export function clinicalDurationAt(
   const unit = unitSurface && unitForSurface(unitSurface);
   if (!unit || !unitSurface) return undefined;
   const end = unitIndex + (rawUnit ? 0 : 1);
-  // A repeated unit closes the lower duration daughter before TO/AND.
-  // Compatible elapsed units share this range without changing either
-  // authored endpoint; unrelated quantities retain their own constituents.
-  if (allowRange && !qualified && quantityTokenAvailable(context, end) &&
-      (pairedConnector ? normalizeTokenLower(context.tokens[end]) === pairedConnector
-        : RANGE_CONNECTORS.has(normalizeTokenLower(context.tokens[end])))) {
-    const upper = clinicalDurationAt(context, end + 1, false, unitForSurface);
-    const lowerSeconds = FIXED_TIMING_PERIOD_SECONDS[unit];
-    const upperSeconds = upper && FIXED_TIMING_PERIOD_SECONDS[upper.unit];
-    const maximum = upper && (upper.unit === unit ? upper.value :
-      lowerSeconds && upperSeconds ? upper.value * upperSeconds / lowerSeconds : undefined);
-    if (upper && !upper.comparator && maximum !== undefined && maximum >= value)
-      return { value, maximum, unit, unitSurface,
-        range: { low: { value, unit }, high: { value: upper.value, unit: upper.unit } }, end: upper.end };
-  }
-  return pairedConnector ? undefined : { value, unit, unitSurface, comparator: qualified?.comparator, end };
+  const lower = { value, unit, unitSurface, comparator: qualified?.comparator, end };
+  const range = allowRange ? clinicalDurationRangeAfter(context, lower, unitForSurface, pairedConnector) : undefined;
+  return range ?? (pairedConnector ? undefined : lower);
+}
+
+/** Complete an already selected lower duration without reading it again. */
+export function clinicalDurationRangeAfter(
+  context: QuantityLexicalContext, lower: ClinicalDurationMatch,
+  unitForSurface = clinicalDurationUnit, pairedConnector?: string
+): ClinicalDurationMatch | undefined {
+  const { value, unit, unitSurface, end } = lower;
+  if (lower.comparator || lower.range || !quantityTokenAvailable(context, end)) return undefined;
+  const connector = normalizeTokenLower(context.tokens[end]);
+  if (pairedConnector ? connector !== pairedConnector : !RANGE_CONNECTORS.has(connector)) return undefined;
+  const upper = clinicalDurationAt(context, end + 1, false, unitForSurface);
+  const lowerSeconds = FIXED_TIMING_PERIOD_SECONDS[unit];
+  const upperSeconds = upper && FIXED_TIMING_PERIOD_SECONDS[upper.unit];
+  const maximum = upper && (upper.unit === unit ? upper.value :
+    lowerSeconds && upperSeconds ? upper.value * upperSeconds / lowerSeconds : undefined);
+  if (!upper || upper.comparator || maximum === undefined || maximum < value) return undefined;
+  return { value, maximum, unit, unitSurface,
+    range: { low: { value, unit }, high: { value: upper.value, unit: upper.unit } }, end: upper.end };
 }
 
 function maximumTokensAvailable(context: QuantityLexicalContext, start: number, span: number): Token[] | undefined {

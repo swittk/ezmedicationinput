@@ -799,6 +799,29 @@ describe("clinical SIG correctness and boundary promotion", () => {
     })).toEqual([]);
   });
 
+  it.each(["or unless", "or"])("shares one exception negation across %s measurement daughters", connector => {
+    const source = `Take 1 tablet unless systolic BP is below 100 ${connector} pulse is below 60`;
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const condition = members[0].predicate;
+      expect(condition).toMatchObject({ kind: "not", condition: { kind: "any", conditions: [
+        { kind: "measurement", name: "systolic bp", operation: "lt", value: 100 },
+        { kind: "measurement", name: "pulse", operation: "lt", value: 60 }
+      ] } });
+      expect(evaluateMedicationCondition(condition!, { "systolic bp": 110, pulse: 55 })).toBe(false);
+      expect(evaluateMedicationCondition(condition!, { "systolic bp": 90, pulse: 70 })).toBe(false);
+      expect(evaluateMedicationCondition(condition!, { "systolic bp": 110, pulse: 70 })).toBe(true);
+      expect(evaluateMedicationCondition(condition!, { "systolic bp": 110 })).toBeUndefined();
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
   it("keeps complex AND conditions together, not as R6 OR alternatives", () => {
     const result = parseSig("take 1 tab BID only if BP >160 and HR >=60");
     const condition = getDosageCondition(result.fhir);

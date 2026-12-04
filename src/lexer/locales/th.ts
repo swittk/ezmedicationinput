@@ -526,7 +526,7 @@ function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: str
     const rangeStart = range && RANGE_CONNECTORS.has(range.canonical ?? range.lower)
       ? thaiSlashStartBefore(result, rangeIndex) : undefined;
     if (directStart === undefined && rangeStart === undefined) return;
-    const unit = DEFAULT_UNIT_SYNONYMS[token.lower] ?? token.canonical ?? canonicalLocaleLexeme(token.lower) ?? token.lower;
+    const unit = normalizeUnit(token.canonical ?? token.lower) ?? canonicalLocaleLexeme(token.lower) ?? token.lower;
     if (directStart !== undefined && isClinicalNumericUnit(unit)) {
       const numeric = thaiNumericTokenAt(result, directStart, input);
       if (numeric) result.splice(directStart, end - 1 - directStart, numeric);
@@ -1051,7 +1051,9 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     }
     const knownCompound = knownDomainCompoundAt(prepared, cursor, input);
     if (knownCompound) {
-      normalized.push(knownCompound.token);
+      // A registered compound dose unit can become complete only at this
+      // handoff; let the same quantity owner close its preceding fraction.
+      appendThaiQuantityToken(normalized, knownCompound.token, input);
       cursor += knownCompound.length;
       continue;
     }

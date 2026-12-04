@@ -580,6 +580,7 @@ function tryNumericSlashToken(
     let start = left.start;
     let explicitClockCount = 0;
     let onlyExplicitClocks = true;
+    let leadingMeridiem = false;
     // A surface boundary may fall on either side of the slash. The preceding
     // clock and the next complete clock still license the same local list.
     if (!parts[0]) {
@@ -633,11 +634,31 @@ function tryNumericSlashToken(
           hasAdjacentDoseUnit(surfaces, index + 1, input, locale, options));
       const rawClock = quantity ? undefined : parseClockToken(token);
       const clockToken = quantity ? undefined : rawClock ? token : boundedLocaleToken(token, input, locale);
-      const clock = rawClock ?? parseClockToken(clockToken);
+      let clock = rawClock ?? parseClockToken(clockToken);
+      let adjacentMeridiem = false;
+      if (!quantity && !clock) {
+        // A slash may touch the meridiem of the preceding clock or the hour
+        // of the following one. Read those existing neighbors without folding
+        // either pair or taking a measured dose's unit.
+        const precedingClock = operand === 0
+          ? parseClockToken(preceding[preceding.length - 1], clockToken) : undefined;
+        if (precedingClock?.tokens.length === 2) {
+          clock = precedingClock;
+          adjacentMeridiem = leadingMeridiem = true;
+        } else if (operand === parts.length - 1 && isSurfaceText(slash)) {
+          const following = buildToken(slash.original, [slash], input);
+          const followingClock = parseClockToken(clockToken, following) ??
+            parseClockToken(clockToken, boundedLocaleToken(following, input, locale));
+          if (followingClock?.tokens.length === 2) {
+            clock = followingClock;
+            adjacentMeridiem = true;
+          }
+        }
+      }
       if (!quantity && !clock) return undefined;
-      if (clock && clockToken?.kind === LexKind.TimeLike) explicitClockCount++;
+      if (clock && (adjacentMeridiem || clockToken?.kind === LexKind.TimeLike)) explicitClockCount++;
       else onlyExplicitClocks = false;
-      tokens.push(...(quantity ? amountTokens : [{ ...token, kind: LexKind.TimeLike }]));
+      tokens.push(...(quantity ? amountTokens : [adjacentMeridiem ? token : { ...token, kind: LexKind.TimeLike }]));
       start += part.length;
       if (operand < parts.length - 1) {
         tokens.push(buildToken("/", [left], input, start, start + 1, true));
@@ -647,6 +668,7 @@ function tryNumericSlashToken(
     // Two complete clock spellings license their own list. Bare numbers still
     // need the existing clock context so dose fractions retain their owner.
     if (parts[0] && !hasClockListContext(preceding, input, locale) &&
+        !(leadingMeridiem && hasClockListContext(preceding.slice(0, -1), input, locale)) &&
         !(onlyExplicitClocks && explicitClockCount >= 2)) return undefined;
     return { tokens, nextIndex: index + 1 };
   }

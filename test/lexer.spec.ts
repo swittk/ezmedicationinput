@@ -79,6 +79,27 @@ describe("lex normalization", () => {
       expect(source.slice(unit.sourceStart, unit.sourceEnd)).toBe(surface + "ครึ่ง");
     });
 
+  it("keeps a Thai fraction with a registered household dose unit in one administration", () => {
+    const source = "รับประทาน ๑/๒ ช้อนชา วันละครั้ง", parsed = parseClockRegressionSig(source);
+    const original = JSON.stringify(parsed);
+    for (const token of lexInput(source))
+      expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 0.5, unit: "tsp" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+    const disabled = parseClockRegressionSig(source, { allowHouseholdVolumeUnits: false });
+    expect(disabled.meta.canonical.clauses.every(clause => clause.dose?.unit !== "tsp")).toBe(true);
+    expect(disabled.fhir.every(row => row.doseAndRate?.every(dose => dose.doseQuantity?.unit !== "tsp") ?? true)).toBe(true);
+    expect(disabled.input).toBe(source);
+  });
+
   it.each(["ครึ่งชั่วโมง", "ครึ่งชีวิต"])(
     "does not donate a half from a complete temporal or opaque nominal: %s", tail => {
       const source = "กิน 1 เม็ด " + tail;
@@ -463,6 +484,7 @@ describe("compact slash clock lists", () => {
     { source: "Take 1 tablet at 08:00/20:00", atoms: ["08:00", "20:00"], clocks: ["08:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 08:00/12:00/20:00", atoms: ["08:00", "12:00", "20:00"], clocks: ["08:00:00", "12:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 8am/8pm", atoms: ["8am", "8pm"], clocks: ["08:00:00", "20:00:00"] },
+    { source: "Take 1 tablet at 8 AM/8 PM", atoms: ["AM", "PM"], clocks: ["08:00:00", "20:00:00"] },
     { source: "รับประทาน 1 เม็ด เวลา 08.00/20.00", atoms: ["08.00", "20.00"], clocks: ["08:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 08:00 / 20:00", atoms: ["08:00", "20:00"], clocks: ["08:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 08:00/ 20:00", atoms: ["08:00", "20:00"], clocks: ["08:00:00", "20:00:00"] },

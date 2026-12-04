@@ -630,6 +630,7 @@ interface GuardHead { name: string; unit?: string }
 interface GuardConstituentContext {
   options?: ParseOptions;
   lexicon: MedicationConditionLexicalFeatures;
+  marker?: NonNullable<ReturnType<typeof medicationGuardLeadLexeme>>["marker"];
   source: string;
   range: { start: number; end: number };
   /** Licensed by a registered withholding action with a medication-dose object. */
@@ -839,13 +840,13 @@ function guardPredicateConstituent(
     if (!members.length) return undefined;
     if (coordinated) {
       const lead = medicationGuardLeadLexeme(context.source.slice(from, to), true, context.lexicon);
-      if (lead?.start === 0 && lead.marker !== "unless") {
+      if (lead?.start === 0 && (lead.marker !== "unless" || context.marker === "unless")) {
         let predicateStart = from + lead.end;
         while (predicateStart < to && /\s/u.test(context.source[predicateStart])) predicateStart++;
         const markerTokens = tokenRange(from, from + lead.end), predicate = atom(predicateStart, to);
         if (markerTokens.length && predicate) {
-          // A repeated positive lead marks this predicate daughter; it is not
-          // part of the measurement name. Keep its source tokens in the phrase.
+          // A repeated lead marks this predicate daughter. Under UNLESS,
+          // exception daughters share the one outer negation. Keep their source.
           const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,
             synsem: { head: {}, valence: {}, cont: { guard: { marker: lead.marker } } }, score: 1 });
           return guardMother(marker, predicate, "head-marker-phrase", predicate.synsem,
@@ -942,7 +943,7 @@ export function hasFrontedInstructionCondition(
     : relationHasGrammarFeature(resolveActionRelationSurface(normalizeTokenLower(head)), "conditionalTail")
       ? head.sourceEnd : undefined;
   return markerEnd !== undefined && Boolean(guardPredicateConstituent(
-    { source, lexicon, range: { start, end } },
+    { source, lexicon, marker: lead?.marker, range: { start, end } },
     tokens, markerEnd, end
   ));
 }
@@ -1063,7 +1064,7 @@ function parseMedicationGuardAt(
           const next = consequentIndexAt(tokens.findIndex(token => token.sourceStart >= delimiterEnd + 1));
           if (completeConsequentAt(next) && tokens[next].sourceStart < candidate.start) predicateEnd = delimiterEnd;
         }
-        const context: GuardConstituentContext = { source, lexicon, options,
+        const context: GuardConstituentContext = { source, lexicon, options, marker: lead.marker,
           range: { start: lead.start, end: predicateEnd },
           ...(withholdingConsequent ? { withholdingConsequent } : {}) };
         const predicate = guardPredicateConstituent(context, tokens, lead.end, predicateEnd);
@@ -1185,7 +1186,7 @@ function parseMedicationGuardAt(
       const match = completeConsequentAt(next);
       delimitedConsequent = Boolean(match);
       if (delimitedConsequent) {
-        const context: GuardConstituentContext = { source, lexicon, options, range: { start: lead.start, end },
+        const context: GuardConstituentContext = { source, lexicon, options, marker: lead.marker, range: { start: lead.start, end },
           ...(withholdingConsequent || match?.definition.argumentParserConfig?.medicationConditionEffect
             ? { withholdingConsequent: true as const } : {}) };
         const predicate = alternativePredicate?.end === end ? alternativePredicate.sign
@@ -1226,7 +1227,7 @@ function parseMedicationGuardAt(
       if (consequentIndex > 0 && tokens[consequentIndex - 1].sourceStart >= lead.end &&
           ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[consequentIndex - 1]))) consequentIndex--;
       const consequentStart = tokens[consequentIndex].sourceStart;
-      const context: GuardConstituentContext = { source, lexicon, options, range: { start: lead.start, end: consequentStart },
+      const context: GuardConstituentContext = { source, lexicon, options, marker: lead.marker, range: { start: lead.start, end: consequentStart },
         ...(withholdingConsequent || match.definition.argumentParserConfig?.medicationConditionEffect
           ? { withholdingConsequent: true as const } : {}) };
       const predicate = guardPredicateConstituent(context, tokens, lead.end, consequentStart);
@@ -1268,7 +1269,7 @@ function parseMedicationGuardAt(
         maximumOccurrenceAt(lexicalContext, index, maximumHead);
       if (!maximum) continue;
       const capStart = token.sourceStart;
-      const context: GuardConstituentContext = { source, lexicon, options, range: { start: lead.start, end: capStart },
+      const context: GuardConstituentContext = { source, lexicon, options, marker: lead.marker, range: { start: lead.start, end: capStart },
         ...(withholdingConsequent ? { withholdingConsequent } : {}) };
       const predicate = guardPredicateConstituent(context, tokens, lead.end, capStart);
       // Marker-sensitive guard composition licenses the preceding predicate;
@@ -1289,7 +1290,7 @@ function parseMedicationGuardAt(
       break;
     }
   }
-  const context: GuardConstituentContext = { source, lexicon, options, range: { start: lead.start, end },
+  const context: GuardConstituentContext = { source, lexicon, options, marker: lead.marker, range: { start: lead.start, end },
     ...(withholdingConsequent ? { withholdingConsequent } : {}) };
   const predicate = scopedGuard ? undefined : alternativePredicate?.end === end
     ? alternativePredicate.sign : guardPredicateConstituent(context, tokens, lead.end, end);

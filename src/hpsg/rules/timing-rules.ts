@@ -94,7 +94,7 @@ import {
   MAXIMUM_COUNT_LEAD_TOKENS,
   INSTRUCTION_LEADING_SEPARATORS,
   OCCURRENCE_COUNT_MODIFIERS,
-  RANGE_CONNECTORS,
+  RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS,
   SCHEDULE_UNIT_SEPARATOR_TOKENS,
   SINGLE_OCCURRENCE_PHRASES,
@@ -125,6 +125,7 @@ import {
   rangeFromTokens,
   treatmentStartOriginAt,
   clinicalDurationAt,
+  clinicalDurationRangeAfter,
   infusionDurationAt,
   parseClockToken,
   splitByLexicalSeparators,
@@ -2157,7 +2158,8 @@ export function eventOffsetQuantityAt(
   const firstLower = normalizeTokenLower(first);
   const canStartWithValue =
     (first.kind === LexKind.Number && first.value !== undefined) || first.kind === LexKind.NumberRange ||
-    FREQUENCY_NUMBER_WORDS[firstLower] !== undefined || EVENT_OFFSET_FRACTIONS.has(firstLower);
+    FREQUENCY_NUMBER_WORDS[firstLower] !== undefined || EVENT_OFFSET_FRACTIONS.has(firstLower) ||
+    RANGE_HEAD_CONNECTORS.has(firstLower);
   if (!canStartWithValue && !isEventOffsetBoundLead(context, start, firstLower)) return undefined;
   // The shared duration owns the complete comparison. Inclusive scalar bounds
   // retain their existing execution; strict bounds and ranges remain authored
@@ -3303,6 +3305,17 @@ export function durationNominalAt(
       "hpsg.lex.schedule.duration.for" :
     marked ? "hpsg.lex.schedule.duration.marked" : "hpsg.lex.schedule.duration.bare";
   const score = hasModifier ? 18 + cursor + 1 - start : headed || marked ? 8 : 7;
+  // A repeated-unit range is one duration nominal. Its existing selecting
+  // construction still decides course versus administration scope.
+  const rangeConnector = tokens[cursor + 1];
+  if (unit && value !== undefined && !range && rangeConnector &&
+      RANGE_CONNECTORS.has(normalizeTokenLower(rangeConnector))) {
+    const complete = clinicalDurationRangeAfter({ tokens, limit }, {
+      value, unit, unitSurface: normalizeTokenLower(unitToken), end: cursor + 1
+    }, courseDurationUnit);
+    if (complete) return make(complete.end, complete.value, complete.unit,
+      rule, score + complete.end - cursor - 1, complete.maximum);
+  }
   return make(cursor + 1, value, unit, rule, score, range?.high);
 }
 
