@@ -378,7 +378,8 @@ export const MAXIMUM_PERIOD_PREPOSITIONS = new Map<string, MaximumPeriodPreposit
 );
 export const MAXIMUM_PERIOD_MODIFIERS = setOf(source.maximumPeriodModifiers);
 export const OCCURRENCE_CAP_PERIOD_PHRASES = (source.occurrenceCapPeriodPhrases ?? [])
-  .map((entry) => ({ parts: [...entry.parts], period: entry.period, periodUnit: entry.periodUnit }))
+  .map((entry) => ({ parts: [...entry.parts], period: entry.period, periodUnit: entry.periodUnit,
+    unitDenominator: entry.unitDenominator }))
   .sort((left, right) => right.parts.length - left.parts.length);
 export const FREQUENCY_SIMPLE_WORDS_DATA = numberRecord(source.frequencySimpleWords);
 export const FREQUENCY_NUMBER_WORDS_DATA = numberRecord(source.frequencyNumberWords);

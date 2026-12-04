@@ -27,7 +27,7 @@ import { FREQUENCY_SIMPLE_WORDS, mapFrequencyAdverb, mapIntervalUnit } from '../
 import { ACTION_DISCOURSE_CONNECTORS, ACTION_COORDINATION_CONNECTORS, ACTION_SEQUENCE_MARKERS, CLAUSE_LEAD_WORDS,
   DOSE_ADDITIVE_QUANTITY_CONNECTORS, DOSE_FRACTION_ARTICLES, MEAL_RELATION_BY_TOKEN,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS,
-  HARD_SEGMENT_BOUNDARY_TOKENS, RANGE_CONNECTORS, isClockListSeparator, sequenceConnectorEnd,
+  HARD_SEGMENT_BOUNDARY_TOKENS, RANGE_CONNECTORS, isClockListSeparator, sequenceConnectorEnd, parseClockAt,
   TREATMENT_PERIOD_START_LEADS, RELATIVE_INTERVAL_TRAILING_RELATIONS,
   LATERAL_MODIFIER_WORDS, SITE_ANCHORS, SITE_MULTIPLICITY_WORDS,
   coordinationConnectorKind } from '../hpsg/lexical-classes';
@@ -54,7 +54,7 @@ function lexeme(token: Token | undefined): string {
 
 /** Recognize typed clock atoms, including a numeral followed by a shared meridiem token. */
 function clockEnd(tokens: Token[], index: number, options?: ParseOptions): number | undefined {
-  const parsed = parseClockToken(tokens[index], tokens[index + 1]);
+  const parsed = parseClockAt(tokens, index);
   return parsed && !medicationAmountAt({ tokens, options }, index)
     ? index + parsed.tokens.length : undefined;
 }
@@ -200,6 +200,10 @@ function candidateSites(input: string, tokens: Token[], options?: ParseOptions):
     const maximum = maximumHead && (maximumDosePerPeriodAt(maximumContext, i, maximumHead) ??
       maximumOccurrenceAt(maximumContext, i, maximumHead));
     if (maximum) { i = maximum.headStart + maximum.tokens.length - 1; continue; }
+    // A registered clock suffix is internal to its clock daughter. Its
+    // punctuation cannot hide the next amount or absorb its coordinator.
+    const clock = clockEnd(tokens, i, options);
+    if (clock !== undefined) { i = clock - 1; continue; }
     // A typed phase-adjustment predicate supplies a candidate boundary;
     // its complete dosage daughter is still checked by the boundary grammar.
     // This includes ADD, replacements and resumed treatment, not only THEN.

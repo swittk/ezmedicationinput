@@ -16,7 +16,7 @@ import {
   getEmaQuantityComparator, getMedicationInstructionAction,
   parseInstructionActions,
   getDosageCondition,
-  nextDueDoses,
+  nextDueDoses, nextDueDosesDetailed,
   formatSig, formatCanonicalAdministration, formatCanonicalCourse,
   parseSig as parsePublicSig,
   toDosageDetails,
@@ -7934,6 +7934,37 @@ describe("review65 quantity-wire heterogeneous clock-dose boundaries", () => {
         orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(3);
     }
   });
+
+  it.each([
+    "กินยา 1 เม็ด เวลา 07:00 น. ครึ่งเม็ด เวลา 11:00 น. และ 1 เม็ด เวลา 15:00 น. ทุกวัน",
+    "กินยา 1 เม็ด เวลา 07:00 น. และครึ่งเม็ด เวลา 11:00 น. และ 1 เม็ด เวลา 15:00 น. ทุกวัน",
+    "กินยา 1 เม็ด เวลา 07:00, ครึ่งเม็ด เวลา 11:00, 1 เม็ด เวลา 15:00 ทุกวัน",
+    "กินยา 1 เม็ด เวลา 07:00 ครึ่งเม็ด เวลา 11:00 และ 1 เม็ด เวลา 15:00 ทุกวัน",
+    "กินยา 1 เม็ด เวลา 07:00 น. และ 0.5 เม็ด เวลา 11:00 น. และ 1 เม็ด เวลา 15:00 น. ทุกวัน"
+])("retains each amount after its complete authored clock: %s", source => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 6 };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => [member.amounts?.[0].quantity?.value,
+        member.amounts?.[0].quantity?.unit, member.schedule?.recurrence?.clocks]))
+        .toEqual([[1, "tab", ["07:00:00"]], [0.5, "tab", ["11:00:00"]], [1, "tab", ["15:00:00"]]]);
+      expect(nextDueDosesDetailed(input, query).map(due => [due.time, due.administration.amounts?.[0].quantity?.value]))
+        .toEqual([
+          ["2027-01-01T07:00:00+00:00", 1], ["2027-01-01T11:00:00+00:00", 0.5], ["2027-01-01T15:00:00+00:00", 1],
+          ["2027-01-02T07:00:00+00:00", 1], ["2027-01-02T11:00:00+00:00", 0.5], ["2027-01-02T15:00:00+00:00", 1]
+        ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2.5, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
 });
 
 describe("review65 quantity-wire compact compound limit periods", () => {
@@ -9012,6 +9043,59 @@ describe("typed medication limits keep selected constituent ownership", () => {
       expect(course.instruction).toBe(source);
     }
   });
+
+
+  it.each([
+    [
+        "Take 1 to 2 tablets every 6 hours as needed for fever or headache. Do not exceed 6 tablets in 24 hours.",
+        24,
+        "h"
+    ],
+    [
+        "กินครั้งละ 1-2 เม็ด ทุก 6 ชั่วโมง เมื่อมีไข้หรือปวดศีรษะ ไม่เกิน 6 เม็ดต่อวัน",
+        1,
+        "d"
+    ],
+    [
+        "กินครั้งละ 1-2 เม็ด ทุก 6 ชั่วโมง เมื่อมีไข้หรือปวดศีรษะ ไม่เกินวันละ 6 เม็ด",
+        1,
+        "d"
+    ],
+    [
+        "กินครั้งละ 1-2 เม็ด ทุก 6 ชั่วโมง เมื่อมีไข้หรือปวดศีรษะ ไม่เกิน 6 เม็ดใน 24 ชั่วโมง",
+        24,
+        "h"
+    ]
+] as const)(
+    "retains the authored daily ceiling beside a ranged PRN dose: %s", (source, value, unit) => {
+      const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].limits).toContainEqual(expect.objectContaining({
+          scope: "period", amount: expect.objectContaining({ value: 6, unit: "tab" }),
+          period: expect.objectContaining({ value, unit })
+        }));
+        const [row] = projectCanonicalCourse(course).fhir;
+        expect(row.doseAndRate?.[0].doseRange).toMatchObject({
+          low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" }
+        });
+        expect(row.doseAndRate?.[0].doseQuantity).toBeUndefined();
+        expect(row.timing?.repeat).toMatchObject({ period: 6, periodUnit: "h" });
+        expect(row.asNeeded).toBe(true);
+        expect(row.maxDosePerPeriod).toMatchObject([{
+          numerator: { value: 6, unit: "tab" }, denominator: { value, unit }
+        }]);
+        expect(calculateTotalUnits({ dosage: input, from: "2027-01-01T00:00:00Z",
+          orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 6, unit: "tab", quantityKind: "maximum" });
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+    });
 
   it("keeps the same selected quantity ownership for a per-administration limit", () => {
     const source = "Give max 4 mg/dose as needed for pain";

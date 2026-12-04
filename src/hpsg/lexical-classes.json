@@ -1051,6 +1051,12 @@
   ],
   "occurrenceCapPeriodPhrases": [
     {
+      "parts": ["ต่อวัน"],
+      "period": 1,
+      "periodUnit": "d",
+      "unitDenominator": true
+    },
+    {
       "parts": [
         "daily"
       ],
