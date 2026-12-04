@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { combineMultilingualDosages, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages } from "../src";
+import { combineMultilingualDosages, evaluateMedicationCondition, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages } from "../src";
 import { getCycleDayConstraint } from "../src/fhir";
+import type { FhirR6DosageCondition, FhirR6DosageInstruction } from "../src";
 
 const cycleConcept = { system: "https://www.nlm.nih.gov/mesh", code: "D008597" };
 const dayOneEvent = { system: "http://snomed.info/sct", code: "769564007" };
@@ -229,6 +230,77 @@ describe("explicit treatment eligibility and named-cycle caps", () => {
       expect(imported.stages[0].administrations[0].predicate).toMatchObject({ kind: "state", finding });
       expect(projectCanonicalCourse(imported).fhirNext.step[0].component[0].condition?.[0])
         .toMatchObject({ details: { coding: [finding] } });
+    }
+  });
+});
+
+describe("fresh coded treatment eligibility", () => {
+  const problemCode = { system: "http://hl7.org/fhir/CodeSystem/dosage-condition-code", code: "problem-presents" };
+  const finding = { system: "urn:example:clinic-findings", code: "symptom-a", version: "2026-12" };
+
+  it.each([undefined, "Use only while this finding is absent"])(
+    "imports a fresh code-only Boolean finding with authored text %s", text => {
+      const condition: FhirR6DosageCondition = {
+        code: { coding: [problemCode] }, details: { coding: [finding] },
+        operation: "eq", valueBoolean: false, ...(text === undefined ? {} : { text })
+      };
+      const input: FhirR6DosageInstruction = { step: [{ component: [{
+        condition: [condition], doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: "d", timeOfDay: ["09:00:00"] } }
+      }] }] };
+      const before = fresh(input);
+      for (const wire of [fresh(input), fresh(toFhirR5Dosages(input))]) {
+        const course = importCanonicalCourse(wire), predicate = course.stages[0].administrations[0].predicate!;
+        expect(predicate).toEqual({
+          kind: "state", name: finding.code, text: text ?? finding.code, expected: false, finding
+        });
+        expect(evaluateMedicationCondition(predicate, { [finding.code]: false })).toBe(true);
+        expect(evaluateMedicationCondition(predicate, { [finding.code]: true })).toBe(false);
+        expect(evaluateMedicationCondition(predicate, {})).toBeUndefined();
+        expect(nextDueDoses(wire, {
+          orderedAt: "2027-01-01T09:00:00Z", from: "2027-01-01T09:00:00Z", timeZone: "UTC", limit: 1,
+          evaluateCondition: value => evaluateMedicationCondition(value, { [finding.code]: false })
+        })).toEqual(["2027-01-01T09:00:00+00:00"]);
+        expect(projectCanonicalCourse(course).fhirNext.step[0].component[0].condition).toEqual([condition]);
+      }
+      expect(input).toEqual(before);
+    }
+  );
+
+  it("keeps authored label precedence and the existing negative-operation polarity", () => {
+    for (const [details, name] of [
+      [{ text: "Authored finding label", coding: [{ ...finding, display: "Authored display" }] }, "Authored finding label"],
+      [{ coding: [{ ...finding, display: "Authored display" }] }, "Authored display"],
+      [{ coding: [finding] }, "Authored condition label"]
+    ] satisfies [NonNullable<FhirR6DosageCondition["details"]>, string][]) {
+      const condition: FhirR6DosageCondition = {
+        code: { text: "Authored condition label", coding: [problemCode] },
+        details: fresh(details), operation: "ne", valueBoolean: false, text: "Authored clinical instruction"
+      };
+      const input: FhirR6DosageInstruction = { step: [{ component: [{ condition: [condition] }] }] };
+      const before = fresh(input), course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].predicate).toMatchObject({
+        kind: "state", name, text: condition.text, expected: true, finding
+      });
+      expect(projectCanonicalCourse(course).fhirNext.step[0].component[0].condition).toEqual([condition]);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("leaves a foreign condition owner or incomplete finding unresolved", () => {
+    for (const condition of [
+      { code: { coding: [{ ...problemCode, system: "urn:example:unrecognized-condition" }] },
+        details: { coding: [finding] }, operation: "eq", valueBoolean: false, text: "Retained condition" },
+      { code: { coding: [problemCode] }, details: { coding: [{ code: finding.code }] },
+        operation: "eq", valueBoolean: false, text: "Retained condition" }
+    ] satisfies FhirR6DosageCondition[]) {
+      const input: FhirR6DosageInstruction = { step: [{ component: [{ condition: [condition] }] }] };
+      const before = fresh(input), course = importCanonicalCourse(input);
+      const predicate = course.stages[0].administrations[0].predicate!;
+      expect(predicate).toEqual({ kind: "text", text: condition.text });
+      expect(evaluateMedicationCondition(predicate, { [finding.code]: false })).toBeUndefined();
+      expect(projectCanonicalCourse(course).fhirNext.step[0].component[0].condition).toEqual([condition]);
+      expect(input).toEqual(before);
     }
   });
 });

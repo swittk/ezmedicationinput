@@ -863,22 +863,24 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
     if (name !== undefined) break;
   }
   name ??= label;
-  if (problem && value.valueBoolean !== undefined &&
+  if (value.valueBoolean !== undefined &&
       (value.operation === undefined && value._operation === undefined ||
         value.operation === "eq" || value.operation === "ne")) {
     for (const coding of value.code?.coding ?? []) {
       if (coding.code !== "problem-presents" || coding.system && coding.system !== CONDITION_CODE_SYSTEM) continue;
-      const predicate: Extract<MedicationCondition, { kind: "state" }> = {
-        kind: "state", name: problem, expected: value.operation === "ne" ? !value.valueBoolean : value.valueBoolean,
-        text: value.text ?? problem
-      };
+      let finding: Extract<MedicationCondition, { kind: "state" }>["finding"];
       for (const detail of value.details?.coding ?? []) {
         const { system, code, version, display } = detail;
         if (!system || !code) continue;
-        predicate.finding = { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) };
+        finding = { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) };
         break;
       }
-      return predicate;
+      const stateName = problem ?? finding?.code;
+      if (!stateName) continue;
+      return {
+        kind: "state", name: stateName, expected: value.operation === "ne" ? !value.valueBoolean : value.valueBoolean,
+        text: value.text ?? stateName, ...(finding ? { finding } : {})
+      };
     }
   }
   if (value.valueQuantity?.value !== undefined && value.operation && name &&
