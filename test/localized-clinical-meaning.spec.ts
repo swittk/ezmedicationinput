@@ -458,12 +458,25 @@ describe("specific instruction sites and PRN reasons", () => {
     const headache = { text: "headache", coding: [{ system: SNOMED, code: "25064002", display: "Headache" }] };
     const reasons = withHeadache ? [onset, headache] : [onset];
     const source = wire({ ...oral, asNeeded: true, asNeededFor: reasons });
+    const before = JSON.stringify(source);
     for (const input of views(source)) {
+      const inputBefore = JSON.stringify(input);
       const text = normalized(input);
       expect(text).toContain("as needed (onset reason needs review)");
       if (withHeadache) expect(text).toContain("or as needed for headache");
-      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].asNeededFor).toEqual(reasons);
+      for (const style of ["short", "long"] as const) {
+        const thai = normalized(input, "th", style);
+        expect(thai).toContain("ใช้เมื่อจำเป็น (โปรดทบทวนเหตุผลเมื่อเริ่มอาการ)");
+        expect(thai).toContain("1 เม็ด");
+        if (withHeadache) expect(thai).toContain("หรือใช้เมื่อปวดศีรษะ");
+      }
+      const current = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
+      expect(current.asNeeded).toBe(true);
+      expect(current.doseAndRate?.[0].doseQuantity?.value).toBe(1);
+      expect(current.asNeededFor).toEqual(reasons);
+      expect(JSON.stringify(input)).toBe(inputBefore);
     }
+    expect(JSON.stringify(source)).toBe(before);
   });
 });
 
