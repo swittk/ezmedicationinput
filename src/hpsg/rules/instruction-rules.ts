@@ -279,6 +279,11 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         : context.tokens.filter(token => directiveRange.start <= token.sourceStart && token.sourceEnd <= directiveRange.end);
       if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
       if (frameStart > start) tokens = [...context.tokens.slice(start, frameStart), ...tokens];
+      const interleavedCadence = program.interleavedCadences?.get(frame);
+      if (interleavedCadence) tokens = tokens.filter(token =>
+        (token.sourceEnd <= interleavedCadence.start || token.sourceStart >= interleavedCadence.end) &&
+        (!interleavedCadence.meal || token.sourceEnd <= interleavedCadence.meal.start ||
+          token.sourceStart >= interleavedCadence.meal.end));
       const preparedUse = isPreparedMedicationUse(context, frame, program);
       if (preparedUse) {
         const head = actionMatchAt(context.tokens, frameStart, context.options);

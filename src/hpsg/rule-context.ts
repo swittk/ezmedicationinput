@@ -419,7 +419,8 @@ function clinicalDurationUnit(surface: string): FhirPeriodUnit | undefined {
 
 /** One elapsed-duration daughter shared by infusion amounts and dose-limit periods. */
 export function clinicalDurationAt(
-  context: QuantityLexicalContext, start: number, allowRange = false
+  context: QuantityLexicalContext, start: number, allowRange = false,
+  unitForSurface = clinicalDurationUnit
 ): { value: number; maximum?: number; unit: FhirPeriodUnit; unitSurface: string;
   comparator?: CanonicalScheduleExpr["administrationDurationComparator"];
   range?: CanonicalScheduleExpr["administrationDurationRange"]; end: number } | undefined {
@@ -436,7 +437,7 @@ export function clinicalDurationAt(
       if (!quantityTokenAvailable(context, index)) return undefined;
     }
     const unitSurface = normalizeTokenLower(context.tokens[unitIndex]);
-    const unit = clinicalDurationUnit(unitSurface);
+    const unit = unitForSurface(unitSurface);
     if (!unit) return undefined;
     return { value: ranged.range.low, maximum: ranged.range.high, unit, unitSurface,
       range: { low: { value: ranged.range.low, unit }, high: { value: ranged.range.high, unit } },
@@ -475,7 +476,7 @@ export function clinicalDurationAt(
   }
   const unitToken = context.tokens[unitIndex];
   const unitSurface = rawUnit ?? (unitToken && quantityTokenAvailable(context, unitIndex) ? normalizeTokenLower(unitToken) : undefined);
-  const unit = unitSurface && clinicalDurationUnit(unitSurface);
+  const unit = unitSurface && unitForSurface(unitSurface);
   if (!unit || !unitSurface) return undefined;
   const end = unitIndex + (rawUnit ? 0 : 1);
   // A repeated unit closes the lower duration daughter before TO/AND.
@@ -484,7 +485,7 @@ export function clinicalDurationAt(
   if (allowRange && !qualified && quantityTokenAvailable(context, end) &&
       (pairedConnector ? normalizeTokenLower(context.tokens[end]) === pairedConnector
         : RANGE_CONNECTORS.has(normalizeTokenLower(context.tokens[end])))) {
-    const upper = clinicalDurationAt(context, end + 1);
+    const upper = clinicalDurationAt(context, end + 1, false, unitForSurface);
     const lowerSeconds = FIXED_TIMING_PERIOD_SECONDS[unit];
     const upperSeconds = upper && FIXED_TIMING_PERIOD_SECONDS[upper.unit];
     const maximum = upper && (upper.unit === unit ? upper.value :

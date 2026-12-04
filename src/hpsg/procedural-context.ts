@@ -675,6 +675,11 @@ export function sourceRangeAttachmentClass(
   // An independently measured first-dose offset keeps its local adjuncts
   // with the follow-up action, outside the standing administration's schedule.
   if (hasMeasuredFirstAdministrationReference(enclosing)) return "procedure";
+  const interleavedCadence = program.interleavedCadences?.get(enclosing);
+  if (interleavedCadence && (selectedSchedule &&
+      interleavedCadence.start <= start && end <= interleavedCadence.end ||
+      interleavedCadence.meal && interleavedCadence.meal.start <= start && end <= interleavedCadence.meal.end))
+    return "administration";
   const definition = frameActionDefinition(enclosing, context.options);
   const preparedAmount = selectedNominal && !definition?.definesDose && selectedPreparationAmount(context, enclosing, program);
   if (preparedAmount && preparedAmount.span && start <= preparedAmount.span.start &&

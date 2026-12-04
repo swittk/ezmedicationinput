@@ -1233,17 +1233,25 @@ function durationUnitFromKey(unitKey: string): string | undefined {
   return INSTRUCTION_DURATION_UNITS.get(unitKey);
 }
 
+function shortProcedureDurationUnit(unitKey: string): FhirPeriodUnit | undefined {
+  const unit = durationUnitFromKey(unitKey);
+  return unit === FhirPeriodUnit.Second || unit === FhirPeriodUnit.Minute || unit === FhirPeriodUnit.Hour
+    ? unit : undefined;
+}
+
 function durationArgumentAt(
   parts: Lexeme[],
   start: number,
   endExclusive: number,
   input: string,
-  offset: number
+  offset: number,
+  shortProcedure = false
 ): AdviceArgument | undefined {
+  const unitForSurface = shortProcedure ? shortProcedureDurationUnit : durationUnitFromKey;
   const following = followingCourseDurationHeaderAt(parts, start);
-  if (following && following.tokenEnd > endExclusive) return undefined;
+  if (following && (shortProcedure || following.tokenEnd > endExclusive)) return undefined;
   if (following?.implicitSingle) {
-    const unit = durationUnitFromKey(key(parts[following.valueIndex])) ?? mapIntervalUnit(key(parts[following.valueIndex]));
+    const unit = unitForSurface(key(parts[following.valueIndex])) ?? mapIntervalUnit(key(parts[following.valueIndex]));
     if (!unit) return undefined;
     return { role: AdviceArgumentRole.Duration,
       text: sourceFor(parts, start, following.tokenEnd, input), normalized: `1 ${unit}`,
@@ -1263,7 +1271,8 @@ function durationArgumentAt(
   }
   // The shared duration owner retains qualifiers and complete repeated-unit
   // ranges before any legacy scalar fallback can claim their first endpoint.
-  const measured = clinicalDurationAt({ tokens: parts, limit: endExclusive }, cursor, true);
+  const measured = clinicalDurationAt({ tokens: parts, limit: endExclusive }, cursor, true,
+    shortProcedure ? shortProcedureDurationUnit : undefined);
   if (measured) {
     const range = measured.range;
     const mixedUnits = range && range.low?.unit !== range.high?.unit;
@@ -1284,7 +1293,7 @@ function durationArgumentAt(
   }
   const compactToken = parts[start];
   const compact = compactToken ? compactDurationParts(key(compactToken)) : undefined;
-  const compactUnit = compact ? durationUnitFromKey(compact.unitSurface) : undefined;
+  const compactUnit = compact ? unitForSurface(compact.unitSurface) : undefined;
   if (compact && compactToken && compactUnit) return {
     role: AdviceArgumentRole.Duration,
     text: sourceFor(parts, start, start + 1, input),
@@ -1303,9 +1312,9 @@ function durationArgumentAt(
     valueToken.kind === "NUMBER" && valueToken.value !== undefined &&
     rangeConnector && RANGE_CONNECTORS.has(key(rangeConnector)) &&
     rangeHigh?.kind === "NUMBER" && rangeHigh.value !== undefined &&
-    rangeUnitToken && durationUnitFromKey(key(rangeUnitToken));
+    rangeUnitToken && unitForSurface(key(rangeUnitToken));
   if (separatedRange) {
-    const unit = durationUnitFromKey(key(rangeUnitToken)) as string;
+    const unit = unitForSurface(key(rangeUnitToken)) as string;
     return {
       role: AdviceArgumentRole.Duration,
       text: sourceFor(parts, start, cursor + 4, input),
@@ -1321,7 +1330,7 @@ function durationArgumentAt(
   }
   const unitToken = parts[unitIndex];
   if (!unitToken || unitIndex >= endExclusive) return undefined;
-  const unit = durationUnitFromKey(key(unitToken)) ?? (following ? mapIntervalUnit(key(unitToken)) : undefined);
+  const unit = unitForSurface(key(unitToken)) ?? (following ? mapIntervalUnit(key(unitToken)) : undefined);
   if (!unit) return undefined;
 
   let quantity: AdviceArgument["quantity"] | undefined;
@@ -2851,7 +2860,8 @@ function buildActionFrame(
   options?: ParseOptions,
   prefixed?: ActionDirectiveSelection,
   firstAdministrationTime?: AdviceArgument,
-  authoredBoundStart?: number
+  authoredBoundStart?: number,
+  selectedDuration?: AdviceArgument
 ): AdviceFrame | undefined {
   let actionIndex = segmentStart;
   const polarity = prefixed?.polarity;
@@ -2929,7 +2939,7 @@ function buildActionFrame(
   // Resolve the typed event daughter once, before deciding which complement
   // owns a quantity. WITH breakfast is temporal; WITH 200 mL water owns its
   // own amount. The default argument parser reuses this same daughter.
-  const duration = parseAnyDurationArgument(parts, argumentStart, semanticEnd, input, offset);
+  const duration = selectedDuration ?? parseAnyDurationArgument(parts, argumentStart, semanticEnd, input, offset);
   // The selected Duration keeps its own registered governor even when a later
   // event or an earlier material complement owns the frame-level relation.
   if (duration?.span) {
@@ -3976,6 +3986,42 @@ function actionTailIsRegimenModifier(
   return actionHasResolvedSiteBefore(parts, actionStart, index, options);
 }
 
+/** The Amount–Duration valence can contain an independent cadence before its
+ * governed elapsed daughter. Keep that cadence available to the regimen. */
+function elapsedAfterCadence(
+  parts: Lexeme[], actionStart: number, index: number, input: string, offset: number, options?: ParseOptions
+): { duration: AdviceArgument; cadence: TextRange & { meal?: TextRange }; end: number } | undefined {
+  const cadenceEnd = cadenceNominalEnd({ tokens: parts, options }, index);
+  if (cadenceEnd === undefined || !DURATION_LEAD_TOKENS.has(key(parts[cadenceEnd])) ||
+      actionHasLocalRelationBefore(parts, actionStart, index)) return undefined;
+  const duration = durationArgumentAt(parts, cadenceEnd, parts.length, input, offset, true);
+  if (!duration?.span) return undefined;
+  const end = partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset);
+  if (end === undefined) return undefined;
+  const surface = key(parts[end]);
+  const mealRelation = MEAL_RELATION_BY_TOKEN.get(surface);
+  const meal = mealRelation && relatedEventTimingExpression(
+    parts.slice(end + 1, end + 1 + MAX_EVENT_TIMING_EXPRESSION_PARTS).map(key), mealRelation);
+  const relation = actionArgumentRelation(surface);
+  const activity = !meal && relationHasSemanticClass(relation, "temporal") &&
+    relationHasGrammarFeature(relation, "activityFallback")
+      ? activityEventNominalAt({ tokens: parts, options }, end + 1) : undefined;
+  const tailIndex = activity?.activity ? activity.end : end;
+  const next = parts[tailIndex], boundary = key(next);
+  // A registered meal starts a separate regimen daughter. A complete
+  // registered Activity stays local; a measured administration or relative
+  // window must retain its own owner beyond this elapsed constituent.
+  if (next && !meal && !/^[,;.!?]$/u.test(next.original) && !ACTION_SEQUENCE_MARKERS.has(boundary) &&
+      !isExplicitPrnClauseLead(parts, tailIndex) &&
+      !relationHasGrammarFeature(actionArgumentRelation(boundary), "conditionalTail") &&
+      !(ACTION_COORDINATION_CONNECTORS.has(boundary) &&
+        (ACTION_SEQUENCE_MARKERS.has(key(parts[tailIndex + 1])) || actionMatchAt(parts, tailIndex + 1, options)))) return undefined;
+  const mealEnd = meal ? end + 1 + meal.length : undefined;
+  return { duration, cadence: { ...rangeFor(parts, index, cadenceEnd, offset),
+    ...(mealEnd === undefined ? {} : { meal: rangeFor(parts, end, mealEnd, offset) }) },
+    end: mealEnd ?? tailIndex };
+}
+
 /**
  * A comma can separate coordinated imperatives, but cannot by itself extend
  * a preceding prohibition. A final and/or closes an already selected bare
@@ -4096,6 +4142,7 @@ function extendOpaqueDirective(
 export interface InstructionActionProgram {
   frames: AdviceFrame[];
   opaqueSpans?: CanonicalSourceSpan[];
+  interleavedCadences?: Map<AdviceFrame, TextRange & { meal?: TextRange }>;
 }
 
 function isUnregisteredGovernedActivity(
@@ -4135,6 +4182,7 @@ export function parseInstructionActionProgram(
 ): InstructionActionProgram {
   const frames: AdviceFrame[] = [];
   let opaqueSpans: CanonicalSourceSpan[] | undefined;
+  let interleavedCadences: Map<AdviceFrame, TextRange & { meal?: TextRange }> | undefined;
   let openOpaqueDirective: CanonicalSourceSpan | undefined;
   let pendingOpaque: { firstFrame: number; start: number; tailStart: number; unresolvedLink?: true } | undefined;
   // The current selected Without constituent can be realized as an Activity
@@ -4280,6 +4328,9 @@ export function parseInstructionActionProgram(
     let localWithoutGovernor = false;
     let nominalComplementOwned = false;
     let firstAdministrationTime: AdviceArgument | undefined;
+    const admitsInterleavedElapsed = startingMatch?.definition.argumentParser === "amount-duration" &&
+      !negative && !scopedWithout && !activeWithout;
+    let interleaved: ReturnType<typeof elapsedAfterCadence>;
     let authoredBoundStart: number | undefined;
     let followingActionStart: number | undefined;
     let followingAmountStart: number | undefined;
@@ -4294,8 +4345,16 @@ export function parseInstructionActionProgram(
             start + (parseClockAt(parts, start, index + 1)?.tokens.length ?? 0) === index + 1)) continue;
         // A selected amount valence keeps its measured nominal across unit
         // punctuation. A new imperative has no such quantity connector.
-        if (startingMatch?.definition.acceptsAmount && dottedDoseUnitAt(parts, index - 1) &&
-            instructionQuantityNominalStart(parts, index, parts.length) > index + 1) continue;
+        if (startingMatch?.definition.acceptsAmount && dottedDoseUnitAt(parts, index - 1)) {
+          if (instructionQuantityNominalStart(parts, index, parts.length) > index + 1) continue;
+          if (admitsInterleavedElapsed && authoredBoundStart === undefined) {
+            interleaved = elapsedAfterCadence(parts, actionStart, index + 1, sourceText, baseOffset, options);
+            if (interleaved) {
+              end = interleaved.end;
+              break;
+            }
+          }
+        }
         end = index;
         break;
       }
@@ -4441,6 +4500,15 @@ export function parseInstructionActionProgram(
             argumentStart = cadenceEnd;
             index = cadenceEnd - 1;
             continue;
+          }
+        }
+        if (admitsInterleavedElapsed && authoredBoundStart === undefined) {
+          interleaved = elapsedAfterCadence(parts, actionStart, index, sourceText, baseOffset, options);
+          if (interleaved) {
+            // The action retains its governed daughters while the selected
+            // cadence and meal ranges stay available to HPSG scheduling.
+            end = interleaved.end;
+            break;
           }
         }
         end = index;
@@ -4632,7 +4700,7 @@ export function parseInstructionActionProgram(
       : registered?.frames.length === 1 && registered.frames[0].args.length
         ? { ...registered.frames[0], sequenceIndex }
         : buildActionFrame(parts, start, end, argumentStart, sourceText, baseOffset, sequenceIndex, options, prefixed,
-            firstAdministrationTime, authoredBoundStart);
+            firstAdministrationTime, authoredBoundStart, interleaved?.duration);
     if (opaqueDirective || opaqueNominal || registeredLiteral) {
       const range = trimActionRange(sourceText, {
         start: baseOffset + parts[start].sourceStart, end: baseOffset + parts[end - 1].sourceEnd
@@ -4812,6 +4880,8 @@ export function parseInstructionActionProgram(
             tailStart: unresolvedLocative.span.start };
         }
         frames.push(frame);
+        if (interleaved && frame.args.indexOf(interleaved.duration) >= 0)
+          (interleavedCadences ??= new Map()).set(frame, interleaved.cadence);
         sequenceIndex += 1;
         withoutComplementEnd = scopedWithout || continuesWithout && activityForm ? frame.span.end : undefined;
         if (pendingOpaque && frame.span.end > pendingOpaque.tailStart) {
@@ -4851,7 +4921,7 @@ export function parseInstructionActionProgram(
     if (cursor <= start) cursor = start + 1;
   }
 
-  return { frames, opaqueSpans };
+  return { frames, opaqueSpans, interleavedCadences };
 }
 
 export function parseInstructionActions(
