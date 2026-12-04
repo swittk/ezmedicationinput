@@ -3945,6 +3945,7 @@ describe("scoped warning ownership with a registered course provider", () => {
       const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
       expect(text.match(/4 clinic administrations/gu)).toHaveLength(1);
       expect(text.split(warning)).toHaveLength(2);
+      expect(text).not.toContain(warning + " 1 tablet");
       expect(text).not.toContain("Do not take the 1 tablet morning dose");
       expect(text).toContain("1 tablet orally at 8:00 am unless dizzy");
       const evening = text.match(/1 tablet orally at 8:00 pm[^;.]*[;.]?/u)?.[0];

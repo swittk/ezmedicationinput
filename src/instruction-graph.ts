@@ -2574,7 +2574,9 @@ export function realizeInstructionAction(
 ): string {
   const sourceLocale = graph?.sourceLocale ?? "en";
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
-  const targetLanguage = baseLanguageTag(locale) ?? locale.toLowerCase();
+  // The requested tag still selects labels/callbacks; an inherited stock
+  // action adapter determines whether source wording is already in its language.
+  const targetLanguage = getInstructionActionLocaleAdapter(locale).locale;
   const actionLocale = locale;
   let actionIndex = graph?.relations?.length ? graph.actions.indexOf(frame) : -1;
   if (graph?.relations?.length && actionIndex < 0) {
@@ -2759,6 +2761,7 @@ function localizeConditionRelationText(
   const targetLanguage = baseLanguageTag(targetLocale) ?? targetLocale.toLowerCase();
   if (sourceLanguage === targetLanguage) return text;
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
+  if (sourceLanguage === targetAdapter.locale) return text;
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale);
   if (predicate) {
     const timing = relation.conditionTiming;
@@ -3278,7 +3281,8 @@ function realizeInstructionGraphInternal(
     ? graph.primaryOwnership.administrationActionIndex ?? -1
     : primary ? graph.actions.findIndex(frame =>
       frame.span.start <= primary.start && primary.end <= frame.span.end) : -1;
-  const targetLanguage = baseLanguageTag(locale) ?? locale.toLowerCase();
+  const localeAdapter = getInstructionActionLocaleAdapter(locale);
+  const targetLanguage = localeAdapter.locale;
   const sourceLocale = graph.sourceLocale ?? "en";
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
   let sourceScopedActions: Set<number> | undefined;
@@ -3384,7 +3388,6 @@ function realizeInstructionGraphInternal(
   }
   const localizedOwnerByAction = coveredConditions
     ? selectLocalizedInstructionAdviceOwners(graph, preview!.bindings, frames, locale) : undefined;
-  const localeAdapter = getInstructionActionLocaleAdapter(locale);
   const registeredAdviceWording = hasRegisteredAdviceWording(locale);
   let directRanges: TextRange[] | undefined;
   const directRowCoversRelation = preview ? (binding: InstructionAdviceBinding, relation: CanonicalInstructionRelation): boolean =>
