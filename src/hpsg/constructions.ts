@@ -15,9 +15,10 @@ import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, 
 import { actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, courseContinuationDurationAt, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
+import { followingCourseDurationHeaderAt } from "./timing-lexicon";
 import { maximumOccurrenceAt, isIndependentMaximum, type MaximumPredicateScope } from "./rules/timing-rules";
 import { lexicalSign, type HpsgGuardExpression, type HpsgSynsem, type HpsgPhraseRule } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
@@ -705,13 +706,13 @@ export function guardHasMeasurement(value: MedicationCondition): boolean {
     value.kind === "not" && guardHasMeasurement(value.condition);
 }
 
-/** Only the final predicate daughter supplies scope for a following bare limit. */
-function guardFinalPredicateMaximumScope(value: HpsgGuardExpression, lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions): MaximumPredicateScope {
+/** Only the final predicate daughter supplies scope for a following limit or prospective course. */
+function guardFinalPredicateScope(value: HpsgGuardExpression, lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions): MaximumPredicateScope {
   if (value.kind === "coordination") {
     const last = value.parts[value.parts.length - 1];
-    return last ? guardFinalPredicateMaximumScope(last, lexicon, options) : "unresolved";
+    return last ? guardFinalPredicateScope(last, lexicon, options) : "unresolved";
   }
-  if (value.kind === "negation") return guardFinalPredicateMaximumScope(value.operand, lexicon, options);
+  if (value.kind === "negation") return guardFinalPredicateScope(value.operand, lexicon, options);
   if (value.kind !== "predicate") return "unresolved";
   if (value.value.kind === "measurement") return "measurement";
   return value.value.kind === "state" && Boolean(resolveSymptomDefinition(
@@ -1526,29 +1527,26 @@ function parseMedicationGuardAt(
           }
         }
       }
-      const maximumHead = maximumCountLeadAt(lexicalContext, index);
-      if (!maximumHead) continue;
-      const maximum = maximumDosePerPeriodAt(lexicalContext, index, maximumHead) ??
-        maximumOccurrenceAt(lexicalContext, index, maximumHead);
-      if (!maximum) continue;
-      const capStart = token.sourceStart;
-      const context: GuardConstituentContext = { source, lexicon, options, marker: lead.marker, range: { start: lead.start, end: capStart },
+      const header = followingCourseDurationHeaderAt(tokens, index);
+      const prospectiveCourse = (header?.prospective && header.tokenEnd === lexicalContext.limit) ||
+        courseContinuationDurationAt(tokens, index, lexicalContext.limit)?.end === lexicalContext.limit;
+      const maximumHead = prospectiveCourse ? undefined : maximumCountLeadAt(lexicalContext, index);
+      const maximum = maximumHead && (maximumDosePerPeriodAt(lexicalContext, index, maximumHead) ??
+        maximumOccurrenceAt(lexicalContext, index, maximumHead));
+      if (!prospectiveCourse && !maximum) continue;
+      const boundary = token.sourceStart;
+      const context: GuardConstituentContext = { source, lexicon, options, marker: lead.marker, range: { start: lead.start, end: boundary },
         ...(withholdingConsequent ? { withholdingConsequent } : {}) };
-      const predicate = guardPredicateConstituent(context, tokens, lead.end, capStart);
-      // Marker-sensitive guard composition licenses the preceding predicate;
-      // the cap's quantity/count daughters remain independently owned.
+      const predicate = guardPredicateConstituent(context, tokens, lead.end, boundary);
       const guard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
-      const condition = guard?.synsem.cont.clinicalAdjunct?.condition;
-      if (!condition) continue;
-      // A bare comparative maximum can be the predicate's own complement.
-      // An opaque state prefix does not prove an independent treatment limit.
-      // An implicit occurrence frequency can qualify the patient's history.
-      // Separators, maximum heads or a complete structured predicate retain
-      // independent limit ownership; a period can still belong to history.
+      if (!guard?.synsem.cont.clinicalAdjunct?.condition) continue;
       const expression = predicate?.synsem.cont.guard?.expression;
-      if (!isIndependentMaximum(lexicalContext, index, maximum,
-          expression ? guardFinalPredicateMaximumScope(expression, lexicon, options) : "unresolved")) continue;
-      end = capStart;
+      const predicateScope = expression ? guardFinalPredicateScope(expression, lexicon, options) : "unresolved";
+      // A complete prospective course can follow a closed measurement. Bare
+      // durations and opaque observation histories keep their original scope.
+      if (maximum ? !isIndependentMaximum(lexicalContext, index, maximum, predicateScope) :
+          predicateScope !== "measurement") continue;
+      end = boundary;
       scopedGuard = guard;
       break;
     }

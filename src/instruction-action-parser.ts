@@ -18,8 +18,8 @@ import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd, governedRouteLexicalEnd } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { cadenceNominalEnd, countFrequencyNominalAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, coordinatedRelatedEventsAt, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
-import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
+import { cadenceNominalEnd, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, coordinatedRelatedEventsAt, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS } from "./event-timing-expression";
 import {
   maximumDosePerPeriodAt,
@@ -4030,7 +4030,7 @@ function actionTailIsRegimenModifier(
       /^[,;:]$/u.test(previous.original.trim())) &&
       maximumDosePerPeriodAt({ tokens: parts, options }, index)) return true;
   const lexicalTiming = !localAmountUnit && Boolean(
-    TIMING_ABBREVIATIONS[token] || compactFrequencyParts(token) ||
+    timingAbbreviationAt(parts[index], token) || compactFrequencyParts(token) ||
     WORD_FREQUENCIES[token] ||
     EVENT_TIMING_TOKENS[token] ||
     EVERY_INTERVAL_TOKENS.has(token) ||
@@ -4038,13 +4038,13 @@ function actionTailIsRegimenModifier(
   );
   const countCadence = !lexicalTiming && !localAmountUnit && !negatedAction
     ? countFrequencyNominalAt({ tokens: parts, options }, index) : undefined;
-  const completeCadence = countCadence?.synsem.head.schedule?.frequency !== undefined &&
+  const completeCadence = countCadence?.schedule.frequency !== undefined &&
     !clinicalDurationAt({ tokens: parts, options }, index);
   const timing = lexicalTiming || completeCadence;
   // A meridiem already selected by the clock reader belongs to that clock;
   // it cannot become a fresh event/cadence boundary inside a preparation.
   if (timing && previousValue && parseClockToken(previous, parts[index])?.tokens.length === 2) return false;
-  let temporalEnd = completeCadence ? index + countCadence!.tokens.length : index + 1;
+  let temporalEnd = completeCadence ? countCadence!.end : index + 1;
   if (!timing) {
     if (!previous || !/^[,;:]$/u.test(previous.original.trim())) return false;
     const relation = resolveActionRelationSurface(token);

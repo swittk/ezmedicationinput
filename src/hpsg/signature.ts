@@ -438,6 +438,8 @@ export interface HpsgSign {
   fs: HpsgFeatureNode;
   /** Immediate phrase-construction provenance for non-lexical signs. */
   construction?: HpsgConstruction;
+  /** Clause-local start of an exact schedule daughter selected by this sign. */
+  ownedScheduleDaughterStart?: number;
   consumedTokenIndices: number[];
   siteTokenIndices?: number[];
   warnings?: string[];

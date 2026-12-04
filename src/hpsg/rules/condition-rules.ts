@@ -27,7 +27,7 @@ import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
-import { weekdayNominalAt, cadenceFirstFrequencyRule, compactIntervalRule, separatedIntervalRule, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./timing-rules";
+import { weekdayNominalAt, recurrenceFillsSpan, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./timing-rules";
 import { LexKind } from "../../lexer/token-types";
 import { dottedDoseUnitAt } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
@@ -1164,13 +1164,7 @@ function hasStrongBoundary(text: string): boolean {
 function dottedDoseCadenceBeforeGuard(context: HpsgClauseContext, doseEnd: number, guardIndex: number): boolean {
   const dotIndex = context.tokens.findIndex(token => token.sourceStart === doseEnd);
   if (dotIndex < 1 || dotIndex + 1 >= guardIndex || !dottedDoseUnitAt(context.tokens, dotIndex - 1)) return false;
-  const cadenceIndex = dotIndex + 1;
-  const bounded = { ...context, limit: guardIndex };
-  const finalToken = context.tokens[guardIndex - 1];
-  const closesCadence = (rule: HpsgLexicalRule<HpsgClauseContext>) => rule.match(bounded, cadenceIndex).some(sign =>
-    sign.synsem.head.schedule?.periodUnit !== undefined && sign.tokens[sign.tokens.length - 1] === finalToken);
-  return closesCadence(cadenceFirstFrequencyRule()) || closesCadence(separatedIntervalRule()) ||
-    closesCadence(compactIntervalRule()) || closesCadence(timingLexicalRule()) || closesCadence(countFrequencyRule());
+  return recurrenceFillsSpan(context, dotIndex + 1, guardIndex);
 }
 
 function conditionTokens(

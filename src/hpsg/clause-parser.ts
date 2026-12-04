@@ -23,7 +23,6 @@ import {
   eventTimingPhraseRule,
   maximumDosePerPeriodRule,
   multiplicativeDoseFrequencyRule,
-  separatedFrequencyRangeRule,
   separatedIntervalRule,
   singleOccurrencePhraseRule,
   timeOfDayRule,
@@ -105,6 +104,9 @@ function withScopeRequirements(
         if (sign.synsem.head.schedule && attachmentClass === "administration" && sign.tokens.length > 1) {
           const owned = context.clinicalCache.scheduleTokenIndices ??= new Set<number>();
           for (const token of sign.tokens) owned.add(token.index);
+          if (sign.ownedScheduleDaughterStart !== undefined && !merged.length) {
+            (context.clinicalCache.ownedScheduleDaughterStarts ??= new Set()).add(sign.ownedScheduleDaughterStart);
+          }
         }
         // These are plain immutable feature records. Native shallow copies
         // retain every field without per-property descriptor construction.
@@ -160,7 +162,6 @@ const LEXICAL_RULES = [
   separatedIntervalRule(),
   cadenceFirstImplicitSingleDoseRule(),
   cadenceFirstFrequencyRule(),
-  separatedFrequencyRangeRule(),
   singleOccurrencePhraseRule(),
   countFrequencyRule(),
   alternateEventCadenceRule(),

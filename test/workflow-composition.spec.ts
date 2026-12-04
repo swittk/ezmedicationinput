@@ -190,6 +190,8 @@ describe("oral procedure amount and elapsed duration across cadence", () => {
       duration: "for 30 seconds", frequency: 2, localTime: "meals", clocks: ["08:00", "20:00"], spit: true },
     { source: "Swish 10 mL BID for 30 seconds then spit", locale: "en", dose: 10,
       duration: "for 30 seconds", frequency: 2, spit: true },
+    { source: "Swish 10 mL B.I.D. for 30 seconds then spit", locale: "en", dose: 10,
+      duration: "for 30 seconds", frequency: 2, spit: true },
     { source: "Rinse mouth 15 mL for about 30 seconds after breakfast", locale: "en", dose: 15,
       duration: "for about 30 seconds", comparator: "~", localTime: "breakfast" },
     { source: "Rinse mouth 15 mL twice daily for 30 seconds after taking medication then spit", locale: "en", dose: 15,
