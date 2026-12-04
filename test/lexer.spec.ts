@@ -889,14 +889,24 @@ describe("decimal slash doses retain quantity ownership", () => {
     const inputs: string[] = [];
     registerBoundedLexerPack({ ...saved, apply: (tokens, input) => {
       inputs.push(input);
-      return saved.apply(tokens, input).map(token => token.lower === "clinicdose"
-        ? { ...token, canonical: "mL" } : token);
+      return saved.apply(tokens, input).map(token => {
+        if (token.lower === "clinicdose") return { ...token, canonical: "mL" };
+        if (token.lower === "clinicamount") return { ...token, kind: LexKind.Number, value: 2.5 };
+        return token;
+      });
     } });
     try {
-      const source = "Take 5 mL at 08:00 /2.50 clinicdose at bedtime";
-      expect(lexInput(source).find(token => token.original === "2.50"))
-        .toMatchObject({ kind: LexKind.Number, value: 2.5 });
-      expect(inputs.filter(input => input === source)).toHaveLength(1);
+      for (const [separator, amount] of [[" /", "2.50"], ["/", "clinicamount"]]) {
+        const source = "Take 5 mL at 08:00" + separator + amount + " clinicdose at bedtime";
+        const tokens = lexInput(source);
+        expect(tokens.some(token => token.sourceText === "08:00")).toBe(true);
+        expect(tokens.some(token => token.sourceText === "/")).toBe(true);
+        expect(tokens.find(token => token.sourceText === amount))
+          .toMatchObject({ kind: LexKind.Number, value: 2.5 });
+        for (const token of tokens)
+          expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+        expect(inputs.filter(input => input === source)).toHaveLength(1);
+      }
     } finally { registerBoundedLexerPack(saved); }
   });
 

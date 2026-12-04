@@ -657,8 +657,8 @@ function clockWithFollowingMeridiem(
   return clock?.tokens.length === 2 ? clock : undefined;
 }
 
-/** The locale can expose a complete dose inside the operand or a fraction
- * head whose unit starts at the next surface boundary. */
+/** The locale can expose a complete dose inside the operand or a numeric
+ * or fraction head whose unit starts at the next surface boundary. */
 function localizedSlashDose(
   tokens: LexToken[] | undefined, start: number, surfaces: SurfaceToken[], unitIndex: number,
   input: string, locale: string, options?: ParseOptions
@@ -666,7 +666,7 @@ function localizedSlashDose(
   if (!tokens?.length) return undefined;
   if (tokens.length === 1) {
     const head = tokens[0];
-    if (DOSE_FRACTION_WORDS.has(head.canonical ?? head.lower) &&
+    if ((head.kind === LexKind.Number || DOSE_FRACTION_WORDS.has(head.canonical ?? head.lower)) &&
         hasAdjacentDoseUnit(surfaces, unitIndex, input, locale, options)) return tokens;
     // Expose the original digit surfaces when the provider needs a
     // boundary before it can select their numeric meanings.
