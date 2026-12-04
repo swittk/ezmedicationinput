@@ -23,6 +23,7 @@ import { AdviceForce } from "../types";
 import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
 import { instructionGraphAdviceAssociation } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
+import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit } from "../maps";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
@@ -43,10 +44,12 @@ import {
 interface CourseFormatEnvironment {
   localization?: SigLocalization;
   words: CourseLanguage;
+  locale?: string;
 }
 function courseEnvironment(options?: FormatOptions): CourseFormatEnvironment {
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
-  return { localization, words: resolveCourseLanguage(options?.locale, options?.i18n, localization) };
+  return { localization, words: resolveCourseLanguage(options?.locale, options?.i18n, localization),
+    locale: localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en" };
 }
 
 function usesTargetScope(quantity: CanonicalMeasure | undefined): boolean {
@@ -329,14 +332,18 @@ function treatmentBoundaryRangeText(
 
 /** Show a known external event and displacement without inventing its date. */
 function boundaryEventText(
-  boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string
+  boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string, locale = "en"
 ): string | undefined {
   // A bare origin can clarify a review note. An authored displacement must
   // still resolve through the position owner; a unit alone is not a point.
   if (!boundary || boundary.anchor === "treatment-start" &&
       (boundary.displacement || boundary.displacementRange) &&
       !(boundary.displacement?.value !== undefined && boundary.displacement.value < 0)) return undefined;
-  let context = boundary.contextCode?.text?.trim();
+  const selectedCoding = boundary.contextCode?.coding?.find(coding => coding.display?.trim()) ??
+    boundary.contextCode?.coding?.find(coding => coding.code?.trim());
+  let context = localizedInstructionConceptText({
+    text: boundary.contextCode?.text, coding: selectedCoding
+  }, locale)?.trim();
   if (!context) for (const coding of boundary.contextCode?.coding ?? []) {
     const display = coding.display?.trim();
     if (display) { context = display; break; }
@@ -1232,9 +1239,9 @@ function formatStageScope(
         } else {
           // Current structured bounds own the window. Descriptive source is
           // a fallback, and each side is a point rather than an open window.
-          const start = startRange ?? boundaryEventText(step.start, words, cycleStart) ??
+          const start = startRange ?? boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
             courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart) ?? step.start?.description;
-          const end = endRange ?? boundaryEventText(displayEnd, words, cycleStart) ??
+          const end = endRange ?? boundaryEventText(displayEnd, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
             courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart) ?? displayEnd?.description;
           const contextualStart = index > 0 && isPreviousPhaseAnchor(step.start?.anchor);
           const contextualEnd = index > 0 && isPreviousPhaseAnchor(displayEnd?.anchor);
@@ -1282,13 +1289,13 @@ function formatStageScope(
       : startDays === undefined ? inheritedStart : { value: startDays, unit: "d" };
     const point = treatmentBoundaryRangeText(step.start, words, cycleStart) ??
       courseBoundaryPoint(quantity, startAnchor ?? previous?.end?.anchor, words, cycleStart) ??
-      boundaryEventText(step.start, words, cycleStart);
+      boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale);
     if (point) timing = timingRequiresReview ? words.reviewTiming(point) : point;
   }
   if (datedEnd && step.end) {
     const point = treatmentBoundaryRangeText(step.end, words, cycleStart) ??
       courseBoundaryPoint(treatmentStepOffsetQuantity(step.end), step.end.anchor, words, cycleStart) ??
-      boundaryEventText(step.end, words, cycleStart);
+      boundaryEventText(step.end, words, cycleStart, environment.locale ?? environment.localization?.locale);
     const limit = point ? words.upTo(point) : words.reviewTiming(step.end.description, "end");
     timing = timing ? timing + "; " + limit : limit;
   }
@@ -1687,7 +1694,7 @@ export function formatCanonicalCourse(
             const quantity = treatmentStepOffsetQuantity(boundary);
             const days = boundary.anchor === "treatment-day-start" ? exactCourseDays(quantity) : undefined;
             const point = treatmentBoundaryRangeText(boundary, words, cycleStart) ??
-              courseBoundaryPoint(quantity, boundary.anchor, words, cycleStart) ?? boundaryEventText(boundary, words, cycleStart);
+              courseBoundaryPoint(quantity, boundary.anchor, words, cycleStart) ?? boundaryEventText(boundary, words, cycleStart, environment.locale ?? environment.localization?.locale);
             const knownOrigin = boundary.anchor === "treatment-start" || boundary.anchor === "treatment-day-start" ||
               (isPreviousPhaseAnchor(boundary.anchor) && (index > 0 || Boolean(component.phasePredecessors?.length)));
             const originText = boundary.anchor === "treatment-start" ? cycleStart ?? words.treatmentStart
@@ -1722,7 +1729,7 @@ export function formatCanonicalCourse(
             const boundary = component.phaseEnd;
             const point = treatmentBoundaryRangeText(boundary, words, cycleStart) ??
               courseBoundaryPoint(treatmentStepOffsetQuantity(boundary), boundary.anchor, words, cycleStart) ??
-              boundaryEventText(boundary, words, cycleStart);
+              boundaryEventText(boundary, words, cycleStart, environment.locale ?? environment.localization?.locale);
             const endTiming = point ? words.calendarWindow(undefined, point) : words.reviewTiming(boundary.description, "end");
             memberTiming = memberStartPoint && point ? words.calendarWindow(memberStartPoint, point)
               : memberTiming ? memberTiming + "; " + endTiming : endTiming;

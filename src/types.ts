@@ -1,4 +1,5 @@
 import type { SigTranslationConfig } from "./i18n";
+import type { CanonicalBoundary } from "./canonical/course";
 
 export interface FhirCoding {
   id?: string;
@@ -2317,7 +2318,7 @@ export interface CanonicalEvidence {
   lexicalCategory?: CanonicalLexicalCategory;
   /** Clinical role supplied by the typed sign. For conditions, the first span
    * owns the antecedent; later spans may retain ancillary no-dose branches. */
-  clinicalKind?: "condition" | "calendar-exclusion" | "treatment-pause" | "unresolved";
+  clinicalKind?: "condition" | "calendar-exclusion" | "treatment-pause" | "course-boundary" | "unresolved";
   spans: CanonicalSourceSpan[];
   /** Exact schedule semantics owned by this evidence, independent of rule names. */
   scheduleFields?: CanonicalScheduleSemanticField[];
@@ -2331,6 +2332,9 @@ export interface CanonicalEvidence {
  * scope; FHIR only projects the resulting semantics. Raw/source data is kept.
  */
 export interface CanonicalClinicalAdjuncts {
+  /** Authored event boundaries selected by the administration grammar. */
+  courseStart?: CanonicalBoundary;
+  courseEnd?: CanonicalBoundary;
   /** Finite medication-free interval selected by a typed withholding head. */
   treatmentPause?: { durationDays: number; range: TextRange };
   condition?: MedicationCondition;

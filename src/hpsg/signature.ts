@@ -227,6 +227,8 @@ export interface HpsgGuardFeature {
 }
 
 export interface HpsgClinicalAdjunctFeature {
+  courseStart?: CanonicalClinicalAdjuncts["courseStart"];
+  courseEnd?: CanonicalClinicalAdjuncts["courseEnd"];
   treatmentPause?: CanonicalClinicalAdjuncts["treatmentPause"];
   condition?: MedicationCondition;
   /** Day-domain meaning retained separately for typed anaphoric complements. */

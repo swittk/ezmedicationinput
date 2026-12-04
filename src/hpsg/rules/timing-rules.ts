@@ -1,4 +1,5 @@
 import { clinicalMassTerm, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
+import type { CanonicalBoundary } from "../../canonical/course";
 import { medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
 import { resolveCompoundAdviceNominalEndingAt, resolveRegisteredAdditionalInstruction } from "../../advice";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
@@ -3609,6 +3610,69 @@ function openEndedContextMarkers(context: HpsgClauseContext): OpenEndedMarkerMat
   return markers;
 }
 
+/** Retain an authored relative day ending whose clock remains unresolved. */
+function unresolvedRelativeCourseEndSign(
+  context: HpsgClauseContext, start: number, endIndex: number
+): HpsgSign | undefined {
+  const tokens = tokensAvailable(context, start, endIndex - start);
+  if (!tokens) return undefined;
+  const range = rangeFromTokens(tokens)!;
+  const sourceText = context.state.input.slice(range.start, range.end);
+  const rule = "hpsg.lex.instruction.relativeCourseEnd";
+  return lexicalSign({
+    type: "instruction-sign", rule, tokens,
+    synsem: { head: {}, valence: { instructions: [{ text: sourceText }] },
+      cont: { clauseKind: "administration", clinicalAdjunct: {
+        unresolved: true, localRanges: [range],
+        evidence: [{ rule, kind: "unresolved", ranges: [range] }]
+      } } },
+    score: 58 + tokens.length
+  });
+}
+
+/** An event boundary owns its complete source once. A registered event keeps
+ * its identity; neither a known event nor an opaque event invents a date. */
+function eventCourseBoundarySign(
+  context: HpsgClauseContext, start: number, endIndex: number, edge: "Start" | "End",
+  activity?: NonNullable<ReturnType<typeof activityEventNominalAt>>["activity"]
+): HpsgSign | undefined {
+  const tokens = tokensAvailable(context, start, endIndex - start);
+  if (!tokens) return undefined;
+  const range = rangeFromTokens(tokens)!;
+  const boundary: CanonicalBoundary = {
+    anchor: activity?.coding?.code ? "coded-event" : "unresolved",
+    description: context.state.input.slice(range.start, range.end),
+    ...(activity ? { contextCode: { text: activity.display,
+      coding: activity.coding ? [{ ...activity.coding }] : undefined } } : {})
+  };
+  const rule = "hpsg.lex.instruction.eventCourse" + edge;
+  return lexicalSign({
+    type: "instruction-sign", rule, tokens,
+    synsem: { head: {}, valence: {},
+      cont: { clauseKind: "administration", clinicalAdjunct: {
+        ...(edge === "Start" ? { courseStart: boundary } : { courseEnd: boundary }),
+        localRanges: [range], evidence: [{ rule, kind: "course-boundary", ranges: [range] }]
+      } } },
+    score: 58 + tokens.length
+  });
+}
+
+function codedCourseStartCondition(context: HpsgClauseContext, start: number): HpsgSign | undefined {
+  const lead = context.tokens[start];
+  if (!lead || !NEXT_DAY_START_LEADS.has(normalizeTokenLower(lead)) ||
+      context.dateSpans.some(span => span.start <= lead.sourceStart && span.end > lead.sourceStart)) return undefined;
+  let next = start + 1;
+  if (context.tokens[next] && EVENT_PREPOSITIONS.has(normalizeTokenLower(context.tokens[next]))) next++;
+  const nominal = activityEventNominalAt(context, next);
+  if (!nominal || !nominal.activity && !nominal.hasEventPhase) return undefined;
+  const end = context.tokens[nominal.end - 1].sourceEnd;
+  if (preparedUseOwnsActivity(context, lead.sourceStart, end) ||
+      sourceRangeAttachmentClass(context, lead.sourceStart, end) !== "administration" ||
+      followingProcedureOwnsTemporalAdjunct(context, lead.sourceStart, end)) return undefined;
+  return eventCourseBoundarySign(context, start, nominal.end, "Start",
+    nominal.hasEventPhase ? undefined : nominal.activity);
+}
+
 function codedCourseEndCondition(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const lead = context.tokens[start];
   if (!lead || !RELATIVE_TIME_END_LEADS.has(normalizeTokenLower(lead))) return undefined;
@@ -3629,6 +3693,7 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   const relativeDay = NEXT_DAY_MODIFIERS.has(left) && NEXT_DAY_HEADS.has(right);
   let nominalLength = relativeDay ? 2 : 0;
   let definition: typeof OPEN_ENDED_COURSE_END_CONDITIONS[number] | undefined;
+  let event: ReturnType<typeof activityEventNominalAt>;
   if (!relativeDay) {
     // These terminology entries describe UNTIL, not every relative end relation.
     if (!OPEN_ENDED_COURSE_END_LEADS.has(normalizeTokenLower(lead))) return undefined;
@@ -3641,7 +3706,13 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
           candidate.predicates?.indexOf(right) !== -1);
       if (matches) { definition = candidate; nominalLength = atomic ? 1 : 2; break; }
     }
-    if (!definition) return undefined;
+    if (!definition) {
+      event = activityEventNominalAt(context, next);
+      if (!event || !event.activity && !event.hasEventPhase || actionEventRelationAt(context, start) ||
+          sourceRangeAttachmentClass(context, lead.sourceStart, context.tokens[event.end - 1].sourceEnd) !== "administration")
+        return undefined;
+      nominalLength = event.end - next;
+    }
   }
   // Every selected end nominal owns the same optional clock complement. It
   // remains part of the ending instruction, never a new recurring dose clock.
@@ -3657,22 +3728,10 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   if (!tokens) return undefined;
   const end = tokens[tokens.length - 1].sourceEnd;
   const sourceText = context.state.input.slice(lead.sourceStart, end);
-  if (!definition) {
-    // Relative day/daypart ends remain unresolved; do not invent a dated end.
-    return lexicalSign({
-      type: "instruction-sign", rule: "hpsg.lex.instruction.relativeCourseEnd", tokens,
-      synsem: { head: {}, valence: { instructions: [{ text: sourceText }] },
-        cont: { clauseKind: "administration", clinicalAdjunct: {
-          unresolved: true,
-          localRanges: [{ start: lead.sourceStart, end }],
-          evidence: [{
-            rule: "hpsg.lex.instruction.relativeCourseEnd", kind: "unresolved",
-            ranges: [{ start: lead.sourceStart, end }]
-          }]
-        } } },
-      score: 58 + tokens.length
-    });
-  }
+  if (!definition) return event
+    ? eventCourseBoundarySign(context, start, endIndex, "End",
+      event.hasEventPhase || clock || trailingClock ? undefined : event.activity)
+    : unresolvedRelativeCourseEndSign(context, start, endIndex);
   const endClock = clock ?? trailingClock;
   const text = endClock ? sourceText : definition.display;
   const i18n: Record<string, string> = {};
@@ -3728,7 +3787,7 @@ export function openEndedScheduleRule() {
     if (!first) return [];
     const match = openEndedContextMarkers(context).find(value => value.start === first.sourceStart);
     if (!match) {
-      const condition = codedCourseEndCondition(context, start);
+      const condition = codedCourseStartCondition(context, start) ?? codedCourseEndCondition(context, start);
       return condition ? [condition] : [];
     }
     const members = context.tokens

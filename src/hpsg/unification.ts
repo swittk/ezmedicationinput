@@ -882,7 +882,13 @@ function mergeClinicalAdjunct(
       !equalStructuredValues(left.calendarDayCondition, right.calendarDayCondition)) return undefined;
   if (left.treatmentPause && right.treatmentPause &&
       !equalStructuredValues(left.treatmentPause, right.treatmentPause)) return undefined;
+  if (left.courseStart && right.courseStart &&
+      !equalStructuredValues(left.courseStart, right.courseStart)) return undefined;
+  if (left.courseEnd && right.courseEnd &&
+      !equalStructuredValues(left.courseEnd, right.courseEnd)) return undefined;
   return {
+    courseStart: left.courseStart ?? right.courseStart,
+    courseEnd: left.courseEnd ?? right.courseEnd,
     treatmentPause: left.treatmentPause ?? right.treatmentPause,
     condition: left.condition ?? right.condition,
     calendarDayCondition: left.calendarDayCondition ?? right.calendarDayCondition,

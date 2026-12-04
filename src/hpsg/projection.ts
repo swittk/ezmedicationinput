@@ -348,6 +348,11 @@ function applyClinicalAdjunct(
           target.excludedWeekdays?.length || target.excludedDates?.length))
       acceptedKinds.add("calendar-exclusion");
   }
+  if (hasAdministration && (adjunct.courseStart || adjunct.courseEnd)) {
+    if (adjunct.courseStart) clinical.courseStart = adjunct.courseStart;
+    if (adjunct.courseEnd) clinical.courseEnd = adjunct.courseEnd;
+    acceptedKinds.add("course-boundary");
+  }
   if (adjunct.treatmentPause && hasAdministration) {
     clinical.treatmentPause = { ...adjunct.treatmentPause, range: { ...adjunct.treatmentPause.range } };
     acceptedKinds.add("treatment-pause");

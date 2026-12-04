@@ -165,6 +165,7 @@ export function administrationFromClause(
   // execution cannot turn the retained ending words into an unbounded course.
   const relativeEnd = clause.clinicalAdjuncts?.evidence?.find(
     item => item.rule === "hpsg.lex.instruction.relativeCourseEnd");
+  phaseStart = clause.clinicalAdjuncts?.courseStart ?? phaseStart;
   let recurrence: CanonicalRecurrence | undefined;
   if (s) {
     const ranged = s.durationIsRange === true ||
@@ -261,8 +262,8 @@ export function administrationFromClause(
     onsetDays: s?.treatmentStartOffsetDays,
     onsetReference: s?.phaseStartReference,
   }, phaseStart ? { phaseStart } : {}, {
-    phaseEnd: relativeEnd ? { anchor: "unresolved" as const,
-      description: relativeEnd.spans.map(span => span.text).join(" ") } : undefined,
+    phaseEnd: clause.clinicalAdjuncts?.courseEnd ?? (relativeEnd ? { anchor: "unresolved" as const,
+      description: relativeEnd.spans.map(span => span.text).join(" ") } : undefined),
     syntax: clause,
     text,
     patientInstruction: clause.patientInstruction,
