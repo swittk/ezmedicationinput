@@ -139,12 +139,24 @@ function buildFractionTokens(
   left: SurfaceToken,
   slash: SurfaceToken,
   right: SurfaceToken,
-  input: string
+  input: string,
+  options?: ParseOptions
 ): LexToken[] | undefined {
   const leftMatch = left.lower.match(/^([a-z]*)([0-9]+(?:\.[0-9]+)?)$/i);
+  if (!leftMatch) return undefined;
   const rightMatch = right.lower.match(/^([0-9]+(?:\.[0-9]+)?)([a-z]*)$/i);
-  if (!leftMatch || !rightMatch) {
-    return undefined;
+  if (!rightMatch) {
+    // A separated denominator can carry the same complete compound unit as a
+    // joined fraction. Select that suffix before folding only the numerals.
+    if (!right.original.includes("/")) return undefined;
+    const endpoint = splitNumericRangeEndpoint(right.original);
+    if (endpoint.length !== 2 || !isNumericText(endpoint[0])) return undefined;
+    const unitStart = right.start + endpoint[0].length;
+    const unit = buildToken(endpoint[1], [right], input, unitStart, right.end, true);
+    if (directDoseUnitAfter({ tokens: [unit], options }, 0)?.end !== 1) return undefined;
+    const denominator = { ...right, original: endpoint[0], lower: endpoint[0].toLowerCase(), end: unitStart };
+    const fraction = buildFractionTokens(left, slash, denominator, input, options);
+    return fraction ? [...fraction, unit] : undefined;
   }
 
   const numerator = parseFloat(leftMatch[2]);
@@ -533,7 +545,7 @@ function appendDoseUnitLookahead(tokens: LexToken[], surfaces: SurfaceToken[], i
   for (let cursor = index; cursor < limit; cursor++) {
     const surface = surfaces[cursor];
     if (!isSurfaceText(surface)) break;
-    tokens.push(buildToken(surface.original, [surface], input));
+    pushTextToken(tokens, surface, input);
   }
 }
 
@@ -768,7 +780,7 @@ function separatedSlashFractionDose(
   const { numerator, divider, denominator, nextIndex } = parts;
   if (!/^\p{Nd}+$/u.test(numerator.original) || !/^\p{Nd}/u.test(denominator.original)) return undefined;
 
-  const raw = buildFractionTokens(numerator, divider, denominator, input);
+  const raw = buildFractionTokens(numerator, divider, denominator, input, options);
   if (raw?.[0]?.fractionNumeral) {
     const hasUnit = raw.length === 1 ? hasAdjacentDoseUnit(surfaces, nextIndex, input, locale, options)
       : directDoseUnitAfter({ tokens: raw, options }, 1)?.end === raw.length;
@@ -911,7 +923,7 @@ function tryNumericSlashToken(
       if (parts.length === 2 && parts[0]) {
         const fraction = separatedFractionSurfaces(left, surfaces, index + 1);
         if (fraction) {
-          const tokens = buildFractionTokens(fraction.numerator, fraction.divider, fraction.denominator, input);
+          const tokens = buildFractionTokens(fraction.numerator, fraction.divider, fraction.denominator, input, options);
           if (tokens && !clockOperandBeforeNumericFold(fraction.numerator, preceding, input, locale))
             return { tokens, nextIndex: fraction.nextIndex };
         }
@@ -1061,7 +1073,7 @@ function tryNumericSlashToken(
   if (!isSurfaceText(left)) return undefined;
   const fraction = separatedFractionSurfaces(left, surfaces, index + 1);
   if (!fraction) return undefined;
-  const tokens = buildFractionTokens(fraction.numerator, fraction.divider, fraction.denominator, input);
+  const tokens = buildFractionTokens(fraction.numerator, fraction.divider, fraction.denominator, input, options);
   return tokens ? { tokens, nextIndex: fraction.nextIndex } : undefined;
 }
 

@@ -1190,3 +1190,36 @@ describe("PR16 registered clock before a slash-unit dose", () => {
     for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
   });
 });
+
+
+describe("PR16 reviewed fraction continuations at a clock divider", () => {
+  it.each([
+    { source: "1 tablet at 08:00/1 and 1/2 tablets at 20:00", evening: 1.5, unit: "tab" },
+    { source: "1 tablet at 08:00/1 and a half tablets at 20:00", evening: 1.5, unit: "tab" },
+    { source: "1 mg/kg at 08:00/1 /2mg/kg at 20:00", evening: 0.5, unit: "mg/kg" },
+    { source: "1 mg/kg at 08:00/1 /2 mg/kg at 20:00", evening: 0.5, unit: "mg/kg" }
+  ])("retains independent quantities and clocks in $source", ({ source, evening, unit }) => {
+    const parsed = parseClockRegressionSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity))
+        .toMatchObject([{ value: 1, unit }, { value: evening, unit }]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    const tokens = lexInput(source);
+    expect(tokens.find(token => token.sourceText === "08:00")).toMatchObject({ kind: LexKind.TimeLike });
+    expect(tokens.find(token => token.sourceText === "/")).toMatchObject({ original: "/" });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+
+  it("does not consume an incomplete compound suffix as a separated fraction dose", () => {
+    for (const suffix of ["mg/kgx", "mg/kg/20:00"]) {
+      const source = `1 mg/kg at 08:00/1 /2${suffix} at 20:00`;
+      const tokens = lexInput(source);
+      expect(tokens.some(token => token.fractionNumeral && token.value === 0.5)).toBe(false);
+      for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    }
+  });
+});
