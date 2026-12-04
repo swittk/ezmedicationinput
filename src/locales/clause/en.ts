@@ -18,7 +18,7 @@ import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resol
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "../../advice";
 import { getPrimitiveTranslation } from "../../fhir-translations";
-import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
+import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, localizedTemporalInstruction } from "../../instruction-action-locale-adapter";
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
@@ -1244,16 +1244,21 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const verb = applyEnglishAdministrationModality(baseVerb, clause);
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
   const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
-  const integratedThinLayer = options?.realizationMode !== "roundtrip" &&
-    !explicitDosePart &&
-    (clause.additionalInstructions ?? []).find((instruction) => {
-      if (instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) return false;
-      const system = codingSystemWithSnomedDefault(instruction.coding);
-      const definition = system !== undefined
-        ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
-      const authored = localizedValue(instruction.i18n, adviceLocale) ?? instruction.text ?? instruction.coding.display;
-      return definition && isStockAdditionalInstructionWording(authored, definition);
-    });
+  let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
+  let temporalQualifiers: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
+  if (options?.realizationMode !== "roundtrip") for (const instruction of clause.additionalInstructions ?? []) {
+    const temporal = localizedTemporalInstruction(instruction, adviceLocale);
+    if (temporal) {
+      (temporalQualifiers ??= new Map()).set(instruction, temporal);
+      continue;
+    }
+    if (explicitDosePart || integratedThinLayer || instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
+    const system = codingSystemWithSnomedDefault(instruction.coding);
+    const definition = system !== undefined
+      ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
+    const authored = localizedValue(instruction.i18n, adviceLocale) ?? instruction.text ?? instruction.coding.display;
+    if (definition && isStockAdditionalInstructionWording(authored, definition)) integratedThinLayer = instruction;
+  }
   const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? baseVerb);
   const directSiteObject = Boolean(
     !explicitDosePart && medicationInstructionActionLocaleRealizerConfig(
@@ -1286,6 +1291,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     standaloneOccurrenceCount ??
     describeFrequencyCount(inferDailyOccurrenceCount(schedule, options));
   const eventParts = alternateEventCadence ? [] : collectWhenPhrases(schedule, options);
+  if (temporalQualifiers) eventParts.push(...temporalQualifiers.values());
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
   if (timingText) eventParts.push(timingText);
@@ -1420,7 +1426,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     omitRenderedAction: primaryGraphAction ?? richPrimaryGraphAction,
     primaryConditions
   }, instruction => formatAdditionalInstruction(instruction, baseVerb, adviceLocale),
-    integratedThinLayer ? [integratedThinLayer] : []);
+    [...(integratedThinLayer ? [integratedThinLayer] : []), ...(temporalQualifiers?.keys() ?? [])]);
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;
   const graphInstruction = instructionPreview.whole ?? postGraphInstruction;

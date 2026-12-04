@@ -9,6 +9,7 @@ import { courseContinuationDurationAt } from "../lexical-classes";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
 import { inferMedicationLocale } from "../../locale-detection";
+import { argumentFromConceptDefinition } from "../../instruction-concept-terminology";
 import { lexInput } from "../../lexer/lex";
 import {
   DAY_OF_WEEK_TOKENS,
@@ -1222,6 +1223,16 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const extended = continuation && !context.state.consumed.has(continuation.index) &&
         lexicalClasses.openEndedContinuationTokens.indexOf(normalizeTokenLower(continuation)) >= 0
         ? [...members, continuation] : members;
+      // Only a complete registered time nominal supplies localized wording.
+      // Its anaphoric schedule fact and source range remain unchanged.
+      let timeReference;
+      if (extended === members) for (let index = 0; index < parts.length; index++) {
+        const concept = resolveMedicationInstructionConcept(parts.slice(index).join(" "), context.options);
+        if (concept?.role !== AdviceArgumentRole.Time) continue;
+        timeReference = argumentFromConceptDefinition(concept,
+          context.state.input.slice(members[index].sourceStart, members[members.length - 1].sourceEnd));
+        break;
+      }
       return [lexicalSign({
         type: "schedule-sign",
         rule: "hpsg.lex.schedule.previousTimingReference",
@@ -1230,6 +1241,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           head: { schedule: { timingReference: "previous" } },
           valence: { instructions: [{
             text: context.state.input.slice(extended[0].sourceStart, extended[extended.length - 1].sourceEnd),
+            ...(timeReference ? { coding: timeReference.coding, i18n: timeReference.i18n } : {}),
             evidence: [{ rule: "hpsg.lex.schedule.previousTimingReference",
               spans: [{ start: extended[0].sourceStart, end: extended[extended.length - 1].sourceEnd,
                 text: context.state.input.slice(extended[0].sourceStart, extended[extended.length - 1].sourceEnd) }],

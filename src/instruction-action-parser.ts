@@ -2184,6 +2184,8 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     ? argumentFromParts(parts, argumentStart, objectEnd, input,
       c.definition.argumentParser === "bare-duration" ? undefined : AdviceArgumentRole.Object, options)
     : undefined;
+  if (object?.role === AdviceArgumentRole.Object)
+    object = selectDeterminedAdviceObject(c, object, argumentStart, objectEnd);
   // A declared compound head may have consumed its own nominal. Recover it
   // only from an already registered same-action prefix and registered nominal
   // suffix; a bare head or an explicit complement never gains another target.

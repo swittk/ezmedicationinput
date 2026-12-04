@@ -28,7 +28,7 @@ import {
   frequencyDisplay, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
-import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
+import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import {
@@ -113,10 +113,7 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
     case "measurement": {
       // Live typed predicate values own the generated instruction. Its
       // authored text remains source data and may describe an older value.
-      const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
-      return (
-        words.measurementName(condition.name) + " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "")
-      );
+      return realizeMedicationMeasurement(condition, words);
     }
     case "state": {
       const finding = condition.finding;
@@ -2304,8 +2301,14 @@ function formatLongThai(
     NonNullable<CanonicalSigClause["additionalInstructions"]>[number],
     string
   >();
+  let temporalQualifiers: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
   if (options?.realizationMode !== "roundtrip") {
     for (const instruction of clause.additionalInstructions ?? []) {
+      const temporal = localizedTemporalInstruction(instruction, adviceLocale);
+      if (temporal) {
+        (temporalQualifiers ??= new Map()).set(instruction, temporal);
+        continue;
+      }
       const qualifier = thaiIntegratedAdministrationQualifier(instruction, adviceLocale);
       if (qualifier) integratedQualifiers.set(instruction, qualifier);
     }
@@ -2353,6 +2356,7 @@ function formatLongThai(
     standaloneOccurrenceCount ??
     describeFrequencyCountThai(inferDailyOccurrenceCount(schedule, options));
   const eventParts = alternateEventCadence ? [] : collectWhenPhrasesThai(schedule, options);
+  if (temporalQualifiers) eventParts.push(...temporalQualifiers.values());
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
   if (timingText) eventParts.push(timingText);
@@ -2506,7 +2510,7 @@ function formatLongThai(
     roundtripSafe: roundTrip,
     omitRenderedAction: richPrimaryGraphAction
   }, instruction => formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale),
-    Array.from(integratedQualifiers.keys()), formatPatientInstructionSentence);
+    [...integratedQualifiers.keys(), ...(temporalQualifiers?.keys() ?? [])], formatPatientInstructionSentence);
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;
   const wholeGraphInstruction = instructionPreview.whole;

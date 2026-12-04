@@ -2113,6 +2113,12 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
     // Clock time is deliberately unspecified; preserve the preference for
     // clinical review rather than fabricate an executable timeOfDay.
     expect((parsed.meta.leftoverText ?? "") + " " + parsed.longText).toContain("same time");
+    for (const view of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Inject 10 U subcutaneously once daily at the same time. Rotate sites.");
+      expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("ฉีดครั้งละ 10 ยูนิต เข้าใต้ผิวหนัง วันละครั้ง เวลาเดิม. สลับตำแหน่ง.");
+    }
   });
   it("keeps material complements after their licensed relation just once", () => {
     const parsed = parseSig(

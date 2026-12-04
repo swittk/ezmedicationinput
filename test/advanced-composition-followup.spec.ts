@@ -797,6 +797,12 @@ describe("bilingual clinical argument ownership", () => {
     expect(clause.schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
     expect(clause.site).toBeUndefined();
     expect(parsed.fhir.site).toBeUndefined();
+    for (const view of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally once daily at the same time.");
+      expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลาเดิม.");
+    }
   });
 });
 
@@ -973,6 +979,14 @@ describe("procedure-relative recurring events and temporal noun phrases", () => 
     expect(clause.schedule?.timeOfDay).toBeUndefined();
     expect(clause.schedule?.count).toBeUndefined();
     expect(parsed.longText).toContain("เวลาเดิม");
+    for (const view of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("at the same time");
+      expect(en).not.toContain("เวลาเดิม");
+      expect(th).toContain("เวลาเดิม");
+      expect(th).not.toContain(". เวลาเดิม");
+    }
   });
 
   it("does not infer a daily frequency from an unresolved time reference alone", () => {
@@ -982,6 +996,8 @@ describe("procedure-relative recurring events and temporal noun phrases", () => 
     expect(clause.schedule?.frequency).toBeUndefined();
     expect(clause.schedule?.timeOfDay).toBeUndefined();
     expect(parsed.longText).toContain("เวลาเดิม");
+    expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Take 1 tablet orally at the same time.");
   });
 
   it("retains a same-area reference as a site rather than a time", () => {

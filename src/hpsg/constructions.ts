@@ -1086,17 +1086,21 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
   const complete = resolveMedicationInstructionConcept(body, options);
   if (complete?.role === AdviceArgumentRole.Condition || complete?.conditionEvent)
     return { ...argumentFromConceptDefinition(complete, body), role: AdviceArgumentRole.Condition };
-  const persistence = adapter.parseConditionPersistence(body);
-  const worsening = !persistence.persists && adapter.parseConditionWorsening?.(body);
+  // An exact configured finding, including an uncoded one, owns its whole
+  // proposition before registered onset or aspect morphology is considered.
+  const completeSymptom = resolveSymptomDefinition(body, options?.symptomMap);
+  const persistence = completeSymptom ? { body, persists: false } : adapter.parseConditionPersistence(body);
+  const worsening = !completeSymptom && !persistence.persists && adapter.parseConditionWorsening?.(body);
   const authoredSurface = worsening || persistence.body;
-  const surface = normalizeMedicationConditionStateText(authoredSurface, medicationConditionLexicalFeatures(locale), true);
-  const definition = resolveMedicationInstructionConcept(authoredSurface, options) ??
+  const surface = completeSymptom ? body
+    : normalizeMedicationConditionStateText(authoredSurface, medicationConditionLexicalFeatures(locale), true);
+  const definition = completeSymptom ? undefined : resolveMedicationInstructionConcept(authoredSurface, options) ??
     (surface !== authoredSurface ? resolveMedicationInstructionConcept(surface, options) : undefined);
   let leaf: AdviceArgument | undefined;
   if (definition?.role === AdviceArgumentRole.Condition || definition?.conditionEvent) {
     leaf = { ...argumentFromConceptDefinition(definition, body), role: AdviceArgumentRole.Condition };
   } else {
-    const symptom = resolveSymptomDefinition(surface, options?.symptomMap) ??
+    const symptom = completeSymptom ?? resolveSymptomDefinition(surface, options?.symptomMap) ??
       (!persistence.persists && !worsening && normalized && normalized !== surface
         ? resolveSymptomDefinition(normalized, options?.symptomMap) : undefined);
     if (symptom?.coding) {

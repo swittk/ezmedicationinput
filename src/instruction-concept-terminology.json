@@ -191,7 +191,7 @@
       "i18n": { "th": "การรับประทานยา" },
       "aliases": [
         "taking medication", "taking medicine", "taking", "take medication",
-        "take this medication", "taking this medication", "taking product",
+        "take this medication", "taking this medication", "taking the medication", "taking the medicine", "taking product",
         "take product", "การกินยา", "การรับประทานยา"
       ]
     },
@@ -284,6 +284,13 @@
       "display": "needle",
       "i18n": { "th": "เข็มฉีดยา" },
       "aliases": ["needle", "needles", "injection needle", "เข็มฉีดยา"]
+    },
+    {
+      "code": "clinic",
+      "role": "object",
+      "display": "clinic",
+      "i18n": { "th": "คลินิก" },
+      "aliases": ["clinic", "คลินิก"]
     },
     {
       "code": "same-time",
@@ -1727,6 +1734,7 @@
         "possibly pregnant",
         "possible pregnancy",
         "suspected pregnancy",
+        "suspect pregnancy",
         "สงสัยว่าตั้งครรภ์",
         "สงสัยตั้งครรภ์"
       ]

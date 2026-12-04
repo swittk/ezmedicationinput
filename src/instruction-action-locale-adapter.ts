@@ -13,10 +13,10 @@ import {
   relationHasGrammarFeature,
   relationHasSemanticClass
 } from "./relation-terminology";
-import { baseLanguageTag, localizedValue } from "./localization";
+import { baseLanguageTag, localizedValue, type CourseLanguage } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localizedTimeArgument, localeRealizationProfile } from "./locale-realization";
-import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
 import { THAI_COURSE, THAI_DAY_NAMES } from "./locales/course/th";
 import {
@@ -29,6 +29,8 @@ import {
   AdvicePolarity,
   AdviceRelation,
   MedicationInstructionActionDefinition,
+  type MedicationCondition,
+  type CanonicalAdditionalInstructionExpr,
   MedicationInstructionActionRealizer
 } from "./types";
 
@@ -90,6 +92,7 @@ export interface InstructionActionLocaleAdapter {
   applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
   parseConditionPersistence(body: string): { body: string; persists: boolean };
   renderConditionBody(base: string, conditionForm: string | undefined, persists: boolean): string;
+  renderConditionMeasurement?(condition: Extract<MedicationCondition, { kind: "measurement" }>): string;
   parseConditionWorsening?(body: string): string | undefined;
   renderConditionWorsening?(body: string): string;
   renderCountedAdviceSituation?(condition: AdviceArgument): string | undefined;
@@ -122,6 +125,31 @@ export interface InstructionActionLocaleAdapter {
   bodySiteDisplay?(features: BodySiteFeatureStructure): string;
   bodySiteLaterality?(text: string, laterality: "left" | "right" | "both"): string;
   bodySiteSpatialText?(relation: string, target: string, kind: "locative" | "modifier"): string;
+}
+
+/** A typed measurement supplies its live operator, value and unit. The
+ * language provider owns only the registered observation name. */
+export function realizeMedicationMeasurement(
+  condition: Extract<MedicationCondition, { kind: "measurement" }>,
+  words: Pick<CourseLanguage, "measurementName">
+): string {
+  const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
+  return words.measurementName(condition.name) + " " + operator + " " + condition.value +
+    (condition.unit ? " " + condition.unit : "");
+}
+
+/** A registered Time qualifier joins the administration's existing timing
+ * phrase. Unknown authored instructions retain their separate source row. */
+export function localizedTemporalInstruction(
+  instruction: CanonicalAdditionalInstructionExpr, locale: string
+): string | undefined {
+  const coding = instruction.coding;
+  if (!coding?.code || !coding.system) return undefined;
+  const concept = getMedicationInstructionConcept(coding.code, coding.system);
+  if (concept?.role !== AdviceArgumentRole.Time) return undefined;
+  const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
+  const time = localizedValue(instruction.i18n, locale) ?? localizedValue(argument.i18n, locale);
+  return time && getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale);
 }
 
 const ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
@@ -1049,7 +1077,14 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       localizedValue(input.frame.predicate.i18n, input.locale) === undefined &&
       input.label === getMedicationInstructionAction("withhold-administration")?.display
       ? "Withhold" : undefined;
-    const label = stockObjectHead(input, EN_EXPLICIT_OBJECT_HEADS) ?? finiteLabel ?? transitiveWithhold;
+    // A bare oral Take prohibition must remain distinguishable from a
+    // prohibition of the non-oral administration beside it. Explicit objects
+    // and caller-selected action wording keep their existing realization.
+    const bareOralProhibition = input.frame.polarity === AdvicePolarity.Negate &&
+      !input.selectedObject && !input.theme && !input.site && !input.amount &&
+      input.definition?.code === "take" && !hasSelectedActionWording(input.frame, input.locale)
+      ? "Take by mouth" : undefined;
+    const label = stockObjectHead(input, EN_EXPLICIT_OBJECT_HEADS) ?? bareOralProhibition ?? finiteLabel ?? transitiveWithhold;
     return label ? { ...input, label } : input;
   },
   render: renderEnglish,
@@ -1103,10 +1138,10 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const match = body.match(/^(.+?)\s+(?:persists?|continues?|remains?)$/iu);
     return match ? { body: match[1].trim(), persists: true } : { body, persists: false };
   },
-  renderConditionBody(base, _conditionForm, persists) {
-    const normalized = lowerInitial(base);
-    return persists ? `${normalized} persists` : normalized;
+  renderConditionBody(base, conditionForm, persists) {
+    return persists ? `${lowerInitial(base)} persists` : lowerInitial(conditionForm ?? base);
   },
+  renderConditionMeasurement(condition) { return realizeMedicationMeasurement(condition, ENGLISH_COURSE); },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)\s+(?:worsens?|gets? worse)$/iu)?.[1].trim();
   },
@@ -1291,6 +1326,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const body = conditionForm ?? base;
     return persists ? `ยัง${body}` : body;
   },
+  renderConditionMeasurement(condition) { return realizeMedicationMeasurement(condition, THAI_COURSE); },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)(?:มากขึ้น|แย่ลง)$/u)?.[1].trim();
   },
