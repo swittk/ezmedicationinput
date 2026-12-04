@@ -145,29 +145,28 @@ function buildFractionTokens(
   const leftMatch = left.lower.match(/^([a-z]*)([0-9]+(?:\.[0-9]+)?)$/i);
   if (!leftMatch) return undefined;
   const rightMatch = right.lower.match(/^([0-9]+(?:\.[0-9]+)?)([a-z]*)$/i);
-  if (!rightMatch) {
-    // A separated denominator can carry the same complete compound unit as a
-    // joined fraction. Select that suffix before folding only the numerals.
+  let denominator: number;
+  let suffix: string;
+  if (rightMatch) {
+    denominator = parseFloat(rightMatch[1]);
+    suffix = rightMatch[2];
+  } else {
+    // Reuse the common attached-number and complete-unit owners, then emit
+    // the fraction and suffix once through the ordinary construction below.
     if (!right.original.includes("/")) return undefined;
-    const endpoint = splitNumericRangeEndpoint(right.original);
-    if (endpoint.length !== 2 || !isNumericText(endpoint[0])) return undefined;
-    const unitStart = right.start + endpoint[0].length;
-    const unit = buildToken(endpoint[1], [right], input, unitStart, right.end, true);
-    if (directDoseUnitAfter({ tokens: [unit], options }, 0)?.end !== 1) return undefined;
-    const denominator = { ...right, original: endpoint[0], lower: endpoint[0].toLowerCase(), end: unitStart };
-    const fraction = buildFractionTokens(left, slash, denominator, input, options);
-    return fraction ? [...fraction, unit] : undefined;
+    const attached = attachedNumberUnitAt(right.lower);
+    if (!attached || !normalizeClinicalDoseUnit(attached.rawUnit, options)) return undefined;
+    denominator = attached.value;
+    suffix = attached.rawUnit;
   }
 
   const numerator = parseFloat(leftMatch[2]);
-  const denominator = parseFloat(rightMatch[1]);
   if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0) {
     return undefined;
   }
 
   const tokens: LexToken[] = [];
   const prefix = leftMatch[1];
-  const suffix = rightMatch[2];
   const value = numerator / denominator;
   const valueText = value.toString();
 
