@@ -305,6 +305,10 @@ export function administrationFromClause(
     ...(limits?.length ? { safety: { maximaDeclared: true, ...(unresolvedLimits ? { requiresReview: true } : {}) } } : {}),
     limits,
   });
+  if (clause.clinicalAdjuncts?.conditionTarget?.allocationUnresolved) {
+    administration.conditionAllocationUnresolved = true;
+    administration.conditionTarget = clause.clinicalAdjuncts.conditionTarget;
+  }
   if (clause.site?.spatialRelation) administration.siteSpatialRelation = clause.site.spatialRelation;
   // Complete native wording can be owned without a dose or action graph.
   // Only the producer can identify its default output. A partial graph may
@@ -746,6 +750,10 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   }else result.schedule=a.delayMinutes !== undefined ? { administrationOffsetMinutes: a.delayMinutes } : undefined;
   result.clinicalAdjuncts=Object.assign({},base?.clinicalAdjuncts,{condition:a.predicate,
     calendarDayCondition:a.calendarPredicate,excludedDates:a.excludedDates,excludedWeekdays:a.excludedWeekdays});
+  if (a.conditionTarget) result.clinicalAdjuncts.conditionTarget = a.conditionTarget;
+  if (a.conditionAllocationUnresolved) result.clinicalAdjuncts.conditionTarget = {
+    ...result.clinicalAdjuncts.conditionTarget, allocationUnresolved: true
+  };
   result.patientInstruction=a.patientInstruction;
   if (a.additionalInstructions || base?.additionalInstructions)
     result.additionalInstructions=additionalInstructionsForAdministration(a);

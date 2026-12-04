@@ -202,7 +202,10 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
         if (metadata) {
           const field = name === "unit" ? "_valueString" : "_valueDecimal";
           const primitive = quantityPrimitiveForR5(metadata[field]);
-          if (primitive !== metadata[field]) metadata = { ...metadata, [field]: primitive };
+          const extension = metadata.extension ? quantityAnnotationExtensions(metadata.extension, "r5") : undefined;
+          if (primitive !== metadata[field] || extension !== metadata.extension)
+            metadata = { ...metadata, ...(primitive !== metadata[field] ? { [field]: primitive } : {}),
+              ...(extension ? { extension } : {}) };
         }
         if (value === undefined) {
           if (metadata) {

@@ -3279,3 +3279,32 @@ describe("independent meal-state advice composition", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+
+describe("review934 advice namespace association", () => {
+  const unknown = { extension: [{
+    url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+  }] };
+  it.each([
+    ["unknown", { code: "418639000", _system: unknown }, false],
+    ["bare shorthand", { code: "418639000" }, true],
+    ["explicit SNOMED", { system: SNOMED_SYSTEM, code: "418639000" }, true],
+    ["foreign", { system: "urn:clinic:advice", code: "418639000" }, false]
+  ] as const)("associates only a resolved coding identity: %s", (_name, coding, matched) => {
+    const source = "May cause drowsiness";
+    const marker = buildInstructionGraphExtension({ sourceText: source, actions: parseInstructionActions(source) })!;
+    const row = { timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      additionalInstruction: [{ coding: [coding] }], extension: [marker] };
+    const before = JSON.stringify(row), clause = fromFhirDosage(row).meta.canonical.clauses[0];
+    const instruction = clause.additionalInstructions![0];
+    const association = instructionGraphAdviceAssociation(clause.instructionGraph!, instruction, true);
+    expect(association.actionIndices.length > 0).toBe(matched);
+    if (!matched) {
+      expect(association.codingProved).toBe(false);
+      expect(association.representedActionIndices).toEqual([]);
+    }
+    expect(formatSig([row], "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("drowsiness");
+    expect(JSON.stringify(row)).toBe(before);
+  });
+});

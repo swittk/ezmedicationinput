@@ -750,7 +750,7 @@ interface FhirR6DosageConditionValues {
   valueParameterDefinition?: Record<string, unknown>;
   valueRelatedArtifact?: Record<string, unknown>;
   valueTriggerDefinition?: Record<string, unknown>;
-  valueUsageContext?: Record<string, unknown>;
+  valueUsageContext?: object;
   valueAvailability?: Record<string, unknown>;
   valueExtendedContactDetail?: Record<string, unknown>;
   valueVirtualServiceDetail?: Record<string, unknown>;
@@ -2297,6 +2297,8 @@ export interface CanonicalClinicalAdjuncts {
   /** Typed nominal reference of a conditional administration instruction.
    * Resolved across related regimen daughters before any FHIR lowering. */
   conditionTarget?: {
+    /** A selective condition has no authored share of a common metric total. */
+    allocationUnresolved?: true;
     /** A recognized guard retained on an unresolved nominal reference, never
      * executed against an unrelated administration. */
     condition?: MedicationCondition;

@@ -25,7 +25,7 @@ import {
 } from "../src/index";
 import {
   canonicalFromFhir, canonicalToFhir, parserStateFromFhir, BODY_SITE_RESTRICTION_EXTENSION_URL, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL, TIMING_DAY_OF_MONTH_EXTENSION_URL, getTimingClocks,
-  toFhir as parserStateToFhir, getAdministrationOffsetMinutes, ADMINISTRATION_OFFSET_EXTENSION_URL,
+  toFhir as parserStateToFhir, getAdministrationOffsetMinutes, ADMINISTRATION_OFFSET_EXTENSION_URL, CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL,
   buildInfusionCarrierMaterialStructureDefinition, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL
 } from "../src/fhir";
 import { parseMedicationGuard } from "../src/medication-condition";
@@ -10876,5 +10876,151 @@ describe("S29 imported treatment-day cadence display", () => {
       expect(calculateTotalUnits({ dosage: source, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 4, unit: "tab" });
     }
+  });
+});
+
+
+describe("review934 unknown recurrence count", () => {
+  const unknown = { extension: [{
+    url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
+  }] };
+  const rowWith = (count: Partial<NonNullable<NonNullable<FhirDosage["timing"]>["repeat"]>>): FhirDosage => ({
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, ...count } }
+  });
+  it.each(["_count", "_countMax"] as const)("retains a declared unknown %s separately from an open recurrence", field => {
+    const row = rowWith({ [field]: unknown });
+    const before = JSON.stringify(row);
+    for (const input of [row, { step: [{ component: [row] }] }]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].schedule?.recurrence).toMatchObject({
+        countUnresolved: true, frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day
+      });
+      const projected = projectCanonicalCourse(course);
+      expect(projected.fhir[0].timing?.repeat).toEqual(row.timing!.repeat);
+      expect(projected.fhirNext.step[0].component[0].timing?.repeat).toEqual(row.timing!.repeat);
+    }
+    expect(JSON.stringify(row)).toBe(before);
+  });
+  it("keeps omitted and numerically bounded counts distinct from an unknown finite count", () => {
+    for (const counts of [{}, { count: 2, _count: unknown }, { countMax: 2, _count: unknown }]) {
+      const row = rowWith(counts);
+      const recurrence = importCanonicalCourse(row).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.countUnresolved).toBeUndefined();
+      expect(recurrence?.count).toBe(row.timing!.repeat!.count);
+      expect(recurrence?.countMax).toBe(row.timing!.repeat!.countMax);
+    }
+  });
+});
+
+
+describe("review934 opaque condition interface and activity identity", () => {
+  it("accepts an interface-typed opaque UsageContext without interpreting it", () => {
+    interface ClinicUsageContext {
+      code: { system: string; code: string };
+      valueCodeableConcept: { text: string };
+    }
+    const context: ClinicUsageContext = { code: { system: "urn:clinic:context", code: "visit" },
+      valueCodeableConcept: { text: "Outpatient" } };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      condition: [{ code: { text: "Clinic context" }, valueUsageContext: context }]
+    }] }] };
+    const before = JSON.stringify(input), output = toDosageDetails(toFhirR5Dosages(input));
+    expect(output.step![0].component[0].condition).toEqual(input.step![0].component[0].condition);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+  it.each([false, true])("retains the recognized activity coding with local coding first=%s", localFirst => {
+    const local = { system: "urn:clinic:activity", code: "local-exercise" };
+    const registered = { system: "http://snomed.info/sct", code: "256235009" };
+    const activity: FhirExtension = { url: TIMING_ACTIVITY_WINDOW_EXTENSION_URL, extension: [
+      { url: "relation", valueCode: "after" },
+      { url: "activity", valueCodeableConcept: { coding: localFirst ? [local, registered] : [registered, local] } },
+      { url: "offset", valueQuantity: { value: 30, unit: "min", system: "http://unitsofmeasure.org", code: "min" } }
+    ] };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, extension: [activity] } } };
+    const before = JSON.stringify(row), course = importCanonicalCourse(row);
+    expect(course.stages[0].administrations[0].schedule?.recurrence?.activityTiming).toEqual([
+      { relation: "after", activity: { text: "exercise", coding: registered }, offset: 30 }
+    ]);
+    expect(projectCanonicalCourse(course).fhir[0].timing?.repeat?.extension).toContainEqual(activity);
+    expect(JSON.stringify(row)).toBe(before);
+  });
+  it("preserves authored activity wording and its existing selected coding", () => {
+    const local = { system: "urn:clinic:activity", code: "clinic-event" };
+    const extension: FhirExtension = { url: TIMING_ACTIVITY_WINDOW_EXTENSION_URL, extension: [
+      { url: "relation", valueCode: "after" },
+      { url: "activity", valueCodeableConcept: { text: "Clinic supervised exercise", coding: [local,
+        { system: "http://snomed.info/sct", code: "256235009" }] } }
+    ] };
+    const course = importCanonicalCourse({ timing: { repeat: { extension: [extension] } } });
+    expect(course.stages[0].administrations[0].schedule?.recurrence?.activityTiming?.[0].activity)
+      .toEqual({ text: "Clinic supervised exercise", coding: local });
+  });
+});
+
+
+describe("review934 shared amount allocation marker", () => {
+  it.each([undefined, false, true] as const)("retains only explicit unresolved allocation=%s across fresh R5 and R6", unresolved => {
+    const quantity = { value: 2, unit: "g", system: "http://unitsofmeasure.org", code: "g" };
+    const marker = { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, valueBoolean: unresolved };
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: quantity }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      ...(unresolved !== undefined ? { modifierExtension: [marker] } : {})
+    };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [row] }] };
+    const before = JSON.stringify([row, r6]);
+    for (const input of [row, r6]) {
+      const native = importCanonicalCourse(input);
+      expect(native.stages[0].administrations[0].conditionAllocationUnresolved)
+        .toBe(unresolved === true ? true : undefined);
+      const projected = projectCanonicalCourse(native);
+      for (const output of [projected.fhir[0], projected.fhirNext.step[0].component[0]]) {
+        expect(output.doseAndRate?.[0].doseQuantity).toEqual(quantity);
+        expect(output.modifierExtension?.filter(item => item.url === CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL))
+          .toEqual(unresolved === undefined ? undefined : [marker]);
+      }
+      for (const wire of [projected.fhir[0], projected.fhirNext])
+        expect(importCanonicalCourse(wire).stages[0].administrations[0].conditionAllocationUnresolved)
+          .toBe(unresolved === true ? true : undefined);
+    }
+    expect(JSON.stringify([row, r6])).toBe(before);
+  });
+});
+
+
+describe("review934 selective allocation target codec", () => {
+  it("retains the site and recognized allowance separately from the whole dose in fresh R5 and R6", () => {
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 2, unit: "g", system: "http://unitsofmeasure.org", code: "g" } }],
+      site: { text: "both knees", coding: [{ system: "http://snomed.info/sct", code: "36701003" }] },
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      patientInstruction: "skip the left knee dose if the skin is irritated"
+    };
+    const target = { allocationUnresolved: true as const,
+      site: { text: "left knee", coding: { system: "http://snomed.info/sct", code: "82169009" } },
+      condition: { kind: "not" as const, condition: { kind: "state" as const,
+        name: "the skin is irritated", expected: true, text: "the skin is irritated" } }
+    };
+    const native = importCanonicalCourse(row);
+    Object.assign(native.stages[0].administrations[0], { conditionAllocationUnresolved: true, conditionTarget: target });
+    const clause = canonicalFromFhir(row);
+    clause.clinicalAdjuncts = { conditionTarget: target };
+    const before = JSON.stringify([native, clause]);
+    const projected = projectCanonicalCourse(native);
+    for (const wire of [projected.fhir[0], projected.fhirNext, canonicalToFhir(clause)]) {
+      const fresh = JSON.parse(JSON.stringify(wire)), saved = JSON.stringify(fresh);
+      const returned = importCanonicalCourse(fresh).stages[0].administrations[0];
+      expect(returned.conditionAllocationUnresolved).toBe(true);
+      expect(returned.conditionTarget).toMatchObject(target);
+      expect(returned.conditionTarget?.condition).toEqual(target.condition);
+      expect(returned.predicate).toBeUndefined();
+      expect(returned.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "g" });
+      expect(returned.target?.text).toBe("both knees");
+      expect(JSON.stringify(fresh)).toBe(saved);
+    }
+    expect(JSON.stringify([native, clause])).toBe(before);
   });
 });

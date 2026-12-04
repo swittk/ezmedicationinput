@@ -139,6 +139,8 @@ import {
   TIMING_OCCURRENCE_CAP_EXTENSION_URL,
   TIMING_SHARED_COUNT_EXTENSION_URL,
   ADMINISTRATION_OFFSET_EXTENSION_URL,
+  CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL,
+  buildConditionAllocationUnresolvedExtension, conditionAllocationTargetFromExtension,
   ANCHORED_COURSE_DURATION_EXTENSION_URL,
   CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,
 } from "../fhir";
@@ -432,6 +434,8 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
       endOffset: measureFromWire(native.endOffset ?? bridged?.endOffset),
       provenance: t.repeat ? record(t.repeat) : undefined,
     };
+    if (r.count === undefined && r.countMax === undefined &&
+        (native._count !== undefined || native._countMax !== undefined)) out.recurrence.countUnresolved = true;
     if (annotations?.frequencyWithinDay) out.recurrence.frequencyWithinDay = true;
     if (annotations?.sharedCount) out.recurrence.sharedCount = annotations.sharedCount;
   }
@@ -677,6 +681,7 @@ function baseAdministration(
     datesMarker: FhirR6Extension | undefined,
     cycleMarker: FhirR6Extension | undefined,
     delayMarker: FhirR6Extension | undefined;
+  let conditionTarget: CanonicalAdministration["conditionTarget"];
   // Classify modifiers once. Specialized codecs see only their own retained
   // field rather than repeatedly traversing the whole imported marker list.
   for (const e of raw.modifierExtension ?? [])
@@ -733,6 +738,9 @@ function baseAdministration(
         break;
       case CYCLE_DAY_ELIGIBILITY_EXTENSION_URL:
         if (!cycleMarker) cycleMarker = e;
+        break;
+      case CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL:
+        conditionTarget ??= conditionAllocationTargetFromExtension(e);
         break;
       case ADMINISTRATION_OFFSET_EXTENSION_URL:
         if (!delayMarker) delayMarker = e;
@@ -844,6 +852,10 @@ function baseAdministration(
     cycleDays: cycleMarker ? getCycleDayConstraint({ modifierExtension: [cycleMarker] }) : undefined,
     provenance: { format, data: record(raw) },
   };
+  if (conditionTarget) {
+    output.conditionAllocationUnresolved = true;
+    output.conditionTarget = conditionTarget;
+  }
   if (carrierVolume) {
     output.carrierVolume = carrierVolume;
     if (hasCarrierMaterial) output.carrierMaterial = infusionCarrierMaterialFromFhir(raw as FhirDosage)?.text;
@@ -2040,6 +2052,11 @@ function administrationToWire(
           })]
         : undefined
     );
+  }
+  if (a.conditionAllocationUnresolved) {
+    const modifiers = output.modifierExtension as FhirR6Extension[] | undefined;
+    if (!modifiers?.some(item => conditionAllocationTargetFromExtension(item)))
+      output.modifierExtension = [...(modifiers ?? []), buildConditionAllocationUnresolvedExtension(a.conditionTarget)];
   }
   // A producer may leave unequal member delays after lifting the common
   // stage start. Emit that current native fact even without a syntax view.

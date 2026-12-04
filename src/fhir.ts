@@ -57,6 +57,7 @@ import {
   AdviceForce,
   AdvicePolarity,
   CanonicalAdditionalInstructionExpr,
+  CanonicalClinicalAdjuncts,
   CanonicalInstructionCoverage,
   CanonicalInstructionGraph,
   CanonicalActivityTimingExpr,
@@ -283,6 +284,45 @@ export function parseTimingAdministrationDuration(
 
 /** Modifier: each retained base-schedule opportunity occurs this many minutes later. */
 export const ADMINISTRATION_OFFSET_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-administration-offset";
+
+/** Modifier: a selective condition cannot allocate the authored shared amount. */
+export const CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL =
+  "urn:ezmedicationinput:StructureDefinition:medication-condition-allocation-unresolved";
+
+/** Keep the selective site's allowance in its own modifier, never on the whole dose. */
+export function buildConditionAllocationUnresolvedExtension(
+  target?: CanonicalClinicalAdjuncts["conditionTarget"]
+): FhirExtension {
+  if (!target?.site && !target?.condition)
+    return { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, valueBoolean: true };
+  const children: FhirExtension[] = [{ url: "allocationUnresolved", valueBoolean: true }];
+  if (target.site) {
+    const clause = createEmptyCanonicalClause("");
+    clause.site = target.site;
+    const site = serializeCanonicalContext(clause).site;
+    if (site) children.push({ url: "targetSite", valueCodeableConcept: site });
+  }
+  if (target.condition) {
+    const scoped: FhirDosage = {};
+    setDosageCondition(scoped, target.condition);
+    children.push(...(scoped.modifierExtension ?? []));
+  }
+  return { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, extension: children };
+}
+
+export function conditionAllocationTargetFromExtension(
+  marker: FhirR6Extension
+): CanonicalClinicalAdjuncts["conditionTarget"] {
+  if (marker.url !== CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL ||
+      !(marker.valueBoolean === true || marker.extension?.some(child =>
+        child.url === "allocationUnresolved" && child.valueBoolean === true))) return undefined;
+  const target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]> = { allocationUnresolved: true };
+  const site = marker.extension?.find(child => child.url === "targetSite")?.valueCodeableConcept;
+  if (site) target.site = deserializeCanonicalContext({ site }).site;
+  const condition = getDosageCondition({ modifierExtension: marker.extension });
+  if (condition) target.condition = condition;
+  return target;
+}
 
 export function getAdministrationOffsetMinutes(dosage: FhirDosage | FhirR6Dosage): number | undefined {
   const quantity = dosage.modifierExtension?.find(extension =>
@@ -1076,14 +1116,15 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
     const child = (url: string) => extension.extension?.find((candidate) => candidate.url === url);
     const relation = child("relation")?.valueCode;
     const activityConcept = child("activity")?.valueCodeableConcept;
-    const coding = activityConcept?.coding?.find((candidate) => Boolean(candidate.code));
+    let coding = activityConcept?.coding?.find((candidate) => Boolean(candidate.code));
     let text = activityConcept?.text ?? coding?.display ??
       activityConcept?.coding?.find((candidate) => Boolean(candidate.display))?.display;
     if (text === undefined) {
       for (const candidate of activityConcept?.coding ?? []) {
-        const definition = candidate.code
+        const definition = candidate.code && codingSystemWithSnomedDefault(candidate) !== undefined
           ? getMedicationInstructionConcept(candidate.code, candidate.system) : undefined;
         if (definition?.role === "activity") {
+          coding = candidate;
           text = definition.display;
           break;
         }
@@ -2104,6 +2145,9 @@ export function canonicalToFhir(
       cycleDayConstraintExtension(clause.schedule.cycleDayConstraint)];
   }
   const adjunct = clause.clinicalAdjuncts;
+  if (adjunct?.conditionTarget?.allocationUnresolved)
+    dosage.modifierExtension = [...(dosage.modifierExtension ?? []),
+      buildConditionAllocationUnresolvedExtension(adjunct.conditionTarget)];
   if (adjunct?.condition) setDosageCondition(dosage, adjunct.condition, adjunct.calendarDayCondition);
   if (adjunct?.excludedDates?.length) {
     setDosageExcludedDates(dosage, adjunct.excludedDates);

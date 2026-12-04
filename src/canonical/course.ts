@@ -17,6 +17,7 @@ import { buildAdditionalInstructionFramesFromCoding } from "../advice";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import type {
   BodySiteSpatialRelation,
+  CanonicalClinicalAdjuncts,
   CanonicalSigClause,
   CanonicalScheduleExpr,
   CanonicalActivityTimingExpr,
@@ -113,6 +114,8 @@ export interface CanonicalAmount {
 export interface CanonicalRecurrence {
   count?: number;
   countMax?: number;
+  /** A supplied count annotation without either bound is not an open recurrence. */
+  countUnresolved?: boolean;
   sharedCount?: CanonicalScheduleExpr["sharedCount"];
   frequency?: number;
   /** All divided administrations occur on the first day of each whole civil-day interval. */
@@ -227,6 +230,10 @@ export interface CanonicalAdministration {
   patientInstruction?: string;
   additionalInstructions?: CanonicalConcept[];
   predicate?: MedicationCondition;
+  /** Selected-site conditions cannot allocate an undivided authored amount. */
+  conditionAllocationUnresolved?: boolean;
+  /** Selective allowance retained separately from a whole-administration predicate. */
+  conditionTarget?: CanonicalClinicalAdjuncts["conditionTarget"];
   calendarPredicate?: MedicationCondition;
   excludedDates?: string[];
   excludedWeekdays?: Weekday[];

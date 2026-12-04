@@ -8709,3 +8709,38 @@ describe("reviewd548 public FHIR retention and formatter contracts", () => {
     expect(input).toEqual(before);
   });
 });
+
+
+describe("review934 standalone graph quantity annotations", () => {
+  it.each(["absent", "unknown primitive", "valued"] as const)("converts nested annotations on a %s amount field", mode => {
+    const note: FhirR6Extension = { url: "urn:clinic:virtual", valueVirtualServiceDetail: { channelType: { code: "video" } } };
+    const field: FhirR6Extension = { id: "amount-note", url: "value", extension: [note],
+      ...(mode === "valued" ? { valueDecimal: 5 } : mode === "unknown primitive" ? {
+        _valueDecimal: { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] }
+      } : {}) };
+    const marker: FhirR6Extension = { url: "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph", extension: [
+      { url: "sourceText", valueString: "Take measured liquid" },
+      { url: "action", extension: [
+        { url: "force", valueCode: AdviceForce.Instruction }, { url: "predicateLemma", valueString: "take" },
+        { url: "spanStart", valueInteger: 0 }, { url: "spanEnd", valueInteger: 20 },
+        { url: "sourceText", valueString: "Take measured liquid" },
+        { url: "argument", extension: [
+          { url: "role", valueCode: AdviceArgumentRole.Amount }, { url: "text", valueString: "measured liquid" },
+          { url: "quantity", extension: [field, { url: "unit", valueString: "mL" }] }
+        ] }
+      ] }
+    ] };
+    const before = JSON.stringify(marker), graph = parseInstructionGraphExtension([marker])!;
+    expect(graph.actions[0].args[0].quantity?.value).toBe(mode === "valued" ? 5 : undefined);
+    const output = buildInstructionGraphExtension(graph)!;
+    const action = output.extension!.find(item => item.url === "action")!;
+    const argument = action.extension!.find(item => item.url === "argument")!;
+    const quantity = argument.extension!.find(item => item.url === "quantity")!;
+    const owner = quantity.extension!.find(item => item.url === (mode === "absent" ? "sourceQuantityField" : "value"))!;
+    if (mode !== "unknown primitive") expect(owner).not.toHaveProperty("_valueDecimal");
+    const retained = owner.extension!.find(item => item.url === note.url)!;
+    expect(retained).not.toHaveProperty("valueVirtualServiceDetail");
+    expect(quantityAnnotationExtensions([retained], "r6")).toEqual([note]);
+    expect(JSON.stringify(marker)).toBe(before);
+  });
+});

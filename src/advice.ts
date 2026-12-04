@@ -1066,9 +1066,10 @@ export function composedAdviceCodingDefinition(
  * source locations and registered lexical enrichment are not additional meaning.
  * Association without a selected locale must retain every supplied predicate label. */
 export function adviceTemplateRepresentedActions(
-  frames: readonly AdviceFrame[], coding: Pick<FhirCoding, "system" | "code">, locale?: string
+  frames: readonly AdviceFrame[], coding: Pick<FhirCoding, "system" | "code" | "_system">, locale?: string
 ): AdviceFrame[] {
-  const rule = coding.code && findRuleByCoding(coding.system ?? SNOMED_SYSTEM, coding.code);
+  const system = codingSystemWithSnomedDefault(coding);
+  const rule = coding.code && system !== undefined && findRuleByCoding(system, coding.code);
   if (!rule || frames.length !== rule.frames.length) return [];
   const remaining = rule.frames.slice();
   const represented: AdviceFrame[] = [];
@@ -1121,10 +1122,11 @@ function findRuleByCoding(system: string, code: string): AdviceCodingRule | unde
  */
 export function composedCodedAdviceActions(
   frames: readonly AdviceFrame[],
-  coding: Pick<FhirCoding, "system" | "code"> | undefined
+  coding: Pick<FhirCoding, "system" | "code" | "_system"> | undefined
 ): AdviceFrame[] {
-  if (!coding?.code) return [];
-  const rule = findRuleByCoding(coding.system ?? SNOMED_SYSTEM, coding.code);
+  const system = codingSystemWithSnomedDefault(coding);
+  if (!coding?.code || system === undefined) return [];
+  const rule = findRuleByCoding(system, coding.code);
   if (!rule) return [];
   const supporting: AdviceFrame[] = [];
   if (!matchesAdviceMatcher(frames, "", rule.matcher, supporting)) return [];

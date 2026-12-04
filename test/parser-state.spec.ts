@@ -807,3 +807,28 @@ describe("current FHIR exact-offset projection", () => {
     }
   });
 });
+
+
+describe("review934 coded maximum presentation labels", () => {
+  const ucum = "http://unitsofmeasure.org";
+  it.each(["dose", "maximum"] as const)("applies identical coded quantities when only the %s has a label", labeled => {
+    const dose = { value: 1, system: ucum, code: "{tbl}", ...(labeled === "dose" ? { unit: "tablet" } : {}) };
+    const ceiling = { value: 2, system: ucum, code: "{tbl}", ...(labeled === "maximum" ? { unit: "tablet" } : {}) };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: dose }],
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      maxDosePerPeriod: [{ numerator: ceiling, denominator: { value: 2, unit: "d", system: ucum, code: "d" } }] };
+    const before = JSON.stringify(row), query = { from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" };
+    expect(calculateTotalUnits({ ...query, dosage: row, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+    expect(nextDueDoses(row, { ...query, limit: 3 })).toEqual([
+      "2026-01-05T08:00:00+00:00", "2026-01-05T20:00:00+00:00", "2026-01-07T08:00:00+00:00"
+    ]);
+    expect(projectCanonicalCourse(importCanonicalCourse(row)).fhir[0].maxDosePerPeriod).toEqual(row.maxDosePerPeriod);
+    expect(JSON.stringify(row)).toBe(before);
+  });
+  it("keeps distinct presentation labels and unlabeled different codes separate", () => {
+    const tablet = { system: ucum, code: "{tbl}", unit: "tablet" };
+    expect(convertQuantityValue(1, tablet, { ...tablet, unit: "drops" })).toBeNull();
+    expect(convertQuantityValue(1, tablet, { system: ucum, code: "{drop}" })).toBeNull();
+    expect(convertQuantityValue(1, { system: ucum, code: "{tbl}" }, { unit: "tablets" })).toBeNull();
+  });
+});

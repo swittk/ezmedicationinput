@@ -143,7 +143,10 @@ export function sameCodedQuantityUnit(left: QuantityUnit | undefined, right: Qua
     // distinguishes tablets from drops without changing either wire quantity.
     if ((!leftCode || leftCode === "1") && (!rightCode || rightCode === "1")) {
         const leftUnit = getQuantityComparisonUnit(left), rightUnit = getQuantityComparisonUnit(right);
-        if (leftUnit || rightUnit) return Boolean(leftUnit && leftUnit === rightUnit);
+        // An identical annotation-only code retains its identity without a label;
+        // bare unity still cannot equate an unknown presentation with a known one.
+        if (leftUnit || rightUnit) return leftUnit && rightUnit
+            ? leftUnit === rightUnit : !leftCode && left.code === right.code;
     }
     return (leftCode || left.code) === (rightCode || right.code);
 }
