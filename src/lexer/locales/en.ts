@@ -1,0 +1,53 @@
+import { getRelationLocalePhrases } from "../../relation-terminology";
+import { mergeLexicalSourceSpan } from "../surface";
+import { LexKind, type LexToken } from "../token-types";
+
+const COMPACT_MERIDIEM = /^@?([0-9]{1,2})(?:[:.]([0-9]{2}))?\s*(am|pm)$/iu;
+
+/** English compact meridiem spellings contribute an explicit canonical clock.
+ * Numeric validation and conversion remain in the shared clock grammar. */
+export function englishCompactClockLexeme(value: string): string | undefined {
+  const match = COMPACT_MERIDIEM.exec(value);
+  return match ? `${match[1]}:${match[2] ?? "00"} ${match[3].toLowerCase()}` : undefined;
+}
+
+const RELATION_PHRASES = new Map<string, Array<{ parts: string[]; canonical: string }>>();
+for (const phrase of getRelationLocalePhrases("en")) {
+  const entries = RELATION_PHRASES.get(phrase.parts[0]);
+  if (entries) entries.push(phrase);
+  else RELATION_PHRASES.set(phrase.parts[0], [phrase]);
+}
+
+/** Match one registered phrase at the current provider cursor. Selected
+ * canonical members retain precedence; the merged token keeps the full source. */
+export function englishRelationPhraseAt(
+  tokens: readonly LexToken[], cursor: number, input: string
+): { token: LexToken; length: number } | undefined {
+  const token = tokens[cursor];
+  const phrase = RELATION_PHRASES.get(token.canonical ?? token.lower)?.find(candidate =>
+    candidate.parts.every((part, offset) => {
+      const member = tokens[cursor + offset];
+      return member?.kind === LexKind.Word && (member.canonical ?? member.lower) === part;
+    }));
+  return phrase ? {
+    token: mergeLexicalSourceSpan(tokens, cursor, cursor + phrase.parts.length - 1, input, phrase.canonical),
+    length: phrase.parts.length
+  } : undefined;
+}
+
+export function applyEnglishLocaleLexicon(tokens: readonly LexToken[], input: string): LexToken[] {
+  const result: LexToken[] = [];
+  for (let cursor = 0; cursor < tokens.length; cursor++) {
+    const token = tokens[cursor];
+    const phrase = englishRelationPhraseAt(tokens, cursor, input);
+    if (phrase) {
+      result.push({ ...phrase.token, index: result.length });
+      cursor += phrase.length - 1;
+      continue;
+    }
+    const clock = token.canonical ? undefined : englishCompactClockLexeme(token.lower);
+    result.push(clock ? { ...token, canonical: clock, kind: LexKind.TimeLike, index: result.length }
+      : { ...token, index: result.length });
+  }
+  return result;
+}

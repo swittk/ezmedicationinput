@@ -1,7 +1,7 @@
 import { inferUnitFromContext } from "./context";
 import { baseLanguageTag, localizedConfig, localizedValue } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
-import { getSuggestLocaleAdapter } from "./suggest-locale-adapter";
+import { completeLocalePrnSuggestions, directLocaleTimeSuggestions, getSuggestLocaleAdapter, type SuggestLocaleAdapter } from "./suggest-locale-adapter";
 import { listSupportedBodySiteText } from "./body-site-lookup";
 import { listMedicationInstructionActions, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { listMedicationLocaleLexemes, medicationLexerLocalePackRevision } from "./lexer/locale";
@@ -15,7 +15,7 @@ import {
   WORKFLOW_ACTION_RELATION_LEADS
 } from "./hpsg/lexical-classes";
 import { normalizeUnit } from "./unit-lexicon";
-import { findUnparsedTokenGroups, parseClauseState } from "./parser";
+import { parseClauseState } from "./parser";
 import {
   DAY_OF_WEEK_TOKENS,
   DEFAULT_BODY_SITE_SNOMED,
@@ -59,21 +59,65 @@ interface UnitRoutePreference {
 
 const DEFAULT_LIMIT = 10;
 
-const SUGGESTION_LEXEME_CACHE = new Map<string, {
+interface SuggestionSurface {
+  surface: string;
+  lower: string;
+  canonical: string;
+}
+
+interface SuggestionLexemeIndex {
   revision: number;
   lexemes: ReturnType<typeof listMedicationLocaleLexemes>;
   /** Lazily sorted lexical equivalence classes for repeated trajectory lookups. */
   byCanonical: Map<string, ReturnType<typeof listMedicationLocaleLexemes>>;
-}>();
-function suggestionLexemes(locale: string) {
+  sortedCanonical: Set<string>;
+  relations: ReturnType<typeof listMedicationLocaleLexemes>;
+  events: ReturnType<typeof listMedicationLocaleLexemes>;
+  surfacesByInitial?: Map<string, SuggestionSurface[]>;
+}
+
+const SUGGESTION_LEXEME_CACHE = new Map<string, SuggestionLexemeIndex>();
+
+function suggestionLexemeIndex(locale: string): SuggestionLexemeIndex {
   const key = baseLanguageTag(locale) ?? locale.toLowerCase();
   const revision = medicationLexerLocalePackRevision();
   const cached = SUGGESTION_LEXEME_CACHE.get(key);
-  if (cached?.revision === revision) return cached.lexemes;
+  if (cached?.revision === revision) return cached;
   const lexemes = listMedicationLocaleLexemes(locale);
-  SUGGESTION_LEXEME_CACHE.set(key, { revision, lexemes,
-    byCanonical: new Map() });
-  return lexemes;
+  const byCanonical=new Map<string,typeof lexemes>(),relations:typeof lexemes=[],events:typeof lexemes=[];
+  // Build stable lexical membership once per registered lexicon revision.
+  // Looking up ten completions must not rescan the full vocabulary ten times.
+  for(const lexeme of lexemes){
+    const canonical=normalizeKey(lexeme.canonical);
+    let group=byCanonical.get(canonical);if(!group)byCanonical.set(canonical,group=[]);group.push(lexeme);
+    if(WORKFLOW_ACTION_RELATION_LEADS.has(lexeme.canonical))relations.push(lexeme);
+    if(EVENT_TIMING_TOKENS[lexeme.canonical]!==undefined)events.push(lexeme);
+  }
+  relations.sort((a,b)=>b.surface.length-a.surface.length);
+  const index = { revision, lexemes, byCanonical, sortedCanonical: new Set<string>(), relations, events };
+  SUGGESTION_LEXEME_CACHE.set(key, index);
+  return index;
+}
+
+/** Preserve provider order while normalizing completion surfaces once per
+ * lexicon revision. Only spelling-based completions need the prefix index. */
+function suggestionSurfaces(locale: string, prefix: string): SuggestionSurface[] | undefined {
+  const index = suggestionLexemeIndex(locale);
+  let surfaces = index.surfacesByInitial;
+  if (!surfaces) {
+    surfaces = new Map();
+    for (const lexeme of index.lexemes) {
+      const surface = normalizeSpacing(lexeme.surface);
+      const lower = surface.toLowerCase();
+      if (!lower) continue;
+      const initial = lower[0];
+      let bucket = surfaces.get(initial);
+      if (!bucket) surfaces.set(initial, bucket = []);
+      bucket.push({ surface, lower, canonical: lexeme.canonical });
+    }
+    index.surfacesByInitial = surfaces;
+  }
+  return surfaces.get(prefix[0]);
 }
 const DEFAULT_SUGGESTION_ACTIONS = listMedicationInstructionActions();
 const DEFAULT_SUGGESTION_ACTION_SURFACES: Array<{
@@ -88,6 +132,8 @@ for (const definition of DEFAULT_SUGGESTION_ACTIONS) {
   }
 }
 DEFAULT_SUGGESTION_ACTION_SURFACES.sort((left, right) => right.surface.length - left.surface.length);
+for (const entry of DEFAULT_SUGGESTION_ACTION_SURFACES)
+  entry.surface = normalizeSpacing(entry.surface).toLowerCase();
 let defaultSupportedBodySiteTextCache: string[] | undefined;
 function defaultSupportedBodySiteText(): string[] {
   if (!defaultSupportedBodySiteTextCache) {
@@ -398,8 +444,10 @@ function defaultPrnReasonsForLocale(locale: string): string[] {
 }
 
 function buildPrnReasons(options?: SuggestSigOptions): string[] {
-  const reasons = new Set<string>();
   const locale = baseLanguageTag(options?.locale) ?? "en";
+  if(!options?.prnReasons?.length&&!options?.prnReasonMap&&!options?.symptomMap)
+    return defaultPrnReasonsForLocale(locale);
+  const reasons = new Set<string>();
   const adapter = getSuggestLocaleAdapter(locale);
   const add = (reason: string | undefined) => {
     if (!reason) return;
@@ -548,7 +596,6 @@ function suggestCompactOralMealTiming(
   return candidates.slice(0, limit);
 }
 
-const NON_ASCII_SCRIPT = /[^\u0000-\u007F]/u;
 
 function suggestionLocale(input: string, options?: SuggestSigOptions): string {
   const explicit = baseLanguageTag(options?.locale);
@@ -560,26 +607,21 @@ function directLocalePrnReasonSuggestions(
   input: string,
   options: SuggestSigOptions | undefined,
   limit: number,
+  locale: string,
+  adapter: SuggestLocaleAdapter,
 ): string[] | undefined {
-  const locale = suggestionLocale(input, options);
-  const adapter = getSuggestLocaleAdapter(locale);
-  return adapter.directPrnCompletion(
-    normalizeSpacing(input),
-    buildPrnReasons({ ...options, locale }),
-    limit
-  );
+  const normalized = normalizeSpacing(input);
+  return completeLocalePrnSuggestions(adapter, locale, normalized, reasonLocale =>
+    buildPrnReasons({ ...options, locale: reasonLocale ?? locale }), limit);
 }
 
 function localeLexemeByCanonical(locale: string, canonical: string, preferred?: string): string | undefined {
-  const lexemes = suggestionLexemes(locale);
-  const localeKey = baseLanguageTag(locale) ?? locale.toLowerCase();
-  const cache = SUGGESTION_LEXEME_CACHE.get(localeKey)!;
+  const cache = suggestionLexemeIndex(locale);
   const canonicalKey = normalizeKey(canonical);
-  let matches = cache.byCanonical.get(canonicalKey);
-  if (!matches) {
-    matches = lexemes.filter(lexeme => normalizeKey(lexeme.canonical) === canonicalKey)
-      .sort((left, right) => left.surface.length - right.surface.length);
-    cache.byCanonical.set(canonicalKey, matches);
+  const matches = cache.byCanonical.get(canonicalKey);
+  if(!matches)return undefined;
+  if(!cache.sortedCanonical.has(canonicalKey)){
+    matches.sort((left,right)=>left.surface.length-right.surface.length);cache.sortedCanonical.add(canonicalKey);
   }
   if (preferred) {
     const exact = matches.find((lexeme) => lexeme.surface === preferred);
@@ -593,25 +635,13 @@ function parserAcceptsSuggestion(
   options?: SuggestSigOptions
 ): ReturnType<typeof parseClauseState> | undefined {
   const state = parseClauseState(candidate, options);
-  return !state.primaryClause.leftovers?.length && findUnparsedTokenGroups(state).length === 0
-    ? state
-    : undefined;
+  if (state.primaryClause.leftovers?.length) return undefined;
+  for (const token of state.tokens) {
+    if (!state.consumed.has(token.index)) return undefined;
+  }
+  return state;
 }
 
-function directPrnReasonSuggestions(
-  input: string,
-  options: SuggestSigOptions | undefined,
-  limit: number,
-): string[] | undefined {
-  const normalized = normalizeSpacing(input);
-  const match = normalized.match(/^(.*?\b(?:prn|as needed(?: for)?))(?:\s+([^\s]+))?$/i);
-  if (!match) return undefined;
-  const partial = (match[2] ?? "").toLowerCase();
-  const reasons = buildPrnReasons(options)
-    .filter((reason) => reason.startsWith(partial));
-  if (!reasons.length) return undefined;
-  return reasons.slice(0, limit).map((reason) => `${match[1]} ${reason}`);
-}
 
 function directUnitSuggestions(
   input: string,
@@ -627,7 +657,6 @@ function directUnitSuggestions(
   if (/^(?:po|prn|q\d|qd|od|bid|tid|qid)$/i.test(fragment)) return undefined;
   const locale = suggestionLocale(input, options);
   const localeAdapter = getSuggestLocaleAdapter(locale);
-  const pairs = buildUnitRoutePairs(inferUnitFromContext(options?.context ?? undefined), options);
   const suggestions: string[] = [];
   const seen = new Set<string>();
   const add = (surface: string, unit: string, route: string): boolean => {
@@ -653,13 +682,15 @@ function directUnitSuggestions(
   }
 
   if (localeAdapter.unitSuggestionUsesLocaleLexemes) {
-    for (const lexeme of suggestionLexemes(locale)) {
+    for (const lexeme of suggestionLexemeIndex(locale).lexemes) {
+      if (!lexeme.surface.toLowerCase().startsWith(fragment)) continue;
       const unit = normalizeUnit(lexeme.canonical, options);
       if (!unit) continue;
       const pair = buildUnitRoutePairs(unit, options)[0] ?? { unit, route: "po" };
       if (add(lexeme.surface, unit, pair.route)) return suggestions;
     }
   } else {
+    const pairs = buildUnitRoutePairs(inferUnitFromContext(options?.context ?? undefined), options);
     for (const pair of pairs) {
       for (const variant of getUnitVariants(pair.unit)) {
         if (add(variant.value, pair.unit, pair.route)) return suggestions;
@@ -818,7 +849,9 @@ function directRouteSuggestions(
   return suggestions.length ? suggestions : undefined;
 }
 
+let naturalEventSurfaces:string[]|undefined;
 function naturalEventCompletionSurfaces(): string[] {
+  if(naturalEventSurfaces)return naturalEventSurfaces;
   const result: string[] = [];
   const seen = new Set<string>();
   const add = (surface: string) => {
@@ -835,7 +868,7 @@ function naturalEventCompletionSurfaces(): string[] {
   for (const surface of WHEN_TOKENS) {
     if (surface.length > 2) add(surface);
   }
-  return result;
+  return naturalEventSurfaces=result;
 }
 
 function relationAcceptsEventSurface(relation: string, event: string): boolean {
@@ -847,50 +880,9 @@ function relationAcceptsEventSurface(relation: string, event: string): boolean {
   return false;
 }
 
-function directEnglishRelationSuggestions(
-  input: string,
-  options: SuggestSigOptions | undefined,
-  limit: number,
-): string[] | undefined {
-  if (suggestionLocale(input, options) !== "en") return undefined;
-  const normalized = normalizeSpacing(input);
-  const words = normalized.split(" ");
-  if (!words.length) return undefined;
-  const relations = [...WORKFLOW_ACTION_RELATION_LEADS].filter((surface) => surface.length > 2);
-  const events = naturalEventCompletionSurfaces();
-  const suggestions: string[] = [];
-  const seen = new Set<string>();
-  const add = (candidate: string) => {
-    const key = candidate.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    suggestions.push(candidate);
-  };
-
-  if (words.length >= 2 && relations.indexOf(words[words.length - 2].toLowerCase()) !== -1) {
-    const relation = words[words.length - 2].toLowerCase();
-    const partial = words[words.length - 1].toLowerCase();
-    const base = words.slice(0, -2).join(" ");
-    for (const event of events) {
-      if (!event.toLowerCase().startsWith(partial) || !relationAcceptsEventSurface(relation, event)) continue;
-      add(`${base} ${relation} ${event}`.trim());
-      if (suggestions.length >= limit) return suggestions;
-    }
-    return suggestions.length ? suggestions : undefined;
-  }
-
-  const partialRelation = words[words.length - 1].toLowerCase();
-  if (partialRelation.length < 3) return undefined;
-  const base = words.slice(0, -1).join(" ");
-  for (const relation of relations) {
-    if (!relation.startsWith(partialRelation)) continue;
-    for (const event of events) {
-      if (!relationAcceptsEventSurface(relation, event)) continue;
-      add(`${base} ${relation} ${event}`.trim());
-      if (suggestions.length >= limit) return suggestions;
-    }
-  }
-  return suggestions.length ? suggestions : undefined;
+function directRelationSuggestions(input: string, options: SuggestSigOptions | undefined, limit: number): string[] | undefined {
+  const adapter = getSuggestLocaleAdapter(suggestionLocale(input, options));
+  return adapter.directRelationSuggestions?.(input, naturalEventCompletionSurfaces(), relationAcceptsEventSurface, limit);
 }
 
 function directCompactRelationSuggestions(
@@ -902,11 +894,8 @@ function directCompactRelationSuggestions(
   const localeAdapter = getSuggestLocaleAdapter(locale);
   if (!localeAdapter.compactRelationSuggestions) return undefined;
   const normalized = normalizeSpacing(input);
-  const lexemes = suggestionLexemes(locale);
-  const relations = lexemes
-    .filter((lexeme) => WORKFLOW_ACTION_RELATION_LEADS.has(lexeme.canonical))
-    .sort((left, right) => right.surface.length - left.surface.length);
-  const eventLexemes = lexemes.filter((lexeme) => EVENT_TIMING_TOKENS[lexeme.canonical] !== undefined);
+  const cache = suggestionLexemeIndex(locale);
+  const relations=cache.relations,eventLexemes=cache.events;
   for (const relation of relations) {
     const index = normalized.lastIndexOf(relation.surface);
     if (index < 0) continue;
@@ -978,26 +967,6 @@ function defaultDirectionSuggestions(
   );
 }
 
-function directTimeSuggestions(input: string, limit: number): string[] | undefined {
-  const normalized = normalizeSpacing(input);
-  const match = normalized.match(/^(.*?)(?:at|@)\s*(\d{1,2})(?::(\d{0,2}))?$/i);
-  if (!match) return undefined;
-  const leading = normalizeSpacing(match[1] ?? "");
-  const hour = Number.parseInt(match[2], 10);
-  if (!Number.isFinite(hour) || hour < 0 || hour > 23) return [];
-  const rawMinute = match[3];
-  const minute = rawMinute === undefined || rawMinute === ""
-    ? "00"
-    : rawMinute.length === 1
-      ? `${rawMinute}0`
-      : rawMinute;
-  if (Number.parseInt(minute, 10) > 59) return [];
-  const lead = leading ? `${leading} ` : "";
-  if (hour >= 1 && hour <= 12) {
-    return [`${lead}at ${hour}:${minute} am`, `${lead}at ${hour}:${minute} pm`].slice(0, limit);
-  }
-  return [`${lead}at ${hour < 10 ? `0${hour}` : String(hour)}:${minute}`].slice(0, limit);
-}
 
 function localeLexemePrefixSuggestions(
   input: string,
@@ -1009,9 +978,7 @@ function localeLexemePrefixSuggestions(
   if (!normalized) return undefined;
   const suggestions: string[] = [];
   const seen = new Set<string>();
-  for (const lexeme of suggestionLexemes(locale)) {
-    const surface = normalizeSpacing(lexeme.surface);
-    const lower = surface.toLowerCase();
+  for (const { surface, lower } of suggestionSurfaces(locale, normalized) ?? []) {
     if (!lower.startsWith(normalized) || seen.has(lower)) continue;
     seen.add(lower);
     suggestions.push(surface);
@@ -1035,71 +1002,62 @@ function localeLexemeTailSuggestions(
   const partial = normalized.slice(split + 1).toLowerCase();
   if (!base || !partial) return undefined;
 
-  type TailCandidate = { surface: string; candidate: string; score: number; semanticKey: string; trusted: boolean };
+  type TailCandidate = { surface: string; score: number };
   const grouped = new Map<string, TailCandidate>();
-  for (const lexeme of suggestionLexemes(locale)) {
-    const surface = normalizeSpacing(lexeme.surface);
-    if (!surface.toLowerCase().startsWith(partial)) continue;
-    const days = DAY_OF_WEEK_TOKENS[surface] ?? DAY_OF_WEEK_TOKENS[lexeme.canonical];
-    const event = EVENT_TIMING_TOKENS[lexeme.canonical] ?? EVENT_TIMING_TOKENS[surface];
-    const cadence = FREQUENCY_ADVERB_UNITS_DATA.has(lexeme.canonical);
+  let hasSemanticCompletions = false;
+  for (const { surface, lower, canonical } of suggestionSurfaces(locale, partial) ?? []) {
+    if (!lower.startsWith(partial)) continue;
+    const days = DAY_OF_WEEK_TOKENS[surface] ?? DAY_OF_WEEK_TOKENS[canonical];
+    const event = EVENT_TIMING_TOKENS[canonical] ?? EVENT_TIMING_TOKENS[surface];
+    const cadence = FREQUENCY_ADVERB_UNITS_DATA.has(canonical);
     const semanticKey = days?.length
       ? `day:${[...days].sort().join(",")}`
       : event
         ? `event:${event}`
         : cadence
-          ? `cadence:${lexeme.canonical}`
-          : `lexeme:${lexeme.canonical}`;
+          ? `cadence:${canonical}`
+          : `lexeme:${canonical}`;
     const score = cadence || event ? 3 : days?.length ? 2 : 0;
-    const entry: TailCandidate = {
-      surface,
-      candidate: `${base} ${surface}`,
-      score,
-      semanticKey,
-      trusted: Boolean(cadence || event || days?.length)
-    };
+    if (score) hasSemanticCompletions = true;
     const existing = grouped.get(semanticKey);
     if (!existing || surface.length > existing.surface.length) {
-      grouped.set(semanticKey, entry);
+      grouped.set(semanticKey, { surface, score });
     }
   }
 
   const ranked = [...grouped.values()].sort((left, right) =>
-    right.score - left.score || left.candidate.length - right.candidate.length
+    right.score - left.score || left.surface.length - right.surface.length
   );
-  const hasSemanticCompletions = ranked.some((entry) => entry.score > 0);
   const suggestions: string[] = [];
   for (const entry of ranked) {
     if (hasSemanticCompletions && entry.score === 0) continue;
-    if (!entry.trusted && !parserAcceptsSuggestion(entry.candidate, options)) continue;
-    suggestions.push(entry.candidate);
+    const candidate = `${base} ${entry.surface}`;
+    if (entry.score === 0 && !parserAcceptsSuggestion(candidate, options)) continue;
+    suggestions.push(candidate);
     if (suggestions.length >= limit) break;
   }
   return suggestions.length ? suggestions : undefined;
 }
 
 function actionPrefixSuggestions(
-  input: string,
+  prefix: string,
+  locale: string,
+  adapter: SuggestLocaleAdapter,
   options: SuggestSigOptions | undefined,
   limit: number,
 ): string[] | undefined {
-  const normalized = normalizeSpacing(input);
-  if (!normalized) return undefined;
-  const locale = suggestionLocale(input, options);
-  const candidates: string[] = [];
-  const seen = new Set<string>();
+  const matches: string[] = [];
+  let seen: Set<string> | undefined;
   const push = (value: string | undefined) => {
     const clean = normalizeSpacing(value ?? "");
-    if (!clean || !getSuggestLocaleAdapter(locale).acceptsSurface(clean)) return;
     const key = clean.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      candidates.push(clean);
-    }
+    if (!key.startsWith(prefix) || seen?.has(key) || !adapter.acceptsSurface(clean)) return;
+    (seen ??= new Set()).add(key);
+    matches.push(clean);
   };
   for (const definition of DEFAULT_SUGGESTION_ACTIONS) {
     if (definition.argumentParser === "preposed-duration") continue;
-    if (locale === "en") push(definition.display.toLowerCase());
+    push(adapter.actionDisplay?.(definition.display, false));
     for (const alias of localizedConfig(definition.localeAliases, locale) ?? []) push(alias);
     for (const alias of definition.aliases ?? []) push(alias);
   }
@@ -1110,52 +1068,49 @@ function actionPrefixSuggestions(
       const definition = customActions[surface];
       if (definition.argumentParser === "preposed-duration") continue;
       push(surface);
-      if (locale === "en") push(definition.display);
+      if (definition.display) {
+        push(adapter.actionDisplay ? adapter.actionDisplay(definition.display, true) : definition.display);
+      }
       for (const alias of localizedConfig(definition.localeAliases, locale) ?? []) push(alias);
       for (const alias of definition.aliases ?? []) push(alias);
     }
   }
-  const lower = normalized.toLowerCase();
-  const matches = candidates.filter((candidate) => candidate.toLowerCase().startsWith(lower));
   return matches.length ? matches.slice(0, limit) : undefined;
 }
 
-function actionSurfaceMatchesInput(surface: string, normalizedInput: string): boolean {
-  const candidate = normalizeSpacing(surface).toLowerCase();
-  if (!candidate) return false;
-  return normalizedInput === candidate || normalizedInput.startsWith(`${candidate} `) ||
-    (NON_ASCII_SCRIPT.test(candidate) && normalizedInput.startsWith(candidate));
+function actionSurfaceMatchesInput(candidate: string, normalizedInput: string, adapter: SuggestLocaleAdapter): boolean {
+  if (!candidate || !normalizedInput.startsWith(candidate)) return false;
+  const next = normalizedInput[candidate.length];
+  return next === undefined || next === " " ||
+    adapter.allowsAdjacentArgument?.(candidate, normalizedInput.slice(candidate.length)) === true;
 }
 
 function suggestionActionDefinitionForClause(
-  input: string,
+  normalizedInput: string,
   clause: ReturnType<typeof parseClauseState>["primaryClause"],
   options?: SuggestSigOptions,
 ) {
-  const normalized = normalizeSpacing(input).toLowerCase();
+  const normalized = normalizedInput.toLowerCase();
+  const locale = suggestionLocale(normalizedInput, options), adapter = getSuggestLocaleAdapter(locale);
 
   // Surface identity is stronger than Dosage.method coding: several distinct
   // actions can legitimately project the same administration method code.
   const customActions = options?.instructionActionMap;
   if (customActions) {
+    const matches = (value: string | undefined) => value !== undefined &&
+      actionSurfaceMatchesInput(normalizeSpacing(value).toLowerCase(), normalized, adapter);
     for (const surface in customActions) {
       if (!Object.prototype.hasOwnProperty.call(customActions, surface)) continue;
       const definition = customActions[surface];
-      const locale = suggestionLocale(input, options);
-      const surfaces = [
-        surface,
-        definition.display,
-        localizedValue(definition.i18n, locale),
-        ...(localizedConfig(definition.localeAliases, locale) ?? []),
-        ...(definition.aliases ?? [])
-      ].filter((value): value is string => Boolean(value))
-        .sort((left, right) => right.length - left.length);
-      if (surfaces.some((candidate) => actionSurfaceMatchesInput(candidate, normalized))) return definition;
+      if (matches(surface) || matches(definition.display) ||
+          matches(localizedValue(definition.i18n, locale)) ||
+          localizedConfig(definition.localeAliases, locale)?.some(matches) ||
+          definition.aliases?.some(matches)) return definition;
     }
   }
 
   const defaultBySurface = DEFAULT_SUGGESTION_ACTION_SURFACES.find(({ surface }) =>
-    actionSurfaceMatchesInput(surface, normalized)
+    actionSurfaceMatchesInput(surface, normalized, adapter)
   )?.definition;
   if (defaultBySurface) return defaultBySurface;
 
@@ -1230,12 +1185,12 @@ function semanticTrajectorySuggestions(
   input: string,
   options: SuggestSigOptions | undefined,
   limit: number,
-  parsedState?: ReturnType<typeof parseClauseState>,
+  completeState?: ReturnType<typeof parseClauseState>,
 ): string[] {
   const normalized = normalizeSpacing(input);
-  const state = parsedState ?? parseClauseState(normalized, options);
+  const state = completeState ?? parserAcceptsSuggestion(normalized, options);
+  if (!state) return [];
   const clause = state.primaryClause;
-  if (clause.leftovers?.length || findUnparsedTokenGroups(state).length) return [];
   const hasMethod = Boolean(clause.method?.text || clause.method?.coding?.code);
   const hasAdministrationAnchor = hasMethod || Boolean(clause.dose && clause.route?.code);
   if (!hasAdministrationAnchor) return [];
@@ -1251,6 +1206,7 @@ function semanticTrajectorySuggestions(
 
   const suggestions: string[] = [];
   const seen = new Set<string>();
+  const validateCandidates = hasCustomTrajectoryVocabulary(options);
   const push = (candidate: string | undefined) => {
     const clean = normalizeSpacing(candidate ?? "");
     if (!clean) return;
@@ -1259,7 +1215,7 @@ function semanticTrajectorySuggestions(
     // Default trajectories are assembled from parser-owned grammar/vocabulary and
     // stay on the cheap path. Caller-supplied vocabulary can change what is legal,
     // so validate those assembled candidates against the same configured parser.
-    if (hasCustomTrajectoryVocabulary(options) && !parserAcceptsSuggestion(clean, options)) return;
+    if (validateCandidates && !parserAcceptsSuggestion(clean, options)) return;
     seen.add(key);
     suggestions.push(clean);
   };
@@ -1317,19 +1273,15 @@ function semanticTrajectorySuggestions(
 
 function continueExactSemanticSuggestion(
   direct: string[],
-  input: string,
+  normalized: string,
+  prefix: string,
   options: SuggestSigOptions | undefined,
   limit: number,
 ): string[] {
-  const normalized = normalizeSpacing(input);
-  if (!direct.some((candidate) => normalizeSpacing(candidate).toLowerCase() === normalized.toLowerCase())) {
+  if (!direct.some((candidate) => normalizeSpacing(candidate).toLowerCase() === prefix)) {
     return direct.slice(0, limit);
   }
-  const state = parseClauseState(normalized, options);
-  if (state.primaryClause.leftovers?.length || findUnparsedTokenGroups(state).length) {
-    return direct.slice(0, limit);
-  }
-  const trajectories = semanticTrajectorySuggestions(normalized, options, limit, state);
+  const trajectories = semanticTrajectorySuggestions(normalized, options, limit);
   return trajectories.length > 1
     ? mergeSuggestionLists(direct, trajectories, limit)
     : direct.slice(0, limit);
@@ -1356,27 +1308,26 @@ function enrichDirectSuggestions(
 }
 
 function semanticFastPath(
-  input: string,
+  state: ReturnType<typeof parseClauseState>,
+  normalized: string,
+  locale: string,
+  adapter: SuggestLocaleAdapter,
   options: SuggestSigOptions | undefined,
   limit: number,
 ): string[] | undefined {
-  const state = parseClauseState(input, options);
   const clause = state.primaryClause;
-  if (clause.leftovers?.length || findUnparsedTokenGroups(state).length) return undefined;
   const hasMethod = Boolean(clause.method?.text || clause.method?.coding?.code);
   const richAdministration = Boolean(
     clause.dose && clause.route?.code && (clause.schedule || clause.prn?.enabled || clause.site)
   );
   if (!hasMethod && !richAdministration) return undefined;
-  const normalized = normalizeSpacing(input);
-  const locale = suggestionLocale(input, options);
 
   if (hasMethod && clause.dose?.value !== undefined && !clause.dose.unit) {
     const inferredUnit =
       (clause.route?.code ? DEFAULT_UNIT_BY_ROUTE[clause.route.code] : undefined) ??
       inferUnitFromContext(options?.context ?? undefined);
     if (inferredUnit) {
-      const unitSurface = getSuggestLocaleAdapter(locale).unitSurface(
+      const unitSurface = adapter.unitSurface(
         inferredUnit,
         (canonical, preferred) => localeLexemeByCanonical(locale, canonical, preferred)
       );
@@ -1404,26 +1355,22 @@ export function suggestSig(input: string, options?: SuggestSigOptions): string[]
     return defaultDirectionSuggestions(options, limit);
   }
 
-  const directLocalePrn = directLocalePrnReasonSuggestions(input, options, limit);
+  const locale = suggestionLocale(input, options);
+  const adapter = getSuggestLocaleAdapter(locale);
+  const directLocalePrn = directLocalePrnReasonSuggestions(input, options, limit, locale, adapter);
   if (directLocalePrn?.length) {
-    return continueExactSemanticSuggestion(directLocalePrn, input, options, limit);
+    return continueExactSemanticSuggestion(directLocalePrn, normalizedInput, prefix, options, limit);
   }
-  const directPrn = directPrnReasonSuggestions(input, options, limit);
-  if (directPrn?.length) {
-    return continueExactSemanticSuggestion(directPrn, input, options, limit);
-  }
-  const directTime = directTimeSuggestions(input, limit);
+  const directTime = directLocaleTimeSuggestions(locale, input, limit);
   if (directTime?.length) {
-    return continueExactSemanticSuggestion(directTime, input, options, limit);
+    return continueExactSemanticSuggestion(directTime, normalizedInput, prefix, options, limit);
   }
-  const inputTokens = normalizedInput.split(" ");
-  const lastToken = inputTokens[inputTokens.length - 1];
-  if (lastToken && normalizeUnit(lastToken, options)) {
-    const state = parseClauseState(input, options);
-    if (!state.primaryClause.leftovers?.length && findUnparsedTokenGroups(state).length === 0) {
-      const trajectories = semanticTrajectorySuggestions(input, options, limit, state);
-      if (trajectories.length > 1) return trajectories;
-    }
+  const lastToken = normalizedInput.slice(normalizedInput.lastIndexOf(" ") + 1);
+  const endsInUnit = Boolean(normalizeUnit(lastToken, options));
+  const unitState = endsInUnit ? parserAcceptsSuggestion(input, options) : undefined;
+  if (unitState) {
+    const trajectories = semanticTrajectorySuggestions(input, options, limit, unitState);
+    if (trajectories.length > 1) return trajectories;
   }
   const directUnit = directUnitSuggestions(input, options, limit);
   if (directUnit?.length) {
@@ -1446,26 +1393,27 @@ export function suggestSig(input: string, options?: SuggestSigOptions): string[]
 
   const directSite = directBodySiteSuggestions(input, options, limit);
   if (directSite?.length) {
-    return continueExactSemanticSuggestion(directSite, input, options, limit);
+    return continueExactSemanticSuggestion(directSite, normalizedInput, prefix, options, limit);
   }
   const directRoute = directRouteSuggestions(input, options, limit);
   if (directRoute?.length) {
-    return continueExactSemanticSuggestion(directRoute, input, options, limit);
+    return continueExactSemanticSuggestion(directRoute, normalizedInput, prefix, options, limit);
   }
   const directCompactRelation = directCompactRelationSuggestions(input, options, limit);
   if (directCompactRelation?.length) {
-    return continueExactSemanticSuggestion(directCompactRelation, input, options, limit);
+    return continueExactSemanticSuggestion(directCompactRelation, normalizedInput, prefix, options, limit);
   }
-  const directEnglishRelation = directEnglishRelationSuggestions(input, options, limit);
-  if (directEnglishRelation?.length) {
-    return continueExactSemanticSuggestion(directEnglishRelation, input, options, limit);
+  const directRelation = directRelationSuggestions(input, options, limit);
+  if (directRelation?.length) {
+    return continueExactSemanticSuggestion(directRelation, normalizedInput, prefix, options, limit);
   }
   const directTiming = directTimingSuggestions(input, options, limit);
   if (directTiming?.length) {
-    return continueExactSemanticSuggestion(directTiming, input, options, limit);
+    return continueExactSemanticSuggestion(directTiming, normalizedInput, prefix, options, limit);
   }
 
-  const semantic = semanticFastPath(input, options, limit);
+  const completeState = endsInUnit ? unitState : parserAcceptsSuggestion(input, options);
+  const semantic = completeState && semanticFastPath(completeState, normalizedInput, locale, adapter, options, limit);
   if (semantic?.length) {
     return semantic;
   }
@@ -1473,7 +1421,7 @@ export function suggestSig(input: string, options?: SuggestSigOptions): string[]
   if (localeTail?.length) {
     return enrichDirectSuggestions(localeTail, options, limit);
   }
-  const actions = actionPrefixSuggestions(input, options, limit);
+  const actions = actionPrefixSuggestions(prefix, locale, adapter, options, limit);
   if (actions?.length) {
     return enrichDirectSuggestions(actions, options, limit);
   }

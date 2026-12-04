@@ -1,9 +1,14 @@
-import type { CanonicalEvidence, CanonicalLexicalCategory } from "./types";
+import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
+import { getProceduralActionProgram, selectedPreparationAmount } from "./hpsg/procedural-context";
+import type { InstructionActionProgram } from "./instruction-action-parser";
+import { quantityCoveredByDose } from "./instruction-graph-ownership";
 import { findMedicationDateListSpans } from "./date-interpretation";
 import { applyHpsgDefaultConstraints } from "./hpsg/defaults";
 import { buildTranslationPrimitiveElement, mergeI18nRecords } from "./fhir-translations";
 import { lexInput } from "./lexer/lex";
+import type { LexToken } from "./lexer/token-types";
+import { localeKeys } from "./localization";
 import { annotateLexTokens } from "./lexer/meaning";
 import {
   DEFAULT_BODY_SITE_SNOMED,
@@ -12,7 +17,7 @@ import {
   normalizeBodySiteKey
 } from "./maps";
 import { ParserState, Token } from "./parser-state";
-import { buildInstructionGraph, realizeInstructionAction } from "./instruction-graph";
+import { buildInstructionGraph, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, instructionSourceRange, realizeInstructionAction } from "./instruction-graph";
 import { resolveMedicationAdministrationMethod } from "./hpsg/method-lexicon";
 export {
   applyPrnReasonCoding,
@@ -23,6 +28,7 @@ export {
   applySiteCodingAsync
 } from "./site-coding";
 import {
+  AdviceForce,
   AdvicePolarity,
   BodySiteDefinition,
   CanonicalScheduleSemanticField,
@@ -71,8 +77,8 @@ const ROUTE_REFINEMENTS = new Map<RouteCode, ReadonlySet<RouteCode>>([
   ]
 ]);
 
-export function tokenize(input: string): Token[] {
-  return annotateLexTokens(lexInput(input));
+export function tokenize(input: string, options?: ParseOptions): Token[] {
+  return annotateLexTokens(lexInput(input, options));
 }
 
 export function buildCustomSiteHints(
@@ -278,7 +284,7 @@ function cleanupClause(state: ParserState): void {
       !schedule.activityTiming?.length &&
       schedule.eventWindow === undefined &&
       schedule.occurrenceCap === undefined &&
-      !schedule.maxDosePerPeriod?.length &&
+      !schedule.maxDosePerPeriod?.length && !schedule.maxDosePerAdministration?.length &&
       !schedule.dayOfMonth?.length &&
       schedule.weekdayOrdinal === undefined &&
       schedule.clockWindow === undefined &&
@@ -308,90 +314,109 @@ function cleanupClause(state: ParserState): void {
   }
 }
 
-function normalizedSafetyText(value: string): string {
-  return value.toLowerCase().replace(/[\s,;:.()]+/g, " ").trim();
-}
-
 function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClause): void {
   const graph = clause.instructionGraph;
-  const primary = graph?.primaryAdministrationSpan;
-  const directives = graph?.actions.filter((frame) => {
-    if (!frame.sourceText.trim()) return false;
-    if (frame.polarity === AdvicePolarity.Negate) return true;
-    if (!frame.modality || !primary) return false;
-    return frame.span.end <= primary.start || frame.span.start >= primary.end;
-  }) ?? [];
-  if (!directives.length) return;
-  const instructions = clause.additionalInstructions ?? (clause.additionalInstructions = []);
-  for (const warning of directives) {
+  if (!graph) return;
+  const primary = graph.primaryAdministrationSpan;
+  let instructions = clause.additionalInstructions;
+  if (primary && instructions?.length) {
+    // The primary action owns its modality. Preliminary advice from that same
+    // occurrence must not also become an independent patient instruction.
+    instructions = instructions.filter(instruction => instruction.coding?.code || !instruction.frames?.length ||
+      !instruction.frames.every(frame => frame.modality !== undefined && frame.polarity !== AdvicePolarity.Negate &&
+        primary.start <= frame.span.start && frame.span.end <= primary.end));
+    clause.additionalInstructions = instructions;
+  }
+  // Selected argument-bearing prohibitions need action-local standard rows:
+  // their inherited facts and registered locale wording cannot be represented
+  // by one unspecialized source label. Complete authored modal/translated groups
+  // retain their own wording authority, as do bare coordinated predicates.
+  let expanded: CanonicalAdditionalInstructionExpr[] | undefined;
+  for (let index = 0; index < (instructions?.length ?? 0); index++) {
+    const instruction = instructions![index], frames = instruction.frames;
+    if (!instruction.coding?.code && !instruction.i18n && frames && frames.length > 1 &&
+        frames.every(frame => frame.polarity === AdvicePolarity.Negate && frame.modality === undefined) &&
+        frames.some(frame => frame.args.length > 0)) {
+      const range = instructionSourceRange(graph, instruction.text);
+      // A selected conditional instruction owns its complete source scope.
+      // Splitting it into action-only labels would discard that constituent and
+      // force each consumer to reconstruct the external condition again.
+      const ownsCondition = range && graph.relations?.some(relation =>
+        relation.fromActionIndex === undefined && relation.span &&
+        range.start <= relation.span.start && relation.span.end <= range.end &&
+        frames.some(frame => frame.span.start === graph.actions[relation.toActionIndex]?.span.start &&
+          frame.span.end === graph.actions[relation.toActionIndex]?.span.end));
+      if (ownsCondition) { expanded?.push(instruction); continue; }
+      expanded ??= instructions!.slice(0, index);
+      for (const frame of frames) expanded.push({ ...instruction, text: frame.sourceText, frames: [frame] });
+    } else expanded?.push(instruction);
+  }
+  if (expanded) instructions = clause.additionalInstructions = expanded;
+  let associations: ReturnType<typeof instructionGraphAdviceAssociation>[] | undefined;
+  let source: string | undefined;
+  for (let index = 0; index < graph.actions.length; index += 1) {
+    const warning = graph.actions[index];
     const sourceText = warning.sourceText.trim();
-    // The shared polarity of a coordinated verb belongs to the COMPOSED
-    // typed directive. Its raw daughter source ("drink ...") has no "not".
-    const sharedNegation = warning.polaritySource === "shared";
-    const composedWording = sharedNegation;
-    const text = composedWording
-      ? realizeInstructionAction(warning, "en")
-      : sourceText
-        ? sourceText.charAt(0).toUpperCase() + sourceText.slice(1)
-        : sourceText;
-    const translated = composedWording ? realizeInstructionAction(warning, "th") : undefined;
-    const normalized = normalizedSafetyText(text);
-    if (!normalized) continue;
-    const representedIndex = instructions.findIndex((instruction) =>
-      instruction.frames?.some((frame) =>
-        frame.predicate.lemma === warning.predicate.lemma &&
-        frame.polarity === warning.polarity &&
-        frame.span.start < warning.span.end &&
-        warning.span.start < frame.span.end
-      )
-    );
-    if (representedIndex >= 0) {
-      // A coded combined safety instruction already semantically owns the
-      // daughter action. Keep that compound meaning instead of generating a
-      // redundant "do not chew" directive beside its coded equivalent.
-      const previous = instructions[representedIndex];
-      if (composedWording && !previous.coding?.code) {
-        instructions[representedIndex] = {
-          ...previous, text,
-          i18n: { ...(previous.i18n ?? {}), ...(translated ? { th: translated } : {}) }
-        };
-      } else if (warning.modality && !previous.coding?.code &&
-          normalizedSafetyText(sourceText).length > normalizedSafetyText(previous.text ?? "").length) {
-        // The typed modal owns the fuller source phrase. Preserve its
-        // relation and condition verbatim rather than realizing the partial
-        // daughter ("take with food" instead of "should take with food").
-        instructions[representedIndex] = {
-          ...previous,
-          text: sourceText.charAt(0).toUpperCase() + sourceText.slice(1)
-        };
-      }
+    const primaryOverlap = instructionGraphPrimaryOverlap(graph, warning);
+    if (!sourceText || warning.polarity !== AdvicePolarity.Negate &&
+        (primaryOverlap || warning.force !== AdviceForce.Warning && (!warning.modality || !primary))) continue;
+    if (!associations) associations = (instructions ?? []).map(instruction =>
+      instructionGraphAdviceAssociation(graph, instruction));
+    let rowIndex = -1;
+    let uncodedBindings = 0;
+    for (let candidate = 0; candidate < associations.length; candidate += 1) {
+      if (associations[candidate].actionIndices.indexOf(index) < 0) continue;
+      const coded = Boolean(instructions![candidate].coding?.code);
+      if (rowIndex < 0 || !coded && instructions![rowIndex].coding?.code) rowIndex = candidate;
+      if (!coded) uncodedBindings += 1;
+    }
+    let previous: CanonicalAdditionalInstructionExpr | undefined;
+    let range: TextRange | undefined;
+    if (rowIndex >= 0) {
+      previous = instructions![rowIndex];
+      // One daughter cannot replace a split or wider selected instruction.
+      if (previous.coding?.code || uncodedBindings !== 1 || previous.frames?.length !== 1 ||
+          associations[rowIndex].actionIndices.length !== 1) continue;
+      range = instructionSourceRange(graph, previous.text,
+        source ??= graph.sourceText.toLocaleLowerCase("en"));
+      if (range && (range.start < warning.span.start || range.end > warning.span.end)) continue;
+    }
+    const wordingRange = range ?? warning.span;
+    const composedSource = warning.polaritySource === "shared" || warning.args.some(argument =>
+      argument.span && (argument.span.start < wordingRange.start || argument.span.end > wordingRange.end));
+    const completeModalSource = previous?.frames?.[0].modality === warning.modality &&
+      range?.start === warning.span.start && range.end === warning.span.end;
+    const incomingCondition = graph.relations?.some(relation =>
+      relation.fromActionIndex === undefined && relation.toActionIndex === index);
+    const realizeSelected = composedSource || incomingCondition ||
+      warning.modality !== undefined && !completeModalSource;
+    if (previous && !realizeSelected) {
+      if (previous.frames![0] !== warning) instructions![rowIndex] = { ...previous, frames: [warning] };
       continue;
     }
-    const overlapIndex = instructions.findIndex((instruction) => {
-      const existing = normalizedSafetyText(instruction.text ?? "");
-      return Boolean(existing && (existing === normalized || existing.includes(normalized) || normalized.includes(existing)));
-    });
-    if (overlapIndex >= 0) {
-      const existing = instructions[overlapIndex];
-      const frames = [...(existing.frames ?? [])];
-      if (!frames.some((frame) =>
-        frame.predicate.lemma === warning.predicate.lemma &&
-        frame.polarity === warning.polarity &&
-        frame.span.start < warning.span.end && warning.span.start < frame.span.end
-      )) {
-        frames.push(warning);
+    // Preserve a complete authored occurrence. Generated or shorter rows need
+    // the selected modality and inherited facts realized in their wording.
+    const text = realizeSelected
+      ? realizeInstructionAction(warning, "en", graph)
+      : sourceText.charAt(0).toUpperCase() + sourceText.slice(1);
+    if (!text.trim()) continue;
+    const selected: CanonicalAdditionalInstructionExpr = previous
+      ? { ...previous, text, frames: [warning] } : { text, frames: [warning] };
+    if (realizeSelected) {
+      // These labels are materialized from this exact selected frame, not loose
+      // authored advice. Existing native and wire ownership consume the proof.
+      if (composedSource || incomingCondition)
+        selected.evidence = [{ rule: "parser.selected-instruction", lexicalCategory: "instruction",
+          spans: [{ ...warning.span, text: warning.sourceText }] }];
+      let labels: Record<string, string> | undefined;
+      for (const locale of localeKeys(warning.predicate.i18n, ...warning.args.map(argument => argument.i18n))) {
+        const translated = realizeInstructionAction(warning, locale, graph);
+        if (translated) (labels ??= { ...previous?.i18n })[locale] = translated;
       }
-      const shouldUseWarningText = !existing.coding?.code &&
-        normalizedSafetyText(existing.text ?? "").length < normalized.length;
-      instructions[overlapIndex] = {
-        ...existing,
-        ...(shouldUseWarningText || composedWording ? { text } : {}),
-        ...(composedWording && translated ? { i18n: { ...(existing.i18n ?? {}), th: translated } } : {}),
-        frames
-      };
-      continue;
+      if (labels) selected.i18n = labels;
     }
-    instructions.push({ text, ...(translated ? { i18n: { th: translated } } : {}), frames: [warning] });
+    if (previous) instructions![rowIndex] = selected;
+    else (instructions ??= clause.additionalInstructions = []).push(selected);
   }
 }
 
@@ -409,17 +434,40 @@ function finalizeClause(
   clause.warnings = state.warnings.length ? state.warnings.slice() : undefined;
   clause.confidence = Math.max(0, Number((1 - Math.min(0.6, clause.leftovers.length * 0.12)).toFixed(2)));
   cleanupClause(state);
+  const proceduralProgram = getProceduralActionProgram({ state, options });
   clause.instructionGraph = buildInstructionGraph(
     state.input,
     clause,
     options,
-    semanticOwnershipRanges
+    semanticOwnershipRanges,
+    proceduralProgram.frames,
+    proceduralProgram.opaqueSpans
   );
+  const graph = clause.instructionGraph;
+  if (graph && clause.dose && !graph.primaryOwnership?.dose) {
+    // Record the measured nominal selected by this native preparation/use construction.
+    // Saved graphs retain this existing binding without rediscovering old source.
+    const selected = proceduralProgram.frames.map(frame => ({
+      frame, amount: selectedPreparationAmount({ tokens: state.tokens, options }, frame, proceduralProgram)
+    })).filter(selection => selection.amount && quantityCoveredByDose(selection.amount, clause.dose));
+    const amount = selected.length === 1 ? selected[0].amount : undefined;
+    if (amount) {
+      const { frame } = selected[0];
+      const actionIndex = graph.actions.findIndex(action => action.span.start === frame.span.start &&
+        action.span.end === frame.span.end && action.predicate.lemma === frame.predicate.lemma);
+      const argumentIndex = actionIndex < 0 ? -1 : graph.actions[actionIndex].args.findIndex(argument =>
+        argument.role === amount.role && argument.span?.start === amount.span?.start &&
+        argument.span?.end === amount.span?.end && quantityCoveredByDose(argument, clause.dose));
+      if (argumentIndex >= 0)
+        graph.primaryOwnership = { ...graph.primaryOwnership, dose: { actionIndex, argumentIndex } };
+    }
+  }
   promoteGraphDirectivesToAdditionalInstructions(clause);
 }
 
 export function findUnparsedTokenGroups(
-  state: ParserState
+  state: ParserState,
+  includeOpaque = false
 ): Array<{ tokens: Token[]; range?: TextRange }> {
   const groups: Array<{ tokens: Token[]; range?: TextRange }> = [];
   let current: Token[] = [];
@@ -433,8 +481,15 @@ export function findUnparsedTokenGroups(
     });
     current = [];
   };
+  // Retained opaque instructions have source ownership without understood
+  // meaning. Lint includes their ordered spans in this existing token walk.
+  const opaque = includeOpaque ? state.primaryClause.instructionGraph?.opaqueSpans : undefined;
+  let opaqueIndex = 0;
   for (const token of state.tokens) {
-    if (state.consumed.has(token.index)) {
+    let span = opaque?.[opaqueIndex];
+    while (span && span.end <= token.sourceStart) span = opaque?.[++opaqueIndex];
+    const unresolved = span && span.start <= token.sourceStart && token.sourceEnd <= span.end;
+    if (state.consumed.has(token.index) && !unresolved) {
       flush();
       continue;
     }
@@ -480,16 +535,19 @@ function seedKnownSiteCoding(state: ParserState): void {
 
 function parseTypedClauseSign(
   state: ParserState,
-  tokens: Token[],
+  rawTokens: LexToken[],
   options: ParseOptions | undefined,
   project: boolean
 ) {
   return parseHpsgClause({
     state,
-    tokens,
+    tokens: state.tokens,
+    // An explicit empty locale remains eligible for the legacy inferred-locale
+    // procedural pass. The default and defined locale share lexical selection.
+    rawTokens: options?.locale === "" ? undefined : rawTokens,
     options,
     dateSpans: findMedicationDateListSpans(state.input, options),
-    limit: tokens.length,
+    limit: state.tokens.length,
     clinicalCache: {},
     deps: {
       addDayOfWeekList,
@@ -508,20 +566,23 @@ function parseTypedClauseSign(
 
 /** Raw typed analysis for grammar/treebank tests; no canonical or FHIR projection. */
 export function parseClauseSign(input: string, options?: ParseOptions) {
-  const tokens = tokenize(input);
-  const state = new ParserState(input, tokens, buildCustomSiteHints(options?.siteCodeMap));
-  return parseTypedClauseSign(state, tokens, options, false);
+  const rawTokens = lexInput(input, options);
+  const state = new ParserState(input, annotateLexTokens(rawTokens), buildCustomSiteHints(options?.siteCodeMap));
+  return parseTypedClauseSign(state, rawTokens, options, false);
 }
 
 export function parseClauseState(
   input: string,
   options?: ParseOptions,
-  customSiteHints = buildCustomSiteHints(options?.siteCodeMap)
+  customSiteHints = buildCustomSiteHints(options?.siteCodeMap),
+  plannedProgram?: InstructionActionProgram,
+  rawTokens = lexInput(input, options)
 ): ParserState {
-  const tokens = tokenize(input);
+  const tokens = annotateLexTokens(rawTokens);
   const state = new ParserState(input, tokens, customSiteHints);
+  if (plannedProgram) getProceduralActionProgram({ state, options }, plannedProgram);
 
-  const sign = parseTypedClauseSign(state, tokens, options, true);
+  const sign = parseTypedClauseSign(state, rawTokens, options, true);
 
   applyHpsgDefaultConstraints(state, tokens, options, { setRoute });
   seedKnownRouteFromSurface(state);

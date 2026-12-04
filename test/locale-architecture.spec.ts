@@ -1,3 +1,15 @@
+import { parseAdditionalInstructions } from "../src/advice";
+import { lexInput } from "../src/lexer/lex";
+import { LexKind } from "../src/lexer/token-types";
+import { parseClauseSign, parseClauseState } from "../src/parser";
+import { resolveCompoundMedicationMethod } from "../src/hpsg/method-lexicon";
+import { medicationGuardLeadLexeme } from "../src/medication-condition";
+import { containsCalendarExclusionCue, matchCalendarExclusion } from "../src/hpsg/rules/condition-rules";
+import { planBoundaries } from "../src/regimen/planner";
+import { realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
+import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { getPrimitiveTranslation } from "../src/fhir-translations";
+import { DOSAGE_DOSE_ALLOCATION_EXTENSION_URL } from "../src/fhir";
 import { describe, expect, it } from "vitest";
 import { resolveSigLocalization } from "../src/i18n";
 import {
@@ -9,13 +21,30 @@ import {
   resolveMedicationInstructionAction
 } from "../src/instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../src/instruction-concept-terminology";
-import { AdviceArgumentRole, AdviceRelation, RouteCode } from "../src/types";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation, RouteCode, type AdviceFrame, type FhirDosage, type FhirR6DosageInstruction, type FormatOptions } from "../src/types";
 import { suggestSig } from "../src/suggest";
 import { localizeAdviceRelation } from "../src/relation-terminology";
 import { shouldJoinAdjacentSourceTokens } from "../src/locale-detection";
 import {
   getAdviceLocaleAdapter,
+  importCanonicalCourse,
+  parseSig,
+  projectCanonicalCourse,
+  registerSigLocalization,
   getInstructionActionLocaleAdapter,
+  getMedicationInstructionAction,
+  getMedicationInstructionConcept,
+  parseInstructionActions,
+  formatSig,
+  formatCanonicalCourse,
+  formatCanonicalAdministration,
+  formatSigBatch,
+  fromFhir,
+  calculateTotalUnits,
+  buildBodySiteSpatialRelationExtension,
+  buildSnomedFindingSitePostcoordinationCode,
+  toDosageDetails,
+  toFhirR5Dosages,
   getMedicationLexerLocalePack,
   getSuggestLocaleAdapter,
   inferMedicationLocale,
@@ -30,6 +59,100 @@ import {
 } from "../src/index";
 
 describe("locale-extensible language architecture", () => {
+
+  it("uses date-provider defaults when optional fields are explicitly undefined", () => {
+    const original = getMedicationLexerLocalePack("en")!;
+    try {
+      registerMedicationLexerLocalePack({ ...original, dateLexicon: {
+        months: undefined, listSeparator: undefined, eventLead: undefined,
+        endInclusiveExtra: undefined, monthBoundary: undefined,
+        relations: { startInclusive: undefined, startExclusive: undefined, endInclusive: undefined, endExclusive: undefined }
+      } });
+      const parsed = parseSig("Take 1 tablet daily from 1 January 2027");
+      expect(parsed.fhir[0].timing?.repeat).toMatchObject({
+        boundsPeriod: { start: "2027-01-01" }, frequency: 1, period: 1, periodUnit: "d"
+      });
+      expect(parseSig("Take 1 tablet on 1 January 2027 and 3 January 2027").fhir[0].timing?.event)
+        .toEqual(["2027-01-01", "2027-01-03"]);
+      registerMedicationLexerLocalePack({ ...original, dateLexicon: {
+        months: [{ month: 1, forms: ["janvier"] }],
+        listSeparator: undefined, eventLead: undefined,
+        relations: { startInclusive: undefined }
+      } });
+      const custom = parseSig("Take 1 tablet daily from 1 janvier 2027");
+      expect(custom.fhir[0].timing?.repeat?.boundsPeriod?.start).toBe("2027-01-01");
+      expect(custom.input).toBe("Take 1 tablet daily from 1 janvier 2027");
+    } finally { registerMedicationLexerLocalePack(original); }
+  });
+
+  it("uses the registered default course provider for generated wire durations while retaining authored labels", () => {
+    const original = resolveSigLocalization("en")!;
+    const scalar = parseSig("Take 1 tablet daily for 2 days");
+    expect(scalar.fhir[0].timing?.repeat?.boundsDuration).toMatchObject({
+      value: 2, unit: "days", code: "d", system: "http://unitsofmeasure.org"
+    });
+    try {
+      registerSigLocalization({
+        ...original,
+        course: {
+          ...original.course!,
+          timeUnit: (unit, value) => `registered-${unit}-${value}`
+        }
+      });
+      for (const source of [
+        "Take 1 tablet daily for 2 days",
+        "Take 1 tablet daily from 1 January 2027 for 2 days"
+      ]) {
+        const parsed = parseSig(source);
+        for (const row of [parsed.fhir[0], parsed.fhirNext.step![0].component![0]]) {
+          const duration = row.timing?.repeat?.boundsDuration ??
+            row.modifierExtension?.find(extension =>
+              extension.url === "urn:ezmedicationinput:StructureDefinition:medication-anchored-course-duration"
+            )?.valueQuantity;
+          expect(duration).toMatchObject({
+            value: 2, unit: "registered-d-2", code: "d", system: "http://unitsofmeasure.org"
+          });
+        }
+      }
+      const ranged = parseSig("Take 1 tablet daily for 1-2 weeks");
+      for (const row of [ranged.fhir[0], ranged.fhirNext.step![0].component![0]]) {
+        expect(row.timing?.repeat?.boundsRange).toMatchObject({
+          low: { value: 1, unit: "registered-wk-2", code: "wk", system: "http://unitsofmeasure.org" },
+          high: { value: 2, unit: "registered-wk-2", code: "wk", system: "http://unitsofmeasure.org" }
+        });
+      }
+      const authored: FhirDosage = {
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: {
+          frequency: 1, period: 1, periodUnit: "d",
+          boundsRange: {
+            low: { value: 1, unit: "authored lower day", code: "d", system: "http://unitsofmeasure.org" },
+            high: { value: 2, unit: "authored upper days", code: "d", system: "http://unitsofmeasure.org" }
+          }
+        } }
+      };
+      const before = JSON.stringify(authored);
+      const projected = projectCanonicalCourse(importCanonicalCourse(authored));
+      for (const row of [projected.fhir[0], projected.fhirNext.step![0].component![0]]) {
+        const range = row.modifierExtension?.find(extension =>
+          extension.url === "urn:ezmedicationinput:StructureDefinition:medication-anchored-course-duration"
+        );
+        expect(range?.extension?.find(endpoint => endpoint.url === "low")?.valueQuantity)
+          .toEqual(authored.timing!.repeat!.boundsRange!.low);
+        expect(range?.extension?.find(endpoint => endpoint.url === "high")?.valueQuantity)
+          .toEqual(authored.timing!.repeat!.boundsRange!.high);
+      }
+      for (const wire of [projected.fhir, projected.fhirNext]) {
+        const fresh = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+        expect(fresh.stages[0].administrations[0].schedule?.recurrence?.courseLengthRange)
+          .toEqual(authored.timing!.repeat!.boundsRange);
+      }
+      expect(JSON.stringify(authored)).toBe(before);
+    } finally {
+      registerSigLocalization(original);
+    }
+  });
+
   it("uses arbitrary BCP-47-ish locale keys with base-language fallback", () => {
     expect(localizedValue({ ja: "日本語", lo: "ລາວ" }, "ja-JP")).toBe("日本語");
     expect(localizedValue({ ja: "日本語", lo: "ລາວ" }, "lo-LA")).toBe("ລາວ");
@@ -175,6 +298,49 @@ describe("locale-extensible language architecture", () => {
     expect(getSuggestLocaleAdapter("xy-XY").locale).toBe("xy");
   });
 
+  it("uses a registered pack to license adjacent support and medication method tokens", () => {
+    const locale = "qj";
+    const english = getMedicationLexerLocalePack("en")!;
+    const original = getMedicationLexerLocalePack(locale);
+    const source = "useapply";
+    const provider: typeof english = {
+      locale,
+      joinedMethodAuxiliaries: ["use"],
+      apply(tokens, input) {
+        const token = tokens[0];
+        if (!token || input !== source) return english.apply(tokens, input);
+        return [
+          { ...token, original: "use", lower: "use", sourceText: "use", sourceEnd: 3, index: 0 },
+          { ...token, original: "apply", lower: "apply", sourceText: "apply", sourceStart: 3, index: 1 }
+        ];
+      }
+    };
+    const options = { locale: "qj-Clinic" };
+    try {
+      registerMedicationLexerLocalePack(provider);
+      const [lead, following] = lexInput(source, options);
+      expect([lead.index, following.index]).toEqual([0, 1]);
+      expect(resolveCompoundMedicationMethod(lead, following, options)?.code).toBe("apply");
+      expect(parseClauseSign(source, options)?.evidence).toContainEqual(expect.objectContaining({
+        rule: "hpsg.lex.method", tokenIndices: [0, 1]
+      }));
+      expect(parseInstructionActions(source, 0, options)[0]).toMatchObject({
+        predicate: { lemma: "apply" }, sourceText: source, span: { start: 0, end: source.length }
+      });
+      expect(resolveCompoundMedicationMethod(lead, following, { locale: "en" })).toBeUndefined();
+
+      const [spacedLead, spacedMethod] = lexInput("use apply", options);
+      expect(resolveCompoundMedicationMethod(spacedLead, spacedMethod, options)).toBeUndefined();
+
+      registerMedicationLexerLocalePack({ ...provider, joinedMethodAuxiliaries: [] });
+      expect(resolveCompoundMedicationMethod(lead, following, options)).toBeUndefined();
+    } finally {
+      registerMedicationLexerLocalePack(original ?? {
+        locale, apply: english.apply, joinedMethodAuxiliaries: []
+      });
+    }
+  });
+
   it("joins adjacent source tokens only inside the same no-space locale script", () => {
     expect(shouldJoinAdjacentSourceTokens("ผิว", "หนัง")).toBe(true);
     expect(shouldJoinAdjacentSourceTokens("ผิว", "dry")).toBe(false);
@@ -226,4 +392,999 @@ describe("locale-extensible language architecture", () => {
     expect(suggestions).not.toContain("paint to affected area");
   });
 
+});
+
+
+describe("review89 typed language realization ownership", () => {
+  it.each([
+    ["Rinse with the bottle.", "Rinse with bottle", "ล้างด้วยขวด"],
+    ["Rinse the bottle with water.", "Rinse bottle with water", "ล้างขวดด้วยน้ำ"],
+    ["Rinse with water.", "Rinse with water", "ล้างด้วยน้ำ"],
+    ["Rinse without the bottle.", "Rinse without bottle", "ล้างโดยไม่ใช้ขวด"],
+    ["Do not rinse with the bottle.", "Do not rinse with bottle", "ห้ามล้างด้วยขวด"],
+    ["Rinse the bottle without water.", "Rinse bottle without water", "ล้างขวดโดยไม่ใช้น้ำ"]
+  ])("keeps the rinse object and instrument in their selected slots: %s", (source, english, thai) => {
+    const frame = parseInstructionActions(source)[0];
+    if (source === "Rinse with the bottle.") expect(frame.args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Container, relation: AdviceRelation.With, normalized: "bottle"
+    }));
+    for (const [locale, expected] of [["en", english], ["th", thai]]) {
+      expect(realizeInstructionAction(frame, locale)).toBe(expected);
+      const parsed = parseSig(source);
+      for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        if (source === "Do not rinse with the bottle." && locale === "en")
+          expect(preview).toMatch(/^Do not rinse with (?:the )?bottle\.$/u);
+        else expect(preview).toBe(`${expected}.`);
+      }
+    }
+  });
+
+  it("exports a registered locale on a generated shared warning without blocking authored modal labels", () => {
+    const english = getInstructionActionLocaleAdapter("en"), previous = getInstructionActionLocaleAdapter("qv");
+    const cover = getMedicationInstructionAction("cover")!, cause = getMedicationInstructionAction("cause")!;
+    registerInstructionActionLocaleAdapter({ ...english, locale: "qv",
+      renderNegated: input => `QV prohibit ${input.label} ${input.theme ?? input.site ?? ""}`.trim() });
+    try {
+      const options = { locale: "en", instructionActionMap: {
+        cover: { ...cover, i18n: { ...cover.i18n, qv: "COVER" } },
+        cause: { ...cause, i18n: { ...cause.i18n, qv: "CAUSE" } }
+      } };
+      const parsed = parseSig("Take 1 tablet daily. Do not apply or cover the patch.", options);
+      const instructions = parsed.meta.canonical.clauses[0].additionalInstructions!;
+      const warning = instructions.find(row => row.frames?.[0].predicate.lemma === "cover")!;
+      expect(warning.frames?.[0]).toMatchObject({ polarity: "negate", polaritySource: "shared" });
+      expect(warning.i18n?.qv).toBe("QV prohibit COVER patch");
+      for (const rows of [parsed.fhir[0].additionalInstruction, parsed.fhirNext.step![0].component[0].additionalInstruction,
+        toFhirR5Dosages(JSON.parse(JSON.stringify(parsed.fhirNext)))[0].additionalInstruction]) {
+        expect(getPrimitiveTranslation(rows?.find(row => row.text === "Do not cover patch")?._text, "qv"))
+          .toBe("QV prohibit COVER patch");
+      }
+      const authored = parseSig("Take 1 tablet daily. Might cause dizziness.", options);
+      for (const rows of [authored.fhir[0].additionalInstruction, authored.fhirNext.step![0].component[0].additionalInstruction]) {
+        expect(getPrimitiveTranslation(rows?.[0]._text, "qv")).toBe("Might CAUSE dizziness");
+      }
+    } finally { registerInstructionActionLocaleAdapter({ ...previous, locale: "qv" }); }
+  });
+
+  it("uses registered replacement-nominal recognition while retaining product-form admission", () => {
+    const original = getInstructionActionLocaleAdapter("en");
+    try {
+      registerInstructionActionLocaleAdapter({ ...original,
+        hasContrastiveNominal: text => /\bunused\b/i.test(text) || Boolean(original.hasContrastiveNominal?.(text)) });
+      for (const source of ["Apply an unused patch daily", "Apply a new patch daily"]) {
+        const parsed = parseSig(source);
+        const action = parsed.meta.canonical.clauses[0].instructionGraph?.actions[0];
+        expect(action).toBeDefined();
+        expect(action!.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Object,
+          text: source.includes("unused") ? "an unused patch" : "a new patch" }));
+        for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+          JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+            .toContain(source.includes("unused") ? "unused patch" : "new patch");
+        }
+      }
+      expect(parseSig("Apply an unused bowl daily").meta.canonical.clauses[0].instructionGraph?.actions).toEqual([]);
+      registerInstructionActionLocaleAdapter({ ...original, hasContrastiveNominal: () => false });
+      expect(parseSig("Apply a new patch daily").meta.canonical.clauses[0].instructionGraph?.actions ?? []).toEqual([]);
+    } finally { registerInstructionActionLocaleAdapter(original); }
+  });
+});
+
+
+describe("review89 generated spatial PRN locale ownership", () => {
+  const system = "http://snomed.info/sct";
+  const relation = { relationText: "behind", targetCoding: { system, code: "117590005" } };
+  const extension = buildBodySiteSpatialRelationExtension(relation)!;
+
+  it.each([undefined, "Pain"])("passes a text-absent coded spatial reason to locale realization (display=%s)", display => {
+    const row: FhirDosage = { asNeeded: true, asNeededFor: [{
+      coding: [{ system, code: "22253000", ...(display ? { display } : {}) }], extension: [extension]
+    }] };
+    const before = JSON.stringify(row);
+    const r6 = toDosageDetails([row]);
+    const original = resolveSigLocalization("en")!;
+    let calls = 0;
+    try {
+      registerSigLocalization({ ...original, formatLong: context => {
+        calls++;
+        const reason = context.clause.prn?.reasons?.[0] ?? context.clause.prn?.reason;
+        expect(reason?.text).toBeUndefined();
+        expect(reason?.coding).toMatchObject({ system, code: "22253000" });
+        expect(reason?.spatialRelation).toMatchObject(relation);
+        return context.defaultText;
+      } });
+      for (const input of [[row], JSON.parse(JSON.stringify(r6))]) {
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe("Use the medication as needed for pain behind the ear.");
+        expect(formatSig(input, "short", { locale: "en" })).toBe("PRN pain behind the ear");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toBe("ใช้ยาเมื่อปวดด้านหลังหู.");
+      }
+    } finally { registerSigLocalization(original); }
+    expect(calls).toBe(2);
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it("preserves authored and generated reasons together, including authored display and opaque fields", () => {
+    const authored = { text: "authored headache wording", coding: [{ system: "urn:clinic", code: "headache",
+      display: "Clinic headache", extension: [{ url: "urn:clinic:note", valueString: "keep" }] }] };
+    const generated = { coding: [{ system, code: "22253000", display: "Clinic pain" }], extension: [extension] };
+    const row: FhirDosage = { asNeeded: true, asNeededFor: [generated, authored] };
+    const before = JSON.stringify(row);
+    for (const input of [[row], JSON.parse(JSON.stringify(toDosageDetails([row])))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Use the medication as needed for clinic pain behind the ear or authored headache wording.");
+      expect(formatSig(input, "short", { locale: "en" }))
+        .toBe("PRN clinic pain behind the ear or authored headache wording");
+      const roundtrip = toFhirR5Dosages(input)[0].asNeededFor!;
+      expect(roundtrip[0].text).toBeUndefined();
+      expect(roundtrip[0].coding).toEqual(generated.coding);
+      expect(roundtrip[1]).toMatchObject(authored);
+    }
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it.each(["pain", "pain around the incision"])("retains a separate location beside the authored reason %s", text => {
+    const spatial = buildBodySiteSpatialRelationExtension({ relationText: "around", targetText: "incision" })!;
+    const row: FhirDosage = { asNeeded: true, asNeededFor: [{
+      text, coding: [{ system, code: "22253000", display: "Pain" }], extension: [spatial]
+    }] };
+    const course = importCanonicalCourse(row);
+    for (const input of [course, structuredClone(row), structuredClone(projectCanonicalCourse(course).fhirNext)]) {
+      const before = structuredClone(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Use the medication as needed for pain around the incision.");
+      expect(formatSig(input, "short", { locale: "en" })).toBe("PRN pain around the incision");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor?.[0])
+        .toEqual(row.asNeededFor![0]);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("keeps authored spatial wording and coded finding-site wording through the existing English provider", () => {
+    for (const text of ["pain at the patient's chosen ear site", "pain at the patient's chosen ear site behind the ear"]) {
+      const authored: FhirDosage = { asNeeded: true, asNeededFor: [{
+        text, coding: [{ system, code: "22253000", display: "Pain" }], extension: [extension]
+      }] };
+      for (const input of [[authored], JSON.parse(JSON.stringify(toDosageDetails([authored])))]) {
+        const before = JSON.stringify(input);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe("Use the medication as needed for pain at the patient's chosen ear site behind the ear.");
+        expect(formatSig(input, "short", { locale: "en" }))
+          .toBe("PRN pain at the patient's chosen ear site behind the ear");
+        expect(toFhirR5Dosages(input)[0].asNeededFor?.[0]).toEqual(authored.asNeededFor?.[0]);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+    const coded: FhirDosage = { asNeeded: true, asNeededFor: [{ coding: [{
+      system, code: buildSnomedFindingSitePostcoordinationCode("22253000", "117590005")
+    }] }] };
+    expect(formatSig([coded], "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Use the medication as needed for pain at ear.");
+  });
+});
+
+
+describe("registered default language dispatch", () => {
+  function fixture(roles: boolean) {
+    const row: FhirDosage = {
+      doseAndRate: roles ? [
+        { type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "calculated" }] },
+          doseQuantity: { value: 1, unit: "tab" } },
+        { type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] },
+          doseQuantity: { value: 2, unit: "tab" } }
+      ] : [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: "d" } }
+    };
+    const course = importCanonicalCourse(row);
+    return { row, course, wire: projectCanonicalCourse(course) };
+  }
+
+  function withRegisteredDefault(run: (calls: string[]) => void) {
+    const original = resolveSigLocalization("en")!;
+    const calls: string[] = [];
+    try {
+      registerSigLocalization({
+        ...original,
+        course: { ...original.course!, amountRoleLabel: (kind, role) => `CLINIC-${role}-${kind}: ` },
+        formatDose: (dose, style, scope) => {
+          calls.push(`dose-${style}`);
+          return `CLINIC-DOSE[${original.formatDose!(dose, style, scope)}]`;
+        },
+        formatShort: context => { calls.push("short"); return `CLINIC-SHORT[${context.defaultText}]`; },
+        formatLong: context => { calls.push("long"); return `CLINIC-LONG[${context.defaultText}]`; }
+      });
+      run(calls);
+    } finally { registerSigLocalization(original); }
+  }
+
+  const options: Array<FormatOptions | undefined> = [
+    undefined, { locale: "en" }, { locale: "en-GB" }, { i18n: { inherit: "en" } }
+  ];
+  for (const roles of [false, true]) {
+    for (const form of ["R5", "R6", "native"] as const) {
+      for (const style of ["short", "long"] as const) {
+        it(`uses registered default callbacks for ${roles ? "role amounts" : "a scalar dose"} in ${form} ${style}`, () => {
+          const { course, wire } = fixture(roles);
+          const input = form === "R5" ? wire.fhir : form === "R6" ? wire.fhirNext : course;
+          const before = JSON.stringify(input);
+          withRegisteredDefault(calls => {
+            const results = options.map(option => {
+              calls.length = 0;
+              return { text: formatSig(input, style, option), calls: [...calls] };
+            });
+            expect(results[1].text).toContain(`CLINIC-${style.toUpperCase()}[`);
+            expect(results[1].text).toMatch(/\b1 tab(?:let)?\b/);
+            if (roles) {
+              expect(results[1].text).toContain("CLINIC-DOSE[1 tab");
+              expect(results[1].text).toContain("CLINIC-calculated-dose: ");
+              expect(results[1].text).toContain("CLINIC-ordered-dose: ");
+              expect(results[1].text).toContain("CLINIC-DOSE[2 tab");
+            }
+            for (const result of results) {
+              expect(result).toEqual(results[1]);
+              expect(result.calls.filter(call => call === style)).toHaveLength(1);
+            }
+            expect(JSON.stringify(input)).toBe(before);
+          });
+          expect(wire.fhir[0].doseAndRate?.map(rate => rate.doseQuantity?.value))
+            .toEqual(roles ? [1, 2] : [1]);
+          expect(wire.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        });
+      }
+    }
+  }
+
+  for (const operation of ["course", "administration", "batch", "import"] as const) {
+    it(`uses the same registered default through the ${operation} formatter`, () => {
+      const { course, wire } = fixture(true);
+      const before = JSON.stringify({ course, wire });
+      const invoke = (option?: FormatOptions) => {
+        switch (operation) {
+          case "course": return formatCanonicalCourse(course, "long", option);
+          case "administration": return formatCanonicalAdministration(course.stages[0].administrations[0], "long", option);
+          case "batch": return formatSigBatch(wire.fhir, "long", option);
+          case "import": {
+            const result = fromFhir(wire.fhirNext, option);
+            return { shortText: result.shortText, longText: result.longText };
+          }
+        }
+      };
+      withRegisteredDefault(calls => {
+        const results = options.map(option => {
+          calls.length = 0;
+          return { output: invoke(option), calls: [...calls] };
+        });
+        const text = JSON.stringify(results[1].output);
+        expect(text).toContain("CLINIC-LONG[");
+        expect(text).toContain("CLINIC-calculated-dose: CLINIC-DOSE[1 tab");
+        expect(text).toContain("CLINIC-ordered-dose: CLINIC-DOSE[2 tab");
+        for (const result of results) expect(result).toEqual(results[1]);
+        expect(JSON.stringify({ course, wire })).toBe(before);
+      });
+    });
+  }
+
+  it("inherits omitted facets from the registered default for a partial per-call override", () => {
+    const { wire } = fixture(true);
+    withRegisteredDefault(calls => {
+      let overrideCalls = 0;
+      const option: FormatOptions = { i18n: { formatLong: context => {
+        overrideCalls++;
+        expect(context.formatDefault("long")).toBe(context.defaultText);
+        expect(context.defaultText).toContain("CLINIC-calculated-dose: CLINIC-DOSE[1 tab");
+        expect(context.defaultText).toContain("CLINIC-ordered-dose: CLINIC-DOSE[2 tab");
+        return `PER-CALL[${context.defaultText}]`;
+      } } };
+      const text = formatSig(wire.fhirNext, "long", option);
+      expect(text).toContain("PER-CALL[");
+      expect(overrideCalls).toBe(1);
+      expect(calls.filter(call => call === "long")).toHaveLength(0);
+    });
+  });
+
+  it("keeps explicit per-call inheritance ahead of the registered default", () => {
+    const { wire } = fixture(true);
+    const thai = formatSig(wire.fhirNext, "long", { locale: "th" });
+    withRegisteredDefault(calls => {
+      const text = formatSig(wire.fhirNext, "long", { i18n: { locale: "clinic-label", inherit: "th" } });
+      expect(text).toBe(thai);
+      expect(calls).toEqual([]);
+    });
+  });
+
+  it("allows a partial registered default without requiring extra provider hooks", () => {
+    const { wire } = fixture(false);
+    const original = resolveSigLocalization("en")!;
+    const stockShort = formatSig(wire.fhir, "short");
+    let calls = 0;
+    try {
+      registerSigLocalization({ locale: "en", formatLong: context => {
+        calls++;
+        expect(context.defaultText).toContain("1 tablet");
+        return `PARTIAL[${context.defaultText}]`;
+      } });
+      expect(formatSig(wire.fhir, "long")).toContain("PARTIAL[");
+      expect(calls).toBe(1);
+      expect(formatSig(wire.fhir, "short")).toBe(stockShort);
+    } finally { registerSigLocalization(original); }
+  });
+  it("uses the registered default for ordinary parse result previews", () => {
+    withRegisteredDefault(calls => {
+      const results = options.map(option => {
+        calls.length = 0;
+        const parsed = parseSig("Take 1 tablet daily", option);
+        return { shortText: parsed.shortText, longText: parsed.longText,
+          dose: parsed.fhir[0].doseAndRate, timing: parsed.fhir[0].timing, calls: [...calls] };
+      });
+      expect(results[1].shortText).toContain("CLINIC-SHORT[");
+      expect(results[1].longText).toContain("CLINIC-LONG[");
+      for (const result of results) expect(result).toEqual(results[1]);
+    });
+  });
+
+  it("selects the registered default locale for retained authored header translations", () => {
+    const input: FhirR6DosageInstruction = {
+      renderedInstruction: "Clinician-authored base wording.",
+      _renderedInstruction: { id: "clinic-header", extension: [{
+        url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+          { url: "lang", valueCode: "en" },
+          { url: "content", valueString: "English clinician-authored wording." }
+        ]
+      }] }, step: []
+    };
+    const before = JSON.stringify(input), course = importCanonicalCourse(input);
+    for (const option of [undefined, { locale: "en" }, { i18n: { inherit: "en" } }]) {
+      expect(formatCanonicalCourse(course, "long", option)).toContain("English clinician-authored wording.");
+      expect(fromFhir(input, option).longText).toContain("English clinician-authored wording.");
+    }
+    expect(projectCanonicalCourse(course).fhirNext._renderedInstruction).toEqual(input._renderedInstruction);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+
+  it.each(["short", "long"] as const)("keeps rich %s defaults usable when the registered dose hook is absent", style => {
+    const { course, wire } = fixture(true);
+    const inputs = [wire.fhir, wire.fhirNext, course];
+    const original = resolveSigLocalization("en")!;
+    const expected = inputs.map(input => formatSig(input, style, { locale: "en" }));
+    let calls = 0;
+    try {
+      registerSigLocalization({ locale: "en", formatLong: context => {
+        calls++;
+        return `PARTIAL[${context.defaultText}]`;
+      } });
+      for (let index = 0; index < inputs.length; index++) {
+        for (const option of options) {
+          expect(formatSig(inputs[index], style, option))
+            .toBe(style === "long" ? `PARTIAL[${expected[index]}]` : expected[index]);
+        }
+      }
+      expect(calls).toBe(style === "long" ? inputs.length * options.length : 0);
+    } finally { registerSigLocalization(original); }
+  });
+
+});
+
+
+describe("replacement lexer segmentation capability", () => {
+  it("retains the selected pack's segmentation when a legacy replacement omits the flag", () => {
+    const original = getMedicationLexerLocalePack("th")!;
+    const replacement = { locale: "th", apply: original.apply };
+    const source = "ห้ามเคี้ยวแคปซูล";
+    try {
+      registerMedicationLexerLocalePack(replacement);
+      expect(getMedicationLexerLocalePack("th")?.requiresWordSegmentation).toBe(true);
+      expect(getMedicationLexerLocalePack("th")?.defaultCalendars).toEqual(["buddhist", "gregory"]);
+      const actions = parseInstructionActions(source);
+      expect(actions).toHaveLength(1);
+      expect(actions[0]).toMatchObject({ polarity: "negate", predicate: { lemma: "chew" },
+        sourceText: source, span: { start: 0, end: source.length } });
+      expect(replacement).toEqual({ locale: "th", apply: original.apply });
+    } finally { registerMedicationLexerLocalePack(original); }
+  });
+
+  it.each([false, true])("honors an explicit segmentation capability of %s", requiresWordSegmentation => {
+    const original = getMedicationLexerLocalePack("th")!;
+    try {
+      registerMedicationLexerLocalePack({ locale: "th", apply: original.apply, requiresWordSegmentation });
+      expect(getMedicationLexerLocalePack("th")?.requiresWordSegmentation).toBe(requiresWordSegmentation);
+    } finally { registerMedicationLexerLocalePack(original); }
+  });
+});
+
+
+describe("registered Thai patch identity without a dose unit", () => {
+  const frame = (conceptId: string | undefined, role: AdviceArgumentRole, label?: string): AdviceFrame => {
+    const action = getMedicationInstructionAction("apply")!, concept = conceptId ? getMedicationInstructionConcept(conceptId)! : undefined;
+    const text = concept?.display ?? "cream", sourceText = "Apply " + text;
+    return { force: AdviceForce.Instruction,
+      predicate: { lemma: action.code, display: action.display, semanticClass: action.semanticClass,
+        i18n: label ? { th: label } : action.i18n },
+      args: [{ role, text, normalized: text, ...(concept ? { conceptId: concept.code, coding: concept.coding } : {}),
+        i18n: concept?.i18n ?? { th: "ครีม" } }], sourceText, span: { start: 0, end: sourceText.length }, sequenceIndex: 0 };
+  };
+  const cases = [
+    { name: "transdermal Object", concept: "transdermal-patch", role: AdviceArgumentRole.Object, label: undefined, verb: "แปะ", object: "แผ่นแปะยาผ่านผิวหนัง" },
+    { name: "transdermal Theme", concept: "transdermal-patch", role: AdviceArgumentRole.Theme, label: undefined, verb: "แปะ", object: "แผ่นแปะยาผ่านผิวหนัง" },
+    { name: "generic patch", concept: "patch", role: AdviceArgumentRole.Object, label: undefined, verb: "แปะ", object: "แผ่นแปะ" },
+    { name: "explicit caller label", concept: "transdermal-patch", role: AdviceArgumentRole.Object, label: "ติด", verb: "ติด", object: "แผ่นแปะยาผ่านผิวหนัง" },
+    { name: "nonpatch object", concept: undefined, role: AdviceArgumentRole.Object, label: undefined, verb: "ทา", object: "ครีม" }
+  ];
+  it.each(cases)("keeps $name with its typed identity and selected label", fixture => {
+    const action = frame(fixture.concept, fixture.role, fixture.label);
+    const graph = { sourceText: action.sourceText, sourceLocale: "en", actions: [action] }, before = JSON.stringify(graph);
+    expect(action.args.some(arg => arg.role === AdviceArgumentRole.Amount || arg.quantity)).toBe(false);
+    expect(realizeInstructionAction(action, "th")).toBe(fixture.verb + fixture.object);
+    expect(realizeInstructionGraph(graph, "th", { preferSourceText: false })).toBe(fixture.verb + fixture.object);
+    const marker = buildInstructionGraphExtension(graph)!;
+    const reopened = parseInstructionGraphExtension([JSON.parse(JSON.stringify(marker))])!;
+    expect(reopened.actions[0].args[0]).toMatchObject({ role: fixture.role, ...(fixture.concept ? { conceptId: fixture.concept } : {}) });
+    expect(reopened.actions[0].args[0].coding).toEqual(action.args[0].coding);
+    expect(realizeInstructionGraph(reopened, "th", { preferSourceText: false })).toBe(fixture.verb + fixture.object);
+    expect(JSON.stringify(graph)).toBe(before);
+  });
+});
+
+
+describe("conventional ophthalmic route label vocabulary", () => {
+  const cases = [
+    { name: "conventional label", text: "for ophthalmic use", code: undefined, expected: "หยอดครั้งละ 1 หยด ที่ดวงตา." },
+    { name: "existing exact label", text: "ophthalmic", code: undefined, expected: "หยอดครั้งละ 1 หยด ที่ดวงตา." },
+    { name: "unknown qualifier", text: "for ophthalmic use only after clinic review", code: undefined, expected: undefined },
+    { name: "unregistered containing phrase", text: "clinic ophthalmic preparation", code: undefined, expected: "ใช้ครั้งละ 1 หยด clinic ophthalmic preparation." },
+    { name: "explicit different code", text: "for ophthalmic use", code: RouteCode["Otic route"], expected: undefined }
+  ];
+  it.each(cases)("retains $name through native and fresh wire previews", fixture => {
+    const route = { text: fixture.text, _text: { id: "authored-route-label" },
+      ...(fixture.code ? { coding: [{ system: "http://snomed.info/sct", code: fixture.code }] } : {}) };
+    const source: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }], route };
+    const before = JSON.stringify(source), native = importCanonicalCourse(source), projected = projectCanonicalCourse(native);
+    const forms = [source, native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))];
+    for (const input of forms) {
+      const saved = JSON.stringify(input), preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (fixture.expected) expect(preview).toBe(fixture.expected);
+      else {
+        expect(preview).toMatch(/^หยอดครั้งละ 1 หยด/u);
+        if (fixture.code) expect(preview).not.toContain("ที่ดวงตา");
+        else expect(preview).toContain(fixture.text);
+      }
+      expect(importCanonicalCourse(input).stages[0].administrations[0].route).toEqual(route);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(projected.fhir[0].route).toEqual(route);
+    expect(projected.fhirNext.step[0].component[0].route).toEqual(route);
+    expect(JSON.stringify(source)).toBe(before);
+  });
+});
+
+
+describe("complete registered locale defaults and authored route scope", () => {
+  const timing = { repeat: { frequency: 1, period: 1, periodUnit: "d" as const } };
+  it.each(["", "Reviewed."])("keeps a source-less roundtrip callback result unchanged: %j", output => {
+    const row: FhirDosage = { timing, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      maxDosePerAdministration: { value: 2, unit: "tab" } };
+    const before = JSON.stringify(row);
+    const plain = formatSig(row, "long", { realizationMode: "roundtrip" });
+    expect(plain).toContain("1 tablet");
+    expect(plain).toContain("once daily");
+    expect(plain).toContain("max per administration: 2 tab");
+    let calls = 0;
+    const options: FormatOptions = { realizationMode: "roundtrip", i18n: { formatLong: context => {
+      calls++;
+      expect(context.defaultText).toBe(plain);
+      expect(context.formatDefault("long")).toBe(plain);
+      expect(context.clause.dose?.value).toBe(1);
+      return output;
+    } } };
+    expect(formatSig(row, "long", options)).toBe(output);
+    expect(calls).toBe(1);
+    expect(formatSigBatch([row], "long", options)).toBe(output);
+    expect(calls).toBe(2);
+    expect(JSON.stringify(row)).toBe(before);
+  });
+
+  it("keeps native Thai course qualifiers with a formatLong-only registration", () => {
+    const original = resolveSigLocalization("th")!;
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ timing,
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      condition: [{ code: { coding: [{ system: "http://loinc.org", code: "8480-6" }], text: "sbp" },
+        operation: "gt", valueQuantity: { value: 160 }, text: "SBP > 160" }] }] }] };
+    const inputs = [source, toFhirR5Dosages(source)];
+    const defaults = inputs.map(input => formatSig(input, "long", { locale: "th" }));
+    expect(defaults[0]).toContain("เฉพาะเมื่อ SBP > 160");
+    let calls = 0;
+    try {
+      registerSigLocalization({ locale: "th", formatLong: context => {
+        calls++;
+        expect(context.defaultText).toBe(defaults[0]);
+        expect(context.formatDefault("long")).toBe(context.defaultText);
+        return "[" + context.defaultText + "]";
+      } });
+      for (const input of inputs) {
+        expect(formatSig(input, "long", { locale: "th" })).toBe("[" + defaults[0] + "]");
+        expect(formatSig(input, "long", { locale: "en", i18n: { inherit: "th" } })).toBe("[" + defaults[0] + "]");
+      }
+      expect(calls).toBe(4);
+    } finally { registerSigLocalization(original); }
+  });
+
+  it.each([
+    { code: RouteCode["Topical route"], text: "topical", restriction: " to intact skin only", method: { text: "Apply" } },
+    { code: RouteCode["Sublingual route"], text: "sublingual", restriction: " while seated", method: undefined },
+    { code: RouteCode["Buccal route"], text: "buccal", restriction: " against the left cheek only", method: undefined },
+  ])("retains authored $text detail when its stock route is already expressed by the Thai verb", fixture => {
+    for (const restricted of [false, true]) {
+      const text = fixture.text + (restricted ? fixture.restriction : "");
+      const source: FhirR6DosageInstruction = { step: [{ component: [{ method: fixture.method,
+        route: { text, coding: [{ system: "http://snomed.info/sct", code: fixture.code }] } }] }] };
+      const before = JSON.stringify(source);
+      for (const input of [source, toFhirR5Dosages(source)]) {
+        const actual = formatSig(input, "long", { locale: "th" });
+        if (restricted) expect(actual).toContain(text);
+        else expect(actual).not.toContain(text);
+      }
+      expect(JSON.stringify(source)).toBe(before);
+    }
+  });
+
+  it.each([
+    { unit: "pump", count: 2, total: 4, perTarget: true, allocation: "per-target" },
+    { unit: "g", count: 2, total: 2, perTarget: false },
+    { unit: "pump", count: 1, total: 2, perTarget: false },
+  ])("distinguishes $unit dose scope across $count generic targets", fixture => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ timing,
+      doseAndRate: [{ doseQuantity: { value: 1, unit: fixture.unit } }],
+      ...(fixture.allocation ? { modifierExtension: [{
+        url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: fixture.allocation
+      }] } : {}),
+      site: { concept: { text: "affected area", extension: [{
+        url: "urn:ezmedicationinput:body-site-administration-target-count", valueInteger: fixture.count
+      }] } } }] }] };
+    for (const input of [source, toFhirR5Dosages(source)]) {
+      const en = formatSig(input, "long", { locale: "en" });
+      const th = formatSig(input, "long", { locale: "th" });
+      expect(en.includes("per administration target")).toBe(fixture.perTarget);
+      expect(th.includes("แต่ละจุด")).toBe(fixture.perTarget);
+      if (fixture.perTarget) {
+        expect(en).toContain("1 pump once daily to the affected area (per administration target; across 2 sites)");
+        expect(th).toContain("ครั้งละ 1 ปั๊ม วันละครั้ง ที่บริเวณที่มีอาการ (แต่ละจุด; รวม 2 จุด)");
+      }
+      expect(calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(fixture.total);
+    }
+  });
+});
+
+
+describe("coded route fallback without Thai specialization", () => {
+  it.each([
+    { code: "418114005", long: "intravenous central", short: "intravenous central" },
+    { code: "47625008", long: "เข้าหลอดเลือดดำ", short: "IV" }
+  ])("retains the exact route $code in both Thai styles", fixture => {
+    const route = { coding: [{ system: "http://snomed.info/sct", code: fixture.code }] };
+    const source: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }], route };
+    const native = importCanonicalCourse(source), projected = projectCanonicalCourse(native);
+    for (const input of [source, native, JSON.parse(JSON.stringify(projected.fhir)),
+      JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(fixture.long);
+      expect(formatSig(input, "short", { locale: "th" })).toContain(fixture.short);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].route).toEqual(route);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(projected.fhir[0].route).toEqual(route);
+    expect(projected.fhirNext.step[0].component[0].route).toEqual(route);
+  });
+});
+
+
+describe("typed spatial administration and coded reasons", () => {
+  it.each([undefined, "Pain", "Pain at ear"])("retains the coded finding site alongside Coding.display %s", display => {
+    const reason = { coding: [{ system: "http://snomed.info/sct",
+      code: buildSnomedFindingSitePostcoordinationCode("22253000", "117590005"), ...(display ? { display } : {}) }] };
+    const row: FhirDosage = { asNeeded: true, asNeededFor: [reason] };
+    for (const input of [row, JSON.parse(JSON.stringify(toDosageDetails([row])))]) {
+      const before = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Use the medication as needed for pain at ear.");
+      expect(formatSig(input, "short", { locale: "en" })).toBe("PRN pain at ear");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor).toEqual([reason]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("includes a spatial-only R6 site alongside authored administration directions", () => {
+    const relation = buildBodySiteSpatialRelationExtension({ relationText: "behind", targetText: "left ear",
+      targetCoding: { system: "http://snomed.info/sct", code: "89644007" } })!;
+    const site = { extension: [relation, { url: "urn:clinic:site-note", valueString: "retain wrapper annotation" }] };
+    const input: FhirR6DosageInstruction = { step: [{ component: [{ text: "Apply a thin layer", site }] }] };
+    const before = JSON.stringify(input);
+    const native = importCanonicalCourse(input), output = projectCanonicalCourse(native);
+    for (const source of [input, native, JSON.parse(JSON.stringify(output.fhirNext))]) {
+      expect(formatSig(source, "long", { locale: "en", realizationMode: "normalized" })).toContain("behind the left ear");
+      expect(formatSig(source, "long", { locale: "en", realizationMode: "normalized" })).toContain("Apply a thin layer");
+      expect(formatSig(source, "long", { locale: "th", realizationMode: "normalized" })).toContain("ด้านหลังหูซ้าย");
+      expect(projectCanonicalCourse(importCanonicalCourse(source)).fhirNext.step![0].component[0].site).toEqual(site);
+    }
+    expect(formatSig({ step: [{ component: [{ text: "Apply a thin layer" }] }] }, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Apply a thin layer");
+    expect(JSON.stringify(input)).toBe(before);
+  });
+});
+
+
+describe("registered calendar cue semantics", () => {
+
+  it.each(["iyu", "giyu"])("keeps owned sticky cue anchoring independent of prior probes (%s)", flags => {
+    const original = getAdviceLocaleAdapter("en");
+    const source = "except Mondays and Fridays", prefix = "Take 1 tablet daily ";
+    const cue = new RegExp("\\bexcept\\b", flags);
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: { ...original.medicationConditions!,
+        calendar: { ...original.medicationConditions!.calendar, cue } } });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(containsCalendarExclusionCue(source, "en")).toBe(true);
+        expect(matchCalendarExclusion(source, { locale: "en" })).toMatchObject({
+          start: 0, end: source.length, excluded: ["mon", "fri"]
+        });
+        expect(containsCalendarExclusionCue(prefix + source, "en")).toBe(false);
+        expect(matchCalendarExclusion(prefix + source, { locale: "en" })).toBeUndefined();
+        expect(matchCalendarExclusion(prefix + source, { locale: "en" }, undefined, undefined, prefix.length))
+          .toMatchObject({ start: prefix.length, end: prefix.length + source.length, excluded: ["mon", "fri"] });
+      }
+      expect(cue.lastIndex).toBe(0);
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+
+  it.each(["iu", "giu", "iyu", "giyu"])("keeps a single-search calendar claim with cue flags %s", flags => {
+    const original = getAdviceLocaleAdapter("en");
+    const source = "Take 1 tablet daily except Mondays and Fridays";
+    const expected = planBoundaries(source).claims.filter(claim => claim.kind === "calendar-exclusion");
+    expect(expected).toHaveLength(1);
+    const cue = new RegExp("\\bexcept\\b", flags);
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: { ...original.medicationConditions!,
+        calendar: { ...original.medicationConditions!.calendar, cue } } });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(planBoundaries(source).claims.filter(claim => claim.kind === "calendar-exclusion")).toEqual(expected);
+        const parsed = parseSig(source);
+        expect(parsed.fhir).toHaveLength(1);
+        expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.excludedWeekdays).toEqual(["mon", "fri"]);
+      }
+      expect(cue.lastIndex).toBe(0);
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+});
+
+describe("registered guard matcher ownership", () => {
+
+  it("retains registered conditions across wording-only replacement", () => {
+    const original = getAdviceLocaleAdapter("en");
+    const { medicationConditions, ...wordingOnly } = original;
+    try {
+      registerAdviceLocaleAdapter(wordingOnly);
+      expect(getAdviceLocaleAdapter("en").medicationConditions).toBe(medicationConditions);
+      const parsed = parseSig("Take 1 tablet only if SBP is no greater than 100 mmHg");
+      expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.condition)
+        .toMatchObject({ kind: "measurement", name: "sbp", operation: "le", value: 100 });
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+
+  it.each(["imyu", "gimyu"])("keeps multiline provider anchors at the selected origin (%s)", flags => {
+    const original = getAdviceLocaleAdapter("en");
+    const guardLead = new RegExp("unless$", flags);
+    const cue = new RegExp("except$", flags);
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: {
+        ...original.medicationConditions!, guardLead,
+        calendar: { ...original.medicationConditions!.calendar, cue }
+      } });
+      const features = getAdviceLocaleAdapter("en").medicationConditions!;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(features.guardLead.test("unless\ndizzy")).toBe(true);
+        expect(features.guardLead.test("later\nunless")).toBe(false);
+        expect(features.calendar.startCue?.exec("except\nMondays")?.index).toBe(0);
+        expect(features.calendar.startCue?.exec("later\nexcept")?.index).not.toBe(0);
+      }
+      expect(guardLead.lastIndex).toBe(0);
+      expect(cue.lastIndex).toBe(0);
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+  it.each(["giu", "giyu"])("keeps single guard lead matching stateless with %s", flags => {
+    const original = getAdviceLocaleAdapter("en");
+    const guardLead = new RegExp("\\bunless\\b", flags);
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: {
+        ...original.medicationConditions!, guardLead
+      } });
+      const features = getAdviceLocaleAdapter("en").medicationConditions!;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        expect(medicationGuardLeadLexeme("Unless dizzy", false, features))
+          .toEqual({ start: 0, end: 6, marker: "unless" });
+        if (flags.includes("y")) {
+          expect(medicationGuardLeadLexeme("later Unless dizzy", false, features)).toBeUndefined();
+        }
+      }
+      expect(guardLead.lastIndex).toBe(0);
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+
+  it("keeps global source admission repeatable through public parsing and interchange", () => {
+    const original = getAdviceLocaleAdapter("en");
+    const source = "Take 1 tablet if glucose > 180";
+    const expected = parseSig(source);
+    const sourceCue = /\bif\b/giu;
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: {
+        ...original.medicationConditions!, sourceCue
+      } });
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const parsed = parseSig(source);
+        expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.condition)
+          .toMatchObject({ kind: "measurement", name: "glucose", operation: "gt", value: 180 });
+        expect(parsed.fhirNext).toEqual(expected.fhirNext);
+        expect(toFhirR5Dosages(parsed.fhirNext))
+          .toEqual(toFhirR5Dosages(expected.fhirNext));
+      }
+      expect(sourceCue.lastIndex).toBe(0);
+      expect(parseSig("Take 1 tablet daily").meta.canonical.clauses[0].clinicalAdjuncts).toBeUndefined();
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+});
+
+describe("registered cycle readers own no shared cursor", () => {
+  it.each(["giu", "giyu"])("retains the finite calendar with %s readers", flags => {
+    const stock = getAdviceLocaleAdapter("en"), features = stock.medicationConditions!;
+    const cycle = features.calendar.cycle!;
+    const cue = new RegExp(cycle.cue.source, flags);
+    const startLead = new RegExp(cycle.startLead.source, flags);
+    const repeatCount = new RegExp(cycle.repeatCount.source, flags);
+    const expected = [
+      "2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20",
+      "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25",
+      "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18",
+      "2026-12-19", "2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23",
+      "2027-01-11", "2027-01-12", "2027-01-13", "2027-01-14", "2027-01-15",
+      "2027-01-16", "2027-01-17", "2027-01-18", "2027-01-19", "2027-01-20"
+    ];
+    try {
+      registerAdviceLocaleAdapter({ ...stock, medicationConditions: { ...features,
+        calendar: { ...features.calendar, cycle: { ...cycle, cue, startLead, repeatCount } }
+      } });
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const parsed = parseSig("1 cap PV HS on days 16-25 of every 28-day cycle starting 2026-11-01 for 3 cycles",
+          { locale: "en" });
+        for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext])
+          expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].timing?.event).toEqual(expected);
+      }
+      expect([cue.lastIndex, startLead.lastIndex, repeatCount.lastIndex]).toEqual([0, 0, 0]);
+    } finally { registerAdviceLocaleAdapter(stock); }
+  });
+});
+
+describe("reviewb03 registered action wording", () => {
+  it("preserves selected labels while stock labels keep their language-owned modal casing", () => {
+    const english = getInstructionActionLocaleAdapter("en"), previous = getInstructionActionLocaleAdapter("qv");
+    const cause = getMedicationInstructionAction("cause")!, cover = getMedicationInstructionAction("cover")!;
+    registerInstructionActionLocaleAdapter({ ...english, locale: "qv" });
+    try {
+      const options = { instructionActionMap: {
+        cause: { ...cause, i18n: { ...cause.i18n, en: "CAUSE", qv: "CAUSE" } },
+        cover: { ...cover, i18n: { ...cover.i18n, en: "COVER", qv: "COVER" } }
+      } };
+      for (const modal of ["Should", "Must", "May", "Might", "Can", "Could"]) {
+        const source = modal + " cause dizziness.";
+        const stock = parseInstructionActions(source)[0];
+        const selected = parseInstructionActions(source, 0, options)[0];
+        expect(realizeInstructionAction(stock, "en")).toBe(modal + " cause dizziness");
+        for (const locale of ["en", "qv"])
+          expect(realizeInstructionAction(selected, locale)).toBe(modal + " CAUSE dizziness");
+      }
+      const source = "Do not cover the patch.";
+      const selected = parseInstructionActions(source, 0, options)[0];
+      expect(realizeInstructionAction(parseInstructionActions(source)[0], "en")).toBe("Do not cover patch");
+      for (const locale of ["en", "qv"])
+        expect(realizeInstructionAction(selected, locale)).toBe("Do not COVER patch");
+      expect(realizeInstructionAction(parseInstructionActions("Cause dizziness.")[0], "en")).toBe("Causes dizziness");
+    } finally { registerInstructionActionLocaleAdapter({ ...previous, locale: "qv" }); }
+  });
+
+  it("retains complete modality wording supplied by the registered provider", () => {
+    const english = getInstructionActionLocaleAdapter("en"), previous = getInstructionActionLocaleAdapter("qv");
+    const cause = getMedicationInstructionAction("cause")!;
+    const calls: string[] = [];
+    registerInstructionActionLocaleAdapter({ ...english, locale: "qv",
+      applyPositiveModality(text, frame) {
+        if (!frame.modality) return text;
+        calls.push(text);
+        return "PROVIDER " + text;
+      }
+    });
+    try {
+      const parsed = parseSig("Take 1 tablet daily. Might cause dizziness.", {
+        locale: "en", instructionActionMap: { cause: { ...cause, i18n: { ...cause.i18n, qv: "CAUSE" } } }
+      });
+      expect(calls).toContain("CAUSE dizziness");
+      for (const rows of [parsed.fhir[0].additionalInstruction, parsed.fhirNext.step![0].component[0].additionalInstruction,
+        toFhirR5Dosages(JSON.parse(JSON.stringify(parsed.fhirNext)))[0].additionalInstruction]) {
+        expect(getPrimitiveTranslation(rows?.[0]._text, "qv")).toBe("PROVIDER CAUSE dizziness");
+      }
+    } finally { registerInstructionActionLocaleAdapter({ ...previous, locale: "qv" }); }
+  });
+});
+
+
+describe("selected lexer provider fallback", () => {
+  const source = "Take 1 tablet horlo 08:00/20:00";
+  const locale = "qf-Clinic";
+  const clocks = ["08:00:00", "20:00:00"];
+  const registerClockProvider = () => {
+    const english = getMedicationLexerLocalePack("en")!;
+    registerMedicationLexerLocalePack({ ...english, locale: "qf",
+      apply: (tokens, input) => english.apply(tokens.map(token =>
+        token.lower === "horlo" ? { ...token, canonical: "at" } : token), input)
+    });
+  };
+
+  it("uses an explicitly selected provider before compact clock folding without a detector", () => {
+    registerClockProvider();
+    expect(inferMedicationLocale(source)).toBe("en");
+    const tokens = lexInput(source, { locale });
+    expect(tokens.filter(token => token.kind === LexKind.TimeLike).map(token => token.original))
+      .toEqual(["08:00", "20:00"]);
+    expect(tokens.find(token => token.original === "horlo")?.canonical).toBe("at");
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+
+  it("keeps the selected clock list under one planner owner and lexical pass", () => {
+    registerClockProvider();
+    const plan = planBoundaries(source, { locale });
+    expect(plan.metrics.lexicalPasses).toBe(1);
+    expect(plan.segments).toHaveLength(1);
+    expect(plan.claims.filter(claim => claim.kind === "clock-list").map(claim => source.slice(claim.start, claim.end)))
+      .toEqual(["08:00/20:00"]);
+  });
+
+  it("threads selected recognition into raw HPSG and projected clause entry points", () => {
+    registerClockProvider();
+    expect(parseClauseSign(source, { locale })?.synsem.head.schedule?.timeOfDay).toEqual(clocks);
+    const clause = parseClauseState(source, { locale }).primaryClause;
+    expect(clause.dose).toMatchObject({ value: 1, unit: "tab" });
+    expect(clause.schedule?.timeOfDay).toEqual(clocks);
+  });
+
+  it("retains both administrations in the public parse and sibling wire projections", () => {
+    registerClockProvider();
+    const parsed = parseSig(source, { locale });
+    expect(parsed.fhir).toHaveLength(1);
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toEqual(clocks);
+    expect(parsed.fhirNext.step[0].component[0].timing?.repeat?.timeOfDay).toEqual(clocks);
+    expect(parsed.meta.canonical.course!.stages[0].administrations[0].schedule?.recurrence?.clocks).toEqual(clocks);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+  });
+
+  it.each(["en", locale])("preserves detected Thai recognition with explicit rendering locale %s", selected => {
+    registerClockProvider();
+    const thai = "รับประทาน 1 เม็ด เวลา 08.00/20.00";
+    expect(inferMedicationLocale(thai, selected)).toBe("th");
+    const parsed = parseSig(thai, { locale: selected });
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toEqual(clocks);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+  });
+
+  it("keeps default English recognition and a selected-provider medication fraction", () => {
+    registerClockProvider();
+    expect(parseSig("Take 1 tablet at 08:00/20:00").fhir[0].timing?.repeat?.timeOfDay).toEqual(clocks);
+    const parsed = parseSig("Take 1/2 tablet daily", { locale });
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 0.5, unit: "tab" });
+    expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toBeUndefined();
+    expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+  });
+});
+
+
+describe("selected provider action entry", () => {
+  const locale = "qg-Clinic";
+  const registerActionProvider = () => {
+    const english = getMedicationLexerLocalePack("en")!;
+    registerMedicationLexerLocalePack({ ...english, locale: "qg",
+      apply: (tokens, input) => english.apply(tokens.map(token =>
+        token.lower === "qshake" ? { ...token, canonical: "shake" } : token), input)
+    });
+  };
+
+  it("retains selected action meaning, its container and original source offsets", () => {
+    registerActionProvider();
+    const source = "qshake bottle", baseOffset = 17;
+    expect(inferMedicationLocale(source)).toBe("en");
+    const frames = parseInstructionActions(source, baseOffset, { locale });
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toMatchObject({ predicate: { lemma: "shake" }, force: AdviceForce.Sequence,
+      sourceText: source, span: { start: baseOffset, end: baseOffset + source.length } });
+    expect(frames[0].polarity).toBeUndefined();
+    expect(frames[0].args[0]).toMatchObject({ role: AdviceArgumentRole.Container, text: "bottle",
+      coding: { system: "http://snomed.info/sct", code: "68276009" } });
+  });
+
+  it("keeps provider selection local while retaining ordinary negation and detected Thai", () => {
+    registerActionProvider();
+    expect(parseInstructionActions("qshake bottle", 0, { locale: "en" })).toEqual([]);
+    expect(parseInstructionActions("Do not shake bottle", 0, { locale }))
+      .toMatchObject([{ predicate: { lemma: "shake" }, polarity: "negate" }]);
+    const thai = "ห้ามเคี้ยวแคปซูล";
+    expect(parseInstructionActions(thai, 0, { locale }))
+      .toMatchObject([{ predicate: { lemma: "chew" }, polarity: "negate", sourceText: thai }]);
+  });
+});
+
+describe("inherited header and registered advice prefixes", () => {
+  it.each([false, true])("retains inherited header translations with exact label precedence=%s", exact => {
+    const translation = (lang: string, text: string) => ({
+      url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
+        { url: "lang", valueCode: lang }, { url: "content", valueString: text }
+      ]
+    });
+    const input: FhirR6DosageInstruction = { renderedInstruction: "Base clinician instructions.",
+      _renderedInstruction: { extension: [
+        translation("th", "คำแนะนำของแพทย์"),
+        ...(exact ? [translation("clinic-label", "Selected clinic instructions.")] : [])
+      ] }, step: [] };
+    const before = JSON.stringify(input), options = { i18n: { locale: "clinic-label", inherit: "th" } };
+    const expected = exact ? "Selected clinic instructions." : "คำแนะนำของแพทย์";
+    expect(fromFhir(input, options).longText).toContain(expected);
+    expect(formatCanonicalCourse(importCanonicalCourse(input), "long", options)).toContain(expected);
+    expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext._renderedInstruction).toEqual(input._renderedInstruction);
+    expect(JSON.stringify(input)).toBe(before);
+  });
+
+  it("uses provider canonical prefix facts while retaining actual action spans", () => {
+    const original = getMedicationLexerLocalePack("en")!;
+    const input = "kindlyx do not crush or chew", offset = 11;
+    try {
+      registerMedicationLexerLocalePack({ ...original, apply(tokens, source) {
+        return original.apply(tokens, source).map(token => token.lower === "kindlyx"
+          ? { ...token, canonical: "please" } : token);
+      } });
+      const rows = parseAdditionalInstructions(input, { start: offset, end: offset + input.length });
+      expect(rows.flatMap(row => row.frames).map(frame => frame.predicate.lemma)).toEqual(["crush", "chew"]);
+      for (const frame of rows.flatMap(row => row.frames)) {
+        expect(frame.polarity).toBe("negate");
+        expect(input.slice(frame.span.start - offset, frame.span.end - offset)).toBe(frame.sourceText);
+      }
+      expect(rows[0].frames[0].span.start).toBe(offset + "kindlyx ".length);
+      for (const source of ["please do not crush or chew", "do not crush or chew"])
+        expect(parseAdditionalInstructions(source, { start: 0, end: source.length })
+          .flatMap(row => row.frames).map(frame => frame.predicate.lemma)).toEqual(["crush", "chew"]);
+    } finally { registerMedicationLexerLocalePack(original); }
+  });
+});
+
+describe("registered modal advice wording authority", () => {
+  it.each([
+    { prefix: "Cannot", modality: "can" }, { prefix: "Couldn't", modality: "could" }
+  ])("keeps the provider complete advice realization beside $prefix", ({ prefix, modality }) => {
+    const parsed = parseSig("Take 1 tablet daily. " + prefix + " crush the tablet.");
+    const input = JSON.parse(JSON.stringify(parsed.fhirNext));
+    const before = JSON.stringify(input), original = getAdviceLocaleAdapter("th");
+    let calls = 0;
+    try {
+      registerAdviceLocaleAdapter({ ...original, realize(context) {
+        if (context.frame.modality === modality) {
+          calls++;
+          return "คำแนะนำตามคลินิก";
+        }
+        return original.realize(context);
+      } });
+      const display = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(display).toContain("คำแนะนำตามคลินิก");
+      expect(display.split("คำแนะนำตามคลินิก")).toHaveLength(2);
+      expect(display).not.toContain("ไม่สามารถบด");
+      expect(calls).toBeGreaterThan(0);
+      expect(JSON.stringify(input)).toBe(before);
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
 });

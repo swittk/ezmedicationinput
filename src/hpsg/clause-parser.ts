@@ -1,3 +1,5 @@
+import { medicationConditionLexicalFeatures } from "../medication-condition";
+import { inferMedicationLocale } from "../locale-detection";
 import { parseHpsgChart } from "./chart";
 import { projectHpsgSignToState } from "./projection";
 import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign } from "./signature";
@@ -36,12 +38,12 @@ import {
 import {
   calendarExclusionLexicalRule,
   weekdayComplementReferenceLexicalRule,
-  containsCalendarExclusionCue,
+  containsCalendarExclusionSourceCue,
   conditionLexicalRule,
   getConditionFeatures,
   medicationGuardLexicalRule
 } from "./rules/condition-rules";
-import { sourceRangeAttachmentClass } from "./procedural-context";
+import { resolveOpaquePrnNominals, sourceRangeAttachmentClass } from "./procedural-context";
 import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
 import {
   connectorLexicalRule,
@@ -57,47 +59,65 @@ import {
 import { HpsgClauseContext } from "./rule-context";
 import { CALENDAR_COMPLEMENT_DAY_MODIFIERS } from "./lexical-classes";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
+import type { TextRange } from "../types";
 
 function withScopeRequirements(
-  rule: HpsgLexicalRule<HpsgClauseContext>
+  rule: HpsgLexicalRule<HpsgClauseContext>,
+  opaqueSpans?: readonly TextRange[]
 ): HpsgLexicalRule<HpsgClauseContext> {
   return {
     id: rule.id,
     type: rule.type,
     match(context, start) {
       const conditions = getConditionFeatures(context);
-      return rule.match(context, start).map((sign) => {
+      const signs = rule.match(context, start);
+      if (!signs.length) return signs;
+      const admitted = opaqueSpans?.length ? signs.filter(sign => !sign.tokens.some(token =>
+        opaqueSpans.some(span => span.start < token.sourceEnd && token.sourceStart < span.end))) : signs;
+      return admitted.map((sign) => {
         if (!sign.tokens.length || sign.type === "conditional-sign") return sign;
-        const sourceStart = Math.min(...sign.tokens.map((item) => item.sourceStart));
-        const sourceEnd = Math.max(...sign.tokens.map((item) => item.sourceEnd));
-        const requirements = conditions.filter((condition) =>
-          sourceStart >= condition.targetStart && sourceEnd <= condition.targetEnd
-        );
+        let sourceStart = Infinity, sourceEnd = -Infinity;
+        for (const token of sign.tokens) {
+          sourceStart = Math.min(sourceStart, token.sourceStart);
+          sourceEnd = Math.max(sourceEnd, token.sourceEnd);
+        }
         const existing = sign.synsem.nonlocal?.scopeRequirements ?? [];
-        const merged = [...existing];
-        for (const requirement of requirements) {
+        let merged = existing;
+        for (const requirement of conditions) {
+          if (!(sourceStart >= requirement.targetStart && sourceEnd <= requirement.targetEnd)) continue;
           if (!merged.some((candidate) =>
             candidate.sourceStart === requirement.sourceStart &&
             candidate.sourceEnd === requirement.sourceEnd &&
             candidate.targetStart === requirement.targetStart &&
             candidate.targetEnd === requirement.targetEnd
-          )) merged.push(requirement);
+          )) {
+            if (merged === existing) merged = [...existing];
+            merged.push(requirement);
+          }
         }
-        const attachmentClass = sourceRangeAttachmentClass(context, sourceStart, sourceEnd);
-        const synsem = {
-          ...sign.synsem,
-          head: {
-            ...sign.synsem.head,
-            route: sign.synsem.head.route ? { ...sign.synsem.head.route, attachmentClass } : undefined,
-            dose: sign.synsem.head.dose ? { ...sign.synsem.head.dose, attachmentClass } : undefined,
-            schedule: sign.synsem.head.schedule ? { ...sign.synsem.head.schedule, attachmentClass } : undefined
-          },
-          valence: {
-            ...sign.synsem.valence,
-            site: sign.synsem.valence.site ? { ...sign.synsem.valence.site, attachmentClass } : undefined
-          },
-          nonlocal: { ...sign.synsem.nonlocal, scopeRequirements: merged }
-        };
+        const attachmentClass = sourceRangeAttachmentClass(
+          context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site ||
+            sign.synsem.head.schedule?.maxDosePerPeriod?.length ||
+            sign.synsem.head.schedule?.maxDosePerAdministration?.length || sign.synsem.head.schedule?.occurrenceCap ||
+            sign.synsem.head.schedule?.countMax !== undefined),
+          sign.synsem.head.schedule?.phaseStartReference === "treatment-day-start", Boolean(sign.synsem.head.schedule));
+        if (sign.synsem.head.schedule && attachmentClass === "administration" && sign.tokens.length > 1) {
+          const owned = context.clinicalCache.scheduleTokenIndices ??= new Set<number>();
+          for (const token of sign.tokens) owned.add(token.index);
+        }
+        // These are plain immutable feature records. Native shallow copies
+        // retain every field without per-property descriptor construction.
+        const head = Object.assign({}, sign.synsem.head);
+        head.route = head.route ? Object.assign({}, head.route, { attachmentClass }) : undefined;
+        head.dose = head.dose ? Object.assign({}, head.dose, { attachmentClass }) : undefined;
+        head.schedule = head.schedule ? Object.assign({}, head.schedule, { attachmentClass }) : undefined;
+        const valence = Object.assign({}, sign.synsem.valence);
+        valence.site = valence.site ? Object.assign({}, valence.site, { attachmentClass }) : undefined;
+        const synsem = Object.assign({}, sign.synsem, {
+          head,
+          valence,
+          nonlocal: Object.assign({}, sign.synsem.nonlocal, { scopeRequirements: merged })
+        });
         // Lexical constructions may already contain a typed phrase. Rebind
         // its SYNSEM while retaining its daughters; rebuilding it as a bare
         // word would erase the grammatical derivation and headed constraints.
@@ -107,77 +127,102 @@ function withScopeRequirements(
           ? combineSignFeatureStructures(left, right, sign.type,
             sign.construction?.headSide, synsem)!
           : signFeatureStructure(sign.type, synsem);
-        return { ...sign, synsem, fs };
+        return Object.assign({}, sign, { synsem, fs });
       });
     }
   };
 }
 
+// Rule definitions contain no clause state. Each invocation receives its own
+// context, so ordinary chart probes can share their immutable grammar inventory.
+const CONDITION_RULE = conditionLexicalRule();
+const MEDICATION_GUARD_RULE = medicationGuardLexicalRule();
+const CALENDAR_EXCLUSION_RULE = calendarExclusionLexicalRule();
+const WEEKDAY_COMPLEMENT_RULE = weekdayComplementReferenceLexicalRule();
+const SCOPED_WEEKDAY_COMPLEMENT_RULE = withScopeRequirements(WEEKDAY_COMPLEMENT_RULE);
+const PROCEDURAL_RULE = proceduralActionLexicalRule();
+const LEXICAL_RULES = [
+  directiveMarkerLexicalRule(),
+  phaseAdjustmentLexicalRule(),
+  methodLexicalRule(),
+  routeLexicalRule(),
+  productLexicalRule(),
+  clinicalQuantityLexicalRule(),
+  maximumDosePerPeriodRule(),
+  multiplicativeDoseFrequencyRule(),
+  perTargetCountDoseRule(),
+  doseLexicalRule(),
+  cycleScheduleRule(),
+  calendarDateListRule(),
+  openEndedScheduleRule(),
+  compactIntervalRule(),
+  separatedIntervalRule(),
+  cadenceFirstImplicitSingleDoseRule(),
+  cadenceFirstFrequencyRule(),
+  separatedFrequencyRangeRule(),
+  singleOccurrencePhraseRule(),
+  countFrequencyRule(),
+  alternateEventCadenceRule(),
+  quantityFirstActivityTimingRule(),
+  quantityFirstEventOffsetRule(),
+  eventOffsetRule(),
+  eventTimingPhraseRule(),
+  monthlyDayOfMonthLexicalRule(),
+  dayRangeLexicalRule(),
+  timingLexicalRule(),
+  countAndDurationRule(),
+  timeOfDayRule(),
+  symptomAdjustmentLexicalRule(),
+  symptomOnsetPrnRule(),
+  prnLexicalRule(),
+  PROCEDURAL_RULE,
+  workflowLexicalRule(),
+  instructionLexicalRule(),
+  siteLexicalRule(),
+  bareSiteLexicalRule(),
+  fillerLexicalRule(),
+  connectorLexicalRule()
+];
+const SCOPED_LEXICAL_RULES = LEXICAL_RULES.map(rule => withScopeRequirements(rule));
+const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [{
+  id: "hpsg.phrase.unify-adjacent",
+  combine: (context, left, right) =>
+    combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent")
+}];
+const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
+  lexicalRules: [CONDITION_RULE, ...SCOPED_LEXICAL_RULES],
+  phraseRules: PHRASE_RULES
+};
+
 function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext> {
-  const combineRule: HpsgPhraseRule<HpsgClauseContext> = {
-    id: "hpsg.phrase.unify-adjacent",
-    combine: (_context, left, right) =>
-      combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent")
-  };
   // Only install clinical-adjunct constructions when lexical surface cues
   // occur. Ordinary BID/eye/route SIGs pay no extra sign/chart cost.
   const source = context.state.input;
-  const hasMedicationGuardLead =
-    /\b(?:only\s+if|unless|if)\b|เฉพาะ(?:เมื่อ|หาก)|เว้นแต่|ยกเว้น\s*กรณี|หาก|ถ้า|เมื่อ/iu.test(source);
-  const hasCalendarExclusion = containsCalendarExclusionCue(source);
+  const locale = context.options?.locale ?? inferMedicationLocale(source);
+  // One effective source provider owns installation, token admission and
+  // full-source readers. The caller's options object remains unchanged.
+  if (!context.options?.locale) context.options = { ...context.options, locale };
+  const hasMedicationGuardLead = medicationConditionLexicalFeatures(locale).sourceCue.test(source);
+  const hasCalendarExclusion = containsCalendarExclusionSourceCue(source, locale);
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
-  return {
-    lexicalRules: [
-      conditionLexicalRule(),
-      ...(hasMedicationGuardLead ? [medicationGuardLexicalRule()] : []),
-      ...(hasCalendarExclusion ? [calendarExclusionLexicalRule()] : []),
-      ...[
-      ...(hasWeekdayComplement ? [weekdayComplementReferenceLexicalRule()] : []),
-      directiveMarkerLexicalRule(),
-      phaseAdjustmentLexicalRule(),
-      methodLexicalRule(),
-      routeLexicalRule(),
-      productLexicalRule(),
-      clinicalQuantityLexicalRule(),
-      maximumDosePerPeriodRule(),
-      multiplicativeDoseFrequencyRule(),
-      perTargetCountDoseRule(),
-      doseLexicalRule(),
-      cycleScheduleRule(),
-      calendarDateListRule(),
-      openEndedScheduleRule(),
-      compactIntervalRule(),
-      separatedIntervalRule(),
-      cadenceFirstImplicitSingleDoseRule(),
-      cadenceFirstFrequencyRule(),
-      separatedFrequencyRangeRule(),
-      singleOccurrencePhraseRule(),
-      countFrequencyRule(),
-      alternateEventCadenceRule(),
-      quantityFirstActivityTimingRule(),
-      quantityFirstEventOffsetRule(),
-      eventOffsetRule(),
-      eventTimingPhraseRule(),
-      monthlyDayOfMonthLexicalRule(),
-      dayRangeLexicalRule(),
-      timingLexicalRule(),
-      countAndDurationRule(),
-      timeOfDayRule(),
-      symptomAdjustmentLexicalRule(),
-      symptomOnsetPrnRule(),
-      prnLexicalRule(),
-      proceduralActionLexicalRule(),
-      workflowLexicalRule(),
-      instructionLexicalRule(),
-      siteLexicalRule(),
-      bareSiteLexicalRule(),
-      fillerLexicalRule(),
-      connectorLexicalRule()
-      ].map(withScopeRequirements)
-    ],
-    phraseRules: [combineRule]
-  };
+  const opaqueSpans = resolveOpaquePrnNominals(context).frontedConditionSpans;
+  if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement && !opaqueSpans?.length)
+    return BASE_GRAMMAR;
+
+  const lexicalRules = [CONDITION_RULE];
+  if (hasMedicationGuardLead) lexicalRules.push(MEDICATION_GUARD_RULE);
+  if (hasCalendarExclusion) lexicalRules.push(CALENDAR_EXCLUSION_RULE);
+  if (hasWeekdayComplement) lexicalRules.push(opaqueSpans?.length
+    ? withScopeRequirements(WEEKDAY_COMPLEMENT_RULE, opaqueSpans)
+    : SCOPED_WEEKDAY_COMPLEMENT_RULE);
+  for (let index = 0; index < LEXICAL_RULES.length; index++) {
+    const rule = LEXICAL_RULES[index];
+    lexicalRules.push(opaqueSpans?.length && rule !== PROCEDURAL_RULE
+      ? withScopeRequirements(rule, opaqueSpans)
+      : SCOPED_LEXICAL_RULES[index]);
+  }
+  return { lexicalRules, phraseRules: PHRASE_RULES };
 }
 
 function hasUsefulAnalysis(sign: HpsgSign | undefined): sign is HpsgSign {

@@ -12,6 +12,10 @@
       "localeLexemes": {
         "th": [
           {
+            "surface": "ร่วมกับ",
+            "canonical": "with"
+          },
+          {
             "surface": "พร้อม",
             "canonical": "with"
           },
@@ -56,12 +60,30 @@
           {
             "surface": "โดยไม่",
             "canonical": "without"
+          },
+          {
+            "surface": "โดยไม่มี",
+            "canonical": "without"
+          },
+          {
+            "surface": "ไม่พร้อม",
+            "canonical": "without"
+          },
+          {
+            "surface": "โดยไม่พร้อม",
+            "canonical": "without"
           }
         ]
       },
       "realization": {
         "en": "without",
         "th": "โดยไม่"
+      },
+      "realizationProfiles": {
+        "complement": {
+          "en": "without",
+          "th": "โดยไม่มี"
+        }
       },
       "semanticClass": "accompaniment",
       "grammar": {
@@ -79,6 +101,9 @@
         "before"
       ],
       "localeLexemes": {
+        "en": [
+          { "surface": "prior to", "canonical": "before" }
+        ],
         "th": [
           {
             "surface": "ก่อน",
@@ -119,6 +144,11 @@
         "th": [
           {
             "surface": "หลัง",
+            "canonical": "after",
+            "splitPrefix": true
+          },
+          {
+            "surface": "หลังจาก",
             "canonical": "after",
             "splitPrefix": true
           }
@@ -276,6 +306,23 @@
       }
     },
     {
+      "relation": "within",
+      "actionSurfaces": ["within"],
+      "adviceSurfaces": ["within"],
+      "localeLexemes": {
+        "th": [
+          { "surface": "ภายใน", "canonical": "within", "splitPrefix": true }
+        ]
+      },
+      "realization": { "en": "within", "th": "ภายใน" },
+      "semanticClass": "temporal",
+      "grammar": {
+        "includeDuration": true,
+        "durationComplement": true,
+        "roundtripRichRelation": true
+      }
+    },
+    {
       "relation": "for",
       "coding": {"system": "http://snomed.info/sct", "code": "86495002", "display": "For"},
       "actionSurfaces": [
@@ -321,7 +368,8 @@
       "relation": "in",
       "coding": {"system": "http://snomed.info/sct", "code": "18720000", "display": "In"},
       "actionSurfaces": [
-        "in"
+        "in",
+        "within"
       ],
       "adviceSurfaces": [
         "in"

@@ -1,6 +1,10 @@
+import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
+import { equalStructuredValues } from "../stable-structure";
+import { inferMedicationLocale } from "../locale-detection";
 import { lexInput } from '../lexer/lex';
-import { matchCalendarExclusion } from '../hpsg/rules/condition-rules';
-import { parseMedicationGuard } from '../hpsg/constructions';
+import { actionArgumentSpan, calendarExclusionSourceCue, matchCalendarExclusion } from '../hpsg/rules/condition-rules';
+import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from '../medication-condition';
+import { parseMedicationGuards } from '../hpsg/constructions';
 import { findMedicationDateListSpans } from '../date-interpretation';
 import {
   annotateLexTokens,
@@ -9,33 +13,38 @@ import {
   hasSiteMeaningCandidate,
   hasTimingAbbreviationMeaning
 } from '../lexer/meaning';
-import { LexKind } from '../lexer/token-types';
+import { LexKind, type LexToken } from '../lexer/token-types';
 import { EVENT_TIMING_TOKENS } from '../maps';
-import { parseClockToken } from '../hpsg/rule-context';
+import { maximumCountLeadAt, maximumDosePerPeriodAt, medicationAmountAt, parseClockToken } from '../hpsg/rule-context';
 import { explicitDoseLexicalEnd, phaseAdjustmentAt } from '../hpsg/rules/core-rules';
+import { unownedDoseLexicalEnd, isPreparedMedicationUse } from '../hpsg/procedural-context';
 import {
-  ordinalWeekStageSequence, followingCourseDurationHeaderAt,
-  treatmentRelativePeriodStartAt, recognizeCycles
+  ordinalWeekStageSequence, followingCourseDurationHeaderAt, eventOffsetQuantityAt,
+  treatmentRelativePeriodStartAt, recognizeCycles, maximumOccurrenceAt
 } from '../hpsg/rules/timing-rules';
 import { normalizeUnit } from '../unit-lexicon';
-import { FREQUENCY_SIMPLE_WORDS, mapFrequencyAdverb } from '../hpsg/timing-lexicon';
+import { FREQUENCY_SIMPLE_WORDS, mapFrequencyAdverb, mapIntervalUnit } from '../hpsg/timing-lexicon';
 import { ACTION_DISCOURSE_CONNECTORS, ACTION_COORDINATION_CONNECTORS, ACTION_SEQUENCE_MARKERS, CLAUSE_LEAD_WORDS,
-  DOSE_ADDITIVE_QUANTITY_CONNECTORS, DOSE_FRACTION_ARTICLES,
+  DOSE_ADDITIVE_QUANTITY_CONNECTORS, DOSE_FRACTION_ARTICLES, MEAL_RELATION_BY_TOKEN,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS,
-  HARD_SEGMENT_BOUNDARY_TOKENS, sequenceConnectorEnd,
-  TREATMENT_PERIOD_START_LEADS,
+  HARD_SEGMENT_BOUNDARY_TOKENS, RANGE_CONNECTORS, isClockListSeparator, sequenceConnectorEnd,
+  TREATMENT_PERIOD_START_LEADS, RELATIVE_INTERVAL_TRAILING_RELATIONS,
   LATERAL_MODIFIER_WORDS, SITE_ANCHORS, SITE_MULTIPLICITY_WORDS,
   coordinationConnectorKind } from '../hpsg/lexical-classes';
-import { AdviceForce, EventTiming, type ParseOptions, type AdviceFrame } from '../types';
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, EventTiming, type ParseOptions, type AdviceFrame, type MedicationCondition } from '../types';
 import type { ParserState, Token } from '../parser-state';
 import { buildCustomSiteHints, parseClauseState, findUnparsedTokenGroups } from '../parser';
 import type { HpsgSigSegment } from '../hpsg/segmenter';
 import type { BoundaryPlan, BoundarySite, CoordinationConnectorKind, PlannerOptions, PlannerMetrics, PlanningInput, Proposal, ProbeSummary, Range, StructuralClaim } from '../hpsg/signature';
-import { parseInstructionActions } from '../instruction-graph';
-import { resolveMedicationInstructionAction } from '../instruction-action-terminology';
-import { resolveActionRelationSurface } from '../relation-terminology';
+import { frameActionDefinition, isMedicationAdministrationAdvice, instructionGraphPreparationOwnsDose,
+  isSupplementalHydrationInstruction } from '../instruction-graph';
+import { primaryDoseAmountOwner, amountSharesMeasuredAccompaniment } from '../instruction-graph-ownership';
+import { getMedicationInstructionAction, resolveMedicationInstructionAction, isMedicationWithholdingHeadCandidate,
+  isRepeatedAdministrationAction, resolveMedicationInstructionActionForMethod } from '../instruction-action-terminology';
+import { isFirstAdministrationReference } from '../instruction-concept-terminology';
+import { relationHasGrammarFeature, resolveActionRelationSurface } from '../relation-terminology';
 import { parseAdditionalInstructions } from '../advice';
-import { grammaticalProposals, arbitrate, hasAdministrationAdjunct } from './grammar';
+import { grammaticalProposals, arbitrate, hasAdministrationAdjunct, canReceivePostposedOnset, hasContinuingRelativePhase } from './grammar';
 import type { RejectedConstruction } from './grammar';
 
 /** Use the existing locale normalizer; grammar never maintains Thai connector spellings. */
@@ -44,9 +53,10 @@ function lexeme(token: Token | undefined): string {
 }
 
 /** Recognize typed clock atoms, including a numeral followed by a shared meridiem token. */
-function clockEnd(tokens: Token[], index: number): number | undefined {
+function clockEnd(tokens: Token[], index: number, options?: ParseOptions): number | undefined {
   const parsed = parseClockToken(tokens[index], tokens[index + 1]);
-  return parsed ? index + parsed.tokens.length : undefined;
+  return parsed && !medicationAmountAt({ tokens, options }, index)
+    ? index + parsed.tokens.length : undefined;
 }
 
 function listConnector(token: Token | undefined): boolean {
@@ -79,13 +89,13 @@ function recognizeStructures(context: PlanningInput): StructuralClaim[] {
   // List constructions compose typed atoms and canonical coordinators, not medication phrases.
   for (const kind of ['clock-list', 'weekday-list'] as const) {
     const atomEnd = (index: number): number | undefined => kind === 'clock-list'
-      ? clockEnd(tokens, index)
+      ? clockEnd(tokens, index, options)
       : getDayOfWeekMeaning(tokens[index])?.length ? index + 1 : undefined;
     for (let start = 0; start < tokens.length; start++) {
       let end = atomEnd(start);
       if (end === undefined) continue;
       let members = 1;
-      while (listConnector(tokens[end])) {
+      while (listConnector(tokens[end]) || kind === 'clock-list' && isClockListSeparator(lexeme(tokens[end]))) {
         let next = end + 1;
         if (tokens[end]?.original === ',' && ACTION_COORDINATION_CONNECTORS.has(lexeme(tokens[next]))) next++;
         const after = atomEnd(next);
@@ -98,8 +108,14 @@ function recognizeStructures(context: PlanningInput): StructuralClaim[] {
       }
     }
   }
-  for (const token of tokens) {
-    if (token.kind === LexKind.NumberRange ||
+  const quantityContext = { tokens, options };
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    const amount = medicationAmountAt(quantityContext, index);
+    if (amount) {
+      add('numeric-quantity', token.sourceStart, tokens[amount.end - 1].sourceEnd, 'hpsg.medicationAmount');
+      index = amount.end - 1;
+    } else if (token.kind === LexKind.NumberRange ||
         token.kind === LexKind.Number && (token.sourceText ?? token.original).includes('/')) {
       add('numeric-quantity', token.sourceStart, token.sourceEnd, 'lexInput.numeric-span');
     }
@@ -141,10 +157,17 @@ function connectorKind(token: Token | undefined): 'coordination' | 'sequence' | 
   const text = lexeme(token);
   return ACTION_SEQUENCE_MARKERS.has(text) ? 'sequence' : ACTION_COORDINATION_CONNECTORS.has(text) ? 'coordination' : undefined;
 }
+/** Consume an already registered two-word coordinator as one source seam. */
+function coordinationAt(tokens: Token[], start: number): { end: number; kind: CoordinationConnectorKind } {
+  const first = lexeme(tokens[start]), following = lexeme(tokens[start + 1]);
+  const paired = following ? coordinationConnectorKind(`${first} ${following}`) : 'unknown';
+  return paired !== 'unknown' ? { end: start + 2, kind: paired }
+    : { end: start + 1, kind: coordinationConnectorKind(first) };
+}
 function semanticConnectorKind(site: BoundarySite): CoordinationConnectorKind {
   return site.kind === 'alternative'
     ? 'disjunction'
-    : site.kind === 'coordination' ? coordinationConnectorKind(site.surface) : 'unknown';
+    : site.kind === 'coordination' ? site.connectorKind ?? coordinationConnectorKind(site.surface) : 'unknown';
 }
 function isHard(token: Token): boolean {
   return HARD_SEGMENT_BOUNDARY_TOKENS.has(token.original.trim().toLowerCase()) || token.original === '\n' || token.original === '\r';
@@ -168,8 +191,15 @@ function possibleAdditiveDoseSeam(tokens: Token[], site: BoundarySite): boolean 
 /** Lexical seams are candidates, never decisions. Owned structures can veto every seam kind. */
 function candidateSites(input: string, tokens: Token[], options?: ParseOptions): BoundarySite[] {
   const sites: BoundarySite[] = [];
+  const maximumContext = { tokens, options };
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
+    // The existing maximum constituent owns its qualifier, amount and period.
+    // Its internal numerals cannot introduce independent administrations.
+    const maximumHead = maximumCountLeadAt(maximumContext, i);
+    const maximum = maximumHead && (maximumDosePerPeriodAt(maximumContext, i, maximumHead) ??
+      maximumOccurrenceAt(maximumContext, i, maximumHead));
+    if (maximum) { i = maximum.headStart + maximum.tokens.length - 1; continue; }
     // A typed phase-adjustment predicate supplies a candidate boundary;
     // its complete dosage daughter is still checked by the boundary grammar.
     // This includes ADD, replacements and resumed treatment, not only THEN.
@@ -239,26 +269,43 @@ function candidateSites(input: string, tokens: Token[], options?: ParseOptions):
     }
     let kind = connectorKind(token);
     const followingConnector = connectorKind(tokens[i + 1]);
-    // A strong punctuation mark followed by an explicit sequencing head is
-    // one source relation, just as ", then" is. Never let a preliminary
-    // independent-punctuation decision consume the THEN construction.
+    // Punctuation and its explicit connector form one source relation.
+    // The selected connector owns conjunction, disjunction or sequence;
+    // a preliminary punctuation split must not discard that meaning.
     if (followingConnector && (token.original === ',' ||
-        ((token.original === ';' || token.original === '.') &&
-          followingConnector === 'sequence'))) {
-      const end = tokens[i + 1].sourceEnd;
-      sites.push({ start: token.sourceStart, end, tokenIndex: i, lastTokenIndex: i + 1, rightIndex: i + 2,
-        kind: followingConnector, surface: input.slice(token.sourceStart, end) });
-      i++; continue;
+        token.original === ';' || token.original === '.')) {
+      const coordination = followingConnector === 'coordination' ? coordinationAt(tokens, i + 1) : undefined;
+      const rightIndex = coordination?.end ?? i + 2;
+      const end = tokens[rightIndex - 1].sourceEnd;
+      sites.push({ start: token.sourceStart, end, tokenIndex: i, lastTokenIndex: rightIndex - 1, rightIndex,
+        kind: followingConnector, connectorKind: coordination?.kind, surface: input.slice(token.sourceStart, end) });
+      i = rightIndex - 1; continue;
     }
     const punctuation = token.original === '.' || token.original === ';' || token.original === '!' || token.original === '?';
-    const slash = token.original === '/' && !(tokens[i - 1]?.kind === LexKind.Number && tokens[i + 1]?.kind === LexKind.Number);
+    // Lexical fractions already own their slash. Remaining separators are
+    // candidates; the shared quantity constituent below owns true denominators.
+    const slash = token.original === '/';
     const adjacent = i > 0 && explicitDoseLexicalEnd(tokens, i, options) !== undefined;
+    const previous = tokens[i - 1];
+    // A clock followed by a new complete amount keeps the original connector
+    // outside both daughters. Whole quantity-range claims still veto this seam.
+    if (adjacent && previous?.original.length === 1 && RANGE_CONNECTORS.has(lexeme(previous)) &&
+        (clockEnd(tokens, i - 2, options) === i - 1 || clockEnd(tokens, i - 3, options) === i - 1)) {
+      sites.push({ start: previous.sourceStart, end: previous.sourceEnd,
+        tokenIndex: i - 1, lastTokenIndex: i - 1, rightIndex: i,
+        kind: 'adjacent-dose', surface: previous.original });
+      continue;
+    }
     const boundaryKind = kind ?? (token.original === ',' ? 'comma' : isHard(token) ? 'hard' : slash ? 'slash' :
       punctuation ? 'punctuation' : adjacent ? 'adjacent-dose' : undefined);
     if (!boundaryKind) continue;
-    const end = boundaryKind === 'adjacent-dose' ? token.sourceStart : token.sourceEnd;
-    sites.push({ start: token.sourceStart, end, tokenIndex: i, lastTokenIndex: i,
-      rightIndex: boundaryKind === 'adjacent-dose' ? i : i + 1, kind: boundaryKind, surface: input.slice(token.sourceStart, end) });
+    const coordination = boundaryKind === 'coordination' ? coordinationAt(tokens, i) : undefined;
+    const rightIndex = coordination?.end ?? (boundaryKind === 'adjacent-dose' ? i : i + 1);
+    const lastTokenIndex = boundaryKind === 'coordination' ? rightIndex - 1 : i;
+    const end = boundaryKind === 'adjacent-dose' ? token.sourceStart : tokens[lastTokenIndex].sourceEnd;
+    sites.push({ start: token.sourceStart, end, tokenIndex: i, lastTokenIndex,
+      rightIndex, kind: boundaryKind, connectorKind: coordination?.kind, surface: input.slice(token.sourceStart, end) });
+    i = lastTokenIndex;
   }
   return sites;
 }
@@ -308,15 +355,15 @@ function withOrdinalWeekStageBoundaries(
     );
 }
 
-function medicationGuardWithMultipleDoseCandidates(
+function medicationGuardsWithMultipleDoseCandidates(
   sites: readonly BoundarySite[],
-  guardForInput: () => ReturnType<typeof parseMedicationGuard>
+  guardsForInput: () => ReturnType<typeof parseMedicationGuards>
 ) {
   let doseCandidates = 0;
   for (const site of sites) {
     if (site.kind !== 'adjacent-dose') continue;
     doseCandidates += 1;
-    if (doseCandidates > 1) return guardForInput();
+    if (doseCandidates > 1) return guardsForInput();
   }
   return undefined;
 }
@@ -327,7 +374,9 @@ function withAlternativeBoundary(
   input: string,
   tokens: readonly Token[],
   sites: readonly BoundarySite[],
-  alternative: Range
+  alternative: Range,
+  condition: MedicationCondition,
+  dayConstant: boolean
 ): BoundarySite[] {
   const tokenIndex = tokens.findIndex(token => token.sourceEnd > alternative.start);
   const rightIndex = tokens.findIndex(token => token.sourceStart >= alternative.end);
@@ -341,6 +390,8 @@ function withAlternativeBoundary(
     lastTokenIndex: Math.max(tokenIndex, rightIndex - 1),
     rightIndex,
     kind: 'alternative',
+    complementCondition: condition.kind === 'not' ? condition.condition : { kind: 'not', condition },
+    ...(dayConstant ? { complementDayConstant: true } : {}),
     surface: input.slice(alternative.start, alternative.end)
   });
   return next.sort((left, right) =>
@@ -369,9 +420,10 @@ class EvidenceContext {
   /** Reuse completed HPSG probes when their entire input is the final segment.
    * The caller may take a state only once, after boundary planning finishes. */
   private readonly parsedStates = new Map<string, ParserState>();
-  private readonly actionCache = new Map<string, AdviceFrame[]>();
-  private allActions?: AdviceFrame[];
-  constructor(readonly input: string, readonly tokens: Token[], readonly options: ParseOptions | undefined,
+  private readonly actionCache = new Map<string, InstructionActionProgram>();
+  private allActions?: InstructionActionProgram;
+  constructor(readonly input: string, private readonly rawTokens: LexToken[],
+    readonly tokens: Token[], readonly options: ParseOptions | undefined,
     readonly metrics: PlannerMetrics, readonly cacheEnabled: boolean,
     private readonly customSiteHints?: Set<string>) {}
 
@@ -381,15 +433,16 @@ class EvidenceContext {
     const key = `${start}:${end}`;
     const cached = this.cacheEnabled ? this.cache.get(key) : undefined;
     if (cached) { this.metrics.probeCacheHits++; return cached; }
+    const probeSource = this.input.slice(start, end);
     const state = parseClauseState(
-      this.input.slice(start, end), this.options, this.customSiteHints
+      probeSource, this.options, this.customSiteHints, this.zeroBasedActionProgram(key, start, probeSource),
+      this.fullSourceTokens(start, end)
     );
     if (this.cacheEnabled) this.parsedStates.set(key, state);
     this.metrics.clauseProbes++; this.metrics.probedTokens += state.tokens.length;
     const c = state.primaryClause, s = c.schedule;
     const directTarget = c.site?.text?.trim().toLowerCase().replace(/\s+/gu, ' ') ||
       (c.site?.coding?.code ? 'code:' + c.site.coding.code : undefined);
-    const probeSource = this.input.slice(start, end);
     const leftoverGroups = findUnparsedTokenGroups(state);
     // The HPSG probe runs before the calendar-bound resolver. Valid date
     // ranges can appear as leftover lexical tokens at this point, even
@@ -427,9 +480,9 @@ class EvidenceContext {
       method: Boolean(c.method?.coding?.code || c.method?.text),
       hasSchedule: Boolean(s && (s.frequency !== undefined || s.frequencyMax !== undefined || s.period !== undefined ||
         s.periodMax !== undefined || s.duration !== undefined || s.durationMax !== undefined || s.boundsStart !== undefined ||
-        s.boundsEnd !== undefined || s.count !== undefined || s.timingCode || s.dayOfWeek?.length || s.when?.length ||
-        s.timeOfDay?.length || s.calendarEvents?.length || s.timingReference !== undefined ||
-        s.administrationOffsetMinutes !== undefined)),
+        s.boundsEnd !== undefined || s.count !== undefined || s.countMax !== undefined || s.timingCode || s.dayOfWeek?.length || s.when?.length ||
+        s.timeOfDay?.length || s.calendarEvents?.length || s.activityTiming?.length || s.timingReference !== undefined ||
+        s.administrationOffsetMinutes !== undefined) || state.relativeAdministrationInterval),
       hasRecurringCadence: Boolean(s && (s.timingCode || s.frequency !== undefined || s.period !== undefined || s.dayOfWeek?.length)),
       hasDates: Boolean(s?.calendarEvents?.length), hasClocks: Boolean(s?.timeOfDay?.length),
       clocks: [...(s?.timeOfDay ?? [])].sort(),
@@ -452,6 +505,7 @@ class EvidenceContext {
           : [])
       ]
     };
+    if (state.relativeAdministrationInterval) summary.relativeAdministrationInterval = state.relativeAdministrationInterval;
     if (this.cacheEnabled) this.cache.set(key, summary);
     return summary;
   }
@@ -459,52 +513,125 @@ class EvidenceContext {
   takeParsedState(start: number, end: number, text: string): ParserState | undefined {
     const key = start + ":" + end;
     const state = this.parsedStates.get(key);
-    if (!state || state.input !== text) return undefined;
-    this.parsedStates.delete(key);
-    return state;
+    if (state && state.input === text) {
+      this.parsedStates.delete(key);
+      return state;
+    }
+    const program = this.zeroBasedActionProgram(key, start, text);
+    const rawTokens = text === this.input ? this.fullSourceTokens(start, end) : undefined;
+    if (rawTokens || (program && text.length === end && this.input.startsWith(text))) {
+      if (program) this.actionCache.delete(key);
+      return parseClauseState(text, this.options, this.customSiteHints, program, rawTokens);
+    }
+    return undefined;
+  }
+
+  private fullSourceTokens(start: number, end: number): LexToken[] | undefined {
+    // Slicing can change both source offsets and lexical segmentation.
+    return this.cacheEnabled && start === 0 && end === this.input.length ? this.rawTokens : undefined;
+  }
+
+  private zeroBasedActionProgram(key: string, start: number, text: string): InstructionActionProgram | undefined {
+    // Planner frames are absolute. Clause frames are local, and the clause
+    // grammar can choose a locale when the caller supplies none.
+    if (start !== 0 || !this.options?.locale) return undefined;
+    const program = this.actionCache.get(key);
+    return program && text === text.trim() ? program : undefined;
   }
 
   actions(start: number, end: number): AdviceFrame[] {
+    return this.actionProgram(start, end).frames;
+  }
+
+  actionProgram(start: number, end: number): InstructionActionProgram {
     const key = `${start}:${end}`;
     const cached = this.cacheEnabled ? this.actionCache.get(key) : undefined;
     if (cached) return cached;
     this.metrics.actionScans++;
     const source = this.input.slice(start, end);
+    const trimmed = source.trim();
     const leadingWhitespace = /^\s*/u.exec(source)?.[0].length ?? 0;
-    const value = parseInstructionActions(source.trim(), start + leadingWhitespace, this.options);
+    const value = parseInstructionActionProgram(trimmed, start + leadingWhitespace, this.options,
+      trimmed === source ? this.fullSourceTokens(start, end) : undefined);
     if (this.cacheEnabled) this.actionCache.set(key, value);
     return value;
   }
 
   /** A procedural relation is established by action frames and terminology, not connector spelling. */
-  proceduralBridge(range: Range): boolean {
-    if (!this.allActions) this.allActions = this.actions(0, this.input.length);
+  proceduralBridge(range: Range, sharedNegativeOnly = false): boolean {
+    if (!this.allActions) this.allActions = this.actionProgram(0, this.input.length);
+    if (this.allActions.opaqueSpans?.some(span => span.start < range.start && range.end < span.end)) return true;
+    const opaqueLeft = !sharedNegativeOnly && this.allActions.opaqueSpans?.find(span =>
+      span.end <= range.end + 1 && Math.max(0, range.start - span.end) <= 2);
+    let precedingAmount = false;
     let left: AdviceFrame | undefined, right: AdviceFrame | undefined;
-    for (const action of this.allActions) {
+    for (const action of this.allActions.frames) {
+      // Full-input prepared-use ownership survives a connector between its
+      // selected Time daughters; a sliced event cannot invent an extra offset.
+      if (action.span.start < range.start && range.end < action.span.end &&
+          action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span && arg.span.end <= range.start) &&
+          action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span && arg.span.start >= range.end) &&
+          isPreparedMedicationUse(this, action, this.allActions)) return true;
+      if (opaqueLeft && action.span.end <= opaqueLeft.start && action.polarity !== AdvicePolarity.Negate &&
+          definitionCanRepresentPrimaryAdministration(frameActionDefinition(action, this.options)) &&
+          action.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity))
+        precedingAmount = true;
       if (action.span.start < range.start && action.span.end <= range.end + 1) {
         if (!left || action.span.end > left.span.end) left = action;
       } else if (action.span.start >= range.end && (!right || action.span.start < right.span.start)) right = action;
     }
-    return Boolean(left && right && resolveMedicationInstructionAction(left.predicate.lemma, this.options)?.procedural &&
-      Math.max(0, range.start - left.span.end) <= 2 && Math.max(0, right.span.start - range.end) <= 2);
+    if (opaqueLeft && !precedingAmount) {
+      for (let index = 0; index < this.tokens.length && this.tokens[index].sourceStart < opaqueLeft.start; index += 1) {
+        const doseEnd = unownedDoseLexicalEnd(this, this.allActions.frames, index);
+        if (doseEnd !== undefined && this.tokens[doseEnd - 1].sourceEnd <= opaqueLeft.start &&
+            !this.allActions.opaqueSpans?.some(span => span.start <= this.tokens[index].sourceStart &&
+              this.tokens[index].sourceStart < span.end)) {
+          precedingAmount = true;
+          break;
+        }
+      }
+    }
+    // The selected opaque instruction has the same local display scope as a
+    // procedural left daughter. It cannot turn a subsequent independently
+    // quantified administration into advice about an earlier dose.
+    if (opaqueLeft && right && Math.max(0, right.span.start - range.end) <= 2 &&
+        (!precedingAmount || !right.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)))
+      return true;
+    if (opaqueLeft && !precedingAmount) {
+      const doseStart = this.tokens.findIndex(token => token.sourceStart >= range.end);
+      if (doseStart >= 0 && this.tokens[doseStart].sourceStart - range.end <= 2 &&
+          unownedDoseLexicalEnd(this, this.allActions.frames, doseStart) !== undefined) return true;
+    }
+    if (!left || Math.max(0, range.start - left.span.end) > 2) return false;
+    const procedural = !sharedNegativeOnly && frameActionDefinition(left, this.options)?.procedural;
+    if (right && Math.max(0, right.span.start - range.end) <= 2) return Boolean(procedural ||
+      left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate &&
+        right.polaritySource === "shared");
+    if (sharedNegativeOnly || !procedural) return false;
+    const doseStart = this.tokens.findIndex(token => token.sourceStart >= range.end);
+    return doseStart >= 0 && this.tokens[doseStart].sourceStart - range.end <= 2 &&
+      unownedDoseLexicalEnd(this, this.allActions.frames, doseStart) !== undefined;
   }
 
   instructionContinuation(index: number, end: number): boolean {
     const lead = this.tokens[index], first = this.tokens[index + 1];
     if (!lead || !first || !CLAUSE_LEAD_WORDS.has(lexeme(lead))) return false;
+    // A complete medication amount owns this head before any advice-frame work.
+    if (medicationAmountAt({ tokens: this.tokens, options: this.options }, index + 1)) return false;
     const start = first.sourceStart;
-    return parseAdditionalInstructions(this.input.slice(start, end).replace(/\s+/g, ' ').trim(), { start, end }, {
+    if (parseAdditionalInstructions(this.input.slice(start, end).replace(/\s+/g, ' ').trim(), { start, end }, {
       defaultPredicate: lexeme(lead), defaultForce: AdviceForce.Instruction, allowFreeTextFallback: false
-    }).some(i => i.coding?.code || i.frames.length);
+    }).some(i => i.coding?.code || i.frames.length)) return true;
+    return this.actions(lead.sourceStart, end).some(frame => frame.span.start === lead.sourceStart &&
+      isMedicationAdministrationAdvice(frame, this.options));
   }
 }
 
 
 const contexts = new WeakMap<BoundaryPlan, EvidenceContext>();
 
-/** Reuse exact completed HPSG probes, but never a partial probe. Carry-forward
- * is applied to the returned state by the same production consumer as a fresh
- * parse, so it does not invalidate an exact segment result. */
+/** Reuse an exact completed HPSG probe or its already selected lexical evidence.
+ * The production consumer applies carry-forward after taking the state. */
 export function takeBoundaryParsedState(
   plan: BoundaryPlan, start: number, end: number, text: string
 ) {
@@ -518,7 +645,8 @@ export function takeBoundaryParsedState(
  * @param experiment Optional diagnostic switches used by the comparison harness.
  */
 export function planBoundaries(input: string, options?: ParseOptions, experiment: PlannerOptions = {}): BoundaryPlan {
-  const tokens = annotateLexTokens(lexInput(input));
+  const rawTokens = lexInput(input, options);
+  const tokens = annotateLexTokens(rawTokens);
   const metrics = { lexicalPasses: 1, dateScans: 1, actionScans: 0, clauseProbes: 0,
     siteCoordinationProbes: 0, probeCacheHits: 0,
     probedTokens: 0, candidates: 0, claimedCandidates: 0 };
@@ -530,39 +658,75 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   const ordinalWeekStageByToken = new Map(
     ordinalWeekStageSequence(tokens).slice(1).map(header => [header.tokenStart, header] as const)
   );
-  // The conditional grammar is the sole producer of ELSE scope. Ask for it
-  // only when the lexical scan already found a plausible multi-clause seam.
-  const hasCoordinationCandidate = sites.some(site => site.kind === 'coordination');
-  // A terminal full stop is a sentence boundary, not an independent dose.
-  // It must not prevent the existing typed ELSE grammar from seeing two
-  // explicit administration candidates.
-  const lastSite = sites[sites.length - 1];
-  const lastDoseSite = lastSite?.kind === 'punctuation' &&
-    !input.slice(lastSite.end).trim()
-    ? sites[sites.length - 2] : lastSite;
-  const hasDoseCandidateEnvelope = sites.length > 1 &&
-    sites[0]?.kind === 'adjacent-dose' &&
-    lastDoseSite?.kind === 'adjacent-dose';
-  let guardEvaluated = false;
-  let guard: ReturnType<typeof parseMedicationGuard>;
-  const guardForInput = () => {
-    if (!guardEvaluated) {
-      guard = parseMedicationGuard(input, tokens);
-      guardEvaluated = true;
-    }
-    return guard;
-  };
-  const clinicalGuard = hasCoordinationCandidate
-    ? guardForInput()
-    : hasDoseCandidateEnvelope ? medicationGuardWithMultipleDoseCandidates(sites, guardForInput) : undefined;
-  const alternative = clinicalGuard?.alternative;
-  if (alternative) sites = withAlternativeBoundary(input, tokens, sites, alternative);
-  const dateSpans = findMedicationDateListSpans(input, options);
+  // The conditional grammar owns both alternative scope and a fronted
+  // administration after a sentence boundary. Reuse the existing boundary scan.
+  const guardLexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input));
+  const hasGuardBoundaryCandidate = sites.some(site => {
+    if (site.kind === 'coordination') return true;
+    if (site.kind !== 'punctuation' || site.surface !== ';' && site.surface !== '.') return false;
+    const tail = input.slice(tokens[site.rightIndex]?.sourceStart ?? input.length);
+    return guardLexicon.boundaries.frontedLead.test(tail) ||
+      medicationGuardLeadLexeme(tail, false, guardLexicon)?.start === 0;
+  });
+  let guards: ReturnType<typeof parseMedicationGuards> | undefined;
+  const guardsForInput = () => guards ??= parseMedicationGuards(input, tokens, options);
+  const clinicalGuards = hasGuardBoundaryCandidate
+    ? guardsForInput()
+    : medicationGuardsWithMultipleDoseCandidates(sites, guardsForInput);
   const customSiteHints = buildCustomSiteHints(options?.siteCodeMap);
   const evidence = new EvidenceContext(
-    input, tokens, options, metrics, experiment.cache !== false, customSiteHints
+    input, rawTokens, tokens, options, metrics, experiment.cache !== false, customSiteHints
   );
+  let withholdingBranches: Map<number, NonNullable<typeof clinicalGuards>[number]> | undefined;
+  let withholdingAlternatives: Range[] | undefined;
+  if (clinicalGuards) for (const guard of clinicalGuards) {
+    if (!guard.alternative) continue;
+    const alternative = guard.alternative;
+    const actions = evidence.actions(0, input.length);
+    const frame = guard.administrationStart !== undefined
+      ? actions.find(action => action.span.start <= guard.administrationStart! && guard.administrationStart! < action.span.end)
+      : actions.find(action => action.span.end <= guard.start &&
+        /^\s*,?\s*$/u.test(input.slice(action.span.end, guard.start)));
+    const definition = frame && frameActionDefinition(frame, options);
+    let withholding = false;
+    if (frame && isMedicationWithholdingHeadCandidate(definition, frame.polarity === AdvicePolarity.Negate)) {
+      const branchStart = guard.administrationStart !== undefined ? guard.start : frame.span.start;
+      const branchEnd = sites.find(site => site.start >= alternative.end &&
+        (site.kind === 'hard' || site.kind === 'punctuation' && /^[.;!?]$/u.test(site.surface)))?.start ?? input.length;
+      // The selected HPSG target owns this distinction: a physical HOLD object
+      // cannot become a clinical dose selector merely because its action can.
+      const selected = evidence.probe(branchStart, branchEnd);
+      const adjunct = selected.clause.clinicalAdjuncts;
+      withholding = Boolean(adjunct?.conditionTarget && adjunct.localRanges?.some(range =>
+        range.start <= guard.start - branchStart && guard.start - branchStart < range.end));
+      if (withholding) {
+        (withholdingAlternatives ??= []).push(alternative);
+        const fallback = actions.find(action => action.span.start >= alternative.end);
+        const action = fallback && frameActionDefinition(fallback, options);
+        if (guard.alternativeDoseStart !== undefined ||
+            fallback && fallback.polarity !== AdvicePolarity.Negate &&
+            (action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod) &&
+            !isMedicationAdministrationAdvice(fallback, options)) {
+          (withholdingBranches ??= new Map()).set(branchStart, guard);
+          if (branchStart > 0 && !sites.some(site => tokens[site.rightIndex]?.sourceStart === branchStart)) {
+            const tokenIndex = tokens.findIndex(token => token.sourceStart === branchStart);
+            if (tokenIndex >= 0) sites.push({ start: branchStart, end: branchStart,
+              tokenIndex, lastTokenIndex: tokenIndex, rightIndex: tokenIndex, kind: 'adjacent-dose', surface: '' });
+          }
+        }
+      }
+    }
+    if (!withholding) sites = withAlternativeBoundary(input, tokens, sites, alternative, guard.condition,
+      Boolean(guard.sign.synsem.cont.clinicalAdjunct?.calendarDayCondition &&
+        equalStructuredValues(guard.sign.synsem.cont.clinicalAdjunct.calendarDayCondition, guard.condition)));
+  }
+  if (withholdingBranches) sites.sort((left, right) => left.start - right.start || left.end - right.end);
+  const dateSpans = findMedicationDateListSpans(input, options);
   const claims = recognizeStructures({ input, options, tokens, dateSpans });
+  if (withholdingAlternatives) for (const range of withholdingAlternatives) claims.push({
+    id: `withholding-alternative:${range.start}:${range.end}`, kind: 'fronted-conditional-clause', ...range,
+    producer: 'hpsg.conditional-attachment', resolved: true, policy: 'no-external-split'
+  });
   // A selected relation-scoped event list owns its internal commas and
   // conjunctions. Probe only seams whose immediate daughters are already
   // annotated event terms, then retain the exact HPSG evidence span.
@@ -611,19 +775,39 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       policy: 'no-external-split'
     });
   }
-  // A complete registered NON-administration procedure owns its own nominal
+  // A complete registered procedure or prohibited action owns its nominal
   // arguments. A numeric object inside "repeat 1 tablet after 2 hours" is
   // not an independent medication-order boundary, even when that object has
   // an explicit unit and the procedure has a typed temporal complement.
   // Ordinary dose continuations ("take 2 now, then 1 after 12 hours") have
   // no such procedural head and remain eligible for the existing split.
-  if (sites.some(site => site.kind === 'adjacent-dose')) {
-    const frames = evidence.actions(0, input.length);
+  {
+    let frames: AdviceFrame[] | undefined;
     for (const site of sites) {
-      if (site.kind !== 'adjacent-dose') continue;
+      if (site.kind !== 'adjacent-dose' && site.kind !== 'coordination') continue;
+      if (!frames) {
+        const program = evidence.actionProgram(0, input.length);
+        frames = program.frames;
+        // Reuse the selected reference across boundary planning and clause
+        // analysis. Its qualified dose stays within the temporal relation.
+        if (program.interleavedCadences) for (const [frame, cadence] of program.interleavedCadences) {
+          const reference = cadence.measuredReference;
+          if (!reference?.timing) continue;
+          claims.push({
+            id: 'measured-temporal-reference:' + frame.span.start + ':' + reference.end,
+            kind: 'procedural-argument',
+            start: frame.span.start, end: reference.end,
+            producer: 'typed.action.measured-temporal-reference',
+            resolved: true, policy: 'no-external-split'
+          });
+        }
+      }
+      // A clock or amount inside the same prohibited object's coordinated
+      // nominal remains its qualifier, not a new positive dosage.
       const owner = frames.find(frame => {
-        const definition = resolveMedicationInstructionAction(frame.predicate.lemma, options);
-        return definition?.procedural === true && definition.definesDose !== true &&
+        const definition = frameActionDefinition(frame, options);
+        return (frame.polarity === AdvicePolarity.Negate ||
+          definition?.procedural === true && definition.definesDose !== true) &&
           frame.span.start < site.start && site.start < frame.span.end &&
           // An action frame may have an opaque tail past an explicit
           // punctuation boundary. Its valence must never claim a completely
@@ -651,6 +835,18 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         claim.kind === 'procedural-argument' &&
         claim.start === owner.span.start && claim.end === ownerEnd
       )) continue;
+      if (site.kind === 'coordination' &&
+          clockEnd(tokens, site.rightIndex, options) === undefined) {
+        const selectedNominal = owner.args.some(argument => {
+          if (argument.role === 'amount' || argument.role === 'duration') return false;
+          const span = actionArgumentSpan(input, owner, argument);
+          return span && span.start <= site.start && span.end >= site.end;
+        });
+        if (!selectedNominal) {
+          const right = evidence.probe(tokens[site.rightIndex]?.sourceStart ?? ownerEnd, ownerEnd);
+          if (!right.hasDose || right.method) continue;
+        }
+      }
       claims.push({
         id: 'typed-procedural-complement:' + owner.span.start + ':' + ownerEnd,
         kind: 'procedural-argument',
@@ -666,7 +862,19 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   // selected dose evidence itself spans that seam.
   for (const site of sites) {
     if (!possibleAdditiveDoseSeam(tokens, site)) continue;
-    const windowStart = tokens[site.tokenIndex - 1].sourceStart;
+    let windowStart = tokens[site.tokenIndex - 1].sourceStart;
+    // Preserve a governing administration head in this same bounded probe.
+    // Removing it can make a later carrier quantity displace the active dose
+    // before its typed evidence is checked for ownership of the connector.
+    for (let cursor = site.tokenIndex - 2, first = Math.max(0, cursor - 7); cursor >= first; cursor--) {
+      const token = tokens[cursor], lower = lexeme(token);
+      if (isHard(token) || connectorKind(token) || token.kind === LexKind.Number ||
+          DOSE_NUMBER_WORDS.has(lower) || DOSE_FRACTION_WORDS.has(lower)) break;
+      const action = resolveMedicationInstructionAction(lower, options);
+      if (!action) continue;
+      if (action.definesDose) windowStart = token.sourceStart;
+      break;
+    }
     const followingBoundary = sites.find(candidate =>
       candidate.start > site.end && candidate.kind !== 'adjacent-dose' &&
       candidate.kind !== 'coordination'
@@ -698,59 +906,58 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   // Neither AND/OR nor a quantified observation inside that constituent is
   // an independent medication boundary.
   // Skip the recognizer entirely for ordinary inputs with no such boundary.
-  if (clinicalGuard && sites.some(site =>
-      clinicalGuard.start < site.start && site.end < clinicalGuard.end)) {
-    claims.push({
-      id: `clinical-condition:${clinicalGuard.start}:${clinicalGuard.end}`,
+  if (clinicalGuards) for (const guard of clinicalGuards) {
+    if (sites.some(site => guard.start < site.start && site.end < guard.end)) claims.push({
+      id: `clinical-condition:${guard.start}:${guard.end}`,
       kind: 'clinical-condition',
-      start: clinicalGuard.start, end: clinicalGuard.end,
+      start: guard.start, end: guard.end,
       producer: 'lexical.conditional-attachment',
       resolved: true, policy: 'no-external-split'
     });
   }
   // A selected HPSG relative-event sign owns its internal coordination.
-  // Without the claim below, the independent regimen planner can split a
-  // valid "immediately after breakfast AND dinner" timing constituent into
-  // separate prescriptions. Reuse the SAME selected clause sign as evidence
-  // instead of maintaining a duplicate surface-language timing parser.
-  // Ordinary SIGs have no such event seam and perform no extra chart work.
+  // The same proof covers both immediate and measured shared offsets; an
+  // independently stated right-hand offset remains a separate regimen.
+  // Ordinary SIGs without an event seam perform no extra chart work.
   for (const site of sites) {
     if (site.kind !== 'coordination' ||
         coordinationConnectorKind(lexeme(tokens[site.tokenIndex])) !== 'conjunction' ||
         !hasEventTimingMeaning(tokens[site.tokenIndex - 1])) continue;
     let rightEndIndex = site.rightIndex;
+    if (EVENT_TIMING_TOKENS[lexeme(tokens[rightEndIndex])] === EventTiming.Immediate) rightEndIndex++;
+    if (MEAL_RELATION_BY_TOKEN.has(lexeme(tokens[rightEndIndex]))) rightEndIndex++;
     if (!hasEventTimingMeaning(tokens[rightEndIndex])) continue;
-    if (EVENT_TIMING_TOKENS[lexeme(tokens[rightEndIndex])] === EventTiming.Immediate) {
-      rightEndIndex += 2;
-      if (!hasEventTimingMeaning(tokens[rightEndIndex])) continue;
-    }
     const rightEnd = tokens[rightEndIndex]?.sourceEnd;
-    if (rightEnd === undefined) continue;
-    let immediateStart: number | undefined;
+    if (rightEnd === undefined ||
+        eventOffsetQuantityAt({ tokens, options }, rightEndIndex + 1)) continue;
+    let offsetStart: number | undefined;
     for (let index = site.tokenIndex - 2; index >= 0; index -= 1) {
       if (EVENT_TIMING_TOKENS[lexeme(tokens[index])] === EventTiming.Immediate) {
-        immediateStart = tokens[index].sourceStart;
+        offsetStart = tokens[index].sourceStart;
+        break;
+      }
+      const quantity = eventOffsetQuantityAt({ tokens, options }, index);
+      if (quantity && MEAL_RELATION_BY_TOKEN.has(lexeme(tokens[quantity.next]))) {
+        offsetStart = tokens[index].sourceStart;
         break;
       }
       if (tokens[index].original === ';' || tokens[index].original === '.') break;
     }
-    if (immediateStart === undefined) continue;
-    const offsetStart = immediateStart;
+    if (offsetStart === undefined) continue;
     const probe = evidence.probe(offsetStart, rightEnd);
-    const ownsConnector = probe.clause.schedule?.offset === 0 &&
-      (probe.clause.schedule.when?.length ?? 0) >= 2 &&
-      probe.clause.evidence.some(item =>
-        (item.scheduleFields?.indexOf('offset') ?? -1) >= 0 &&
-        (item.scheduleFields?.indexOf('when') ?? -1) >= 0 &&
-        item.spans.some(span =>
-          offsetStart + span.start <= site.start &&
-          offsetStart + span.end >= site.end
-        ));
-    if (!ownsConnector) continue;
+    const schedule = probe.clause.schedule;
+    const ownership = probe.complete && (schedule?.when?.length ?? 0) >= 2 &&
+      (schedule?.offset !== undefined || schedule?.offsetMin !== undefined || schedule?.offsetMax !== undefined)
+      ? probe.clause.evidence.find(item =>
+        item.scheduleFields?.some(field => field === 'offset' || field === 'offsetMin' || field === 'offsetMax') &&
+        item.scheduleFields.indexOf('when') >= 0 &&
+        item.spans.some(span => offsetStart! + span.start <= site.start && offsetStart! + span.end >= site.end))
+      : undefined;
+    if (!ownership) continue;
     claims.push({
       id: `event-timing-list:${offsetStart}:${rightEnd}`,
       kind: 'event-timing-list', start: offsetStart, end: rightEnd,
-      producer: 'hpsg.lex.schedule.eventOffset.immediate',
+      producer: ownership.rule,
       resolved: true, policy: 'no-external-split'
     });
   }
@@ -765,7 +972,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       if (site.kind !== 'comma' ||
           explicitDoseLexicalEnd(tokens, site.rightIndex, options) !== undefined) continue;
       const internal = actionFrames.some(frame => {
-        const action = resolveMedicationInstructionAction(frame.predicate.lemma, options);
+        const action = frameActionDefinition(frame, options);
         // An administration frame may retain an opaque text argument while
         // HPSG licenses several complete schedule daughters within it. That
         // text is not a nominal-list constituent and cannot veto their seams.
@@ -802,7 +1009,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     const site = clauseBoundarySites[index];
     if (site.kind !== 'coordination' && site.kind !== 'comma') continue;
     if (administrationConnectors.has(site.start)) continue;
-    if (clinicalGuard && clinicalGuard.start < site.start && site.end < clinicalGuard.end) continue;
+    if (clinicalGuards?.some(guard => guard.start < site.start && site.end < guard.end)) continue;
     const windowStart = clauseBoundarySites[index - 1]?.end ?? 0;
     const windowEnd = clauseBoundarySites[index + 1]?.start ?? input.length;
     if (!hasSiteCoordinationCue(tokens, windowStart, windowEnd, customSiteHints)) continue;
@@ -836,8 +1043,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   // or fronted conditional scope BEFORE HPSG boundary arbitration. Unlike the
   // former candidate-adapter rewrite, this never merges already-decided
   // segments or discards their relation provenance.
-  if (/\b(?:except|excluding)\b|ยกเว้น|เว้น(?=วัน)/iu.test(input)) {
-    const exclusion = matchCalendarExclusion(input, options);
+  const calendarCue = calendarExclusionSourceCue(input, options?.locale);
+  if (calendarCue) {
+    const exclusion = matchCalendarExclusion(input, options, undefined, undefined, calendarCue.start, calendarCue);
     if (exclusion) claims.push({
       id: `clinical-calendar-exclusion:${exclusion.start}:${exclusion.end}`,
       kind: 'calendar-exclusion',
@@ -846,16 +1054,18 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       resolved: true, policy: 'no-external-split'
     });
   }
-  let frontedConditionalHeader: { start: number; tokenEnd: number } | undefined;
-  const frontedGuard = clinicalGuard ??
-    (/^\s*(?:only\s+if|unless|เฉพาะ(?:เมื่อ|หาก)|เว้นแต่|ยกเว้นกรณี)/iu.test(input)
-      ? guardForInput() : undefined);
-  if (frontedGuard && frontedGuard.end < input.length) {
+  let frontedConditionalHeaders: Map<number, number> | undefined;
+  const frontedGuards = clinicalGuards ?? (guardLexicon.boundaries.frontedLead.test(input) ||
+    medicationGuardLeadLexeme(input, false, guardLexicon)?.start === 0 ? guardsForInput() : undefined);
+  if (frontedGuards) for (const frontedGuard of frontedGuards) {
+    if (frontedGuard.end >= input.length) continue;
     let clauseStart = 0;
     for (const boundary of sites) {
       if (boundary.end <= frontedGuard.start &&
           (boundary.kind === 'hard' || boundary.kind === 'punctuation' &&
-            (boundary.surface === ';' || boundary.surface === '.'))) clauseStart = boundary.end;
+            (boundary.surface === ';' || boundary.surface === '.') ||
+            (boundary.kind === 'coordination' || boundary.kind === 'sequence') && frontedGuard.administrationStart !== undefined &&
+              !input.slice(boundary.end, frontedGuard.start).trim())) clauseStart = boundary.end;
     }
     // A fronted conditional belongs to the following administration even if
     // an unrelated standing dosage precedes this sentence/semicolon.
@@ -873,7 +1083,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           start: frontedGuard.start, end: closing,
           producer: 'lexical.conditional-attachment', resolved: true, policy: 'no-external-split'
         });
-        frontedConditionalHeader = { start: frontedGuard.start, tokenEnd: comma.index + 1 };
+        (frontedConditionalHeaders ??= new Map()).set(frontedGuard.start, comma.index + 1);
       }
     }
   }
@@ -892,14 +1102,66 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       inheritTrailingDurationFromNext: inheritTrailingDurationFromNext || undefined });
     return true;
   };
-  const probeEnd = (rightIndex: number, broad = false) => {
+  const possibleQuantityDenominator = (site: BoundarySite) => site.kind === 'slash' &&
+    (tokens[site.rightIndex]?.kind === LexKind.Number || Boolean(mapIntervalUnit(lexeme(tokens[site.rightIndex])))) &&
+    Boolean(normalizeUnit(lexeme(tokens[site.tokenIndex - 1]), options));
+  const probeBoundary = (rightIndex: number, broad = false): BoundarySite | undefined => {
     const rightStart = tokens[rightIndex]?.sourceStart ?? input.length;
     for (const site of sites) {
-      if (site.start <= rightStart || site.kind === 'adjacent-dose') continue;
+      // Keep a possible unit denominator inside the bounded chart probe.
+      // The selected quantity constituent still decides whether its slash is owned.
+      if (site.start <= rightStart || site.kind === 'adjacent-dose' || possibleQuantityDenominator(site)) continue;
       if (broad && (site.kind === 'coordination' || site.kind === 'sequence' || site.kind === 'punctuation')) continue;
-      if (!owners.owner(site.start)) return site.start;
+      if (!owners.owner(site.start)) return site;
     }
-    return input.length;
+    return undefined;
+  };
+  const probeEnd = (rightIndex: number, broad = false) =>
+    probeBoundary(rightIndex, broad)?.start ?? input.length;
+  // The registered marker admits a bounded chart probe; the selected typed
+  // condition and its source ranges still have to prove the fronted scope.
+  const hasFrontedGuardLead = (from: number, to: number): boolean => {
+    const source = input.slice(from, to);
+    const lead = medicationGuardLeadLexeme(source, false, guardLexicon);
+    return Boolean(lead && /^[\s,]*$/u.test(source.slice(0, lead.start)));
+  };
+  const hasFrontedCondition = (full: ProbeSummary, comma: number): boolean => {
+    const clinical = full.clause.clinicalAdjuncts;
+    return Boolean(clinical?.condition && !clinical.conditionTarget &&
+      clinical.localRanges?.some(range => full.start + range.end <= comma));
+  };
+  // A fronted onset and its selected dose/adjustment are one right daughter.
+  // Reuse this bounded chart proof for explicit sequence and punctuation seams.
+  const frontedAdministrationEnd = (
+    rightStart: number, end: number, nextBoundary: BoundarySite | undefined, requireContinuation: boolean,
+    allowEventTimingEllipsis = false
+  ): number => {
+    if (!nextBoundary) return end;
+    const adjustmentBoundary = nextBoundary.kind === 'sequence' &&
+      phaseAdjustmentAt(tokens, nextBoundary.rightIndex);
+    if (nextBoundary.kind !== 'comma' && !adjustmentBoundary) return end;
+    const prefix = evidence.probe(rightStart, end);
+    if (prefix.hasHead || prefix.hasDose) return end;
+    const guardLead = allowEventTimingEllipsis && !prefix.prn && !prefix.hasSchedule &&
+      hasFrontedGuardLead(rightStart, end);
+    if (!(prefix.prn || prefix.hasSchedule || guardLead ||
+        prefix.clause.schedule?.treatmentStartOffsetDays !== undefined || prefix.clause.schedule?.phaseStartReference)) return end;
+    // Only a selected relative onset governs a following adjustment. A complete
+    // event/course daughter before THEN keeps its own bound and cannot borrow
+    // the adjustment's dose merely to license the preceding coordination.
+    if (adjustmentBoundary && !prefix.relativeAdministrationInterval &&
+        prefix.clause.schedule?.treatmentStartOffsetDays === undefined &&
+        !prefix.clause.schedule?.phaseStartReference) return end;
+    const administrationEnd = probeEnd(nextBoundary.rightIndex);
+    const full = evidence.probe(rightStart, administrationEnd);
+    // A fronted PRN or typed condition can qualify an omitted event dose
+    // without changing one into the other.
+    const guarded = prefix.prn || guardLead && hasFrontedCondition(full, end);
+    const timedEllipsis = allowEventTimingEllipsis && guarded && !full.hasDose && !full.method &&
+      full.hasOffset && Boolean(full.clause.schedule?.when?.length);
+    return full.complete && (full.hasDose || timedEllipsis) &&
+      (!(requireContinuation || adjustmentBoundary) || guarded || full.clause.regimenAdjustment ||
+        hasContinuingRelativePhase(full.clause, full.relativeAdministrationInterval)) ? administrationEnd : end;
   };
   const hasUnit = (a: number, b: number) => tokens.some((t, i) => i >= a && t.sourceStart < b && Boolean(normalizeUnit(lexeme(t), options)));
   const keep = (rule: string, priority: number, feature: string, value: string | boolean): Proposal =>
@@ -965,7 +1227,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       doseScanIndex++;
     }
     const hadPriorDoseCandidate = seenDoseCandidate;
-    const adjacentHead = candidateSite.start >= start
+    const adjacentHead = candidateSite.start >= start && !withholdingBranches?.has(candidateSite.start)
       ? adjacentAdministrationHead(candidateSite, hadPriorDoseCandidate)
       : undefined;
     if (candidateSite.kind === 'adjacent-dose') seenDoseCandidate = true;
@@ -991,7 +1253,17 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       });
     }
     const owner = owners.owner(site.start);
-    if (owner) {
+    const withholdingBranch = withholdingBranches?.get(tokens[site.rightIndex]?.sourceStart ?? site.start);
+    if (withholdingBranch && (site.kind === 'punctuation' || site.kind === 'adjacent-dose')) {
+      const left = evidence.probe(start, site.start);
+      if (left.hasDose && (left.method || left.hasTargets) ||
+          left.hasSchedule && (left.method || left.hasDose || inheritedAdministration)) {
+        proposals.push({ action: 'split', rule: 'regimen.independent-withholding-branch',
+          priority: 730, relation: 'independent', semanticLicense: 'withholding-target', evidence: [
+            { feature: 'right.selected-withholding-consequent', value: true }
+          ] });
+      }
+    } else if (owner) {
       metrics.claimedCandidates++;
       proposals.push({ action: 'keep', rule: 'structure.no-external-split', priority: 1000, evidence: [
         { feature: 'owner.id', value: owner.id, range: { start: owner.start, end: owner.end } },
@@ -999,16 +1271,20 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       ] });
     } else if (site.kind === 'punctuation') {
       // A sentence/semicolon mark is an independent instruction boundary ONLY when the
-      // succeeding constituent is a complete, independently dosed
-      // administration. Keep punctuation inside a procedure or one dosage.
+      // succeeding constituent is a complete independent administration:
+      // an explicit dose or a selected guarded timing. Keep procedures local.
       const rightStart = tokens[site.rightIndex]?.sourceStart ?? input.length;
       if ((site.surface === ';' || site.surface === '.') && rightStart < input.length) {
         const followingCourse = followingCourseDurationHeaderAt(tokens, site.rightIndex);
         // The comma after a fronted duration is internal to that adjunct;
         // probe the administration after it, not just the isolated header.
-        const conditionalHeadEnd = frontedConditionalHeader?.start === rightStart
-          ? frontedConditionalHeader.tokenEnd : undefined;
-        const rightEnd = probeEnd(conditionalHeadEnd ?? followingCourse?.tokenEnd ?? site.rightIndex);
+        const leadingGuard = frontedGuards?.find(guard => guard.start === rightStart);
+        const frontedAdministration = leadingGuard?.administrationStart === undefined ? undefined
+          : tokens.find(token => token.sourceStart === leadingGuard.administrationStart);
+        const conditionalHeadEnd = frontedAdministration?.index ?? frontedConditionalHeaders?.get(rightStart);
+        const rightIndex = conditionalHeadEnd ?? followingCourse?.tokenEnd ?? site.rightIndex;
+        const nextBoundary = probeBoundary(rightIndex);
+        const rightEnd = frontedAdministrationEnd(rightStart, nextBoundary?.start ?? input.length, nextBoundary, true);
         // A separately dosed administration must have both dose and timing
         // evidence. Pure procedure/precaution continuations may mention
         // quantities ("re-prime with 2 sprays") without a repeat schedule;
@@ -1021,15 +1297,20 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             token.kind === LexKind.TimeLike ||
             mapFrequencyAdverb(lexeme(token)) !== undefined ||
             FREQUENCY_SIMPLE_WORDS[lexeme(token)] !== undefined ||
+            RELATIVE_INTERVAL_TRAILING_RELATIONS.has(lexeme(token)) ||
             resolveActionRelationSurface(lexeme(token)) !== undefined)
         );
         const adjustment = phaseAdjustmentAt(tokens, site.rightIndex);
-        const conditionalAdministration = clinicalGuard &&
-          clinicalGuard.start >= rightStart && clinicalGuard.end <= rightEnd;
-        if ((rightHasTiming || adjustment || conditionalAdministration) && hasUnit(site.rightIndex, rightEnd)) {
+        const conditionalAdministration = frontedGuards?.find(guard =>
+          guard.start >= rightStart && guard.end <= rightEnd);
+        const selectedGuardedAdministration = conditionalAdministration?.administrationStart !== undefined &&
+          conditionalAdministration.administrationStart < rightEnd;
+        if ((rightHasTiming || adjustment || conditionalAdministration) &&
+            (selectedGuardedAdministration || hasUnit(site.rightIndex, rightEnd))) {
           const right = evidence.probe(rightStart, rightEnd);
           const rightAdjunct = hasAdministrationAdjunct(right.clause);
-          if (right.complete && (right.hasHead || rightAdjunct) && right.hasDose &&
+          if (right.complete && (right.hasHead || rightAdjunct) &&
+              (right.hasDose || selectedGuardedAdministration && right.method && right.hasSchedule && right.clause.clinicalAdjuncts?.condition) &&
               (right.hasSchedule || right.clause.clinicalAdjuncts?.condition || rightAdjunct || right.method)) {
             // Preparation is not a preceding medication administration:
             // "Shake bottle. Take 5 mL BID" remains one dosed instruction.
@@ -1039,15 +1320,24 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             const establishedLeft =
               left.hasDose && (left.method || left.hasTargets) ||
               left.hasSchedule && (left.method || left.hasDose || inheritedAdministration);
-            if (establishedLeft) {
-              const phaseChange = followingCourse || right.clause.regimenAdjustment;
+            // The isolated right probe cannot see which dose governs its
+            // measured hydration. Keep an explicitly medication-relative
+            // fluid instruction with the preceding proved administration.
+            const rightActions = right.clause.instructionGraph?.actions;
+            const hydration = rightActions?.length === 1 ? rightActions[0] : undefined;
+            if (establishedLeft && !(hydration && isSupplementalHydrationInstruction(hydration, true) &&
+                hydration.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
+                  argument.conceptId === 'medication-administration' &&
+                  relationHasGrammarFeature(argument.relation ?? hydration.relation, 'activityFallback')))) {
+              const phaseChange = followingCourse || right.clause.regimenAdjustment ||
+                hasContinuingRelativePhase(right.clause, right.relativeAdministrationInterval);
               proposals.push({ action: 'split', rule: phaseChange
                   ? 'regimen.fronted-course-continuation' : 'regimen.separate-administration',
                 priority: 720, relation: phaseChange ? 'sequence' : (rightAdjunct || right.clause.schedule?.timingReference) && !right.method ? 'coordination' : 'independent',
                 semanticLicense: phaseChange || (rightAdjunct || right.clause.schedule?.timingReference) && !right.method ? 'dose-continuation' : undefined,
                 evidence: [
                   { feature: 'left.established-administration', value: true },
-                  { feature: 'right.complete-dosed-administration', value: true }
+                  { feature: right.hasDose ? 'right.complete-dosed-administration' : 'right.guarded-timed-administration', value: true }
                 ] });
             }
           }
@@ -1056,22 +1346,92 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       proposals.push(keep('boundary.punctuation-is-not-a-regimen', 0, 'punctuation', site.surface));
     } else if (site.kind === 'hard' || site.kind === 'slash') {
       const right = tokens[site.rightIndex];
-      if (site.kind === 'hard' || right && (right.kind === LexKind.Number || CLAUSE_LEAD_WORDS.has(lexeme(right)))) {
+      let denominatorOwner: 'maximum' | 'clinical-quantity' | undefined;
+      if (possibleQuantityDenominator(site)) {
+        // A spaced denominator belongs to its selected typed quantity sign.
+        // Reuse the cached evidence for this ambiguous unit/slash/number shape;
+        // an unrelated slash still separates independent regimens.
+        const end = probeEnd(site.rightIndex);
+        const probe = evidence.probe(start, end);
+        const hasTimeDenominator = probe.clause.clinicalQuantity?.denominators.some(term => term.dimension === 'time');
+        for (const item of probe.clause.evidence) {
+          const maximum = (item.scheduleFields?.indexOf('maxDosePerPeriod') ?? -1) >= 0 ||
+            (item.scheduleFields?.indexOf('maxDosePerAdministration') ?? -1) >= 0 ||
+            item.rule === 'hpsg.lex.instruction.maximumPerDaypart';
+          const clinicalQuantity = item.lexicalCategory === 'dose' && (hasTimeDenominator ||
+            (item.scheduleFields?.indexOf('frequency') ?? -1) >= 0 &&
+            (item.scheduleFields?.indexOf('period') ?? -1) >= 0 &&
+            (item.scheduleFields?.indexOf('periodUnit') ?? -1) >= 0);
+          if ((maximum || clinicalQuantity) && item.spans.some(span =>
+              probe.start + span.start <= site.start && probe.start + span.end >= site.end)) {
+            denominatorOwner = maximum ? 'maximum' : 'clinical-quantity';
+            break;
+          }
+        }
+      }
+      if (denominatorOwner) proposals.push(keep(
+        denominatorOwner === 'maximum' ? 'structure.maximum-dose-period' : 'structure.clinical-quantity-period', 900,
+        denominatorOwner === 'maximum' ? 'maximum-constituent.owns-slash' : 'clinical-quantity.owns-slash', true));
+      else if (site.kind === 'hard' || right && (right.kind === LexKind.Number ||
+          CLAUSE_LEAD_WORDS.has(lexeme(right)) || explicitDoseLexicalEnd(tokens, site.rightIndex, options) !== undefined)) {
         proposals.push({ action: 'split', rule: 'boundary.explicit-delimiter', priority: 200, relation: 'independent',
           evidence: [{ feature: 'delimiter', value: site.surface }] });
       }
     } else {
-      const end = adjacentHead?.end ?? probeEnd(site.rightIndex);
+      const nextBoundary = adjacentHead ? undefined : probeBoundary(site.rightIndex);
+      let end = adjacentHead?.end ?? nextBoundary?.start ?? input.length;
       const rightStart = tokens[site.rightIndex]?.sourceStart ?? input.length;
-      const rightUnit = hasUnit(site.rightIndex, end);
       const priorTiming = tokens.some(t => t.sourceStart >= start && t.sourceEnd <= site.start &&
-        (hasEventTimingMeaning(t) || hasTimingAbbreviationMeaning(t) || t.kind === LexKind.TimeLike));
+        (hasEventTimingMeaning(t) || hasTimingAbbreviationMeaning(t) || t.kind === LexKind.TimeLike ||
+          t.kind === LexKind.Number && parseClockToken(t)));
       const canProbe = site.kind !== 'adjacent-dose' || Boolean(adjacentHead) ||
         hadPriorDoseCandidate && priorTiming;
-      const procedural = site.kind === 'comma' && evidence.proceduralBridge(site);
+      // Retain the selected negative action group before probing a daughter
+      // without its inherited polarity as an independent medication choice.
+      const procedural = (site.kind === 'comma' || site.kind === 'coordination') &&
+        evidence.proceduralBridge(site, site.kind === 'coordination');
       if (procedural) proposals.push(keep('regimen.procedural-coordination', 900, 'actionFrames.bridge', true));
 
       if (!procedural && canProbe && rightStart < end) {
+        // A synthetic onset seam cannot hide the schedule belonging to a
+        // coordinated or sequential dose. Extend only when cached typed daughters
+        // show an unscheduled amount followed by a schedule with no independent head.
+        if ((site.kind === 'coordination' || site.kind === 'sequence') && nextBoundary?.kind === 'sequence' &&
+            !nextBoundary.surface &&
+            TREATMENT_PERIOD_START_LEADS.has(lexeme(tokens[nextBoundary.rightIndex])) &&
+            treatmentRelativePeriodStartAt(tokens, nextBoundary.rightIndex)) {
+          const prefix = evidence.probe(rightStart, end);
+          if (canReceivePostposedOnset(prefix)) {
+            const onsetEnd = probeEnd(nextBoundary.rightIndex);
+            const onset = evidence.probe(nextBoundary.start, onsetEnd);
+            if ((onset.hasSchedule || onset.clause.schedule?.treatmentStartOffsetDays !== undefined ||
+                onset.clause.schedule?.phaseStartReference) && !onset.hasDose && !onset.method) end = onsetEnd;
+          }
+        }
+        if (site.kind === 'sequence' || site.kind === 'comma' || site.kind === 'coordination')
+          end = frontedAdministrationEnd(rightStart, end, nextBoundary, site.kind !== 'sequence',
+            site.kind === 'coordination' && semanticConnectorKind(site) === 'conjunction');
+        // A prepared dose and its following administration form one right
+        // daughter. The ordinary short probe stops at their internal connector;
+        // extend by that one constituent only when selected HPSG ownership
+        // confirms that the preparation still owns the administered amount.
+        if (site.kind === 'sequence' && nextBoundary?.surface &&
+            (nextBoundary.kind === 'sequence' || nextBoundary.kind === 'coordination' &&
+              semanticConnectorKind(nextBoundary) === 'conjunction')) {
+          const prefix = evidence.probe(rightStart, end);
+          if (prefix.hasDose && !prefix.hasSchedule && !prefix.method &&
+              prefix.clause.instructionGraph?.primaryOwnership?.dose) {
+            const administrationEnd = probeEnd(nextBoundary.rightIndex);
+            const full = evidence.probe(rightStart, administrationEnd);
+            if (full.complete && full.method && instructionGraphPreparationOwnsDose(full.clause, options)) {
+              // An untimed prepared successor still has its own dose and head
+              // after a complete administration; its cadence stays unspecified.
+              const left = full.hasSchedule ? undefined : evidence.probe(start, site.start);
+              if (full.hasSchedule || left?.complete && left.method) end = administrationEnd;
+            }
+          }
+        }
+        const rightUnit = hasUnit(site.rightIndex, end);
         const targetCue = (from: number, to: number) => {
           const ownedTarget = claims.some(claim => claim.kind === 'target-list' &&
             claim.start < to && claim.end > from);
@@ -1088,6 +1448,54 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         let rightValue: ProbeSummary | undefined = adjacentHead?.right;
         let actionValue: AdviceFrame[] | undefined;
         const rightActions = () => actionValue ?? (actionValue = evidence.actions(rightStart, end));
+        const sourceOnset = site.kind === 'sequence' && !site.surface &&
+          TREATMENT_PERIOD_START_LEADS.has(lexeme(tokens[site.rightIndex]))
+          ? treatmentRelativePeriodStartAt(tokens, site.rightIndex) : undefined;
+        if (sourceOnset) {
+          const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
+          const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
+          // A postposed onset completes the same dose, retaining any local
+          // runtime or delay. An independent head or established recurrence/
+          // bound keeps its phase construction; punctuation stays explicit.
+          if (canReceivePostposedOnset(left) && !right.hasDose && !right.method) {
+            proposals.push(keep('regimen.onset-adjunct-of-unscheduled-dose', 950,
+              'right.schedule-modifies-left-dose', true));
+          }
+        }
+        // A measured procedural companion may supply the standalone dose
+        // fallback. Across a local action sequence, keep the selected whole
+        // clause when its actual administration is the later daughter.
+        if (site.kind === 'sequence' || site.kind === 'coordination' &&
+            semanticConnectorKind(site) === 'conjunction') {
+          const left = leftValue ?? (leftValue = evidence.probe(start, site.start));
+          const graph = left.clause.instructionGraph;
+          const owner = graph && canReceivePostposedOnset(left)
+            ? primaryDoseAmountOwner(graph, left.clause, options) : undefined;
+          if (owner && amountSharesMeasuredAccompaniment(owner.action, owner.argument) &&
+              evidence.proceduralBridge(site)) {
+            const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
+            if (right.hasDose) {
+              const full = evidence.probe(start, end);
+              const primary = full.clause.instructionGraph?.primaryAdministrationSpan;
+              if (full.complete && full.hasDose && primary && full.start + primary.start >= rightStart) {
+                proposals.push(keep('regimen.procedural-preparation', 900,
+                  'whole.selected-administration-after-procedure', true));
+              }
+            }
+          }
+        }
+        if (site.kind === 'sequence' && phaseAdjustmentAt(tokens, site.rightIndex)) {
+          const prefix = leftValue ?? (leftValue = evidence.probe(start, site.start));
+          if (!prefix.hasHead && !prefix.hasDose &&
+              (prefix.relativeAdministrationInterval || prefix.clause.schedule?.administrationOffsetMinutes !== undefined)) {
+            const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
+            if (right.clause.regimenAdjustment) {
+              const full = evidence.probe(start, end);
+              if (full.complete && full.hasDose && full.clause.regimenAdjustment)
+                proposals.push(keep('regimen.fronted-adjustment-interval', 850, 'whole.selected-phase-adjustment', true));
+            }
+          }
+        }
         proposals.push(...grammaticalProposals({
           site,
           connectorKind: semanticConnectorKind(site),
@@ -1098,29 +1506,62 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           rightTargetCue: targetCue(rightStart, end),
           get left() { return leftValue ?? (leftValue = evidence.probe(start, site.start)); },
           get right() { return rightValue ?? (rightValue = evidence.probe(rightStart, end)); },
+          get rightRepeatsAdministration() {
+            const right = rightValue ??= evidence.probe(rightStart, end);
+            return isRepeatedAdministrationAction(resolveMedicationInstructionActionForMethod(right.clause.method, options));
+          },
           get rightHasProcedure() {
             // A registered administration head (inhale, nebulize, take, etc.)
             // is an ACTION too, but is NOT a nondose procedure. Marking any
             // action as procedural suppressed legitimate independently dosed
             // "inhale 2 puffs OR nebulize 2.5 mg" alternatives.
             return rightActions().some((frame) => {
-              const definition = resolveMedicationInstructionAction(frame.predicate.lemma, options);
+              const definition = frameActionDefinition(frame, options);
               return definition?.procedural === true && definition.definesDose !== true;
             });
           },
           get rightAfterFirstAdministration() { return rightActions().some(a =>
-            a.args.some(arg => arg.conceptId === 'after-first-administration')); }
+            a.args.some(isFirstAdministrationReference)); }
         }, rejected));
       }
 
       if (site.kind === 'comma' && !procedural) {
         const right = tokens[site.rightIndex];
         const following = tokens[site.rightIndex + 1];
-        if (clockEnd(tokens, site.rightIndex) !== undefined) {
+        if (clockEnd(tokens, site.rightIndex, options) !== undefined) {
           proposals.push(keep('structure.clock-continuation', 500, 'right.type', 'clock'));
         } else if (right?.kind === LexKind.Number || right?.kind === LexKind.NumberRange) {
-          proposals.push({ action: 'split', rule: 'regimen.comma-numeric-head', priority: 300, relation: 'independent',
-            evidence: [{ feature: 'right.lexicalType', value: right.kind }] });
+          // A typed route alone modifies the following quantity; it is not an
+          // independent administration before this comma. The prefix probe is
+          // shared with the grammatical proposals above.
+          const prefix = evidence.probe(start, site.start);
+          const guardLead = inheritedAdministration && !prefix.hasHead && !prefix.hasDose &&
+            !prefix.prn && !prefix.hasSchedule && hasFrontedGuardLead(start, site.start);
+          const fronted = inheritedAdministration && !prefix.hasHead && !prefix.hasDose &&
+            (prefix.hasSchedule || prefix.prn || guardLead) ? evidence.probe(start, end) : undefined;
+          const guarded = prefix.prn || Boolean(guardLead && fronted && hasFrontedCondition(fronted, site.start));
+          if (fronted?.complete && (!guardLead || guarded) &&
+              (fronted.hasDose || guarded && fronted.hasOffset && Boolean(fronted.clause.schedule?.when?.length))) {
+            proposals.push(keep('regimen.fronted-adjunct', 850, 'whole.completeWithFrontedAdjunct', true));
+          } else if (prefix.complete && prefix.clause.route && !prefix.hasHead && !prefix.hasSchedule && !prefix.prn) {
+            proposals.push(keep('structure.route-complement', 500, 'left.typed-route-only', true));
+          } else {
+            // An infusion's volume and rate can be comma-separated arguments
+            // of one administration. The existing complete HPSG probe owns
+            // that interpretation and is reused for the resulting segment.
+            const suffix = (prefix.method || prefix.clause.route) && (prefix.clause.dose?.value !== undefined || prefix.clause.dose?.range)
+              ? evidence.probe(right.sourceStart, end) : undefined;
+            const full = suffix && !suffix.clause.dose && !suffix.method && !suffix.prn
+              ? evidence.probe(start, end) : undefined;
+            if (full?.complete && full.clause.clinicalQuantity?.representation === "rate-quantity" &&
+                full.clause.dose?.value === prefix.clause.dose?.value &&
+                full.clause.dose?.range?.low === prefix.clause.dose?.range?.low &&
+                full.clause.dose?.range?.high === prefix.clause.dose?.range?.high &&
+                full.clause.dose?.unit === prefix.clause.dose?.unit) {
+              proposals.push(keep('regimen.comma-dose-rate', 500, 'whole.typed-dose-and-rate', true));
+            } else proposals.push({ action: 'split', rule: 'regimen.comma-numeric-head', priority: 300, relation: 'independent',
+              evidence: [{ feature: 'right.lexicalType', value: right.kind }] });
+          }
         } else if (LATERAL_MODIFIER_WORDS.has(lexeme(right)) && following?.kind !== LexKind.Number) {
           proposals.push(keep('structure.site-continuation', 500, 'right.type', 'lateral-modifier'));
         } else if (right && CLAUSE_LEAD_WORDS.has(lexeme(right))) {
@@ -1128,10 +1569,25 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           if (evidence.instructionContinuation(site.rightIndex, broadEnd)) {
             proposals.push(keep('regimen.instruction-continuation', 500, 'right.type', 'instruction'));
           } else {
-            const prefix = evidence.probe(start, site.start), full = evidence.probe(start, broadEnd);
-            const fronted = !prefix.hasHead && (prefix.prn || prefix.hasSchedule) ||
-              full.conditionStarts.some(offset => offset < site.start);
-            if (full.complete && full.hasHead && fronted) {
+            const prefix = evidence.probe(start, site.start);
+            const fronted = !prefix.hasHead && (prefix.prn || prefix.hasSchedule ||
+              prefix.clause.schedule?.treatmentStartOffsetDays !== undefined || prefix.clause.schedule?.phaseStartReference);
+            // A fronted adjunct belongs to its complete administration, even
+            // when a later phase makes the broad one-clause probe incomplete.
+            const bounded = fronted ? evidence.probe(start, probeEnd(site.rightIndex)) : undefined;
+            let full = bounded?.complete && bounded.hasHead ? bounded : evidence.probe(start, broadEnd);
+            if (fronted && !full.complete) {
+              // A registered procedural alternative can leave the broad chart
+              // incomplete. Its already complete administration still owns
+              // this fronted comma; the later advice keeps its ordinary scope.
+              const alternative = guardLexicon.boundaries.alternative.exec(input.slice(right.sourceStart, broadEnd));
+              if (alternative) {
+                const administration = evidence.probe(start, right.sourceStart + alternative.index);
+                if (administration.complete && administration.hasDose) full = administration;
+              }
+            }
+            if (full.complete && full.hasHead &&
+                (fronted || full.conditionStarts.some(offset => offset < site.start))) {
               proposals.push(keep('regimen.fronted-adjunct', 850, 'whole.completeWithFrontedAdjunct', true));
             } else proposals.push({ action: 'split', rule: 'regimen.comma-administration-head', priority: 250, relation: 'independent',
               evidence: [{ feature: 'right.headLexeme', value: lexeme(right) }] });
@@ -1150,7 +1606,12 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         plan.relations.push({ from: plan.segments.length - 1, to: plan.segments.length,
           kind: decision.selected.relation ?? 'independent', rule: decision.selected.rule,
           semanticLicense: decision.selected.semanticLicense,
-          connectorKind: semanticConnectorKind(site),
+          // A comma acquires conjunction meaning only after its typed
+          // construction licenses a coordinated administration relation.
+          connectorKind: site.kind === 'comma' && decision.selected.relation === 'coordination'
+            ? 'conjunction' : semanticConnectorKind(site),
+          ...(site.complementCondition ? { complementCondition: site.complementCondition } : {}),
+          ...(site.complementDayConstant ? { complementDayConstant: true } : {}),
           range: { start: site.start, end: site.end } });
       }
       start = site.end;

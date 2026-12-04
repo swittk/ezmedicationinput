@@ -1,18 +1,32 @@
-import { medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
-import { INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
+import type { BodySiteFeatureStructure } from "./body-site-grammar";
+import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
+import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
+  BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES,
+  INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
+import lexicalClasses from "./hpsg/lexical-classes.json";
+import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
 import {
   getAdviceRelationDefinition,
+  getBodySiteRelationRealization,
   getUniqueAdviceRelationByGrammarFeature,
   localizeAdviceRelation,
   relationHasGrammarFeature,
   relationHasSemanticClass
 } from "./relation-terminology";
-import { baseLanguageTag } from "./localization";
+import { baseLanguageTag, localizedValue } from "./localization";
+import { inferMedicationLocale } from "./locale-detection";
+import { joinLocalizedTokens, localizedTimeArgument, localeRealizationProfile } from "./locale-realization";
+import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
+import { THAI_COURSE, THAI_DAY_NAMES } from "./locales/course/th";
 import {
+  type BodySiteRestriction,
   AdviceArgument,
   AdviceArgumentRole,
   AdviceFrame,
   AdviceModality,
+  EventTiming,
+  AdvicePolarity,
   AdviceRelation,
   MedicationInstructionActionDefinition,
   MedicationInstructionActionRealizer
@@ -22,15 +36,24 @@ export interface InstructionActionRealizationInput {
   frame: AdviceFrame;
   locale: string;
   label: string;
+  modalityText?: string;
   amount?: string;
   theme?: string;
+  /** Nominal selected by the shared action valence, independent of its lexical role. */
+  selectedObject?: AdviceArgument;
   container?: string;
   destination?: string;
   site?: string;
   substance?: string;
   result?: string;
   activity?: string;
+  selectedActivity?: AdviceArgument;
   time?: string;
+  /** Selected Time's explicit or licensed inherited relation. */
+  timeRelation?: AdviceRelation;
+  /** Optional output evidence requested by action composition. Set only
+   * at the branch that actually includes the selected Time in its wording. */
+  timeWasRendered?: boolean;
   duration?: string;
   material?: string;
   manner?: string;
@@ -40,42 +63,124 @@ export interface InstructionActionRealizationInput {
   translateQuantity: (quantity: NonNullable<AdviceArgument["quantity"]>) => string;
 }
 
+export interface BodySiteRestrictionRealizationInput {
+  restriction: BodySiteRestriction;
+  relation: string;
+  predicateTranslation?: string;
+  conditionTranslation?: string;
+  symptomTranslation?: string;
+}
+
+type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee";
+
 export interface InstructionActionLocaleAdapter {
   locale: string;
   // A language can select its verb form from an already typed complement.
   selectLexicalRealization?(input: InstructionActionRealizationInput): InstructionActionRealizationInput;
+  /** Select a registered noun under a local determiner. A lexical action
+   * compound can already contain the noun at the end of its matched head. */
+  qualifiedObjectNominal?(source: string, actionHead: string): {
+    head: string; determiner: InstructionObjectDeterminer; incorporatedHeadLength?: number;
+  } | undefined;
+  realizeObjectDeterminer?(head: string, determiner: InstructionObjectDeterminer): string;
+  /** License a direction qualifier as a separate complement of the action. */
+  directionQualifier?(source: string): "bare" | "attributed" | undefined;
   render(realizer: MedicationInstructionActionRealizer, input: InstructionActionRealizationInput): string | undefined;
-  renderNegated(input: InstructionActionRealizationInput): string;
-  applyPositiveModality(text: string, frame: AdviceFrame): string;
+  renderNegated(input: InstructionActionRealizationInput, completeAction?: string): string;
+  applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
   parseConditionPersistence(body: string): { body: string; persists: boolean };
   renderConditionBody(base: string, conditionForm: string | undefined, persists: boolean): string;
   joinConditionLead(lead: string, body: string): string;
-  conditionalContinuation(text: string, imperative: boolean): string;
-  postposedCondition(text: string): string;
+  conditionalContinuation(text: string, imperative: boolean, precedingText?: string): string;
+  postposedCondition(text: string, precedingText?: string): string;
   sequenceSeparator(): string;
   continuationText(text: string, understood: boolean): string;
+  withAuthoredDirections?(current: string, source: string): string;
+  /** Return undefined to retain an explicit relation for an unrecognized Time. */
+  directTime?(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale?: string): string | undefined;
+  /** Wording for a typed meal qualification beside an authored clock. */
+  mealInstruction?(events: readonly EventTiming[], defaultText: string): string | undefined;
+  /** Language-owned completeness decision for an opaque nominal complement.
+   * The graph retains responsibility for polarity, modality and source scope. */
+  prefersAuthoredAction?(frame: AdviceFrame, locale: string,
+    translateArgument: (argument: AdviceArgument, locale: string) => string): boolean;
+  fallbackConceptDisplay?(display: string): string;
+  removeAmountLinker?(text: string): string;
+  hasContrastiveNominal?(text: string): boolean;
+  composeAttributiveSite?(head: string, qualifiers: readonly string[], source: string): string;
+  /** Realize registered nominal modifiers outside a translated anatomical head. */
+  bodySiteNominalModifiers?(head: string, modifiers: readonly string[]): string;
+  /** Registered wording for an already recognized anatomy; this does not admit input aliases. */
+  bodySiteTranslation?(text: string, code?: string): string | undefined;
+  bodySiteRestriction?(input: BodySiteRestrictionRealizationInput): string | undefined;
+  bodySiteObject?(features: BodySiteFeatureStructure): string;
+  bodySiteDisplay?(features: BodySiteFeatureStructure): string;
+  bodySiteLaterality?(text: string, laterality: "left" | "right" | "both"): string;
+  bodySiteSpatialText?(relation: string, target: string, kind: "locative" | "modifier"): string;
 }
 
 const ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
+let adapterRevision = 0;
 
 export function registerInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
-  ADAPTERS.set(baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase(), adapter);
+  const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
+  // Wording replacements retain omitted optional language capabilities.
+  ADAPTERS.set(locale, { ...ADAPTERS.get(locale), ...adapter, locale });
+  adapterRevision += 1;
+}
+
+export function instructionActionLocaleAdapterRevision(): number {
+  return adapterRevision;
+}
+
+export function registeredInstructionActionLocaleAdapters(): IterableIterator<InstructionActionLocaleAdapter> {
+  return ADAPTERS.values();
 }
 
 export function getInstructionActionLocaleAdapter(locale: string): InstructionActionLocaleAdapter {
-  const key = baseLanguageTag(locale) ?? locale.toLowerCase();
-  return ADAPTERS.get(key) ?? ADAPTERS.get("en")!;
+  // Standard calls already carry a normalized language key. Avoid regex/tag
+  // normalization when the registered locale is an exact match; region and
+  // mixed-case fallback semantics remain unchanged for other callers.
+  const exact=ADAPTERS.get(locale);
+  if(exact)return exact;
+  const key=baseLanguageTag(locale)??locale.toLowerCase();
+  return ADAPTERS.get(key)??ADAPTERS.get("en")!;
 }
 
 function lowerInitial(value: string): string {
   return value ? value.charAt(0).toLowerCase() + value.slice(1) : value;
 }
 
+/** Only stock action wording belongs to the inherited English casing rules. */
+function hasSelectedActionWording(frame: AdviceFrame, locale: string): boolean {
+  const definition = getMedicationInstructionAction(frame.predicate.lemma);
+  const selected = localizedValue(frame.predicate.i18n, locale);
+  return selected !== undefined
+    ? selected !== localizedValue(definition?.i18n, locale)
+    : frame.predicate.display !== undefined && frame.predicate.display !== definition?.display;
+}
+
+function stockObjectHead(input: InstructionActionRealizationInput, heads: Readonly<Record<string, string>>): string | undefined {
+  const definition = input.definition;
+  if (!input.selectedObject || !input.theme || !definition) return undefined;
+  const head = heads[definition.code];
+  return head && input.label === (localizedValue(definition.i18n, input.locale) ?? definition.display) ? head : undefined;
+}
+
+const EN_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "Consult" };
+const TH_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "ปรึกษา" };
+
 function suppressSite(input: InstructionActionRealizationInput): boolean {
   const arg = input.frame.args.find((candidate) => candidate.role === AdviceArgumentRole.Site);
-  return Boolean(arg?.conceptId &&
+  if (!arg?.conceptId ||
     (medicationInstructionActionLocaleRealizerConfig(input.realizerConfig, input.locale)
-      ?.suppressSiteConcepts?.indexOf(arg.conceptId) ?? -1) !== -1);
+      ?.suppressSiteConcepts?.indexOf(arg.conceptId) ?? -1) === -1) return false;
+  // A generic anatomy identity does not erase a more specific supplied label.
+  const bare = DEFAULT_BODY_SITE_SNOMED[arg.conceptId];
+  const authored = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(arg.text)];
+  const bareLabel = localizedValue(bare?.i18n, input.locale) ?? bare?.text;
+  return Boolean(bare && authored?.text === bare.text && bareLabel && input.site &&
+    normalizeBodySiteKey(input.site) === normalizeBodySiteKey(bareLabel));
 }
 
 function suppressActivity(input: InstructionActionRealizationInput): boolean {
@@ -85,15 +190,129 @@ function suppressActivity(input: InstructionActionRealizationInput): boolean {
       ?.suppressActivityConcepts?.indexOf(arg.conceptId) ?? -1) !== -1);
 }
 
+export function instructionActionDefinitionForRealization(frame: AdviceFrame): MedicationInstructionActionDefinition | undefined {
+  const fallback = getMedicationInstructionAction(frame.predicate.lemma);
+  // A persisted custom realizer owns its attachment and configuration.
+  // Without that override, recognized identity owns valence independently
+  // of the author's display wording.
+  return !frame.predicate.realizer || !frame.predicate.display ||
+    frame.predicate.display === fallback?.display ? fallback : undefined;
+}
+
+/** The selected valence determines which daughter owns the frame relation. */
+export function instructionFrameRelationOwnsTemporalArgument(frame: AdviceFrame, arg: AdviceArgument): boolean {
+  if (!frame.relation) return false;
+  const realizer = frame.predicate.realizer ?? instructionActionDefinitionForRealization(frame)?.realizer;
+  if (realizer === "site-relation" && relationHasGrammarFeature(frame.relation, "rinseTimeComplement")) {
+    return (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity) &&
+      (!arg.relation || arg.relation === frame.relation);
+  }
+  return arg.role === AdviceArgumentRole.Time && !arg.relation &&
+    relationHasGrammarFeature(frame.relation, "timeComplement");
+}
+
+/** Resolve Site attachment before locale realization or Time consumption. */
+export function instructionFrameSiteRelation(frame: AdviceFrame, site?: AdviceArgument): AdviceRelation | undefined {
+  const target = site ?? frame.args.find(arg => arg.role === AdviceArgumentRole.Site);
+  const relation = target?.relation ?? frame.relation;
+  if (!relation || !relationHasSemanticClass(relation, "locative")) return undefined;
+  if (!target?.relation && frame.args.some(arg => instructionFrameRelationOwnsTemporalArgument(frame, arg)))
+    return undefined;
+  return relation;
+}
+
+export function instructionSiteRelation(
+  input: InstructionActionRealizationInput, site?: AdviceArgument
+): string | undefined {
+  const relation = instructionFrameSiteRelation(input.frame, site);
+  return relation ? localizeAdviceRelation(relation, input.locale) ?? relation : undefined;
+}
+
+function siteRelationObject(input: InstructionActionRealizationInput): string | undefined {
+  // The producer selects the first daughter of each role; a later companion
+  // must not erase an earlier target with the same role. Theme is preselected.
+  const selectedSite = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Site);
+  const selectedContainer = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Container);
+  const site = relationHasSemanticClass(selectedSite?.relation, "accompaniment") ? undefined : input.site;
+  const container = relationHasSemanticClass(selectedContainer?.relation, "accompaniment") ? undefined : input.container;
+  if (input.theme && site)
+    return joinLocalizedTokens(input.locale, [input.theme, instructionSiteRelation(input), site]);
+  const object = site ?? input.theme ?? container;
+  return object ? joinLocalizedTokens(input.locale, [instructionSiteRelation(input), object]) : undefined;
+}
+
 function relationForSite(input: InstructionActionRealizationInput): AdviceRelation {
-  return input.frame.relation ?? getUniqueAdviceRelationByGrammarFeature("defaultSiteRelation") ??
+  return input.frame.relation ??
+    getUniqueAdviceRelationByGrammarFeature("defaultSiteRelation") ??
     (() => { throw new Error("Missing declarative default site relation"); })();
+}
+
+function siteRelationActivity(input: InstructionActionRealizationInput): string | undefined {
+  if (!input.activity) return undefined;
+  const activity = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Activity);
+  // Explicit accompaniment belongs to the selected argument, not the head
+  // Time relation, and is already emitted with the other companions.
+  if (relationHasSemanticClass(activity?.relation, "accompaniment")) return undefined;
+  const relation = activity?.relation ?? relationForSite(input);
+  const profile = getAdviceRelationDefinition(relation)?.grammar.timeRealizationProfile ?? "default";
+  return joinLocalizedTokens(input.locale, [localizeAdviceRelation(relation, input.locale, profile) ?? relation, input.activity]);
+}
+
+/** Keep the selected nominal and its attachment together, independently of Time. */
+function accompanimentContent(c: InstructionActionRealizationInput): Array<{ text: string; relation: AdviceRelation }> {
+  const contents: Array<{ text: string; relation: AdviceRelation }> = [];
+  for (const arg of c.frame.args) {
+    if (arg === c.selectedObject) continue;
+    if (arg.role !== AdviceArgumentRole.Substance &&
+        (arg.role === AdviceArgumentRole.Time || !relationHasSemanticClass(arg.relation, "accompaniment"))) continue;
+    const relation = arg.relation ?? (relationHasSemanticClass(c.frame.relation, "accompaniment")
+      ? c.frame.relation! : AdviceRelation.With);
+    const { amount, text } = instructionCompanionContent(c, arg);
+    contents.push({ text: joinLocalizedTokens(c.locale, [amount, text]), relation });
+  }
+  return contents;
+}
+
+function renderEnglishAccompaniment(c: InstructionActionRealizationInput): string {
+  let text = "";
+  for (const content of accompanimentContent(c)) if (content.text)
+    text += ` ${localizeAdviceRelation(content.relation, c.locale, "complement") ?? content.relation} ${content.text}`;
+  return text;
+}
+
+function thaiAccompanimentRelation(relation: AdviceRelation, locale: string): string {
+  return relation === AdviceRelation.With ? "ด้วย"
+    : relation === AdviceRelation.Without ? "โดยไม่ใช้"
+      : localizeAdviceRelation(relation, locale, "complement") ?? relation;
+}
+
+/** The selected material owns its attachment independently of other complements. */
+export function instructionFrameMaterialRelation(frame: AdviceFrame, material?: AdviceArgument): AdviceRelation {
+  return (material ?? frame.args.find(arg => arg.role === AdviceArgumentRole.Material))?.relation ??
+    (relationHasSemanticClass(frame.relation, "accompaniment") ? frame.relation! : AdviceRelation.With);
+}
+
+function materialRelation(c: InstructionActionRealizationInput): AdviceRelation {
+  return instructionFrameMaterialRelation(c.frame);
+}
+
+function renderThaiAccompaniment(c: InstructionActionRealizationInput): string {
+  let text = "";
+  for (const content of accompanimentContent(c)) {
+    if (!content.text) continue;
+    const label = thaiAccompanimentRelation(content.relation, c.locale);
+    text += label + content.text;
+  }
+  return text;
 }
 
 /** Preserve both typed participants of a negated relational action. */
 function negatedAttachmentArguments(c: InstructionActionRealizationInput): {
   theme?: string; target?: string;
 } {
+  // The shared action selector accepts Object or Theme as the primary
+  // nominal. Its separate typed Site remains the attachment target.
+  if (c.theme && c.site) return { theme: c.theme, target: c.site };
   const theme = c.frame.args.find(arg => arg.role === AdviceArgumentRole.Theme);
   const target = theme && c.frame.args.find(arg =>
     arg !== theme && (arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Object)
@@ -104,22 +323,295 @@ function negatedAttachmentArguments(c: InstructionActionRealizationInput): {
 }
 
 const EN_NEGATED_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
+  [AdviceModality.May]: "May not ", [AdviceModality.Can]: "Cannot ",
+  [AdviceModality.Might]: "Might not ", [AdviceModality.Could]: "Could not ",
   [AdviceModality.Should]: "Should not ", [AdviceModality.Must]: "Must not "
 };
-const EN_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
+export const EN_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "May ", [AdviceModality.Can]: "Can ",
   [AdviceModality.Might]: "Might ", [AdviceModality.Could]: "Could ",
   [AdviceModality.Should]: "Should ", [AdviceModality.Must]: "Must "
 };
 
-function renderEnglishRelationDuration(c: InstructionActionRealizationInput): string {
-  const object = c.amount ?? c.theme ?? c.site;
-  const target = c.duration ?? c.time ?? c.activity;
-  if (target && relationHasGrammarFeature(c.frame.relation, "activityFallback")) {
-    const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
-    return `${c.label}${object ? ` ${object}` : ""} ${relation} ${target}`;
+// A selected clock choice can retain an opaque suffix. Its complete leading
+// clock owns the preposition; the remaining Time wording stays intact.
+const CLOCK_ARGUMENT = /^[0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:$|\s)/;
+
+/** Internal selection metadata; public locale inputs and callbacks stay unchanged. */
+type SelectedTimeInput = Pick<InstructionActionRealizationInput,
+  "locale" | "time" | "timeRelation" | "timeWasRendered"> & {
+  selectedTime?: AdviceArgument;
+  frame?: AdviceFrame;
+};
+
+/** Consume the selected typed Time once; locale adapters own direct wording. */
+export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
+  if (c.selectedTime && isAuthoredMeasuredTime(c.selectedTime)) {
+    if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+    return c.selectedTime.text;
   }
-  return `${c.label}${object ? ` ${object}` : ""}`;
+  if (!c.time) return undefined;
+  const relation = c.timeRelation;
+  const direct = !relation || relationHasGrammarFeature(relation, "directTimeRealization");
+  const adapter = direct ? getInstructionActionLocaleAdapter(c.locale) : undefined;
+  // Structural compatibility admits the registered provider. A decline keeps
+  // the explicit governor; shared realization does not recognize stock words.
+  const rendered = adapter?.directTime?.(c.time, c.selectedTime, relation, c.locale);
+  const text = rendered ?? (relation
+    ? joinLocalizedTokens(c.locale, [localizeAdviceRelation(relation, c.locale, "temporal") ?? relation, c.time])
+    : c.selectedTime?.conceptId === "after-first-administration" && (c.selectedTime.quantity?.value !== undefined || c.selectedTime.quantity?.range)
+      ? c.selectedTime.text || c.time : c.time);
+  if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+  return text;
+}
+
+/** A Duration keeps its own governor in every registered action valence.
+ * A supplied elapsed prefix retains the valence's existing For wording;
+ * other explicit governors always use their registered duration wording. */
+export function realizeDurationArgument(
+  input: Pick<InstructionActionRealizationInput, "frame" | "locale" | "duration">,
+  elapsedPrefix?: string
+): string | undefined {
+  if (!input.duration) return undefined;
+  const relation = input.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.relation;
+  if (relation && (relation !== AdviceRelation.For || elapsedPrefix === undefined))
+    return joinLocalizedTokens(input.locale, [
+      localizeAdviceRelation(relation, input.locale, "duration") ?? relation, input.duration
+    ]);
+  if (elapsedPrefix === undefined) {
+    const profile = localeRealizationProfile(input.locale);
+    elapsedPrefix = profile.durationPrefix ? profile.durationPrefix + profile.tokenSeparator : "";
+  }
+  return elapsedPrefix + input.duration;
+}
+
+/** The same typed complements feed either locale's word order. */
+function relationDurationContent(c: InstructionActionRealizationInput) {
+  const object = c.theme ? joinLocalizedTokens(c.locale, [c.amount, c.theme]) : c.amount ?? c.site;
+  const target = c.duration ?? c.activity;
+  const targetRelation = c.frame.args.find(argument => argument.role ===
+    (c.duration ? AdviceArgumentRole.Duration : AdviceArgumentRole.Activity))?.relation ?? c.frame.relation;
+  const relation = target && (c.duration
+    ? relationHasGrammarFeature(targetRelation, "durationComplement") || relationHasGrammarFeature(targetRelation, "durationLead")
+    : relationHasGrammarFeature(targetRelation, "activityFallback"))
+    ? localizeAdviceRelation(targetRelation, c.locale, c.duration ? "duration" : undefined) ?? targetRelation : undefined;
+  const objectRelation = !c.amount && !target && !c.time && object &&
+    relationHasSemanticClass(c.frame.relation, "locative")
+    ? localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation : undefined;
+  return { object, target, relation, objectRelation, time: realizeTimeArgument(c) };
+}
+
+function renderEnglishRelationDuration(c: InstructionActionRealizationInput): string {
+  const { object, target, relation, objectRelation, time } = relationDurationContent(c);
+  return `${c.label}${object ? ` ${objectRelation ? objectRelation + " " : ""}${object}` : ""}${renderEnglishAccompaniment(c)}` +
+    `${c.manner ? ` ${c.manner}` : ""}${target ? ` ${relation ? relation + " " : ""}${target}` : ""}${time ? ` ${time}` : ""}`;
+}
+
+export function quantityOnlyInstructionArgument(arg: AdviceArgument | undefined): boolean {
+  return Boolean(arg?.quantity && !arg.conceptId && !arg.coding && !arg.codings?.length &&
+    (arg.normalized !== undefined && arg.normalized === arg.quantity.unit ||
+      arg.normalized === undefined && !arg.i18n && arg.quantity.value !== undefined &&
+      arg.text.replace(/\s+/gu, "") === `${arg.quantity.value}${arg.quantity.unit ?? ""}`));
+}
+
+/** A typed measured nominal without its own noun label retains the opaque
+ * argument separately; its source text cannot override the current quantity. */
+export function instructionArgumentNeedsAuthoredDirections(arg: AdviceArgument, locale: string): boolean {
+  const nominal = arg.role === AdviceArgumentRole.Destination || arg.role === AdviceArgumentRole.Substance ||
+    arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Material ||
+    arg.role === AdviceArgumentRole.Container;
+  return nominal && arg.quantity !== undefined &&
+    (arg.quantity.value !== undefined || arg.quantity.range?.low !== undefined || arg.quantity.range?.high !== undefined) &&
+    arg.normalized === undefined && !localizedValue(arg.i18n, locale) && !quantityOnlyInstructionArgument(arg);
+}
+
+function instructionCompanionContent(c: InstructionActionRealizationInput, arg: AdviceArgument) {
+  const amount = arg.quantity ? c.translateQuantity(arg.quantity) : undefined;
+  const quantityOnly = quantityOnlyInstructionArgument(arg);
+  const text = instructionArgumentNeedsAuthoredDirections(arg, c.locale) ? undefined : !quantityOnly || !amount
+    ? arg.quantity && !amount ? arg.text || arg.normalized : c.translateArgumentConcept(arg)
+    : undefined;
+  return { amount, text };
+}
+
+/** Typed ownership is shared; each locale only orders the resolved words. */
+function mixArgumentContent(c: InstructionActionRealizationInput) {
+  let themeArg: AdviceArgument | undefined, substanceArg: AdviceArgument | undefined,
+    unmarkedSubstance: AdviceArgument | undefined, unmarkedNominal: AdviceArgument | undefined,
+    nominalThemeArg: AdviceArgument | undefined, amountArg: AdviceArgument | undefined;
+  let additionalCompanions: AdviceArgument[] | undefined;
+  for (const arg of c.frame.args) {
+    const nominal = arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Container;
+    const material = arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material;
+    // Attachment owns the mixing vehicle independently of lexical noun role.
+    // An unmarked Substance can be the theme before an explicit WITH vehicle.
+    const companion = arg.relation &&
+      (relationHasGrammarFeature(arg.relation, "accompanimentComplement") ||
+        relationHasSemanticClass(arg.relation, "accompaniment") ||
+        relationHasSemanticClass(arg.relation, "locative"));
+    if (!arg.relation) {
+      if (arg.role === AdviceArgumentRole.Theme) themeArg ??= arg;
+      else if (nominal) {
+        if (!nominalThemeArg) nominalThemeArg = arg;
+        else unmarkedNominal ??= arg;
+      }
+    }
+    if (companion && (material || nominal || arg.role === AdviceArgumentRole.Theme)) {
+      if (!substanceArg) substanceArg = arg;
+      else (additionalCompanions ??= []).push(arg);
+    } else if (!unmarkedSubstance && material && !arg.relation) unmarkedSubstance = arg;
+    if (!amountArg && arg.role === AdviceArgumentRole.Amount) amountArg = arg;
+  }
+  // A locative container accompanies the selected material in either argument order.
+  if (unmarkedSubstance && substanceArg &&
+      (substanceArg.role === AdviceArgumentRole.Object || substanceArg.role === AdviceArgumentRole.Container) &&
+      relationHasSemanticClass(substanceArg.relation, "locative")) {
+    (additionalCompanions ??= []).unshift(substanceArg);
+    substanceArg = unmarkedSubstance;
+    unmarkedSubstance = undefined;
+  }
+  // Typed Theme wins over an earlier nominal fallback. With a real Theme,
+  // the first unmarked nominal remains available as the legacy vehicle.
+  if (themeArg) unmarkedNominal = nominalThemeArg;
+  else themeArg = nominalThemeArg;
+  if (substanceArg) themeArg ??= unmarkedSubstance;
+  else {
+    substanceArg = unmarkedSubstance;
+    // Saved graphs can attach WITH to the frame while their distinct
+    // instrument/container keeps its original nominal lexical role.
+    if (!substanceArg && c.frame.relation &&
+        (relationHasGrammarFeature(c.frame.relation, "accompanimentComplement") ||
+          relationHasSemanticClass(c.frame.relation, "accompaniment") ||
+          relationHasSemanticClass(c.frame.relation, "locative"))) {
+      const legacyVehicle = unmarkedNominal ?? (themeArg &&
+        (themeArg.role === AdviceArgumentRole.Object || themeArg.role === AdviceArgumentRole.Container)
+        ? themeArg : undefined);
+      if (legacyVehicle) {
+        substanceArg = legacyVehicle;
+        if (themeArg === legacyVehicle) themeArg = undefined;
+      }
+    }
+  }
+  const themeAmount = themeArg?.quantity ? c.translateQuantity(themeArg.quantity) : undefined;
+  // A quantity-only daughter carries its unit as normalized identity; it has
+  // no ingredient noun to repeat as "5 mL of mL".
+  const quantityOnlyTheme = quantityOnlyInstructionArgument(themeArg);
+  const theme = themeArg && !instructionArgumentNeedsAuthoredDirections(themeArg, c.locale) && (!quantityOnlyTheme || !themeAmount)
+    ? themeArg.quantity && !themeAmount
+      ? themeArg.text || themeArg.normalized
+      : c.translateArgumentConcept(themeArg)
+    : undefined;
+  const substanceQuantity = substanceArg?.quantity ? c.translateQuantity(substanceArg.quantity) : undefined;
+  const quantityOnlySubstance = quantityOnlyInstructionArgument(substanceArg);
+  const substance = substanceArg && !instructionArgumentNeedsAuthoredDirections(substanceArg, c.locale) && (!quantityOnlySubstance || !substanceQuantity)
+    ? substanceArg.quantity && !substanceQuantity
+      ? substanceArg.text || substanceArg.normalized
+      : c.translateArgumentConcept(substanceArg)
+    : substanceArg ? undefined : c.substance;
+  // c.amount already preserves a partial quantity's authored wording. Reusing
+  // it avoids fabricating a number or attaching a tablet amount to plain water.
+  const coextensiveAmount = themeArg && amountArg?.quantity &&
+    themeArg.text.trim() === amountArg.text.trim() ? c.amount : undefined;
+  // The parser may retain an Amount inside an unquantified Object such as
+  // "1 tab under tongue". Its authored Amount label and source containment
+  // identify that same dose without comparing localized unit wording.
+  const sourceAmount = !themeArg?.quantity && amountArg?.quantity ? amountArg.text.trim() : undefined;
+  const sourceOffset = themeArg && sourceAmount ? themeArg.text.indexOf(sourceAmount) : -1;
+  const containsSourceAmount = Boolean(themeArg && sourceAmount && sourceOffset >= 0 &&
+    !themeArg.relation &&
+    (!themeArg.span || !amountArg?.span ||
+      themeArg.span.start <= amountArg.span.start && themeArg.span.end >= amountArg.span.end) &&
+    (sourceOffset === 0 || !/[a-z0-9]/i.test(themeArg.text[sourceOffset - 1])) &&
+    (sourceOffset + sourceAmount.length === themeArg.text.length ||
+      !/[a-z0-9]/i.test(themeArg.text[sourceOffset + sourceAmount.length])));
+  const amountAlreadyInTheme = Boolean(coextensiveAmount || containsSourceAmount ||
+    themeArg?.quantity && amountArg?.quantity &&
+      themeArg.quantity.value === amountArg.quantity.value &&
+      themeArg.quantity.unit === amountArg.quantity.unit &&
+      themeArg.text.includes(amountArg.text.trim()));
+  // A separate medication Amount belongs with the Theme, never with an
+  // unmeasured accompaniment. A measured Substance owns its own quantity.
+  const vehicleRelation = substanceArg?.relation ??
+    (additionalCompanions?.some(arg => arg.relation === c.frame.relation) ? undefined : c.frame.relation);
+  const vehicleAmount = amountArg?.conceptId && amountArg.relation &&
+    (relationHasSemanticClass(amountArg.relation, "accompaniment") ||
+      relationHasSemanticClass(amountArg.relation, "locative"));
+  const hasSeparateVehicle = substanceArg && vehicleRelation &&
+    (relationHasGrammarFeature(vehicleRelation, "accompanimentComplement") ||
+      relationHasSemanticClass(vehicleRelation, "accompaniment") ||
+      relationHasSemanticClass(vehicleRelation, "locative"));
+  const primaryAmount = !vehicleAmount && (themeArg || hasSeparateVehicle) && !amountAlreadyInTheme ? c.amount : undefined;
+  const substanceAmount = substanceArg?.quantity ? substanceQuantity
+    : vehicleAmount ? c.amount : themeArg || hasSeparateVehicle || amountAlreadyInTheme ? undefined : c.amount;
+  return { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,
+    coextensiveAmount, primaryAmount, substanceAmount };
+}
+
+const WEEKDAY_ARGUMENTS = new Map<string, { day: string; labels: Record<string, string> }>();
+const RECURRING_ENGLISH_WEEKDAYS = new Set<string>();
+for (const entry of lexicalClasses.calendarWeekdayLexemes) {
+  const weekday = { day: entry.day, labels: { en: ENGLISH_DAY_NAMES[entry.day], th: THAI_DAY_NAMES[entry.day] } };
+  for (const form of entry.en) WEEKDAY_ARGUMENTS.set(form, weekday);
+  for (const form of entry.recurringEn) RECURRING_ENGLISH_WEEKDAYS.add(form);
+  // Contextual short Thai aliases remain the calendar parser's responsibility.
+  for (const form of entry.th) {
+    WEEKDAY_ARGUMENTS.set(form, weekday);
+    WEEKDAY_ARGUMENTS.set(lexicalClasses.calendarWeekdayPrefix + form, weekday);
+  }
+}
+
+/** Realize an already selected weekday Time through the existing locale labels. */
+export function localizedWeekdayArgument(
+  value: string, locale: string | undefined, weekdayName?: (day: string) => string
+): string | undefined {
+  const weekday = WEEKDAY_ARGUMENTS.get(value.trim().toLowerCase());
+  if (!weekday) return undefined;
+  return weekdayName?.(weekday.day) ?? localizedValue(weekday.labels, locale) ?? localizedValue(weekday.labels, "en");
+}
+
+/** Existing stock concept and clock meanings supplement each stock adapter's wording. */
+function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | undefined, locale: string): boolean {
+  const value = selected?.normalized ?? time;
+  return Boolean(selected?.conceptId) || CLOCK_ARGUMENT.test(value) ||
+    Boolean(localizedTimeArgument(value, locale)) || Boolean(localizedWeekdayArgument(value, locale)) ||
+    !selected && resolveMedicationInstructionConcept(value)?.role === AdviceArgumentRole.Time;
+}
+
+function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
+  if (!relation && selected?.conceptId === "after-first-administration" && (selected.quantity?.value !== undefined || selected.quantity?.range)) {
+    const anchor = localizedValue(selected.i18n, locale);
+    return anchor ? time + " " + anchor : selected.text || time;
+  }
+  const authoredWeekday = selected && (relation === undefined || relation === AdviceRelation.On) && localizedValue(selected.i18n, locale) === undefined
+    ? localizedWeekdayArgument(selected.text, "en") : undefined;
+  if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
+    return joinLocalizedTokens("en", [localizeAdviceRelation(AdviceRelation.On, "en", "temporal"), authoredWeekday + "s"]);
+  const weekday = localizedWeekdayArgument(time, "en");
+  if (weekday) return joinLocalizedTokens("en", [
+    localizeAdviceRelation(AdviceRelation.On, "en", "temporal"), weekday
+  ]);
+  const lower = time.toLowerCase();
+  return lower === "immediately" || lower === "immediate" ? "immediately"
+    : lower === "night" ? "at night"
+    : lower === "bed" || lower === "bedtime" || lower === "sleep" ? "at bedtime"
+      : /^(?:the )?(?:morning|afternoon|evening)$/.test(lower)
+        ? `in ${lower.startsWith("the ") ? lower : `the ${lower}`}`
+        : !relation || stockTimeArgumentHasMeaning(time, selected, locale) ? `at ${time}` : undefined;
+}
+
+/** These lexical valences use shared composition for a selected relative
+ * activity. Providers may retain their own realization of that constituent. */
+export function hasRelativeActivityRealization(
+  realizer: MedicationInstructionActionRealizer, input: InstructionActionRealizationInput
+): boolean {
+  const relation = input.selectedActivity?.relation;
+  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return false;
+  if (realizer === "activity" || realizer === "duration-activity") return true;
+  if (realizer !== "default") return false;
+  // A default action uses the same relative constituent only when its typed
+  // measurement belongs to that selected Activity, including under negation.
+  const duration = input.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration);
+  return Boolean(duration?.quantity && duration.relation === relation);
 }
 
 function renderEnglish(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
@@ -136,74 +628,58 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const relation = c.frame.relation
         ? localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation
         : "before";
-      return `${c.label}${container ? ` ${container}` : ""}${c.activity ? ` ${relation} ${c.activity}` : ""}`;
+      const time = realizeTimeArgument(c);
+      return `${c.label}${container ? ` ${container}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${c.activity ? ` ${relation} ${c.activity}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "theme-destination-amount":
       return `${c.label}${c.theme ? ` ${c.theme}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.destination ? ` into ${c.destination}` : ""}`;
     case "mix-substance": {
-      const withComplement = relationHasGrammarFeature(c.frame.relation, "accompanimentComplement") ||
-        relationHasSemanticClass(c.frame.relation, "accompaniment");
-      const themeArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Theme ||
-        (!withComplement && arg.role === AdviceArgumentRole.Object));
-      const substanceArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Substance ||
-        arg.role === AdviceArgumentRole.Material || (withComplement &&
-          (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Container)));
-      const theme = themeArg ? c.translateArgumentConcept(themeArg) : undefined;
-      const substance = substanceArg ? c.translateArgumentConcept(substanceArg) : c.substance;
-      const themeAmount = themeArg?.quantity ? c.translateQuantity(themeArg.quantity) : undefined;
-      const amountArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Amount);
-      // One object can be both the named theme and the parsed dose.
-      // Keep its localized amount ("1 tablet", not raw "1 tab").
-      const coextensiveAmount = themeArg && amountArg?.quantity &&
-        themeArg.text.trim() === amountArg.text.trim()
-        ? c.translateQuantity(amountArg.quantity) : undefined;
-      // "ยา 1 เม็ด" also owns its amount, though the theme includes a noun.
-      // Neither form licenses another tablet-sized amount on plain water.
-      const amountAlreadyInTheme = Boolean(coextensiveAmount ||
-        (themeArg?.quantity && amountArg?.quantity &&
-          themeArg.quantity.value === amountArg.quantity.value &&
-          themeArg.quantity.unit === amountArg.quantity.unit &&
-          themeArg.text.includes(amountArg.text.trim())));
-      const substanceAmount = substanceArg?.quantity ? c.translateQuantity(substanceArg.quantity)
-        : amountAlreadyInTheme ? undefined : c.amount;
+      const { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,
+        coextensiveAmount, primaryAmount, substanceAmount } = mixArgumentContent(c);
       const themeText = theme
-        ? ` ${coextensiveAmount ?? (themeAmount ? `${themeAmount} of ${theme}` : theme)}`
-        : "";
-      const amountText = substanceAmount ? `${substanceAmount}${amountArg?.conceptId && !substanceArg?.quantity ? " of " : " "}` : "";
-      const materialRelation = c.frame.relation &&
-        (withComplement || c.frame.relation === AdviceRelation.In)
-        ? localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation
+        ? ` ${primaryAmount ? `${primaryAmount} of ` : ""}${coextensiveAmount ?? (themeAmount ? `${themeAmount} of ${theme}` : theme)}`
+        : primaryAmount || coextensiveAmount || themeAmount
+          ? " " + (primaryAmount ?? coextensiveAmount ?? themeAmount) : "";
+      const amountText = substanceAmount ? substanceAmount +
+        (substance ? amountArg?.conceptId && !substanceArg?.quantity ? " of " : " " : "") : "";
+      const materialRelation = vehicleRelation &&
+        (relationHasSemanticClass(vehicleRelation, "accompaniment") ||
+          relationHasSemanticClass(vehicleRelation, "locative"))
+        ? localizeAdviceRelation(vehicleRelation, c.locale) ?? vehicleRelation
         : "with";
-      return `${c.label}${themeText}${substance ? ` ${materialRelation} ${amountText}${substance}` : ""}`;
+      const time = realizeTimeArgument(c);
+      let companionsText = "";
+      if (additionalCompanions) for (const arg of additionalCompanions) {
+        const { amount, text } = instructionCompanionContent(c, arg);
+        const relation = localizeAdviceRelation(arg.relation!, c.locale) ?? arg.relation;
+        if (amount || text) companionsText += ` ${relation} ${amount ?? ""}${amount && text ? " " : ""}${text ?? ""}`;
+      }
+      return `${c.label}${themeText}${substance || substanceAmount ? ` ${materialRelation} ${amountText}${substance ?? ""}` : ""}${companionsText}${time ? ` ${time}` : ""}`;
     }
     case "site-relation": {
-      const object = c.site ?? c.theme ?? c.container;
-      const relationTarget = c.time ?? c.activity;
+      const object = siteRelationObject(c);
+      const activity = siteRelationActivity(c);
+      const relationTarget = c.time ?? activity;
       const manner = c.manner ? ` ${c.manner}` : "";
+      const substance = renderEnglishAccompaniment(c);
+      const elapsed = c.duration ? ` ${realizeDurationArgument(c, "for ")}` : "";
+      const result = c.result ? ` until ${c.result}` : "";
       if (relationTarget) {
         const target = object && (!c.site || !suppressSite(c)) ? ` ${object}` : "";
-        if (c.time && relationHasGrammarFeature(c.frame.relation, "directTimeRealization")) {
-          const lower = c.time.toLowerCase();
-          const timePhrase = lower === "night" ? "at night"
-            : lower === "bed" || lower === "bedtime" || lower === "sleep" ? "at bedtime"
-              : /^(?:the )?(?:morning|afternoon|evening)$/.test(lower)
-                ? `in ${lower.startsWith("the ") ? lower : `the ${lower}`}`
-                : `at ${c.time}`;
-          return `${c.label}${target}${manner} ${timePhrase}`;
+        if (c.time) {
+          const timePhrase = realizeTimeArgument(c);
+          return `${c.label}${target}${manner}${elapsed}${substance}${result} ${timePhrase}${activity ? ` ${activity}` : ""}`;
         }
-        const semanticRelation = relationForSite(c);
-        const profile = getAdviceRelationDefinition(semanticRelation)?.grammar.timeRealizationProfile ?? "default";
-        const relation = localizeAdviceRelation(semanticRelation, c.locale, profile) ?? semanticRelation;
-        return `${c.label}${target}${manner} ${relation} ${relationTarget}`;
+        return `${c.label}${target}${manner}${elapsed}${substance}${result} ${activity}`;
       }
-      const result = c.result ? ` until ${c.result}` : "";
-      const elapsed = c.duration ? ` for ${c.duration}` : "";
-      if (object) return `${c.label} ${object}${manner}${elapsed}${c.substance ? ` with ${c.substance}` : ""}${result}`;
-      return `${c.label}${manner}${elapsed}${c.substance ? ` with ${c.substance}` : ""}${result}`;
+      if (object) return `${c.label} ${object}${manner}${elapsed}${substance}${result}`;
+      return `${c.label}${manner}${elapsed}${substance}${result}`;
     }
     case "object-amount-material": {
-      const object = c.theme ?? c.container;
-      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` with ${c.material}` : ""}`;
+      const object = siteRelationObject(c);
+      const relation = c.material ? materialRelation(c) : undefined;
+      const lead = relation && (localizeAdviceRelation(relation, c.locale, "complement") ?? relation);
+      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${lead} ${c.material}` : ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;
@@ -213,59 +689,76 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const relationTarget = c.activity;
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;
-      const base = `${c.label}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` for ${c.duration}` : ""}`;
-      return relation && relationTarget ? `${base} ${relation} ${relationTarget}` : base;
+      const base = `${c.label}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${renderEnglishAccompaniment(c)}`;
+      const body = relation && relationTarget ? `${base} ${relation} ${relationTarget}` : base;
+      const time = realizeTimeArgument(c);
+      return time ? `${body} ${time}` : body;
     }
     case "object-duration": {
-      const object = c.theme ?? c.site;
-      const relation = c.time && c.frame.relation &&
-        relationHasGrammarFeature(c.frame.relation, "timeComplement")
-        ? localizeAdviceRelation(c.frame.relation, c.locale, "temporal") ?? c.frame.relation
-        : undefined;
-      return `${c.label}${object ? ` ${object}` : ""}${c.duration ? ` for ${c.duration}` : ""}${c.time ? ` ${relation ? relation + " " : ""}${c.time}` : ""}`;
+      const object = c.site ? siteRelationObject(c) : c.theme;
+      const time = realizeTimeArgument(c);
+      return `${c.label}${object ? ` ${object}` : ""}${renderEnglishAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "object-time": {
       const object = c.theme ?? c.site;
-      return `${c.label}${object ? ` ${object}` : ""}${c.time ? ` in ${c.time}` : ""}`;
+      const time = realizeTimeArgument(c);
+      const amount = c.amount ? (c.theme ? " (" + c.amount + ")" : " " + c.amount) : "";
+      const site = c.theme && c.site ? " to " + c.site : "";
+      return c.label + (object ? " " + object : "") + amount + site +
+        (time ? " " + time : "");
     }
     case "separable-object-relation": {
       const object = c.theme ?? c.site;
       const alias = c.definition?.separableAliases?.find((candidate) =>
         !/[\u0E00-\u0E7F]/u.test(candidate.lead + candidate.particle));
       if (!alias) return renderEnglishRelationDuration(c);
-      const target = c.duration ?? c.time ?? c.activity;
-      const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
-        ? localizeAdviceRelation(c.frame.relation, c.locale) ?? "" : "";
-      return `${alias.lead}${object ? ` ${object}` : ""} ${alias.particle}${target ? ` ${relation} ${target}` : ""}`;
+      const { target, relation, time } = relationDurationContent(c);
+      return `${alias.lead}${object ? ` ${object}` : ""} ${alias.particle}` +
+        `${target ? ` ${relation ? relation + " " : ""}${target}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "relation-duration": return renderEnglishRelationDuration(c);
     case "leave-duration": {
       const durationArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Duration);
       if (durationArg?.conceptId === "overnight" && c.duration) return `${c.label} on ${c.duration}`;
-      return `${c.label} on${c.duration ? ` for ${c.duration}` : ""}`;
+      return `${c.label} on${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}`;
     }
-    case "duration": return `${c.label}${c.duration ? ` for ${c.duration}` : ""}`;
+    case "duration": {
+      const object = c.theme ?? (suppressSite(c) ? undefined : c.site);
+      const time = realizeTimeArgument(c);
+      return `${c.label}${object ? ` ${object}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
+    }
     case "duration-activity": {
+      if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const target = c.activity ?? c.substance ?? c.result;
-      if (!target) return `${c.label}${c.duration ? ` ${c.duration}` : ""}`;
+      if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
       if (c.frame.relation) {
         const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
-        return `${c.label}${c.duration ? ` ${c.duration}` : ""} ${relation} ${target}`;
+        return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation} ${target}`;
       }
-      return `${c.label}${c.duration ? ` ${c.duration}` : ""} ${target}`;
+      return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
     }
     case "activity": {
+      if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const base = `${c.label}${c.activity ? ` ${c.activity}` : ""}`;
-      return c.duration ? `${base} for ${c.duration}` : base;
+      return c.duration ? `${base} ${realizeDurationArgument(c, "for ")}` : base;
     }
     default: return undefined;
   }
 }
 
 const TH_NEGATED_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
+  [AdviceModality.May]: "อาจไม่", [AdviceModality.Can]: "ไม่สามารถ",
+  [AdviceModality.Might]: "อาจไม่", [AdviceModality.Could]: "อาจไม่",
   [AdviceModality.Should]: "ไม่ควร", [AdviceModality.Must]: "ห้าม"
 };
-const TH_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
+/** Shared stock wording; registered advice/action callbacks keep their own output. */
+export function thaiNegatedModalityPrefix(frame: AdviceFrame): string {
+  // Descriptive effects express possibility; a directed negation denies permission.
+  return frame.modality === AdviceModality.May && frame.predicate.semanticClass !== "effect"
+    ? "ห้าม" : (frame.modality && TH_NEGATED_MODALITY_PREFIX[frame.modality]) ?? "ห้าม";
+}
+
+export const TH_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "อาจ", [AdviceModality.Can]: "สามารถ",
   [AdviceModality.Might]: "อาจ", [AdviceModality.Could]: "อาจ",
   [AdviceModality.Should]: "ควร", [AdviceModality.Must]: "ต้อง"
@@ -276,15 +769,28 @@ function thaiAsciiSeparated(value: string | undefined): string {
 }
 
 function renderThaiRelationDuration(c: InstructionActionRealizationInput): string {
-  const object = c.amount ?? c.theme ?? c.site;
-  const target = c.duration ?? c.time ?? c.activity;
-  const objectText = thaiAsciiSeparated(object);
-  const targetText = thaiAsciiSeparated(target);
-  if (target && relationHasGrammarFeature(c.frame.relation, "activityFallback")) {
-    const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
-    return `${c.label}${objectText}${relation}${targetText}`;
+  const { object, target, relation, objectRelation, time } = relationDurationContent(c);
+  return `${c.label}${objectRelation ?? ""}${thaiAsciiSeparated(object)}${renderThaiAccompaniment(c)}` +
+    `${thaiAsciiSeparated(c.manner)}${target ? `${relation ?? ""}${thaiAsciiSeparated(target)}` : ""}${time ?? ""}`;
+}
+
+function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
+  if (!relation && selected?.conceptId === "after-first-administration" && (selected.quantity?.value !== undefined || selected.quantity?.range)) {
+    const anchor = localizedValue(selected.i18n, locale);
+    return anchor ? anchor + thaiAsciiSeparated(time) : selected.text || time;
   }
-  return `${c.label}${objectText}`;
+  const authoredWeekday = selected && (relation === undefined || relation === AdviceRelation.On) && localizedValue(selected.i18n, locale) === undefined
+    ? localizedWeekdayArgument(selected.text, "th") : undefined;
+  if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
+    return `ทุก${authoredWeekday}`;
+  const weekday = localizedWeekdayArgument(time, "th");
+  if (weekday) return joinLocalizedTokens("th", [
+    localizeAdviceRelation(AdviceRelation.On, "th", "temporal"), weekday
+  ]);
+  if (CLOCK_ARGUMENT.test(time)) return ` เวลา ${time}`;
+  return time === "กลางคืน" ? "ตอนกลางคืน"
+    : time === "นอน" || time === "bedtime" ? "ก่อนนอน"
+    : !relation || stockTimeArgumentHasMeaning(time, selected, locale) ? time : undefined;
 }
 
 function renderThai(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
@@ -296,68 +802,58 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const relation = c.frame.relation
         ? localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation
         : "ก่อน";
-      return `${c.label}${container ?? ""}${c.activity ? `${relation}${c.activity}` : ""}`;
+      const time = realizeTimeArgument(c);
+      return `${c.label}${container ?? ""}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${c.activity ? `${relation}${c.activity}` : ""}${time ?? ""}`;
     }
     case "theme-destination-amount":
       return `${c.label}${c.theme ?? ""}${c.destination ? `ลง${c.destination}` : ""}${c.amount ? ` ${c.amount}` : ""}`;
     case "mix-substance": {
-      const withComplement = relationHasGrammarFeature(c.frame.relation, "accompanimentComplement") ||
-        relationHasSemanticClass(c.frame.relation, "accompaniment");
-      const themeArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Theme ||
-        (!withComplement && arg.role === AdviceArgumentRole.Object));
-      const substanceArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Substance ||
-        arg.role === AdviceArgumentRole.Material || (withComplement &&
-          (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Container)));
-      const theme = themeArg ? c.translateArgumentConcept(themeArg) : undefined;
-      const substance = substanceArg ? c.translateArgumentConcept(substanceArg) : c.substance;
-      const themeAmount = themeArg?.quantity ? c.translateQuantity(themeArg.quantity) : undefined;
-      const amountArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Amount);
-      const coextensiveAmount = themeArg && amountArg?.quantity &&
-        themeArg.text.trim() === amountArg.text.trim()
-        ? c.translateQuantity(amountArg.quantity) : undefined;
-      const amountAlreadyInTheme = Boolean(coextensiveAmount ||
-        (themeArg?.quantity && amountArg?.quantity &&
-          themeArg.quantity.value === amountArg.quantity.value &&
-          themeArg.quantity.unit === amountArg.quantity.unit &&
-          themeArg.text.includes(amountArg.text.trim())));
-      const substanceAmount = substanceArg?.quantity ? c.translateQuantity(substanceArg.quantity)
-        : amountAlreadyInTheme ? undefined : c.amount;
+      const { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,
+        coextensiveAmount, primaryAmount, substanceAmount } = mixArgumentContent(c);
       const themeText = theme ? (coextensiveAmount ??
-        `${theme}${themeAmount ? ` ${themeAmount}` : ""}`) : "";
+        `${theme}${themeAmount ? ` ${themeAmount}` : ""}${primaryAmount ? ` ${primaryAmount}` : ""}`) : primaryAmount ?? coextensiveAmount ?? themeAmount ?? "";
       const amountSeparator = substanceArg?.quantity ? " " : amountArg?.conceptId ? "" : " ";
-      const materialRelation = c.frame.relation === AdviceRelation.Without
+      const materialRelation = vehicleRelation === AdviceRelation.Without
         ? "โดยไม่ใช้"
-        : c.frame.relation === AdviceRelation.In
-          ? "ใน"
-          : themeText ? "กับ" : "";
-      const substanceText = substance
-        ? `${materialRelation}${substance}${substanceAmount ? `${amountSeparator}${substanceAmount}` : ""}` : "";
-      return `${c.label}${themeText}${substanceText}`;
+        : vehicleRelation && relationHasSemanticClass(vehicleRelation, "locative")
+          ? localizeAdviceRelation(vehicleRelation, c.locale) ?? vehicleRelation
+          : themeText ? "กับ" : vehicleRelation === AdviceRelation.With ? "ด้วย" : "";
+      const substanceText = substance || substanceAmount
+        ? `${materialRelation}${substance ?? ""}${substanceAmount ? (substance ? amountSeparator : "") + substanceAmount : ""}` : "";
+      const time = realizeTimeArgument(c);
+      let companionsText = "";
+      if (additionalCompanions) for (const arg of additionalCompanions) {
+        const { amount, text } = instructionCompanionContent(c, arg);
+        const relation = arg.relation === AdviceRelation.Without ? "โดยไม่ใช้"
+          : relationHasSemanticClass(arg.relation, "locative")
+            ? localizeAdviceRelation(arg.relation!, c.locale) ?? arg.relation : "กับ";
+        if (amount || text) companionsText += `${relation}${text ?? ""}${text && amount ? " " : ""}${amount ?? ""}`;
+      }
+      return `${c.label}${themeText}${substanceText}${companionsText}${time ?? ""}`;
     }
     case "site-relation": {
-      const object = c.site ?? c.theme ?? c.container;
-      const relationTarget = c.time ?? c.activity;
+      const object = siteRelationObject(c);
+      const activity = siteRelationActivity(c);
+      const relationTarget = c.time ?? activity;
       const manner = c.manner ?? "";
+      const substance = renderThaiAccompaniment(c);
+      const elapsed = c.duration ? realizeDurationArgument(c, "เป็นเวลา ") : "";
+      const result = c.result ? `ให้${c.result}` : "";
       if (relationTarget) {
         const target = object && (!c.site || !suppressSite(c)) ? object : "";
-        if (c.time && relationHasGrammarFeature(c.frame.relation, "directTimeRealization")) {
-          const timePhrase = c.time === "กลางคืน" ? "ตอนกลางคืน"
-            : c.time === "นอน" || c.time === "bedtime" ? "ก่อนนอน" : c.time;
-          return `${c.label}${target}${manner}${timePhrase}`;
+        if (c.time) {
+          const timePhrase = realizeTimeArgument(c);
+          return `${c.label}${target}${manner}${elapsed}${substance}${result}${timePhrase}${activity ?? ""}`;
         }
-        const semanticRelation = relationForSite(c);
-        const profile = getAdviceRelationDefinition(semanticRelation)?.grammar.timeRealizationProfile ?? "default";
-        const relation = localizeAdviceRelation(semanticRelation, c.locale, profile) ?? semanticRelation;
-        return `${c.label}${target}${manner}${relation}${relationTarget}`;
+        return `${c.label}${target}${manner}${elapsed}${substance}${result}${activity}`;
       }
-      const result = c.result ? `ให้${c.result}` : "";
-      const elapsed = c.duration ? `เป็นเวลา ${c.duration}` : "";
-      if (object) return `${c.label}${object}${manner}${elapsed}${c.substance ? `ด้วย${c.substance}` : ""}${result}`;
-      return `${c.label}${manner}${elapsed}${c.substance ? `ด้วย${c.substance}` : ""}${result}`;
+      if (object) return `${c.label}${object}${manner}${elapsed}${substance}${result}`;
+      return `${c.label}${manner}${elapsed}${substance}${result}`;
     }
     case "object-amount-material": {
-      const object = c.theme ?? c.container;
-      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? `ด้วย${c.material}` : ""}`;
+      const object = siteRelationObject(c);
+      const lead = c.material ? thaiAccompanimentRelation(materialRelation(c), c.locale) : undefined;
+      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${c.material ? `${lead}${thaiAsciiSeparated(c.material)}` : ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;
@@ -368,91 +864,229 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const relationTarget = c.activity;
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;
-      const base = `${c.label}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` นาน ${c.duration}` : ""}`;
-      return relation && relationTarget ? `${base}${relation}${relationTarget}` : base;
+      const base = `${c.label}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "นาน ")}` : ""}${renderThaiAccompaniment(c)}`;
+      const body = relation && relationTarget ? `${base}${relation}${relationTarget}` : base;
+      const time = realizeTimeArgument(c);
+      return time ? `${body}${time}` : body;
     }
     case "object-duration": {
-      const object = c.theme ?? c.site;
-      const relation = c.time && c.frame.relation &&
-        relationHasGrammarFeature(c.frame.relation, "timeComplement")
-        ? localizeAdviceRelation(c.frame.relation, c.locale, "temporal") ?? c.frame.relation
-        : undefined;
-      return `${c.label}${object ?? ""}${c.duration ? ` ${c.duration}` : ""}${c.time ? `${relation ?? ""}${c.time}` : ""}`;
+      const object = c.site ? siteRelationObject(c) : c.theme;
+      const time = realizeTimeArgument(c);
+      return `${c.label}${object ?? ""}${renderThaiAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
     }
     case "object-time": {
       const object = c.theme ?? c.site;
-      return `${c.label}${object ?? ""}${c.time ?? ""}`;
+      const time = realizeTimeArgument(c);
+      const amount = c.amount ? " " + c.amount : "";
+      const site = c.theme && c.site ? "บริเวณ" + c.site : "";
+      return c.label + (object ?? "") + amount + site + (time ?? "");
     }
     case "separable-object-relation": {
       const object = c.theme ?? c.site;
       const alias = c.definition?.separableAliases?.find((candidate) =>
         /[\u0E00-\u0E7F]/u.test(candidate.lead + candidate.particle));
       if (!alias) return renderThaiRelationDuration(c);
-      const target = c.duration ?? c.time ?? c.activity;
-      const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
-        ? localizeAdviceRelation(c.frame.relation, c.locale) ?? "" : "";
-      return `${alias.lead}${object ?? ""}${alias.particle}${target ? `${relation}${target}` : ""}`;
+      const { target, relation, time } = relationDurationContent(c);
+      return `${alias.lead}${object ?? ""}${alias.particle}` +
+        `${target ? `${relation ?? ""}${thaiAsciiSeparated(target)}` : ""}${time ?? ""}`;
     }
     case "relation-duration": return renderThaiRelationDuration(c);
     case "leave-duration": {
       const durationArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Duration);
       if (durationArg?.conceptId === "overnight" && c.duration) return `${c.label}${c.duration}`;
-      return `${c.label}${c.duration ? ` ${c.duration}` : ""}`;
+      return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
     }
-    case "duration": return `${c.label}${c.duration ? ` ${c.duration}` : ""}`;
+    case "duration": {
+      const object = c.theme ?? (suppressSite(c) ? undefined : c.site);
+      // A verb that entails a generic site still keeps a more specific site
+      // as a qualifier; retain its full translated label, including laterality.
+      const qualifier = !c.theme && object &&
+        medicationInstructionActionLocaleRealizerConfig(c.realizerConfig, c.locale)?.suppressSiteConcepts?.length;
+      const time = realizeTimeArgument(c);
+      return `${c.label}${qualifier ? ` (${object})` : thaiAsciiSeparated(object)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
+    }
     case "duration-activity": {
+      if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const target = c.activity ?? c.substance ?? c.result;
-      if (!target) return `${c.label}${c.duration ? ` ${c.duration}` : ""}`;
+      if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
       if (c.frame.relation) {
         const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
         return relationHasSemanticClass(c.frame.relation, "interval")
-          ? `${c.label}${c.duration ? ` ${c.duration}` : ""} ${relation}${target}`
-          : `${c.label}${c.duration ? ` ${c.duration}` : ""}${relation}${target}`;
+          ? `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation}${target}`
+          : `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${relation}${target}`;
       }
-      return `${c.label}${c.duration ? ` ${c.duration}` : ""} ${target}`;
+      return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
     }
     case "activity": {
+      if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const base = suppressActivity(c) || !c.activity ? c.label : `${c.label}${c.activity}`;
-      return c.duration ? `${base}เป็นเวลา ${c.duration}` : base;
+      return c.duration ? `${base}${realizeDurationArgument(c, "เป็นเวลา ")}` : base;
     }
     default: return undefined;
   }
 }
 
+const BODY_SITE_PLURALS: Record<string, string> = {
+  foot: "feet",
+  goosefoot: "goosefeet",
+  index: "indices",
+  tooth: "teeth"
+};
+
+function pluralizeBodySiteText(text: string): string {
+  const normalized = text.trim();
+  const irregular = BODY_SITE_PLURALS[normalized];
+  if (irregular) {
+    return irregular;
+  }
+  if (/[^aeiou]y$/i.test(normalized)) {
+    return `${normalized.slice(0, -1)}ies`;
+  }
+  if (/(s|x|z|ch|sh)$/i.test(normalized)) {
+    return `${normalized}es`;
+  }
+  return `${normalized}s`;
+}
+
+
+function renderNominalObject(features: Extract<BodySiteFeatureStructure, { kind: "nominal" }>): string {
+  return features.article === "bare" || /^the\s+/i.test(features.text)
+    ? features.text : `the ${features.text}`;
+}
+
+function renderBodySiteObject(
+  features: BodySiteFeatureStructure
+): string {
+  switch (features.kind) {
+    case "locative": {
+      const surface = getBodySiteRelationRealization(features.relation, "en")?.surface ?? features.relation;
+      return `${surface} ${renderBodySiteObject(features.target)}`;
+    }
+    case "partitive":
+      if (features.attributive) {
+        const side = features.part.split(/\s+/u)[0] ?? features.part;
+        return features.whole.article === "bare"
+          ? `${side} ${features.whole.text}`
+          : `the ${side} ${features.whole.text}`;
+      }
+      return `${
+        features.part.startsWith("both") || features.part.startsWith("bilateral")
+          ? features.part
+          : `the ${features.part}`
+      } of ${renderNominalObject(features.whole)}`;
+    case "nominal":
+      return renderNominalObject(features);
+  }
+}
+
+function featureDisplayText(features: BodySiteFeatureStructure): string {
+  switch (features.kind) {
+    case "locative":
+      return `${features.relation} ${featureDisplayText(features.target)}`;
+    case "partitive":
+      return features.attributive
+        ? `${features.part.split(/\s+/u)[0] ?? features.part} ${features.whole.text}`
+        : `${features.part} of ${features.whole.text}`;
+    case "nominal":
+      return features.text;
+  }
+}
+
 const EN_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "en",
-  render: renderEnglish,
-  renderNegated(c) {
-    const object = c.site ?? c.theme ?? c.substance ?? c.material;
-    const relationTarget = c.activity ?? c.time;
-    const prefix = (c.frame.modality && EN_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "Do not ";
-    if (c.site && !c.frame.relation &&
-        (c.definition?.code === "apply" || c.definition?.code === "reapply")) {
-      return `${prefix}${c.label.toLowerCase()} to ${c.site}`;
-    }
-    if (object && relationHasGrammarFeature(c.frame.relation, "negatedObjectAttachment")) {
-      const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
-      const attachment = negatedAttachmentArguments(c);
-      return `${prefix}${c.label.toLowerCase()}${attachment.theme ? ` ${attachment.theme}` : ""} ${relation} ${attachment.target}`;
-    }
-    if (relationTarget && c.frame.relation === AdviceRelation.Without) {
-      const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "without";
-      return `${prefix}${c.label.toLowerCase()}${object ? ` ${object}` : ""}${c.duration ? ` for ${c.duration}` : ""} ${relation} ${relationTarget}`;
-    }
-    if (relationTarget && relationHasGrammarFeature(c.frame.relation, "negatedRelationTarget")) {
-      const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
-      const localTime = c.time && c.activity ? ` ${c.time}` : "";
-      return `${prefix}${c.label.toLowerCase()}${object ? ` ${object}` : ""}${c.duration ? ` for ${c.duration}` : ""}${localTime} ${relation} ${relationTarget}`;
-    }
-    if (c.duration) return `${prefix}${c.label.toLowerCase()}${object ? ` ${object}` : ""} for ${c.duration}`;
-    const fallback = object ?? relationTarget;
-    return `${prefix}${c.label.toLowerCase()}${fallback ? ` ${fallback}` : ""}`;
+  removeAmountLinker: text => text.replace(/^\s*of\s+/i, ""),
+  hasContrastiveNominal: text => /\b(?:new|replacement|another|fresh)\b/i.test(text),
+  composeAttributiveSite: (_head, _qualifiers, source) => source,
+  bodySiteObject: renderBodySiteObject,
+  bodySiteDisplay: featureDisplayText,
+  bodySiteLaterality: (text, laterality) => laterality === "both"
+    ? `both ${pluralizeBodySiteText(text)}` : `${laterality} ${text}`,
+  bodySiteSpatialText(relation, target, kind) {
+    const direct = kind === "modifier" ? relation === "above" || relation === "below"
+      : ["above", "around", "behind", "below", "beneath", "between", "inside", "near", "outside", "under"].indexOf(relation) >= 0;
+    return direct ? `${relation} ${target}` : `${relation} of ${target}`;
   },
-  applyPositiveModality(text, frame) {
+  bodySiteRestriction({ restriction, relation, predicateTranslation, conditionTranslation }) {
+    const normalized = restriction.predicate.form !== "existential"
+      ? predicateTranslation ?? conditionTranslation : undefined;
+    return normalized ? `${relation} ${normalized}`
+      : restriction.sourceText.trim() || `${relation} ${restriction.predicate.text}`;
+  },
+  fallbackConceptDisplay: lowerInitial,
+  directTime: englishDirectTime,
+  withAuthoredDirections: ENGLISH_COURSE.withAuthoredDirections,
+  directionQualifier(source) {
+    if (/^as\s+directed\s+by\s+\S/iu.test(source)) return "attributed";
+    if (/^as\s+directed$/iu.test(source)) return "bare";
+  },
+  qualifiedObjectNominal(source) {
+    const match = /^(your|the|an?)\s+(.+)$/iu.exec(source);
+    if (!match) return undefined;
+    const word = match[1].toLowerCase();
+    return { head: match[2], determiner: word === "your" ? "addressee" : word === "the" ? "definite" : "indefinite" };
+  },
+  realizeObjectDeterminer(head, determiner) {
+    const word = determiner === "addressee" ? "your" : determiner === "definite" ? "the" : "a";
+    return `${word} ${head}`;
+  },
+  selectLexicalRealization(input) {
+    const finiteLabel = input.frame.modality === undefined && input.frame.polarity !== AdvicePolarity.Negate &&
+      localizedValue(input.frame.predicate.i18n, input.locale) === undefined
+      ? medicationInstructionActionLocaleRealizerConfig(input.realizerConfig, input.locale)?.finiteUnmodalLabel
+      : undefined;
+    const transitiveWithhold = (input.theme || input.site || input.amount) &&
+      input.frame.predicate.lemma === "withhold-administration" &&
+      localizedValue(input.frame.predicate.i18n, input.locale) === undefined &&
+      input.label === getMedicationInstructionAction("withhold-administration")?.display
+      ? "Withhold" : undefined;
+    const label = stockObjectHead(input, EN_EXPLICIT_OBJECT_HEADS) ?? finiteLabel ?? transitiveWithhold;
+    return label ? { ...input, label } : input;
+  },
+  render: renderEnglish,
+  renderNegated(c, completeAction) {
+    let object = c.site ?? c.theme ?? c.substance ?? c.material;
+    const relationTarget = c.activity ?? c.time;
+    const prefix = c.modalityText ? c.modalityText + " not " :
+      (c.frame.modality && EN_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "Do not ";
+    const selectedWording = hasSelectedActionWording(c.frame, c.locale);
+    if (completeAction) return prefix + (selectedWording ? completeAction : lowerInitial(completeAction));
+    const label = selectedWording ? c.label : c.label.toLowerCase();
+    const objectRelation = object ? instructionFrameSiteRelation(c.frame) : undefined;
+    if (c.site && !objectRelation &&
+        (c.definition?.code === "apply" || c.definition?.code === "reapply")) {
+      // Default Site attachment supplies the object phrase; the selected
+      // Duration or Activity still composes in the branches below.
+      object = `to ${c.site}`;
+    }
+    if (objectRelation && relationHasGrammarFeature(objectRelation, "negatedObjectAttachment")) {
+      const relation = localizeAdviceRelation(objectRelation, c.locale) ?? objectRelation;
+      const attachment = negatedAttachmentArguments(c);
+      // Keep the explicit theme/relation/target together as selected complements compose.
+      object = `${attachment.theme ? `${attachment.theme} ` : ""}${relation} ${attachment.target}`;
+    }
+    const head = `${prefix}${label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}`;
+    if (relationTarget && c.frame.relation === AdviceRelation.Without) {
+      if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
+      const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "without";
+      return `${head}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""} ${relation} ${relationTarget}`;
+    }
+    const temporalRelation = !c.activity && c.time ? c.timeRelation : c.frame.relation;
+    if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
+      if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
+      const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
+      const renderedTime = c.activity ? realizeTimeArgument(c) : undefined;
+      const localTime = renderedTime ? ` ${renderedTime}` : "";
+      return `${head}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${localTime} ${relation} ${relationTarget}`;
+    }
+    if (c.duration) return `${head} ${realizeDurationArgument(c, "for ")}`;
+    const fallback = object === undefined ? c.activity ?? realizeTimeArgument(c) : undefined;
+    return `${head}${fallback ? ` ${fallback}` : ""}`;
+  },
+  applyPositiveModality(text, frame, modalityText) {
     if (!frame.modality) return text;
-    const prefix = EN_POSITIVE_MODALITY_PREFIX[frame.modality];
+    const prefix = modalityText ? modalityText + " " : EN_POSITIVE_MODALITY_PREFIX[frame.modality];
     if (!prefix || text.trim().toLowerCase().startsWith(prefix.trim().toLowerCase())) return text;
-    return `${prefix}${lowerInitial(text)}`;
+    return prefix + (hasSelectedActionWording(frame, this.locale) ? text : lowerInitial(text));
   },
   parseConditionPersistence(body) {
     const match = body.match(/^(.+?)\s+(?:persists?|continues?|remains?)$/iu);
@@ -473,8 +1107,80 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   continuationText(text, understood) { return understood ? lowerInitial(text) : text; }
 };
 
+// Thai selects the stock Apply verb from the already resolved dosage form.
+// Explicit labels remain with the caller that selected them.
+export function selectThaiApplyLabel(
+  actionCode: string | undefined,
+  label: string,
+  unit?: string,
+  args?: readonly AdviceArgument[]
+): string | undefined {
+  if (actionCode !== "apply" || label !== getMedicationInstructionAction("apply")?.i18n?.th) return undefined;
+  const patch = unit === "patch" || args?.some(arg =>
+    (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
+      (arg.conceptId === "patch" || arg.conceptId === "transdermal-patch"));
+  return patch ? getMedicationInstructionAction("apply_patch")?.i18n?.th : undefined;
+}
+
+/** Reuse the registered nominal classes for both site and action realization. */
+export function applyBodySiteNominalModifiersThai(
+  translatedBase: string,
+  modifierWords: readonly string[] | undefined
+): string {
+  if (!modifierWords?.length) return translatedBase;
+  const prefixes: string[] = [], sides: string[] = [], attributes: string[] = [];
+  for (const word of modifierWords) {
+    if (BODY_SITE_BARE_NOMINAL_PREFIXES.has(word)) {
+      const laterality = BODY_SITE_LATERALITIES.find(value => value.textPrefix === word);
+      const translated = laterality?.localeSuffixes.th[0] ?? BODY_SITE_BARE_NOMINAL_PREFIX_I18N[word]?.th;
+      if (!translated) return translatedBase;
+      if (!laterality || !translatedBase.endsWith(translated)) {
+        (laterality ? sides : prefixes).push(translated);
+      }
+    } else if (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word)) {
+      const translated = BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[word]?.th;
+      if (!translated) return translatedBase;
+      attributes.push(translated);
+    }
+  }
+  return prefixes.join("") + translatedBase + sides.join("") + THAI_COURSE.joinList(attributes);
+}
+
 const TH_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "th",
+  bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
+  composeAttributiveSite: (head, qualifiers) => `${head}ที่${qualifiers.join("และ")}`,
+  bodySiteRestriction({ restriction, relation, predicateTranslation, conditionTranslation, symptomTranslation }) {
+    const predicate = restriction.predicate;
+    const localized = predicateTranslation ?? conditionTranslation ?? symptomTranslation ??
+      (/^[\u0E00-\u0E7F]/u.test(predicate.text.trim()) ? predicate.text.trim() : undefined);
+    const lead = predicate.form === "existential" && localized !== conditionTranslation &&
+      !localized?.startsWith("มี") ? "มี" : "";
+    return localized ? `${relation}${lead}${localized}` : undefined;
+  },
+  prefersAuthoredAction(frame, locale, translateArgument) {
+    return frame.args.some(argument => {
+      if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) return false;
+      if (argument.quantity || localizedValue(argument.i18n, locale)) return false;
+      const source = (argument.text ?? argument.normalized ?? "").trim();
+      if (!source || !/[A-Za-z]/u.test(source) || inferMedicationLocale(source, "en") === "th") return false;
+      return translateArgument(argument, locale) === (argument.normalized ?? argument.text);
+    });
+  },
+  directTime: thaiDirectTime,
+  withAuthoredDirections: THAI_COURSE.withAuthoredDirections,
+  directionQualifier(source) {
+    if (/^ตามคำแนะนำ\s*ของ\s*\S/u.test(source)) return "attributed";
+    if (source === "ตามคำแนะนำ") return "bare";
+  },
+  qualifiedObjectNominal(source, actionHead) {
+    const match = /^(.*?)\s*ของ\s*คุณ$/u.exec(source);
+    if (!match) return undefined;
+    if (match[1]) return { head: match[1], determiner: "addressee" };
+    const head = "แพทย์";
+    return actionHead.endsWith(head) ? { head, determiner: "addressee", incorporatedHeadLength: head.length } : undefined;
+  },
+  realizeObjectDeterminer(head, determiner) { return determiner === "addressee" ? `${head}ของคุณ` : head; },
   selectLexicalRealization(input) {
     // Whole-unit manner agrees with the already typed dosage form.
     // For solid tablets/capsules, use the registered Thai unit classifier;
@@ -485,11 +1191,18 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const unit = input.frame.args.find((arg) =>
       arg.role === AdviceArgumentRole.Amount && arg.quantity
     )?.quantity?.unit;
-    const classifier = whole && (unit === "tab" || unit === "cap")
-      ? INSTRUCTION_QUANTITY_UNIT_LABELS.get(unit)?.locales?.th?.one
-      : undefined;
-    const realized = classifier
-      ? { ...input, manner: `ทั้ง${classifier}` }
+    let classifier: string | undefined;
+    if (whole) {
+      const nominal = input.selectedObject?.conceptId;
+      const solidUnit = unit === "tab" || unit === "cap" ? unit
+        : nominal === "medication-tablet" ? "tab"
+          : nominal === "medication-capsule" ? "cap" : undefined;
+      classifier = solidUnit && INSTRUCTION_QUANTITY_UNIT_LABELS.get(solidUnit)?.locales?.th?.one;
+    }
+    const patchLabel = selectThaiApplyLabel(input.frame.predicate.lemma, input.label, unit, input.frame.args);
+    const label = stockObjectHead(input, TH_EXPLICIT_OBJECT_HEADS) ?? patchLabel;
+    const realized = classifier || label
+      ? { ...input, ...(classifier ? { manner: `ทั้ง${classifier}` } : {}), ...(label ? { label } : {}) }
       : input;
     if (realized.frame.predicate.semanticClass !== "avoidance" || !realized.site) return realized;
     return {
@@ -499,30 +1212,39 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     };
   },
   render: renderThai,
-  renderNegated(c) {
-    const object = c.site ?? c.theme ?? c.substance ?? c.material;
+  renderNegated(c, completeAction) {
+    let object = c.site ?? c.theme ?? c.substance ?? c.material;
     const relationTarget = c.activity ?? c.time;
-    const prefix = (c.frame.modality && TH_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "ห้าม";
-    if (object && relationHasGrammarFeature(c.frame.relation, "negatedObjectAttachment")) {
-      const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
+    const prefix = c.modalityText
+      ? c.frame.modality === AdviceModality.Must ? c.modalityText + "ไม่" : "ไม่" + c.modalityText
+      : thaiNegatedModalityPrefix(c.frame);
+    if (completeAction) return prefix + completeAction;
+    const objectRelation = object ? instructionFrameSiteRelation(c.frame) : undefined;
+    if (objectRelation && relationHasGrammarFeature(objectRelation, "negatedObjectAttachment")) {
+      const relation = localizeAdviceRelation(objectRelation, c.locale) ?? objectRelation;
       const attachment = negatedAttachmentArguments(c);
-      return `${prefix}${c.label}${attachment.theme ?? ""}${relation}${attachment.target}`;
+      object = `${attachment.theme ?? ""}${relation}${attachment.target}`;
     }
+    const head = `${prefix}${c.label}${object ?? ""}${thaiAsciiSeparated(c.manner)}`;
     if (relationTarget && c.frame.relation === AdviceRelation.Without) {
+      if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "โดยไม่";
-      return `${prefix}${c.label}${object ?? ""}${c.duration ? `เป็นเวลา ${c.duration}` : ""}${relation}${relationTarget}`;
+      return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${relation}${relationTarget}`;
     }
-    if (relationTarget && relationHasGrammarFeature(c.frame.relation, "negatedRelationTarget")) {
-      const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
-      const localTime = c.time && c.activity ? c.time : "";
-      return `${prefix}${c.label}${object ?? ""}${c.duration ? `เป็นเวลา ${c.duration}` : ""}${localTime}${relation}${relationTarget}`;
+    const temporalRelation = !c.activity && c.time ? c.timeRelation : c.frame.relation;
+    if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
+      if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
+      const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
+      const localTime = c.activity ? realizeTimeArgument(c) ?? "" : "";
+      return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${localTime}${relation}${relationTarget}`;
     }
-    if (c.duration) return `${prefix}${c.label}${object ?? ""}เป็นเวลา ${c.duration}`;
-    return `${prefix}${c.label}${object ?? relationTarget ?? ""}`;
+    if (c.duration) return `${head}${realizeDurationArgument(c, "เป็นเวลา ")}`;
+    const fallback = object === undefined ? c.activity ?? realizeTimeArgument(c) : undefined;
+    return `${head}${fallback ?? ""}`;
   },
-  applyPositiveModality(text, frame) {
+  applyPositiveModality(text, frame, modalityText) {
     if (!frame.modality) return text;
-    const prefix = TH_POSITIVE_MODALITY_PREFIX[frame.modality];
+    const prefix = modalityText ?? TH_POSITIVE_MODALITY_PREFIX[frame.modality];
     if (!prefix || text.trim().toLowerCase().startsWith(prefix.trim().toLowerCase())) return text;
     return `${prefix}${text}`;
   },
@@ -536,8 +1258,17 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     return persists ? `ยัง${body}` : body;
   },
   joinConditionLead(lead, body) { return `${lead}${body}`.trim(); },
-  conditionalContinuation(text, imperative) { return `${imperative ? "ให้" : ""}${text}`; },
-  postposedCondition(text) { return text; },
+  conditionalContinuation(text, imperative, precedingText) {
+    const continuation = `${imperative && !text.trim().startsWith("ให้") ? "ให้" : ""}${text}`;
+    return precedingText && !/[\u0E00-\u0E7F]$/u.test(precedingText.trim()) ? " " + continuation : continuation;
+  },
+  postposedCondition(text, precedingText) {
+    // The realized action head owns joining even when its tail is a clock or
+    // opaque material; a Latin fallback action still needs a word boundary.
+    return inferMedicationLocale(text.charAt(0), "en") === "th" &&
+      (precedingText === undefined || inferMedicationLocale(precedingText.charAt(0), "en") === "th")
+      ? text : ` ${text}`;
+  },
   sequenceSeparator() { return " จากนั้น"; },
   continuationText(text) { return text; }
 };

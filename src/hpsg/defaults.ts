@@ -8,15 +8,19 @@ import {
 } from "../maps";
 import { ParserState } from "../parser-state";
 import { mergeI18nRecords } from "../fhir-translations";
-import { EventTiming, FhirPeriodUnit, MedicationContext, ParseOptions, RouteCode } from "../types";
+import { AdviceRelation, EventTiming, FhirPeriodUnit, MedicationContext, ParseOptions, RouteCode,
+  type CanonicalScheduleExpr } from "../types";
 import {
   enforceHouseholdUnitPolicy,
   isDiscreteUnit,
   normalizeUnit
 } from "../unit-lexicon";
 import { normalizeDosageForm } from "../context";
-import { lexInput } from "../lexer/lex";
-import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
+import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
+import { clinicalDurationAt, elapsedDurationInUnit } from "./rule-context";
+import { hasRecurringAdministrationSchedule, hasRecurringSchedule } from "./projection";
+import { resolveActionRelationSurface } from "../relation-terminology";
+import { NEXT_DAY_ONSET_RULE, PAIRED_REPEATED_DURATION_RULE } from "./lexical-classes";
 
 export interface HpsgDefaultConstraintDeps {
   setRoute: (state: ParserState, code: RouteCode, text?: string) => void;
@@ -138,6 +142,10 @@ function applySingleDoseDefault(
     isDiscreteUnit(state.unit)
   ) {
     state.dose = 1;
+    // Keep the default distinguishable from a later clinically edited dose.
+    // This is not a FHIR field or a rendered-word heuristic.
+    state.primaryClause.dose!.defaulted = true;
+    state.primaryClause.dose!.defaultedUnit = state.unit;
   }
 }
 
@@ -507,44 +515,143 @@ function applySmartMealExpansion(state: ParserState, options: ParseOptions | und
   replaceWhen(state, sortWhenCodes(uniqueWhen(normalizeMealRelations(when, options)), options));
 }
 
-function applyAdministrationDurationSemantics(state: ParserState, options?: ParseOptions): void {
+/** Selected cadence before FOR owns a course limit, independently of the
+ * duration whose scope is being resolved. Reuse its typed evidence and the
+ * ordinary recurrence classifier rather than recognizing cadence text again. */
+function durationFollowsRecurrence(state: ParserState, start: number): boolean {
   const schedule = state.primaryClause.schedule;
-  if (!schedule || schedule.duration === undefined || !schedule.durationUnit || state.methodText === undefined) return;
+  if (!schedule) return false;
+  const recurrence: CanonicalScheduleExpr = { ...schedule,
+    duration: undefined, durationMax: undefined, durationUnit: undefined, durationMaxUnit: undefined };
+  if (!hasRecurringAdministrationSchedule(recurrence)) return false;
+  return state.primaryClause.evidence.some(item => {
+    // A weekday selector carries its own default weekly cadence; it locates
+    // the runs without independently making a licensed duration a course.
+    if (!item.scheduleFields?.length || item.scheduleFields.indexOf("dayOfWeek") >= 0 ||
+        !item.spans.length || item.spans.some(span => span.end > start)) return false;
+    const contributed: CanonicalScheduleExpr = {};
+    item.scheduleFields.forEach(<Field extends keyof CanonicalScheduleExpr>(field: Field) => {
+      contributed[field] = recurrence[field];
+    });
+    // A clock locates the run; only an independent cadence before FOR owns a course.
+    return hasRecurringSchedule(contributed, false);
+  });
+}
+
+/** Resolve the duration under the selected local or inherited administration head. */
+export function applyAdministrationDurationSemantics(
+  state: ParserState, options?: ParseOptions, inheritedMethod = false
+): void {
+  const schedule = state.primaryClause.schedule;
+  if (!schedule || state.methodText === undefined ||
+      (schedule.duration === undefined || !schedule.durationUnit) &&
+      (!inheritedMethod || schedule.administrationOffsetMinutes === undefined)) return;
   if (schedule.administrationDuration !== undefined || schedule.administrationDurationUnit !== undefined) return;
 
   const definition = resolveMedicationInstructionAction(state.methodText, options);
-  const introducers = new Set(definition?.administrationDurationIntroducers ?? []);
-  if (!introducers.size) return;
+  if (!definition?.administrationDurationIntroducers?.length) return;
 
-  let methodEnd = -1;
+  let methodEnd = inheritedMethod ? 0 : -1;
+  let doseEnd = -1;
   let durationSpan: { start: number; end: number } | undefined;
   let durationSpanCount = 0;
+  let pairedDuration = false;
+  let intervalSpan: { start: number; end: number } | undefined;
+  let intervalSpanCount = 0;
+  let intervalOwnsTreatmentOrigin = false;
   for (const item of state.primaryClause.evidence) {
     if (item.lexicalCategory === "method") {
       for (const span of item.spans) {
         if (span.end > methodEnd) methodEnd = span.end;
       }
+    } else if (item.lexicalCategory === "dose") {
+      for (const span of item.spans) if (span.end > doseEnd) doseEnd = span.end;
     } else if ((item.scheduleFields?.indexOf("duration") ?? -1) >= 0 &&
                (item.scheduleFields?.indexOf("durationUnit") ?? -1) >= 0) {
+      pairedDuration = item.rule === PAIRED_REPEATED_DURATION_RULE;
       for (const span of item.spans) {
         durationSpan = span;
         durationSpanCount += 1;
       }
+    } else if ((item.scheduleFields?.indexOf("administrationOffsetMinutes") ?? -1) >= 0) {
+      if ((item.scheduleFields?.indexOf("treatmentStartOffsetDays") ?? -1) >= 0) intervalOwnsTreatmentOrigin = true;
+      for (const span of item.spans) {
+        intervalSpan = span;
+        intervalSpanCount += 1;
+      }
     }
   }
-  if (methodEnd < 0 || durationSpanCount !== 1 || !durationSpan) return;
-  if (durationSpan.start <= methodEnd) return;
+  if (methodEnd < 0) return;
 
-  const between = lexInput(state.input.slice(methodEnd, durationSpan.start));
-  const introducer = between.length ? (between[between.length - 1].canonical ?? between[between.length - 1].lower) : undefined;
-  if (!introducer || !introducers.has(introducer)) return;
-
-  schedule.administrationDuration = schedule.duration;
-  schedule.administrationDurationMax = schedule.durationMax;
-  schedule.administrationDurationUnit = schedule.durationUnit;
-  delete schedule.duration;
-  delete schedule.durationMax;
-  delete schedule.durationUnit;
+  let durationIntroducer: string | undefined;
+  if (schedule.duration !== undefined && schedule.durationUnit && durationSpanCount === 1 &&
+      durationSpan && durationSpan.start > methodEnd) {
+    for (const token of state.tokens) {
+      if (token.sourceStart < methodEnd) continue;
+      const introducer = token.canonical ?? token.lower;
+      if (token.sourceEnd <= durationSpan.start || token.sourceStart === durationSpan.start &&
+          licensesAdministrationDuration(definition, introducer, schedule.durationUnit))
+        durationIntroducer = introducer;
+    }
+  }
+  const ownedDuration = durationIntroducer !== undefined &&
+    licensesAdministrationDuration(definition, durationIntroducer, schedule.durationUnit) &&
+    !(resolveActionRelationSurface(durationIntroducer, ["temporal"]) === AdviceRelation.For &&
+      durationSpan && durationFollowsRecurrence(state, durationSpan.start));
+  // An omitted administration head can be selected after the interval daughter.
+  // Its introducer owns an interval only when no separate run time was authored.
+  // An interval before the dose remains its phase-opening delay.
+  let inheritedInterval = false;
+  const intervalUnit = state.relativeAdministrationInterval?.unit;
+  const civilDelay = intervalUnit === FhirPeriodUnit.Day || intervalUnit === FhirPeriodUnit.Week ||
+    intervalUnit === FhirPeriodUnit.Month || intervalUnit === FhirPeriodUnit.Year;
+  if (inheritedMethod && !ownedDuration && !intervalOwnsTreatmentOrigin && !civilDelay &&
+      schedule.administrationOffsetMinutes !== undefined && intervalSpanCount === 1 && intervalSpan && doseEnd >= 0 &&
+      intervalSpan.start >= Math.max(methodEnd, doseEnd)) {
+    for (let index = 0; index < state.tokens.length; index++) {
+      const token = state.tokens[index];
+      if (token.sourceStart !== intervalSpan.start) continue;
+      const introducer = token.canonical ?? token.lower;
+      // Offset storage is in minutes; restrictions apply to the authored nominal's unit.
+      const unit = definition.administrationDurationUnitsByIntroducer?.[introducer]
+        ? clinicalDurationAt({ tokens: state.tokens, options }, index + 1)?.unit : undefined;
+      inheritedInterval = licensesAdministrationDuration(definition, introducer, unit);
+      break;
+    }
+  }
+  if (inheritedInterval) {
+    schedule.administrationDuration = schedule.administrationOffsetMinutes;
+    schedule.administrationDurationUnit = FhirPeriodUnit.Minute;
+    delete schedule.administrationOffsetMinutes;
+  } else {
+    if (!ownedDuration || !schedule.durationUnit) return;
+    schedule.administrationDuration = schedule.duration;
+    schedule.administrationDurationUnit = schedule.durationUnit;
+    schedule.administrationDurationComparator = schedule.durationComparator;
+    if ((schedule.durationMaxUnit || pairedDuration) && schedule.durationMax !== undefined) {
+      const upperUnit = schedule.durationMaxUnit ?? schedule.durationUnit;
+      schedule.administrationDurationRange = {
+        low: { value: schedule.duration, unit: schedule.durationUnit },
+        high: { value: schedule.durationMax, unit: upperUnit },
+      };
+      if (pairedDuration) schedule.administrationDurationMax =
+        elapsedDurationInUnit(schedule.durationMax, upperUnit, schedule.durationUnit);
+    } else {
+      schedule.administrationDurationMax = schedule.durationMax;
+    }
+    delete schedule.durationComparator;
+    delete schedule.duration;
+    delete schedule.durationMax;
+    delete schedule.durationMaxUnit;
+    delete schedule.durationUnit;
+  }
+  // A paired range selected by the method already licensed one run even
+  // without a measured amount. A paired course makes no such contribution.
+  if ((state.primaryClause.dose || state.primaryClause.clinicalQuantity || ownedDuration && pairedDuration) &&
+      !hasRecurringAdministrationSchedule(schedule) && !state.asNeeded &&
+      !state.primaryClause.evidence.some(item => item.rule === NEXT_DAY_ONSET_RULE) &&
+      schedule.timingReference !== "previous" &&
+      schedule.count === undefined && schedule.countMax === undefined) schedule.count = 1;
 }
 
 /** A coordinated weekday recurrence supplies its slot cardinality unless
@@ -586,9 +693,11 @@ function applyMonthlyDefaultForDayFilters(state: ParserState): void {
   state.periodUnit = FhirPeriodUnit.Day;
 }
 
+// One selected weekday without another cadence denotes one weekly dose.
+// Multiple selected weekdays remain selectors without a one-dose weekly cap.
 function applyWeeklyDefaultForDayFilters(state: ParserState): void {
   if (
-    state.dayOfWeek.length &&
+    state.dayOfWeek.length === 1 &&
     state.occurrenceCap === undefined &&
     state.frequency === undefined &&
     state.frequencyMax === undefined &&

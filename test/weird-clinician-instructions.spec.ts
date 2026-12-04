@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import cases from "./weird-clinician-cases.json";
-import { TIMING_FREQUENCY_MIN_EXTENSION_URL, formatSig, fromFhirDosage, AdviceArgumentRole, type AdviceFrame, type ParseBatchResult } from "../src/index";
+import {
+  TIMING_FREQUENCY_MIN_EXTENSION_URL, formatSig, fromFhirDosage, AdviceArgumentRole,
+  parseSig as parsePublicSig, importCanonicalCourse, projectCanonicalCourse,
+  type AdviceFrame, type ParseBatchResult
+} from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
 
 interface WeirdCase {
@@ -141,5 +145,60 @@ describe("weird TH/EN clinician instructions", () => {
     const restored = fromFhirDosage(JSON.parse(JSON.stringify(parsed.fhir)), { locale: "th" });
     expect(restored.fhir.asNeeded).not.toBe(true);
     expect(restored.longText).toContain("ปรึกษาแพทย์");
+  });
+});
+
+
+describe("negated conditional PRN lead ownership", () => {
+  const fresh = <T>(input: T): T => JSON.parse(JSON.stringify(input));
+  it.each([
+    { source: "apply patch to site of pain, not if having period", warning: "not if having period", dose: false },
+    { source: "Take 1 tablet daily, not when nauseated", warning: "not when nauseated", dose: true },
+    { source: "Take 1 tablet daily, not when pain begins", warning: "not when pain begins", dose: true },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง ไม่ เมื่อมีอาการปวด", warning: "ไม่ เมื่อมีอาการปวด", dose: true }
+  ])("retains the complete negative qualifier without positive PRN: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].asNeeded).not.toBe(true);
+      expect(rows[0].asNeededFor ?? []).toEqual([]);
+      if (fixture.dose) {
+        expect(rows[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
+        expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+        .toContain(fixture.warning);
+      expect(course.instruction).toBe(fixture.source);
+    }
+  });
+
+  it("keeps an independent positive indication separate from the negative unknown qualifier", () => {
+    const source = "1 tab po prn pain; not if having period", parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].asNeeded).toBe(true);
+      expect(rows[0].asNeededFor).toHaveLength(1);
+      expect(rows[0].asNeededFor![0]).toMatchObject({ text: "pain", coding: [{ code: "22253000" }] });
+      expect(rows[0].additionalInstruction).toContainEqual({ text: "not if having period" });
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(course.instruction).toBe(source);
+    }
+  });
+
+  it.each([
+    { source: "apply patch to site of pain if having period", reason: "having period", code: undefined },
+    { source: "Take 1 tablet when pain begins", reason: "pain", code: "22253000" }
+  ])("retains the opposing positive indication: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].asNeeded).toBe(true);
+      expect(rows[0].asNeededFor?.[0].text).toBe(fixture.reason);
+      expect(rows[0].asNeededFor?.[0].coding?.[0].code).toBe(fixture.code);
+      expect(course.instruction).toBe(fixture.source);
+    }
   });
 });

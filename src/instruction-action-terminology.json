@@ -2,6 +2,40 @@
   "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-action",
   "actions": [
     {
+      "code": "drive",
+      "semanticClass": "activity",
+      "display": "Drive",
+      "i18n": { "th": "ขับรถ" },
+      "aliases": [
+        "drive",
+        "driving"
+      ],
+      "adviceClauseHead": true,
+      "argumentParser": "default",
+      "realizer": "default"
+    },
+    {
+      "code": "cause",
+      "semanticClass": "effect",
+      "display": "Cause",
+      "aliases": [
+        "cause",
+        "causes"
+      ],
+      "i18n": {
+        "th": "ทำให้เกิด"
+      },
+      "adviceClauseHead": true,
+      "defaultForce": "warning",
+      "argumentParser": "default",
+      "realizer": "default",
+      "realizerConfig": {
+        "locales": {
+          "en": { "finiteUnmodalLabel": "Causes" }
+        }
+      }
+    },
+    {
       "code": "protect-from-light",
       "semanticClass": "storage",
       "display": "Protect from light",
@@ -137,6 +171,7 @@
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-action", "code": "avoid", "display": "Avoid", "i18n": {"th": "งด"}},
       "externalCodings": [{"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C54264", "display": "Avoidance"}],
       "semanticClass": "avoidance",
+      "defaultForce": "warning",
       "display": "Avoid",
       "i18n": { "th": "งด" },
       "aliases": ["avoid", "refrain from", "abstain from", "งด", "หลีกเลี่ยง"],
@@ -196,6 +231,7 @@
         "ผสม"
       ],
       "procedural": true,
+      "acceptsAmount": true,
       "externalCodings": [
         {
           "system": "http://snomed.info/sct",
@@ -373,7 +409,7 @@
         "ทำความสะอาด"
       ],
       "procedural": true,
-      "argumentParser": "site"
+      "argumentParser": "site-relation"
     },
     {
       "code": "rinse",
@@ -390,6 +426,8 @@
         "ล้างออก",
         "ล้างด้วย"
       ],
+      "activityAliases": ["rinsing", "ล้างออก", "ล้างด้วย"],
+      "dualUseActivityAliases": ["ล้างออก", "ล้างด้วย"],
       "procedural": true,
       "externalCodings": [
         {
@@ -403,6 +441,9 @@
       },
       "argumentParser": "site-relation",
       "realizer": "site-relation",
+      "argumentParserConfig": {
+        "secondaryConcepts": ["small_amount"]
+      },
       "administrationMethod": {
         "system": "http://snomed.info/sct",
         "code": "782155003",
@@ -438,6 +479,11 @@
         }
       ],
       "argumentParser": "site-relation",
+      "argumentParserConfig": {
+        "secondaryConcepts": [
+          "small_amount"
+        ]
+      },
       "realizer": "site-relation",
       "realizerConfig": {
         "locales": {
@@ -512,7 +558,8 @@
       "argumentParser": "mix-substance",
       "realizer": "mix-substance",
       "argumentParserConfig": {
-        "primaryConcepts": ["water", "clean-water"]
+        "primaryConcepts": ["water", "clean-water"],
+        "secondaryConcepts": ["small_amount"]
       },
       "externalCodings": [
         {
@@ -525,6 +572,14 @@
     {
       "code": "dilute",
       "semanticClass": "prepare",
+      "acceptsAmount": true,
+      "argumentParser": "amount-material-destination",
+      "argumentParserConfig": {
+        "secondaryConcepts": [
+          "small_amount"
+        ]
+      },
+      "realizer": "amount-material-destination",
       "display": "Dilute",
       "i18n": {
         "th": "เจือจาง"
@@ -716,7 +771,11 @@
         "stop use",
         "stop using",
         "หยุด",
-        "หยุดใช้"
+        "หยุดใช้",
+        "หยุดยา",
+        "หยุด ยา",
+        "เว้นยา",
+        "เว้น ยา"
       ],
       "sequenceAliases": [
         "off"
@@ -769,7 +828,10 @@
         "crushing",
         "บด"
       ],
+      "activityAliases": ["crushing", "บด"],
+      "dualUseActivityAliases": ["บด"],
       "procedural": true,
+      "acceptsAmount": true,
       "externalCodings": [
         {
           "system": "http://snomed.info/sct",
@@ -781,6 +843,8 @@
     {
       "code": "chew",
       "semanticClass": "manipulate",
+      "acceptsAmount": true,
+      "definesDose": true,
       "display": "Chew",
       "i18n": {
         "th": "เคี้ยว"
@@ -790,6 +854,8 @@
         "chewing",
         "เคี้ยว"
       ],
+      "activityAliases": ["chewing", "เคี้ยว"],
+      "dualUseActivityAliases": ["เคี้ยว"],
       "procedural": true,
       "externalCodings": [
         {
@@ -805,6 +871,12 @@
       ],
       "primaryAdministrationHead": true,
       "realizer": "relation-duration",
+      "continuationLicenses": [
+        {
+          "candidateAction": "swallow",
+          "previousConcepts": ["before"]
+        }
+      ],
       "administrationMethod": {
         "system": "http://snomed.info/sct",
         "code": "738992009",
@@ -814,6 +886,9 @@
     {
       "code": "swallow",
       "semanticClass": "ingest",
+      "methodBoundMannerConcepts": ["whole"],
+      "acceptsAmount": true,
+      "definesDose": true,
       "display": "Swallow",
       "i18n": {
         "th": "กลืน"
@@ -823,6 +898,8 @@
         "swallowing",
         "กลืน"
       ],
+      "activityAliases": ["swallowing", "กลืน"],
+      "dualUseActivityAliases": ["กลืน"],
       "procedural": true,
       "externalCodings": [
         {
@@ -927,6 +1004,11 @@
       "acceptsAmount": true,
       "definesDose": true,
       "argumentParser": "amount-duration",
+      "argumentParserConfig": {
+        "secondaryConcepts": [
+          "small_amount"
+        ]
+      },
       "realizer": "amount-duration"
     },
     {
@@ -1054,6 +1136,8 @@
         "rotating",
         "สลับ"
       ],
+      "activityAliases": ["rotating", "สลับ"],
+      "dualUseActivityAliases": ["สลับ"],
       "procedural": true,
       "argumentParser": "object-time",
       "realizer": "default"
@@ -1072,6 +1156,8 @@
         "ทาซ้ำ"
       ],
       "procedural": true,
+      "acceptsAmount": true,
+      "definesDose": true,
       "primaryAdministrationHead": true,
       "administrationMethod": {
         "system": "http://snomed.info/sct",
@@ -1194,7 +1280,9 @@
       },
       "aliases": [
         "apply",
+        "applying",
         "ทา",
+        "ทายา",
         "stick",
         "stick patch"
       ],
@@ -1260,10 +1348,16 @@
       },
       "aliases": [
         "take",
+        "taking",
         "รับประทาน",
+        "รับประทานยา",
         "กิน",
-        "ทาน"
+        "กินยา",
+        "ทาน",
+        "ทานยา"
       ],
+      "activityAliases": ["taking", "รับประทาน", "รับประทานยา", "กิน", "กินยา", "ทาน", "ทานยา"],
+      "dualUseActivityAliases": ["รับประทาน", "รับประทานยา", "กิน", "กินยา", "ทาน", "ทานยา"],
       "procedural": false,
       "acceptsAmount": true,
       "definesDose": true,
@@ -1306,6 +1400,8 @@
         "ดื่ม",
         "drinking"
       ],
+      "activityAliases": ["drinking", "ดื่ม"],
+      "dualUseActivityAliases": ["ดื่ม"],
       "procedural": false,
       "acceptsAmount": true,
       "definesDose": true,
@@ -1335,8 +1431,12 @@
       },
       "aliases": [
         "instill",
-        "หยอด"
+        "instilling",
+        "หยอด",
+        "หยอดยา"
       ],
+      "activityAliases": ["instilling", "หยอด", "หยอดยา"],
+      "dualUseActivityAliases": ["หยอด", "หยอดยา"],
       "procedural": false,
       "externalCodings": [
         {
@@ -1370,8 +1470,12 @@
       },
       "aliases": [
         "spray",
-        "พ่น"
+        "spraying",
+        "พ่น",
+        "พ่นยา"
       ],
+      "activityAliases": ["spraying", "พ่น", "พ่นยา"],
+      "dualUseActivityAliases": ["พ่น", "พ่นยา"],
       "procedural": false,
       "externalCodings": [
         {
@@ -1401,8 +1505,11 @@
       "aliases": [
         "inhale",
         "inhaling",
-        "สูด"
+        "สูด",
+        "สูดยา"
       ],
+      "activityAliases": ["inhaling", "สูด", "สูดยา"],
+      "dualUseActivityAliases": ["สูด", "สูดยา"],
       "procedural": false,
       "externalCodings": [
         {
@@ -1437,8 +1544,12 @@
       },
       "aliases": [
         "inject",
-        "ฉีด"
+        "injecting",
+        "ฉีด",
+        "ฉีดยา"
       ],
+      "activityAliases": ["injecting", "ฉีด", "ฉีดยา"],
+      "dualUseActivityAliases": ["ฉีด", "ฉีดยา"],
       "procedural": false,
       "externalCodings": [
         {
@@ -1472,8 +1583,12 @@
       },
       "aliases": [
         "insert",
-        "สอด"
+        "inserting",
+        "สอด",
+        "สอดยา"
       ],
+      "activityAliases": ["inserting", "สอด", "สอดยา"],
+      "dualUseActivityAliases": ["สอด", "สอดยา"],
       "procedural": false,
       "externalCodings": [
         {
@@ -1514,8 +1629,12 @@
       "realizer": "amount-duration",
       "administrationDurationIntroducers": [
         "in",
-        "over"
+        "over",
+        "for"
       ],
+      "administrationDurationUnitsByIntroducer": {
+        "for": ["h", "min", "s"]
+      },
       "realizerConfig": {
         "locales": {
           "th": {
@@ -1775,7 +1894,7 @@
       "display": "Withhold administration",
       "i18n": { "th": "งดการให้ยา" },
       "aliases": [
-        "omit", "skip", "withhold", "งดให้ยา", "ไม่ต้องให้ยา"
+        "omit", "skip", "withhold", "งดยา", "งดให้ยา", "ไม่ต้องให้ยา"
       ],
       "procedural": true,
       "argumentParser": "object-duration",
@@ -1815,7 +1934,12 @@
       ],
       "procedural": true,
       "argumentParser": "bare-duration",
-      "realizer": "duration"
+      "realizer": "duration",
+      "realizerConfig": {
+        "locales": {
+          "th": { "suppressSiteConcepts": ["eye"] }
+        }
+      }
     },
     {
       "code": "press",
@@ -2134,6 +2258,8 @@
         "wearing",
         "ติดไว้"
       ],
+      "activityAliases": ["wearing", "ติดไว้"],
+      "dualUseActivityAliases": ["ติดไว้"],
       "procedural": true,
       "acceptsAmount": true,
       "definesDose": false
@@ -2372,6 +2498,9 @@
         "กินอาหาร",
         "รับประทานอาหาร"
       ],
+      "activityAliases": ["eating", "ทานอาหาร", "กินอาหาร", "รับประทานอาหาร"],
+      "dualUseActivityAliases": ["ทานอาหาร", "กินอาหาร", "รับประทานอาหาร"],
+      "argumentParserConfig": { "implicitComplement": true },
       "procedural": true,
       "safetyScopeTarget": true
     },
@@ -2407,6 +2536,7 @@
         "placing",
         "put"
       ],
+      "activityAliases": ["placing"],
       "procedural": false,
       "acceptsAmount": true,
       "definesDose": true,
@@ -2430,6 +2560,7 @@
         "nebulizing",
         "nebulising"
       ],
+      "activityAliases": ["nebulizing", "nebulising"],
       "procedural": false,
       "acceptsAmount": true,
       "definesDose": true,

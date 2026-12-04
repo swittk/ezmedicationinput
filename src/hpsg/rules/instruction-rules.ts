@@ -1,60 +1,79 @@
+import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
+import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead, isNegatedEventListSeparator } from "../../event-timing-expression";
+import { actionMatchAt, frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
+import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { parseAdditionalInstructions, realizeAdviceFramesText } from "../../advice";
+import { parseAdditionalInstructions, resolveRegisteredAdditionalInstruction, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
-import { medicationInstructionActionIsSafetyScopeTarget, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
-import { listMedicationInstructionConcepts, medicationInstructionConceptCodings, normalizeConceptSurface, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
+import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import {
   getAdviceRelationRealizations,
   resolveActionRelationSurface,
-  relationHasGrammarFeature
+  resolveAdviceRelationSurface,
+  relationHasGrammarFeature,
+  relationHasSemanticClass
 } from "../../relation-terminology";
 import { composeLocalizedRecords } from "../../localization";
+import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-detection";
+import { getMedicationLexerLocalePack } from "../../lexer/locale";
+import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionEventRelationAt, isConditionalAdviceFrame } from "../procedural-context";
+import { getProceduralActionProgram, selectedPreparationAmount, isPreparedMedicationUse, preparedUseOwnsActivity, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, localAdministrationDurationSpan, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
 import { normalizeUnit } from "../../unit-lexicon";
 import {
+  AdviceArgument,
   AdviceArgumentRole,
   AdviceForce,
   AdviceFrame,
   AdvicePolarity,
   AdviceRelation,
-  CanonicalAdditionalInstructionExpr,
-  FhirCoding
+  CanonicalAdditionalInstructionExpr
 } from "../../types";
 import { mapIntervalUnit } from "../timing-lexicon";
 import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
+  coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
   ACTIVITY_DAY_ADJUNCTS,
-  BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   DOSE_NUMBER_WORDS,
   EVENT_ARTICLE_TOKENS,
   EVENT_PREPOSITIONS,
   FREE_TEXT_DIRECTIVE_STARTS,
   CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
+  PRODUCT_METHOD_REALIZATIONS,
+  COUNT_CONNECTOR_WORDS_DATA,
+  INSTRUCTION_DURATION_UNITS,
   INSTRUCTION_LEADING_SEPARATORS,
+  INSTRUCTION_NOMINAL_ARTICLES,
   INSTRUCTION_START_WORDS,
   LIST_SEPARATORS,
   MEAL_RELATION_BY_TOKEN,
-  MAXIMUM_COUNT_LEAD_SEQUENCES,
+  RELATIVE_TIME_END_LEADS,
   SITE_ANCHORS,
   SITE_TRAILING_INSTRUCTION_WORDS,
   WORKFLOW_ACTION_RELATION_LEADS,
   WORKFLOW_CONTINUATION_LICENSES,
   WORKFLOW_NOUNS,
-  WORKFLOW_EVENT_PHASE_VERBS,
   WORKFLOW_START_WORDS
 } from "../lexical-classes";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import {
   HpsgClauseContext,
+  activityConceptAt,
+  activityEventNominalAt,
+  maximumCountLeadAt,
+  medicationAmountAt,
+  medicationGuardForContext,
+  hasPrecedingMedicationAmount,
   sourceRangeOverlapsContextDate,
   joinTokenText,
+  isPunctuation,
   lexicalRule,
   normalizeTokenLower,
   rangeFromTokens,
@@ -62,10 +81,18 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
-import { finiteTreatmentPauseAt, isScheduleLead } from "./timing-rules";
-import { productLexicalRule } from "./core-rules";
+import { cadenceNominalEnd, finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { productLexicalRule, routeLexicalRule } from "./core-rules";
 
-const PRODUCT_COMPLEMENT_RULE = productLexicalRule();
+const PRODUCT_COMPLEMENT_RULE = productLexicalRule(true);
+const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
+const SCHEDULE_COMPLEMENT_RULES = [countAndDurationRule(), compactIntervalRule()];
+const COURSE_END_COMPLEMENT_RULE = openEndedScheduleRule();
+const EVENT_COMPLEMENT_RULE = eventTimingPhraseRule();
+const CADENCE_COMPLEMENT_RULES = [
+  timingLexicalRule(), cadenceFirstFrequencyRule(), countFrequencyRule(),
+  separatedIntervalRule(), compactIntervalRule()
+];
 
 const INSTRUCTION_PREDICATES = ["take", "apply", "use"] as const;
 const ADMINISTRATION_WINDOWS_BY_FIRST = new Map<string, typeof ADMINISTRATION_WINDOW_INSTRUCTIONS>();
@@ -108,6 +135,18 @@ function isExplicitDoseLead(context: HpsgClauseContext, index: number): boolean 
 
 function startsTypedAdministrationComplement(context: HpsgClauseContext, start: number): boolean {
   if (isExplicitDoseLead(context, start)) return true;
+  // Registered quantity connectors retain the following medication amount
+  // as a typed daughter; they do not turn it into unstructured advice.
+  let amountStart = start;
+  while (amountStart < context.limit) {
+    const token = context.tokens[amountStart];
+    if (!token || context.state.consumed.has(token.index) ||
+        !COUNT_CONNECTOR_WORDS_DATA.has(normalizeTokenLower(token))) break;
+    amountStart++;
+  }
+  const amountToken = context.tokens[amountStart];
+  if (amountStart > start && amountStart < context.limit && amountToken &&
+      !context.state.consumed.has(amountToken.index) && medicationAmountAt(context, amountStart)) return true;
   let cursor = start;
   const first = context.tokens[cursor];
   if (!first || context.state.consumed.has(first.index)) return false;
@@ -135,11 +174,12 @@ function startsScheduledAdministration(context: HpsgClauseContext, index: number
   );
 }
 
-function isProceduralInstructionFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {
-  const definition = resolveMedicationInstructionAction(frame.predicate.lemma, context.options);
-  const scopedDirective = frame.polarity === AdvicePolarity.Negate ||
-    isConditionalAdviceFrame(context, frame) ||
-    medicationInstructionActionIsSafetyScopeTarget(frame.predicate.lemma, context.options);
+export function isProceduralInstructionFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {
+  const definition = frameActionDefinition(frame, context.options);
+  const scopedDirective = isPreparedMedicationUse(context, frame, getProceduralActionProgram(context)) || frame.polarity === AdvicePolarity.Negate ||
+    isConditionalAdviceFrame(context, frame) || definition?.safetyScopeTarget === true ||
+    (definition?.procedural || frame.predicate.lemma === "drink") &&
+      sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) === "procedure";
   return !(
     (!definition?.procedural && !scopedDirective) ||
     (definition?.primaryAdministrationHead && !scopedDirective) ||
@@ -164,48 +204,198 @@ function frameTokens(context: HpsgClauseContext, frame: AdviceFrame): Token[] {
 function frameDose(
   context: HpsgClauseContext,
   frame: AdviceFrame
-): { value?: number; range?: { low?: number; high?: number }; unit?: string } | undefined {
-  const definition = resolveMedicationInstructionAction(frame.predicate.lemma, context.options);
-  if (!definition?.definesDose) return undefined;
-  const amount = frame.args.find((arg) => arg.role === AdviceArgumentRole.Amount && arg.quantity);
+): AdviceArgument["quantity"] {
+  // A prohibited amount selects the negative action's target; it is not a
+  // positive administration head competing with coordinated prohibitions.
+  if (frame.polarity === AdvicePolarity.Negate) return undefined;
+  const definition = frameActionDefinition(frame, context.options);
+  if (isSupplementalHydrationInstruction(frame, true) &&
+      sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) === "procedure") return undefined;
+  const amount = definition?.definesDose
+    ? frame.args.find((arg) => arg.role === AdviceArgumentRole.Amount && arg.quantity)
+    : selectedPreparationAmount(context, frame, getProceduralActionProgram(context));
   if (!amount?.quantity) return undefined;
   return {
     value: amount.quantity.value,
     range: amount.quantity.range ? { ...amount.quantity.range } : undefined,
-    unit: amount.quantity.unit
+    unit: amount.quantity.unit,
+    ...(amount.quantity.comparator ? { comparator: amount.quantity.comparator } : {})
   };
 }
 
 export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.patientInstruction.procedure", (context, start) => {
-    const startToken = context.tokens[start];
+    let frameStart = start;
+    // Existing punctuation signs retain their connector evidence and scope.
+    // Only an otherwise unowned instruction separator joins this daughter.
+    while (frameStart < context.limit && isInstructionSeparator(context, frameStart) &&
+        !isPunctuation(normalizeTokenLower(context.tokens[frameStart]))) {
+      if (context.state.consumed.has(context.tokens[frameStart].index)) return [];
+      frameStart++;
+    }
+    const startToken = context.tokens[frameStart];
     if (!startToken || context.state.consumed.has(startToken.index)) return [];
     const signs = [];
-    for (const frame of proceduralFrames(context)) {
-      if (frame.span.start !== startToken.sourceStart) continue;
-      const tokens = frameTokens(context, frame);
+    const program = getProceduralActionProgram(context);
+    const opaque = program.opaqueSpans?.find(span => span.start === startToken.sourceStart);
+    if (opaque) {
+      const tokens = context.tokens.filter(token =>
+        opaque.start <= token.sourceStart && token.sourceEnd <= opaque.end);
+      if (tokens.some(token => context.state.consumed.has(token.index))) return [];
+      const registered = resolveRegisteredAdditionalInstruction(
+        opaque.text, opaque, actionMatchAt(context.tokens, frameStart, context.options)?.definition);
+      return [lexicalSign({
+        type: "instruction-sign", rule: "hpsg.lex.patientInstruction.procedure",
+        lexicalCategory: "instruction",
+        tokens: frameStart > start ? [...context.tokens.slice(start, frameStart), ...tokens] : tokens,
+        synsem: {
+          head: {}, valence: { instructions: [registered ? {
+            ...registered,
+            evidence: [{ rule: "hpsg.lex.patientInstruction.procedure", lexicalCategory: "instruction",
+              spans: [{ ...opaque }] }]
+          } : { text: opaque.text, frames: [] }] },
+          cont: { clauseKind: "administration" }
+        },
+        score: 18 + tokens.length
+      })];
+    }
+    const selectedFrames = program.frames;
+    for (let frameIndex = 0; frameIndex < selectedFrames.length; frameIndex++) {
+      const frame = selectedFrames[frameIndex];
+      if (frame.span.start !== startToken.sourceStart || !isProceduralInstructionFrame(context, frame)) continue;
+      // Shared polarity joins adjacent selected actions. Keep the complete
+      // action order here: filtering out an intervening administration would
+      // incorrectly join its Without complement to an earlier prohibition.
+      const directiveFrames = [frame];
+      if (frame.polarity === AdvicePolarity.Negate && frame.polaritySource !== "shared") {
+        for (let index = frameIndex + 1; index < selectedFrames.length; index++) {
+          const next = selectedFrames[index];
+          if (next.polaritySource !== "shared") break;
+          directiveFrames.push(next);
+        }
+      }
+      const directiveRange = { start: frame.span.start, end: directiveFrames[directiveFrames.length - 1].span.end };
+      let tokens = directiveFrames.length === 1 ? frameTokens(context, frame)
+        : context.tokens.filter(token => directiveRange.start <= token.sourceStart && token.sourceEnd <= directiveRange.end);
       if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
-      const text = context.state.input.slice(frame.span.start, frame.span.end).trim();
+      if (frameStart > start) tokens = [...context.tokens.slice(start, frameStart), ...tokens];
+      const interleavedCadence = program.interleavedCadences?.get(frame);
+      if (interleavedCadence) tokens = tokens.filter(token =>
+        (token.sourceEnd <= interleavedCadence.start || token.sourceStart >= interleavedCadence.end) &&
+        (!interleavedCadence.meal || token.sourceEnd <= interleavedCadence.meal.start ||
+          token.sourceStart >= interleavedCadence.meal.end));
+      const preparedUse = isPreparedMedicationUse(context, frame, program);
+      if (preparedUse) {
+        const head = actionMatchAt(context.tokens, frameStart, context.options);
+        const cadenceStart = frameStart + (head?.length ?? 0);
+        const cadenceEnd = head ? cadenceNominalEnd(context, cadenceStart) : undefined;
+        if (cadenceEnd !== undefined && frame.args.some(arg =>
+            arg.span?.start === context.tokens[cadenceEnd]?.sourceStart)) {
+          const first = context.tokens[cadenceStart].sourceStart;
+          const last = context.tokens[cadenceEnd - 1].sourceEnd;
+          // The complete frame keeps its source and local Time. Its lexical
+          // consumption leaves the independent recurrence to the same HPSG
+          // cadence production and existing semantic-cover composition.
+          tokens = tokens.filter(token => token.sourceEnd <= first || token.sourceStart >= last);
+        }
+      }
+      // Keep a selected course or preparation Time as an ordinary event/clock daughter.
+      // The instruction retains its complete authored frame/text, while its
+      // head tokens no longer hide the independently scoped temporal sign.
+      if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare" ||
+          preparedUse) for (const argument of frame.args) {
+        if ((argument.role !== AdviceArgumentRole.Time &&
+            !(preparedUse && argument.role === AdviceArgumentRole.Activity)) || !argument.span || !argument.relation) continue;
+        const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
+        const relation = tokens[nominalStart - 1];
+        if (relation && resolveActionRelationSurface(normalizeTokenLower(relation)) === argument.relation &&
+            sourceRangeAttachmentClass(context, relation.sourceStart, argument.span.end) === "administration") {
+          let temporalStart = nominalStart - 1;
+          // A measured relative event owns its quantity before the governor.
+          // Leaving that prefix with a leading local Time hides the offset sign.
+          if (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After) {
+            for (let index = 0; index < temporalStart; index++) {
+              if (eventOffsetQuantityAt({ tokens, options: context.options }, index)?.next === temporalStart) {
+                // A separately governed course or procedure Duration already
+                // owns this quantity; it cannot become the following event offset.
+                const durationOwns = frame.args.some(candidate => candidate.role === AdviceArgumentRole.Duration &&
+                  candidate.relation !== argument.relation && candidate.span &&
+                  candidate.span.start <= tokens[index].sourceStart &&
+                  tokens[temporalStart - 1].sourceEnd <= candidate.span.end);
+                if (durationOwns) continue;
+                temporalStart = index;
+                break;
+              }
+            }
+          }
+          tokens = tokens.slice(0, temporalStart);
+          break;
+        }
+      }
+      const text = context.state.input.slice(directiveRange.start, directiveRange.end).trim();
       if (!text) continue;
       const directiveInstructions = frame.polarity === AdvicePolarity.Negate
-        ? parseInstructionCandidates(text, frame.span)
-        : [];
+        ? parseInstructionCandidates(text, directiveRange)
+        : frame.modality ? [{ text, frames: directiveFrames }] : [];
+      // The action definition has already selected this directive's complete
+      // frame. Advice coding and wording must not create a competing argument
+      // interpretation for the same action occurrence.
+      let hasPartialCodedDirective = false;
+      for (const instruction of directiveInstructions) {
+        const codedFrames = directiveFrames.length > 1 && instruction.coding?.code
+          ? composedCodedAdviceActions(directiveFrames, instruction.coding) : undefined;
+        // A coding owns only the occurrences selected by its existing semantic
+        // matcher; it cannot replace an independent coordinated prohibition.
+        instruction.frames = codedFrames?.length ? codedFrames : directiveFrames;
+        if (codedFrames?.length && codedFrames.length < directiveFrames.length) hasPartialCodedDirective = true;
+        // Uncoded wording belongs to this complete selected source occurrence;
+        // the legacy advice parser may normalize away meaningful punctuation.
+        // Retain its selected initial casing without replacing the source body.
+        // A single modal frame keeps its registered realization; coordinated
+        // directives retain the complete source wording of all selected daughters.
+        if (!instruction.coding?.code) {
+          const initial = instruction.text?.charAt(0) ?? text.charAt(0);
+          const sourceI18n = frame.modality && directiveFrames.length === 1 &&
+            frame.polaritySource !== "shared" && sourceTextCoversFrameMeaning(frame)
+            ? withMedicationSourceI18n(text, undefined) : undefined;
+          // A complete source label selected by its language provider keeps
+          // that wording. Generated modal normalization still owns default
+          // labels and frames whose source omits inherited meaning.
+          if (sourceI18n) {
+            instruction.text = text;
+            instruction.i18n = { ...sourceI18n, ...instruction.i18n };
+          } else instruction.text = frame.modality && directiveFrames.length === 1 ? realizeInstructionAction(frame, "en")
+            : initial.toLowerCase() === text.charAt(0).toLowerCase()
+              ? initial + text.slice(1) : text;
+        }
+      }
+      if (hasPartialCodedDirective) for (const sibling of directiveFrames) {
+        if (directiveInstructions.some(instruction => instruction.frames && instruction.frames.indexOf(sibling) >= 0)) continue;
+        directiveInstructions.push({ text: realizeInstructionAction(sibling, "en"), frames: [sibling] });
+      }
+      // This constituent selected the complete directive group, including
+      // shared polarity and arguments. Single actions keep their existing carrier.
+      for (const instruction of directiveInstructions) {
+        if (!instruction.coding?.code && instruction.frames && instruction.frames.length > 1)
+          instruction.evidence = [{ rule: "hpsg.lex.patientInstruction.procedure", lexicalCategory: "instruction",
+            spans: instruction.frames.map(selected => ({ ...selected.span, text: selected.sourceText })) }];
+      }
       let sign: HpsgSign = lexicalSign({
         type: "instruction-sign",
         rule: "hpsg.lex.patientInstruction.procedure",
         tokens,
         synsem: {
           head: { dose: frameDose(context, frame) },
-          valence: frame.polarity === AdvicePolarity.Negate
-            ? { instructions: directiveInstructions.length ? directiveInstructions : [{ text, frames: [frame] }] }
+          valence: frame.polarity === AdvicePolarity.Negate || directiveInstructions.length
+            ? { instructions: directiveInstructions.length ? directiveInstructions : [{ text, frames: directiveFrames }] }
             : { patientInstruction: { text } },
           cont: { clauseKind: "administration" }
         },
         score: 18 + tokens.length + frame.args.length * 2
       });
-      const pause = finiteTreatmentPauseAt(context, frame, start);
+      const pause = finiteTreatmentPauseAt(context, frame, frameStart);
       if (pause) {
-        const headTokens = context.tokens.slice(start, pause.actionEnd);
+        const headTokens = pause.headTokens;
         const head = lexicalSign({
           type: "instruction-sign", rule: "hpsg.lex.instruction.withholdingHead", tokens: headTokens,
           synsem: { head: {}, valence: { patientInstruction: {
@@ -216,10 +406,12 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
           treatmentPause: pause.pause, localRanges: [pause.pause.range],
           evidence: [{ rule: "hpsg.cx.treatmentPause", kind: "treatment-pause" as const, ranges: [pause.pause.range] }]
         } } };
-        const fs = combineSignFeatureStructures(head.fs, pause.duration.fs, "head-complement-phrase", "left", synsem);
+        const left = pause.headSide === "left" ? head : pause.duration;
+        const right = pause.headSide === "left" ? pause.duration : head;
+        const fs = combineSignFeatureStructures(left.fs, right.fs, "head-complement-phrase", pause.headSide, synsem);
         if (fs) sign = { ...sign, type: "head-complement-phrase", synsem, fs,
-          construction: { kind: "head-complement", operation: "scope", headSide: "left",
-            leftType: head.type, rightType: pause.duration.type },
+          construction: { kind: "head-complement", operation: "scope", headSide: pause.headSide,
+            leftType: left.type, rightType: right.type },
           evidence: [...sign.evidence, { rule: "hpsg.cx.treatmentPause", tokenIndices: tokens.map(token => token.index) }]
         };
       }
@@ -227,37 +419,6 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     }
     return signs;
   });
-}
-
-function workflowStartIsAnchoredSiteModifier(
-  context: HpsgClauseContext,
-  start: number
-): boolean {
-  const startToken = context.tokens[start];
-  if (!startToken || !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(startToken))) return false;
-  let modifierStart = start;
-  while (modifierStart > 0) {
-    const previousModifier = context.tokens[modifierStart - 1];
-    if (!previousModifier || !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(previousModifier))) break;
-    modifierStart -= 1;
-  }
-  const anchor = context.tokens[modifierStart - 1];
-  if (!anchor || !SITE_ANCHORS.has(normalizeTokenLower(anchor))) return false;
-  const parts: string[] = [];
-  const maxEnd = Math.min(context.limit, start + 5);
-  for (let index = modifierStart; index < maxEnd; index += 1) {
-    const token = context.tokens[index];
-    if (!token || context.state.consumed.has(token.index)) break;
-    const lower = normalizeTokenLower(token);
-    if (index > start && (isScheduleLead(context, index) || LIST_SEPARATORS.has(lower))) break;
-    parts.push(token.original);
-    const resolved = resolveBodySiteLexeme(parts.join(" "), context.options?.siteCodeMap, {
-      bodySiteContext: context.options?.context?.bodySiteContext,
-      allowTerminalModifierInheritance: true
-    });
-    if (resolved?.coding || resolved?.definition) return true;
-  }
-  return false;
 }
 
 function semanticActivityWindowStartsAt(context: HpsgClauseContext, start: number): boolean {
@@ -292,12 +453,13 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (actionEventRelationAt(context, cursor)) return [];
     if (sourceRangeOverlapsContextDate(context, first.sourceStart, first.sourceEnd)) return [];
     if (semanticActivityWindowStartsAt(context, cursor)) return [];
-    if (workflowStartIsAnchoredSiteModifier(context, cursor)) return [];
-    const firstFrame = getProceduralFrames(context).find((frame) =>
+    if (siteModifierHasSign(context, cursor)) return [];
+    const frames = getProceduralFrames(context);
+    const firstFrame = frames.find((frame) =>
       frame.span.start <= first.sourceStart && first.sourceEnd <= frame.span.end
     );
     const firstDefinition = firstFrame
-      ? resolveMedicationInstructionAction(firstFrame.predicate.lemma, context.options)
+      ? frameActionDefinition(firstFrame, context.options)
       : undefined;
     const structurallyHeadedProcedure = Boolean(
       firstFrame &&
@@ -306,28 +468,41 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       sourceRangeAttachmentClass(context, first.sourceStart, first.sourceEnd) === "administration"
     );
     if (structurallyHeadedProcedure) return [];
-    if (!WORKFLOW_START_WORDS.has(firstLower)) {
+    const qualifiedChoice = qualifiedEventAdviceAt(context, cursor);
+    if (qualifiedChoice?.alternative && qualifiedChoice.start !== cursor) return [];
+    if (!WORKFLOW_START_WORDS.has(firstLower) && !qualifiedChoice?.alternative) {
       return [];
     }
     const second = context.tokens[cursor + 1];
     const secondLower = second ? normalizeTokenLower(second) : "";
-    if (firstLower === MEAL_RELATION_BY_TOKEN.get("with") && !WORKFLOW_CONTINUATION_LICENSES.has(`${firstLower} ${secondLower}`)) {
+    if (firstLower === MEAL_RELATION_BY_TOKEN.get("with") && !qualifiedChoice?.alternative &&
+        !WORKFLOW_CONTINUATION_LICENSES.has(`${firstLower} ${secondLower}`)) {
       return [];
     }
-    if (isScheduleLead(context, cursor)) {
+    if (isScheduleLead(context, cursor) && !qualifiedChoice?.alternative) {
       return [];
     }
 
+    const bodyStart = cursor;
+    const bodyLimit = qualifiedChoice?.alternative ? qualifiedChoice.end : context.limit;
     const bodyTokens: Token[] = [];
-    for (; cursor < context.limit; cursor += 1) {
+    for (; cursor < bodyLimit; cursor += 1) {
       const token = context.tokens[cursor];
       if (!token || context.state.consumed.has(token.index)) {
         break;
       }
+      // The selected unresolved alternative is one complete authored adjunct.
+      // Its internal OR/event cannot terminate the nominal as a new schedule.
+      if (qualifiedChoice?.alternative) { bodyTokens.push(token); continue; }
       const lower = normalizeTokenLower(token);
       const previousLower = bodyTokens.length ? normalizeTokenLower(bodyTokens[bodyTokens.length - 1]) : "";
       const nextLower = context.tokens[cursor + 1] ? normalizeTokenLower(context.tokens[cursor + 1]) : "";
       const actionDefinition = resolveMedicationInstructionAction(lower, context.options);
+      // The selected measured procedure owns its head and amount. End the
+      // current workflow fragment before its head so both remain together.
+      if (bodyTokens.length && actionDefinition?.procedural && actionDefinition.definesDose &&
+          frames.some(frame => frame.span.start === token.sourceStart &&
+            frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity))) break;
       if (
         bodyTokens.length &&
         actionDefinition &&
@@ -346,7 +521,7 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       if (
         bodyTokens.length &&
-        (isInstructionSeparator(token) || INSTRUCTION_START_WORDS.has(lower)) &&
+        (isInstructionSeparator(context, cursor) || INSTRUCTION_START_WORDS.has(lower)) &&
         !WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} ${lower}`)
       ) {
         break;
@@ -373,6 +548,10 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!bodyTokens.length) {
       return [];
     }
+    const qualified = qualifiedEventAdviceAt(context, cursor - 1);
+    const qualifiedNominal = qualified?.start === bodyStart;
+    const selectedNominal = qualifiedNominal && qualified.frame &&
+      qualified.frame.span.start < context.tokens[bodyStart].sourceStart ? qualified.frame : undefined;
     const range = rangeFromTokens(bodyTokens);
     const text = range
       ? context.state.input.slice(range.start, range.end).trim()
@@ -380,25 +559,126 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!text) {
       return [];
     }
-    return [
-      lexicalSign({
-        type: "instruction-sign",
-        rule: "hpsg.lex.patientInstruction.workflow",
-        lexicalCategory: "workflow",
-        tokens: [...consumed, ...bodyTokens],
-        synsem: {
-          head: {},
-          valence: { patientInstruction: { text } },
-          cont: { clauseKind: "administration" }
-        },
-        score: 12 + bodyTokens.length
-      })
-    ];
+    const providerNominal = qualifiedNominal && range && context.options?.instructionConceptMap
+      ? parseTypedConceptInstruction(text, range, "take", context, bodyStart + 1) : undefined;
+    const sign = lexicalSign({
+      type: "instruction-sign",
+      rule: qualifiedNominal ? "hpsg.lex.instruction.qualifiedNominal" : "hpsg.lex.patientInstruction.workflow",
+      lexicalCategory: qualifiedNominal ? "instruction" : "workflow",
+      tokens: [...consumed, ...bodyTokens],
+      synsem: {
+        head: {},
+        // Retain the selected primary occurrence, including its exact nominal,
+        // instead of reconstructing an independent default Take instruction.
+        valence: qualifiedChoice?.alternative
+          ? { instructions: [qualifiedChoice.registeredInstruction ?? { text }] } : selectedNominal ? { instructions: [{
+          text: realizeInstructionAction(selectedNominal, "en") || selectedNominal.sourceText,
+          frames: [selectedNominal],
+          evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
+            spans: [{ ...selectedNominal.span, text: selectedNominal.sourceText }] }]
+        }] } : qualifiedNominal && range
+          ? { instructions: providerNominal ? [providerNominal] : parseInstructionCandidates(text, range) }
+          : { patientInstruction: { text } },
+        cont: { clauseKind: "administration" }
+      },
+      score: 12 + bodyTokens.length
+    });
+    // The selected workflow consumes its leading list separators as structure,
+    // not opaque instruction content. Retain that existing local ownership.
+    if (consumed.length) sign.evidence.push({
+      rule: "hpsg.lex.patientInstruction.workflow",
+      lexicalCategory: "connector",
+      tokenIndices: consumed.map(token => token.index)
+    });
+    return [sign];
   });
 }
 
-function isInstructionSeparator(token: Token | undefined): boolean {
-  return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()));
+function isInstructionSeparator(context: HpsgClauseContext, index: number): boolean {
+  const token = context.tokens[index];
+  return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()) &&
+    !isNegatedEventListSeparator(context.tokens, index, context.state.consumed, context.options, context.state.input));
+}
+
+/** A still-unowned lexical body after a medication amount remains source,
+ * rather than donating a recognized suffix or a later bare numeral. Actual
+ * clinical nominal, route and schedule owners retain first refusal. */
+function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: number): boolean {
+  const token = context.tokens[start], previous = context.tokens[start - 1];
+  if (token && context.clinicalCache.scheduleTokenIndices?.has(token.index)) return false;
+  if (!token || token.kind !== LexKind.Word || token.canonical || token.annotations || !previous ||
+      previous.sourceEnd === token.sourceStart &&
+        coordinationConnectorKind(normalizeTokenLower(previous)) !== "conjunction") return false;
+  const lower = normalizeTokenLower(token);
+  // A selected procedure Duration can use a time unit that is not a dose
+  // unit. Its terminal token cannot introduce an independent instruction.
+  if (INSTRUCTION_DURATION_UNITS.has(lower) && getProceduralFrames(context).some(frame =>
+    frame.args.some(argument => argument.role === AdviceArgumentRole.Duration && argument.quantity &&
+      argument.span?.end === token.sourceEnd && argument.span.start <= token.sourceStart))) return false;
+  if (normalizeUnit(lower, context.options) || resolveActionRelationSurface(lower) ||
+      resolveMedicationInstructionAction(lower, context.options) ||
+      resolveMedicationInstructionConcept(lower, context.options) ||
+      sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd) === "procedure" ||
+      isAccompanimentClauseBoundary(context.tokens, start, context.state.consumed) ||
+      !hasPrecedingMedicationAmount(context, start) || isScheduleLead(context, start) ||
+      startsTypedAdministrationComplement(context, start) || bareSiteHasSign(context, start) ||
+      siteRelativeHasSign(context, start)) return false;
+  // A typed division complement keeps its cardinality before free advice.
+  if (clinicalQuantityAt(context, start).length) return false;
+  // Complete count, duration and interval constituents retain their typed
+  // ownership before a generic instruction can compete for the same span.
+  if (SCHEDULE_COMPLEMENT_RULES.some(rule => rule.match(context, start).some(sign =>
+      sign.synsem.head.schedule &&
+      sign.synsem.head.schedule.attachmentClass !== "procedure"))) return false;
+  // A declared non-calendar course end is still a complete typed directive.
+  // Its optional clock belongs to that end, not to a recurring administration.
+  if (RELATIVE_TIME_END_LEADS.has(lower) && COURSE_END_COMPLEMENT_RULE.match(context, start).length) return false;
+  // A complete registered event nominal keeps its article/qualifier with the
+  // existing timing sign rather than exposing that word as independent advice.
+  if (EVENT_COMPLEMENT_RULE.match(context, start).some(sign => sign.synsem.head.schedule)) return false;
+  if (routeComplementHasSign(context, start)) return false;
+  // An unfinished source-final provider lexeme is not a complete advice body.
+  // Exact spellings keep their authority, and explicit detached instructions
+  // are admitted by the separate licensed-source pathway.
+  if (token.sourceEnd === context.state.input.length) {
+    const locale = context.options?.locale ?? inferMedicationLocale(context.state.input);
+    const pack = getMedicationLexerLocalePack(locale) ?? getMedicationLexerLocalePack("en");
+    let incomplete = false;
+    for (const lexeme of pack?.listLexemes?.() ?? []) {
+      const surface = lexeme.surface.trim().toLowerCase();
+      if (surface === lower) {
+        incomplete = false;
+        break;
+      }
+      if (surface.length > lower.length && surface.startsWith(lower)) incomplete = true;
+    }
+    if (incomplete) return false;
+  }
+  return true;
+}
+
+function routeComplementHasSign(context: HpsgClauseContext, start: number): boolean {
+  const routes = context.clinicalCache.routeLookahead ??= new Map<number, HpsgSign[]>();
+  // A complete registered route owns its internal words as well as its head.
+  // Reuse the existing lexical proof before admitting a suffix as free advice.
+  for (const signs of routes.values())
+    if (signs.some(sign => sign.span.start <= start && start < sign.span.end)) return true;
+  let routeSigns = routes.get(start);
+  if (!routeSigns) {
+    routeSigns = ROUTE_COMPLEMENT_RULE.match(context, start);
+    routes.set(start, routeSigns);
+  }
+  return routeSigns.length > 0;
+}
+
+function implicitInstructionNominalAt(context: HpsgClauseContext, start: number) {
+  const token = context.tokens[start];
+  const nominal = token && resolveCompoundAdviceNominalAt(context.tokens, start);
+  if (!nominal?.argument.relation) return undefined;
+  const supplied = context.options?.instructionConceptMap &&
+    resolveMedicationInstructionConcept(context.state.input.slice(token.sourceStart,
+      context.tokens[nominal.end - 1].sourceEnd), context.options);
+  return supplied ? undefined : nominal;
 }
 
 function instructionStartIsLicensed(
@@ -408,39 +688,50 @@ function instructionStartIsLicensed(
 ): boolean {
   const token = tokensAvailable(context, start, 1)?.pop();
   const lower = token ? normalizeTokenLower(token) : "";
-  const frames = getProceduralFrames(context);
-  const ownedByProcedure = Boolean(token && frames.some((frame) =>
-    frame.span.start === token.sourceStart && token.sourceEnd <= frame.span.end &&
-    (frame.args.some(argument => argument.role === AdviceArgumentRole.Duration && argument.quantity) ||
+  if (siteModifierHasSign(context, start)) return false;
+  const program = getProceduralActionProgram(context);
+  const { frames } = program;
+  const ownedByProcedure = Boolean(token && frames.some(frame => {
+    if (frame.span.start !== token.sourceStart || token.sourceEnd > frame.span.end) return false;
+    const definition = frameActionDefinition(frame, context.options);
+    if (localAdministrationDurationSpan(frame, definition, program)) return true;
+    return (frame.args.some(argument => argument.role === AdviceArgumentRole.Duration && argument.quantity) ||
       finiteTreatmentPauseAt(context, frame, start) !== undefined) &&
-    (isProceduralInstructionFrame(context, frame) ||
+      (isProceduralInstructionFrame(context, frame) ||
       // Workflow verbs can still own a complete *quantified* Duration.
       // Their partial generic heads must not compete with that full typed
       // constituent. Unquantified ordinary advice keeps its old pathway.
-      (WORKFLOW_START_WORDS.has(frame.predicate.lemma) &&
-        resolveMedicationInstructionAction(frame.predicate.lemma, context.options)?.procedural === true))
-  ));
+      WORKFLOW_START_WORDS.has(frame.predicate.lemma) && definition?.procedural === true);
+  }));
   // A procedural quantity constituent owns its action head and duration.
   // Generic fallback must not take only that head/lead while an ambiguous
   // number-word is analyzed separately as medication timing. Ordinary advice
   // without a quantity retains the existing coordinated-warning pathway.
   if (ownedByProcedure) return false;
-  const enclosedByProcedure = Boolean(token && frames.some((frame) => {
+  const enclosedByTypedArgument = Boolean(token && frames.some((frame) => {
     if (frame.span.start >= token.sourceStart || token.sourceEnd > frame.span.end) return false;
     if (frame.polarity === AdvicePolarity.Negate) return false;
-    return resolveMedicationInstructionAction(frame.predicate.lemma, context.options)?.procedural === true;
+    const definition = frameActionDefinition(frame, context.options);
+    return definition?.procedural === true || definition && !definition.procedural &&
+      relationHasSemanticClass(resolveActionRelationSurface(lower), "locative") &&
+      frame.args.some(argument => argument.role === AdviceArgumentRole.Site);
   }));
   // A comma inside an already-composed procedural argument cannot make
   // that argument's homographic noun a second directive ("before food,
-  // drink, or other medicines" is not an instruction to drink).
-  if (enclosedByProcedure) return false;
+  // drink, or other medicines" is not an instruction to drink). A selected
+  // primary's locative Site likewise remains its typed complement.
+  if (enclosedByTypedArgument) return false;
   if (hasLeadingSeparator) return true;
+  const guard = context.clinicalCache.medicationGuard;
+  if (guard?.otherwise && guard.alternative && token &&
+      guard.alternative.start <= token.sourceStart && token.sourceEnd <= guard.alternative.end) return true;
   const previous = context.tokens[start - 1];
   const previousLower = previous ? normalizeTokenLower(previous) : "";
   if (previousLower && WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} ${lower}`)) {
     return false;
   }
-  if (INSTRUCTION_START_WORDS.has(lower)) {
+  if (INSTRUCTION_START_WORDS.has(lower) || implicitInstructionNominalAt(context, start) || frames.some(frame =>
+      frame.span.start === token?.sourceStart && frameActionDefinition(frame, context.options)?.adviceClauseHead)) {
     return true;
   }
   return Boolean(previous && isMedicationAdministrationMethod(previousLower, context.options));
@@ -450,12 +741,20 @@ function parseTypedConceptInstruction(
   text: string,
   range: { start: number; end: number },
   predicate: string,
-  context: HpsgClauseContext
+  context: HpsgClauseContext,
+  qualifiedNominalStart?: number
 ): CanonicalAdditionalInstructionExpr | undefined {
-  const concept = resolveMedicationInstructionConcept(text, context.options);
-  if (!concept || (concept.role !== AdviceArgumentRole.Amount && concept.role !== AdviceArgumentRole.Manner)) {
-    return undefined;
+  const nominalToken = qualifiedNominalStart !== undefined ? context.tokens[qualifiedNominalStart] : undefined;
+  const nominalText = nominalToken ? context.state.input.slice(nominalToken.sourceStart, range.end) : text;
+  let concept = resolveMedicationInstructionConcept(nominalText, context.options);
+  if (!concept && nominalToken && INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(nominalToken))) {
+    const next = context.tokens[qualifiedNominalStart! + 1];
+    if (next) concept = resolveMedicationInstructionConcept(context.state.input.slice(next.sourceStart, range.end), context.options);
   }
+  if (!concept || (nominalToken ? concept.role !== AdviceArgumentRole.MealState :
+      concept.role !== AdviceArgumentRole.Amount && concept.role !== AdviceArgumentRole.Manner)) return undefined;
+  const relation = nominalToken ? resolveAdviceRelationSurface(
+    normalizeTokenLower(context.tokens[qualifiedNominalStart! - 1])) : undefined;
   const codings = medicationInstructionConceptCodings(concept);
   const action = resolveMedicationInstructionAction(predicate, context.options);
   const display = action?.display ?? predicate;
@@ -468,19 +767,21 @@ function parseTypedConceptInstruction(
     predicate: { lemma: predicate, semanticClass: "administration" },
     args: [{
       role: concept.role,
-      text,
+      text: nominalText,
       normalized: concept.display,
       conceptId: concept.code,
+      ...(nominalToken ? { span: { start: nominalToken.sourceStart, end: range.end } } : {}),
       ...(concept.components?.length ? { components: concept.components } : {}),
       coding: codings[0],
       codings,
       i18n: { en: concept.display, ...(concept.i18n ?? {}) }
     }],
+    ...(relation ? { relation } : {}),
     span: { ...range },
     sourceText: text,
     sequenceIndex: 0
   };
-  return {
+  return nominalToken ? { text: realizeInstructionAction(frame, "en") || text, frames: [frame] } : {
     text: `${display} ${concept.display}`,
     i18n,
     coding: codings[0],
@@ -500,17 +801,13 @@ function parseInstructionCandidates(
       defaultForce: AdviceForce.Instruction,
       allowFreeTextFallback: true
     });
-    const instructions = parsed.map((instruction) => {
-      const thai = !instruction.coding?.code && instruction.frames?.length
-        ? realizeAdviceFramesText(instruction.frames, "th")
-        : undefined;
-      return {
-        text: instruction.text,
-        i18n: thai ? { th: thai } : undefined,
-        coding: instruction.coding,
-        frames: instruction.frames
-      };
-    });
+    // Keep typed advice here; locale realization uses its current lexical
+    // facets instead of caching a partially translated phrase in the grammar.
+    const instructions = parsed.map((instruction) => ({
+      text: instruction.text,
+      coding: instruction.coding,
+      frames: instruction.frames
+    }));
     const score = instructions.reduce((sum, instruction) =>
       sum + (instruction.coding?.code ? 4 : 0) + (instruction.frames?.length ? 2 : 0) + (instruction.text ? 1 : 0),
       0
@@ -523,9 +820,30 @@ function parseInstructionCandidates(
   return best;
 }
 
-function bodyParsesAsStyleInstruction(
+/** A complete registered style owns its nominal before coarse Object fallback. */
+function administrationStyleNominalEnd(context: HpsgClauseContext, start: number): number | undefined {
+  const first = context.tokens[start];
+  if (!first) return undefined;
+  const spanLimit = Math.max(
+    medicationInstructionConceptSpanLimit(first.original.toLowerCase(), context.options),
+    medicationInstructionConceptSpanLimit(normalizeTokenLower(first), context.options)
+  );
+  for (let end = Math.min(context.limit, start + spanLimit); end > start; end--) {
+    const tokens = tokensAvailable(context, start, end - start);
+    if (!tokens) continue;
+    const text = context.state.input.slice(first.sourceStart, tokens[tokens.length - 1].sourceEnd);
+    const concept = resolveMedicationInstructionConcept(text, context.options) ??
+      resolveMedicationInstructionConcept(tokens.map(normalizeTokenLower).join(" "), context.options);
+    if (concept) return concept.role === AdviceArgumentRole.Amount || concept.role === AdviceArgumentRole.Manner
+      ? end : undefined;
+  }
+  return SITE_TRAILING_INSTRUCTION_WORDS.has(normalizeTokenLower(first)) ? start + 1 : undefined;
+}
+
+function styleInstructionEndsBeforeSite(
   context: HpsgClauseContext,
-  bodyTokens: Token[]
+  bodyTokens: Token[],
+  nextToken: Token
 ): boolean {
   const range = rangeFromTokens(bodyTokens);
   const text = range
@@ -535,89 +853,30 @@ function bodyParsesAsStyleInstruction(
     return false;
   }
   const typedConcept = resolveMedicationInstructionConcept(text, context.options);
-  if (typedConcept && (
+  const typedStyle = Boolean(typedConcept && (
     typedConcept.role === AdviceArgumentRole.Amount ||
     typedConcept.role === AdviceArgumentRole.Manner
-  )) return true;
-  const hasStyleLexeme = bodyTokens.some((token) =>
+  ));
+  if (!typedStyle && !bodyTokens.some((token) =>
     SITE_TRAILING_INSTRUCTION_WORDS.has(normalizeTokenLower(token))
+  )) return false;
+  // A style prefix can end this daughter only before a recognized site.
+  // Keep cheap lexical rejection first, then parse only a usable boundary.
+  const lower = normalizeTokenLower(nextToken);
+  const resolvedSite = resolveBodySiteLexeme(
+    nextToken.original,
+    context.options?.siteCodeMap,
+    { bodySiteContext: context.options?.context?.bodySiteContext }
   );
-  return hasStyleLexeme && parseInstructionCandidates(text, range).some((instruction) =>
+  if (!SITE_ANCHORS.has(lower) && !(
+    resolvedSite?.coding || resolvedSite?.definition || resolvedSite?.spatialRelation
+  )) return false;
+  return typedStyle || parseInstructionCandidates(text, range).some((instruction) =>
     Boolean(instruction.coding?.code || instruction.frames?.length)
   );
 }
 
 
-const ACTIVITY_NOUN_PREFIXES = new Set<string>();
-for (const concept of listMedicationInstructionConcepts()) {
-  if (concept.role !== AdviceArgumentRole.Activity) continue;
-  const surfaces = [concept.code, concept.display, ...(concept.aliases ?? [])];
-  for (const locale of Object.keys(concept.localeAliases ?? {})) {
-    surfaces.push(...concept.localeAliases![locale]);
-  }
-  for (const surface of surfaces) {
-    const normalized = normalizeConceptSurface(surface);
-    for (let end = 1; end <= normalized.length; end += 1) {
-      ACTIVITY_NOUN_PREFIXES.add(normalized.slice(0, end));
-    }
-  }
-}
-
-/** Stop noun matching as soon as neither the built-in nor caller lexicon
- * can extend the observed source prefix.
- * @param surface Source-preserving or canonicalized candidate noun text.
- * @param context Clause containing the optional caller concept dictionary.
- */
-function isRegisteredActivityPrefix(surface: string, context: HpsgClauseContext): boolean {
-  const prefix = normalizeConceptSurface(surface);
-  if (ACTIVITY_NOUN_PREFIXES.has(prefix)) return true;
-  const custom = context.options?.instructionConceptMap;
-  for (const key of Object.keys(custom ?? {})) {
-    const concept = custom![key];
-    if (concept.role !== AdviceArgumentRole.Activity) continue;
-    const surfaces = [key, concept.code ?? "", concept.display ?? "", ...(concept.aliases ?? [])];
-    for (const locale of Object.keys(concept.localeAliases ?? {})) {
-      surfaces.push(...concept.localeAliases![locale]);
-    }
-    if (surfaces.some(value => normalizeConceptSurface(value).startsWith(prefix))) return true;
-  }
-  return false;
-}
-
-/** Read the longest registered activity noun while retaining original tokens.
- * @param context Shared clause and caller vocabulary.
- * @param start First noun token, after any separate nominal modifier.
- * @param prefixLength Length of a source-attached lexical modifier already interpreted by its construction.
- */
-function activityConceptAt(
-  context: HpsgClauseContext,
-  start: number,
-  prefixLength = 0
-): { length: number; display: string; i18n?: Record<string, string>; coding?: FhirCoding } | undefined {
-  let match: { length: number; display: string; i18n?: Record<string, string>; coding?: FhirCoding } | undefined;
-  for (let length = 1; start + length <= context.limit; length += 1) {
-    const tokens = tokensAvailable(context, start, length);
-    if (!tokens || tokens[tokens.length - 1].kind === LexKind.Separator) break;
-    // Registered nouns may span several Thai lexical tokens without spaces.
-    // Reuse the source-aware join instead of translating each morpheme first.
-    const sourceSurface = joinTokenText(tokens).slice(prefixLength);
-    const canonicalSurface = tokens.map(normalizeTokenLower).join(" ").slice(prefixLength);
-    if (!isRegisteredActivityPrefix(sourceSurface, context) &&
-        !isRegisteredActivityPrefix(canonicalSurface, context)) break;
-    const concept = resolveMedicationInstructionConcept(sourceSurface, context.options)
-      ?? resolveMedicationInstructionConcept(canonicalSurface, context.options);
-    if (concept?.role !== AdviceArgumentRole.Activity) continue;
-    match = {
-      length,
-      display: concept.display,
-      i18n: concept.i18n ? { ...concept.i18n } : undefined,
-      // Activity timing carries one concept, so prefer its registered exact
-      // external equivalent over the local registry identifier.
-      coding: concept.coding ?? concept.externalCodings?.[0] ?? medicationInstructionConceptCodings(concept)[0]
-    };
-  }
-  return match;
-}
 
 function coordinatedAdministrationWindowInstructionAt(
   context: HpsgClauseContext,
@@ -758,22 +1017,10 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   if (!lead || context.state.consumed.has(lead.index)) return undefined;
   const relation = resolveActionRelationSurface(normalizeTokenLower(lead));
   if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
-  let activityStart = start + 1;
-  const article = context.tokens[activityStart];
-  if (article && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(article))) activityStart += 1;
-  const activity = activityConceptAt(context, activityStart);
-  let activityEnd = activityStart + (activity?.length ?? 0);
-  if (!activity) {
-    // Existing workflow nouns license an uncoded event anchor as well as a
-    // registered clinical concept. Source text is retained; no code is guessed.
-    while (context.tokens[activityEnd] &&
-        WORKFLOW_NOUNS.has(normalizeTokenLower(context.tokens[activityEnd]))) activityEnd += 1;
-    if (activityEnd === activityStart) return undefined;
-  }
-  const phaseVerb = context.tokens[activityEnd];
-  const hasEventPhase = Boolean(phaseVerb &&
-    WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(phaseVerb)));
-  if (hasEventPhase) activityEnd += 1;
+  if (actionEventRelationAt(context, start)) return undefined;
+  const nominal = activityEventNominalAt(context, start + 1);
+  if (!nominal) return undefined;
+  const { start: activityStart, activity, hasEventPhase, end: activityEnd } = nominal;
   const tokens = tokensAvailable(context, start, activityEnd - start);
   if (!tokens) return undefined;
   const eventText = context.state.input.slice(
@@ -783,7 +1030,8 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
     ? { text: activity.display, i18n: activity.i18n, coding: activity.coding }
     : { text: eventText };
   const range = rangeFromTokens(tokens);
-  if (!range || sourceRangeAttachmentClass(context, range.start, range.end) !== "administration" ||
+  if (!range || preparedUseOwnsActivity(context, range.start, range.end) ||
+      sourceRangeAttachmentClass(context, range.start, range.end) !== "administration" ||
       followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
     return undefined;
   }
@@ -875,6 +1123,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!first || context.state.consumed.has(first.index)) {
       return [];
     }
+    // A recognized quantity or cumulative limit owns its complete phrase.
+    // Other advice remains an independent sign.
+    if (context.clinicalCache.quantityTokenIndices?.has(first.index)) return [];
     const activityDay = registeredActivityDayAt(context, start);
     if (activityDay) return [activityDay];
     const administrationWindow = administrationWindowInstructionAt(context, start);
@@ -882,7 +1133,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
 
     let cursor = start;
     const consumed: Token[] = [];
-    while (cursor < context.limit && isInstructionSeparator(context.tokens[cursor])) {
+    while (cursor < context.limit && isInstructionSeparator(context, cursor)) {
       const separator = context.tokens[cursor];
       if (!separator || context.state.consumed.has(separator.index)) {
         return [];
@@ -891,6 +1142,16 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       cursor += 1;
     }
     const sequenceLead = context.tokens[cursor];
+    // Conjunction and the following scheduled administration remain chart
+    // daughters; they are not the beginning of a detached prose fragment.
+    if (sequenceLead && coordinationConnectorKind(normalizeTokenLower(sequenceLead)) === "conjunction") {
+      if (startsScheduledAdministration(context, cursor + 1)) return [];
+      // The selected procedural daughter owns its conjunction. Admitting the
+      // connector alone as free advice duplicates a complete conditional program.
+      const following = context.tokens[cursor + 1];
+      if (following && proceduralFrames(context).some(frame =>
+          frame.span.start === following.sourceStart)) return [];
+    }
     if (
       consumed.length > 0 &&
       sequenceLead &&
@@ -899,7 +1160,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const next = context.tokens[cursor + 1];
       const nextLower = next ? normalizeTokenLower(next) : "";
       const nextAction = resolveMedicationInstructionAction(nextLower, context.options);
-      if (nextAction?.procedural) {
+      const selected = !nextAction && next
+        ? proceduralFrames(context).find(frame => frame.span.start === next.sourceStart) : undefined;
+      if (nextAction?.procedural || selected && frameActionDefinition(selected, context.options)?.procedural) {
         return [];
       }
       if (
@@ -909,38 +1172,154 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         cursor += 1;
       }
     }
-    if (!instructionStartIsLicensed(context, cursor, consumed.length > 0)) {
+    const firstBodyToken = context.tokens[cursor];
+    const firstBodyLower = firstBodyToken ? normalizeTokenLower(firstBodyToken) : "";
+    const bodyRelation = resolveActionRelationSurface(firstBodyLower);
+    const boundedTemporalNominal = relationHasGrammarFeature(bodyRelation, "includeDuration") &&
+      !relationHasGrammarFeature(bodyRelation, "durationLead") && eventOffsetQuantityAt(context, cursor);
+    if (boundedTemporalNominal && isScheduleLead(context, cursor)) return [];
+    // The selected duration can already govern an event Activity. Retain that
+    // known nominal head with its bound instead of treating the same lexical
+    // action as a new directive. Independent cadence still ends the source.
+    const boundedTemporalOwner = boundedTemporalNominal && getProceduralFrames(context).find(frame =>
+      frame.args.some(argument => argument.role === AdviceArgumentRole.Duration &&
+        argument.relation === bodyRelation && argument.span?.start === firstBodyToken.sourceStart &&
+        argument.span.end === context.tokens[boundedTemporalNominal.next - 1]?.sourceEnd));
+    const licensedBody = boundedTemporalNominal || instructionStartIsLicensed(context, cursor, consumed.length > 0);
+    // If the ordinary fallback would admit the unresolved body, retain its
+    // circumstantial governor in the same authored instruction span.
+    const unresolvedCircumstance = bodyRelation === AdviceRelation.While &&
+      unresolvedAdministrationTailAt(context, cursor + 1);
+    const unresolvedTail = unresolvedCircumstance || !licensedBody && unresolvedAdministrationTailAt(context, cursor);
+    if (!licensedBody && !unresolvedTail) {
       return [];
     }
+    // A separator alone does not turn a typed medication complement into advice.
+    if (consumed.length > 0 && startsTypedAdministrationComplement(context, cursor)) return [];
     // A separator before "up to 3 doses" is not a license to swallow a
     // clinically meaningful maximum count as unstructured advice.
     // Leave the marker for the typed timing-limit construction; the
     // connector itself can still join the resulting chart daughters.
-    if (consumed.length > 0 && MAXIMUM_COUNT_LEAD_SEQUENCES.some(parts =>
-      parts.every((part, offset) => {
-        const token = context.tokens[cursor + offset];
-        return token && !context.state.consumed.has(token.index) &&
-          normalizeTokenLower(token) === part;
-      })
-    )) return [];
+    if (consumed.length > 0 && maximumCountLeadAt(context, cursor)?.headStart === cursor) return [];
     if (consumed.length > 0 && startsEventTimingPhrase(context, cursor)) return [];
-    const firstBodyToken = context.tokens[cursor];
-    const firstBodyLower = firstBodyToken ? normalizeTokenLower(firstBodyToken) : "";
     // A temporal marker plus a typed schedule daughter is not free advice
     // consisting of the marker alone (e.g. ". On" before Sundays). Leave
     // the complete temporal/conditional construction to its lexical owner.
-    const bodyRelation = resolveActionRelationSurface(firstBodyLower);
+    const negativeAccompaniment = resolveAdviceRelationSurface(firstBodyLower) === AdviceRelation.Without;
+    if (negativeAccompaniment && firstBodyToken) for (const frame of getProceduralFrames(context)) {
+      let selected = frame;
+      let endSource: number | undefined;
+      let attachedMaterial: AdviceFrame["args"][number] | undefined;
+      if (frame.relation === AdviceRelation.Without && frame.span.start < firstBodyToken.sourceStart &&
+          firstBodyToken.sourceEnd < frame.span.end) {
+        const nominal = frame.args.find(argument => {
+          if (!argument.conceptId ||
+              (argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.MealState)) return false;
+          const span = actionArgumentSpan(context.state.input, frame, argument);
+          if (!span || firstBodyToken.sourceEnd > span.start ||
+              context.state.input.slice(firstBodyToken.sourceEnd, span.start).trim()) return false;
+          if (span.end === frame.span.end) return true;
+          if (argument.role !== AdviceArgumentRole.MealState) return false;
+          const material = frame.args.find(candidate => candidate.relation === AdviceRelation.With &&
+            (candidate.role === AdviceArgumentRole.Substance || candidate.role === AdviceArgumentRole.Material) &&
+            candidate.conceptId && candidate.span?.end === frame.span.end);
+          if (!material?.span) return false;
+          let boundary = cursor + 1;
+          while (boundary < context.limit && context.tokens[boundary].sourceEnd <= span.end) boundary++;
+          const governor = context.tokens[boundary];
+          if (!governor || governor.sourceStart < span.end ||
+              material.span.start !== context.tokens[boundary + 1]?.sourceStart ||
+              resolveAdviceRelationSurface(normalizeTokenLower(governor)) !== AdviceRelation.With) return false;
+          attachedMaterial = material;
+          return true;
+        });
+        if (nominal) {
+          if (nominal.role !== AdviceArgumentRole.MealState || frame.polarity === AdvicePolarity.Negate ||
+              frame.modality !== undefined ||
+              frameActionDefinition(frame, context.options)?.procedural) return [];
+          // The method and dose of a plain administration are projected
+          // separately. This instruction owns only the selected meal state.
+          const span = { start: firstBodyToken.sourceStart, end: frame.span.end };
+          selected = { ...frame, force: AdviceForce.Instruction,
+            args: attachedMaterial ? [nominal, attachedMaterial] : [nominal], span,
+            sourceText: context.state.input.slice(span.start, span.end) };
+          endSource = span.end;
+        }
+      }
+      if (endSource === undefined) {
+        // A selected Activity owns its internal coordination, including
+        // unknown daughters that cannot introduce independent commands.
+        const activity = frame.args.find(argument => argument.role === AdviceArgumentRole.Activity &&
+          argument.relation === AdviceRelation.Without && argument.span &&
+          firstBodyToken.sourceEnd <= argument.span.start &&
+          !context.state.input.slice(firstBodyToken.sourceEnd, argument.span.start).trim());
+        endSource = activity?.span?.end;
+      }
+      if (endSource === undefined) continue;
+      let end = cursor;
+      while (end < context.limit && context.tokens[end].sourceEnd <= endSource) end++;
+      const tokens = tokensAvailable(context, cursor, end - cursor);
+      if (!tokens?.length) return [];
+      return [lexicalSign({
+        type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+        tokens: [...consumed, ...tokens],
+        synsem: {
+          head: {}, valence: { instructions: [{
+            text: attachedMaterial ? selected.sourceText : realizeInstructionAction(selected, "en") || selected.sourceText,
+            frames: [selected],
+            evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+              spans: [{ ...selected.span, text: selected.sourceText }] }]
+          }] }, cont: { clauseKind: "administration" }
+        }, score: 18 + tokens.length
+      })];
+    }
     if (bodyRelation && relationHasGrammarFeature(bodyRelation, "timeComplement") &&
         isScheduleLead(context, cursor + 1)) return [];
-    if (CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(firstBodyLower)) return [];
+    if (!unresolvedCircumstance && CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(firstBodyLower)) return [];
     const firstBodyAction = resolveMedicationInstructionAction(firstBodyLower, context.options);
-    if (
-      !consumed.length &&
-      firstBodyAction &&
-      !firstBodyAction.procedural &&
-      isMedicationAdministrationMethod(firstBodyLower, context.options) &&
-      isScheduleLead(context, cursor + 1)
-    ) {
+    if (PRODUCT_METHOD_REALIZATIONS[firstBodyLower] &&
+        PRODUCT_COMPLEMENT_RULE.match(context, cursor + 1).some(sign =>
+          sign.span.start === cursor && sign.synsem.head.method?.headClass === "administration")) return [];
+    // The existing bare head/timing constituent remains owned by timing;
+    // a nominal-reference advice frame can still supply its meal counsel.
+    const headedTimingComplement = Boolean(firstBodyAction && !firstBodyAction.procedural &&
+      isMedicationAdministrationMethod(firstBodyLower, context.options) && isScheduleLead(context, cursor + 1));
+    const selectedFrame = firstBodyToken && getProceduralFrames(context).find(frame =>
+      frame.span.start === firstBodyToken.sourceStart);
+    // A complete registered nominal takes precedence over generic Object/Time
+    // splitting. Bare method heads retain their existing administration owner.
+    const selectedAction = selectedFrame && frameActionDefinition(selectedFrame, context.options);
+    const registeredAdvice = selectedFrame?.args.length
+      ? resolveRegisteredAdditionalInstruction(selectedFrame.sourceText, selectedFrame.span, selectedAction) : undefined;
+    const adviceFrame = selectedFrame &&
+      (registeredAdvice || selectedAction?.adviceClauseHead ||
+        !headedTimingComplement && consumed.length > 0 && isMedicationAdministrationAdvice(selectedFrame, context.options) &&
+        hasPrecedingMedicationAmount({ tokens: context.tokens, limit: start, options: context.options }, start))
+      ? selectedFrame : undefined;
+    if (adviceFrame) {
+      if (registeredAdvice
+          ? sourceRangeAttachmentClass(context, adviceFrame.span.start, adviceFrame.span.end, true) === "procedure"
+          : isProceduralInstructionFrame(context, adviceFrame)) return [];
+      const frame = adviceFrame;
+      const tokens = frameTokens(context, frame);
+      if (!tokens.length || tokens.some(token => context.state.consumed.has(token.index))) return [];
+      return [lexicalSign({
+        type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+        tokens: [...consumed, ...tokens],
+        synsem: {
+          head: {},
+          valence: { instructions: [registeredAdvice ?? {
+            text: realizeInstructionAction(frame, "en") || frame.sourceText,
+            frames: [frame]
+          }] },
+          cont: { clauseKind: "administration" }
+        },
+        score: 18 + tokens.length + frame.args.length * 2
+      })];
+    }
+    // A sentence connector does not split an administration head from
+    // its typed timing complement into a bare free-text instruction.
+    if (headedTimingComplement) {
       return [];
     }
     if (consumed.length && firstBodyAction && !firstBodyAction.procedural && isMedicationAdministrationMethod(firstBodyLower, context.options)) {
@@ -955,34 +1334,148 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
 
     const bodyStart = cursor;
+    const implicitBodyNominal = !bodyRelation ? implicitInstructionNominalAt(context, bodyStart) : undefined;
+    // A rejected course valence is still a complete detached instruction.
+    // Keep its temporal words with that source body rather than exposing an
+    // unrelated activity's duration as medication timing.
+    const unresolvedCourseBody = firstBodyAction?.semanticClass === "course" &&
+      !getProceduralFrames(context).some(frame => frame.span.start === firstBodyToken?.sourceStart);
+    // A detached instruction with an unknown head retains its whole wording.
+    // A recognizable suffix inside its nominal cannot donate dosing time.
+    // Typed administration/timing leads were excluded above; selected actions
+    // and quantities still keep their existing boundaries below.
+    const unresolvedSeparatedBody = (consumed.length > 0 || unresolvedTail) && !firstBodyAction &&
+      !selectedFrame && (!bodyRelation || unresolvedCircumstance) && !isScheduleLead(context, cursor);
+    const guard = medicationGuardForContext(context);
+    const alternativeDoseStart = guard?.alternativeDoseStart;
+    const noDoseAlternative = guard?.otherwise && firstBodyToken &&
+      guard.otherwise.start <= firstBodyToken.sourceStart && firstBodyToken.sourceEnd <= guard.otherwise.end
+      ? guard.otherwise : undefined;
+    let noDoseAlternativeEnd = noDoseAlternative?.end;
+    if (noDoseAlternative) {
+      const frames = getProceduralFrames(context);
+      // The recognized withholding head can own an authored continuation in
+      // its complete selected frame. Its head, not that whole frame, is inside
+      // the lexical no-dose phrase.
+      const first = frames.findIndex(frame => frame.span.start >= noDoseAlternative.start &&
+        frame.span.start < noDoseAlternative.end);
+      if (first >= 0) for (const frame of proceduralInstructionProgram(context, first, frames)) {
+        if (sourceRangeAttachmentClass(context, frame.span.start, frame.span.end) !== "procedure") break;
+        noDoseAlternativeEnd = frame.span.end;
+      }
+    }
+    // A selected bare-dose alternative leaves no free instruction at its
+    // marker. Its condition and dose are already separate typed daughters.
+    if (alternativeDoseStart !== undefined && guard?.alternative && firstBodyToken &&
+        guard.alternative.start <= firstBodyToken.sourceStart &&
+        firstBodyToken.sourceEnd <= guard.alternative.end) return [];
+    const styleNominalEnd = licensedBody ? administrationStyleNominalEnd(context, cursor) : undefined;
     const bodyTokens: Token[] = [];
+    let unresolvedNumericNominal = false;
+    let completeInstructions: CanonicalAdditionalInstructionExpr[] | undefined;
     for (; cursor < context.limit; cursor += 1) {
       const token = context.tokens[cursor];
       if (!token || context.state.consumed.has(token.index)) {
         break;
       }
-      if (isInstructionSeparator(token) && bodyTokens.length) {
+      // The selected action already owns a complete argument boundary.
+      // Leave a following coordinator to its ordinary chart daughter.
+      if (selectedFrame && token.sourceStart >= selectedFrame.span.end) break;
+      if (isInstructionSeparator(context, cursor) && bodyTokens.length &&
+          !(noDoseAlternativeEnd !== undefined && token.sourceEnd <= noDoseAlternativeEnd)) {
         break;
       }
-      if (!bodyTokens.length && isScheduleLead(context, cursor)) {
-        return [];
-      }
-      if (bodyTokens.length && isScheduleLead(context, cursor)) {
+      // A complete negative accompaniment cannot absorb a following PRN or
+      // independent directive merely because the author omitted punctuation.
+      if (negativeAccompaniment && bodyTokens.length > 1 &&
+          isAccompanimentClauseBoundary(context.tokens, cursor, context.state.consumed)) break;
+      // A bounded opaque event owns its temporal quantity and unresolved
+      // nominal, not a later independently licensed clinical adjunct.
+      const selectedTemporalHead = boundedTemporalOwner && boundedTemporalOwner.args.some(argument =>
+        (argument.role === AdviceArgumentRole.Activity || argument.role === AdviceArgumentRole.Time) &&
+        relationHasSemanticClass(argument.relation, "temporal") && argument.span?.start === token.sourceStart);
+      if (boundedTemporalNominal && cursor >= boundedTemporalNominal.next && !selectedTemporalHead &&
+          (isAccompanimentClauseBoundary(context.tokens, cursor, context.state.consumed) ||
+            SITE_ANCHORS.has(normalizeTokenLower(token)) || bareSiteHasSign(context, cursor) ||
+            routeComplementHasSign(context, cursor) ||
+            relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(token)), "accompaniment"))) break;
+      // The selected guard owns an elided positive alternative. Its typed
+      // dose must stay available to the quantity rule, not free advice.
+      if (token.sourceStart === alternativeDoseStart) break;
+      if (noDoseAlternativeEnd !== undefined && token.sourceStart >= noDoseAlternativeEnd) break;
+      // Selected procedural daughters keep their complete arguments. Only
+      // genuinely unowned text reaches the free-advice parser below.
+      if (sourceRangeAttachmentClass(context, token.sourceStart, token.sourceEnd,
+          styleNominalEnd !== undefined && cursor < styleNominalEnd) === "procedure" &&
+          !(noDoseAlternativeEnd !== undefined && token.sourceEnd <= noDoseAlternativeEnd)) break;
+      // A separator may precede a rate whose own chart position is later.
+      // Resolve that typed owner once before admitting its tokens as advice.
+      if (cursor > start) clinicalQuantityAt(context, cursor);
+      // A dimensional constituent keeps its numeral even when an earlier
+      // administration cannot license it as a rate. Its maximum-dose owner
+      // may still consume the complete phrase; free advice must not swallow it.
+      if (context.clinicalCache.quantityTokenIndices?.has(token.index) ||
+          context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) break;
+      // An unregistered complement of a selected temporal quantity stays
+      // whole source text. Its known event noun is not an independent anchor;
+      // a separate cadence or clock still ends this opaque nominal.
+      const temporalBoundMember = boundedTemporalNominal &&
+        (cursor < boundedTemporalNominal.next || Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
+      const scheduleLead = !unresolvedCourseBody && !temporalBoundMember && isScheduleLead(context, cursor);
+      // A complete recurrence sign ends a joined opaque body; a bare event
+      // spelling inside that body and an attached duration do not prove cadence.
+      const joinedCadence = unresolvedSeparatedBody && scheduleLead &&
+        context.tokens[cursor - 1]?.sourceEnd === token.sourceStart &&
+        CADENCE_COMPLEMENT_RULES.some(rule => rule.match(context, cursor).some(sign =>
+          sign.synsem.head.schedule?.period !== undefined && sign.synsem.head.schedule.periodUnit !== undefined));
+      const opaqueWordContinuation = unresolvedSeparatedBody && !joinedCadence &&
+        context.tokens[cursor - 1]?.sourceEnd === token.sourceStart && !(
+          startsEventTimingPhrase(context, cursor) ||
+          MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(token)) && scheduleLead);
+      // An explicit registered PRN lead or selected maximum ends the unknown
+      // body. A generic action word in its nominal purpose does not suffice.
+      if (unresolvedSeparatedBody && bodyTokens.length &&
+          (maximumCountLeadAt(context, cursor)?.headStart === cursor ||
+            isExplicitPrnClauseLead(context.tokens, cursor, context.state.consumed))) break;
+      // An unclaimed numeric nominal retains its bare unit/event word. A
+      // complete governed event or independently selected cadence still ends
+      // this body; an ambiguous suffix alone cannot donate medication timing.
+      const numericIntervalUnit = mapIntervalUnit(normalizeTokenLower(token));
+      const numericEventBoundary = unresolvedSeparatedBody && unresolvedNumericNominal && scheduleLead &&
+        numericIntervalUnit === undefined;
+      const selectedNominal = numericEventBoundary
+        ? resolveMedicationInstructionConcept(normalizeTokenLower(token), context.options) : undefined;
+      // A complete registered event abbreviation can end the opaque numeric
+      // nominal. A caller-selected non-Time meaning or ambiguous one-letter
+      // suffix keeps its ordinary nominal ownership.
+      const completeTimeNominal = numericEventBoundary && (selectedNominal
+        ? selectedNominal.role === AdviceArgumentRole.Time
+        : normalizeTokenLower(token).length > 1 && Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
+      const opaqueNumericComplement = unresolvedSeparatedBody && unresolvedNumericNominal && !completeTimeNominal &&
+        (Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]) || numericIntervalUnit !== undefined);
+      if (!unresolvedCourseBody && !opaqueWordContinuation && !opaqueNumericComplement &&
+          !temporalBoundMember && scheduleLead) {
+        if (!bodyTokens.length) return [];
         break;
       }
-      if (bodyTokens.length && bodyParsesAsStyleInstruction(context, bodyTokens)) {
-        const lower = normalizeTokenLower(token);
-        const resolvedSite = resolveBodySiteLexeme(
-          token.original,
-          context.options?.siteCodeMap,
-          { bodySiteContext: context.options?.context?.bodySiteContext }
-        );
-        const startsSite = SITE_ANCHORS.has(lower) || Boolean(
-          resolvedSite?.coding || resolvedSite?.definition || resolvedSite?.spatialRelation
-        );
-        if (startsSite) break;
+      // A complete coded adjunct and a following accompaniment are separate
+      // daughters ("on an empty stomach" + "with water"), not one nominal.
+      if ((bodyRelation || implicitBodyNominal?.end === cursor) && bodyTokens.length && relationHasGrammarFeature(
+          resolveActionRelationSurface(normalizeTokenLower(token)), "accompanimentComplement")) {
+        const prefixRange = rangeFromTokens(bodyTokens);
+        if (prefixRange) {
+          const candidates = parseInstructionCandidates(
+            context.state.input.slice(prefixRange.start, prefixRange.end), prefixRange);
+          if (candidates.some(instruction => instruction.coding?.code)) {
+            completeInstructions = candidates;
+            break;
+          }
+        }
       }
+      if (bodyTokens.length && styleInstructionEndsBeforeSite(context, bodyTokens, token)) break;
       bodyTokens.push(token);
+      if (unresolvedSeparatedBody && (token.kind === LexKind.Number || token.kind === LexKind.NumberRange))
+        unresolvedNumericNominal = true;
     }
     if (!bodyTokens.length) {
       return [];
@@ -1006,9 +1499,30 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const predicate = isMedicationAdministrationMethod(previousLower, context.options)
       ? previousLower
       : "apply";
-    const adviceInstructions = parseInstructionCandidates(text, range);
+    // The schedule can consume selected Time/Duration daughters separately.
+    // A lexical body may stop within the daughter's article/preposition, but
+    // its complete selected action is still the same instruction occurrence.
+    // Only administration-owned temporal daughters may extend this body.
+    const selectedScheduleTail = selectedFrame?.args.some(arg =>
+      (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) && arg.span &&
+      arg.span.end === selectedFrame.span.end &&
+      sourceRangeAttachmentClass(context, arg.span.start, arg.span.end) === "administration");
+    const completeSelectedFrame = selectedFrame && range.start === selectedFrame.span.start &&
+      (range.end === selectedFrame.span.end || selectedScheduleTail &&
+        selectedFrame.args.every(arg => !arg.span || arg.span.end <= range.end ||
+          (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) &&
+            sourceRangeAttachmentClass(context, arg.span.start, arg.span.end) === "administration"));
+    const selectedInstruction: CanonicalAdditionalInstructionExpr | undefined = completeSelectedFrame
+      ? { text: realizeInstructionAction(selectedFrame, "en") || text, frames: [selectedFrame],
+          evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+            spans: [{ ...selectedFrame.span, text: selectedFrame.sourceText }] }] } : undefined;
+    const qualifiedNominal = context.options?.instructionConceptMap && qualifiedEventAdviceAt(context, bodyStart);
+    const providerNominal = qualifiedNominal?.start === bodyStart && qualifiedNominal.end === cursor
+      ? parseTypedConceptInstruction(text, range, "take", context, bodyStart + 1) : undefined;
+    const adviceInstructions = boundedTemporalNominal ? [{ text }] : completeInstructions ?? (selectedInstruction
+      ? [selectedInstruction] : providerNominal ? [providerNominal] : parseInstructionCandidates(text, range));
     const hasCodedAdvice = adviceInstructions.some((instruction) => Boolean(instruction.coding?.code));
-    const typedInstruction = hasCodedAdvice
+    const typedInstruction = boundedTemporalNominal || hasCodedAdvice || selectedInstruction
       ? undefined
       : parseTypedConceptInstruction(text, range, predicate, context);
     const instructions = typedInstruction ? [typedInstruction] : adviceInstructions;
@@ -1021,7 +1535,8 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const explicitFreeTextDirective = FREE_TEXT_DIRECTIVE_STARTS.has(
       normalizeTokenLower(bodyTokens[0])
     );
-    if (!hasStructuredInstruction && !consumed.length && !explicitFreeTextDirective) {
+    if (!hasStructuredInstruction && !consumed.length && !explicitFreeTextDirective && !noDoseAlternative &&
+        !boundedTemporalNominal && !unresolvedTail) {
       return [];
     }
     return [

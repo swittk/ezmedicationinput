@@ -28,9 +28,15 @@ export interface LexToken {
   lower: string;
   /** Canonical grammar lexeme when locale-aware normalization has one. */
   canonical?: string;
+  /** Canonical meaning of an explicitly registered adjacent dotted spelling. */
+  dottedCanonical?: string;
+  /** Provider license for compact punctuation between typed event daughters. */
+  compactEventCoordination?: true;
   index: number;
   kind: LexKind;
   value?: number;
+  /** A numeric slash lexeme can supply the proper fractional part of a mixed amount. */
+  fractionNumeral?: true;
   low?: number;
   high?: number;
   sourceStart: number;

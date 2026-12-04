@@ -216,6 +216,7 @@
         "allOf": [
           {
             "frame": {
+              "predicateSemanticClasses": ["administration", "ingest"],
               "relations": [
                 "after"
               ],
@@ -248,49 +249,12 @@
         "text": "Take with or after food",
         "thai": "รับประทานพร้อมหรือหลังอาหาร"
       },
-      "frames": [
-        {
-          "force": "instruction",
-          "predicate": {
-            "lemma": "take",
-            "semanticClass": "administration"
-          },
-          "relation": "with",
-          "args": [
-            {
-              "role": "meal_state",
-              "text": "food",
-              "conceptId": "food"
-            }
-          ]
-        }
-      ],
+      "frames": [],
       "matcher": {
-        "allOf": [
-          {
-            "frame": {
-              "relations": [
-                "with",
-                "after"
-              ],
-              "argConcepts": [
-                {
-                  "conceptIds": [
-                    "food",
-                    "meal"
-                  ],
-                  "role": "meal_state"
-                }
-              ]
-            }
-          },
-          {
-            "not": {
-              "frame": {
-                "polarity": "negate"
-              }
-            }
-          }
+        "normalizedTexts": [
+          "Take with or after food",
+          "With or after food",
+          "รับประทานพร้อมหรือหลังอาหาร"
         ]
       }
     },
@@ -323,6 +287,7 @@
         "allOf": [
           {
             "frame": {
+              "predicateSemanticClasses": ["administration", "ingest"],
               "relations": [
                 "before"
               ],
@@ -458,12 +423,27 @@
         }
       ],
       "matcher": {
-        "argConcept": {
-          "conceptIds": [
-            "empty_stomach"
-          ],
-          "role": "meal_state"
-        }
+        "anyOf": [
+          {
+            "frame": {
+              "polarity": "affirm",
+              "predicateSemanticClasses": ["administration", "ingest"],
+              "relations": ["on"],
+              "argConcepts": [
+                { "role": "meal_state", "conceptIds": ["empty_stomach"] }
+              ]
+            }
+          },
+          {
+            "frame": {
+              "polarity": "affirm",
+              "predicateSemanticClasses": ["administration", "ingest"],
+              "argConcepts": [
+                { "role": "meal_state", "conceptIds": ["empty_stomach"], "relations": ["on"] }
+              ]
+            }
+          }
+        ]
       }
     },
     {
@@ -609,9 +589,10 @@
           {
             "frame": {
               "predicateLemmas": [
-                "avoid",
-                "drink"
+                "avoid"
               ],
+              "polarity": "affirm",
+              "relations": null,
               "argConcepts": [
                 {
                   "conceptIds": [
@@ -625,14 +606,10 @@
           {
             "frame": {
               "predicateLemmas": [
-                "take",
-                "use",
-                "administer"
-              ],
-              "relations": [
-                "with"
+                "drink"
               ],
               "polarity": "negate",
+              "relations": null,
               "argConcepts": [
                 {
                   "conceptIds": [
@@ -657,6 +634,7 @@
       "frames": [
         {
           "force": "warning",
+          "modality": "may",
           "predicate": {
             "lemma": "cause",
             "semanticClass": "effect"
@@ -674,9 +652,11 @@
         "allOf": [
           {
             "frame": {
+              "relations": null,
               "predicateLemmas": [
                 "cause"
               ],
+              "polarity": "affirm",
               "argConcepts": [
                 {
                   "conceptIds": [
@@ -714,12 +694,13 @@
       "definition": {
         "code": "418954008",
         "display": "Warning. May cause drowsiness. If affected do not drive or operate machinery (qualifier value)",
-        "text": "May cause drowsiness; do not drive if affected",
+        "text": "May cause drowsiness; if affected, do not drive or operate machinery",
         "thai": "อาจทำให้ง่วงซึม; ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักรหากมีอาการ"
       },
       "frames": [
         {
           "force": "warning",
+          "modality": "may",
           "predicate": {
             "lemma": "cause",
             "semanticClass": "effect"
@@ -739,23 +720,33 @@
             "lemma": "drive",
             "semanticClass": "activity"
           },
-          "args": []
+          "relation": "if",
+          "args": [
+            {
+              "role": "object",
+              "text": "or operate machinery"
+            },
+            { "role": "free", "text": "affected" }
+          ]
         }
       ],
       "matcher": {
         "allOf": [
           {
             "frame": {
+              "relations": null,
               "predicateLemmas": [
                 "cause"
               ],
+              "polarity": "affirm",
               "argConcepts": [
                 {
                   "conceptIds": [
                     "drowsiness"
                   ]
                 }
-              ]
+              ],
+              "modality": ["may", "can"]
             }
           },
           {
@@ -763,7 +754,25 @@
               "predicateLemmas": [
                 "drive"
               ],
-              "polarity": "negate"
+              "polarity": "negate",
+              "relations": [
+                "if"
+              ],
+              "argLiterals": [
+                {
+                  "roles": [
+                    "free",
+                    "object"
+                  ],
+                  "value": "affected"
+                },
+                {
+                  "roles": [
+                    "object"
+                  ],
+                  "value": "or operate machinery"
+                }
+              ]
             }
           }
         ]
@@ -774,12 +783,13 @@
       "definition": {
         "code": "418914006",
         "display": "Warning. May cause drowsiness. If affected do not drive or operate machinery. Avoid alcoholic drink (qualifier value)",
-        "text": "May cause drowsiness; avoid driving or alcohol",
-        "thai": "อาจทำให้ง่วงซึม; หลีกเลี่ยงการขับขี่ยานพาหนะหรือดื่มแอลกอฮอล์"
+        "text": "May cause drowsiness; if affected, do not drive or operate machinery; avoid alcohol",
+        "thai": "อาจทำให้ง่วงซึม; ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักรหากมีอาการ; หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์"
       },
       "frames": [
         {
           "force": "warning",
+          "modality": "may",
           "predicate": {
             "lemma": "cause",
             "semanticClass": "effect"
@@ -799,7 +809,14 @@
             "lemma": "drive",
             "semanticClass": "activity"
           },
-          "args": []
+          "relation": "if",
+          "args": [
+            {
+              "role": "object",
+              "text": "or operate machinery"
+            },
+            { "role": "free", "text": "affected" }
+          ]
         },
         {
           "force": "warning",
@@ -820,16 +837,19 @@
         "allOf": [
           {
             "frame": {
+              "relations": null,
               "predicateLemmas": [
                 "cause"
               ],
+              "polarity": "affirm",
               "argConcepts": [
                 {
                   "conceptIds": [
                     "drowsiness"
                   ]
                 }
-              ]
+              ],
+              "modality": ["may", "can"]
             }
           },
           {
@@ -837,16 +857,64 @@
               "predicateLemmas": [
                 "drive"
               ],
-              "polarity": "negate"
+              "polarity": "negate",
+              "relations": [
+                "if"
+              ],
+              "argLiterals": [
+                {
+                  "roles": [
+                    "free",
+                    "object"
+                  ],
+                  "value": "affected"
+                },
+                {
+                  "roles": [
+                    "object"
+                  ],
+                  "value": "or operate machinery"
+                }
+              ]
             }
           },
           {
-            "argConcept": {
-              "conceptIds": [
-                "alcohol"
-              ],
-              "role": "substance"
-            }
+            "anyOf": [
+              {
+                "frame": {
+                  "predicateLemmas": [
+                    "avoid"
+                  ],
+                  "argConcepts": [
+                    {
+                      "conceptIds": [
+                        "alcohol"
+                      ],
+                      "role": "substance"
+                    }
+                  ],
+                  "polarity": "affirm",
+                  "relations": null
+                }
+              },
+              {
+                "frame": {
+                  "predicateLemmas": [
+                    "drink"
+                  ],
+                  "polarity": "negate",
+                  "relations": null,
+                  "argConcepts": [
+                    {
+                      "conceptIds": [
+                        "alcohol"
+                      ],
+                      "role": "substance"
+                    }
+                  ]
+                }
+              }
+            ]
           }
         ]
       }
@@ -856,8 +924,8 @@
       "definition": {
         "code": "418071006",
         "display": "Warning. Causes drowsiness which may continue the next day. If affected do not drive or operate machinery. Avoid alcoholic drink (qualifier value)",
-        "text": "May cause next-day drowsiness; avoid driving or alcohol",
-        "thai": "อาจทำให้ง่วงซึมในวันถัดมา; หลีกเลี่ยงการขับขี่ยานพาหนะหรือดื่มแอลกอฮอล์"
+        "text": "Causes drowsiness which may continue the next day; if affected, do not drive or operate machinery; avoid alcohol",
+        "thai": "ทำให้ง่วงซึมซึ่งอาจต่อเนื่องถึงวันถัดมา; ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักรหากมีอาการ; หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์"
       },
       "frames": [
         {
@@ -878,40 +946,42 @@
               "conceptId": "next_day"
             }
           ]
+        },
+        {
+          "force": "warning",
+          "polarity": "negate",
+          "predicate": {
+            "lemma": "drive",
+            "semanticClass": "activity"
+          },
+          "relation": "if",
+          "args": [
+            {
+              "role": "object",
+              "text": "or operate machinery"
+            },
+            { "role": "free", "text": "affected" }
+          ]
+        },
+        {
+          "force": "warning",
+          "predicate": {
+            "lemma": "avoid",
+            "semanticClass": "avoidance"
+          },
+          "args": [
+            {
+              "role": "substance",
+              "text": "alcohol",
+              "conceptId": "alcohol"
+            }
+          ]
         }
       ],
       "matcher": {
-        "allOf": [
-          {
-            "frame": {
-              "predicateLemmas": [
-                "cause"
-              ],
-              "argConcepts": [
-                {
-                  "conceptIds": [
-                    "drowsiness"
-                  ]
-                }
-              ]
-            }
-          },
-          {
-            "argConcept": {
-              "conceptIds": [
-                "next_day"
-              ],
-              "role": "time"
-            }
-          },
-          {
-            "argConcept": {
-              "conceptIds": [
-                "alcohol"
-              ],
-              "role": "substance"
-            }
-          }
+        "normalizedTexts": [
+          "Causes drowsiness which may continue the next day; if affected, do not drive or operate machinery; avoid alcohol",
+          "ทำให้ง่วงซึมซึ่งอาจต่อเนื่องถึงวันถัดมา; ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักรหากมีอาการ; หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์"
         ]
       }
     },
@@ -1036,8 +1106,8 @@
       "definition": {
         "code": "418693002",
         "display": "Swallowed whole, not chewed (qualifier value)",
-        "text": "Swallow whole; do not crush or chew",
-        "thai": "กลืนทั้งเม็ด; ห้ามเคี้ยวหรือบด"
+        "text": "Swallow whole; do not chew",
+        "thai": "กลืนทั้งเม็ด; ห้ามเคี้ยว"
       },
       "frames": [
         {
@@ -1050,15 +1120,6 @@
           "args": [
             { "role": "manner", "text": "whole", "conceptId": "whole" }
           ]
-        },
-        {
-          "force": "instruction",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "crush",
-            "semanticClass": "manipulate"
-          },
-          "args": []
         },
         {
           "force": "instruction",

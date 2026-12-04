@@ -191,7 +191,7 @@ function buildClauseConfidence(internal: ParserState, leftovers: CanonicalSource
   return clampConfidence(confidence);
 }
 
-export function canonicalClauseHasAdministrationSemantics(clause: CanonicalSigClause): boolean {
+export function canonicalClauseHasAdministrationSemantics(clause: CanonicalSigClause, includeConstraints = true): boolean {
   const schedule = clause.schedule;
   const hasSchedule = Boolean(schedule && (
     schedule.frequency !== undefined ||
@@ -206,23 +206,26 @@ export function canonicalClauseHasAdministrationSemantics(clause: CanonicalSigCl
     schedule.administrationDuration !== undefined ||
     schedule.administrationDurationMax !== undefined ||
     schedule.administrationDurationUnit !== undefined ||
+    schedule.administrationDurationRange?.low?.value !== undefined ||
+    schedule.administrationDurationRange?.high?.value !== undefined ||
     schedule.offset !== undefined ||
     schedule.offsetMin !== undefined ||
     schedule.offsetMax !== undefined ||
     Boolean(schedule.activityTiming?.length) ||
-    schedule.occurrenceCap !== undefined ||
-    Boolean(schedule.maxDosePerPeriod?.length) ||
-    schedule.count !== undefined ||
-    schedule.timingCode ||
-    schedule.dayOfWeek?.length ||
-    schedule.when?.length ||
+    (includeConstraints && (schedule.occurrenceCap !== undefined ||
+      Boolean(schedule.maxDosePerPeriod?.length || schedule.maxDosePerAdministration?.length) || schedule.countMax !== undefined ||
+      schedule.sharedCount?.countMax !== undefined)) ||
+    schedule.count !== undefined || schedule.sharedCount?.count !== undefined ||
+    schedule.timingCode || schedule.timingText?.trim() ||
+    schedule.dayOfWeek?.length || schedule.dayOfMonth?.length ||
+    schedule.eventWindow || schedule.clockWindow || schedule.when?.length ||
     schedule.timeOfDay?.length ||
     schedule.calendarEvents?.length
   ));
   return Boolean(
     clause.method?.coding?.code || clause.method?.text ||
     clause.route?.code || clause.route?.text ||
-    clause.site?.coding?.code || clause.site?.text ||
+    clause.site?.coding?.code || clause.site?.text || clause.site?.spatialRelation ||
     clause.dose?.value !== undefined || clause.dose?.range || clause.dose?.unit ||
     clause.prn?.enabled || hasSchedule
   );
@@ -312,6 +315,7 @@ export function shiftCanonicalSigClauses(
       shiftSpan(action.span);
       for (const arg of action.args) shiftSpan(arg.span);
     }
+    for (const connector of graph?.connectorSpans ?? []) shiftSpan(connector);
     for (const opaque of graph?.opaqueSpans ?? []) shiftSpan(opaque);
     for (const relation of graph?.relations ?? []) shiftSpan(relation.span);
 

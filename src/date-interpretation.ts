@@ -1,3 +1,5 @@
+import lexicalSource from "./hpsg/lexical-classes.json";
+import { getMedicationLexerLocalePack } from "./lexer/locale";
 import { TEMPORAL_DATE_RELATION_SOURCES } from "./hpsg/lexical-classes";
 import { inferMedicationLocale } from "./locale-detection";
 import {
@@ -32,57 +34,129 @@ const DATE_RESOLVERS = new Map<string, MedicationDateResolver>();
 const YEARFUL_SLASH_DATE_SOURCE = String.raw`\d{1,2}\/\d{1,2}\/\d{2,4}`;
 const ISO_DATE_SOURCE = String.raw`\d{4}-\d{2}-\d{2}`;
 const NUMERIC_DATE_SOURCE = String.raw`(?:\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{1,2}-\d{1,2}(?:-\d{2,4})?)`;
-const ENGLISH_MONTH_NAME_SOURCE = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
-const TEXTUAL_ENGLISH_DMY_DATE_SOURCE = String.raw`\d{1,2}\s+${ENGLISH_MONTH_NAME_SOURCE}\s+\d{4}`;
-const TEXTUAL_ENGLISH_MDY_DATE_SOURCE = String.raw`${ENGLISH_MONTH_NAME_SOURCE}\s+\d{1,2}(?:,\s*|\s+)\d{4}`;
-const TEXTUAL_ENGLISH_DATE_SOURCE = String.raw`(?:${TEXTUAL_ENGLISH_DMY_DATE_SOURCE}|${TEXTUAL_ENGLISH_MDY_DATE_SOURCE})`;
-const CALENDAR_DATE_SOURCE = String.raw`(?:${ISO_DATE_SOURCE}|${NUMERIC_DATE_SOURCE}|${TEXTUAL_ENGLISH_DATE_SOURCE})`;
-const DATE_LIST_SEPARATOR_SOURCE = String.raw`\s*(?:,|และ|and)\s*`;
-const DATE_LIST_PART_SOURCE = String.raw`(?:${CALENDAR_DATE_SOURCE}|\d{1,2})`;
-const DATE_LIST_SOURCE = String.raw`${CALENDAR_DATE_SOURCE}(?:${DATE_LIST_SEPARATOR_SOURCE}${DATE_LIST_PART_SOURCE})*`;
-const UNANCHORED_YEARFUL_DATE_LIST_SOURCE = String.raw`(?:${ISO_DATE_SOURCE}|${YEARFUL_SLASH_DATE_SOURCE}|${TEXTUAL_ENGLISH_DATE_SOURCE})(?:${DATE_LIST_SEPARATOR_SOURCE}${DATE_LIST_PART_SOURCE})*`;
-const DATE_EVENT_LEAD_SOURCE = String.raw`(?:\bon\b\s+|วันที่\s*)`;
-const DATE_START_INCLUSIVE_LEAD_SOURCE = TEMPORAL_DATE_RELATION_SOURCES.startInclusive;
-const DATE_START_EXCLUSIVE_LEAD_SOURCE = TEMPORAL_DATE_RELATION_SOURCES.startExclusive;
-const DATE_END_INCLUSIVE_LEAD_SOURCE = String.raw`(?:\bup\s+to\b\s*|${TEMPORAL_DATE_RELATION_SOURCES.endInclusive})`;
-const DATE_END_EXCLUSIVE_LEAD_SOURCE = TEMPORAL_DATE_RELATION_SOURCES.endExclusive;
-const DATE_LEAD_REQUIRED_SOURCE = String.raw`(?:${DATE_START_INCLUSIVE_LEAD_SOURCE}|${DATE_START_EXCLUSIVE_LEAD_SOURCE}|${DATE_END_INCLUSIVE_LEAD_SOURCE}|${DATE_END_EXCLUSIVE_LEAD_SOURCE}|${DATE_EVENT_LEAD_SOURCE})`;
-const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/u;
-const NUMERIC_DATE_RE = /^(\d{1,2})([/-])(\d{1,2})(?:\2(\d{2,4}))?$/u;
-const TEXTUAL_ENGLISH_DMY_DATE_RE = new RegExp(
-  `^(\\d{1,2})\\s+(${ENGLISH_MONTH_NAME_SOURCE})\\s+(\\d{4})$`,
-  "iu"
-);
-const TEXTUAL_ENGLISH_MDY_DATE_RE = new RegExp(
-  `^(${ENGLISH_MONTH_NAME_SOURCE})\\s+(\\d{1,2})(?:,\\s*|\\s+)(\\d{4})$`,
-  "iu"
-);
-const DATE_COMPONENT_RE = new RegExp(
-  `${ISO_DATE_SOURCE}|${NUMERIC_DATE_SOURCE}|${TEXTUAL_ENGLISH_DATE_SOURCE}|\\d{1,2}`,
-  "giu"
-);
-const ENGLISH_MONTH_TOKEN_RE = new RegExp(`\\b${ENGLISH_MONTH_NAME_SOURCE}\\b`, "iu");
-
-function englishMonthNumber(value: string): number | undefined {
-  const key = value.toLowerCase().slice(0, 3);
-  const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-  const index = months.indexOf(key);
-  return index >= 0 ? index + 1 : undefined;
+export interface MedicationDateLexicon {
+  months?: ReadonlyArray<{ month: number; forms: readonly string[] }>;
+  listSeparator?: string;
+  eventLead?: string;
+  endInclusiveExtra?: string;
+  monthBoundary?: string;
+  relations?: Partial<typeof TEMPORAL_DATE_RELATION_SOURCES>;
 }
 
+export interface MedicationDateLexicalFeatures {
+  namedMonths: ReadonlyMap<string, number>;
+  monthToken: RegExp;
+  textualDmy: RegExp;
+  textualMdy: RegExp;
+  components: RegExp;
+  requiredLead: string;
+  list: string;
+  yearfulList: string;
+  listScans: readonly [RegExp, RegExp];
+  licensedListScan: RegExp;
+  leadPrefix: RegExp;
+  leadListAnchored: RegExp;
+  listAnchored: RegExp;
+  yearfulListAnchored: RegExp;
+  leads: ReadonlyArray<{ group: string; relation: MedicationDateRelation }>;
+}
+
+/** Compile the existing date grammar's lexical slots once per registered pack. */
+export function compileMedicationDateLexicon(configured: MedicationDateLexicon): MedicationDateLexicalFeatures {
+  const defaults = lexicalSource.calendarDateLexicon;
+  const dateLexicon = {
+    months: configured.months ?? defaults.months,
+    listSeparator: configured.listSeparator ?? defaults.listSeparator,
+    eventLead: configured.eventLead ?? defaults.eventLead,
+    endInclusiveExtra: configured.endInclusiveExtra ?? defaults.endInclusiveExtra
+  };
+  const relations = {
+    startInclusive: configured.relations?.startInclusive ?? TEMPORAL_DATE_RELATION_SOURCES.startInclusive,
+    startExclusive: configured.relations?.startExclusive ?? TEMPORAL_DATE_RELATION_SOURCES.startExclusive,
+    endInclusive: configured.relations?.endInclusive ?? TEMPORAL_DATE_RELATION_SOURCES.endInclusive,
+    endExclusive: configured.relations?.endExclusive ?? TEMPORAL_DATE_RELATION_SOURCES.endExclusive
+  };
+  const NAMED_MONTHS = new Map<string, number>();
+  for (const entry of dateLexicon.months) for (const form of entry.forms) NAMED_MONTHS.set(form.toLowerCase(), entry.month);
+  const NAMED_MONTH_NAME_SOURCE = "(?:" + [...NAMED_MONTHS.keys()].map(form =>
+    form.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|") + ")";
+  const TEXTUAL_DMY_DATE_SOURCE = String.raw`\d{1,2}\s+${NAMED_MONTH_NAME_SOURCE}\s+\d{4}`;
+  const TEXTUAL_MDY_DATE_SOURCE = String.raw`${NAMED_MONTH_NAME_SOURCE}\s+\d{1,2}(?:,\s*|\s+)\d{4}`;
+  const TEXTUAL_DATE_SOURCE = String.raw`(?:${TEXTUAL_DMY_DATE_SOURCE}|${TEXTUAL_MDY_DATE_SOURCE})`;
+  const CALENDAR_DATE_SOURCE = String.raw`(?:${ISO_DATE_SOURCE}|${NUMERIC_DATE_SOURCE}|${TEXTUAL_DATE_SOURCE})`;
+  const DATE_LIST_SEPARATOR_SOURCE = `(?:${dateLexicon.listSeparator})`;
+  const DATE_LIST_PART_SOURCE = String.raw`(?:${CALENDAR_DATE_SOURCE}|\d{1,2})`;
+  const DATE_LIST_SOURCE = String.raw`${CALENDAR_DATE_SOURCE}(?:${DATE_LIST_SEPARATOR_SOURCE}${DATE_LIST_PART_SOURCE})*`;
+  const UNANCHORED_YEARFUL_DATE_LIST_SOURCE = String.raw`(?:${ISO_DATE_SOURCE}|${YEARFUL_SLASH_DATE_SOURCE}|${TEXTUAL_DATE_SOURCE})(?:${DATE_LIST_SEPARATOR_SOURCE}${DATE_LIST_PART_SOURCE})*`;
+  const DATE_EVENT_LEAD_SOURCE = dateLexicon.eventLead;
+  const DATE_START_INCLUSIVE_LEAD_SOURCE = relations.startInclusive;
+  const DATE_START_EXCLUSIVE_LEAD_SOURCE = relations.startExclusive;
+  const DATE_END_INCLUSIVE_LEAD_SOURCE = `(?:${dateLexicon.endInclusiveExtra}|${relations.endInclusive})`;
+  const DATE_END_EXCLUSIVE_LEAD_SOURCE = relations.endExclusive;
+  const DATE_LEAD_REQUIRED_SOURCE = String.raw`(?:${DATE_START_INCLUSIVE_LEAD_SOURCE}|${DATE_START_EXCLUSIVE_LEAD_SOURCE}|${DATE_END_INCLUSIVE_LEAD_SOURCE}|${DATE_END_EXCLUSIVE_LEAD_SOURCE}|${DATE_EVENT_LEAD_SOURCE})`;
+  // Preserve the relation chosen by the full lead + date match. Contextual
+  // assertions in registered leads must see their following date only once.
+  const DATE_RELATION_LEAD_SOURCE = String.raw`(?:(?<dateStartInclusive>${DATE_START_INCLUSIVE_LEAD_SOURCE})|(?<dateStartExclusive>${DATE_START_EXCLUSIVE_LEAD_SOURCE})|(?<dateEndInclusive>${DATE_END_INCLUSIVE_LEAD_SOURCE})|(?<dateEndExclusive>${DATE_END_EXCLUSIVE_LEAD_SOURCE})|(?<dateEvent>${DATE_EVENT_LEAD_SOURCE}))`;
+  const TEXTUAL_DMY_DATE_RE = new RegExp(
+    `^(\\d{1,2})\\s+(${NAMED_MONTH_NAME_SOURCE})\\s+(\\d{4})$`,
+    "iu"
+  );
+  const TEXTUAL_MDY_DATE_RE = new RegExp(
+    `^(${NAMED_MONTH_NAME_SOURCE})\\s+(\\d{1,2})(?:,\\s*|\\s+)(\\d{4})$`,
+    "iu"
+  );
+  const DATE_COMPONENT_RE = new RegExp(
+    `${ISO_DATE_SOURCE}|${NUMERIC_DATE_SOURCE}|${TEXTUAL_DATE_SOURCE}|\\d{1,2}`,
+    "giu"
+  );
+  // Stock month words use their declared boundaries. Registered forms may
+  // start/end outside ASCII words and retain their own optional boundary.
+  const boundary = configured.monthBoundary ??
+    (configured.months ? "" : lexicalSource.calendarDateLexicon.monthBoundary);
+  const NAMED_MONTH_TOKEN_RE = new RegExp(`${boundary}${NAMED_MONTH_NAME_SOURCE}${boundary}`, "iu");
+  return {
+    namedMonths: NAMED_MONTHS,
+    monthToken: NAMED_MONTH_TOKEN_RE,
+    textualDmy: TEXTUAL_DMY_DATE_RE,
+    textualMdy: TEXTUAL_MDY_DATE_RE,
+    components: DATE_COMPONENT_RE,
+    requiredLead: DATE_LEAD_REQUIRED_SOURCE,
+    list: DATE_LIST_SOURCE,
+    yearfulList: UNANCHORED_YEARFUL_DATE_LIST_SOURCE,
+    listScans: [
+      new RegExp(`(${DATE_RELATION_LEAD_SOURCE})(${DATE_LIST_SOURCE})`, "giu"),
+      new RegExp(`(${UNANCHORED_YEARFUL_DATE_LIST_SOURCE})`, "giu")
+    ],
+    licensedListScan: new RegExp(`(${DATE_LIST_SOURCE})`, "giu"),
+    leadPrefix: new RegExp(`^${DATE_LEAD_REQUIRED_SOURCE}`, "iu"),
+    leadListAnchored: new RegExp(`^(${DATE_RELATION_LEAD_SOURCE})(${DATE_LIST_SOURCE})`, "iu"),
+    listAnchored: new RegExp(`^(${DATE_LIST_SOURCE})`, "iu"),
+    yearfulListAnchored: new RegExp(`^(${UNANCHORED_YEARFUL_DATE_LIST_SOURCE})`, "iu"),
+    leads: [
+      { group: "dateStartInclusive", relation: "start-inclusive" },
+      { group: "dateStartExclusive", relation: "start-exclusive" },
+      { group: "dateEndInclusive", relation: "end-inclusive" },
+      { group: "dateEndExclusive", relation: "end-exclusive" },
+      { group: "dateEvent", relation: "event" }
+    ]
+  };
+}
+const DEFAULT_DATE_LEXICON = compileMedicationDateLexicon({});
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/u;
+const NUMERIC_DATE_RE = /^(\d{1,2})([/-])(\d{1,2})(?:\2(\d{2,4}))?$/u;
+
+function dateLexicalFeatures(locale: string): MedicationDateLexicalFeatures {
+  return getMedicationLexerLocalePack(locale)?.dateLexicalFeatures ?? DEFAULT_DATE_LEXICON;
+}
+
+/** Read the already selected lead without rematching a context-free prefix. */
 function matchedDateRelationLead(
-  text: string
+  match: RegExpMatchArray & { groups?: Record<string, string | undefined> },
+  lexicon: MedicationDateLexicalFeatures
 ): { length: number; relation: MedicationDateRelation } {
-  const candidates: Array<{ pattern: RegExp; relation: MedicationDateRelation }> = [
-    { pattern: new RegExp(`^${DATE_START_INCLUSIVE_LEAD_SOURCE}`, "iu"), relation: "start-inclusive" },
-    { pattern: new RegExp(`^${DATE_START_EXCLUSIVE_LEAD_SOURCE}`, "iu"), relation: "start-exclusive" },
-    { pattern: new RegExp(`^${DATE_END_INCLUSIVE_LEAD_SOURCE}`, "iu"), relation: "end-inclusive" },
-    { pattern: new RegExp(`^${DATE_END_EXCLUSIVE_LEAD_SOURCE}`, "iu"), relation: "end-exclusive" },
-    { pattern: new RegExp(`^${DATE_EVENT_LEAD_SOURCE}`, "iu"), relation: "event" }
-  ];
-  for (const candidate of candidates) {
-    const match = text.match(candidate.pattern);
-    if (match?.[0]) return { length: match[0].length, relation: candidate.relation };
+  for (const candidate of lexicon.leads) {
+    const lead = match.groups?.[candidate.group];
+    if (lead) return { length: lead.length, relation: candidate.relation };
   }
   return { length: 0, relation: "event" };
 }
@@ -91,7 +165,9 @@ function matchedDateRelationLead(
 export function registerMedicationDateResolver(resolver: MedicationDateResolver): void {
   const id = resolver.id.trim().toLowerCase();
   if (!id) return;
-  DATE_RESOLVERS.set(id, { ...resolver, id });
+  const normalized: MedicationDateResolver = Object.assign({}, resolver);
+  normalized.id = id;
+  DATE_RESOLVERS.set(id, normalized);
 }
 
 /** Return the currently registered calendar resolver ids. */
@@ -196,9 +272,7 @@ function effectiveLocale(input: string, options?: ParseOptions): string {
 }
 
 function defaultCalendars(locale: string): string[] {
-  return locale.toLowerCase().startsWith("th")
-    ? ["buddhist", "gregory"]
-    : ["gregory"];
+  return getMedicationLexerLocalePack(locale)?.defaultCalendars?.slice() ?? ["gregory"];
 }
 
 function effectiveDateOrder(options?: ParseOptions): MedicationDateOrder {
@@ -263,21 +337,22 @@ interface NumericDatePart {
   yearWasExplicit?: boolean;
   /** ISO YYYY-MM-DD uses Gregorian YMD in any locale. */
   isoYearFirst?: boolean;
+  namedMonth?: true;
 }
 
-function parseStructuralParts(listText: string): { parts: NumericDatePart[]; effectiveEnd: number } {
+function parseStructuralParts(listText: string, lexicon: MedicationDateLexicalFeatures): { parts: NumericDatePart[]; effectiveEnd: number } {
   const parts: NumericDatePart[] = [];
-  DATE_COMPONENT_RE.lastIndex = 0;
-  for (let match = DATE_COMPONENT_RE.exec(listText); match; match = DATE_COMPONENT_RE.exec(listText)) {
+  lexicon.components.lastIndex = 0;
+  for (let match = lexicon.components.exec(listText); match; match = lexicon.components.exec(listText)) {
     const text = match[0];
     const iso = text.match(ISO_DATE_RE);
     const full = iso ? null : text.match(NUMERIC_DATE_RE);
-    const textualDmy = text.match(TEXTUAL_ENGLISH_DMY_DATE_RE);
-    const textualMdy = text.match(TEXTUAL_ENGLISH_MDY_DATE_RE);
+    const textualDmy = text.match(lexicon.textualDmy);
+    const textualMdy = text.match(lexicon.textualMdy);
     const textualMonth = textualDmy
-      ? englishMonthNumber(textualDmy[2])
+      ? lexicon.namedMonths.get(textualDmy[2].toLowerCase())
       : textualMdy
-        ? englishMonthNumber(textualMdy[1])
+        ? lexicon.namedMonths.get(textualMdy[1].toLowerCase())
         : undefined;
     parts.push({
       sourceText: text,
@@ -298,7 +373,7 @@ function parseStructuralParts(listText: string): { parts: NumericDatePart[]; eff
           }
         : textualDmy && textualMonth !== undefined
           ? {
-              day: Number(textualDmy[1]),
+              namedMonth: true as const, day: Number(textualDmy[1]),
               month: textualMonth,
               year: Number(textualDmy[3]),
               yearDigits: textualDmy[3].length,
@@ -306,7 +381,7 @@ function parseStructuralParts(listText: string): { parts: NumericDatePart[]; eff
             }
           : textualMdy && textualMonth !== undefined
             ? {
-                day: Number(textualMdy[2]),
+                namedMonth: true as const, day: Number(textualMdy[2]),
                 month: textualMonth,
                 year: Number(textualMdy[3]),
                 yearDigits: textualMdy[3].length,
@@ -339,7 +414,8 @@ function parseStructuralParts(listText: string): { parts: NumericDatePart[]; eff
 
   // Explicit years within a date list are shared by yearless d/m members.
   for (let index = 0; index < parts.length; index += 1) {
-    if (parts[index].year !== undefined) continue;
+    // A bare day takes both month and year from its selected month donor.
+    if (parts[index].year !== undefined || parts[index].month === undefined) continue;
     let inheritedYear: NumericDatePart | undefined;
     for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
       if (parts[cursor].year !== undefined) {
@@ -365,16 +441,20 @@ function parseStructuralParts(listText: string): { parts: NumericDatePart[]; eff
 
 function resolveDatePart(
   part: NumericDatePart,
-  inherited: NumericDatePart | undefined,
+  inherited: CanonicalCalendarEventExpr | undefined,
   locale: string,
   options?: ParseOptions
 ): CanonicalCalendarEventExpr | undefined {
-  const source: NumericDatePart = {
-    ...part,
-    month: part.month ?? inherited?.month,
-    year: part.year ?? inherited?.year,
-    yearDigits: part.yearDigits ?? inherited?.yearDigits
-  };
+  // A compressed day belongs to its donor's resolved calendar month/year.
+  // Resolving its year independently can cross the nearest-year boundary.
+  if (part.month === undefined) {
+    if (!inherited || part.day === undefined) return undefined;
+    const year = Number(inherited.isoDate.slice(0, 4));
+    if (!validGregorianDate(year, inherited.month, part.day)) return undefined;
+    return { ...inherited, isoDate: isoDate(year, inherited.month, part.day),
+      day: part.day, sourceText: part.sourceText, inferredYear: true };
+  }
+  const source = part;
   if (source.day === undefined || source.month === undefined) return undefined;
 
   const dateContext: MedicationDateResolverContext = {
@@ -412,13 +492,8 @@ function resolveDatePart(
     };
   }
 
-  const textualEnglishDate =
-    TEXTUAL_ENGLISH_DMY_DATE_RE.test(part.sourceText) ||
-    TEXTUAL_ENGLISH_MDY_DATE_RE.test(part.sourceText);
   const order = effectiveDateOrder(options);
-  const fields = textualEnglishDate
-    ? dateFields(source.day, source.month, "DMY")
-    : dateFields(source.day, source.month, order);
+  const fields = dateFields(source.day, source.month, part.namedMonth ? "DMY" : order);
   if (!fields) return undefined;
 
   const context = dateContext;
@@ -497,28 +572,31 @@ function parseMatchedDateList(
   input: string,
   start: number,
   matchedText: string,
-  options?: ParseOptions
+  options: ParseOptions | undefined,
+  lexicon: MedicationDateLexicalFeatures,
+  locale: string,
+  lead: { length: number; relation: MedicationDateRelation }
 ): MedicationDateListMatch | undefined {
-  const lead = matchedDateRelationLead(matchedText);
   const listText = matchedText.slice(lead.length);
-  const structural = parseStructuralParts(listText);
+  const structural = parseStructuralParts(listText, lexicon);
   if (!structural.parts.length || structural.effectiveEnd <= 0) return undefined;
 
   const effectiveListText = listText.slice(0, structural.effectiveEnd);
-  const locale = effectiveLocale(input, options);
   const events: CanonicalCalendarEventExpr[] = [];
+  const resolved = structural.parts.map(part => part.month === undefined
+    ? undefined : resolveDatePart(part, undefined, locale, options));
   for (let index = 0; index < structural.parts.length; index += 1) {
     const part = structural.parts[index];
-    let inherited: NumericDatePart | undefined;
+    let inherited: CanonicalCalendarEventExpr | undefined;
     if (part.month === undefined) {
       for (let cursor = index + 1; cursor < structural.parts.length; cursor += 1) {
         if (structural.parts[cursor].month !== undefined) {
-          inherited = structural.parts[cursor];
+          inherited = resolved[cursor];
           break;
         }
       }
     }
-    const event = resolveDatePart(part, inherited, locale, options);
+    const event = part.month === undefined ? resolveDatePart(part, inherited, locale, options) : resolved[index];
     if (!event) {
       return {
         start,
@@ -547,18 +625,23 @@ function parseMatchedDateList(
 /** Scan structurally date-shaped numeric date lists, whether resolved or ambiguous. */
 export function findMedicationDateListSpans(
   input: string,
-  options?: ParseOptions
+  options?: ParseOptions,
+  licensedDateContext = false
 ): MedicationDateListMatch[] {
-  if (input.indexOf("/") < 0 && input.indexOf("-") < 0 && !ENGLISH_MONTH_TOKEN_RE.test(input)) return [];
+  const locale = effectiveLocale(input, options), lexicon = dateLexicalFeatures(locale);
+  if (input.indexOf("/") < 0 && input.indexOf("-") < 0 && !lexicon.monthToken.test(input)) return [];
   const output: MedicationDateListMatch[] = [];
   const seen = new Set<string>();
-  const patterns = [
-    new RegExp(`${DATE_LEAD_REQUIRED_SOURCE}(${DATE_LIST_SOURCE})`, "giu"),
-    new RegExp(`(${UNANCHORED_YEARFUL_DATE_LIST_SOURCE})`, "giu")
-  ];
+  const patterns = licensedDateContext ? [lexicon.listScans[0], lexicon.licensedListScan] : lexicon.listScans;
   for (const pattern of patterns) {
-    for (let match = pattern.exec(input); match; match = pattern.exec(input)) {
-      const parsed = parseMatchedDateList(input, match.index, match[0], options);
+    for (let cursor = 0; cursor <= input.length;) {
+      pattern.lastIndex = cursor;
+      const match = pattern.exec(input);
+      if (!match) break;
+      // Keep this scan's position before invoking registered date resolvers.
+      cursor = pattern.lastIndex + (match[0].length === 0 ? 1 : 0);
+      const parsed = parseMatchedDateList(input, match.index, match[0], options, lexicon, locale,
+        matchedDateRelationLead(match, lexicon));
       if (parsed) {
         const key = `${parsed.start}:${parsed.end}`;
         if (!seen.has(key)) {
@@ -566,39 +649,39 @@ export function findMedicationDateListSpans(
           output.push(parsed);
         }
       }
-      if (match[0].length === 0) pattern.lastIndex += 1;
     }
   }
   output.sort((left, right) => left.start - right.start || right.end - left.end);
-  return output.filter((span, index) =>
-    !output.some((other, otherIndex) =>
-      otherIndex !== index &&
-      other.start <= span.start &&
-      other.end >= span.end &&
-      (other.start < span.start || other.end > span.end)
-    )
-  );
+  // Sorted by start then descending end; any containing span precedes its
+  // child. One prefix maximum replaces an O(spans²) containment search.
+  const maximal:MedicationDateListMatch[]=[];
+  let greatestEnd=-1;
+  for(const span of output){if(span.end<=greatestEnd)continue;maximal.push(span);greatestEnd=span.end;}
+  return maximal;
 }
 
 /** Resolve a date list beginning exactly at the supplied source offset. */
 export function parseMedicationDateListAt(
   input: string,
   start: number,
-  options?: ParseOptions
+  options?: ParseOptions,
+  licensedDateContext = false
 ): MedicationDateListMatch | undefined {
+  const locale = effectiveLocale(input, options), lexicon = dateLexicalFeatures(locale);
   if (
     start < 0 ||
     start >= input.length ||
-    (input.indexOf("/", start) < 0 && input.indexOf("-", start) < 0 && !ENGLISH_MONTH_TOKEN_RE.test(input.slice(start)))
+    (input.indexOf("/", start) < 0 && input.indexOf("-", start) < 0 && !lexicon.monthToken.test(input.slice(start)))
   ) return undefined;
   const source = input.slice(start);
-  const hasExplicitLead = new RegExp(`^${DATE_LEAD_REQUIRED_SOURCE}`, "iu").test(source);
+  const hasExplicitLead = lexicon.leadPrefix.test(source);
   const pattern = hasExplicitLead
-    ? new RegExp(`^${DATE_LEAD_REQUIRED_SOURCE}(${DATE_LIST_SOURCE})`, "iu")
-    : new RegExp(`^(${UNANCHORED_YEARFUL_DATE_LIST_SOURCE})`, "iu");
+    ? lexicon.leadListAnchored
+    : licensedDateContext ? lexicon.listAnchored : lexicon.yearfulListAnchored;
   const match = source.match(pattern);
   if (!match) return undefined;
-  return parseMatchedDateList(input, start, match[0], options);
+  return parseMatchedDateList(input, start, match[0], options, lexicon, locale,
+    matchedDateRelationLead(match, lexicon));
 }
 
 /** True when a source range overlaps a recognized date-shaped list span. */
@@ -608,7 +691,6 @@ export function sourceRangeOverlapsMedicationDate(
   end: number,
   options?: ParseOptions
 ): boolean {
-  if (input.indexOf("/") < 0 && input.indexOf("-") < 0 && !ENGLISH_MONTH_TOKEN_RE.test(input)) return false;
   return findMedicationDateListSpans(input, options).some((span) =>
     start < span.end && span.start < end
   );

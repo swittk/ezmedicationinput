@@ -91,6 +91,11 @@
     "name": "swallow whole no manipulation",
     "input": "swallow whole; do not split crush chew or dissolve",
     "actions": [
+      "swallow"
+    ],
+    "opaque": "do not split crush chew or dissolve",
+    "forbiddenActions": [
+      "split",
       "crush",
       "chew",
       "dissolve"

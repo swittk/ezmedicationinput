@@ -1,6 +1,236 @@
-import { EventTiming, FhirDayOfWeek, FhirPeriodUnit } from "./types";
+import type { CanonicalScheduleExpr } from "./types";
+import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
+import { TIMING_ABBREVIATIONS } from "./maps";
+import { compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA } from "./hpsg/lexical-classes";
+import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
+
+/** Resolve authored event-relative offsets without changing their stored sign. */
+export function signedTimingEventOffset(code: string, offset: number): number {
+  return code === EventTiming["Before Meal"] || code === EventTiming["Before Breakfast"] ||
+    code === EventTiming["Before Lunch"] || code === EventTiming["Before Dinner"] ||
+    code === EventTiming["Before Sleep"] ? -offset : offset;
+}
+
+/** Standard event meanings that already supply a before/after relation. */
+export function timingEventHasDirectionalRelation(code: string): boolean {
+  return signedTimingEventOffset(code, 1) < 0 ||
+    code === EventTiming["After Meal"] || code === EventTiming["After Breakfast"] ||
+    code === EventTiming["After Lunch"] || code === EventTiming["After Dinner"] ||
+    code === EventTiming.Wake || code === EventTiming["After Sleep"];
+}
+
+/** Exact standard timing identities shared by native compilation and wire
+ * projection. Local codes remain text unless this vocabulary recognizes them. */
+/** Lexical shorthand selects clinic clock defaults; the typed repeat owns its cadence. */
+export const SIG_TIMING_SHORTHAND_SYSTEM = "urn:ezmedicationinput:CodeSystem:timing-shorthand";
+export const FHIR_GTS_TIMING_SYSTEM = "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation";
+export const FHIR_GTS_TIMING_CODES = new Set([
+  "BID", "TID", "QID", "AM", "PM", "QD", "QOD",
+  "Q1H", "Q2H", "Q3H", "Q4H", "Q6H", "Q8H",
+  "BED", "WK", "MO"
+]);
+
+type TimingCodingIdentity = { system?: string; _system?: unknown; code?: string };
+/** An absent namespace allows shorthand; an explicitly unknown namespace does not. */
+export function hasStandardTimingSystem(coding: TimingCodingIdentity | undefined): boolean {
+  return Boolean(coding && (coding.system === FHIR_GTS_TIMING_SYSTEM ||
+    coding.system === undefined && coding._system === undefined));
+}
+/** Supported standard identity for coding selection and wire projection. */
+export function isStandardTimingCoding(coding: TimingCodingIdentity | undefined): boolean {
+  return Boolean(coding?.code && hasStandardTimingSystem(coding) &&
+    FHIR_GTS_TIMING_CODES.has(coding.code.toUpperCase()));
+}
+
+/** Existing compact interval vocabulary applies to text and systemless codes. */
+export function isCompactIntervalTimingCode(code: string): boolean {
+  const interval = compactIntervalParts(code);
+  return Boolean(interval && INTERVAL_UNIT_TOKENS_DATA.has(interval.unitSurface));
+}
+
+/** Existing clinical preview abbreviations include shorthand such as QHS
+ * that is not emitted as a standard FHIR code. Foreign systems stay opaque. */
+export function isPreviewTimingCoding(coding: TimingCodingIdentity | undefined): boolean {
+  return Boolean(coding?.code && (hasStandardTimingSystem(coding) ||
+      coding.system === SIG_TIMING_SHORTHAND_SYSTEM) &&
+    (FHIR_GTS_TIMING_CODES.has(coding.code.toUpperCase()) || TIMING_ABBREVIATIONS[coding.code.toLowerCase()] ||
+      isCompactIntervalTimingCode(coding.code)));
+}
+
+/** Prefer an understood cadence over a local translation without changing
+ * either coding or its authored order. Local-only concepts keep their first code. */
+export function preferredTimingCoding<T extends { system?: string; code?: string }>(
+  timing: { code?: { coding?: readonly T[] } },
+  includePreview = false
+): T | undefined {
+  let fallback: T | undefined;
+  let preview: T | undefined;
+  let systemless: T | undefined;
+  for (const coding of timing.code?.coding ?? []) {
+    if (!coding.code) continue;
+    if (isStandardTimingCoding(coding)) {
+      if (coding.system === FHIR_GTS_TIMING_SYSTEM) return coding;
+      if (systemless === undefined) systemless = coding;
+    }
+    if (includePreview && preview === undefined && isPreviewTimingCoding(coding)) preview = coding;
+    if (fallback === undefined) fallback = coding;
+  }
+  return systemless ?? preview ?? fallback;
+}
+
+/** Display-only coding is authored text, never an executable cadence. */
+export function codeLessTimingDisplay(timing: { code?: { coding?: readonly { code?: string; display?: string }[] } } | undefined): string | undefined {
+  for (const coding of timing?.code?.coding ?? []) {
+    if (!coding.code && coding.display !== undefined) return coding.display;
+  }
+  return undefined;
+}
+
+/** Preview shorthand does not change execution's standard-code preference. */
+export function preferredPreviewTimingCoding<T extends { system?: string; code?: string }>(
+  timing: { code?: { coding?: readonly T[] } }
+): T | undefined {
+  return preferredTimingCoding(timing, true);
+}
+
+/** Recognized daily cadence, independent of configured clock realization. */
+export const TIMING_CODE_DAILY_FREQUENCIES: Readonly<Record<string, number>> = {
+  QD: 1, QOD: 0.5, AM: 1, PM: 1, BID: 2, TID: 3, QID: 4
+};
+
+/** Exact standard elapsed intervals, separate from daily clock codes and
+ * language-specific SIG abbreviation recognition. */
+export const TIMING_CODE_HOURLY_PERIODS: Readonly<Record<string, number>> = {
+  Q1H: 1, Q2H: 2, Q3H: 3, Q4H: 4, Q6H: 6, Q8H: 8
+};
+
+/** Exact elapsed scales used to compare a numeric cadence, without assigning
+ * calendar-month lengths or choosing clinic clocks. */
+export const FIXED_TIMING_PERIOD_SECONDS: Readonly<Record<string, number>> = {
+  s: 1, min: 60, h: 3600, d: 86400, wk: 604800,
+};
+
+/** Exact grouping on treatment days within a whole civil-day interval.
+ * Preview and execution retain their own behavior outside this shared scope. */
+export function isExactTreatmentDayCadence(
+  repeat: { frequency?: number; frequencyMax?: number; period?: number; periodMax?: number; periodUnit?: string }
+): boolean {
+  const { frequency, frequencyMax, period, periodMax, periodUnit } = repeat;
+  return periodUnit === FhirPeriodUnit.Day &&
+    frequency !== undefined && Number.isInteger(frequency) && frequency > 0 &&
+    period !== undefined && Number.isInteger(period) && period > 1 &&
+    (frequencyMax === undefined || frequencyMax === frequency) &&
+    (periodMax === undefined || periodMax === period);
+}
+
+/** One exact cadence comparison for execution and clinical preview. */
+export function matchesDailyCodeCadence(
+  daily: number, repeat: { frequency?: number; period?: number; periodUnit?: string }
+): boolean {
+  const seconds = repeat.periodUnit ? FIXED_TIMING_PERIOD_SECONDS[repeat.periodUnit] : undefined;
+  return !!seconds && daily * repeat.period! * seconds === repeat.frequency! * 86400;
+}
+
+/** Whether a known daily cadence fits an authored frequency/period range.
+ * Execution retains validation and clock selection; preview uses this same
+ * intersection without resolving or replacing either authored endpoint. */
+export function dailyCodeFitsRecurrenceRange(
+  daily: number,
+  repeat: { frequency?: number; frequencyMax?: number; period?: number; periodMax?: number; periodUnit?: string }
+): boolean {
+  if (repeat.frequencyMax === undefined && repeat.periodMax === undefined) return false;
+  const seconds = repeat.periodUnit ? FIXED_TIMING_PERIOD_SECONDS[repeat.periodUnit] : undefined;
+  if (!seconds || repeat.period === undefined) return false;
+  const minimum = Math.max(repeat.frequency ?? 1, Math.ceil(daily * repeat.period * seconds / 86400));
+  const maximum = Math.min(repeat.frequencyMax ?? repeat.frequency ?? 1,
+    Math.floor(daily * (repeat.periodMax ?? repeat.period) * seconds / 86400));
+  return minimum <= maximum;
+}
+
+/** Standard coding has its own clinical meaning; free SIG shorthand stays lexical. */
+export function timingCodeMeaning(coding: { system?: string; code?: string } | undefined): string | undefined {
+  if (coding?.system === FHIR_GTS_TIMING_SYSTEM) {
+    if (coding.code === "AM") return EventTiming.Morning;
+    if (coding.code === "PM") return EventTiming.Afternoon;
+  }
+  return coding?.code;
+}
+
+/** Emit a standard identity only when its complete meaning matches the parsed
+ * shorthand. Restricted recurrence retains the established local-code map key. */
+export function timingCodingFromSig(
+  code: string | undefined, schedule?: CanonicalScheduleExpr
+): { system: string; code: string } | undefined {
+  const normalized = code?.toUpperCase();
+  if (!normalized || !FHIR_GTS_TIMING_CODES.has(normalized)) return undefined;
+  const coding = { system: FHIR_GTS_TIMING_SYSTEM, code: normalized };
+  const meaning = timingCodeMeaning(coding);
+  // Free SIG event shorthand must first have the standard code's meaning.
+  // A restriction cannot grant an identity that the shorthand never had.
+  if (meaning !== normalized) {
+    const events = TIMING_ABBREVIATIONS[normalized.toLowerCase()]?.when;
+    if (events?.length !== 1 || events[0] !== meaning) return undefined;
+  }
+  // Counts, explicit dates and daily windows restrict the recurrence itself.
+  // Ordinary course bounds alone do not change its standard cadence identity.
+  if (schedule?.count !== undefined || schedule?.countMax !== undefined || schedule?.occurrenceCap !== undefined ||
+      schedule?.sharedCount?.count !== undefined || schedule?.sharedCount?.countMax !== undefined ||
+      schedule?.calendarEvents?.length || schedule?.clockWindow || schedule?.eventWindow)
+    return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
+  // Authored clocks or a calendar subset retain the same local-code map key.
+  if ((schedule?.dayOfWeek?.length || schedule?.dayOfMonth?.length || schedule?.timeOfDay?.length) &&
+      (TIMING_CODE_DAILY_FREQUENCIES[normalized] || TIMING_CODE_HOURLY_PERIODS[normalized] ||
+        normalized === "WK" || normalized === "MO"))
+    return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
+  const standardEvents = timingPreviewDescriptor(meaning ?? normalized)?.when;
+  if (schedule?.when?.some(event => !standardEvents || standardEvents.indexOf(event) < 0))
+    return { system: SIG_TIMING_SHORTHAND_SYSTEM, code: normalized };
+  return coding;
+}
+
+const MORNING_TIMING_PREVIEW: typeof TIMING_ABBREVIATIONS[string] = {
+  code: TIMING_ABBREVIATIONS.qd.code, when: [EventTiming.Morning]
+};
+
+const AFTERNOON_TIMING_PREVIEW: typeof TIMING_ABBREVIATIONS[string] = {
+  // Standard PM combines the existing daily cadence with its afternoon anchor.
+  code: TIMING_ABBREVIATIONS.qd.code, when: [EventTiming.Afternoon]
+};
+
+const BEDTIME_TIMING_PREVIEW: typeof TIMING_ABBREVIATIONS[string] = {
+  code: "BED", when: [EventTiming["Before Sleep"]]
+};
+
+/** Standard BED supplies an event anchor independently of the repeat cadence. */
+export function timingPreviewDescriptor(code: string) {
+  if (code === EventTiming.Morning) return MORNING_TIMING_PREVIEW;
+  if (code === EventTiming.Afternoon) return AFTERNOON_TIMING_PREVIEW;
+  const lower = code.toLowerCase();
+  return lower === "bed" ? BEDTIME_TIMING_PREVIEW : TIMING_ABBREVIATIONS[lower];
+}
+
+/** Human previews also recognize existing SIG shorthand without treating it
+ * as a standard FHIR timing identity or changing its structured projection. */
+export function intervalTimingPreviewDescriptor(code: string): { period: number; periodMax?: number; periodUnit: FhirPeriodUnit } | undefined {
+  const descriptor = timingPreviewDescriptor(code);
+  if (descriptor?.period && descriptor.periodUnit && !descriptor.when?.length && (descriptor.frequency ?? 1) === 1)
+    return descriptor as typeof descriptor & { period: number; periodUnit: FhirPeriodUnit };
+  const interval = compactIntervalParts(code);
+  if (!interval) return undefined;
+  const unit = mapIntervalUnit(interval.unitSurface);
+  if (!unit) return undefined;
+  if (interval.periodMax !== undefined) {
+    const range = normalizePeriodRange(interval.period, interval.periodMax, unit);
+    return { period: range.low, periodMax: range.high, periodUnit: range.unit };
+  }
+  const normalized = normalizePeriodValue(interval.period, unit);
+  return { period: normalized.value, periodUnit: normalized.unit };
+}
 
 export interface TimingSummaryOptions {
+  /** Scoped vocabulary in the original parse/format request. Do not build
+   * any second registry or retain it on the canonical clinical course. */
+  instructionActionMap?: ParseOptions["instructionActionMap"];
   realizationMode?: "normalized" | "roundtrip";
   groupMealTimingsByRelation?: boolean;
   includeTimesPerDaySummary?: boolean;
@@ -24,6 +254,7 @@ export interface TimingSummaryInput {
   periodUnit?: FhirPeriodUnit;
   timingCode?: string;
   dayOfWeek?: FhirDayOfWeek[];
+  dayOfMonth?: number[];
   when?: EventTiming[];
   timeOfDay?: string[];
 }
@@ -39,6 +270,11 @@ const MEAL_TIMING_DETAILS: Partial<Record<EventTiming, { relation: MealRelation;
   [EventTiming.Lunch]: { relation: "with", meal: "lunch" },
   [EventTiming.Dinner]: { relation: "with", meal: "dinner" }
 };
+
+/** A named meal is an event anchor, distinct from a coarse morning/evening daypart. */
+export function isSpecificMealTimingEvent(code: EventTiming): boolean {
+  return MEAL_TIMING_DETAILS[code] !== undefined;
+}
 
 const MEAL_ORDER: Record<MealName, number> = {
   breakfast: 0,
@@ -115,7 +351,7 @@ export function getMealTimingGroup(
     }
     if (!relation) {
       relation = detail.relation;
-    } else if (relation !== detail.relation && detail.relation !== "with") {
+    } else if (relation !== detail.relation) {
       break;
     }
     meals.push(detail.meal);
@@ -161,7 +397,7 @@ export function inferDailyOccurrenceCount(
   if (input.period !== undefined || input.periodMax !== undefined || input.periodUnit !== undefined) {
     return undefined;
   }
-  if ((input.dayOfWeek?.length ?? 0) > 0) {
+  if ((input.dayOfWeek?.length ?? 0) > 0 || (input.dayOfMonth?.length ?? 0) > 0) {
     return undefined;
   }
 

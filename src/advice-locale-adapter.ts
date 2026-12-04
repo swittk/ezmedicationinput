@@ -1,5 +1,10 @@
+import { thaiNegatedModalityPrefix } from "./instruction-action-locale-adapter";
+import meaningVocabulary from "./lexer/meaning-terminology.json";
+import lexicalSource from "./hpsg/lexical-classes.json";
+import type { MedicationConditionLexicalFeatures } from "./medication-condition";
 import { baseLanguageTag } from "./localization";
 import {
+  type FhirDayOfWeek,
   AdviceFrame,
   AdviceModality,
   AdvicePolarity
@@ -12,10 +17,16 @@ export interface AdviceLocaleRealizationInput {
   argText?: string;
   modalityText?: string;
   relationText?: string;
+  /** Complete wording from the selected typed action. Stock realization keeps
+   * its argument roles and relations; registered providers may replace it. */
+  typedText?: string;
 }
 
 export interface AdviceLocaleAdapter {
   locale: string;
+  medicationConditions?: MedicationConditionLexicalFeatures;
+  referentIdentity?(text: string): string;
+  siteCoordination?(text: string): { left: string; right: string; connector: string } | undefined;
   realizeModality(modality: AdviceModality | undefined): string | undefined;
   siteArgument(text: string): string;
   joinArguments(texts: string[]): string | undefined;
@@ -23,10 +34,97 @@ export interface AdviceLocaleAdapter {
   finalize(text: string): string;
 }
 
+/** One lexical match owns no shared cursor. Sticky providers keep their
+ * selected-origin anchoring without making later calls depend on lastIndex. */
+function singleConditionMatch(pattern: RegExp): RegExp {
+  if (!pattern.global && !pattern.sticky) return pattern;
+  const single = new RegExp(pattern.source, pattern.flags.replace("g", ""));
+  if (single.sticky) {
+    // Keep the provider's multiline semantics and selected origin. The owned
+    // matcher uses the native operation with a fresh cursor for each single use.
+    single.exec = source => {
+      single.lastIndex = 0;
+      const match = RegExp.prototype.exec.call(single, source);
+      single.lastIndex = 0;
+      return match;
+    };
+  }
+  return single;
+}
+
 const ADAPTERS = new Map<string, AdviceLocaleAdapter>();
+const STOCK_WORDING_ADAPTERS = new Map<string, AdviceLocaleAdapter>();
+let adapterRevision = 0;
+
+/** Revision of the registered lexical capabilities used by derived caches. */
+export function adviceLocaleAdapterRevision(): number {
+  return adapterRevision;
+}
 
 export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void {
-  ADAPTERS.set(baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase(), adapter);
+  const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
+  // Recognition capabilities survive an adapter that only replaces wording.
+  const previous = ADAPTERS.get(locale);
+  let medicationConditions = adapter.medicationConditions ?? previous?.medicationConditions;
+  if (adapter.medicationConditions) {
+    const features = adapter.medicationConditions;
+    const calendar = features.calendar;
+    medicationConditions = {
+      ...features,
+      operators: features.operators.map(entry => ({ ...entry, pattern: singleConditionMatch(entry.pattern) })),
+      stateLeads: features.stateLeads.map(singleConditionMatch),
+      activityConcernLead: features.activityConcernLead && singleConditionMatch(features.activityConcernLead),
+      activityConcernTail: features.activityConcernTail && singleConditionMatch(features.activityConcernTail),
+      boundaries: {
+        frontedLead: singleConditionMatch(features.boundaries.frontedLead),
+        alternative: singleConditionMatch(features.boundaries.alternative),
+        noDoseConsequent: singleConditionMatch(features.boundaries.noDoseConsequent)
+      },
+      measurementCopula: singleConditionMatch(features.measurementCopula),
+      stateNoise: singleConditionMatch(features.stateNoise),
+      approvalPredicate: singleConditionMatch(features.approvalPredicate),
+      negationPrefix: singleConditionMatch(features.negationPrefix),
+      unlessLead: singleConditionMatch(features.unlessLead),
+      disjunction: singleConditionMatch(features.disjunction),
+      tokenCue: singleConditionMatch(features.tokenCue),
+      sourceCue: singleConditionMatch(features.sourceCue),
+      guardLead: singleConditionMatch(features.guardLead),
+      numericGuard: singleConditionMatch(features.numericGuard),
+      contextDayGuard: singleConditionMatch(features.contextDayGuard),
+      contextDayNominal: singleConditionMatch(features.contextDayNominal),
+      measurement: singleConditionMatch(features.measurement),
+      headlessMeasurement: singleConditionMatch(features.headlessMeasurement),
+      measurementChange: singleConditionMatch(features.measurementChange),
+      observationWindow: singleConditionMatch(features.observationWindow),
+      circumstantialGuard: singleConditionMatch(features.circumstantialGuard),
+      circumstantialCue: features.circumstantialCue && singleConditionMatch(features.circumstantialCue),
+      bareLead: singleConditionMatch(features.bareLead),
+      // Calendar payload matching preserves its selected-origin sticky contract.
+      // Admission uses separate views of that same provider expression; connector
+      // and comparison enumerators retain their existing global scan semantics.
+      calendar: {
+        ...calendar,
+        cue: calendar.cue.global || calendar.cue.sticky
+          ? new RegExp(calendar.cue.source, calendar.cue.flags.replace("g", "")) : calendar.cue,
+        sourceCue: new RegExp(calendar.cue.source, calendar.cue.flags.replace(/[gy]/g, "")),
+        startCue: new RegExp("^(?:" + calendar.cue.source + ")", calendar.cue.flags.replace(/[gy]/g, "")),
+        cycle: calendar.cycle && {
+          ...calendar.cycle,
+          cue: calendar.cycle.cue.global || calendar.cycle.cue.sticky
+            ? new RegExp(calendar.cycle.cue.source, calendar.cycle.cue.flags.replace(/[gy]/g, ""))
+            : calendar.cycle.cue,
+          startLead: singleConditionMatch(calendar.cycle.startLead),
+          repeatCount: singleConditionMatch(calendar.cycle.repeatCount)
+        }
+      }
+    };
+  }
+  ADAPTERS.set(locale, { ...adapter, locale,
+    medicationConditions,
+    referentIdentity: adapter.referentIdentity ?? previous?.referentIdentity,
+    siteCoordination: adapter.siteCoordination ?? previous?.siteCoordination
+  });
+  adapterRevision++;
 }
 
 export function getAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {
@@ -34,9 +132,160 @@ export function getAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {
   return ADAPTERS.get(key) ?? ADAPTERS.get("en")!;
 }
 
+/** A registered wording provider keeps its complete advice realization even
+ * when typed graph facts can supply the stock default. Recognition-only
+ * registration does not replace that default; no callback runs for this test. */
+export function hasRegisteredAdviceWording(locale: string,
+  hook?: "realize" | "realizeModality" | "siteArgument" | "joinArguments" | "finalize"): boolean {
+  const adapter = getAdviceLocaleAdapter(locale);
+  const stock = STOCK_WORDING_ADAPTERS.get(adapter.locale) ?? STOCK_WORDING_ADAPTERS.get("en")!;
+  return (hook ? adapter[hook] !== stock[hook] :
+    adapter.realize !== stock.realize || adapter.realizeModality !== stock.realizeModality ||
+    adapter.siteArgument !== stock.siteArgument || adapter.joinArguments !== stock.joinArguments ||
+    adapter.finalize !== stock.finalize);
+}
+
+/** Stock wording is used only to recognize an unchanged materialized label. */
+export function getDefaultAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {
+  const adapter = getAdviceLocaleAdapter(locale);
+  return STOCK_WORDING_ADAPTERS.get(adapter.locale) ?? STOCK_WORDING_ADAPTERS.get("en")!;
+}
+
+/** Recognize a connector independently of the languages of its two nouns. */
+export function matchAdviceSiteCoordination(text: string, locale: string): ReturnType<NonNullable<AdviceLocaleAdapter["siteCoordination"]>> {
+  const preferred = getAdviceLocaleAdapter(locale);
+  const direct = preferred.siteCoordination?.(text);
+  if (direct) return direct;
+  for (const adapter of ADAPTERS.values()) {
+    if (adapter === preferred) continue;
+    const match = adapter.siteCoordination?.(text);
+    if (match) return match;
+  }
+  return undefined;
+}
+
+/** Clause admission consumes registered lexical cues independently of the
+ * language selected for rendering; registration owns matcher cursor semantics. */
+export function isAdviceConditionCue(text: string): boolean {
+  for (const adapter of ADAPTERS.values()) {
+    const features = adapter.medicationConditions;
+    if (features?.tokenCue.test(text) || features?.calendar.startCue?.test(text)) return true;
+  }
+  return false;
+}
+
 function capitalizeSentence(value: string): string {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
 }
+
+const CYCLE_WORDS = lexicalSource.cycleWords;
+const CYCLE_DAY_LIST = `${CYCLE_WORDS.dayPart}(?:${CYCLE_WORDS.listSeparator}${CYCLE_WORDS.dayPart})*`;
+const CYCLE_NAMED_DAY_LEAD = `(?:${CYCLE_WORDS.startLead}\\s+)?(?:\\bon\\s+)?${CYCLE_WORDS.name}\\s+days?\\s+`;
+const CYCLE_DAY_FRAME = `(?:(${CYCLE_NAMED_DAY_LEAD})|${CYCLE_WORDS.dayLead})(${CYCLE_DAY_LIST})(?:\\s+(?:of\\s+)?${CYCLE_WORDS.periodLead}(\\d{1,3})\\s*[-–]?\\s*${CYCLE_WORDS.periodUnit}(?:\\s+cycles?\\b)?)?(?:\\s+(of\\s+(?:the\\s+)?${CYCLE_WORDS.name}))?`;
+
+const STOCK_MEDICATION_CONDITIONS: MedicationConditionLexicalFeatures = (() => {
+const conditionLexicon = lexicalSource.medicationConditionLexicon;
+const OPERATOR_MEANINGS = conditionLexicon.operators.map(entry => ({
+  operation: entry.operation as "ge" | "le" | "gt" | "lt", pattern: new RegExp(entry.pattern, "iu")
+}));
+const STATE_LEADS = conditionLexicon.stateLeads.map(pattern => new RegExp(pattern, "iu"));
+const MEASUREMENT_COPULA = new RegExp(conditionLexicon.measurementCopula, "iu");
+const STATE_NOISE = new RegExp(conditionLexicon.stateNoise, "iu");
+const APPROVAL_PREDICATE = new RegExp(conditionLexicon.approvalPredicate, "u");
+const NEGATION_PREFIX = new RegExp(conditionLexicon.negationPrefix, "iu");
+const UNLESS_LEAD = new RegExp(conditionLexicon.unlessLead, "iu");
+const CONDITION_DISJUNCTION = new RegExp(conditionLexicon.disjunction, "iu");
+const MEDICATION_GUARD_TOKEN_CUE = new RegExp(conditionLexicon.tokenCue, "iu");
+
+// Bare "if" is a guard when its clause contains an explicit numeric
+// measurement comparison. Bare "if pain" retains the existing PRN grammar.
+const GUARD_LEAD = new RegExp(conditionLexicon.guardLead, "iu");
+// A no-dose consequent may be followed by another coordinated instruction.
+// Only the hold/skip constituent belongs to the guard's source ownership;
+// later advice remains available to the shared procedural grammar.
+const OTHERWISE_HOLD = new RegExp(conditionLexicon.otherwiseHold, "iu");
+const NUMBER = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)`;
+const OPERATOR = conditionLexicon.operator;
+// The guard lead and its measurement daughter share one comparison grammar.
+// Otherwise a valid operator (e.g. "under") can be consumed as mere advice.
+// A PRN lead cannot borrow a comparison from a later registered guard.
+const GUARD_BOUNDARY = `(?:${conditionLexicon.guardLead}|${conditionLexicon.bareLead})`;
+const NUMERIC_IF_GUARD = new RegExp(
+  String.raw`(?:${conditionLexicon.bareLead})(?=(?:(?!${GUARD_BOUNDARY})[^,;])*?(?:${OPERATOR}|${conditionLexicon.changeLead})\s*${NUMBER})`, "iu"
+);
+// Qualified day membership (e.g. a named treatment/work day) is a
+// context-dependent condition, not a recurrence or a symptom PRN phrase.
+// The caller supplies membership; this lexical constituent invents no dates.
+// Daily recurrence is not a named calendar-day condition. This applies
+// regardless of whether a PRN reason precedes the cadence ("if pain each day").
+const CONTEXT_DAY_IF_GUARD = new RegExp(conditionLexicon.contextDayGuard, "iu");
+const CONTEXT_DAY_NOMINAL = new RegExp(conditionLexicon.contextDayNominal, "iu");
+const MEASUREMENT_UNIT = conditionLexicon.measurementUnit;
+const MEASUREMENT = new RegExp(`^(.+?)\\s*(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
+const HEADLESS_MEASUREMENT = new RegExp(`^(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
+// A change observation and its lookback duration are one conditional
+// constituent, not an administration amount followed by a treatment course.
+const MEASUREMENT_CHANGE = new RegExp(
+  String.raw`^(.+?)\s+${conditionLexicon.changeLead}\s*${NUMBER}\s*${MEASUREMENT_UNIT}$`, "iu"
+);
+const OBSERVATION_WINDOW = new RegExp(
+  String.raw`^(.+?)\s+${conditionLexicon.observationLead}\s+${NUMBER}\s*${conditionLexicon.observationUnits}$`, "iu"
+);
+const ALTERNATE_CUE = new RegExp(conditionLexicon.alternative, "iu");
+
+const CIRCUMSTANTIAL_GUARD_LEAD = new RegExp(
+  "\\b(?:" + lexicalSource.circumstantialConditionLeads.map(parts => parts.join("\\s+")).join("|") + ")\\s+", "iu"
+);
+const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
+
+  return {
+    operators: OPERATOR_MEANINGS,
+    comparisonOperator: new RegExp(OPERATOR, "giu"),
+    stateLeads: STATE_LEADS,
+    measurementCopula: MEASUREMENT_COPULA,
+    stateNoise: STATE_NOISE,
+    approvalPredicate: APPROVAL_PREDICATE,
+    negationPrefix: NEGATION_PREFIX,
+    unlessLead: UNLESS_LEAD,
+    disjunction: CONDITION_DISJUNCTION,
+    tokenCue: MEDICATION_GUARD_TOKEN_CUE,
+    sourceCue: new RegExp(conditionLexicon.sourceCue, "iu"),
+    calendar: {
+      cycle: { cue: new RegExp(lexicalSource.cycleDayCue, "iu"), frame: CYCLE_DAY_FRAME,
+        startLead: new RegExp(`^\\s+${CYCLE_WORDS.startLead}\\s*`, "iu"),
+        repeatCount: new RegExp(`^\\s+${CYCLE_WORDS.repeatCount}`, "iu") },
+      cue: new RegExp(lexicalSource.calendarExclusionCue, "iu"),
+      weekdays: lexicalSource.calendarWeekdayLexemes.map(entry => ({
+        day: entry.day as FhirDayOfWeek,
+        patterns: entry.exclusionPatterns.map(pattern => new RegExp(pattern.source, pattern.flags))
+      })),
+      groups: (Object.keys(meaningVocabulary.dayGroups) as Array<keyof typeof meaningVocabulary.dayGroups>).map(form => ({
+        pattern: new RegExp((/^[a-z]/iu.test(form) ? "\\b" : "") +
+          form.replace(/[.*+?^$(){}|[\]\\]/gu, "\\$&") + (/[a-z]$/iu.test(form) ? "\\b" : ""), "giu"),
+        days: meaningVocabulary.dayGroups[form] as FhirDayOfWeek[]
+      })),
+      connectors: new RegExp(lexicalSource.calendarDayListConnectors, "giu"),
+      universalQuantifiers: new Set(lexicalSource.calendarUniversalDayQuantifiers),
+      dayHeads: new Set(lexicalSource.calendarExclusionDayHeads)
+    },
+    guardLead: GUARD_LEAD,
+    numericGuard: NUMERIC_IF_GUARD,
+    contextDayGuard: CONTEXT_DAY_IF_GUARD,
+    contextDayNominal: CONTEXT_DAY_NOMINAL,
+    measurement: MEASUREMENT,
+    headlessMeasurement: HEADLESS_MEASUREMENT,
+    measurementChange: MEASUREMENT_CHANGE,
+    observationWindow: OBSERVATION_WINDOW,
+    circumstantialGuard: CIRCUMSTANTIAL_GUARD_LEAD,
+    circumstantialCue: new RegExp(
+      "^(?:" + [...new Set(lexicalSource.circumstantialConditionLeads.map(parts => parts[0]))].join("|") + ")$", "iu"
+    ),
+    bareLead: BARE_CONDITIONAL_LEAD,
+    connectors: new RegExp(conditionLexicon.connectors, "giu"),
+    boundaries: { frontedLead: new RegExp("^\\s*(?:" + GUARD_LEAD.source + ")", GUARD_LEAD.flags),
+      alternative: ALTERNATE_CUE, noDoseConsequent: OTHERWISE_HOLD }
+  };
+})();
 
 const EN_MODALITY: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "May",
@@ -49,6 +298,15 @@ const EN_MODALITY: Partial<Record<AdviceModality, string>> = {
 
 const EN_ADAPTER: AdviceLocaleAdapter = {
   locale: "en",
+  medicationConditions: {
+    ...STOCK_MEDICATION_CONDITIONS,
+    activityConcernLead: /^(?:(?:you\s+)?have\s+|having\s+)?(?:trouble|difficulty)\s+(?:with\s+)?/iu
+  },
+  referentIdentity: text => text.replace(/^(?:the|an?|some)\s+/u, ""),
+  siteCoordination(text) {
+    const match = text.match(/^(.+?)\s+(and|or)\s+(.+)$/iu);
+    return match ? { left: match[1], right: match[3], connector: match[2].toLowerCase() } : undefined;
+  },
   realizeModality(modality) { return modality ? EN_MODALITY[modality] ?? capitalizeSentence(modality) : undefined; },
   siteArgument(text) { return text; },
   joinArguments(texts) {
@@ -57,7 +315,8 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
     if (texts.length === 2) return `${texts[0]} and ${texts[1]}`;
     return `${texts.slice(0, -1).join(", ")} and ${texts[texts.length - 1]}`;
   },
-  realize({ frame, predicate, realizerProfile, argText, modalityText, relationText }) {
+  realize({ frame, predicate, realizerProfile, argText, modalityText, relationText, typedText }) {
+    if (typedText !== undefined) return typedText;
     if (frame.polarity === AdvicePolarity.Negate) {
       let text = `${frame.modality === AdviceModality.Must ? "Must not" : "Do not"} ${predicate}`;
       if (relationText) text += ` ${relationText}`;
@@ -87,6 +346,7 @@ const TH_MODALITY: Partial<Record<AdviceModality, string>> = {
 
 const TH_ADAPTER: AdviceLocaleAdapter = {
   locale: "th",
+  medicationConditions: { ...STOCK_MEDICATION_CONDITIONS, activityConcernTail: /(?:ลำบาก|ไม่ได้)$/u },
   realizeModality(modality) { return modality ? TH_MODALITY[modality] ?? modality : undefined; },
   siteArgument(text) { return /^บริเวณ/u.test(text) ? text : `บริเวณ${text}`; },
   joinArguments(texts) {
@@ -95,9 +355,10 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
     if (texts.length === 2) return `${texts[0]} และ ${texts[1]}`;
     return `${texts.slice(0, -1).join(", ")} และ ${texts[texts.length - 1]}`;
   },
-  realize({ frame, predicate, realizerProfile, argText, modalityText, relationText }) {
+  realize({ frame, predicate, realizerProfile, argText, modalityText, relationText, typedText }) {
+    if (typedText !== undefined) return typedText;
     if (frame.polarity === AdvicePolarity.Negate) {
-      let text = `ห้าม${predicate}`;
+      let text = `${thaiNegatedModalityPrefix(frame)}${predicate}`;
       if (relationText) text += ` ${relationText}`;
       if (argText) text += ` ${argText}`;
       return text;
@@ -118,5 +379,7 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
   finalize(text) { return text; }
 };
 
-registerAdviceLocaleAdapter(EN_ADAPTER);
-registerAdviceLocaleAdapter(TH_ADAPTER);
+for (const adapter of [EN_ADAPTER, TH_ADAPTER]) {
+  STOCK_WORDING_ADAPTERS.set(adapter.locale, adapter);
+  registerAdviceLocaleAdapter(adapter);
+}

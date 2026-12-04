@@ -1,9 +1,11 @@
+import { compileMedicationDateLexicon, type MedicationDateLexicon, type MedicationDateLexicalFeatures } from "../date-interpretation";
 import { baseLanguageTag, localizedConfig } from "../localization";
 import { inferMedicationLocale } from "../locale-detection";
 import { listMedicationInstructionActions } from "../instruction-action-terminology";
 import { listMedicationInstructionConcepts } from "../instruction-concept-terminology";
 import { getRelationLocaleSuggestionLexemes } from "../relation-terminology";
 import { LexToken } from "./token-types";
+import { applyEnglishLocaleLexicon } from "./locales/en";
 import {
   applyThaiLocaleLexicon,
   listThaiMedicationLocaleLexemes
@@ -17,16 +19,60 @@ export interface MedicationLocaleLexeme {
 export interface MedicationLexerLocalePack {
   locale: string;
   apply(tokens: readonly LexToken[], input: string): LexToken[];
+  /** Provider-owned canonical token completion retained by vocabulary replacements. */
+  completeTokens?(tokens: readonly LexToken[], input: string): LexToken[];
   listLexemes?(): MedicationLocaleLexeme[];
+  /** Canonical support heads that can join an adjacent medication method. */
+  joinedMethodAuxiliaries?: readonly string[];
+  /** Word boundaries require this pack before advice can select lexical heads. */
+  requiresWordSegmentation?: boolean;
+  defaultCalendars?: string[];
+  /** Declarative lexical slots for the existing structural date grammar.
+   * Omitting both date fields retains prior capabilities; explicit undefined clears them. */
+  dateLexicon?: MedicationDateLexicon;
+  /** Prepared once by registration, never compiled on a parse path. */
+  dateLexicalFeatures?: MedicationDateLexicalFeatures;
 }
 
 const LOCALE_PACKS = new Map<string, MedicationLexerLocalePack>();
+const JOINED_METHOD_LOCALES = new Map<string, Set<string>>();
 let localePackRevision = 0;
 
 export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePack): void {
   const locale = baseLanguageTag(pack.locale) ?? pack.locale.toLowerCase();
-  LOCALE_PACKS.set(locale, { ...pack, locale });
+  const previous = LOCALE_PACKS.get(locale);
+  const joinedMethodAuxiliaries = "joinedMethodAuxiliaries" in pack
+    ? pack.joinedMethodAuxiliaries : previous?.joinedMethodAuxiliaries;
+  // A saved pack can restore absent date fields explicitly; only omission inherits.
+  const retainDates = !("dateLexicon" in pack) && !("dateLexicalFeatures" in pack);
+  LOCALE_PACKS.set(locale, { ...pack, locale,
+    completeTokens: pack.completeTokens ?? previous?.completeTokens,
+    joinedMethodAuxiliaries,
+    requiresWordSegmentation: pack.requiresWordSegmentation ?? previous?.requiresWordSegmentation,
+    defaultCalendars: pack.defaultCalendars ?? previous?.defaultCalendars,
+    dateLexicon: pack.dateLexicon ?? (retainDates ? previous?.dateLexicon : undefined),
+    dateLexicalFeatures: pack.dateLexicon
+      ? compileMedicationDateLexicon(pack.dateLexicon)
+      : pack.dateLexicalFeatures ?? (retainDates ? previous?.dateLexicalFeatures : undefined)
+  });
+  if (joinedMethodAuxiliaries !== previous?.joinedMethodAuxiliaries) {
+    JOINED_METHOD_LOCALES.clear();
+    for (const [registeredLocale, registeredPack] of LOCALE_PACKS) {
+      for (const lead of registeredPack.joinedMethodAuxiliaries ?? []) {
+        let locales = JOINED_METHOD_LOCALES.get(lead);
+        if (!locales) {
+          locales = new Set();
+          JOINED_METHOD_LOCALES.set(lead, locales);
+        }
+        locales.add(registeredLocale);
+      }
+    }
+  }
   localePackRevision += 1;
+}
+
+export function getJoinedMedicationMethodLocales(lead: string): ReadonlySet<string> | undefined {
+  return JOINED_METHOD_LOCALES.get(lead);
 }
 
 export function medicationLexerLocalePackRevision(): number {
@@ -47,8 +93,11 @@ export function applyLocaleLexicon(
   locale?: string
 ): LexToken[] {
   const resolvedLocale = baseLanguageTag(locale) ?? inferMedicationLocale(input, "en");
-  const pack = getMedicationLexerLocalePack(resolvedLocale);
-  return pack ? pack.apply(tokens, input) : cloneAndReindex(tokens);
+  const pack = getMedicationLexerLocalePack(resolvedLocale) ?? getMedicationLexerLocalePack("en");
+  if (!pack) return cloneAndReindex(tokens);
+  const applied = pack.apply(tokens, input);
+  return pack.completeTokens && pack.completeTokens !== pack.apply
+    ? pack.completeTokens(applied, input) : applied;
 }
 
 /** Parser-owned locale lexemes for bounded autocomplete/discovery surfaces. */
@@ -80,7 +129,14 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
 }
 
 registerMedicationLexerLocalePack({
+  locale: "en", apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
+});
+
+registerMedicationLexerLocalePack({
   locale: "th",
+  joinedMethodAuxiliaries: ["use"],
+  requiresWordSegmentation: true,
+  defaultCalendars: ["buddhist", "gregory"],
   apply: applyThaiLocaleLexicon,
   listLexemes: () => listThaiMedicationLocaleLexemes("th")
 });

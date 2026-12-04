@@ -1,17 +1,24 @@
 import { LexKind, type LexToken } from "../lexer/token-types";
-import { AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, RouteCode } from "../types";
+import { AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirPrimitiveElement } from "../types";
 import { baseLanguageTag } from "../localization";
+import { buildTranslationPrimitiveElement } from "../fhir-translations";
+import { joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
+import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
 import {
   ACTION_SEQUENCE_MARKERS,
   ACTION_SEQUENCE_RELATION_SURFACES,
   BODY_SITE_EXTERNAL_LOCATIVE_PREFIXES,
   BODY_SITE_LOCATIVE_LEAD_TOKENS,
   listBodySiteRelationDefinitions,
+  localizeAdviceRelation,
   getAdviceRelationCanonicalSetByGrammarFeature
 } from "../relation-terminology";
 export { ACTION_SEQUENCE_MARKERS } from "../relation-terminology";
 import source from "./lexical-classes.json";
+import { objectEntries } from "../utils/object";
+import meaningVocabulary from "../lexer/meaning-terminology.json";
 
+type MaximumPeriodPreposition = { unitDenominator?: boolean; rolling?: boolean };
 type MealRelation = "before" | "after" | "with";
 type MealTimingByRelation = Map<MealRelation, Map<EventTiming, EventTiming>>;
 type BodySiteFeatureKind = "nominal" | "partitive" | "locative";
@@ -200,8 +207,7 @@ export const SITE_RELATIVE_MARKERS = (() => {
     for (const surface of [
       relation.canonical,
       ...relation.aliases,
-      relation.realization.en?.surface,
-      relation.realization.th?.surface
+      ...objectEntries(relation.realization).map(([, value]) => value?.surface)
     ]) {
       if (!surface) continue;
       markers.set(surface.toLowerCase(), { surface, relation: relation.canonical });
@@ -235,6 +241,7 @@ export const BODY_SITE_BARE_NOMINAL_PREFIXES = setOf(source.bodySiteBareNominalP
 export const BODY_SITE_BARE_NOMINAL_PREFIX_I18N = source.bodySiteBareNominalPrefixI18n as
   Record<string, Record<string, string>>;
 export const BODY_SITE_ATTRIBUTIVE_MODIFIERS = setOf(source.bodySiteAttributiveModifiers);
+export const BODY_SITE_POSTPOSITIVE_MODIFIERS = setOf(source.bodySitePostpositiveModifiers);
 export const BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N = source.bodySiteAttributiveModifierI18n as
   Record<string, Record<string, string>>;
 export const OTIC_SITE_WORDS = setOf(source.oticSiteWords);
@@ -256,6 +263,7 @@ export function methodAuxiliaryVerbsForLocale(locale: string): ReadonlySet<strin
 export const COORDINATED_NOUN_METHOD_VERBS = setOf(source.coordinatedNounMethodVerbs);
 export const METHOD_NOUN_LEFT_CONTEXT = stringSetMap(source.methodNounLeftContext);
 export const PRODUCT_EXTERNAL_MODIFIERS = setOf(source.productExternalModifiers);
+export const ROUTE_GOVERNORS = setOf(source.routeGovernors);
 export const ROUTE_SITE_PREPOSITIONS = setOf(source.routeSitePrepositions);
 export const SITE_DISPLAY_FILLERS = SITE_FILLERS;
 export const SITE_MULTIPLICITY_WORDS = setOf(["both", "each", "bilateral"]);
@@ -296,9 +304,22 @@ export const PRN_COMPACT_REASON_SEPARATORS = setOf(source.prnCompactReasonSepara
 export const SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR = routeCodeSet(source.siteRouteHintsAllowedInGrammar);
 export const PRODUCT_METHOD_REALIZATIONS = source.productMethodRealizations as
   Record<string, Partial<Record<string, Record<string, string>>>>;
-export function productMethodRealizations(verb: string, product: string): Record<string, string> | undefined {
+export function productMethodRealization(
+  verb: string, product: string
+): { text: string; textElement?: FhirPrimitiveElement } | undefined {
   const values = PRODUCT_METHOD_REALIZATIONS[verb]?.[product];
-  return values ? { ...values } : undefined;
+  const text = values?.en;
+  if (!text) return undefined;
+  const translations: Record<string, string> = {};
+  for (const locale of Object.keys(values)) {
+    const value = values[locale];
+    if (locale !== "en" && value) translations[locale] = value;
+  }
+  return {
+    text,
+    textElement: Object.keys(translations).length
+      ? buildTranslationPrimitiveElement(translations) : undefined
+  };
 }
 export const PRODUCT_FORM_MODIFIERS = setOf(source.productFormModifiers);
 export const PRODUCT_SOURCE_PREPOSITIONS = setOf(source.productSourcePrepositions);
@@ -315,12 +336,23 @@ export const DOSE_FRACTION_WORDS = new Map<string, number>(
 export const DOSE_FRACTION_DENOMINATOR_WORDS = new Map<string, number>(
   numberEntries(source.doseFractionDenominatorWords as Record<string, number>)
 );
+export const DOSE_DIVISION_HEADS = setOf(source.doseDivisionHeads);
+export const DOSE_DIVISION_CONNECTORS = setOf(source.doseDivisionConnectors);
+export const DOSE_DIVISION_MODIFIERS = setOf(source.doseDivisionModifiers);
+export const DOSE_DIVISION_PARTICIPLES = setOf(source.doseDivisionParticiples);
+export const DOSE_DIVISION_NOUNS = setOf(source.doseDivisionNouns);
 export const DOSE_ADDITIVE_QUANTITY_CONNECTORS = setOf(source.doseAdditiveQuantityConnectors);
 export const DOSE_FRACTION_ARTICLES = setOf(source.doseFractionArticles);
 export const DOSE_NUMBER_WORDS = new Map<string, number>(
   numberEntries(source.doseNumberWords as Record<string, number>)
 );
 export const DOSE_UNIT_CONNECTORS = setOf(source.doseUnitConnectors);
+/** Calendar dayparts are not elapsed periods for rolling medication limits. */
+export const DAYPART_INTERVAL_TOKENS = new Map<string, EventTiming>(
+  stringEntries(source.daypartIntervalTokens).map(([token, event]) => [token, EventTiming[event as keyof typeof EventTiming]])
+);
+/** Elapsed runtime introducers for the existing infusion construction. */
+export const INFUSION_DURATION_LEADS = new Map<string, { unheaded?: boolean }>(objectEntries(source.infusionDurationLeads));
 export const MILLION_DOSE_MULTIPLIER_TOKENS = setOf(source.millionDoseMultiplierTokens);
 export const SCHEDULE_UNIT_SEPARATOR_TOKENS = setOf(source.scheduleUnitSeparatorTokens);
 export const COMPACT_LIST_SEPARATORS = setOf(source.compactListSeparators);
@@ -335,9 +367,15 @@ export const MAXIMUM_COUNT_LEAD_TOKENS = setOf(source.maximumCountLeadTokens ?? 
 export const MAXIMUM_COUNT_LEAD_SEQUENCES = (source.maximumCountLeadSequences ?? [])
   .map((parts) => [...parts])
   .sort((left, right) => right.length - left.length);
+export const MAXIMUM_COUNT_LEAD_FIRST_TOKENS = new Set(
+  MAXIMUM_COUNT_LEAD_SEQUENCES.map((parts) => parts[0]).filter(Boolean)
+);
 export const OCCURRENCE_COUNT_WORDS = setOf(source.occurrenceCountWords ?? []);
 export const OCCURRENCE_COUNT_MODIFIERS = setOf(source.occurrenceCountModifiers);
-export const MAXIMUM_PERIOD_PREPOSITIONS = setOf(source.maximumPeriodPrepositions);
+export const MAXIMUM_PERIOD_PREPOSITIONS = new Map<string, MaximumPeriodPreposition>(
+  Object.keys(source.maximumPeriodPrepositions).map(key => [key,
+    (source.maximumPeriodPrepositions as Record<string, MaximumPeriodPreposition>)[key]])
+);
 export const MAXIMUM_PERIOD_MODIFIERS = setOf(source.maximumPeriodModifiers);
 export const OCCURRENCE_CAP_PERIOD_PHRASES = (source.occurrenceCapPeriodPhrases ?? [])
   .map((entry) => ({ parts: [...entry.parts], period: entry.period, periodUnit: entry.periodUnit }))
@@ -346,7 +384,9 @@ export const FREQUENCY_SIMPLE_WORDS_DATA = numberRecord(source.frequencySimpleWo
 export const FREQUENCY_NUMBER_WORDS_DATA = numberRecord(source.frequencyNumberWords);
 /** Coded course-end events remain advisory until an actual bound is known. */
 export const OPEN_ENDED_COURSE_END_CONDITIONS = source.openEndedCourseEndConditions;
+export const OPEN_ENDED_COURSE_END_LEADS = setOf(source.openEndedCourseEndLeads);
 /** Nominal quantifiers and event membership for typed medication-dose references. */
+export const DOSE_TARGET_NOMINAL_MODIFIERS = setOf(source.doseTargetNominalModifiers);
 export const DOSE_TARGET_SLOT_HEADS = setOf(source.doseTargetSlotHeads);
 export const DOSE_TARGET_QUANTIFIERS = new Map<string, "all" | "both">(
   Object.keys(source.doseTargetQuantifiers).map(key => [key,
@@ -357,6 +397,12 @@ export const DOSE_TARGET_DAYPART_CLOCK_RANGES = new Map<EventTiming, { startHour
   Object.keys(source.doseTargetDaypartClockRanges).map(key => [key as EventTiming,
     (source.doseTargetDaypartClockRanges as Record<string, { startHour: number; endHour: number }>)[key]])
 );
+/** Select an existing clock within a named daypart, including one crossing midnight. */
+export function clockHourInRange(hour: number, range: { startHour: number; endHour: number }): boolean {
+  return range.startHour <= range.endHour
+    ? hour >= range.startHour && hour < range.endHour
+    : hour >= range.startHour || hour < range.endHour;
+}
 /** Meridiem nominals select existing clock slots without asserting a meal time. */
 export const DOSE_TARGET_MERIDIEM_CLOCK_RANGES = new Map<string, { startHour: number; endHour: number }>(
   Object.keys(source.doseTargetMeridiemClockRanges).map(key => [key,
@@ -366,6 +412,8 @@ export const DOSE_TARGET_EVENT_MEMBERS = new Map<EventTiming, readonly EventTimi
   Object.keys(source.doseTargetEventMembers).map(key => [key as EventTiming,
     (source.doseTargetEventMembers as Record<string, EventTiming[]>)[key]])
 );
+export const CALENDAR_EXCLUSION_TOKENS = setOf(source.calendarExclusionTokens);
+export const CALENDAR_EXCLUSION_DAY_HEADS = setOf(source.calendarExclusionDayHeads);
 export const CALENDAR_UNIVERSAL_DAY_QUANTIFIERS = setOf(source.calendarUniversalDayQuantifiers);
 export const CALENDAR_COMPLEMENT_DAY_MODIFIERS = setOf(source.calendarComplementDayModifiers);
 export const CALENDAR_COMPLEMENT_DETERMINERS = setOf(source.calendarComplementDeterminers);
@@ -389,19 +437,27 @@ export const ANTE_MERIDIEM_TOKENS = setOf(source.anteMeridiemTokens);
 export const POST_MERIDIEM_TOKENS = setOf(source.postMeridiemTokens);
 export const MERIDIEM_TOKENS = setOf(source.meridiemTokens);
 export const LIST_SEPARATORS = setOf(source.listSeparators);
+/** Full clock lists share the existing spaced and compact list separators. */
+export function isClockListSeparator(value: string): boolean {
+  return LIST_SEPARATORS.has(value) || COMPACT_LIST_SEPARATORS.has(value);
+}
 
-const THAI_DAYPART_LIST_SEPARATORS = setOf(source.thaiDaypartListSeparators);
-/** Thai daypart daughters license their compact conjunction punctuation.
- * Numeric dose slots and non-Thai time ranges do not use this lexical sense.
- */
-export function isThaiDaypartListSeparator(
+const COMPACT_DAYPART_LIST_SEPARATORS = setOf(source.compactDaypartListSeparators);
+/** Both typed event daughters must carry their provider's punctuation license. */
+export function isCompactDaypartListSeparator(
   separator: LexToken | undefined, left: LexToken | undefined, right: LexToken | undefined
 ): boolean {
   return Boolean(separator && left && right &&
-    THAI_DAYPART_LIST_SEPARATORS.has(separator.canonical ?? separator.lower) &&
-    /[\u0E00-\u0E7F]/u.test(left.original) && /[\u0E00-\u0E7F]/u.test(right.original));
+    COMPACT_DAYPART_LIST_SEPARATORS.has(separator.canonical ?? separator.lower) &&
+    left.compactEventCoordination && right.compactEventCoordination);
 }
+/** Existing rate-head surfaces retain their registered action valence. */
+export const CLINICAL_RATE_ADMINISTRATION_HEADS = new Map(
+  stringEntries(source.clinicalRateAdministrationHeads)
+);
 export const MEDICATION_OBJECT_FILLERS = setOf(source.medicationObjectFillers);
+export const MEDICATION_OBJECT_MODIFIERS = setOf(source.medicationObjectModifiers);
+export const COURSE_CONTINUATION_MODIFIERS = setOf(source.courseContinuationModifiers);
 /** Typed resultative adjustment leads; the following cadence owns the new phase. */
 export const PHASE_ADJUSTMENT_LEAD_SEQUENCES =
   source.phaseAdjustmentLeadSequences.map(parts => [...parts]);
@@ -415,11 +471,42 @@ export const TIMING_ANAPHORA_PHRASES =
 export const CLOCK_LEAD_TOKENS = setOf(source.clockLeadTokens);
 export const EVENT_PREPOSITIONS = setOf(source.eventPrepositions);
 export const EVENT_ARTICLE_TOKENS = setOf(source.eventArticleTokens);
+export const INSTRUCTION_NOMINAL_ARTICLES = setOf(source.instructionNominalArticles);
 export const FIXED_EVENT_PHRASES = eventTimingMap(source.fixedEventPhrases);
 export const MEAL_RELATION_BY_TOKEN = new Map<string, MealRelation>(
   stringEntries(source.mealRelationTokens).map(([token, relation]) => [token, relation as MealRelation])
 );
 export const MEAL_TIMING_BY_RELATION = mealTimingByRelation(source.mealTimingByRelation);
+
+/** Realize the existing meal lexicon's instruction wording and translations.
+ * Typed qualification and offset scope remain with the HPSG construction. */
+export function mealInstructionWording(
+  events: readonly EventTiming[], sourceText: string
+): { text: string; i18n?: Record<string, string> } {
+  const i18n: Record<string, string> = {};
+  for (const provider of registeredInstructionActionLocaleAdapters()) {
+    const locale = provider.locale;
+    const descriptions: string[] = [];
+    for (const event of events) {
+      for (const [relation, values] of MEAL_TIMING_BY_RELATION) {
+        for (const [anchor, value] of values) {
+          if (value !== event) continue;
+          const kind = relation === "before" ? AdviceRelation.Before :
+            relation === "after" ? AdviceRelation.After : AdviceRelation.With;
+          descriptions.push(joinLocalizedTokens(locale, [
+            localizeAdviceRelation(kind, locale), localizedTimeArgument(anchor, locale)
+          ]));
+        }
+      }
+    }
+    if (descriptions.length) {
+      const defaultText = descriptions.join(", ");
+      i18n[locale] = provider.mealInstruction?.(events, defaultText) ?? defaultText;
+    }
+  }
+  return { text: i18n.en ?? sourceText, ...(Object.keys(i18n).length ? { i18n } : {}) };
+}
+
 export const SLEEP_EVENT_ALIASES = setOf(source.sleepEventAliases);
 export const WAKE_EVENT_ALIASES = setOf(source.wakeEventAliases);
 export const FOOD_EVENT_ALIASES = setOf(source.foodEventAliases);
@@ -428,7 +515,38 @@ export const DAY_RANGE_CONNECTORS = setOf(source.dayRangeConnectors);
 export const CALENDAR_MONTH_DAY_FRAMES = source.calendarMonthDayFrames;
 
 export const RANGE_CONNECTORS = setOf(source.rangeConnectors);
+export const RANGE_HEAD_CONNECTORS = new Map<string, string>(objectEntries(source.rangeHeadConnectors));
 export const DURATION_LEAD_TOKENS = getAdviceRelationCanonicalSetByGrammarFeature("durationLead");
+/** Temporal quantity governors bound their own nominal, independently of course admission. */
+export const DURATION_ARGUMENT_LEAD_TOKENS = getAdviceRelationCanonicalSetByGrammarFeature("includeDuration");
+
+/** Compact count-per-period notation, distinct from a compound dose unit.
+ * Canonical lexer aliases and the schedule rule use this same lexical fact. */
+export function compactFrequencyParts(surface: string): {
+  frequency: number; frequencyMax?: number; unitSurface: string;
+} | undefined {
+  const match = /^([0-9]+(?:\.[0-9]+)?)(?:[-–—]([0-9]+(?:\.[0-9]+)?))?x\/([^\s/]+)$/iu.exec(surface);
+  const unitSurface = match?.[3].toLowerCase();
+  return match && unitSurface && INTERVAL_UNIT_TOKENS_DATA.has(unitSurface) ? {
+    frequency: Number(match[1]),
+    ...(match[2] === undefined ? {} : { frequencyMax: Number(match[2]) }), unitSurface
+  } : undefined;
+}
+
+/** Complete compact interval token shared by grammar and timing preview.
+ * Consumers retain the existing unit admission and cadence normalization. */
+export function compactIntervalParts(surface: string): {
+  period: number;
+  periodMax?: number;
+  unitSurface: string;
+} | undefined {
+  const match = /^q([0-9]+(?:\.[0-9]+)?)(?:[-–—]([0-9]+(?:\.[0-9]+)?))?([a-z]+)$/iu.exec(surface);
+  return match ? {
+    period: Number(match[1]),
+    ...(match[2] === undefined ? {} : { periodMax: Number(match[2]) }),
+    unitSurface: match[3].toLowerCase()
+  } : undefined;
+}
 
 /** Shared source-lexical reading of an unspaced headed duration NP.
  * HPSG schedule and procedural action grammar consume the same daughter.
@@ -463,13 +581,25 @@ export const INSTRUCTION_START_WORDS = new Set([
   ...getAdviceRelationCanonicalSetByGrammarFeature("instructionStart")
 ]);
 export const POSITIVE_DIRECTIVE_MARKERS = setOf(source.positiveDirectiveMarkers);
-export const ACTION_DIRECTIVE_PREFIXES = source.actionDirectivePrefixes.map((prefix) => ({
+export const ACTION_DIRECTIVE_SUBJECTS = setOf(source.actionDirectiveSubjects);
+const actionDirectivePrefixes = source.actionDirectivePrefixes.map((prefix) => ({
   parts: prefix.parts as readonly string[],
   polarity: prefix.polarity as AdvicePolarity | undefined,
   modality: prefix.modality as AdviceModality | undefined,
-  complement: prefix.complement as "contact-clause" | undefined
+  force: prefix.force as AdviceForce | undefined,
+  requiresDirectiveBoundary: prefix.requiresDirectiveBoundary === true,
+  requiresCoordination: prefix.requiresCoordination === true,
+  complement: prefix.complement as "activity" | "contact-clause" | undefined
 }));
-export const ACTION_COORDINATION_CONNECTORS = setOf(source.actionCoordinationConnectors);
+export const ACTION_DIRECTIVE_PREFIXES = actionDirectivePrefixes.filter(prefix => !prefix.requiresCoordination);
+/** Additional negative prefixes are licensed only after an existing coordination connector. */
+export const ACTION_COORDINATED_DIRECTIVE_PREFIXES = actionDirectivePrefixes;
+export const NEGATIVE_ACTION_DIRECTIVE_LEADS = new Set(ACTION_DIRECTIVE_PREFIXES
+  .filter(prefix => prefix.polarity === AdvicePolarity.Negate && prefix.complement !== "activity")
+  .map(prefix => prefix.parts[0]));
+export const ACTION_COORDINATION_CONNECTORS = setOf([
+  ...source.actionCoordinationConnectors, ...Object.keys(source.actionCoordinationConnectorAliases)
+]);
 /** Closed-class contrast that connects two instructions, not a new action. */
 export const ACTION_DISCOURSE_CONNECTORS = setOf(source.actionDiscourseConnectors);
 /** Compositional phrasal sequencers; single-token THEN remains the relation lexicon's authority. */
@@ -522,6 +652,19 @@ export const CYCLE_COUNT_HEADS = setOf(source.cycleCountHeads);
 
 /** Cheap source-lexical gate for typed treatment-relative phase onsets. */
 export const TREATMENT_PERIOD_START_LEADS = setOf(source.treatmentPeriodStartLeads);
+export const RELATIVE_TIME_END_LEADS = setOf(source.relativeTimeEndLeads);
+export const NEXT_DAY_MODIFIERS = setOf(source.nextDayModifiers);
+export const NEXT_DAY_HEADS = setOf(source.nextDayHeads);
+export const NEXT_DAY_PREPOSITIONS = setOf(source.nextDayPrepositions);
+export const NEXT_DAY_START_LEADS = setOf(source.nextDayStartLeads);
+/** Typed derivation identity shared by lexical timing and phase composition. */
+export const NEXT_DAY_SCHEDULE_RULE = "hpsg.lex.schedule.nextDay";
+export const NEXT_DAY_ONSET_RULE = "hpsg.lex.schedule.nextDay.onset";
+export const PAIRED_REPEATED_DURATION_RULE = "hpsg.lex.schedule.duration.pairedRepeated";
+export function isNextDayScheduleRule(rule: string): boolean {
+  return rule === NEXT_DAY_SCHEDULE_RULE || rule === NEXT_DAY_ONSET_RULE;
+}
+export const FIXED_CLOCK_DAYPART_QUALIFICATION_RULE = "hpsg.cx.schedule.fixed-clock-daypart-qualification";
 export const ACTION_COORDINATION_CONNECTOR_I18N = source.actionCoordinationConnectorI18n as
   Record<string, Record<string, string>>;
 /** Disjunction is alternative administration, never conjunctive dose sharing.
@@ -537,13 +680,17 @@ function coordinationSurfaceSet(canonical: string, defaults: readonly string[]):
         result.add(localized[locale]);
     }
   }
+  for (const alias in source.actionCoordinationConnectorAliases) {
+    if (source.actionCoordinationConnectorAliases[alias as keyof typeof source.actionCoordinationConnectorAliases] === canonical)
+      result.add(alias);
+  }
   return result;
 }
 const CONJUNCTIVE_COORDINATION_SURFACES = coordinationSurfaceSet("and", ["and"]);
 const DISJUNCTIVE_COORDINATION_SURFACES = coordinationSurfaceSet("or", ["or", "and/or"]);
 export function coordinationConnectorKind(surface: string):
   "conjunction" | "disjunction" | "unknown" {
-  const normalized = surface.trim().replace(/^[,;]+|[,;]+$/gu, "").trim().toLowerCase();
+  const normalized = surface.trim().replace(/^[,;]+|[,;]+$/gu, "").trim().replace(/\s+/gu, " ").toLowerCase();
   if (DISJUNCTIVE_COORDINATION_SURFACES.has(normalized)) return "disjunction";
   if (CONJUNCTIVE_COORDINATION_SURFACES.has(normalized)) return "conjunction";
   return "unknown";
@@ -617,31 +764,13 @@ export const CLAUSE_LEAD_WORDS = setOf(source.clauseLeadWords);
 export const LATERAL_MODIFIER_WORDS = setOf(source.lateralModifierWords);
 
 /** Explicit temporal construction vocabulary; no medication or specialty-specific dispatch. */
-export const CYCLE_WORDS = {
-  name: String.raw`(?:menstrual\s+)?cycle\b`,
-  dayLead: String.raw`(?:\bon\s+days?\s+|\bdays?\s+|\bD(?=\d)|วันที่ของรอบ\s*)`,
-  dayPart: String.raw`\d{1,3}(?:\s*[-–]\s*\d{1,3})?`,
-  listSeparator: String.raw`\s*(?:,\s*(?:and\s+|และ\s*)?|and\s+|และ\s*)`,
-  periodLead: String.raw`(?:each\s+|every\s+|q\s*|ทุก\s*)`,
-  periodUnit: String.raw`(?:days?\b|d\b|วัน)`,
-  startLead: String.raw`(?:starting(?:\s+on)?|from|เริ่ม(?:วันที่)?|ตั้งแต่วันที่)`,
-  repeatCount: String.raw`(?:for\s+|x\s*|จำนวน\s*)(\d{1,3})\s*(?:cycles?\b|รอบ)`
-};
 
 /** Declarative surface vocabulary for calendar-date relations for typed calendar constituents. */
-export const TEMPORAL_DATE_RELATION_SOURCES = {
-  startInclusive: String.raw`(?:\bfrom\b\s+|\bsince\b\s+|\bas\s+(?:of|from)\b\s+|\beffective(?:\s+(?:from|as\s+of))?\b\s+|\b(?:starting|beginning|commencing|commence)(?:\s+(?:on|from))?\b\s+|(?:มี\s*ผล\s*ตั้งแต่|ตั้งแต่|นับ\s*(?:ตั้งแต่|จาก|แต่)|เริ่ม(?:\s*(?:ตั้งแต่|ใช้))?)(?:\s*วัน(?:ที่)?)?\s*)`,
-  startExclusive: String.raw`(?:\bafter\b\s+|หลัง(?:\s*จาก)?(?:\s*วัน(?:ที่)?)?\s*)`,
-  endInclusive: String.raw`(?:\b(?:until|through|till)\b\s+|(?:จน\s*)?ถึง(?:\s*วัน(?:ที่)?)?\s*)`,
-  endExclusive: String.raw`(?:\bbefore\b\s+|\bprior(?:\s+to)?\b\s+|ก่อน(?:\s*ถึง)?(?:\s*วัน(?:ที่)?)?\s*)`
-} as const;
+export const TEMPORAL_DATE_RELATION_SOURCES = source.temporalDateRelations;
 
-export const TEMPORAL_RELATION_LEAD_WORDS = new Set([
-  'from','since','as','effective','starting','beginning','commencing','commence','after','before','prior','until','through','till',
-  'ตั้งแต่','นับ','นับตั้งแต่','นับจาก','เริ่ม','มี','หลัง','ก่อน','ถึง','จน','จนถึง'
-]);
+export const TEMPORAL_RELATION_LEAD_WORDS = setOf(source.temporalRelationLeadWords);
 
-export const OPEN_ENDED_WORDS = new Set(['onward','onwards','forward','forwards','ต่อไป']);
+export const OPEN_ENDED_MARKERS = source.openEndedMarkers as readonly { parts: readonly string[]; requiresStartRelation?: boolean; excludedPredecessors?: readonly string[] }[];
 
 const COURSE_CONTINUATION_DURATION_HEADS = setOf(source.courseContinuationDurationHeads);
 
@@ -676,3 +805,360 @@ export function courseContinuationDurationAt(
   return value !== undefined && Number.isFinite(value) && value > 0 && unit
     ? { end: cursor + 2, value, unit } : undefined;
 }
+
+/** One range daughter shared by ordinary doses and dimensional quantities. */
+export function doseRangeNumberAt(
+  tokens: readonly LexToken[], start: number, limit: number, allowMillion = true,
+  wordValue?: (token: LexToken) => number | undefined
+) {
+  const token = tokens[start];
+  if (!token || start >= limit) return undefined;
+  let low: number, high: number, numericIndex: number;
+  let lowerHasMultiplier = false;
+  if (token.kind === LexKind.NumberRange && token.low !== undefined && token.high !== undefined) {
+    low = token.low;
+    high = token.high;
+    numericIndex = start;
+  } else {
+    const pairedConnector = token.kind === LexKind.Number
+      ? undefined : RANGE_HEAD_CONNECTORS.get(token.canonical ?? token.lower);
+    const lowIndex = pairedConnector ? start + 1 : start;
+    const lowToken = tokens[lowIndex];
+    const lowValue = lowToken?.kind === LexKind.Number ? lowToken.value
+      : lowToken && (wordValue ? wordValue(lowToken) : DOSE_NUMBER_WORDS.get(lowToken.canonical ?? lowToken.lower) ??
+          DOSE_FRACTION_WORDS.get(lowToken.canonical ?? lowToken.lower));
+    if (lowIndex >= limit || lowValue === undefined) return undefined;
+    const lowerNumber = additiveDoseNumberAt(tokens, lowIndex, limit, lowValue, allowMillion) ??
+      fractionalDoseNumberAt(tokens, lowIndex, limit, lowValue, allowMillion) ??
+      (allowMillion ? millionDoseNumberAt(tokens, lowIndex, limit, lowValue) : undefined);
+    const connectorIndex = (lowerNumber?.numericIndex ?? lowIndex) + 1;
+    const connector = tokens[connectorIndex];
+    if (connectorIndex + 1 >= limit || !connector || (pairedConnector
+        ? (connector.canonical ?? connector.lower) !== pairedConnector
+        : !RANGE_CONNECTORS.has(connector.canonical ?? connector.lower))) return undefined;
+    const highToken = tokens[connectorIndex + 1];
+    const highValue = highToken?.kind === LexKind.Number ? highToken.value
+      : highToken && (wordValue ? wordValue(highToken) : DOSE_NUMBER_WORDS.get(highToken.canonical ?? highToken.lower) ??
+          DOSE_FRACTION_WORDS.get(highToken.canonical ?? highToken.lower));
+    if (highValue === undefined) return undefined;
+    const highIndex = connectorIndex + 1;
+    // The same complete fractional daughter owns either endpoint. Leave the
+    // final multiplier for the shared-range scope below.
+    const upperNumber = additiveDoseNumberAt(tokens, highIndex, limit, highValue, false) ??
+      fractionalDoseNumberAt(tokens, highIndex, limit, highValue, false);
+    low = lowerNumber?.value ?? lowValue;
+    const lowerEnd = lowerNumber && tokens[lowerNumber.numericIndex];
+    lowerHasMultiplier = Boolean(allowMillion && lowerEnd &&
+      MILLION_DOSE_MULTIPLIER_TOKENS.has(lowerEnd.canonical ?? lowerEnd.lower));
+    high = upperNumber?.value ?? highValue;
+    numericIndex = upperNumber?.numericIndex ?? highIndex;
+  }
+  const multiplier = allowMillion ? millionDoseNumberAt(tokens, numericIndex, limit, high) : undefined;
+  if (multiplier) {
+    // Share the multiplier only while preserving ordered bounds. A larger
+    // authored lower endpoint already has its full magnitude.
+    if (!lowerHasMultiplier && low <= high) low *= 1_000_000;
+    high = multiplier.value;
+    numericIndex = multiplier.numericIndex;
+  }
+  if (high < low) return undefined;
+  return { range: { low, high }, numericIndex };
+}
+
+/** Authored comparative dose NPs. Only complete number+medication-unit
+ * constituents are licensed; "about 3 weeks" stays temporal, and no
+ * second text-level dose parser runs after HPSG.
+ */
+type DoseComparator = "<" | "<=" | ">" | ">=" | "~";
+export const DOSE_COMPARATOR_PREFIXES = new Map<string, Array<{
+  words: readonly string[];
+  comparator: DoseComparator;
+}>>();
+for (const comparator of Object.keys(source.doseComparatorWordings) as DoseComparator[]) {
+  for (const words of source.doseComparatorWordings[comparator]) {
+    const candidates = DOSE_COMPARATOR_PREFIXES.get(words[0]) ?? [];
+    candidates.push({ words, comparator });
+    DOSE_COMPARATOR_PREFIXES.set(words[0], candidates);
+  }
+}
+export const DOSE_COMPARATOR_SYMBOLS =
+  source.doseComparatorSymbols as Record<string, DoseComparator>;
+
+/** Shared WHOLE + connector + optional article + fraction head. The
+ * caller still owns its medication unit; this cannot swallow two independently
+ * unit-bearing coordinated doses. Returns the last number token it owns. */
+export function additiveDoseNumberAt(
+  tokens: readonly LexToken[], start: number, limit: number, whole: number, allowMillion = true
+): { value: number; numericIndex: number } | undefined {
+  const connector = start + 1 < limit ? tokens[start + 1] : undefined;
+  if (!Number.isInteger(whole) || whole <= 0 || !connector ||
+      !DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(connector.canonical ?? connector.lower)) return undefined;
+  let cursor = start + 2;
+  const article = cursor < limit ? tokens[cursor] : undefined;
+  if (article && DOSE_FRACTION_ARTICLES.has(article.canonical ?? article.lower)) cursor++;
+  const token = cursor < limit ? tokens[cursor] : undefined;
+  if (!token) return undefined;
+  const word = token.canonical ?? token.lower;
+  let fraction = DOSE_FRACTION_WORDS.get(word);
+  const numeric = token.kind === LexKind.Number ? token.value : DOSE_NUMBER_WORDS.get(word);
+  if (fraction === undefined && numeric !== undefined) {
+    if (numeric > 0 && numeric < 1) fraction = numeric;
+    else {
+      const denominator = cursor + 1 < limit ? tokens[cursor + 1] : undefined;
+      const factor = denominator && DOSE_FRACTION_DENOMINATOR_WORDS.get(
+        denominator.canonical ?? denominator.lower);
+      if (factor !== undefined) { fraction = numeric * factor; cursor++; }
+    }
+  }
+  if (fraction === undefined || fraction <= 0 || fraction >= 1) return undefined;
+  const amount = whole + fraction;
+  // Both plain and comparator-qualified mixed numbers can be scaled:
+  // 'two and a half million units' is 2,500,000 units, not 0.5 or 2.5.
+  return (allowMillion ? millionDoseNumberAt(tokens, cursor, limit, amount) : undefined) ??
+    { value: amount, numericIndex: cursor };
+}
+
+/** A million is a numeric multiplier, never a medication unit.
+ * Shared by exact/comparative scalar and dimensional quantities. Source
+ * position advances past a separately spelled multiplier only when present. */
+export function millionDoseNumberAt(
+  tokens: readonly LexToken[], start: number, limit: number, value: number
+): { value: number; numericIndex: number } | undefined {
+  let index = start + 1;
+  let next = index < limit ? tokens[index] : undefined;
+  // Fractional multipliers share the quantity's optional partitive/article:
+  // "half a million" and "three quarters of a million" own the same scale.
+  if (value > 0 && value < 1) {
+    for (let count = 0; count < 2 && next &&
+        DOSE_UNIT_CONNECTORS.has(next.canonical ?? next.lower); count++)
+      next = ++index < limit ? tokens[index] : undefined;
+  }
+  // Most doses have no multiplier. Avoid allocating a placeholder result
+  // for every routine '1 tab' token on the phone parsing hot path.
+  return next && MILLION_DOSE_MULTIPLIER_TOKENS.has(next.canonical ?? next.lower)
+    ? { value: value * 1_000_000, numericIndex: index }
+    : undefined;
+}
+
+/** Numeric source token with an attached unit, e.g. 0.1mcg/kg.
+ * A prefix comparator is optional and remains owned by its outer lexeme.
+ * This is a bounded token form, never a second whole-SIG parser. */
+export function attachedNumberUnitAt(lower: string):
+  { value: number; rawUnit: string } | undefined {
+  if (!/^(?:\d|\.)/u.test(lower)) return undefined;
+  const matched = lower.match(/^((?:\d+(?:\.\d+)?|\.\d+))([a-zμµ]+(?:\/(?:\d*\.\d+[a-z]*|[a-z0-9]+))*)$/u);
+  return matched ? { value: Number(matched[1]), rawUnit: matched[2] } : undefined;
+}
+
+/** A compact million suffix shares the attached-numeral decimal shape.
+ * The leading decimal point is numeric evidence, never punctuation. */
+export function compactMillionDoseNumber(lower: string): number | undefined {
+  const match = /^((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))m$/u.exec(lower);
+  return match ? Number(match[1]) * 1_000_000 : undefined;
+}
+
+/** A denominator word belongs to the numeric head before its unit connector. */
+export function fractionalDoseNumberAt(
+  tokens: readonly LexToken[], start: number, limit: number, value: number, allowMillion = true
+): { value: number; numericIndex: number } | undefined {
+  const denominator = start + 1 < limit ? tokens[start + 1] : undefined;
+  const fraction = denominator && DOSE_FRACTION_DENOMINATOR_WORDS.get(
+    denominator.canonical ?? denominator.lower);
+  if (fraction === undefined) return undefined;
+  const amount = value * fraction, numericIndex = start + 1;
+  return (allowMillion ? millionDoseNumberAt(tokens, numericIndex, limit, amount) : undefined) ??
+    { value: amount, numericIndex };
+}
+
+/** One bounded quantity-prefix lexeme shared by scalar and dimensional
+ * rules. It identifies source tokens; it does not assign a unit or dose.
+ * Duration daughters disable medication scaling so m remains their unit. */
+/** Select the registered comparison prefix before its complete numeric daughter. */
+export function doseComparatorPrefixAt(
+  tokens: readonly LexToken[], start: number, limit: number, lower: string
+): { comparator: "<" | "<=" | ">" | ">=" | "~"; numericIndex: number } | undefined {
+  let comparator = DOSE_COMPARATOR_SYMBOLS[lower];
+  let prefixLength = comparator ? 1 : 0;
+  if (!comparator) for (const candidate of DOSE_COMPARATOR_PREFIXES.get(lower) ?? []) {
+    if (candidate.words.length <= prefixLength || start + candidate.words.length >= limit) continue;
+    if (candidate.words.every((part, index) => {
+      const token = tokens[start + index];
+      return token && (token.canonical ?? token.lower) === part;
+    })) {
+      comparator = candidate.comparator;
+      prefixLength = candidate.words.length;
+    }
+  }
+  if (!comparator) return undefined;
+  let numericIndex = start + prefixLength;
+  // A dotted approximation is one lexical qualifier (e.g. "approx. 5 mg").
+  if (comparator === "~" && tokens[numericIndex]?.kind === LexKind.Separator &&
+      tokens[numericIndex].original === ".") numericIndex++;
+  return numericIndex < limit ? { comparator, numericIndex } : undefined;
+}
+
+export function doseComparatorNumberAt(
+  tokens: readonly LexToken[], start: number, limit: number, lower: string, allowMillion = true
+): { comparator: "<" | "<=" | ">" | ">=" | "~";
+  value: number; numericIndex: number; rawUnit?: string } | undefined {
+  if (!DOSE_COMPARATOR_PREFIXES.has(lower) &&
+      !DOSE_COMPARATOR_SYMBOLS[lower] && !/^[~≈<>≥≤]/u.test(lower)) return undefined;
+  const glued = lower.match(/^(~|≈|>=|≥|<=|≤|>|<)((?:\d+\/\d+|\d+(?:\.\d+)?|\.\d+))([a-zμµ]+(?:\/(?:\d*\.\d+[a-z]*|[a-z0-9]+))*)?$/u);
+  if (glued) {
+    const slash = glued[2].indexOf("/");
+    const value = slash < 0 ? Number(glued[2]) :
+      Number(glued[2].slice(0, slash)) / Number(glued[2].slice(slash + 1));
+    // Never turn '≤1/0' into an infinite dose or numeric advice.
+    if (!Number.isFinite(value)) return undefined;
+    const compactMillion = allowMillion && glued[3] === "m";
+    const million = compactMillion
+      ? { value: value * 1_000_000, numericIndex: start }
+      : glued[3] || !allowMillion ? undefined : millionDoseNumberAt(tokens, start, limit, value);
+    const mixed = !glued[3] && !million
+      ? additiveDoseNumberAt(tokens, start, limit, value, allowMillion) : undefined;
+    const fraction = !glued[3] && !million && !mixed
+      ? fractionalDoseNumberAt(tokens, start, limit, value, allowMillion) : undefined;
+    return { comparator: DOSE_COMPARATOR_SYMBOLS[glued[1]],
+      value: million?.value ?? mixed?.value ?? fraction?.value ?? value,
+      numericIndex: million?.numericIndex ?? mixed?.numericIndex ?? fraction?.numericIndex ?? start,
+      ...(glued[3] && !compactMillion ? { rawUnit: glued[3] } : {}) };
+  }
+  const prefix = doseComparatorPrefixAt(tokens, start, limit, lower);
+  if (!prefix) return undefined;
+  const { comparator, numericIndex } = prefix;
+  const token = numericIndex < limit ? tokens[numericIndex] : undefined;
+  if (!token) return undefined;
+  const word = token.canonical ?? token.lower;
+  const attached = token.kind !== LexKind.Number ? attachedNumberUnitAt(word) : undefined;
+  let value = token.kind === LexKind.Number ? token.value :
+    attached?.value ?? DOSE_NUMBER_WORDS.get(word) ?? DOSE_FRACTION_WORDS.get(word);
+  const embeddedMillion = allowMillion ? compactMillionDoseNumber(word) : undefined;
+  // The million suffix belongs to the numeric head, not the unit slot.
+  if (embeddedMillion !== undefined) return { comparator, value: embeddedMillion, numericIndex };
+  if (value === undefined) return undefined;
+  if (attached) return { comparator, value, numericIndex, rawUnit: attached.rawUnit };
+  const million = allowMillion ? millionDoseNumberAt(tokens, numericIndex, limit, value) : undefined;
+  if (million) return { comparator, ...million };
+  const mixed = additiveDoseNumberAt(tokens, numericIndex, limit, value, allowMillion);
+  if (mixed) return { comparator, ...mixed };
+  // The existing fraction vocabulary also licenses "a quarter" or
+  // "two thirds". Keep those tokens within the qualified quantity head.
+  const fraction = fractionalDoseNumberAt(tokens, numericIndex, limit, value, allowMillion);
+  return { comparator, ...(fraction ?? { value, numericIndex }) };
+}
+
+// Lexical spelling changes create new tokens; consumed instances are immutable.
+const normalizedTokenLowerCache = new WeakMap<LexToken, string>();
+
+export function normalizeTokenLower(token: LexToken): string {
+  const cached = normalizedTokenLowerCache.get(token);
+  if (cached !== undefined) return cached;
+  const lower = (token.canonical ?? token.lower).replace(/[{};]/g, "");
+  let start = 0, end = lower.length;
+  while (lower.charCodeAt(start) === 46) start++;
+  while (end > start && lower.charCodeAt(end - 1) === 46) end--;
+  const normalized = start === 0 && end === lower.length ? lower : lower.slice(start, end);
+  normalizedTokenLowerCache.set(token, normalized);
+  return normalized;
+}
+
+function pad2(value: number): string {
+  return value < 10 ? `0${value}` : String(value);
+}
+
+export function parseClockToken<T extends LexToken>(
+  token: T | undefined,
+  meridiemToken?: T | undefined
+): { value: string; tokens: T[] } | undefined {
+  if (!token) {
+    return undefined;
+  }
+  let lower = normalizeTokenLower(token);
+  if (lower.startsWith("@")) {
+    lower = lower.slice(1);
+  }
+  if (token.derived && token.sourceText?.includes("/") && /^[0-9]+(?:\.[0-9]+)?$/.test(lower)) {
+    return undefined;
+  }
+  const meridiem = meridiemToken ? normalizeTokenLower(meridiemToken) : undefined;
+  let hour: number;
+  let minute = 0;
+  // Compact meridiem recognition belongs to the registered lexer provider.
+  // This reader converts only the provider's canonical clock representation.
+  const compactMeridiem = token.canonical
+    ? lower.match(/^([0-9]{1,2})(?:[:.]([0-9]{2}))?\s*(am|pm)$/) : undefined;
+  if (compactMeridiem) {
+    hour = parseInt(compactMeridiem[1], 10);
+    minute = compactMeridiem[2] === undefined ? 0 : parseInt(compactMeridiem[2], 10);
+    if (hour < 1 || hour > 12 || minute > 59) {
+      return undefined;
+    }
+    if (POST_MERIDIEM_TOKENS.has(compactMeridiem[3]) && hour !== 12) {
+      hour += 12;
+    }
+    if (ANTE_MERIDIEM_TOKENS.has(compactMeridiem[3]) && hour === 12) {
+      hour = 0;
+    }
+    return {
+      value: `${pad2(hour)}:${pad2(minute)}:00`,
+      tokens: [token]
+    };
+  }
+  const clock = lower.match(/^([0-9]{1,2})[:.]([0-9]{2})$/);
+  if (clock) {
+    hour = parseInt(clock[1], 10);
+    minute = parseInt(clock[2], 10);
+  } else if (/^[0-9]{1,2}$/.test(lower) && meridiem && MERIDIEM_TOKENS.has(meridiem)) {
+    hour = parseInt(lower, 10);
+  } else {
+    return undefined;
+  }
+  if (!Number.isFinite(hour) || !Number.isFinite(minute) || minute < 0 || minute > 59) {
+    return undefined;
+  }
+  if (meridiem && MERIDIEM_TOKENS.has(meridiem)) {
+    if (hour < 1 || hour > 12) {
+      return undefined;
+    }
+    if (POST_MERIDIEM_TOKENS.has(meridiem) && hour !== 12) {
+      hour += 12;
+    }
+    if (ANTE_MERIDIEM_TOKENS.has(meridiem) && hour === 12) {
+      hour = 0;
+    }
+    return {
+      value: `${pad2(hour)}:${pad2(minute)}:00`,
+      tokens: [token, meridiemToken as T]
+    };
+  }
+  if (hour < 0 || hour > 23) {
+    return undefined;
+  }
+  return {
+    value: `${pad2(hour)}:${pad2(minute)}:00`,
+    tokens: [token]
+  };
+}
+
+/** The existing clock grammar together with its registered unit suffix. */
+export function parseClockAt<T extends LexToken>(
+  tokens: readonly T[], start: number, limit = tokens.length, consumed?: ReadonlySet<number>
+): { value: string; tokens: T[] } | undefined {
+  if (start >= limit) return undefined;
+  const clock = parseClockToken(tokens[start], start + 1 < limit ? tokens[start + 1] : undefined);
+  if (!clock) return undefined;
+  const cursor = start + clock.tokens.length;
+  for (const suffix of source.clockSuffixSequences) {
+    if (cursor + suffix.length > limit || !suffix.every((part, index) =>
+      !consumed?.has(tokens[cursor + index].index) &&
+      (tokens[cursor + index].original.toLowerCase() === part ||
+       normalizeTokenLower(tokens[cursor + index]) === part))) continue;
+    for (let index = cursor; index < cursor + suffix.length; index++) clock.tokens.push(tokens[index]);
+    break;
+  }
+  return clock;
+}
+
+export const BODY_SITE_SPATIAL_HEADS = setOf(source.bodySiteSpatialHeads);
+export const BODY_SITE_PARTITIVE_HEAD_LEMMAS: Readonly<Record<string, string>> = source.bodySitePartitiveHeadLemmas;
+export const BODY_SITE_ATTRIBUTIVE_LATERALITY = new Map<string, string>(objectEntries(source.bodySiteAttributiveLaterality));

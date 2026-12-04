@@ -10,8 +10,16 @@ import {
   RouteCode
 } from "../types";
 import { clonePrimitiveElement } from "../fhir-translations";
+import { getJoinedMedicationMethodLocales } from "../lexer/locale";
+import { type LexToken } from "../lexer/token-types";
+import { baseLanguageTag } from "../localization";
+import { inferMedicationLocale } from "../locale-detection";
+import lexicalSource from "./lexical-classes.json";
 
 export type MethodAction = string;
+
+const PRODUCT_METHOD_REALIZATIONS = lexicalSource.productMethodRealizations as
+  Record<string, Partial<Record<string, Record<string, string>>>>;
 
 function cloneMethodCoding(coding: FhirCoding | undefined): FhirCoding | undefined {
   if (!coding?.code) return undefined;
@@ -63,6 +71,30 @@ export function resolveMedicationAdministrationMethod(
 ): MedicationInstructionActionDefinition | undefined {
   const definition = resolveMedicationInstructionAction(surface, options);
   return definition?.administrationMethod?.code ? definition : undefined;
+}
+
+/** A licensed support head and method retain one complete source constituent. */
+export function resolveCompoundMedicationMethod(
+  lead: LexToken, following: LexToken | undefined, options?: ParseOptions,
+  productComplement = false
+): MedicationInstructionActionDefinition | undefined {
+  if (!following) return undefined;
+  const leadSurface = lead.canonical ?? lead.lower;
+  const followingSurface = following.canonical ?? following.lower;
+  // A negative directive selects the complete registered product method as
+  // its complement. The positive chart keeps its existing product constituent.
+  const product = productComplement && PRODUCT_METHOD_REALIZATIONS[leadSurface]?.[followingSurface] &&
+    resolveMedicationAdministrationMethod(leadSurface, options)?.supportVerb;
+  if (!product) {
+    if (lead.sourceEnd !== following.sourceStart) return undefined;
+    const locales = getJoinedMedicationMethodLocales(leadSurface);
+    if (!locales) return undefined;
+    const locale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(lead.original, "en");
+    if (!locales.has(locale)) return undefined;
+  }
+  const method = resolveMedicationAdministrationMethod(followingSurface, options);
+  if (method?.supportVerb || (method?.procedural && !method.primaryAdministrationHead)) return undefined;
+  return method;
 }
 
 export function isMedicationAdministrationMethod(

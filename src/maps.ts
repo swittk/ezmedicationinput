@@ -1,7 +1,11 @@
+import lexicalVocabulary from "./hpsg/lexical-classes.json";
 import {
   BodySiteDefinition,
   EventTiming,
   FhirDayOfWeek,
+  type FhirCoding,
+  type FhirR6Coding,
+  type FhirR6Quantity,
   FhirPeriodUnit,
   PrnReasonDefinition,
   RouteCode,
@@ -14,7 +18,8 @@ import {
   SNOMED_CT_LEFT_QUALIFIER_DISPLAY,
   SNOMED_CT_RIGHT_QUALIFIER_CODE,
   SNOMED_CT_RIGHT_QUALIFIER_DISPLAY,
-  SNOMED_SYSTEM
+  SNOMED_SYSTEM,
+  codingSystemWithSnomedDefault
 } from "./snomed";
 import { buildSnomedBodySiteLateralityPostcoordinationCode } from "./snomed-postcoordination";
 import {
@@ -31,29 +36,6 @@ type RouteSnomedEntry = [
   RouteCode,
   { code: SNOMEDCTRouteCodes; display: string }
 ];
-
-const ROUTE_TEXT_OVERRIDES: Partial<Record<RouteCode, string>> = {
-  [RouteCode["Oral route"]]: "by mouth",
-  [RouteCode["Sublingual route"]]: "sublingual",
-  [RouteCode["Buccal route"]]: "buccal",
-  [RouteCode["Respiratory tract route (qualifier value)"]]: "inhalation",
-  [RouteCode["Nasal route"]]: "intranasal",
-  [RouteCode["Topical route"]]: "topical",
-  [RouteCode["Transdermal route"]]: "transdermal",
-  [RouteCode["Subcutaneous route"]]: "subcutaneous",
-  [RouteCode["Intramuscular route"]]: "intramuscular",
-  [RouteCode["Intravenous route"]]: "intravenous",
-  [RouteCode["Per rectum"]]: "rectal",
-  [RouteCode["Per vagina"]]: "vaginal",
-  [RouteCode["Ophthalmic route"]]: "ophthalmic",
-  [RouteCode["Intravitreal route (qualifier value)"]]: "intravitreal"
-};
-
-function defaultRouteText(display: string): string {
-  const cleaned = display.replace(/\s*\(qualifier value\)/gi, "");
-  const withoutSuffix = cleaned.replace(/\b(route|use)\b/gi, "");
-  return withoutSuffix.replace(/\s+/g, " ").trim().toLowerCase();
-}
 
 const ROUTE_SNOMED_ENTRIES: RouteSnomedEntry[] = objectEntries(
   SNOMEDCTRouteCodes
@@ -74,20 +56,26 @@ export const ROUTE_SNOMED = objectFromEntries(
   ROUTE_SNOMED_ENTRIES
 ) as Record<RouteCode, { code: SNOMEDCTRouteCodes; display: string }>;
 
-export const ROUTE_TEXT = objectFromEntries(
-  ROUTE_SNOMED_ENTRIES.map(([routeCode, meta]) => [
-    routeCode,
-    ROUTE_TEXT_OVERRIDES[routeCode] ?? defaultRouteText(meta.display)
-  ])
-) as Record<RouteCode, string>;
+const REGISTERED_ROUTE_TEXT: Readonly<Record<string, string>> = lexicalVocabulary.routeLexicon.text;
+export const ROUTE_TEXT = objectFromEntries(ROUTE_SNOMED_ENTRIES.map(([code, meta]) =>
+  [code, REGISTERED_ROUTE_TEXT[code] ?? meta.display] as const)) as Record<RouteCode, string>;
 
-/**
- * Inverse lookup so that SNOMED codes flowing in from FHIR can be mapped back
- * into our internal RouteCode abstraction during round-tripping.
- */
 export const ROUTE_BY_SNOMED = objectFromEntries(
   ROUTE_SNOMED_ENTRIES.map(([routeCode, meta]) => [meta.code, routeCode])
 ) as Record<SNOMEDCTRouteCodes, RouteCode>;
+
+/** Prefer the first explicitly identified route; keep a systemless legacy fallback. */
+export function routeCodeFromCodings(codings: readonly Pick<FhirCoding | FhirR6Coding, "system" | "_system" | "code">[] | undefined): RouteCode | undefined {
+  let fallback: RouteCode | undefined;
+  for (const coding of codings ?? []) {
+    if (!coding.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) continue;
+    const route = ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes];
+    if (!route) continue;
+    if (coding.system === SNOMED_SYSTEM) return route;
+    fallback ??= route;
+  }
+  return fallback;
+}
 
 export interface RouteSynonym {
   code: RouteCode;
@@ -96,125 +84,10 @@ export interface RouteSynonym {
 
 export const DEFAULT_ROUTE_SYNONYMS: Record<string, RouteSynonym> = (() => {
   const map: Record<string, RouteSynonym> = {};
-  const assign = (key: string | undefined, code: RouteCode) => {
-    if (!key) return;
-    const normalized = key.trim().toLowerCase();
-    if (!normalized || map[normalized]) {
-      return;
-    }
-    map[normalized] = { code, text: ROUTE_TEXT[code] };
-  };
-
-  const assignWithAdverb = (key: string | undefined, code: RouteCode) => {
-    assign(key, code);
-    if (!key) return;
-    const normalized = key.trim().toLowerCase();
-    if (!normalized) {
-      return;
-    }
-    if (!/^[a-z]+$/.test(normalized)) {
-      return;
-    }
-    if (normalized.length < 4 || normalized.endsWith("ly") || normalized.endsWith("eal")) {
-      return;
-    }
-    let adverb: string | undefined;
-    if (normalized.endsWith("ic")) {
-      adverb = normalized.replace(/ic$/, "ically");
-    } else {
-      adverb = `${normalized}ly`;
-    }
-    assign(adverb, code);
-  };
-
-  const registerVariants = (value: string | undefined, code: RouteCode) => {
-    if (!value) return;
-    assignWithAdverb(value, code);
-    const withoutParens = value
-      .replace(/[()]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    assignWithAdverb(withoutParens, code);
-    const withoutCommas = value
-      .replace(/,/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    assignWithAdverb(withoutCommas, code);
-    const withoutPunctuation = value
-      .replace(/[().,-]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    assignWithAdverb(withoutPunctuation, code);
-  };
-
-  registerVariants("po", RouteCode["Oral route"]);
-  registerVariants("oral", RouteCode["Oral route"]);
-  registerVariants("by mouth", RouteCode["Oral route"]);
-  registerVariants("per os", RouteCode["Oral route"]);
-  registerVariants("sl", RouteCode["Sublingual route"]);
-  registerVariants("s.l.", RouteCode["Sublingual route"]);
-  registerVariants("sublingual", RouteCode["Sublingual route"]);
-  registerVariants("buccal", RouteCode["Buccal route"]);
-  registerVariants("inh", RouteCode["Respiratory tract route (qualifier value)"]);
-  registerVariants("inhalation", RouteCode["Respiratory tract route (qualifier value)"]);
-  registerVariants("inhaled", RouteCode["Respiratory tract route (qualifier value)"]);
-  registerVariants("iv", RouteCode["Intravenous route"]);
-  registerVariants("ivp", RouteCode["Intravenous route"]);
-  registerVariants("ivpb", RouteCode["Intravenous route"]);
-  registerVariants("iv push", RouteCode["Intravenous route"]);
-  registerVariants("iv bolus", RouteCode["Intravenous route"]);
-  registerVariants("iv drip", RouteCode["Intravenous route"]);
-  registerVariants("intravenous", RouteCode["Intravenous route"]);
-  registerVariants("im", RouteCode["Intramuscular route"]);
-  registerVariants("im injection", RouteCode["Intramuscular route"]);
-  registerVariants("intramuscular", RouteCode["Intramuscular route"]);
-  registerVariants("sc", RouteCode["Subcutaneous route"]);
-  registerVariants("sq", RouteCode["Subcutaneous route"]);
-  registerVariants("subq", RouteCode["Subcutaneous route"]);
-  registerVariants("subcut", RouteCode["Subcutaneous route"]);
-  registerVariants("subcutaneous", RouteCode["Subcutaneous route"]);
-  registerVariants("ใต้ผิวหนัง", RouteCode["Subcutaneous route"]);
-  registerVariants("เข้าใต้ผิวหนัง", RouteCode["Subcutaneous route"]);
-  registerVariants("in", RouteCode["Nasal route"]);
-  registerVariants("intranasal", RouteCode["Nasal route"]);
-  registerVariants("nasal", RouteCode["Nasal route"]);
-  registerVariants("top", RouteCode["Topical route"]);
-  registerVariants("topical", RouteCode["Topical route"]);
-  registerVariants("td", RouteCode["Transdermal route"]);
-  registerVariants("patch", RouteCode["Transdermal route"]);
-  registerVariants("transdermal", RouteCode["Transdermal route"]);
-  registerVariants("pr", RouteCode["Per rectum"]);
-  registerVariants("rectal", RouteCode["Per rectum"]);
-  registerVariants("supp", RouteCode["Per rectum"]);
-  registerVariants("suppo", RouteCode["Per rectum"]);
-  registerVariants("suppository", RouteCode["Per rectum"]);
-  registerVariants("suppositories", RouteCode["Per rectum"]);
-  registerVariants("ทางทวารหนัก", RouteCode["Per rectum"]);
-  registerVariants("pv", RouteCode["Per vagina"]);
-  registerVariants("vaginal", RouteCode["Per vagina"]);
-  registerVariants("ทางช่องคลอด", RouteCode["Per vagina"]);
-  registerVariants("oph", RouteCode["Ophthalmic route"]);
-  registerVariants("ophth", RouteCode["Ophthalmic route"]);
-  registerVariants("ophthalmic", RouteCode["Ophthalmic route"]);
-  registerVariants("ocular", RouteCode["Ophthalmic route"]);
-  registerVariants("intravitreal", RouteCode["Intravitreal route (qualifier value)"]);
-  registerVariants("intravitreal injection", RouteCode["Intravitreal route (qualifier value)"]);
-  registerVariants("ivt", RouteCode["Intravitreal route (qualifier value)"]);
-
-  for (const [routeCode, meta] of ROUTE_SNOMED_ENTRIES) {
-    const display = meta.display.toLowerCase();
-    registerVariants(display, routeCode);
-    const withoutQualifier = display.replace(/\s*\(qualifier value\)/g, "").trim();
-    registerVariants(withoutQualifier, routeCode);
-    const withoutSuffix = withoutQualifier
-      .replace(/\b(route|use)\b/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-    registerVariants(withoutSuffix, routeCode);
-    const withoutPer = withoutSuffix.replace(/^per\s+/, "").trim();
-    registerVariants(withoutPer, routeCode);
+  for (const entry of lexicalVocabulary.routeLexicon.synonyms) {
+    const code = entry.code as RouteCode;
+    for (const surface of entry.forms) map[surface] = { code, text: entry.retainText ? surface : ROUTE_TEXT[code] };
   }
-
   return map;
 })();
 
@@ -229,6 +102,8 @@ export function normalizeBodySiteKey(value: string): string {
 
 type BodySiteSnomedSourceEntry = {
   names: string[];
+  /** Exact reverse-code wording, independent of accepted forward alias order. */
+  preferredForCode?: boolean;
   definition: BodySiteDefinition;
 };
 
@@ -243,7 +118,8 @@ interface LateralizableBodySiteDefinition {
   routeHint?: RouteCode;
 }
 
-const BODY_SITE_LATERALITIES = [
+/** Canonical laterality metadata shared by anatomical lookup and realization. */
+export const BODY_SITE_LATERALITIES = [
   {
     textPrefix: "left",
     englishPrefix: "left",
@@ -266,6 +142,18 @@ const BODY_SITE_LATERALITIES = [
     display: SNOMED_CT_BILATERAL_QUALIFIER_DISPLAY
   }
 ] as const;
+
+/** Read canonical anatomical laterality from the same vocabulary that creates it. */
+export function splitBodySiteLaterality(text: string): {
+  baseText: string; lateralityCode: string; localeSuffixes: Readonly<Record<string, readonly string[]>>
+} | undefined {
+  for (const laterality of BODY_SITE_LATERALITIES) {
+    const prefix = laterality.textPrefix + " ";
+    if (text.startsWith(prefix)) return { baseText: text.slice(prefix.length),
+      lateralityCode: laterality.code, localeSuffixes: laterality.localeSuffixes };
+  }
+  return undefined;
+}
 
 const LATERALIZABLE_DIGIT_BODY_SITES: LateralizableBodySiteDefinition[] = [
   {
@@ -423,11 +311,14 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["both eyes", "bilateral eyes", "each eye", "ตาทั้งสองข้าง", "ตาสองข้าง", "สองตา"],
+      names: ["both eyes", "bilateral eyes", "each eye", "ตาทั้งสองข้าง", "ตาสองข้าง", "สองตา",
+        "ตา 2 ข้าง", "ตา2ข้าง", "ตา สอง ข้าง", "ตา ๒ ข้าง", "ตา๒ข้าง", "ตาข้างละ"],
       definition: {
         coding: { code: "40638003", display: "Structure of both eyes" },
         text: "both eyes",
         administrationTargetCount: 2,
+        perTargetText: "each eye",
+        perTargetI18n: { th: "ตาข้างละ" },
         i18n: { th: "ตาทั้งสองข้าง" },
         routeHint: RouteCode["Ophthalmic route"]
       }
@@ -448,12 +339,15 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         "each ear",
         "inside ears",
         "หูทั้งสองข้าง",
-        "หูสองข้าง"
+        "หูสองข้าง",
+        "หูข้างละ"
       ],
       definition: {
         coding: { code: "34338003", display: "Both ears" },
         text: "both ears",
         administrationTargetCount: 2,
+        perTargetText: "each ear",
+        perTargetI18n: { th: "หูข้างละ" },
         routeHint: RouteCode["Otic route"]
       }
     },
@@ -617,36 +511,80 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "1162715001", display: "All teeth" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["arm", "upper arm", "แขน"],
+      names: ["arm", "แขน"],
       definition: {
-        coding: { code: "302538001", display: "Entire upper arm" },
+        coding: { code: "53120007", display: "Upper limb structure" },
         text: "arm",
         i18n: { th: "แขน" },
         routeHint: RouteCode["Topical route"]
       }
     },
     {
-      names: ["left arm", "left upper arm", "แขนซ้าย"],
+      names: ["left arm", "แขนซ้าย"],
       definition: {
-        coding: { code: "368208006", display: "Left upper arm structure" },
+        coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("53120007", SNOMED_CT_LEFT_QUALIFIER_CODE), display: "Left upper limb" },
         text: "left arm",
         i18n: { th: "แขนซ้าย" },
         routeHint: RouteCode["Topical route"]
       }
     },
     {
-      names: ["right arm", "right upper arm", "แขนขวา"],
+      names: ["right arm", "แขนขวา"],
       definition: {
-        coding: { code: "368209003", display: "Right upper arm" },
+        coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("53120007", SNOMED_CT_RIGHT_QUALIFIER_CODE), display: "Right upper limb" },
         text: "right arm",
         i18n: { th: "แขนขวา" },
         routeHint: RouteCode["Topical route"]
       }
     },
     {
+      names: ["upper arm", "ต้นแขน"],
+      preferredForCode: true,
+      definition: {
+        coding: { code: "40983000", display: "Upper arm structure" },
+        text: "upper arm",
+        i18n: { th: "ต้นแขน" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["entire upper arm", "ต้นแขนทั้งหมด"],
+      definition: {
+        coding: { code: "302538001", display: "Entire upper arm" },
+        text: "entire upper arm",
+        i18n: { th: "ต้นแขนทั้งหมด" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["left upper arm", "ต้นแขนซ้าย"],
+      preferredForCode: true,
+      definition: {
+        coding: { code: "368208006", display: "Left upper arm structure" },
+        text: "left upper arm",
+        i18n: { th: "ต้นแขนซ้าย" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["right upper arm", "ต้นแขนขวา"],
+      preferredForCode: true,
+      definition: {
+        coding: { code: "368209003", display: "Right upper arm" },
+        text: "right upper arm",
+        i18n: { th: "ต้นแขนขวา" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
       names: ["both arms", "bilateral arms"],
-      definition: { coding: { code: "69273007", display: "Both arms" },
+      definition: { coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("53120007", SNOMED_CT_BILATERAL_QUALIFIER_CODE), display: "Both upper limbs" },
         text: "both arms", i18n: { th: "แขนทั้งสองข้าง" }, routeHint: RouteCode["Topical route"] }
+    },
+    {
+      names: ["both upper arms", "bilateral upper arms", "ต้นแขนทั้งสองข้าง"],
+      definition: { coding: { code: "69273007", display: "Both upper arms" },
+        text: "both upper arms", i18n: { th: "ต้นแขนทั้งสองข้าง" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["shoulder", "shoulders"],
@@ -688,7 +626,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "368149001", display: "Right elbow" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both elbows", "bilateral elbows", "ข้อศอกทั้งสองข้าง"],
+      names: ["both elbows", "bilateral elbows", "each of the elbows", "each of elbows", "ข้อศอกทั้งสองข้าง", "ข้อศอกข้างละ"],
       definition: {
         coding: {
           system: SNOMED_SYSTEM,
@@ -698,32 +636,34 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
           display: "Both elbows"
         },
         text: "both elbows",
+        perTargetText: "each of the elbows",
+        perTargetI18n: { th: "ข้อศอกข้างละ" },
         i18n: { th: "ข้อศอกทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
       }
     },
     {
-      names: ["leg", "lower leg", "ขา"],
+      names: ["leg", "ขา"],
       definition: {
-        coding: { code: "362793004", display: "Entire lower leg, from knee to ankle" },
+        coding: { code: "61685007", display: "Lower limb structure" },
         text: "leg",
         i18n: { th: "ขา" },
         routeHint: RouteCode["Topical route"]
       }
     },
     {
-      names: ["left leg", "left lower leg", "ขาซ้าย"],
+      names: ["left leg", "ขาซ้าย"],
       definition: {
-        coding: { code: "213384005", display: "Entire left lower leg" },
+        coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("61685007", SNOMED_CT_LEFT_QUALIFIER_CODE), display: "Left lower limb" },
         text: "left leg",
         i18n: { th: "ขาซ้าย" },
         routeHint: RouteCode["Topical route"]
       }
     },
     {
-      names: ["right leg", "right lower leg", "ขาขวา"],
+      names: ["right leg", "ขาขวา"],
       definition: {
-        coding: { code: "213289002", display: "Entire right lower leg" },
+        coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("61685007", SNOMED_CT_RIGHT_QUALIFIER_CODE), display: "Right lower limb" },
         text: "right leg",
         i18n: { th: "ขาขวา" },
         routeHint: RouteCode["Topical route"]
@@ -731,8 +671,28 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     },
     {
       names: ["both legs", "bilateral legs", "legs"],
-      definition: { coding: { code: "40927001", display: "Both legs" },
+      definition: { coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("61685007", SNOMED_CT_BILATERAL_QUALIFIER_CODE), display: "Both lower limbs" },
         text: "both legs", i18n: { th: "ขาทั้งสองข้าง" }, routeHint: RouteCode["Topical route"] }
+    },
+    {
+      names: ["lower leg", "ขาท่อนล่าง"],
+      definition: { coding: { code: "362793004", display: "Entire lower leg, from knee to ankle" },
+        text: "lower leg", i18n: { th: "ขาท่อนล่าง" }, routeHint: RouteCode["Topical route"] }
+    },
+    {
+      names: ["left lower leg", "ขาท่อนล่างซ้าย"],
+      definition: { coding: { code: "213384005", display: "Entire left lower leg" },
+        text: "left lower leg", i18n: { th: "ขาท่อนล่างซ้าย" }, routeHint: RouteCode["Topical route"] }
+    },
+    {
+      names: ["right lower leg", "ขาท่อนล่างขวา"],
+      definition: { coding: { code: "213289002", display: "Entire right lower leg" },
+        text: "right lower leg", i18n: { th: "ขาท่อนล่างขวา" }, routeHint: RouteCode["Topical route"] }
+    },
+    {
+      names: ["both lower legs", "ขาท่อนล่างทั้งสองข้าง", "bilateral lower legs", "lower legs"],
+      definition: { coding: { code: "40927001", display: "Both lower legs" },
+        text: "both lower legs", i18n: { th: "ขาท่อนล่างทั้งสองข้าง" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["calf", "น่อง"],
@@ -786,8 +746,14 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "6757004", display: "Right knee" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both knees", "bilateral knees"],
-      definition: { coding: { code: "36701003", display: "Both knees" }, routeHint: RouteCode["Topical route"] }
+      names: ["both knees", "bilateral knees", "each of the knees", "each of knees", "เข่าข้างละ"],
+      definition: {
+        coding: { code: "36701003", display: "Both knees" },
+        text: "both knees",
+        perTargetText: "each of the knees",
+        perTargetI18n: { th: "เข่าข้างละ" },
+        routeHint: RouteCode["Topical route"]
+      }
     },
     {
       names: ["wrist"],
@@ -814,8 +780,14 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "6685009", display: "Structure of right ankle" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both ankles", "bilateral ankles"],
-      definition: { coding: { code: "69948000", display: "Both ankles" }, routeHint: RouteCode["Topical route"] }
+      names: ["both ankles", "bilateral ankles", "each of the ankles", "each of ankles", "ข้อเท้าข้างละ"],
+      definition: {
+        coding: { code: "69948000", display: "Both ankles" },
+        text: "both ankles",
+        perTargetText: "each of the ankles",
+        perTargetI18n: { th: "ข้อเท้าข้างละ" },
+        routeHint: RouteCode["Topical route"]
+      }
     },
     {
       names: ["hip"],
@@ -830,11 +802,20 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "287579007", display: "Right hip" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["hand", "hands", "มือ"],
+      names: ["hand", "มือ"],
       definition: {
         coding: { code: "85562004", display: "Hand" },
         text: "hand",
         i18n: { th: "มือ" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["hands"],
+      definition: {
+        coding: { code: "85562004", display: "Hand" },
+        text: "hands",
+        i18n: { en: "hands", th: "มือ" },
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -1120,6 +1101,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: {
         coding: { code: "731075006", display: "Entire sole of foot" },
         text: "both soles",
+        administrationTargetCount: 2,
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -1136,6 +1118,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: {
         coding: { code: "362804005", display: "Entire heel" },
         text: "both heels",
+        administrationTargetCount: 2,
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -1174,6 +1157,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["affected ear", "affected ears", "หูข้างที่มีอาการ", "หูที่มีอาการ"],
       definition: {
+        treatmentLocus: true,
         text: "affected ear",
         routeHint: RouteCode["Otic route"],
         i18n: { th: "หูข้างที่มีอาการ" }
@@ -1182,6 +1166,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["affected eye", "affected eyes", "ตาข้างที่มีอาการ", "ตาที่มีอาการ"],
       definition: {
+        treatmentLocus: true,
         text: "affected eye",
         routeHint: RouteCode["Ophthalmic route"],
         i18n: { th: "ตาข้างที่มีอาการ" }
@@ -1195,7 +1180,9 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         "บริเวณที่มีอาการปวด", "ตรงที่ปวด", "ที่ปวด"
       ],
       definition: {
+        treatmentLocus: true,
         text: "affected area",
+        administrationSiteReference: true,
         i18n: { th: "บริเวณที่มีอาการ" },
         routeHint: RouteCode["Topical route"]
       }
@@ -1203,6 +1190,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["lesion", "skin lesion", "รอยโรค"],
       definition: {
+        treatmentLocus: true,
         coding: { code: "95324001", display: "Skin lesion" },
         text: "lesion",
         routeHint: RouteCode["Topical route"],
@@ -1212,6 +1200,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["lesions", "skin lesions"],
       definition: {
+        treatmentLocus: true,
         coding: { code: "95324001", display: "Skin lesion" },
         text: "lesions",
         routeHint: RouteCode["Topical route"],
@@ -1221,6 +1210,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["open wound", "open wounds", "แผลเปิด"],
       definition: {
+        treatmentLocus: true,
         coding: { system: "http://snomed.info/sct", code: "59091005", display: "Open wound" },
         text: "open wound",
         i18n: { th: "แผลเปิด" },
@@ -1230,6 +1220,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["wound", "wounds", "แผล"],
       definition: {
+        treatmentLocus: true,
         text: "wound",
         i18n: { th: "แผล" },
         routeHint: RouteCode["Topical route"]
@@ -1238,6 +1229,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["wart", "หูด"],
       definition: {
+        treatmentLocus: true,
         text: "wart",
         i18n: { th: "หูด" },
         routeHint: RouteCode["Topical route"]
@@ -1246,6 +1238,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["warts"],
       definition: {
+        treatmentLocus: true,
         text: "warts",
         i18n: { th: "หูด" },
         routeHint: RouteCode["Topical route"]
@@ -1254,6 +1247,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["spot", "spots", "acne spot", "acne spots", "จุด"],
       definition: {
+        treatmentLocus: true,
         text: "spot",
         i18n: { th: "จุดที่มีอาการ" },
         routeHint: RouteCode["Topical route"]
@@ -1262,6 +1256,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["acne lesion", "acne lesions", "รอยโรคสิว"],
       definition: {
+        treatmentLocus: true,
         text: "acne lesion",
         i18n: { th: "รอยโรคสิว" },
         routeHint: RouteCode["Topical route"]
@@ -1300,8 +1295,14 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "73056007", display: "Right breast" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both breasts", "bilateral breasts"],
-      definition: { coding: { code: "63762007", display: "Both breasts" }, routeHint: RouteCode["Topical route"] }
+      names: ["both breasts", "bilateral breasts", "each of the breasts", "each of breasts", "เต้านมข้างละ"],
+      definition: {
+        coding: { code: "63762007", display: "Both breasts" },
+        text: "both breasts",
+        perTargetText: "each of the breasts",
+        perTargetI18n: { th: "เต้านมข้างละ" },
+        routeHint: RouteCode["Topical route"]
+      }
     },
     {
       names: ["axilla", "axillae", "armpit", "armpits", "รักแร้"],
@@ -1519,7 +1520,11 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     // relative to this structure; avoid assigning an invented site code.
     {
       names: ["lower eyelid", "lower lid"],
-      definition: { text: "lower eyelid", internalRouteHint: RouteCode["Ophthalmic route"] }
+      definition: { text: "lower eyelid", i18n: { th: "เปลือกตาส่วนล่าง" }, internalRouteHint: RouteCode["Ophthalmic route"] }
+    },
+    {
+      names: ["lower eyelids", "lower lids"],
+      definition: { text: "lower eyelids", i18n: { th: "เปลือกตาส่วนล่าง" }, internalRouteHint: RouteCode["Ophthalmic route"] }
     },
     {
       names: ["left lower eyelid", "lower left eyelid", "left lower lid"],
@@ -1958,6 +1963,7 @@ const STATIC_UNIT_SYNONYMS: UnitSynonymMap = {
   drops: "drop",
   pump: "pump",
   pumps: "pump",
+  "ปั๊ม": "pump",
   squeeze: "squeeze",
   squeezes: "squeeze",
   applicatorful: "applicatorful",
@@ -2011,6 +2017,7 @@ const UCUM_DOSE_UNIT_CODES: Record<string, string> = {
   kg: "kg", g: "g", mg: "mg", mcg: "ug", ug: "ug", microg: "ug", ng: "ng",
   L: "L", mL: "mL", dL: "dL", mcL: "uL", uL: "uL", nL: "nL", cm3: "cm3",
   IU: "[iU]", U: "[iU]", "[iU]": "[iU]", tsp: "5.mL", tbsp: "15.mL",
+  "[tsp_m]": "[tsp_m]", "[tbs_m]": "[tbs_m]", "[tsp_us]": "[tsp_us]", "[tbs_us]": "[tbs_us]",
   // The source labels retain *what* is measured (product ribbon, BSA, drops).
   // UCUM conveys only the physical measure, never a calibrated device dose.
   cm: "cm", "[in_i]": "[in_i]", "%": "%",
@@ -2066,34 +2073,140 @@ const SNOMED_PRODUCT_DOSE_UNIT_CODES: Record<string, string> = {
   dropperful: "421954001", scoop: "415505006", "pea-sized amount": "769392001",
   enema: "1382282001"
 };
+const NCIT_UNIT_BY_CODE = new Map<string, string>(
+  objectEntries(NCIT_PRODUCT_DOSE_UNIT_CODES).map(([unit, code]): [string, string] => [code, unit])
+);
+const SNOMED_UNIT_BY_CODE = new Map<string, string>(
+  objectEntries(SNOMED_PRODUCT_DOSE_UNIT_CODES).map(([unit, code]): [string, string] => [code, unit])
+);
 
+
+/** Remove non-dimensional UCUM annotations for comparison only.
+ * Callers retain their own terminology, supported-unit and case rules. */
+export function stripUcumAnnotations(code: string, ungroupSingletons = false): string {
+  if (code.indexOf("{") < 0 && code.indexOf("(") < 0) return code;
+  let index = 0;
+  const stripGroup = (denominator = false): string => {
+    const units: string[] = [];
+    let factorStart = index, factor = "", operator = "";
+    let wholeRateGroup: string | undefined;
+    for (; index <= code.length; index++) {
+      const char = code[index];
+      if (char === "{") {
+        const end = code.indexOf("}", index + 1);
+        // Annotation text is opaque, including multiplication, division and parentheses.
+        if (end >= 0) { index = end; continue; }
+      }
+      if (char === "(") {
+        const groupedDenominator = denominator || code[index - 1] === "/";
+        index++;
+        const group = stripGroup(groupedDenominator);
+        if (group) {
+          // A complete outer rate group is redundant until another substantive
+          // factor or exponent survives; annotation-only operands are unity.
+          wholeRateGroup = !denominator && !units.length && !factor && group.includes("/") ? group : undefined;
+          // Dimensional comparison may also remove singleton scalar groups.
+          // Products, quotients and opaque suffixes retain their boundaries.
+          factor += (groupedDenominator || ungroupSingletons) && code[index] === ")" &&
+            !group.includes(".") && !group.includes("/")
+            ? group : "(" + group + (code[index] === ")" ? ")" : "");
+        }
+        continue;
+      }
+      if (index === code.length || char === ")" || char === "/" || char === ".") {
+        // An annotation-only operand is unity. UCUM multiplication and
+        // division have equal precedence: retain each surviving operand's
+        // own operator, so mg/{dose}.mL remains mg.mL rather than mg/mL.
+        if (factor || index === factorStart) {
+          if (!units.length && operator === "/") units.push("1");
+          units.push((units.length ? operator : "") + factor);
+        }
+        // A rate's singleton numerator shares its bare dimension too. Keep
+        // standalone scalar groups and substantive products/quotients intact.
+        if (char === "/" && units.length === 1 && !units[0].includes(".") && !units[0].includes("/")) {
+          let numerator = units[0];
+          while (numerator.startsWith("(") && numerator.endsWith(")")) numerator = numerator.slice(1, -1);
+          units[0] = numerator;
+        }
+        factor = "";
+        factorStart = index + 1;
+        if (index === code.length || char === ")") return units.length === 1 && wholeRateGroup !== undefined
+          ? wholeRateGroup : units.join("");
+        operator = char;
+      } else {
+        wholeRateGroup = undefined;
+        factor += char;
+      }
+    }
+    return units.join("");
+  };
+  const stripped = stripGroup();
+  // An incomplete root walk must not discard substantive opaque suffixes.
+  return index === code.length ? stripped : code;
+}
 
 /** Resolve standard codes and plain unit labels to the same calculation unit.
  * @param quantity A dose or limit quantity; its original display remains untouched.
+ * @param includeOpaqueCode Retain an unknown code as a display/counting label.
+ * Dimensional calculations disable that fallback, while still accepting authored
+ * unit labels and explicit UCUM expressions outside the simple-unit lexicon.
  */
-export function getDoseQuantityUnit(quantity: { system?: string; code?: string; unit?: string } | undefined): string {
+export function getDoseQuantityUnit(
+  quantity: Pick<FhirR6Quantity, "system" | "code" | "unit" | "_system"> | undefined,
+  includeOpaqueCode = true
+): string {
   if (!quantity) return "";
+  let code = quantity.code;
+  // Calculation mode cannot infer a namespace from a metadata-only system.
+  // Display mode and independently authored unit labels keep their fallbacks.
+  const codeUsesUnitSpelling = quantity.system === "http://unitsofmeasure.org" ||
+    (!quantity.system && (includeOpaqueCode || !quantity._system));
+  if (!includeOpaqueCode && code && codeUsesUnitSpelling) {
+    // Keep the authored code and display untouched.
+    code = stripUcumAnnotations(code, true);
+  }
+  const fallbackCode = includeOpaqueCode || codeUsesUnitSpelling
+    ? code : undefined;
   if (quantity.system === "http://standardterms.edqm.eu" && quantity.code) {
-    return EDQM_UNIT_BY_CODE.get(quantity.code) ?? quantity.unit ?? quantity.code;
+    return EDQM_UNIT_BY_CODE.get(quantity.code) ?? quantity.unit ?? fallbackCode ?? "";
   }
   if (quantity.system === "http://spor.ema.europa.eu/v1/lists/200000000014" && quantity.code) {
-    return EMA_UNIT_BY_CODE.get(quantity.code) ?? quantity.unit ?? quantity.code;
+    return EMA_UNIT_BY_CODE.get(quantity.code) ?? quantity.unit ?? fallbackCode ?? "";
   }
-  const recognizedUnit = (label: string | undefined): string | undefined => {
+  const recognizedUnit = (label: string | undefined, explicitUcum = false): string | undefined => {
     if (!label) return undefined;
-    if (label === "5.mL") return "tsp";
-    if (label === "15.mL") return "tbsp";
+    // The existing litre identity also applies before registered unit lookup.
+    const comparisonCode = explicitUcum && label.indexOf("l") >= 0
+      ? label.replace(/l(?=\/|$)/g, "L") : label;
+    if (comparisonCode === "5.mL") return "tsp";
+    if (comparisonCode === "15.mL") return "tbsp";
     const synonym = DEFAULT_UNIT_SYNONYMS[label.toLowerCase()];
     const canonical = synonym ?? label;
     // Recognized lexical units retain their canonical label even if no
     // standard unit code exists; unknown opaque codes still fall through.
-    if (!getStandardDoseUnitCoding(canonical)) return synonym;
+    const standard = getStandardDoseUnitCoding(canonical);
+    if (!standard) return synonym;
+    // Clinical UCUM codes retain case-sensitive identity; display aliases
+    // remain available for lexical labels without an explicit code system.
+    if (explicitUcum && (standard.system !== "http://unitsofmeasure.org" ||
+        standard.code !== label && standard.code !== comparisonCode)) return label;
     const measured = UCUM_DOSE_UNIT_CODES[canonical] ?? canonical;
     return measured === "5.mL" ? "tsp" :
       measured === "15.mL" ? "tbsp" : measured;
   };
-  return recognizedUnit(quantity.code) ?? recognizedUnit(quantity.unit) ??
-    quantity.unit ?? quantity.code ?? "";
+  if (quantity.system === "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl" && quantity.code) {
+    return recognizedUnit(quantity.unit) ?? NCIT_UNIT_BY_CODE.get(quantity.code) ?? quantity.unit ?? fallbackCode ?? "";
+  }
+  if (quantity.system === "http://snomed.info/sct" && quantity.code) {
+    return recognizedUnit(quantity.unit) ?? SNOMED_UNIT_BY_CODE.get(quantity.code) ?? quantity.unit ?? fallbackCode ?? "";
+  }
+  // A foreign code must not override the authored unit as a UCUM spelling.
+  // Keep the existing lexical and opaque-label fallbacks for imported quantities.
+  const codedUnit = codeUsesUnitSpelling
+    ? recognizedUnit(code, quantity.system === "http://unitsofmeasure.org") : undefined;
+  const dimensionalCode = !includeOpaqueCode && quantity.system === "http://unitsofmeasure.org"
+    ? code || undefined : undefined;
+  return codedUnit ?? recognizedUnit(quantity.unit) ?? dimensionalCode ?? quantity.unit ?? fallbackCode ?? "";
 }
 
 /** Resolve a known dosage unit without changing its display or numerical value.
@@ -2375,54 +2488,14 @@ export const DISCOURAGED_TOKENS: Record<string, string> = {
   ad: "AD"
 };
 
-export const DAY_OF_WEEK_TOKENS: Record<string, FhirDayOfWeek> = {
-  monday: FhirDayOfWeek.Monday,
-  mondays: FhirDayOfWeek.Monday,
-  mon: FhirDayOfWeek.Monday,
-  mond: FhirDayOfWeek.Monday,
-  tuesday: FhirDayOfWeek.Tuesday,
-  tuesdays: FhirDayOfWeek.Tuesday,
-  tue: FhirDayOfWeek.Tuesday,
-  tues: FhirDayOfWeek.Tuesday,
-  wednesday: FhirDayOfWeek.Wednesday,
-  wednesdays: FhirDayOfWeek.Wednesday,
-  wed: FhirDayOfWeek.Wednesday,
-  weds: FhirDayOfWeek.Wednesday,
-  thursday: FhirDayOfWeek.Thursday,
-  thursdays: FhirDayOfWeek.Thursday,
-  thu: FhirDayOfWeek.Thursday,
-  thur: FhirDayOfWeek.Thursday,
-  thurs: FhirDayOfWeek.Thursday,
-  friday: FhirDayOfWeek.Friday,
-  fridays: FhirDayOfWeek.Friday,
-  fri: FhirDayOfWeek.Friday,
-  saturday: FhirDayOfWeek.Saturday,
-  saturdays: FhirDayOfWeek.Saturday,
-  sat: FhirDayOfWeek.Saturday,
-  sunday: FhirDayOfWeek.Sunday,
-  sundays: FhirDayOfWeek.Sunday,
-  sun: FhirDayOfWeek.Sunday,
-  จ: FhirDayOfWeek.Monday,
-  จัน: FhirDayOfWeek.Monday,
-  จันทร์: FhirDayOfWeek.Monday,
-  อ: FhirDayOfWeek.Tuesday,
-  อัง: FhirDayOfWeek.Tuesday,
-  อังคาร: FhirDayOfWeek.Tuesday,
-  พ: FhirDayOfWeek.Wednesday,
-  พุธ: FhirDayOfWeek.Wednesday,
-  พฤ: FhirDayOfWeek.Thursday,
-  พฤหัส: FhirDayOfWeek.Thursday,
-  พฤหัสบดี: FhirDayOfWeek.Thursday,
-  ศ: FhirDayOfWeek.Friday,
-  ศุก: FhirDayOfWeek.Friday,
-  ศุกร์: FhirDayOfWeek.Friday,
-  ส: FhirDayOfWeek.Saturday,
-  เสา: FhirDayOfWeek.Saturday,
-  เสาร์: FhirDayOfWeek.Saturday,
-  อา: FhirDayOfWeek.Sunday,
-  อาท: FhirDayOfWeek.Sunday,
-  อาทิตย์: FhirDayOfWeek.Sunday
-};
+// Full calendar forms and contextual token aliases share one locale inventory.
+// Short Thai aliases remain available to the existing token/context owner only.
+export const DAY_OF_WEEK_TOKENS: Record<string, FhirDayOfWeek> = {};
+for (const entry of lexicalVocabulary.calendarWeekdayLexemes) {
+  for (const token of [...entry.en, ...entry.th, ...entry.thContextual]) {
+    DAY_OF_WEEK_TOKENS[token] = entry.day as FhirDayOfWeek;
+  }
+}
 
 export const WORD_FREQUENCIES: Record<string, { frequency: number; periodUnit: FhirPeriodUnit }> = {
   daily: { frequency: 1, periodUnit: FhirPeriodUnit.Day },
@@ -2760,6 +2833,8 @@ export const KNOWN_TMT_DOSAGE_FORM_TO_SNOMED_ROUTE: Record<
   "solution for cardioplegia": SNOMEDCTRouteCodes["Intravenous route"],
   "endotracheopulmonary instillation, suspension": SNOMEDCTRouteCodes["Endotracheopulmonary use"],
   "ear drops, solution": SNOMEDCTRouteCodes["Otic route"],
+  "ear drops": SNOMEDCTRouteCodes["Otic route"],
+  "ear drop": SNOMEDCTRouteCodes["Otic route"],
   "eye drops, suspension": SNOMEDCTRouteCodes["Ocular route (qualifier value)"],
   "nasal drops, solution": SNOMEDCTRouteCodes["Nasal route"],
   "suspension and solution for spray": SNOMEDCTRouteCodes["Respiratory tract route (qualifier value)"],

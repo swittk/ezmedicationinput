@@ -1,5 +1,9 @@
 import { collectParsedBodySiteCandidates } from "./body-site-resolution";
-import { cloneExtensions } from "./fhir-translations";
+import { resolveBodySiteAnatomyDefinition } from "./body-site-grammar";
+import { DEFAULT_BODY_SITE_SNOMED_SOURCE } from "./maps";
+import { codingSystemWithSnomedDefault } from "./snomed";
+import { parseBodySiteSpatialRelationExtension } from "./body-site-spatial";
+import { cloneExtensions, clonePrimitiveElement } from "./fhir-translations";
 import {
   buildSnomedFindingSiteCoding,
   hasSnomedFindingSitePostcoordination
@@ -7,7 +11,8 @@ import {
 import {
   DEFAULT_SYMPTOM_DEFINITIONS as DEFAULT_PRN_REASON_DEFINITIONS,
   DEFAULT_SYMPTOM_ENTRIES as DEFAULT_PRN_REASON_ENTRIES,
-  normalizeSymptomKey as normalizePrnReasonKey
+  normalizeSymptomKey as normalizePrnReasonKey,
+  buildCombinedPrnReasonCanonical, collectPrnReasonLookupCanonicals, matchPrnReasonSelection
 } from "./symptom-terminology";
 import { ParserState } from "./parser-state";
 import {
@@ -16,7 +21,6 @@ import {
   ParseOptions,
   PrnReasonDefinition,
   PrnReasonLookupRequest,
-  PrnReasonSelection,
   PrnReasonSuggestion,
   PrnReasonSuggestionsResult,
   RouteCode
@@ -44,6 +48,17 @@ const OPHTHALMIC_ROUTE_CODES = new Set<RouteCode>([
   RouteCode["Intravitreal route (qualifier value)"]
 ]);
 
+// Reuse declared anatomy identity, never a coding's display or a substring of
+// its surface. Registered eyebrow anatomy remains distinct from ocular sites.
+const OPHTHALMIC_SITE_CODES = new Set<string>();
+for (const { definition } of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
+  const coding = definition.coding;
+  if (coding?.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM &&
+      definition.routeHint !== undefined && OPHTHALMIC_ROUTE_CODES.has(definition.routeHint)) {
+    OPHTHALMIC_SITE_CODES.add(coding.code);
+  }
+}
+
 /**
  * Resolves parsed PRN reason text against SNOMED dictionaries and synchronous
  * callbacks, applying the best match to the in-progress parse result.
@@ -62,45 +77,18 @@ export async function applyPrnReasonCodingAsync(
   await runPrnReasonResolutionAsync(internal, options);
 }
 
-function buildCombinedPrnReasonCanonical(
-  request: PrnReasonLookupRequest
-): string | undefined {
-  if (!request.locativeSiteCanonical || !request.headCanonical) {
-    return undefined;
-  }
-  return normalizePrnReasonKey(`${request.locativeSiteCanonical} ${request.headCanonical}`);
-}
-
-function collectPrnReasonLookupCanonicals(request: PrnReasonLookupRequest): string[] {
-  const canonicals: string[] = [];
-  const seen = new Set<string>();
-  const pushCanonical = (value: string | undefined) => {
-    const normalized = normalizePrnReasonKey(value ?? "");
-    if (!normalized || seen.has(normalized)) {
-      return;
-    }
-    seen.add(normalized);
-    canonicals.push(normalized);
-  };
-
-  pushCanonical(request.canonical);
-  pushCanonical(buildCombinedPrnReasonCanonical(request));
-  pushCanonical(request.headCanonical);
-
-  return canonicals;
-}
-
 function buildPostcoordinatedPrnReasonDefinition(
   request: PrnReasonLookupRequest,
   definition: PrnReasonDefinition | undefined,
-  hasExactCombinedDefinition: boolean
+  hasExactCombinedDefinition: boolean,
+  definitionOrigin: "stock" | "caller" = "stock"
 ): PrnReasonDefinition | undefined {
   if (
     hasExactCombinedDefinition ||
     !definition?.coding?.code ||
     hasSnomedFindingSitePostcoordination(definition.coding.code) ||
     !request.headCanonical ||
-    !request.locativeSiteCoding?.code
+    (!request.locativeSiteCanonical && !request.locativeSiteCoding?.code)
   ) {
     return definition;
   }
@@ -110,13 +98,21 @@ function buildPostcoordinatedPrnReasonDefinition(
     siteCoding: request.locativeSiteCoding,
     display: request.text,
     spatialRelation: request.locativeSiteSpatialRelation
+  }) ?? (definitionOrigin === "caller" ? definition.coding : {
+    // The known focus code can remain partial when its authored site is opaque.
+    // Suppress stock fallback wording, but retain caller-owned Coding metadata.
+    ...definition.coding,
+    display: undefined,
+    _display: undefined,
+    i18n: undefined
   });
-  if (!coding) {
-    return definition;
-  }
 
   return {
     ...definition,
+    // A focus-only label does not translate the complete finding and its site.
+    // Exact combined/provider definitions return above and retain their wording.
+    i18n: undefined,
+    conditionI18n: undefined,
     coding
   };
 }
@@ -178,31 +174,37 @@ function lookupDefaultPrnReasonDefinition(
 
 function inferSiteSpecificPrnReasonDefinition(
   internal: ParserState,
-  request: PrnReasonLookupRequest
+  request: PrnReasonLookupRequest,
+  options?: ParseOptions
 ): PrnReasonDefinition | undefined {
   const normalizedRequest = normalizePrnReasonKey(request.text);
   if (!normalizedRequest || !GENERIC_ITCH_REASON_TERMS.has(normalizedRequest)) {
     return undefined;
   }
 
-  const siteCandidates = collectParsedBodySiteCandidates(internal);
-  const isOcularSite =
-    (internal.routeCode !== undefined && OPHTHALMIC_ROUTE_CODES.has(internal.routeCode)) ||
-    siteCandidates.normalizedSiteText.includes("eye") ||
-    siteCandidates.normalizedSiteCodingDisplay.includes("eye");
-  if (isOcularSite) {
+  const selectedCoding = internal.siteCoding;
+  if ((internal.routeCode !== undefined && OPHTHALMIC_ROUTE_CODES.has(internal.routeCode)) ||
+      (selectedCoding?.code && codingSystemWithSnomedDefault(selectedCoding) === SNOMED_SYSTEM &&
+        OPHTHALMIC_SITE_CODES.has(selectedCoding.code))) {
     return lookupDefaultPrnReasonDefinition("eye itch");
   }
 
-  const isLesionSite =
-    siteCandidates.normalizedSiteText.includes("lesion") ||
-    siteCandidates.normalizedSiteCodingDisplay.includes("lesion");
-  if (isLesionSite) {
-    return lookupDefaultPrnReasonDefinition("lesion itch");
-  }
-
+  const siteCandidates = collectParsedBodySiteCandidates(internal);
   for (const siteCanonical of siteCandidates.canonicals) {
-    const exactDefinition = lookupDefaultPrnReasonDefinition(`${siteCanonical} itch`);
+    const declared = resolveBodySiteAnatomyDefinition(siteCanonical, options?.siteCodeMap);
+    const stock = options?.siteCodeMap
+      ? resolveBodySiteAnatomyDefinition(siteCanonical) : declared;
+    const coding = declared?.coding;
+    // A default site-specific symptom may use only agreeing registered
+    // anatomy. Selected/provider identity outranks an incidental label.
+    if (!declared || !coding?.code || coding.code !== stock?.coding?.code ||
+        codingSystemWithSnomedDefault(coding) !== codingSystemWithSnomedDefault(stock.coding) ||
+        selectedCoding?.code && (coding.code !== selectedCoding.code ||
+          codingSystemWithSnomedDefault(coding) !== codingSystemWithSnomedDefault(selectedCoding))) continue;
+    if (declared.routeHint !== undefined && OPHTHALMIC_ROUTE_CODES.has(declared.routeHint)) {
+      return lookupDefaultPrnReasonDefinition("eye itch");
+    }
+    const exactDefinition = lookupDefaultPrnReasonDefinition(siteCanonical + " itch");
     if (exactDefinition) {
       return exactDefinition;
     }
@@ -216,7 +218,8 @@ function inferSiteSpecificPrnReasonDefinition(
     ...request,
     headCanonical: normalizePrnReasonKey("itch"),
     locativeSiteCanonical: siteCandidates.canonicals[0],
-    locativeSiteCoding: siteCoding
+    locativeSiteCoding: siteCoding,
+    locativeSiteSpatialRelation: internal.siteSpatialRelation ?? internal.siteLookupRequest?.spatialRelation
   };
   return buildPostcoordinatedPrnReasonDefinition(
     syntheticRequest,
@@ -225,69 +228,17 @@ function inferSiteSpecificPrnReasonDefinition(
   );
 }
 
-function pickPrnReasonSelection(
-  selections: PrnReasonSelection | PrnReasonSelection[] | undefined,
-  request: PrnReasonLookupRequest
-): PrnReasonDefinition | undefined {
-  if (!selections) {
-    return undefined;
-  }
-  const canonicals = collectPrnReasonLookupCanonicals(request);
-  const normalizedText = normalizePrnReasonKey(request.text);
-  const requestRange = request.range;
-  for (const selection of toArray(selections)) {
-    if (!selection) {
-      continue;
-    }
-    let matched = false;
-    if (selection.range) {
-      if (!requestRange) {
-        continue;
-      }
-      if (
-        selection.range.start !== requestRange.start ||
-        selection.range.end !== requestRange.end
-      ) {
-        continue;
-      }
-      matched = true;
-    }
-    if (selection.canonical) {
-      if (!arrayIncludes(canonicals, normalizePrnReasonKey(selection.canonical))) {
-        continue;
-      }
-      matched = true;
-    } else if (selection.text) {
-      const normalizedSelection = normalizePrnReasonKey(selection.text);
-      if (!arrayIncludes(canonicals, normalizedSelection) && normalizedSelection !== normalizedText) {
-        continue;
-      }
-      matched = true;
-    }
-    if (!selection.range && !selection.canonical && !selection.text) {
-      continue;
-    }
-    if (matched) {
-      return selection.resolution;
-    }
-  }
-  return undefined;
-}
-
 function applyPrnReasonDefinition(
   internal: ParserState,
   definition: PrnReasonDefinition
 ) {
   const coding = definition.coding;
-  internal.asNeededReasonCoding = coding?.code
-    ? {
-      code: coding.code,
-      display: coding.display,
-      system: coding.system ?? SNOMED_SYSTEM,
-      extension: cloneExtensions(coding.extension),
-      i18n: definition?.i18n
-    }
-    : undefined;
+  internal.asNeededReasonCoding = codingFromPrnDefinition(definition);
+  if (internal.primaryClause.prn?.reason)
+    internal.primaryClause.prn.reason.i18n = definition.i18n;
+  const spatialRelation = parseBodySiteSpatialRelationExtension(coding);
+  if (spatialRelation && internal.primaryClause.prn?.reason)
+    internal.primaryClause.prn.reason.spatialRelation = spatialRelation;
   if (definition.text && !internal.asNeededReason) {
     internal.asNeededReason = definition.text;
   }
@@ -319,7 +270,7 @@ function resolvePrnReasonDefinitionSyncForRequest(
   request: PrnReasonLookupRequest,
   options?: ParseOptions
 ): PrnReasonDefinition | undefined {
-  const selection = pickPrnReasonSelection(options?.prnReasonSelections, request);
+  const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
   if (selection) {
     return selection;
   }
@@ -340,10 +291,11 @@ function resolvePrnReasonDefinitionSyncForRequest(
     return buildPostcoordinatedPrnReasonDefinition(
       request,
       customDefinition,
-      hasExactCombinedDefinition
+      hasExactCombinedDefinition,
+      "caller"
     );
   }
-  const inferredDefinition = inferSiteSpecificPrnReasonDefinition(internal, request);
+  const inferredDefinition = inferSiteSpecificPrnReasonDefinition(internal, request, options);
   if (inferredDefinition) {
     return inferredDefinition;
   }
@@ -370,7 +322,7 @@ async function resolvePrnReasonDefinitionAsyncForRequest(
   request: PrnReasonLookupRequest,
   options?: ParseOptions
 ): Promise<PrnReasonDefinition | undefined> {
-  const selection = pickPrnReasonSelection(options?.prnReasonSelections, request);
+  const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
   if (selection) {
     return selection;
   }
@@ -391,10 +343,11 @@ async function resolvePrnReasonDefinitionAsyncForRequest(
     return buildPostcoordinatedPrnReasonDefinition(
       request,
       customDefinition,
-      hasExactCombinedDefinition
+      hasExactCombinedDefinition,
+      "caller"
     );
   }
-  const inferredDefinition = inferSiteSpecificPrnReasonDefinition(internal, request);
+  const inferredDefinition = inferSiteSpecificPrnReasonDefinition(internal, request, options);
   if (inferredDefinition) {
     return inferredDefinition;
   }
@@ -455,15 +408,8 @@ function maybeApplyCoordinatedPrnReasonsSync(
     const definition = resolvePrnReasonDefinitionSyncForRequest(internal, request, options);
     reasons.push({
       text: part,
-      coding: definition?.coding?.code
-        ? {
-          code: definition.coding.code,
-          display: definition.coding.display,
-          system: definition.coding.system ?? SNOMED_SYSTEM,
-          extension: cloneExtensions(definition.coding.extension),
-          i18n: definition.i18n
-        }
-        : undefined
+      i18n: definition?.i18n,
+      coding: codingFromPrnDefinition(definition)
     });
   }
   internal.asNeededReasons = reasons;
@@ -487,15 +433,8 @@ async function maybeApplyCoordinatedPrnReasonsAsync(
     const definition = await resolvePrnReasonDefinitionAsyncForRequest(internal, request, options);
     reasons.push({
       text: part,
-      coding: definition?.coding?.code
-        ? {
-          code: definition.coding.code,
-          display: definition.coding.display,
-          system: definition.coding.system ?? SNOMED_SYSTEM,
-          extension: cloneExtensions(definition.coding.extension),
-          i18n: definition.i18n
-        }
-        : undefined
+      i18n: definition?.i18n,
+      coding: codingFromPrnDefinition(definition)
     });
   }
   internal.asNeededReasons = reasons;
@@ -527,7 +466,8 @@ function codingFromPrnDefinition(
       display: coding.display,
       system: coding.system ?? SNOMED_SYSTEM,
       extension: cloneExtensions(coding.extension),
-      i18n: definition?.i18n
+      _display: clonePrimitiveElement(coding._display),
+      i18n: coding.i18n ?? definition?.i18n
     }
     : undefined;
 }
@@ -637,7 +577,8 @@ function runMultiplePrnReasonResolutionSync(
     const existingReason = matchingExistingReason(existingReasons, request);
     reasons.push({
       text: request.text,
-      spatialRelation: request.locativeSiteSpatialRelation,
+      i18n: definition?.i18n,
+      spatialRelation: request.locativeSiteSpatialRelation ?? parseBodySiteSpatialRelationExtension(definition?.coding),
       triggerPhase: existingReason?.triggerPhase ?? primaryTrigger,
       coding: codingFromPrnDefinition(definition)
     });
@@ -648,6 +589,8 @@ function runMultiplePrnReasonResolutionSync(
   internal.asNeededReasonTriggerPhase = reasons[0]?.triggerPhase;
   if (reasons.length === 1) {
     internal.asNeededReasonCoding = reasons[0]?.coding;
+    if (internal.primaryClause.prn?.reason)
+      internal.primaryClause.prn.reason.spatialRelation = reasons[0]?.spatialRelation;
   } else {
     internal.asNeededReasonCoding = undefined;
   }
@@ -668,7 +611,8 @@ async function runMultiplePrnReasonResolutionAsync(
     const existingReason = matchingExistingReason(existingReasons, request);
     reasons.push({
       text: request.text,
-      spatialRelation: request.locativeSiteSpatialRelation,
+      i18n: definition?.i18n,
+      spatialRelation: request.locativeSiteSpatialRelation ?? parseBodySiteSpatialRelationExtension(definition?.coding),
       triggerPhase: existingReason?.triggerPhase ?? primaryTrigger,
       coding: codingFromPrnDefinition(definition)
     });
@@ -679,6 +623,8 @@ async function runMultiplePrnReasonResolutionAsync(
   internal.asNeededReasonTriggerPhase = reasons[0]?.triggerPhase;
   if (reasons.length === 1) {
     internal.asNeededReasonCoding = reasons[0]?.coding;
+    if (internal.primaryClause.prn?.reason)
+      internal.primaryClause.prn.reason.spatialRelation = reasons[0]?.spatialRelation;
   } else {
     internal.asNeededReasonCoding = undefined;
   }
@@ -801,13 +747,14 @@ function runPrnReasonResolutionSync(
 
   const canonicals = collectPrnReasonLookupCanonicals(request);
   const combinedCanonical = buildCombinedPrnReasonCanonical(request);
-  const selection = pickPrnReasonSelection(options?.prnReasonSelections, request);
+  const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
   const exactCustomDefinition =
     lookupConfiguredPrnReasonDefinition(options, request.canonical) ??
     lookupConfiguredPrnReasonDefinition(options, combinedCanonical ?? "");
   const customDefinition = lookupConfiguredPrnReasonDefinition(options, canonicals);
-  const inferredDefinition = inferSiteSpecificPrnReasonDefinition(internal, request);
+  const inferredDefinition = inferSiteSpecificPrnReasonDefinition(internal, request, options);
   let resolution = selection ?? customDefinition;
+  let definitionOrigin: "stock" | "caller" = resolution ? "caller" : "stock";
 
   if (!resolution) {
     for (const resolver of toArray(options?.prnReasonResolvers)) {
@@ -819,6 +766,7 @@ function runPrnReasonResolutionSync(
       }
       if (result) {
         resolution = result;
+        definitionOrigin = "caller";
         break;
       }
     }
@@ -842,7 +790,8 @@ function runPrnReasonResolutionSync(
   resolution = buildPostcoordinatedPrnReasonDefinition(
     request,
     resolution,
-    hasExactCombinedDefinition
+    hasExactCombinedDefinition,
+    definitionOrigin
   );
 
   if (resolution) {
@@ -911,19 +860,21 @@ async function runPrnReasonResolutionAsync(
 
   const canonicals = collectPrnReasonLookupCanonicals(request);
   const combinedCanonical = buildCombinedPrnReasonCanonical(request);
-  const selection = pickPrnReasonSelection(options?.prnReasonSelections, request);
+  const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
   const exactCustomDefinition =
     lookupConfiguredPrnReasonDefinition(options, request.canonical) ??
     lookupConfiguredPrnReasonDefinition(options, combinedCanonical ?? "");
   const customDefinition = lookupConfiguredPrnReasonDefinition(options, canonicals);
-  const inferredDefinition = inferSiteSpecificPrnReasonDefinition(internal, request);
+  const inferredDefinition = inferSiteSpecificPrnReasonDefinition(internal, request, options);
   let resolution = selection ?? customDefinition;
+  let definitionOrigin: "stock" | "caller" = resolution ? "caller" : "stock";
 
   if (!resolution) {
     for (const resolver of toArray(options?.prnReasonResolvers)) {
       const result = await resolver(request);
       if (result) {
         resolution = result;
+        definitionOrigin = "caller";
         break;
       }
     }
@@ -947,7 +898,8 @@ async function runPrnReasonResolutionAsync(
   resolution = buildPostcoordinatedPrnReasonDefinition(
     request,
     resolution,
-    hasExactCombinedDefinition
+    hasExactCombinedDefinition,
+    definitionOrigin
   );
 
   if (resolution) {

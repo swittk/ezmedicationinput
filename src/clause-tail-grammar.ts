@@ -1,3 +1,4 @@
+import { isNegatedEventListSeparator } from "./event-timing-expression";
 import {
   AdviceParseContext,
   ParsedAdditionalInstruction,
@@ -12,6 +13,8 @@ export interface TailTokenSegment {
   tokens: Token[];
   leadingSeparatorTokens: Token[];
   range: TextRange;
+  /** Original coordinates belong to this text; display text may normalize whitespace. */
+  sourceText: string;
   text: string;
 }
 
@@ -20,7 +23,7 @@ export interface ParsedInstructionTokenSegment {
   instructions: ParsedAdditionalInstruction[];
 }
 
-function isTailBoundaryToken(token: Token): boolean {
+function isTailBoundaryToken(token: Token, tokens: readonly Token[], index: number): boolean {
   switch (token.kind) {
     case LexKind.Punctuation:
     case LexKind.Separator:
@@ -32,9 +35,10 @@ function isTailBoundaryToken(token: Token): boolean {
   if (!trimmed) {
     return false;
   }
-  if (trimmed === "," || trimmed === ";" || trimmed === ":" || trimmed === ".") {
-    return true;
+  if (trimmed === ",") {
+    return !isNegatedEventListSeparator(tokens, index);
   }
+  if (trimmed === ";" || trimmed === ":" || trimmed === ".") return true;
   if (trimmed === "-") {
     return true;
   }
@@ -57,15 +61,15 @@ function computeSegmentRange(tokens: Token[]): TextRange | undefined {
   return { start, end };
 }
 
-function buildSegmentText(
+function buildSegmentSourceText(
   input: string,
   tokens: Token[],
   range: TextRange | undefined
 ): string {
   if (range) {
-    return input.slice(range.start, range.end).replace(/\s+/g, " ").trim();
+    return input.slice(range.start, range.end);
   }
-  return tokens.map((token) => token.original).join(" ").replace(/\s+/g, " ").trim();
+  return tokens.map((token) => token.original).join(" ");
 }
 
 export function splitTailTokenSegments(
@@ -83,13 +87,15 @@ export function splitTailTokenSegments(
       return;
     }
     const computedRange = computeSegmentRange(currentTokens);
-    const text = buildSegmentText(input, currentTokens, computedRange);
+    const sourceText = buildSegmentSourceText(input, currentTokens, computedRange);
+    const text = sourceText.replace(/\s+/g, " ").trim();
     if (text) {
       segments.push({
         startOffset: currentStartOffset,
         tokens: currentTokens,
         leadingSeparatorTokens: currentLeadingSeparators,
-        range: computedRange ?? { start: 0, end: text.length },
+        range: computedRange ?? { start: 0, end: sourceText.length },
+        sourceText,
         text
       });
     }
@@ -99,7 +105,7 @@ export function splitTailTokenSegments(
 
   for (let offset = 0; offset < tokens.length; offset++) {
     const token = tokens[offset];
-    if (isTailBoundaryToken(token)) {
+    if (isTailBoundaryToken(token, tokens, offset)) {
       flush();
       pendingSeparators.push(token);
       continue;
@@ -134,7 +140,7 @@ export function findStructuredInstructionTailOffset(
 ): number | undefined {
   const segments = splitTailTokenSegments(input, tokens);
   for (const segment of segments) {
-    const instructions = parseAdditionalInstructions(segment.text, segment.range, {
+    const instructions = parseAdditionalInstructions(segment.sourceText, segment.range, {
       ...context,
       allowFreeTextFallback: false
     });
@@ -158,7 +164,7 @@ export function hasInstructionBoundaryBeforeToken(
     if (!candidate) {
       continue;
     }
-    if (isTailBoundaryToken(candidate)) {
+    if (isTailBoundaryToken(candidate, tokens, cursor)) {
       return true;
     }
     if (candidate.kind === LexKind.Punctuation || candidate.kind === LexKind.Separator) {
@@ -178,7 +184,7 @@ export function parseInstructionTokenSegments(
   const results: ParsedInstructionTokenSegment[] = [];
   let firstSegment = true;
   for (const segment of segments) {
-    const instructions = parseAdditionalInstructions(segment.text, segment.range, {
+    const instructions = parseAdditionalInstructions(segment.sourceText, segment.range, {
       ...context,
       allowFreeTextFallback:
         firstSegment ? context.allowFreeTextFallback : true

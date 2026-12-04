@@ -46,7 +46,7 @@ function countSynsemFeatures(sign: HpsgSign): number {
   }
   if (valence.site) count += valence.site.coordination ? 3 : 1;
   if (valence.prn) count += 1;
-  if (valence.instructions?.length) count += 1;
+  if (valence.instructions?.length) count += valence.instructions.length;
   if (valence.patientInstruction) count += 1;
   if (cont.clinicalAdjunct) count += 1;
   if (cont.clauseKind) count += 1;
@@ -90,26 +90,6 @@ function typeMatches(actual: HpsgType, expected: HpsgType | undefined): boolean 
   return expected === undefined || HPSG_TYPE_SYSTEM.isSubtype(actual, expected);
 }
 
-const CHART_KEY_CACHE = new WeakMap<HpsgSign, string>();
-
-function chartKey(sign: HpsgSign): string {
-  const cached = CHART_KEY_CACHE.get(sign);
-  if (cached !== undefined) {
-    return cached;
-  }
-  const packedType = HPSG_TYPE_SYSTEM.isSubtype(sign.type, "phrase-sign")
-    ? "phrase-sign"
-    : sign.type;
-  const key = [
-    packedType,
-    sign.span.start,
-    sign.span.end,
-    hashStructuredValue(sign.synsem)
-  ].join("|");
-  CHART_KEY_CACHE.set(sign, key);
-  return key;
-}
-
 function canCombine(rule: HpsgPhraseRule<HpsgChartContext>, left: HpsgSign, right: HpsgSign): boolean {
   return typeMatches(left.type, rule.left) && typeMatches(right.type, rule.right);
 }
@@ -132,28 +112,15 @@ function isBetterDerivation(candidate: HpsgSign, existing: HpsgSign): boolean {
   return candidateSpecific && !existingSpecific;
 }
 
-function pushUnique(signs: HpsgSign[], seen: Map<string, HpsgSign[]>, sign: HpsgSign): boolean {
-  const key = chartKey(sign);
-  const bucket = seen.get(key);
-  // Hash collisions must not merge clinically different signs.
-  const match = bucket?.findIndex(candidate => equalStructuredValues(candidate.synsem, sign.synsem)) ?? -1;
-  const existing = match >= 0 ? bucket![match] : undefined;
-  if (existing) {
-    if (!isBetterDerivation(sign, existing)) {
-      return false;
-    }
-    const index = signs.indexOf(existing);
-    if (index >= 0) {
-      signs[index] = sign;
-    }
-    bucket![match] = sign;
-    return true;
-  }
-  if (bucket) bucket.push(sign);
-  else seen.set(key, [sign]);
-  signs.push(sign);
-  return true;
+interface ChartEntry {
+  sign: HpsgSign;
+  slot: number;
+  agendaIndex: number;
+  leftVisitedUntil: number;
+  rightVisitedUntil: number;
 }
+
+type ChartCell = ChartEntry[] | Map<number, ChartEntry[]>;
 
 export function parseHpsgChart<TContext extends HpsgChartContext>(
   context: TContext,
@@ -168,32 +135,72 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     ? Math.max(options.maxIterations, limit * 8)
     : Math.max(192, limit * limit * 4);
   const signs: HpsgSign[] = [];
-  const seen = new Map<string, HpsgSign[]>();
-  const agenda: HpsgSign[] = [];
+  const cells = new Map<string, ChartCell>();
+  const agenda: ChartEntry[] = [];
   let agendaCursor = 0;
-  const byStart = new Map<number, HpsgSign[]>();
-  const byEnd = new Map<number, HpsgSign[]>();
+  const byStart = new Map<number, ChartEntry[]>();
+  const byEnd = new Map<number, ChartEntry[]>();
 
-  const addToIndex = (index: Map<number, HpsgSign[]>, key: number, sign: HpsgSign) => {
+  function chartKey(sign: HpsgSign): string {
+    const { type, span } = sign;
+    const packedType = HPSG_TYPE_SYSTEM.isSubtype(type, "phrase-sign") ? "phrase-sign" : type;
+    return `${packedType}|${span.start}|${span.end}`;
+  }
+
+  const addToIndex = (index: Map<number, ChartEntry[]>, key: number, entry: ChartEntry) => {
     const bucket = index.get(key);
-    if (bucket) {
-      bucket.push(sign);
-    } else {
-      index.set(key, [sign]);
-    }
+    if (bucket) bucket.push(entry);
+    else index.set(key, [entry]);
   };
 
-  const enqueue = (sign: HpsgSign): boolean => {
-    if (sign.span.end > limit || sign.span.start < 0 || sign.span.end <= sign.span.start) {
-      return false;
+  const enqueue = (sign: HpsgSign): void => {
+    if (sign.span.end > limit || sign.span.start < 0 || sign.span.end <= sign.span.start) return;
+    const key = chartKey(sign);
+    const cell = cells.get(key);
+    const flat = Array.isArray(cell);
+    const indexed = flat ? undefined : cell;
+    const hash = indexed ? hashStructuredValue(sign.synsem) : 0;
+    const bucket = flat ? cell : indexed?.get(hash);
+    let slot = signs.length;
+    let replacement = -1;
+    if (bucket) {
+      // Only equal typed meanings can replace one another, including in
+      // indexed cells where different meanings may have the same hash.
+      for (let index = 0; index < bucket.length; index++) {
+        const existing = bucket[index];
+        if (!equalStructuredValues(existing.sign.synsem, sign.synsem)) continue;
+        if (!isBetterDerivation(sign, existing.sign)) return;
+        slot = existing.slot;
+        replacement = index;
+        existing.slot = -1;
+        break;
+      }
     }
-    if (!pushUnique(signs, seen, sign)) {
-      return false;
+
+    const entry: ChartEntry = {
+      sign, slot, agendaIndex: agenda.length, leftVisitedUntil: 0, rightVisitedUntil: 0
+    };
+    signs[slot] = sign;
+    if (!bucket) {
+      if (indexed) indexed.set(hash, [entry]);
+      else cells.set(key, [entry]);
+    } else if (replacement >= 0) {
+      bucket[replacement] = entry;
+    } else {
+      bucket.push(entry);
+      // Most cells have just one or two meanings. Keep their comparison
+      // bounded and pay for structural hashing only in wider cells.
+      if (flat && bucket.length === 3) {
+        const byMeaning = new Map<number, ChartEntry[]>();
+        for (const member of bucket) {
+          addToIndex(byMeaning, hashStructuredValue(member.sign.synsem), member);
+        }
+        cells.set(key, byMeaning);
+      }
     }
-    agenda.push(sign);
-    addToIndex(byStart, sign.span.start, sign);
-    addToIndex(byEnd, sign.span.end, sign);
-    return true;
+    agenda.push(entry);
+    addToIndex(byStart, sign.span.start, entry);
+    addToIndex(byEnd, sign.span.end, entry);
   };
 
   for (let index = 0; index < limit; index += 1) {
@@ -219,39 +226,36 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     }
   };
 
-  let processedAgendaItems = 0;
-  while (agendaCursor < agenda.length && processedAgendaItems < maxAgendaItems) {
-    const current = agenda[agendaCursor];
-    agendaCursor += 1;
-    processedAgendaItems += 1;
+  while (agendaCursor < agenda.length && agendaCursor < maxAgendaItems) {
+    const current = agenda[agendaCursor++];
+    if (current.slot < 0) continue;
 
-    // A better derivation may replace an equivalent sign while an older copy
-    // is still queued. Skip stale copies; their structural combinations are
-    // represented by the current best derivation for the same chart key.
-    if ((seen.get(chartKey(current))?.indexOf(current) ?? -1) < 0) {
-      continue;
-    }
-
-    const leftNeighbors = (byEnd.get(current.span.start) ?? []).slice();
-    for (const left of leftNeighbors) {
-      if ((seen.get(chartKey(left))?.indexOf(left) ?? -1) >= 0) {
-        combinePair(left, current);
+    // Both directions see pairs. Keep the first visit, including its order.
+    // Earlier entries could only visit neighbors already queued when their
+    // direction began. New or replacement derivations still get their turn.
+    current.leftVisitedUntil = agenda.length;
+    const left = byEnd.get(current.sign.span.start);
+    if (left) {
+      for (let index = 0, count = left.length; index < count; index++) {
+        const neighbor = left[index];
+        if (neighbor.slot >= 0 && neighbor.rightVisitedUntil <= current.agendaIndex)
+          combinePair(neighbor.sign, current.sign);
       }
     }
 
-    const rightNeighbors = (byStart.get(current.span.end) ?? []).slice();
-    for (const right of rightNeighbors) {
-      if ((seen.get(chartKey(right))?.indexOf(right) ?? -1) >= 0) {
-        combinePair(current, right);
+    current.rightVisitedUntil = agenda.length;
+    const right = byStart.get(current.sign.span.end);
+    if (right) {
+      for (let index = 0, count = right.length; index < count; index++) {
+        const neighbor = right[index];
+        if (neighbor.slot >= 0 && neighbor.leftVisitedUntil <= current.agendaIndex)
+          combinePair(current.sign, neighbor.sign);
       }
     }
   }
 
   let best: HpsgSign | undefined;
   for (const sign of signs) {
-    if ((seen.get(chartKey(sign))?.indexOf(sign) ?? -1) < 0) {
-      continue;
-    }
     if (isBetterSign(sign, best)) {
       best = sign;
     }

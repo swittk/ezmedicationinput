@@ -1,16 +1,20 @@
+import { getInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import {
   ResolvedBodySitePhrase,
   resolveBodySitePhrase
 } from "./body-site-grammar";
 import {
   DEFAULT_BODY_SITE_SNOMED_SOURCE,
-  normalizeBodySiteKey
+  DEFAULT_BODY_SITE_SNOMED,
+  normalizeBodySiteKey,
+  splitBodySiteLaterality
 } from "./maps";
 import {
   BODY_SITE_LOCATIVE_RELATIONS,
   BODY_SITE_SPATIAL_RELATION_CODINGS
 } from "./relation-terminology";
 import {
+  codingSystemWithSnomedDefault,
   SNOMED_CT_BILATERAL_QUALIFIER_CODE,
   SNOMED_CT_LEFT_QUALIFIER_CODE,
   SNOMED_CT_RIGHT_QUALIFIER_CODE,
@@ -33,7 +37,8 @@ import {
   BodySiteCode,
   BodySiteDefinition,
   BodySiteSpatialRelation,
-  FhirCoding
+  FhirCoding,
+  FhirR6Coding
 } from "./types";
 import { objectEntries } from "./utils/object";
 
@@ -169,43 +174,21 @@ const POSTCOORDINATABLE_RELATION_CODES = new Set(
   Object.keys(RELATION_TEXT_BY_TOPOGRAPHICAL_MODIFIER_CODE)
 );
 
-const LATERALITY_TEXT_BY_CODE: Record<string, string> = {
+const LATERALITY_TEXT_BY_CODE: Record<string, "left" | "right" | "both"> = {
   [SNOMED_CT_LEFT_QUALIFIER_CODE]: "left",
   [SNOMED_CT_RIGHT_QUALIFIER_CODE]: "right",
   [SNOMED_CT_BILATERAL_QUALIFIER_CODE]: "both"
 };
 
-const BODY_SITE_PLURALS: Record<string, string> = {
-  foot: "feet",
-  goosefoot: "goosefeet",
-  index: "indices",
-  tooth: "teeth"
-};
-
-function pluralizeBodySiteText(text: string): string {
-  const normalized = text.trim();
-  const irregular = BODY_SITE_PLURALS[normalized];
-  if (irregular) {
-    return irregular;
-  }
-  if (/[^aeiou]y$/i.test(normalized)) {
-    return `${normalized.slice(0, -1)}ies`;
-  }
-  if (/(s|x|z|ch|sh)$/i.test(normalized)) {
-    return `${normalized}es`;
-  }
-  return `${normalized}s`;
-}
 
 function toBodySiteCode(coding: FhirCoding | BodySiteCode | undefined): BodySiteCode | undefined {
   if (!coding?.code) {
     return undefined;
   }
   return {
-    system: coding.system ?? SNOMED_SYSTEM,
-    code: coding.code,
-    display: coding.display,
-    i18n: "i18n" in coding ? coding.i18n : undefined
+    ...coding,
+    system: codingSystemWithSnomedDefault(coding),
+    code: coding.code
   };
 }
 
@@ -384,7 +367,7 @@ function bodySiteCodeFromInput(
   const shouldParsePostcoordination =
     options?.postcoordination !== false &&
     options?.parsePostcoordination !== false;
-  if (!shouldParsePostcoordination || (coding?.system ?? SNOMED_SYSTEM) !== SNOMED_SYSTEM) return coding;
+  if (!shouldParsePostcoordination || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return coding;
   const findingSite = parseSnomedFindingSitePostcoordinationCode(coding?.code);
   const siteCoding = findingSite ? {
     system: coding?.system ?? SNOMED_SYSTEM, code: findingSite.siteCode
@@ -407,7 +390,7 @@ function parsedPostcoordinationForInput(
   const shouldParse =
     options?.postcoordination !== false &&
     options?.parsePostcoordination !== false;
-  if (!shouldParse || (originalCoding?.system ?? SNOMED_SYSTEM) !== SNOMED_SYSTEM) {
+  if (!shouldParse || codingSystemWithSnomedDefault(originalCoding) !== SNOMED_SYSTEM) {
     return {};
   }
   const findingSite = parseSnomedFindingSitePostcoordinationCode(originalCoding?.code);
@@ -419,14 +402,44 @@ function parsedPostcoordinationForInput(
   };
 }
 
+// Stock terminology is immutable. Retain its first matching label once
+// without rebuilding every name and alias for each code lookup.
+const BODY_SITE_CODE_TEXT = new Map<string, string>();
+for (const candidate of collectBodySiteCandidates(undefined)) {
+  const coding = candidate.definition?.coding;
+  if (!coding?.code) continue;
+  const system = codingSystemWithSnomedDefault(coding);
+  if (system === undefined) continue;
+  const key = system + "\0" + coding.code;
+  if (!BODY_SITE_CODE_TEXT.has(key)) {
+    BODY_SITE_CODE_TEXT.set(key, definitionText(candidate.phrase, candidate.definition));
+  }
+}
+const PREFERRED_BODY_SITE_CODE_TEXT = new Map<string, string>();
+for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
+  const coding = source.definition.coding;
+  if (source.preferredForCode && coding?.code) {
+    PREFERRED_BODY_SITE_CODE_TEXT.set((coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code,
+      definitionText(source.names[0], source.definition));
+  }
+}
+
 function findBodySiteTextByCode(
   coding: BodySiteCode,
   siteCodeMap?: Record<string, BodySiteDefinition>
 ): string | undefined {
-  for (const candidate of collectBodySiteCandidates(siteCodeMap)) {
-    if (codeMatches(coding, candidate.definition?.coding)) {
-      return definitionText(candidate.phrase, candidate.definition);
-    }
+  const system = codingSystemWithSnomedDefault(coding);
+  const preferred = system && PREFERRED_BODY_SITE_CODE_TEXT.get(system + "\0" + coding.code);
+  if (preferred) return preferred;
+  const stock = system === undefined ? undefined : BODY_SITE_CODE_TEXT.get(system + "\0" + coding.code);
+  if (stock !== undefined) return stock;
+  if (!siteCodeMap) return undefined;
+  for (const [key, definition] of objectEntries(siteCodeMap)) {
+    if (!codeMatches(coding, definition?.coding)) continue;
+    const candidates: BodySiteCandidate[] = [];
+    addCandidate(candidates, String(key), definition);
+    addDefinitionCandidates(candidates, definition);
+    if (candidates.length) return definitionText(candidates[0].phrase, definition);
   }
   return undefined;
 }
@@ -445,9 +458,9 @@ function codeMatches(
   if (!right?.code) {
     return false;
   }
-  const leftSystem = left.system ?? SNOMED_SYSTEM;
-  const rightSystem = right.system ?? SNOMED_SYSTEM;
-  return left.code === right.code && leftSystem === rightSystem;
+  const leftSystem = codingSystemWithSnomedDefault(left);
+  const rightSystem = codingSystemWithSnomedDefault(right);
+  return leftSystem !== undefined && left.code === right.code && leftSystem === rightSystem;
 }
 
 function buildBodySiteTextLookupRequest(
@@ -628,21 +641,7 @@ function buildSpatialRelationDisplayText(
   if (!relationText || !targetText) {
     return undefined;
   }
-  switch (relationText) {
-    case "above":
-    case "around":
-    case "behind":
-    case "below":
-    case "beneath":
-    case "between":
-    case "inside":
-    case "near":
-    case "outside":
-    case "under":
-      return `${relationText} ${targetText}`;
-    default:
-      return `${relationText} of ${targetText}`;
-  }
+  return getInstructionActionLocaleAdapter("en").bodySiteSpatialText?.(relationText, targetText, "locative");
 }
 
 export function buildBodySiteTopographicalModifierCoding(
@@ -656,8 +655,8 @@ export function buildBodySiteTopographicalModifierCoding(
   if (!canBuildTopographicalModifierPostcoordination(relation)) {
     return undefined;
   }
-  const targetSystem = relation.targetCoding.system ?? SNOMED_SYSTEM;
-  const relationSystem = relation.relationCoding.system ?? SNOMED_SYSTEM;
+  const targetSystem = codingSystemWithSnomedDefault(relation.targetCoding);
+  const relationSystem = codingSystemWithSnomedDefault(relation.relationCoding);
   if (targetSystem !== SNOMED_SYSTEM || relationSystem !== SNOMED_SYSTEM) {
     return undefined;
   }
@@ -725,6 +724,57 @@ export async function getBodySiteCodeAsync(
   );
 }
 
+// Paired anatomical refinements can have their own registered wording, such
+// as "both soles". Resolve that wording once from the same site vocabulary.
+const REGISTERED_PAIRED_SITE_TEXT = new Map<string, string>();
+for (const { definition } of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
+  if (definition.coding?.code && definition.text &&
+      splitBodySiteLaterality(definition.text)?.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE) {
+    REGISTERED_PAIRED_SITE_TEXT.set((definition.coding.system ?? SNOMED_SYSTEM) + "\0" + definition.coding.code,
+      definition.text);
+  }
+}
+
+/** Realize an already selected laterality with the existing anatomical text owner.
+ * Internal consumers must establish anatomical compatibility before calling. */
+export function bodySiteTextWithLaterality(
+  text: string, lateralityCode: string, features?: ResolvedBodySitePhrase["features"]
+): string | undefined {
+  const laterality = LATERALITY_TEXT_BY_CODE[lateralityCode];
+  const adapter = getInstructionActionLocaleAdapter("en");
+  if (laterality === "both") {
+    const coding = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)]?.coding;
+    const registered = coding?.code && REGISTERED_PAIRED_SITE_TEXT.get((coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code);
+    if (registered) return registered;
+    if (features?.kind === "partitive" && features.attributive && features.whole.coding) {
+      const head = getBodySiteText(features.whole.coding);
+      // The registered nominal head supplies number before bilateral realization.
+      // A plural alias must not be pluralized a second time with its modifiers.
+      if (head) text = adapter.bodySiteDisplay?.({
+        ...features, whole: { ...features.whole, text: head }
+      }) ?? text;
+    }
+  }
+  return text && laterality ? adapter.bodySiteLaterality?.(text, laterality) : undefined;
+}
+
+/** Recover the registered base wording of an authored paired site. Code-only
+ * lookup keeps its exact preferred label; splitting an authored alias retains
+ * that alias through the existing language provider's laterality realization. */
+export function bilateralBodySiteSourceBaseText(
+  sourceText: string | undefined, parent: BodySiteCode
+): string | undefined {
+  if (!sourceText) return undefined;
+  const normalized = normalizeBodySiteKey(sourceText);
+  for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
+    if (!codeMatches(parent, source.definition.coding)) continue;
+    const base = definitionText(source.names[0], source.definition);
+    const paired = bodySiteTextWithLaterality(base, SNOMED_CT_BILATERAL_QUALIFIER_CODE);
+    if (paired && normalizeBodySiteKey(paired) === normalized) return base;
+  }
+  return undefined;
+}
+
 export function getBodySiteText(
   input: BodySiteCodeInput,
   options?: BodySiteTextOptions
@@ -742,15 +792,7 @@ export function getBodySiteText(
     const relationText =
       RELATION_TEXT_BY_TOPOGRAPHICAL_MODIFIER_CODE[parsed.topographicalModifier.modifierCode];
     if (siteText && relationText) {
-      switch (relationText) {
-        case "above":
-        case "below":
-          text = `${relationText} ${siteText}`;
-          break;
-        default:
-          text = `${relationText} of ${siteText}`;
-          break;
-      }
+      text = getInstructionActionLocaleAdapter("en").bodySiteSpatialText?.(relationText, siteText, "modifier");
     }
   }
   if (!text && parsed.laterality) {
@@ -761,10 +803,7 @@ export function getBodySiteText(
       },
       options?.siteCodeMap
     );
-    const lateralityText = LATERALITY_TEXT_BY_CODE[parsed.laterality.lateralityCode];
-    if (baseText && lateralityText) {
-      text = lateralityText === "both" ? `both ${pluralizeBodySiteText(baseText)}` : `${lateralityText} ${baseText}`;
-    }
+    if (baseText) text = bodySiteTextWithLaterality(baseText, parsed.laterality.lateralityCode);
   }
   return applySyncTextResolvers(
     text,

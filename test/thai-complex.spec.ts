@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, fromFhirDosage, lintSig, parseInstructionActions, realizeInstructionGraph } from "../src/index";
+import type { FhirR6DosageInstruction } from "../src/index";
+import { formatSig, fromFhirDosage, getMedicationLexerLocalePack, importCanonicalCourse, lintSig, parseInstructionActions, parseSig as parsePublicSig, projectCanonicalCourse, realizeInstructionGraph, registerMedicationLexerLocalePack } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
 import { lexInput } from "../src/lexer/lex";
 import { scanSurfaceTokens } from "../src/lexer/surface";
@@ -124,10 +125,23 @@ describe("Thai clinician free-text parsing", () => {
     expect(result.fhir.additionalInstruction?.map((item) => item.text)).toContain(
       "ห้ามสวนล้างช่องคลอด"
     );
-    expect(result.fhir.patientInstruction).toBe(
-      "เขย่าขวดก่อนใช้ เทผลิตภัณฑ์ลงฝ่ามือ; " +
-      "ผสมน้ำเล็กน้อยถูให้เกิดฟอง ทำความสะอาดบริเวณภายนอกจุดซ่อนเร้น จากนั้นล้างด้วยน้ำสะอาด"
-    );
+    const preparation =
+      "เขย่าขวดก่อนใช้; เทผลิตภัณฑ์ลงฝ่ามือ 1-2 มิลลิลิตร; " +
+      "ผสมน้ำเล็กน้อยถูให้เกิดฟอง ทำความสะอาดบริเวณภายนอกจุดซ่อนเร้น จากนั้นล้างด้วยน้ำสะอาด";
+    expect(result.fhir.patientInstruction).toBe(preparation);
+    for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
+      JSON.parse(JSON.stringify(result.dosageDetails))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.patientInstruction).toBe(preparation);
+      const actions = member.syntax?.instructionGraph?.actions ?? [];
+      expect(actions.map(action => action.predicate.lemma))
+        .toEqual(["shake", "pour", "mix", "rub", "clean", "rinse", "douche"]);
+      expect(actions[1].sourceText).toBe("เทผลิตภัณฑ์ลงฝ่ามือ 1-2 มิลลิลิตร");
+      expect(actions[1].args).toContainEqual(expect.objectContaining({
+        role: "amount", quantity: { range: { low: 1, high: 2 }, unit: "mL" }
+      }));
+      expect(actions[2].sourceText).toBe("ผสมน้ำเล็กน้อย");
+    }
     expect(result.meta.leftoverText).toBeUndefined();
     expect(lintSig(COMPLEX_THAI_SIG, { locale: "th" }).issues).toEqual([]);
   });
@@ -486,4 +500,402 @@ describe("Thai clinician free-text parsing", () => {
     }
   });
 
+});
+
+describe("qualitative preparation amount ownership", () => {
+  it("keeps the selected small amount separate from its material in current native and wire forms", () => {
+    const source = "ผสมน้ำเล็กน้อย";
+    const parsed = parsePublicSig(source, { locale: "th" });
+    for (const input of [
+      parsed.meta.canonical.course,
+      JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))
+    ]) {
+      const original = structuredClone(input);
+      const course = importCanonicalCourse(input);
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      expect(course.instruction).toBe(source);
+      expect(graph?.actions).toHaveLength(1);
+      expect(graph?.actions[0].sourceText).toBe(source);
+      expect(graph?.actions[0].args).toEqual([
+        expect.objectContaining({
+          role: "substance", text: "น้ำ", normalized: "water", conceptId: "water",
+          coding: expect.objectContaining({ code: "11713004" })
+        }),
+        expect.objectContaining({
+          role: "amount", text: "เล็กน้อย", conceptId: "small_amount",
+          coding: expect.objectContaining({ code: "769398002" })
+        })
+      ]);
+      const [substance, amount] = graph!.actions[0].args;
+      expect(source.slice(substance.span!.start, substance.span!.end)).toBe("น้ำ");
+      expect(amount.quantity).toBeUndefined();
+      expect(realizeInstructionGraph(graph!, "en")).toBe("Mix with a small amount of water");
+      expect(realizeInstructionGraph(graph!, "th")).toBe(source);
+      expect(input).toEqual(original);
+    }
+  });
+});
+
+
+describe("complete qualitative material and adjunct ownership", () => {
+  function currentViews(source: string) {
+    const parsed = parsePublicSig(source, { locale: /[ก-๙]/u.test(source) ? "th" : "en" });
+    return [
+      parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)) as typeof parsed.fhir,
+      JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext
+    ];
+  }
+
+  it.each([
+    ["ผสมน้ำเล็กน้อยก่อนใช้", "before", "ใช้", "before use", "ก่อนใช้"],
+    ["ผสมน้ำเล็กน้อยก่อนทา", "before", "ทา", "before application", "ก่อนการทา"],
+    ["ผสมน้ำเล็กน้อยในถ้วย", "in", "ถ้วย", "in ถ้วย", "ในถ้วย"]
+  ])("retains the distinct adjunct after the Thai material amount: %s", (source, relation, target, enTail, thTail) => {
+    for (const input of currentViews(source)) {
+      const original = structuredClone(input);
+      const course = importCanonicalCourse(input);
+      const administration = course.stages[0].administrations[0];
+      const graph = administration.syntax!.instructionGraph!;
+      expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["mix"]);
+      const frame = graph.actions[0];
+      expect(frame.sourceText).toBe(source);
+      const substance = frame.args.find(arg => arg.role === "substance")!;
+      expect(substance).toMatchObject({ text: "น้ำ", normalized: "water", conceptId: "water",
+        coding: { code: "11713004" } });
+      expect(source.slice(substance.span!.start, substance.span!.end)).toBe("น้ำ");
+      const amounts = frame.args.filter(arg => arg.role === "amount");
+      expect(amounts).toHaveLength(1);
+      expect(amounts[0]).toMatchObject({ conceptId: "small_amount", coding: { code: "769398002" } });
+      expect(amounts[0].quantity).toBeUndefined();
+      const adjunct = frame.args.find(arg => arg.relation === relation && arg.text === target)!;
+      expect(adjunct).toBeDefined();
+      expect(source.slice(adjunct.span!.start, adjunct.span!.end)).toBe(target);
+      if (relation === "before") expect(adjunct.role).toBe("activity");
+      else expect(["object", "container"]).toContain(adjunct.role);
+      expect(administration.amounts ?? []).toEqual([]);
+      for (const [locale, tail, amountText] of [
+        ["en", enTail, "small amount"], ["th", thTail, "เล็กน้อย"]
+      ]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(tail);
+        expect(text.split(amountText)).toHaveLength(2);
+      }
+      expect(course.instruction).toBe(source);
+      expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
+      expect(input).toEqual(original);
+    }
+  });
+
+  it.each([
+    ["Mix a small amount of water.", "a small amount", "water", false, false],
+    ["Mix with a small amount of water.", "a small amount", "water", false, false],
+    ["Mix one packet with a small amount of water before use.", "a small amount", "water", true, false],
+    ["Mix one packet with a little water.", "a little", "water", true, false],
+    ["Mix with a small amount of sterile water.", "a small amount", "sterile water", false, false],
+    ["Mix with a small amount of water at 8 am.", "a small amount", "water", false, true],
+    ["Mix with a small amount of water in a cup at 8 am.", "a small amount", "water", false, true]
+  ] as const)("assigns the complete registered qualitative prefix to its material: %s",
+    (source, amountSource, materialSource, hasPacket, hasClock) => {
+      const retainsOpaqueCupSource = source === "Mix with a small amount of water in a cup at 8 am.";
+      for (const input of currentViews(source)) {
+        const original = structuredClone(input);
+        const course = importCanonicalCourse(input);
+        const administration = course.stages[0].administrations[0];
+        const graph = administration.syntax!.instructionGraph!;
+        expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["mix"]);
+        const frame = graph.actions[0];
+        const substance = frame.args.find(arg => arg.role === "substance")!;
+        expect(substance).toMatchObject({ text: materialSource, conceptId: "water",
+          coding: { code: "11713004" } });
+        expect(source.slice(substance.span!.start, substance.span!.end)).toBe(materialSource);
+        const amounts = frame.args.filter(arg => arg.role === "amount");
+        expect(amounts).toHaveLength(1);
+        expect(amounts[0]).toMatchObject({ text: amountSource, conceptId: "small_amount",
+          coding: { code: "769398002" } });
+        expect(amounts[0].quantity).toBeUndefined();
+        expect(source.slice(amounts[0].span!.start, amounts[0].span!.end)).toBe(amountSource);
+        const theme = frame.args.find(arg => arg.role === "theme");
+        if (hasPacket) expect(theme).toMatchObject({ text: "one packet", quantity: { value: 1, unit: "packet" } });
+        else expect(theme).toBeUndefined();
+        if (hasClock) expect(frame.args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: "time", text: "8 am", normalized: "08:00:00" })
+        ]));
+        if (source.includes("in a cup")) {
+          const container = frame.args.find(arg => arg.relation === "in" && arg.text === "a cup")!;
+          expect(container).toBeDefined();
+          expect(["container", "object"]).toContain(container.role);
+          expect(source.slice(container.span!.start, container.span!.end)).toBe("a cup");
+        }
+        if (source.includes("before use")) expect(frame.args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: "activity", relation: "before", conceptId: "use" })
+        ]));
+        expect(administration.amounts ?? []).toEqual([]);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en.split("small amount")).toHaveLength(2);
+        if (retainsOpaqueCupSource) expect(th).toBe(source);
+        else expect(th.split("เล็กน้อย")).toHaveLength(2);
+        expect(en).toContain(materialSource);
+        if (materialSource === "sterile water") expect(th).toContain("sterile water");
+        if (hasPacket) { expect(en).toContain("1 packet"); expect(th).toContain("1 packet"); }
+        if (hasClock) {
+          expect(en).toContain("08:00");
+          if (!retainsOpaqueCupSource) expect(th).toContain("08:00");
+        }
+        if (source.includes("in a cup")) expect(en).toContain("in a cup");
+        expect(course.instruction).toBe(source);
+        expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
+        expect(input).toEqual(original);
+      }
+    });
+
+  it("keeps measured material and opaque nominal qualifiers with their existing owner", () => {
+    for (const source of [
+      "Mix with 10 mL of sterile water.",
+      "Mix one packet with 10 mL of sterile water at 8 am.",
+      "Mix one packet with a little saline.",
+      "Mix water with saline."
+    ]) {
+      for (const input of currentViews(source)) {
+        const original = structuredClone(input);
+        const course = importCanonicalCourse(input);
+        const frame = course.stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+        expect(frame.args.filter(arg => arg.role === "amount")).toEqual([]);
+        const material = frame.args.find(arg => arg.role === "substance" || arg.role === "material")!;
+        if (source.includes("10 mL")) expect(material).toMatchObject({
+          text: "10 mL of sterile water", normalized: "sterile water", quantity: { value: 10, unit: "mL" }
+        });
+        else if (source === "Mix water with saline.") expect(material).toMatchObject({
+          text: "water with saline", normalized: "water with saline", relation: "with"
+        });
+        else expect(material).toMatchObject({ text: "a little saline", normalized: "a little saline" });
+        if (source.includes("8 am")) expect(frame.args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: "time", text: "8 am", normalized: "08:00:00" }),
+          expect.objectContaining({ role: "theme", quantity: { value: 1, unit: "packet" } })
+        ]));
+        for (const locale of ["en", "th"]) {
+          const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(preview).toContain(source.includes("10 mL") ? "sterile water" : "saline");
+          if (source.includes("8 am")) expect(preview).toContain("08:00");
+        }
+        expect(course.instruction).toBe(source);
+        expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
+        expect(input).toEqual(original);
+      }
+    }
+  });
+
+  it("uses the registered Amount identity for both prefix and adjunct-bearing suffix", () => {
+    const originalPack = getMedicationLexerLocalePack("en");
+    registerMedicationLexerLocalePack({ locale: "en", apply(tokens, input) {
+      return (originalPack?.apply(tokens, input) ?? tokens).map((token, index) => ({
+        ...token, index, canonical: token.lower === "clinicportion" ? "small_amount" : token.canonical
+      }));
+    } });
+    try {
+      for (const source of ["Mix clinicportion of water before use.", "Mix water clinicportion before use."]) {
+        for (const input of currentViews(source)) {
+          const original = structuredClone(input);
+          const course = importCanonicalCourse(input);
+          const frame = course.stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+          expect(frame.args).toEqual(expect.arrayContaining([
+            expect.objectContaining({ role: "amount", text: "clinicportion", conceptId: "small_amount" }),
+            expect.objectContaining({ role: "substance", text: "water", normalized: "water" }),
+            expect.objectContaining({ role: "activity", relation: "before", conceptId: "use" })
+          ]));
+          const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+          const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+          expect(en).toContain("before use");
+          expect(en.split("small amount")).toHaveLength(2);
+          expect(th).toContain("ก่อนใช้");
+          expect(th.split("เล็กน้อย")).toHaveLength(2);
+          expect(course.instruction).toBe(source);
+          expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
+          expect(input).toEqual(original);
+        }
+      }
+    } finally {
+      registerMedicationLexerLocalePack(originalPack ?? { locale: "en", apply: tokens => tokens.map((token, index) => ({ ...token, index })) });
+    }
+  });
+});
+
+
+describe("ordered preparation complements", () => {
+  function currentViews(source: string) {
+    const parsed = parsePublicSig(source, { locale: "en" });
+    return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)) as typeof parsed.fhir,
+      JSON.parse(JSON.stringify(parsed.fhirNext)) as typeof parsed.fhirNext];
+  }
+
+  it.each([
+    { source: "Mix with a small amount of water at 8 am in a cup.", material: "water", packet: false, measured: false, clock: true },
+    { source: "Mix one packet with 10 mL of sterile water at 8 am in a cup.", material: "10 mL of sterile water", packet: true, measured: true, clock: true },
+    { source: "Mix one packet in a cup with a small amount of water.", material: "water", packet: true, measured: false, clock: false }
+  ])("retains each bounded constituent in $source", ({ source, material, packet, measured, clock }) => {
+    for (const input of currentViews(source)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0], graph = member.syntax!.instructionGraph!;
+      expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["mix"]);
+      const frame = graph.actions[0];
+      expect(source.slice(frame.span.start, frame.span.end)).toBe(frame.sourceText);
+      const substance = frame.args.find(argument => argument.role === "substance")!;
+      expect(substance).toMatchObject({ text: material, relation: "with", conceptId: "water",
+        coding: { code: "11713004" } });
+      expect(source.slice(substance.span!.start, substance.span!.end)).toBe(material);
+      const location = frame.args.find(argument => argument.relation === "in")!;
+      expect(location).toMatchObject({ text: "a cup" });
+      expect(["object", "container"]).toContain(location.role);
+      expect(source.slice(location.span!.start, location.span!.end)).toBe("a cup");
+      const theme = frame.args.find(argument => argument.role === "theme");
+      if (packet) {
+        expect(theme).toMatchObject({ text: "one packet", quantity: { value: 1, unit: "packet" } });
+        expect(source.slice(theme!.span!.start, theme!.span!.end)).toBe("one packet");
+      } else expect(theme).toBeUndefined();
+      const amounts = frame.args.filter(argument => argument.role === "amount");
+      if (measured) {
+        expect(substance.quantity).toMatchObject({ value: 10, unit: "mL" });
+        expect(amounts).toEqual([]);
+      } else {
+        expect(substance.quantity).toBeUndefined();
+        expect(amounts).toEqual([expect.objectContaining({ text: "a small amount", conceptId: "small_amount",
+          relation: "with", coding: expect.objectContaining({ code: "769398002" }) })]);
+        expect(amounts[0].quantity).toBeUndefined();
+        expect(source.slice(amounts[0].span!.start, amounts[0].span!.end)).toBe("a small amount");
+      }
+      const times = frame.args.filter(argument => argument.role === "time");
+      if (clock) {
+        expect(times).toEqual([expect.objectContaining({ text: "8 am", normalized: "08:00:00", relation: "on" })]);
+        expect(source.slice(times[0].span!.start, times[0].span!.end)).toBe("8 am");
+      } else expect(times).toEqual([]);
+      expect(member.amounts ?? []).toEqual([]);
+      expect(member.schedule?.recurrence?.clocks ?? []).toEqual([]);
+      const projected = projectCanonicalCourse(course);
+      expect(projected.fhir[0].doseAndRate).toBeUndefined();
+      expect(projected.fhirNext.step?.[0]?.component?.[0]?.doseAndRate).toBeUndefined();
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain("in a cup");
+      expect(en).toContain(measured ? "10 mL sterile water" : "a small amount of water");
+      if (packet) expect(en.match(/1 packet/gu)).toHaveLength(1);
+      if (clock) expect(en.match(/08:00:00/gu)).toHaveLength(1);
+      // The unregistered location retains the existing complete-source Thai fallback.
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(source);
+      expect(course.instruction).toBe(source);
+      expect(projected.fhirNext.renderedInstruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("retains a complete clock choice and a later nominal accompaniment", () => {
+    for (const [source, timeText, nominalText, relation] of [
+      ["Mix with water at 8 am or at 10 am in a cup.", "8 am or at 10 am", "a cup", "in"],
+      ["Mix with water at 8 am with saline.", "8 am", "saline", "with"]
+    ]) {
+      for (const input of currentViews(source)) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const frame = course.stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+        const times = frame.args.filter(argument => argument.role === "time");
+        expect(times).toEqual([expect.objectContaining({ text: timeText, relation: "on" })]);
+        if (timeText === "8 am") expect(times[0].normalized).toBe("08:00:00");
+        const nominal = frame.args.find(argument => argument.text === nominalText)!;
+        expect(nominal.relation).toBe(relation);
+        for (const argument of [times[0], nominal])
+          expect(source.slice(argument.span!.start, argument.span!.end)).toBe(argument.text);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).toContain(nominalText);
+        if (timeText !== "8 am") {
+          expect(en).toMatch(/\b(?:8 am|08:00(?::00)?)\s+or\s+(?:at\s+)?(?:10 am|10:00(?::00)?)\b/u);
+        } else expect(en).toContain("08:00");
+        expect(course.instruction).toBe(source);
+        expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("keeps conditional and sequential daughters outside the bounded complements", () => {
+    const conditional = "Mix one packet with a small amount of water at 8 am in a cup if instructed";
+    for (const input of currentViews(conditional)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["mix"]);
+      expect(graph.actions[0].sourceText).toBe("Mix one packet with a small amount of water at 8 am in a cup");
+      expect(graph.actions[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "time", text: "8 am", normalized: "08:00:00", relation: "on" }),
+        expect.objectContaining({ text: "a cup", relation: "in" })
+      ]));
+      expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0, text: "if instructed" }));
+      expect(course.instruction).toBe(conditional);
+      expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(conditional);
+      expect(input).toStrictEqual(before);
+    }
+    const sequential = "Mix one packet in a cup with a small amount of water then warm the water.";
+    for (const input of currentViews(sequential)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const frames = course.stages.flatMap(stage => stage.administrations)
+        .flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+      expect(frames.map(frame => frame.predicate.lemma)).toEqual(["mix", "warm"]);
+      expect(frames[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "theme", quantity: expect.objectContaining({ value: 1, unit: "packet" }) }),
+        expect.objectContaining({ role: "amount", conceptId: "small_amount", relation: "with" }),
+        expect.objectContaining({ text: "a cup", relation: "in" })
+      ]));
+      for (const frame of frames) expect(sequential.slice(frame.span.start, frame.span.end)).toBe(frame.sourceText);
+      expect(course.instruction).toBe(sequential);
+      expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(sequential);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("uses registered relation and Amount aliases with their original spans", () => {
+    const prior = getMedicationLexerLocalePack("en");
+    const aliases: Record<string, string> = { vessel: "in", accompany: "with", clinicportion: "small_amount", clockat: "at" };
+    registerMedicationLexerLocalePack({ locale: "en", apply(tokens, input) {
+      return (prior?.apply(tokens, input) ?? tokens).map((token, index) =>
+        ({ ...token, index, canonical: aliases[token.lower] ?? token.canonical }));
+    } });
+    try {
+      const source = "Mix one packet vessel a cup accompany clinicportion of water clockat 8 am.";
+      for (const input of currentViews(source)) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const frame = course.stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+        expect(frame.args).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: "theme", quantity: expect.objectContaining({ value: 1, unit: "packet" }) }),
+          expect.objectContaining({ role: "amount", conceptId: "small_amount", text: "clinicportion", relation: "with" }),
+          expect.objectContaining({ role: "substance", text: "water", relation: "with" }),
+          expect.objectContaining({ text: "a cup", relation: "in" }),
+          expect.objectContaining({ role: "time", text: "8 am", normalized: "08:00:00", relation: "on" })
+        ]));
+        for (const argument of frame.args) if (argument.span)
+          expect(source.slice(argument.span.start, argument.span.end)).toBe(argument.text);
+        expect(course.instruction).toBe(source);
+        expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
+        expect(input).toStrictEqual(before);
+      }
+    } finally {
+      registerMedicationLexerLocalePack(prior ?? { locale: "en", apply: tokens => tokens.map((token, index) => ({ ...token, index })) });
+    }
+  });
+
+  it("preserves independently supplied current source and annotations beside the preparation", () => {
+    const source = "Mix one packet with 10 mL of sterile water at 8 am in a cup.";
+    const note = { url: "urn:example:material-order-note", valueString: "retain the current preparation" };
+    const raw: FhirR6DosageInstruction = { renderedInstruction: source, extension: [note],
+      step: [{ component: [{ text: source, extension: [note] }] }] };
+    const original = structuredClone(raw), native = importCanonicalCourse(raw), wire = projectCanonicalCourse(native);
+    for (const input of [raw, native, JSON.parse(JSON.stringify(wire.fhir)), JSON.parse(JSON.stringify(wire.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
+      expect(course.instruction).toBe(source);
+      expect(projected.fhirNext.renderedInstruction).toBe(source);
+      expect(projected.fhirNext.step?.[0]?.component?.[0]?.extension).toContainEqual(note);
+      expect(projected.fhir[0].extension).toContainEqual(note);
+      expect(projected.fhir[0].doseAndRate).toBeUndefined();
+      expect(projected.fhirNext.step?.[0]?.component?.[0]?.doseAndRate).toBeUndefined();
+      expect(input).toStrictEqual(before);
+    }
+    expect(wire.fhirNext.extension).toContainEqual(note);
+    expect(raw).toStrictEqual(original);
+  });
 });

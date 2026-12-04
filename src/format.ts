@@ -1,400 +1,56 @@
-import { buildCanonicalSigClauses, canonicalClauseHasAdministrationSemantics } from "./ir";
-import {
-  collectLocalizedWhenPhrases,
-  combineLocalizedFrequencyAndEvents,
-  type LocalizedTimingGrammar
-} from "./localized-timing";
+import { WORD_FREQUENCIES } from "./maps";
+import { getQuantityDurationUnit } from "./unit-lexicon";
+
+import type { CourseLanguage } from "./localization";
+import { canonicalClauseHasAdministrationSemantics } from "./ir";
+
 import { ParserState } from "./parser-state";
-import type { SigLocalization, SigLongContext, SigShortContext } from "./i18n";
-import { getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText } from "./prn";
-import { resolveSymptomDefinition } from "./symptom-terminology";
-import { composedCodedWarningActionSources } from "./advice";
-import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction } from "./instruction-action-terminology";
-import { baseLanguageTag } from "./localization";
+import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClauseRendering, resolveCourseLanguage, type SigLocalization, type SigLongContext, type SigShortContext } from "./i18n";
+
+import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
+
+import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
+import { quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
-import {
-  instructionGraphHasNovelNonWarningContent,
-  instructionGraphPrimaryAdministrationModality,
-  instructionGraphPrimarySiteRelation,
-  instructionGraphRichPrimaryAction,
-  instructionGraphActionCoversSingleScheduledEvent,
-  instructionGraphRoundTripPrimaryAction,
-  instructionGraphEntailsAdviceCoding,
-  instructionGraphCoversTypedWarnings,
-  instructionGraphRealizesWarningText,
-  instructionGraphSourceOwnedByAdvice,
-  instructionGraphFullyOwnsAdvice,
-  instructionGraphRepresentsText,
-  instructionGraphSingleActionRepresentsText,
-  instructionGraphTextParticipatesInRelation,
-  realizeInstructionAction,
-  realizeInstructionGraph,
-  instructionGraphPostAdministrationDiscourseConnector
-} from "./instruction-graph";
-import { resolveBodySitePhrase, realizeBodySiteRestriction } from "./body-site-grammar";
-import {
-  getUniqueAdviceRelationByGrammarFeature,
-  getBodySiteRelationRealization,
-  localizeAdviceRelation,
-  relationHasGrammarFeature,
-  relationHasSemanticClass
-} from "./relation-terminology";
-import {
-  AdviceArgumentRole,
-  AdviceModality,
-  AdvicePolarity,
-  AdviceRelation,
-  BodySiteSpatialRelation,
-  CanonicalDoseExpr,
-  CanonicalScheduleExpr,
-  CanonicalSigClause,
-  EventTiming,
-  FhirPeriodUnit,
-  RouteCode
-} from "./types";
-import {
-  getMealTimingGroup,
-  inferDailyOccurrenceCount,
-  type MealTimingGroup,
-  type TimingSummaryOptions
-} from "./timing-summary";
+import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition } from "./instruction-graph";
+import { primaryDoseAmountOwner, quantityCoveredByDose } from "./instruction-graph-ownership";
 
-const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
-  [RouteCode["Oral route"]]: "PO",
-  [RouteCode["Sublingual route"]]: "SL",
-  [RouteCode["Buccal route"]]: "BUC",
-  [RouteCode["Respiratory tract route (qualifier value)"]]: "INH",
-  [RouteCode["Nasal route"]]: "IN",
-  [RouteCode["Topical route"]]: "TOP",
-  [RouteCode["Transdermal route"]]: "TD",
-  [RouteCode["Subcutaneous route"]]: "SC",
-  [RouteCode["Intramuscular route"]]: "IM",
-  [RouteCode["Intravenous route"]]: "IV",
-  [RouteCode["Per rectum"]]: "PR",
-  [RouteCode["Per vagina"]]: "PV",
-  [RouteCode["Ophthalmic route"]]: "OPH",
-  [RouteCode["Intravitreal route (qualifier value)"]]: "IVT"
-};
+import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
+import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
+import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
-const WHEN_TEXT: Partial<Record<EventTiming, string>> = {
-  [EventTiming["Before Sleep"]]: "at bedtime",
-  [EventTiming["Before Meal"]]: "before meals",
-  [EventTiming["Before Breakfast"]]: "before breakfast",
-  [EventTiming["Before Lunch"]]: "before lunch",
-  [EventTiming["Before Dinner"]]: "before dinner",
-  [EventTiming["After Meal"]]: "after meals",
-  [EventTiming["After Breakfast"]]: "after breakfast",
-  [EventTiming["After Lunch"]]: "after lunch",
-  [EventTiming["After Dinner"]]: "after dinner",
-  [EventTiming.Meal]: "with meals",
-  [EventTiming.Breakfast]: "with breakfast",
-  [EventTiming.Lunch]: "with lunch",
-  [EventTiming.Dinner]: "with dinner",
-  [EventTiming.Morning]: "in the morning",
-  [EventTiming["Early Morning"]]: "in the early morning",
-  [EventTiming["Late Morning"]]: "in the late morning",
-  [EventTiming.Noon]: "at noon",
-  [EventTiming.Afternoon]: "in the afternoon",
-  [EventTiming["Early Afternoon"]]: "in the early afternoon",
-  [EventTiming["Late Afternoon"]]: "in the late afternoon",
-  [EventTiming.Evening]: "in the evening",
-  [EventTiming["Early Evening"]]: "in the early evening",
-  [EventTiming["Late Evening"]]: "in the late evening",
-  [EventTiming.Night]: "at night",
-  [EventTiming.Wake]: "after waking",
-  [EventTiming["After Sleep"]]: "after sleep",
-  [EventTiming.Immediate]: "immediately"
-};
+import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 
-export const DAY_NAMES: Record<string, string> = {
-  mon: "Monday",
-  tue: "Tuesday",
-  wed: "Wednesday",
-  thu: "Thursday",
-  fri: "Friday",
-  sat: "Saturday",
-  sun: "Sunday"
-};
-
-const EN_TIMES_PER_DAY: Record<number, string> = {
-  1: "once daily",
-  2: "twice daily",
-  3: "three times daily",
-  4: "four times daily"
-};
-
-const SLOWLY_QUALIFIER_CODE = "419443000";
 const EMPTY_STOMACH_QUALIFIER_CODE = "717154004";
 
-interface RouteGrammar {
-  verb: string;
-  routePhrase?: string | ((context: { hasSite: boolean; clause: CanonicalSigClause }) => string | undefined);
-  sitePreposition?: string;
-}
-
-const DEFAULT_ROUTE_GRAMMAR: RouteGrammar = { verb: "Use" };
-
-const ROUTE_GRAMMAR: Partial<Record<RouteCode, RouteGrammar>> = {
-  [RouteCode["Oral route"]]: { verb: "Take", routePhrase: "orally" },
-  [RouteCode["Sublingual route"]]: { verb: "Use", routePhrase: "sublingually" },
-  [RouteCode["Buccal route"]]: { verb: "Use", routePhrase: "buccally" },
-  [RouteCode["Ophthalmic route"]]: {
-    verb: "Instill",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "in the eye"),
-    sitePreposition: "in"
-  },
-  [RouteCode["Intravitreal route (qualifier value)"]]: {
-    verb: "Inject",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "into the eye"),
-    sitePreposition: "into"
-  },
-  [RouteCode["Per rectum"]]: {
-    verb: "Use",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "rectally"),
-    sitePreposition: "into"
-  },
-  [RouteCode["Per vagina"]]: {
-    verb: "Insert",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "vaginally"),
-    sitePreposition: "into"
-  },
-  [RouteCode["Topical route"]]: {
-    verb: "Apply",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "topically"),
-    sitePreposition: "to"
-  },
-  [RouteCode["Transdermal route"]]: {
-    verb: "Apply",
-    routePhrase: "transdermally",
-    sitePreposition: "to"
-  },
-  [RouteCode["Subcutaneous route"]]: {
-    verb: "Inject",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "subcutaneously"),
-    sitePreposition: "into"
-  },
-  [RouteCode["Intramuscular route"]]: {
-    verb: "Inject",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "intramuscularly"),
-    sitePreposition: "into"
-  },
-  [RouteCode["Intravenous route"]]: {
-    verb: "Inject",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "intravenously"),
-    sitePreposition: "into"
-  },
-  [RouteCode["Otic route"]]: {
-    verb: "Instill",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "in the ear"),
-    sitePreposition: "in"
-  },
-  [RouteCode["Nasal route"]]: {
-    verb: "Use",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "via nasal route"),
-    sitePreposition: "into"
-  },
-  [RouteCode["Respiratory tract route (qualifier value)"]]: {
-    verb: "Use",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "via inhalation"),
-    sitePreposition: "into"
-  }
-};
-
-function explicitRoundTripRoutePhrase(route: RouteCode | undefined): string | undefined {
-  if (!route) return undefined;
-  switch (route) {
-    case RouteCode["Oral route"]: return "orally";
-    case RouteCode["Ophthalmic route"]: return "via ophthalmic route";
-    case RouteCode["Intravitreal route (qualifier value)"]: return "via intravitreal route";
-    case RouteCode["Otic route"]: return "via otic route";
-    case RouteCode["Nasal route"]: return "via nasal route";
-    case RouteCode["Respiratory tract route (qualifier value)"]: return "via inhalation";
-    case RouteCode["Topical route"]: return "topically";
-    case RouteCode["Transdermal route"]: return "transdermally";
-    case RouteCode["Subcutaneous route"]: return "subcutaneously";
-    case RouteCode["Intramuscular route"]: return "intramuscularly";
-    case RouteCode["Intravenous route"]: return "intravenously";
-    case RouteCode["Per rectum"]: return "rectally";
-    case RouteCode["Per vagina"]: return "vaginally";
-    default: return undefined;
-  }
-}
-
-function scheduleOf(clause: CanonicalSigClause): CanonicalScheduleExpr {
+export function scheduleOf(clause: CanonicalSigClause): CanonicalScheduleExpr {
   return clause.schedule ?? {};
 }
 
-function grammarFromRouteText(text: string | undefined): RouteGrammar | undefined {
-  if (!text) {
+/** A method can name a registered manner rather than an action head. */
+export function registeredMethodManner(
+  method: CanonicalSigClause["method"],
+  resolvedMethod?: SigLongContext["resolvedMethod"]
+) {
+  if (resolvedMethod && resolvedMethod !== getMedicationInstructionAction(resolvedMethod.code)) return undefined;
+  const coding = method?.coding;
+  if (!coding?.code || getMedicationInstructionConcept(coding.code, coding.system)?.role !== AdviceArgumentRole.Manner)
     return undefined;
-  }
-  const normalized = text.trim().toLowerCase();
-  if (!normalized) {
-    return undefined;
-  }
-  if (normalized.includes("mouth") || normalized.includes("oral")) {
-    return ROUTE_GRAMMAR[RouteCode["Oral route"]];
-  }
-  if (normalized.includes("ophthalm")) {
-    return ROUTE_GRAMMAR[RouteCode["Ophthalmic route"]];
-  }
-  if (normalized.includes("intravitreal")) {
-    return ROUTE_GRAMMAR[RouteCode["Intravitreal route (qualifier value)"]];
-  }
-  if (normalized.includes("topical")) {
-    return ROUTE_GRAMMAR[RouteCode["Topical route"]];
-  }
-  if (normalized.includes("transdermal")) {
-    return ROUTE_GRAMMAR[RouteCode["Transdermal route"]];
-  }
-  if (normalized.includes("subcutaneous") || normalized === "sc" || normalized === "sq") {
-    return ROUTE_GRAMMAR[RouteCode["Subcutaneous route"]];
-  }
-  if (normalized.includes("intramuscular") || normalized === "im") {
-    return ROUTE_GRAMMAR[RouteCode["Intramuscular route"]];
-  }
-  if (normalized.includes("intravenous") || normalized === "iv") {
-    return ROUTE_GRAMMAR[RouteCode["Intravenous route"]];
-  }
-  if (normalized.includes("rectal") || normalized.includes("rectum")) {
-    return ROUTE_GRAMMAR[RouteCode["Per rectum"]];
-  }
-  if (normalized.includes("vagin")) {
-    return ROUTE_GRAMMAR[RouteCode["Per vagina"]];
-  }
-  if (normalized.includes("otic") || normalized.includes("ear")) {
-    return ROUTE_GRAMMAR[RouteCode["Otic route"]];
-  }
-  if (normalized.includes("nasal")) {
-    return ROUTE_GRAMMAR[RouteCode["Nasal route"]];
-  }
-  if (normalized.includes("inhal")) {
-    return ROUTE_GRAMMAR[RouteCode["Respiratory tract route (qualifier value)"]];
-  }
-  return undefined;
+  return findAdditionalInstructionDefinitionByCoding(coding.system ?? "http://snomed.info/sct", coding.code);
 }
 
-function resolveRouteGrammar(clause: CanonicalSigClause): RouteGrammar {
-  const routeCode = clause.route?.code;
-  if (routeCode && ROUTE_GRAMMAR[routeCode]) {
-    return ROUTE_GRAMMAR[routeCode] ?? DEFAULT_ROUTE_GRAMMAR;
-  }
-  return grammarFromRouteText(clause.route?.text) ?? DEFAULT_ROUTE_GRAMMAR;
-}
-
-function resolveMethodVerb(clause: CanonicalSigClause, grammar: RouteGrammar): string {
-  const methodText = clause.method?.text?.trim();
-  if (methodText) {
-    return methodText;
-  }
-  return grammar.verb;
-}
-
-function pluralize(unit: string, value: number): string {
-  if (Math.abs(value) === 1) {
-    switch (unit) {
-      case "tab":
-        return "tablet";
-      case "cap":
-        return "capsule";
-      case "FTU":
-        return "FTU";
-      default:
-        return unit;
-    }
-  }
-  if (unit.endsWith(" ribbon")) {
-    return unit;
-  }
-  if (unit.endsWith(" line")) {
-    return unit;
-  }
-  switch (unit) {
-    case "tab":
-    case "tablet":
-      return "tablets";
-    case "cap":
-    case "capsule":
-      return "capsules";
-    case "mL":
-    case "mg":
-      return unit;
-    case "puff":
-      return "puffs";
-    case "spray":
-      return "sprays";
-    case "patch":
-      return "patches";
-    case "ring":
-      return "rings";
-    case "drop":
-      return "drops";
-    case "suppository":
-      return "suppositories";
-    case "pump":
-      return "pumps";
-    case "squeeze":
-      return "squeezes";
-    case "applicatorful":
-      return "applicatorfuls";
-    case "capful":
-      return "capfuls";
-    case "scoop":
-      return "scoops";
-    case "palm":
-      return "palms";
-    case "handprint":
-      return "handprints";
-    case "shot glass":
-      return "shot glasses";
-    case "click":
-      return "clicks";
-    case "vial":
-      return "vials";
-    case "ampule":
-      return "ampules";
-    case "packet":
-      return "packets";
-    case "sachet":
-      return "sachets";
-    case "stick-pack":
-      return "stick-packs";
-    case "application":
-      return "applications";
-    case "FTU":
-      return "FTU";
-    case "fingertip unit":
-      return "fingertip units";
-    case "finger length":
-      return "finger lengths";
-    default:
-      return unit;
-  }
-}
-
-function formatPatientInstructionSentence(text: string | undefined): string | undefined {
-  const trimmed = text?.trim();
-  if (!trimmed) {
-    return undefined;
-  }
-  const normalized = trimmed.toLowerCase();
-  const instruction = /^(after|before|with)\b/.test(normalized) && !/[,;]/.test(trimmed)
-    ? `Use ${trimmed}`
-    : trimmed;
-  const sentence = /^[.!?]$/.test(instruction.slice(-1)) ? instruction : `${instruction}.`;
-  return sentence.charAt(0).toUpperCase() + sentence.slice(1);
-}
-
-function describeAlternateEventCadenceEnglish(
+export function alternateDayEvent(
   schedule: CanonicalScheduleExpr | undefined
-): string | undefined {
+): EventTiming | undefined {
   if (
     schedule?.period !== 2 || schedule.periodUnit !== FhirPeriodUnit.Day ||
-    schedule.when?.length !== 1 || schedule.frequency !== undefined || schedule.frequencyMax !== undefined
+    (schedule.periodMax !== undefined && schedule.periodMax !== 2) ||
+    schedule.when?.length !== 1 || schedule.frequency !== undefined || schedule.frequencyMax !== undefined ||
+    schedule.timeOfDay?.length ||
+    schedule.offset !== undefined || schedule.offsetMin !== undefined || schedule.offsetMax !== undefined
   ) return undefined;
-  if (schedule.when[0] === EventTiming.Night) return "every other night";
-  if (schedule.when[0] === EventTiming.Morning) return "every other morning";
-  return undefined;
+  const event = schedule.when[0];
+  return event === EventTiming.Night || event === EventTiming.Morning ? event : undefined;
 }
 
 /** Daily recurrence applies to every explicit clock, not one occurrence in total.
@@ -415,155 +71,141 @@ export function hasDailyRecurrenceAcrossClocks(schedule: CanonicalScheduleExpr |
   return clocks.some(clock => (clock.length === 5 ? clock + ":00" : clock) !== first);
 }
 
-function describeFrequency(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  if (hasDailyRecurrenceAcrossClocks(schedule)) return "daily";
+type FrequencyDisplayMode =
+  | "daily" | "daily-count" | "daily-range" | "daily-maximum"
+  | "period" | "period-maximum" | "alternate-days" | "treatment-day-count"
+  | "calendar-count" | "calendar-range" | "calendar-maximum"
+  | "code" | "code-period" | "count" | "count-bounds";
+
+interface FrequencyDisplay {
+  mode: FrequencyDisplayMode;
+  countPrefix: "none" | "count" | "range" | "maximum";
+  frequency?: number;
+  frequencyMax?: number;
+  period?: number;
+  periodMax?: number;
+  periodUnit?: FhirPeriodUnit;
+  rangeEnd?: number;
+  timingCode?: string;
+  codePeriod?: { period: number; periodUnit: FhirPeriodUnit };
+}
+
+/** Select the independent cadence label; a selected event owns its own identity. */
+export function timingPreviewCadenceCode(code: string, schedule: CanonicalScheduleExpr): string | undefined {
+  const descriptor = timingPreviewDescriptor(code);
+  if (descriptor?.when?.length && (schedule.offset !== undefined ||
+      schedule.offsetMin !== undefined || schedule.offsetMax !== undefined)) {
+    // The shifted event owns its wording; its registered daily cadence is
+    // still independent meaning, even when repeat omits redundant fields.
+    return descriptor.code === "QD" || descriptor.frequency === 1 && descriptor.period === 1 &&
+      descriptor.periodUnit === FhirPeriodUnit.Day ? "QD" : undefined;
+  }
+  if (schedule.when?.length === 1 && schedule.when[0] === code &&
+      descriptor?.when?.length === 1 && descriptor.when[0] === code) return undefined;
+  return !schedule.when?.length && !schedule.timeOfDay?.length
+    ? descriptor?.code ?? code : code;
+}
+
+/** Select clinical display meaning once; each locale retains its wording. */
+export function frequencyDisplay(
+  schedule: CanonicalScheduleExpr | undefined, uppercaseTimingCode = false
+): FrequencyDisplay | undefined {
+  if (hasDailyRecurrenceAcrossClocks(schedule)) return { mode: "daily", countPrefix: "none" };
   const frequency = schedule?.frequency;
   const frequencyMax = schedule?.frequencyMax;
   const period = schedule?.period;
   const periodMax = schedule?.periodMax;
   const periodUnit = schedule?.periodUnit;
-  const timingCode = schedule?.timingCode;
+  let timingCode = uppercaseTimingCode ? schedule?.timingCode?.toUpperCase() : schedule?.timingCode;
+  const hours = timingCode ? TIMING_CODE_HOURLY_PERIODS[timingCode.toUpperCase()] : undefined;
+  if (hours && !schedule?.when?.length && !schedule?.timeOfDay?.length &&
+      (frequencyMax === undefined || frequencyMax === frequency) &&
+      (periodMax === undefined || periodMax === period) &&
+      matchesDailyCodeCadence(24 / hours, schedule!))
+    return { mode: "code-period", countPrefix: "none", timingCode,
+      codePeriod: { period: hours, periodUnit: FhirPeriodUnit.Hour } };
+  const rangedPeriod = periodMax !== undefined && periodMax !== period;
+  const countPrefix = frequency !== undefined &&
+    (rangedPeriod || frequency !== 1 || frequencyMax !== undefined && frequencyMax !== frequency)
+    ? frequencyMax !== undefined && frequencyMax !== frequency ? "range" : "count"
+    : frequencyMax !== undefined && frequency === undefined ? "maximum" : "none";
+  let mode: FrequencyDisplayMode | undefined;
+  let rangeEnd: number | undefined;
+  let codePeriod: FrequencyDisplay["codePeriod"];
 
-  if (
-    frequency !== undefined &&
-    frequencyMax !== undefined &&
-    periodUnit === FhirPeriodUnit.Day &&
-    (!period || period === 1)
-  ) {
-    if (frequency === 1 && frequencyMax === 1) {
-      return "once daily";
-    }
-    if (frequency === 1 && frequencyMax === 2) {
-      return "one to two times daily";
-    }
-    return `${stripTrailingZero(frequency)} to ${stripTrailingZero(frequencyMax)} times daily`;
-  }
-  if (frequency && periodUnit === FhirPeriodUnit.Day && (!period || period === 1)) {
-    const dailyText = EN_TIMES_PER_DAY[frequency];
-    if (dailyText) {
-      return dailyText;
-    }
-    return `${stripTrailingZero(frequency)} times daily`;
-  }
-  if (periodUnit === FhirPeriodUnit.Minute && period) {
-    if (periodMax && periodMax !== period) {
-      return `every ${stripTrailingZero(period)} to ${stripTrailingZero(periodMax)} minutes`;
-    }
-    return `every ${stripTrailingZero(period)} minute${period === 1 ? "" : "s"}`;
-  }
-  if (periodUnit === FhirPeriodUnit.Hour && period) {
-    if (periodMax && periodMax !== period) {
-      return `every ${stripTrailingZero(period)} to ${stripTrailingZero(periodMax)} hours`;
-    }
-    return `every ${stripTrailingZero(period)} hour${period === 1 ? "" : "s"}`;
-  }
-  if (periodUnit === FhirPeriodUnit.Day && period && period !== 1) {
-    if (period === 2 && (!periodMax || periodMax === 2)) {
-      return "every other day";
-    }
-    if (periodMax && periodMax !== period) {
-      return `every ${stripTrailingZero(period)} to ${stripTrailingZero(periodMax)} days`;
-    }
-    return `every ${stripTrailingZero(period)} days`;
-  }
-  if (periodUnit === FhirPeriodUnit.Week && period) {
-    if (
-      frequency !== undefined && frequencyMax !== undefined && frequencyMax !== frequency &&
-      period === 1 && (!periodMax || periodMax === 1)
-    ) {
-      return `${stripTrailingZero(frequency)} to ${stripTrailingZero(frequencyMax)} times weekly`;
-    }
-    if (
-      schedule?.dayOfWeek?.length && period === 1 && (!periodMax || periodMax === 1) &&
-      frequency === undefined && schedule.dayOfWeek.length > 1
-    ) {
-      return undefined;
-    }
+  // Treatment-day wording has the same exact civil-day scope as execution.
+  // Other supplied bounds and units retain their ordinary display meaning.
+  if (schedule?.frequencyWithinDay && isExactTreatmentDayCadence(schedule)) {
+    mode = "treatment-day-count";
+  } else if (period === undefined && periodMax !== undefined && periodUnit) {
+    mode = "period-maximum";
+  } else if (timingCode?.toUpperCase() === "QOD" && !rangedPeriod &&
+      (frequencyMax === undefined || frequencyMax === frequency) && timingCodeMatchesRecurrence(schedule!)) {
+    return { mode: "alternate-days", countPrefix: "none" };
+  } else if (frequency !== undefined && frequencyMax !== undefined &&
+      periodUnit === FhirPeriodUnit.Day && (period === undefined || period === 1) && !rangedPeriod) {
+    mode = frequency === frequencyMax ? "daily-count" : "daily-range";
+  } else if (frequency === undefined && frequencyMax !== undefined &&
+      periodUnit === FhirPeriodUnit.Day && (period === undefined || period === 1) && !rangedPeriod) {
+    mode = "daily-maximum";
+  } else if (frequency && periodUnit === FhirPeriodUnit.Day && (period === undefined || period === 1) && !rangedPeriod) {
+    mode = "daily-count";
+  } else if (periodUnit === FhirPeriodUnit.Second && period !== undefined) {
+    mode = "period";
+    if (periodMax !== undefined && periodMax !== period) rangeEnd = periodMax;
+  } else if ((periodUnit === FhirPeriodUnit.Minute || periodUnit === FhirPeriodUnit.Hour) && period !== undefined) {
+    mode = "period";
+    if (periodMax !== undefined && periodMax !== period) rangeEnd = periodMax;
+  } else if (periodUnit === FhirPeriodUnit.Day && period !== undefined && (period !== 1 || rangedPeriod)) {
+    mode = countPrefix === "none" && period === 2 && (!periodMax || periodMax === 2)
+      ? "alternate-days" : "period";
+    if (periodMax !== undefined && periodMax !== period) rangeEnd = periodMax;
+  } else if ((periodUnit === FhirPeriodUnit.Week || periodUnit === FhirPeriodUnit.Month ||
+      periodUnit === FhirPeriodUnit.Year) && period !== undefined) {
     if (period === 1 && (!periodMax || periodMax === 1)) {
-      if (frequency === 2) return "twice weekly";
-      return frequency !== undefined && frequency !== 1
-        ? `${stripTrailingZero(frequency)} times weekly`
-        : "once weekly";
+      if (frequency === undefined && frequencyMax !== undefined) mode = "calendar-maximum";
+      else if (frequency !== undefined && frequencyMax !== undefined && frequencyMax !== frequency)
+        mode = "calendar-range";
+      else if (frequency === undefined && ((schedule?.timeOfDay?.length ?? 0) + (schedule?.when?.length ?? 0) > 1 ||
+          periodUnit === FhirPeriodUnit.Month && (schedule?.dayOfWeek?.length ?? 0) > 1)) mode = "period";
+      else if (frequency === undefined && (
+        periodUnit === FhirPeriodUnit.Week && (schedule?.dayOfWeek?.length ?? 0) > 1 ||
+        periodUnit === FhirPeriodUnit.Month && (schedule?.dayOfMonth?.length ?? 0) > 1
+      )) return undefined;
+      else mode = "calendar-count";
+    } else {
+      mode = "period";
+      if (periodMax !== undefined && periodMax !== period) rangeEnd = periodMax;
     }
-    if (periodMax && periodMax !== period) {
-      return `every ${stripTrailingZero(period)} to ${stripTrailingZero(periodMax)} weeks`;
-    }
-    return `every ${stripTrailingZero(period)} weeks`;
-  }
-  if (periodUnit === FhirPeriodUnit.Month && period) {
-    if (period === 1 && (!periodMax || periodMax === 1)) {
-      if (frequency !== undefined && frequencyMax !== undefined && frequencyMax !== frequency) {
-        return `${stripTrailingZero(frequency)} to ${stripTrailingZero(frequencyMax)} times monthly`;
-      }
-      if (frequency === undefined && (schedule?.dayOfMonth?.length ?? 0) > 1) return undefined;
-      if (frequency === 2) return "twice monthly";
-      return frequency !== undefined && frequency !== 1
-        ? `${stripTrailingZero(frequency)} times monthly`
-        : "once monthly";
-    }
-    if (periodMax && periodMax !== period) {
-      return `every ${stripTrailingZero(period)} to ${stripTrailingZero(periodMax)} months`;
-    }
-    return `every ${stripTrailingZero(period)} months`;
-  }
-  if (periodUnit === FhirPeriodUnit.Year && period) {
-    if (period === 1 && (!periodMax || periodMax === 1)) {
-      if (frequency !== undefined && frequencyMax !== undefined && frequencyMax !== frequency) {
-        return `${stripTrailingZero(frequency)} to ${stripTrailingZero(frequencyMax)} times yearly`;
-      }
-      if (frequency === 2) return "twice yearly";
-      return frequency !== undefined && frequency !== 1
-        ? `${stripTrailingZero(frequency)} times yearly`
-        : "once yearly";
-    }
-    if (periodMax && periodMax !== period) {
-      return `every ${stripTrailingZero(period)} to ${stripTrailingZero(periodMax)} years`;
-    }
-    return `every ${stripTrailingZero(period)} years`;
-  }
-  if (timingCode) {
-    if (timingCode === "WK") {
-      return "once weekly";
-    }
-    if (timingCode === "MO") {
-      return "once monthly";
-    }
-    const map: Record<string, string> = {
-      BID: "twice daily",
-      TID: "three times daily",
-      QID: "four times daily",
-      QD: "once daily",
-      QOD: "every other day",
-      Q6H: "every 6 hours",
-      Q8H: "every 8 hours"
-    };
-    if (map[timingCode]) {
-      return map[timingCode];
+  } else if (timingCode && timingCodeMatchesRecurrence(schedule!)) {
+    timingCode = timingPreviewCadenceCode(timingCode, schedule!);
+    switch (timingCode?.toUpperCase()) {
+      case "BID": case "TID": case "QID": case "QD": case "QOD": case "WK": case "MO":
+        mode = "code";
+        break;
+      default:
+        const interval = timingCode ? intervalTimingPreviewDescriptor(timingCode) : undefined;
+        if (interval?.periodMax !== undefined)
+          return { mode: "period", countPrefix, period: interval.period, periodMax: interval.periodMax,
+            periodUnit: interval.periodUnit, rangeEnd: interval.periodMax !== interval.period ? interval.periodMax : undefined };
+        codePeriod = interval;
+        if (codePeriod) mode = "code-period";
     }
   }
-  if (frequency && periodUnit === undefined && period === undefined) {
-    if (frequency === 1) {
-      return "once";
-    }
-    return `${stripTrailingZero(frequency)} times`;
+  if (!mode) {
+    if (frequency === undefined && frequencyMax === undefined && period === 1 &&
+        periodUnit === FhirPeriodUnit.Day && !rangedPeriod) mode = "daily";
+    else if (frequencyMax !== undefined && frequencyMax !== frequency &&
+        periodUnit === undefined && period === undefined) mode = "count-bounds";
+    else if (frequency && periodUnit === undefined && period === undefined) mode = "count";
+    else return undefined;
   }
-  return undefined;
+  return { mode, countPrefix, frequency, frequencyMax, period, periodMax, periodUnit, rangeEnd, timingCode, codePeriod };
 }
 
-function describeFrequencyCount(count: number | undefined): string | undefined {
-  if (!count || count <= 0) {
-    return undefined;
-  }
-  const dailyText = EN_TIMES_PER_DAY[count];
-  if (dailyText) {
-    return dailyText;
-  }
-  return `${stripTrailingZero(count)} times daily`;
-}
-
-function describeStandaloneOccurrenceCount(
+export function standaloneOccurrenceCount(
   schedule: CanonicalScheduleExpr | undefined
-): string | undefined {
+): number | undefined {
   const count = schedule?.count;
   if (!count || count <= 0 || schedule?.countMax !== undefined) {
     return undefined;
@@ -589,1211 +231,466 @@ function describeStandaloneOccurrenceCount(
   ) {
     return undefined;
   }
-  switch (count) {
-    case 1:
-      return "once";
-    case 2:
-      return "twice";
-    default:
-      return `${stripTrailingZero(count)} times`;
+  return count;
+}
+
+export { doseUnitUsesTargetScope } from "./body-site-target";
+
+/** Whether the recurrence supports describing selected days as occurring each month. */
+export function dayOfMonthUsesSingleMonth(schedule: CanonicalScheduleExpr | undefined): boolean {
+  if (!schedule || schedule.periodMax !== undefined && schedule.periodMax !== schedule.period ||
+      schedule.frequency !== undefined && schedule.frequencyMax !== undefined &&
+      schedule.frequencyMax !== schedule.frequency) return false;
+  const period = schedule.period;
+  // A bare calendar selection retains its monthly domain. An unresolved
+  // cadence reference or code does not establish that same guarantee.
+  if (period === undefined) return schedule.periodUnit === undefined &&
+    schedule.timingCode === undefined && schedule.timingReference === undefined;
+  if (period <= 0) return false;
+  switch (schedule.periodUnit) {
+    case FhirPeriodUnit.Second: return period <= 86400;
+    case FhirPeriodUnit.Minute: return period <= 1440;
+    case FhirPeriodUnit.Hour: return period <= 24;
+    case FhirPeriodUnit.Day: return period <= 1;
+    case FhirPeriodUnit.Month: return period === 1;
+    default: return false;
   }
 }
 
-function formatDoseShort(dose: CanonicalDoseExpr | undefined): string | undefined {
-  if (!dose) {
+function durationEndpointPrefix(comparator: CanonicalScheduleExpr["durationComparator"], bound: string): string {
+  return (!comparator || comparator === "~" ? bound : "") + (comparator ?? "");
+}
+
+export function formatDurationShort(schedule: CanonicalScheduleExpr): string | undefined {
+  const durationUnit = schedule.durationUnit ??
+    (schedule.durationUnitLabel ? " " + schedule.durationUnitLabel : undefined);
+  const durationMaxUnit = schedule.durationMaxUnit ??
+    (schedule.durationMaxUnitLabel ? " " + schedule.durationMaxUnitLabel : undefined);
+  if (schedule.durationIsRange && schedule.duration !== undefined && schedule.durationMax !== undefined &&
+      (!schedule.durationUnit || !schedule.durationMaxUnit)) {
+    const low = (schedule.durationComparator ?? "") + stripTrailingZero(schedule.duration) + (durationUnit ?? "");
+    const high = (schedule.durationMaxComparator ?? "") + stripTrailingZero(schedule.durationMax) + (durationMaxUnit ?? "");
+    return `x${low} – ${high}`;
+  }
+  if ((schedule.duration === undefined && schedule.durationMax === undefined) || !durationUnit && !schedule.durationIsRange) {
     return undefined;
   }
-  if (dose.range) {
-    if (dose.range.low !== undefined && dose.range.high !== undefined) {
-      const base = `${stripTrailingZero(dose.range.low)}-${stripTrailingZero(dose.range.high)}`;
-      if (dose.unit) {
-        return `${base} ${dose.unit}`;
-      }
-      return base;
-    }
-    if (dose.range.low !== undefined) {
-      const base = `>=${stripTrailingZero(dose.range.low)}`;
-      if (dose.unit) {
-        return `${base} ${dose.unit}`;
-      }
-      return base;
-    }
-    if (dose.range.high !== undefined) {
-      const base = `<=${stripTrailingZero(dose.range.high)}`;
-      if (dose.unit) {
-        return `${base} ${dose.unit}`;
-      }
-      return base;
-    }
+  const upperUnit = durationMaxUnit ?? durationUnit ?? "";
+  if (schedule.duration === undefined)
+    return `x${durationEndpointPrefix(schedule.durationMaxComparator, "<=")}${stripTrailingZero(schedule.durationMax!)}${upperUnit}`;
+  const base = (schedule.durationComparator ?? "") + stripTrailingZero(schedule.duration);
+  if (schedule.durationMax !== undefined &&
+      (schedule.durationMax !== schedule.duration || upperUnit !== durationUnit ||
+        schedule.durationComparator !== undefined || schedule.durationMaxComparator !== undefined)) {
+    const lowerUnit = upperUnit !== durationUnit ? durationUnit : "";
+    return `x${base}${lowerUnit}-${schedule.durationMaxComparator ?? ""}${stripTrailingZero(schedule.durationMax)}${upperUnit}`;
   }
-  if (dose.value !== undefined) {
-    if (dose.unit) {
-      return `${stripTrailingZero(dose.value)} ${dose.unit}`;
-    }
-    return `${stripTrailingZero(dose.value)}`;
-  }
-  return undefined;
+  const lowerBound = schedule.durationIsRange && schedule.durationMax === undefined &&
+    (!schedule.durationComparator || schedule.durationComparator === "~") ? ">=" : "";
+  return `x${lowerBound}${base}${durationUnit ?? ""}`;
 }
 
-function formatDoseLong(dose: CanonicalDoseExpr | undefined): string | undefined {
-  if (!dose) {
+export interface DurationWording {
+  readonly locale: string;
+  readonly coursePrefix: string;
+  readonly administrationPrefix: string;
+  readonly administrationShortPrefix: string;
+  readonly range: string;
+  readonly upper: string;
+  readonly lower: string;
+  administrationUnit(unit: FhirPeriodUnit, value: number | undefined, maximum: number | undefined,
+    short: boolean, words: CourseLanguage): string;
+}
+
+export function describeDuration(
+  schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage,
+  text: DurationWording
+): string | undefined {
+  if (schedule?.durationIsRange && schedule.duration !== undefined && schedule.durationMax !== undefined &&
+      (!schedule.durationUnit || !schedule.durationMaxUnit)) {
+    const endpoint = (value: number, unit: string | undefined, authoredUnit: string | undefined, comparator: string | undefined): string => {
+      const label = unit ? words.timeUnit(unit, value) ?? authoredUnit ?? unit : authoredUnit;
+      return (comparator ?? "") + stripTrailingZero(value) + (label ? " " + label : "");
+    };
+    return `${text.coursePrefix} ${endpoint(schedule.duration, schedule.durationUnit, schedule.durationUnitLabel, schedule.durationComparator)} – ${endpoint(schedule.durationMax, schedule.durationMaxUnit, schedule.durationMaxUnitLabel, schedule.durationMaxComparator)}`;
+  }
+  if (!schedule || (schedule.duration === undefined && schedule.durationMax === undefined) || !schedule.durationUnit && !schedule.durationUnitLabel && !schedule.durationIsRange) {
     return undefined;
   }
-  if (dose.range) {
-    if (dose.range.low !== undefined && dose.range.high !== undefined) {
-      if (dose.unit) {
-        return `${stripTrailingZero(dose.range.low)} to ${stripTrailingZero(dose.range.high)} ${pluralize(
-          dose.unit,
-          dose.range.high
-        )}`;
-      }
-      return `${stripTrailingZero(dose.range.low)} to ${stripTrailingZero(dose.range.high)}`;
-    }
-    if (dose.range.low !== undefined) {
-      if (dose.unit) {
-        return `at least ${stripTrailingZero(dose.range.low)} ${pluralize(dose.unit, dose.range.low)}`;
-      }
-      return `at least ${stripTrailingZero(dose.range.low)}`;
-    }
-    if (dose.range.high !== undefined) {
-      if (dose.unit) {
-        return `up to ${stripTrailingZero(dose.range.high)} ${pluralize(dose.unit, dose.range.high)}`;
-      }
-      return `up to ${stripTrailingZero(dose.range.high)}`;
-    }
+  const unit = schedule.durationUnit ?? schedule.durationUnitLabel ?? "";
+  const upperUnit = schedule.durationMaxUnit ?? schedule.durationMaxUnitLabel ?? unit;
+  const upperUnitCode = schedule.durationMaxUnit ?? schedule.durationUnit;
+  const label = (value: number, endpointUnit = unit, unitCode = schedule.durationUnit): string =>
+    unitCode ? words.timeUnit(unitCode, value) ?? endpointUnit : endpointUnit;
+  if (schedule.duration === undefined)
+    return `${text.coursePrefix} ${durationEndpointPrefix(schedule.durationMaxComparator, text.upper)}${stripTrailingZero(schedule.durationMax!)} ${label(schedule.durationMax!, upperUnit, upperUnitCode)}`.trim();
+  const lower = (schedule.durationComparator ?? "") + stripTrailingZero(schedule.duration);
+  if (schedule.durationMax !== undefined &&
+      (schedule.durationMax !== schedule.duration || upperUnit !== unit ||
+        schedule.durationComparator !== undefined || schedule.durationMaxComparator !== undefined)) {
+    const lowerUnit = upperUnit !== unit ? " " + label(schedule.duration) : "";
+    return `${text.coursePrefix} ${lower}${lowerUnit}${text.range}${schedule.durationMaxComparator ?? ""}${stripTrailingZero(schedule.durationMax)} ${label(schedule.durationMax, upperUnit, upperUnitCode)}`.trim();
   }
-  if (dose.value !== undefined) {
-    if (dose.unit) {
-      return `${stripTrailingZero(dose.value)} ${pluralize(dose.unit, dose.value)}`;
-    }
-    return `${stripTrailingZero(dose.value)}`;
-  }
-  return undefined;
+  const lowerBound = schedule.durationIsRange && schedule.durationMax === undefined &&
+    (!schedule.durationComparator || schedule.durationComparator === "~") ? text.lower : "";
+  return `${text.coursePrefix} ${lowerBound}${lower} ${label(schedule.duration)}`.trim();
 }
 
-function summarizeMealTimingGroup(group: MealTimingGroup): string {
-  let relationText = "with";
-  if (group.relation === "before") {
-    relationText = "before";
-  } else if (group.relation === "after") {
-    relationText = "after";
+export function describeAdministrationDuration(
+  schedule: CanonicalScheduleExpr | undefined, short: boolean, words: CourseLanguage,
+  text: DurationWording, prefix = text.administrationPrefix
+): string | undefined {
+  const range = schedule?.administrationDurationRange;
+  if (range) {
+    const endpoint = (quantity: NonNullable<typeof range.low>): string => {
+      const unit = quantity.code ?? quantity.unit ?? "";
+      const recognizedUnit = short ? undefined : getQuantityDurationUnit(quantity);
+      const label = short ? quantity.unit ?? unit :
+        (recognizedUnit && words.timeUnit(recognizedUnit, quantity.value)) || quantity.unit || unit;
+      return (short ? quantity.comparator ?? "" : quantityComparatorText(quantity.comparator, text.locale)) +
+        (quantity.value === undefined ? "" : stripTrailingZero(quantity.value)) + (short ? "" : " ") + label;
+    };
+    const low = range.low?.value !== undefined ? endpoint(range.low) : undefined;
+    const high = range.high?.value !== undefined ? endpoint(range.high) : undefined;
+    if (low && high) return short ? text.administrationShortPrefix + low + "-" + high : prefix + " " + low + text.range + high;
+    if (high) return short ? text.administrationShortPrefix + (range.high?.comparator && range.high.comparator !== "~" ? "" : "<=") + high : prefix + " " + (range.high?.comparator && range.high.comparator !== "~" ? "" : text.upper) + high;
+    if (low) return short ? text.administrationShortPrefix + (range.low?.comparator && range.low.comparator !== "~" ? "" : ">=") + low : prefix + " " + (range.low?.comparator && range.low.comparator !== "~" ? "" : text.lower) + low;
+    return undefined;
   }
-  return `${relationText} ${joinWithAnd(group.meals)}`;
+  const value = schedule?.administrationDuration;
+  const unit = schedule?.administrationDurationUnit;
+  const max = schedule?.administrationDurationMax;
+  if ((value === undefined && max === undefined) || !unit) return undefined;
+  const lower = value === undefined
+    ? (short ? "<=" : text.upper) + stripTrailingZero(max!)
+    : (short ? schedule?.administrationDurationComparator ?? ""
+      : quantityComparatorText(schedule?.administrationDurationComparator, text.locale)) + stripTrailingZero(value);
+  const duration = value !== undefined && max !== undefined && max !== value
+    ? lower + (short ? "-" : text.range) + stripTrailingZero(max)
+    : lower;
+  if (short) return text.administrationShortPrefix + duration + text.administrationUnit(unit, value, max, true, words);
+  const label = text.administrationUnit(unit, value, max, false, words);
+  return `${prefix} ${duration} ${label}`;
 }
 
-function formatEventOffsetQuantityEnglish(minutes: number): string {
-  const seconds = Number((minutes * 60).toFixed(9));
-  if (minutes < 1 && Number.isInteger(seconds)) {
-    return `${stripTrailingZero(seconds)} second${seconds === 1 ? "" : "s"}`;
-  }
-  if (minutes >= 24 * 60 && minutes % (24 * 60) === 0) {
-    const days = minutes / (24 * 60);
-    return `${stripTrailingZero(days)} day${days === 1 ? "" : "s"}`;
-  }
-  if (minutes >= 60 && minutes % 60 === 0) {
-    const hours = minutes / 60;
-    return `${stripTrailingZero(hours)} hour${hours === 1 ? "" : "s"}`;
-  }
-  return `${stripTrailingZero(minutes)} minute${minutes === 1 ? "" : "s"}`;
+/** A count bound cannot use an authored exact cadence as its active period. */
+function authoredCountTimingText(
+  code: string | undefined,
+  recurrence: Pick<CanonicalScheduleExpr, "frequency" | "frequencyMax" | "periodUnit"> | undefined
+): string | undefined {
+  if (!code || recurrence?.frequencyMax === undefined ||
+      recurrence.frequencyMax === recurrence.frequency || recurrence.periodUnit !== undefined) return undefined;
+  return WORD_FREQUENCIES[code.toLowerCase()] === undefined ? undefined : code;
 }
 
-function formatActivityTimingEnglish(schedule: CanonicalScheduleExpr | undefined): string[] {
+type TimingPreviewRecurrence = Pick<CanonicalScheduleExpr,
+  "frequency" | "frequencyMax" | "period" | "periodMax" | "periodUnit"> & {
+  when?: readonly (string | null)[];
+  timeOfDay?: readonly (string | null)[];
+};
+
+/** Preserve free labels and independently selected cadence beside a range. */
+export function independentTimingText(
+  code: string | undefined,
+  recurrence?: TimingPreviewRecurrence
+): string | undefined {
+  if (code && recurrence && !recurrence.when?.length && !recurrence.timeOfDay?.length &&
+      (recurrence.frequencyMax !== undefined && recurrence.frequencyMax !== recurrence.frequency ||
+       recurrence.periodMax !== undefined && recurrence.periodMax !== recurrence.period)) {
+    const hours = TIMING_CODE_HOURLY_PERIODS[code.toUpperCase()];
+    const daily = TIMING_CODE_DAILY_FREQUENCIES[code.toUpperCase()] ?? (hours ? 24 / hours : undefined);
+    if (daily !== undefined && dailyCodeFitsRecurrenceRange(daily, recurrence)) return code;
+  }
+  if (!code || TIMING_CODE_DAILY_FREQUENCIES[code] !== undefined ||
+      authoredCountTimingText(code, recurrence)) return undefined;
+  const lower = code.toLowerCase();
+  if (timingPreviewDescriptor(code)) return undefined;
+  if (WORD_FREQUENCIES[lower] && recurrence?.periodUnit !== undefined &&
+      (recurrence.frequency !== undefined || recurrence.frequencyMax !== undefined ||
+       recurrence.period !== undefined || recurrence.periodMax !== undefined)) return undefined;
+  // Compact shorthand yields when a typed cadence replaces it.
+  // Otherwise retain the source label.
+  if (!isCompactIntervalTimingCode(code)) return code;
+  if (recurrence?.periodUnit !== undefined &&
+      (recurrence.period !== undefined || recurrence.periodMax !== undefined)) return undefined;
+  return intervalTimingPreviewDescriptor(code) &&
+    timingCodeMatchesRecurrence({ ...recurrence, timingCode: code }) ? undefined : code;
+}
+
+export function timingCodeMatchesRecurrence(
+  schedule: TimingPreviewRecurrence & Pick<CanonicalScheduleExpr, "timingCode">,
+  code = schedule.timingCode
+): boolean {
+  if (!code) return true;
+  const daily = TIMING_CODE_DAILY_FREQUENCIES[code];
+  const interval = daily === undefined || schedule.when?.length || schedule.timeOfDay?.length
+    ? timingPreviewDescriptor(code) : undefined;
+  if (interval?.when?.length && (schedule.when?.length
+      ? interval.when.length !== schedule.when.length ||
+        schedule.when.some((event, index) => event !== interval.when![index])
+      : Boolean(schedule.timeOfDay?.length))) return false;
+  if (daily === undefined && !interval) {
+    // Free text is not a recurrence abbreviation. Typed cadence owns the
+    // preview while the authored label stays on the source timing.
+    return schedule.frequency === undefined &&
+      schedule.frequencyMax === undefined && schedule.period === undefined &&
+      schedule.periodMax === undefined && schedule.periodUnit === undefined;
+  }
+  const hours = TIMING_CODE_HOURLY_PERIODS[code.toUpperCase()];
+  const rangeCadence = daily ?? (hours ? 24 / hours : undefined);
+  if (rangeCadence !== undefined && !schedule.when?.length && !schedule.timeOfDay?.length &&
+      dailyCodeFitsRecurrenceRange(rangeCadence, schedule)) return true;
+  const codedCadence = hours ? 24 / hours
+    : code === "QOD" && (schedule.periodUnit === FhirPeriodUnit.Day || schedule.periodUnit === FhirPeriodUnit.Week)
+      ? daily : undefined;
+  if (codedCadence !== undefined && !schedule.when?.length && !schedule.timeOfDay?.length &&
+      schedule.frequencyMax === undefined && schedule.periodMax === undefined &&
+      matchesDailyCodeCadence(codedCadence, schedule)) return true;
+  const frequency = code === "QOD" ? 1 : daily ?? interval!.frequency ?? 1;
+  const period = code === "QOD" ? 2 : interval?.period ?? 1;
+  const unit = interval?.periodUnit ?? FhirPeriodUnit.Day;
+  if ((schedule.frequency === undefined || schedule.frequency === frequency) &&
+    (schedule.frequencyMax === undefined || schedule.frequency !== undefined && schedule.frequencyMax === frequency) &&
+    (schedule.period === undefined || schedule.period === period) &&
+    (schedule.periodMax === undefined || schedule.periodMax === period) &&
+    (schedule.periodUnit === undefined || schedule.periodUnit === unit)) return true;
+  // A coded anchor retains its meaning when an exact authored cadence uses
+  // equivalent fixed units. Conflicting clocks/events were rejected above.
+  const anchored = interval ?? timingPreviewDescriptor(code);
+  const seconds = anchored?.periodUnit && FIXED_TIMING_PERIOD_SECONDS[anchored.periodUnit];
+  return Boolean(anchored?.when?.length && anchored.frequency !== undefined &&
+    anchored.period !== undefined && seconds &&
+    (schedule.frequencyMax === undefined || schedule.frequencyMax === schedule.frequency) &&
+    (schedule.periodMax === undefined || schedule.periodMax === schedule.period) &&
+    matchesDailyCodeCadence(anchored.frequency * 86400 / (anchored.period * seconds), schedule));
+}
+
+/** A code-only event supplies display meaning without changing authored timing. */
+export function timingEventPreviewSchedule(
+  schedule: CanonicalScheduleExpr | undefined
+): CanonicalScheduleExpr | undefined {
+  if (!schedule?.timingCode || schedule.when?.length || schedule.timeOfDay?.length) return schedule;
+  const descriptor = timingPreviewDescriptor(schedule.timingCode);
+  const when = descriptor?.when;
+  const anchorOnly = descriptor?.frequency === undefined && descriptor?.period === undefined &&
+    descriptor?.periodUnit === undefined;
+  return when?.length && (anchorOnly || timingCodeMatchesRecurrence(schedule)) ? { ...schedule, when } : schedule;
+}
+
+export interface LongAdministrationTimingParts {
+  frequency?: string;
+  event?: string;
+  eventWindow?: string;
+  clockWindow?: string;
+  activities: string[];
+  calendarEvents?: string;
+  dayOfWeek?: string;
+  dayOfMonth?: string;
+  calendarBounds?: string;
+  count?: string;
+  administrationDuration?: string;
+  duration?: string;
+  occurrenceCap?: string;
+  administrationNote?: string;
+}
+
+interface RichAdministrationParts {
+  route?: string;
+  frequencyWithoutEvent?: string;
+  independentTiming?: string;
+  clock?: string;
+  asNeeded?: string;
+  site?: string;
+  coversSingleEvent: boolean;
+}
+
+/** Locale realizers supply words; their clinical timing order is shared. */
+export function describeClockWindow(
+  schedule: CanonicalScheduleExpr | undefined, timing: ReturnType<typeof resolveNativeClauseRendering>["timing"]
+): string | undefined {
+  const window = schedule?.clockWindow;
+  if (!window) return undefined;
+  const clock = (value: string): string => value.length === 8 && value.slice(5) === ":00" ? value.slice(0, 5) : value;
+  return timing.clockWindow(clock(window.start), clock(window.end), Boolean(window.endInclusive));
+}
+
+export function appendLongAdministrationTiming(
+  parts: string[], timing: LongAdministrationTimingParts, richTiming?: RichAdministrationParts
+): void {
+  const frequency = richTiming?.coversSingleEvent ? richTiming.frequencyWithoutEvent : timing.frequency;
+  if (frequency) parts.push(frequency);
+  if (timing.event && !richTiming?.coversSingleEvent) parts.push(timing.event);
+  else if (richTiming) {
+    if (richTiming.independentTiming) parts.push(richTiming.independentTiming);
+    if (richTiming.clock) parts.push(richTiming.clock);
+  }
+  if (timing.eventWindow) parts.push(timing.eventWindow);
+  if (timing.clockWindow) parts.push(timing.clockWindow);
+  for (const activity of timing.activities) parts.push(activity);
+  if (timing.calendarEvents) parts.push(timing.calendarEvents);
+  if (timing.dayOfWeek) parts.push(timing.dayOfWeek);
+  if (timing.dayOfMonth) parts.push(timing.dayOfMonth);
+  if (timing.calendarBounds) parts.push(timing.calendarBounds);
+  if (timing.count) parts.push(timing.count);
+  if (timing.administrationDuration) parts.push(timing.administrationDuration);
+  if (timing.duration) parts.push(timing.duration);
+  if (timing.occurrenceCap) parts.push(timing.occurrenceCap);
+  if (timing.administrationNote) parts.push("(" + timing.administrationNote + ")");
+}
+
+export function richGraphAdministrationTail(
+  clause: CanonicalSigClause,
+  action: AdviceFrame,
+  timing: LongAdministrationTimingParts,
+  parts: RichAdministrationParts
+): string[] {
   const result: string[] = [];
-  for (const timing of schedule?.activityTiming ?? []) {
-    const definition = timing.activity.coding?.code
-      ? getMedicationInstructionConcept(timing.activity.coding.code, timing.activity.coding.system)
-      : undefined;
-    const activity = definition?.display ?? timing.activity.text;
-    const relation = timing.relation;
-    const value = timing.offsetMin ?? timing.offsetMax ?? timing.offset;
-    if (value === undefined) {
-      result.push(`${relation} ${activity}`);
-      continue;
-    }
-    if (value === 0 && timing.offset !== undefined) {
-      result.push(`immediately ${relation} ${activity}`);
-      continue;
-    }
-    const quantity = formatEventOffsetQuantityEnglish(value);
-    const qualifier = timing.offsetMin !== undefined ? "at least "
-      : timing.offsetMax !== undefined ? "at most " : "";
-    result.push(`${qualifier}${quantity} ${relation} ${activity}`);
-  }
+  if (parts.route) result.push(parts.route);
+  appendLongAdministrationTiming(result, timing, parts);
+  if (parts.asNeeded) result.push(parts.asNeeded);
+  const actionHasSite = !canonicalSiteOwnsPrimaryPhrase(clause) &&
+    action.args.some((arg) => arg.role === AdviceArgumentRole.Site);
+  if (parts.site && !actionHasSite) result.push(parts.site);
   return result;
 }
 
-function formatEventOffsetEnglish(
-  eventText: string,
-  schedule: CanonicalScheduleExpr
-): string {
-  const value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
-  if (value === undefined) return eventText;
-  if (value === 0 && schedule.offset !== undefined) return `immediately ${eventText}`;
-  const quantity = formatEventOffsetQuantityEnglish(value);
-  if (schedule.offsetMin !== undefined) return `at least ${quantity} ${eventText}`;
-  if (schedule.offsetMax !== undefined) return `at most ${quantity} ${eventText}`;
-  return `${quantity} ${eventText}`;
+export function instructionGraphMatchesDose(clause: CanonicalSigClause): boolean {
+  if (!clause.dose) return true;
+  const graph = clause.instructionGraph;
+  const owner = graph && primaryDoseAmountOwner(graph, clause);
+  return Boolean(owner && quantityCoveredByDose(owner.argument, clause.dose));
 }
 
-const EN_TIMING_GRAMMAR: LocalizedTimingGrammar = {
-  whenText: WHEN_TEXT,
-  joinList: joinWithAnd,
-  summarizeMealTimingGroup,
-  formatEventOffset: formatEventOffsetEnglish,
-  bedtimeJoinStyle: (dailyCount) => {
-    if (dailyCount === 1) {
-      return "adjacent";
-    }
-    if (dailyCount === 2 || dailyCount === 3 || dailyCount === 4) {
-      return "conjunction";
-    }
-    return "separate";
-  }
-};
-
-function collectWhenPhrases(
-  schedule: CanonicalScheduleExpr | undefined,
-  options?: TimingSummaryOptions
-): string[] {
-  return collectLocalizedWhenPhrases(schedule, EN_TIMING_GRAMMAR, options);
-}
-
-export function joinWithAnd(parts: string[]): string {
-  if (!parts.length) {
-    return "";
-  }
-  if (parts.length === 1) {
-    return parts[0];
-  }
-  if (parts.length === 2) {
-    return `${parts[0]} and ${parts[1]}`;
-  }
-  return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
-}
-
-function combineFrequencyAndEvents(
-  schedule: CanonicalScheduleExpr | undefined,
-  frequency: string | undefined,
-  events: string[],
-  options?: TimingSummaryOptions
-): { frequency?: string; event?: string } {
-  return combineLocalizedFrequencyAndEvents(
-    schedule,
-    frequency,
-    events,
-    EN_TIMING_GRAMMAR,
-    options
-  );
-}
-
-function buildRoutePhrase(
-  clause: CanonicalSigClause,
-  grammar: RouteGrammar,
-  hasSite: boolean
-): string | undefined {
-  if (typeof grammar.routePhrase === "function") {
-    return grammar.routePhrase({ hasSite, clause });
-  }
-  if (typeof grammar.routePhrase === "string") {
-    return grammar.routePhrase;
-  }
-  const text = clause.route?.text?.trim();
-  if (!text) {
-    return undefined;
-  }
-  const normalized = text.toLowerCase();
-  if (normalized.startsWith("by ") || normalized.startsWith("per ") || normalized.startsWith("via ")) {
-    return text;
-  }
-  if (normalized === "oral") {
-    return "orally";
-  }
-  if (normalized === "intravenous") {
-    return "intravenously";
-  }
-  if (normalized === "intramuscular") {
-    return "intramuscularly";
-  }
-  if (normalized === "subcutaneous") {
-    return "subcutaneously";
-  }
-  if (normalized === "topical") {
-    return "topically";
-  }
-  if (normalized === "transdermal") {
-    return "transdermally";
-  }
-  if (normalized === "intranasal" || normalized === "nasal") {
-    return "via nasal route";
-  }
-  if (normalized.includes("inhal")) {
-    return "via inhalation";
-  }
-  return `via ${text}`;
-}
-
-function renderSpatialSiteEnglish(
-  relation: BodySiteSpatialRelation | undefined,
-  grammar: RouteGrammar
-): string | undefined {
-  if (!relation?.relationText) {
-    return undefined;
-  }
-  const rawTarget = relation.targetText ?? relation.targetCoding?.display;
-  if (!rawTarget) {
-    return undefined;
-  }
-  const resolvedTarget = resolveBodySitePhrase(rawTarget);
-  const target = resolvedTarget?.englishObjectText ??
-    `the ${rawTarget.charAt(0).toLowerCase()}${rawTarget.slice(1)}`;
-  const realization = getBodySiteRelationRealization(relation.relationText, "en");
-  if (!realization) return undefined;
-  if (realization.strategy === "prefix") {
-    return `${realization.surface} ${target}`;
-  }
-  if (realization.strategy === "partitive") {
-    const head = realization.article === "none"
-      ? realization.surface
-      : `the ${realization.surface}`;
-    return `${grammar.sitePreposition ?? "at"} ${head} of ${target}`.trim();
-  }
-  return `${target} ${realization.surface}`;
-}
-
-function appendSiteRestrictionsEnglish(
-  clause: CanonicalSigClause,
-  sitePhrase: string
-): string {
-  const restrictions = clause.site?.restrictions;
-  if (!restrictions?.length) return sitePhrase;
-  const parts = [sitePhrase];
-  for (const restriction of restrictions) {
-    const relative = realizeBodySiteRestriction(restriction, "en");
-    if (relative && !parts.some((part) => part.toLowerCase().includes(relative.toLowerCase()))) {
-      parts.push(relative);
-    }
-  }
-  return parts.join(" ").replace(/\s+/g, " ").trim();
-}
-
-function formatSite(
-  clause: CanonicalSigClause,
-  grammar: RouteGrammar,
-  directObject = false
-): string | undefined {
-  let text = clause.site?.text?.trim();
-  if (!text) {
-    const spatialSite = renderSpatialSiteEnglish(clause.site?.spatialRelation, grammar);
-    if (spatialSite) {
-      return appendSiteRestrictionsEnglish(clause, spatialSite);
-    }
-  }
-  if (!text) {
-    const display = clause.site?.coding?.display?.trim();
-    if (display) {
-      text = display.charAt(0).toLowerCase() + display.slice(1);
-    } else {
-      text = clause.site?.coding?.code?.trim();
-    }
-  }
-  if (!text) {
-    return undefined;
-  }
-  const resolvedSite = resolveBodySitePhrase(text);
-  const normalizedText = resolvedSite?.displayText ?? text;
-  const lower = normalizedText.toLowerCase();
-  const routeText = clause.route?.text?.trim().toLowerCase();
-  const isRectalRoute =
-    clause.route?.code === RouteCode["Per rectum"] ||
-    routeText === "rectum" ||
-    routeText === "rectal";
-  const isVaginalRoute =
-    clause.route?.code === RouteCode["Per vagina"] ||
-    routeText === "vagina" ||
-    routeText === "vaginal";
-  if (isRectalRoute && (lower === "rectum" || lower === "rectal")) {
-    return undefined;
-  }
-  if (isVaginalRoute && (lower === "vagina" || lower === "vaginal")) {
-    return undefined;
-  }
-  if (resolvedSite?.features.kind === "locative") {
-    return appendSiteRestrictionsEnglish(clause, resolvedSite.englishObjectText);
-  }
-  const perTargetNoun = clause.dose ? resolvedSite?.definition?.perTargetText : undefined;
-  const noun = perTargetNoun ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
-  if (directObject) return appendSiteRestrictionsEnglish(clause, noun);
-  const preferredPreposition = resolvedSite?.preferredPreposition;
-  const primarySiteRelation = instructionGraphPrimarySiteRelation(clause);
-  const sourcePreposition = relationHasSemanticClass(primarySiteRelation, "locative")
-    ? localizeAdviceRelation(primarySiteRelation, "en")
-    : undefined;
-  let preposition = sourcePreposition ?? grammar.sitePreposition;
-  if (!preposition || (preposition === "to" && preferredPreposition && preferredPreposition !== "to")) {
-    preposition = preferredPreposition;
-  }
-  if (!preposition) {
-    preposition = "at";
-  }
-  return appendSiteRestrictionsEnglish(clause, `${preposition} ${noun}`.trim());
-}
-
-function formatIsoCalendarDateEnglish(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/u);
-  if (!match) return value;
-  const months = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
-  ];
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (!months[month - 1] || !day) return value;
-  return `${day} ${months[month - 1]} ${match[1]}`;
-}
-
-function describeCalendarBoundsEnglish(
-  schedule: CanonicalScheduleExpr | undefined
-): string | undefined {
-  const start = formatIsoCalendarDateEnglish(schedule?.boundsStart);
-  const end = formatIsoCalendarDateEnglish(schedule?.boundsEnd);
-  if (start && end) return `from ${start} through ${end}`;
-  if (start) return `starting ${start}`;
-  if (end) return `through ${end}`;
-  return undefined;
-}
-
-function describeCalendarEventsEnglish(
-  schedule: CanonicalScheduleExpr | undefined
-): string | undefined {
-  const events = schedule?.calendarEvents;
-  if (!events?.length) return undefined;
-  const parts: string[] = [];
-  for (const event of events) {
-    const formatted = formatIsoCalendarDateEnglish(event.isoDate);
-    if (formatted) parts.push(formatted);
-  }
-  return parts.length ? `on ${joinWithAnd(parts)}` : undefined;
-}
-
-/** Describe typed month-day selection independently of medication amount.
- * @param schedule Calendar-day membership from grammar or a structured import.
- * @returns An English monthly day phrase when a selection is present.
- */
-function describeDayOfMonth(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  const days = schedule?.dayOfMonth ?? [];
-  if (!days.length) return undefined;
-  const sorted = [...days].sort((a, b) => a - b);
-  const contiguous = sorted.every((day, index) => !index || day === sorted[index - 1] + 1);
-  if (sorted.length === 1) return `on day ${sorted[0]} of each month`;
-  return contiguous ? `on days ${sorted[0]}–${sorted[sorted.length - 1]} of each month`
-    : `on days ${sorted.join(" and ")} of each month`;
-}
-
-function describeDayOfWeek(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  const dayOfWeek = schedule?.dayOfWeek ?? [];
-  if (!dayOfWeek.length) {
-    return undefined;
-  }
-  const days: string[] = [];
-  for (const day of dayOfWeek) {
-    days.push(DAY_NAMES[day] ?? day);
-  }
-  if (days.length && schedule?.weekdayOrdinal !== undefined) {
-    const names: Record<number, string> = { [-1]: "last", 1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth" };
-    return `on the ${names[schedule.weekdayOrdinal]} ${joinWithAnd(days)} of each month`;
-  }
-  return days.length ? `on ${joinWithAnd(days)}` : undefined;
-}
-
-function formatDurationShort(schedule: CanonicalScheduleExpr): string | undefined {
-  if (schedule.duration === undefined || !schedule.durationUnit) {
-    return undefined;
-  }
-  const base = stripTrailingZero(schedule.duration);
-  const qualifier =
-    schedule.durationMax !== undefined && schedule.durationMax !== schedule.duration
-      ? `${base}-${stripTrailingZero(schedule.durationMax)}`
-      : base;
-  return `x${qualifier}${schedule.durationUnit}`;
-}
-
-function describeOccurrenceCapEnglish(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  const cap = schedule?.occurrenceCap;
-  if (!cap) return undefined;
-  const unit = cap.periodUnit === FhirPeriodUnit.Day ? "day"
-    : cap.periodUnit === FhirPeriodUnit.Week ? "week"
-      : cap.periodUnit === FhirPeriodUnit.Hour ? "hour"
-        : cap.periodUnit === FhirPeriodUnit.Month ? "month"
-          : cap.periodUnit === FhirPeriodUnit.Year ? "year"
-            : cap.periodUnit === FhirPeriodUnit.Minute ? "minute" : cap.periodUnit;
-  const period = cap.period === 1 ? unit : `${stripTrailingZero(cap.period)} ${unit}s`;
-  return `maximum ${stripTrailingZero(cap.max)} doses per ${period}`;
-}
-
-function describeDuration(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  if (!schedule || schedule.duration === undefined || !schedule.durationUnit) {
-    return undefined;
-  }
-  const unit = schedule.durationUnit;
-  const label = (value: number): string => {
-    switch (unit) {
-      case FhirPeriodUnit.Minute:
-        return value === 1 ? "minute" : "minutes";
-      case FhirPeriodUnit.Hour:
-        return value === 1 ? "hour" : "hours";
-      case FhirPeriodUnit.Day:
-        return value === 1 ? "day" : "days";
-      case FhirPeriodUnit.Week:
-        return value === 1 ? "week" : "weeks";
-      case FhirPeriodUnit.Month:
-        return value === 1 ? "month" : "months";
-      case FhirPeriodUnit.Year:
-        return value === 1 ? "year" : "years";
-      default:
-        return value === 1 ? "unit" : "units";
-    }
-  };
-  if (schedule.durationMax !== undefined && schedule.durationMax !== schedule.duration) {
-    return `for ${stripTrailingZero(schedule.duration)} to ${stripTrailingZero(schedule.durationMax)} ${label(schedule.durationMax)}`;
-  }
-  return `for ${stripTrailingZero(schedule.duration)} ${label(schedule.duration)}`;
-}
-
-function describeAdministrationDuration(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  const value = schedule?.administrationDuration;
-  const unit = schedule?.administrationDurationUnit;
-  if (value === undefined || !unit) return undefined;
-  const label = unit === FhirPeriodUnit.Minute ? (value === 1 ? "minute" : "minutes")
-    : unit === FhirPeriodUnit.Hour ? (value === 1 ? "hour" : "hours")
-      : unit === FhirPeriodUnit.Second ? (value === 1 ? "second" : "seconds")
-        : unit === FhirPeriodUnit.Day ? (value === 1 ? "day" : "days") : unit;
-  const max = schedule?.administrationDurationMax;
-  return max !== undefined && max !== value
-    ? `over ${stripTrailingZero(value)} to ${stripTrailingZero(max)} ${label}`
-    : `over ${stripTrailingZero(value)} ${label}`;
-}
-
-function shouldUseGenericMedicationObject(clause: CanonicalSigClause): boolean {
-  const methodText = clause.method?.text?.trim();
-  switch (methodText) {
-    case "Apply sunscreen":
-    case "Reapply sunscreen":
-    case "Use shampoo":
-      return false;
-    default:
-      return true;
-  }
-}
-
-function shouldSuppressRoutePhrase(
-  clause: CanonicalSigClause,
-  grammar: RouteGrammar,
-  verb: string
+export function instructionGraphActionHasSequenceSuccessor(
+  clause: CanonicalSigClause, action: AdviceFrame | undefined
 ): boolean {
-  if (
-    clause.route?.code === RouteCode["Topical route"] &&
-    resolveMedicationInstructionAction(verb)?.code === "shampoo"
-  ) {
-    return true;
-  }
-  if (clause.route?.code !== RouteCode["Oral route"]) {
-    return false;
-  }
-  if (grammar.routePhrase !== "orally") {
-    return false;
-  }
-  switch (verb) {
-    case "Drink":
-    case "Swallow":
-      return true;
-    default:
-      return false;
-  }
-}
-
-function formatShort(clause: CanonicalSigClause): string {
-  const schedule = scheduleOf(clause);
-  const parts: string[] = [];
-  const dosePart = formatDoseShort(clause.dose);
-  if (dosePart) {
-    parts.push(dosePart);
-  }
-  const routeCode = clause.route?.code;
-  const routeText = clause.route?.text;
-  if (routeCode) {
-    const short = ROUTE_SHORT[routeCode];
-    if (short) {
-      parts.push(short);
-    } else if (routeText) {
-      parts.push(routeText);
-    }
-  } else if (routeText) {
-    parts.push(routeText);
-  }
-  if (hasDailyRecurrenceAcrossClocks(schedule)) {
-    parts.push("daily");
-  } else if (schedule.timingCode) {
-    parts.push(schedule.timingCode);
-  } else if (
-    schedule.frequency !== undefined &&
-    schedule.frequencyMax !== undefined &&
-    schedule.periodUnit === FhirPeriodUnit.Day &&
-    (!schedule.period || schedule.period === 1)
-  ) {
-    parts.push(`${stripTrailingZero(schedule.frequency)}-${stripTrailingZero(schedule.frequencyMax)}x/d`);
-  } else if (
-    schedule.frequency &&
-    schedule.periodUnit === FhirPeriodUnit.Day &&
-    (!schedule.period || schedule.period === 1)
-  ) {
-    parts.push(`${stripTrailingZero(schedule.frequency)}x/d`);
-  } else if (schedule.period && schedule.periodUnit &&
-      !(schedule.periodUnit === FhirPeriodUnit.Month && schedule.frequency === undefined &&
-        (schedule.dayOfMonth?.length ?? 0) > 1)) {
-    const base = stripTrailingZero(schedule.period);
-    const qualifier =
-      schedule.periodMax && schedule.periodMax !== schedule.period
-        ? `${base}-${stripTrailingZero(schedule.periodMax)}`
-        : base;
-    parts.push(`Q${qualifier}${schedule.periodUnit.toUpperCase()}`);
-  }
-  if (schedule.when?.length) {
-    parts.push(schedule.when.join(" "));
-  }
-  if (schedule.dayOfMonth?.length) {
-    parts.push(describeDayOfMonth(schedule)!);
-  }
-  if (schedule.dayOfWeek?.length) {
-    const days: string[] = [];
-    for (const day of schedule.dayOfWeek) {
-      days.push(day.charAt(0).toUpperCase() + day.slice(1, 3));
-    }
-    const ordinal = schedule.weekdayOrdinal;
-    parts.push(days.join(",") + (ordinal === undefined ? "" : `(${ordinal === -1 ? "last" : ordinal})`));
-  }
-  if (schedule.timeOfDay?.length) {
-    const times: string[] = [];
-    for (const time of schedule.timeOfDay) {
-      times.push(time.slice(0, 5));
-    }
-    parts.push(times.join(","));
-  }
-  if (schedule.calendarEvents?.length) {
-    parts.push(`@${schedule.calendarEvents.map((event) => event.isoDate).join(",")}`);
-  }
-  if (schedule.boundsStart) {
-    parts.push(`from${schedule.boundsStart}`);
-  }
-  if (schedule.boundsEnd) {
-    parts.push(`thru${schedule.boundsEnd}`);
-  }
-  if (schedule.countMax !== undefined) {
-    parts.push(`x${stripTrailingZero(schedule.count ?? 1)}-${stripTrailingZero(schedule.countMax)}`);
-  } else if (schedule.count !== undefined) {
-    parts.push(`x${stripTrailingZero(schedule.count)}`);
-  }
-  if (schedule.administrationDuration !== undefined && schedule.administrationDurationUnit) {
-    const max = schedule.administrationDurationMax;
-    const duration = max !== undefined && max !== schedule.administrationDuration
-      ? `${stripTrailingZero(schedule.administrationDuration)}-${stripTrailingZero(max)}`
-      : stripTrailingZero(schedule.administrationDuration);
-    parts.push(`over${duration}${schedule.administrationDurationUnit}`);
-  }
-  const durationShort = formatDurationShort(schedule);
-  if (durationShort) {
-    parts.push(durationShort);
-  }
-  if (clause.prn?.enabled) {
-    const reason = getPreferredCanonicalPrnReasonText(clause.prn.reason, clause.prn.reasons);
-    if (reason) {
-      parts.push(`PRN ${reason}`);
-    } else {
-      parts.push("PRN");
-    }
-  }
-  return parts.filter(Boolean).join(" ");
-}
-
-const SPREAD_THINLY_INSTRUCTION_CODE = "420162004";
-
-const ENGLISH_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
-  [AdviceModality.May]: "May",
-  [AdviceModality.Can]: "Can",
-  [AdviceModality.Might]: "Might",
-  [AdviceModality.Could]: "Could",
-  [AdviceModality.Should]: "Should",
-  [AdviceModality.Must]: "Must"
-};
-
-function applyEnglishAdministrationModality(verb: string, clause: CanonicalSigClause): string {
-  const modality = instructionGraphPrimaryAdministrationModality(clause);
-  const prefix = modality ? ENGLISH_MODALITY_PREFIX[modality] : undefined;
-  if (!prefix) return verb;
-  return `${prefix} ${verb.charAt(0).toLowerCase()}${verb.slice(1)}`;
-}
-
-function formatLong(clause: CanonicalSigClause, options?: TimingSummaryOptions): string {
-  const schedule = scheduleOf(clause);
-  const grammar = resolveRouteGrammar(clause);
-  const baseVerb = resolveMethodVerb(clause, grammar);
-  const verb = applyEnglishAdministrationModality(baseVerb, clause);
-  const explicitDosePart = formatDoseLong(clause.dose);
-  const integratedThinLayer = options?.realizationMode !== "roundtrip" &&
-    !explicitDosePart &&
-    (clause.additionalInstructions ?? []).find((instruction) =>
-      instruction.coding?.code === SPREAD_THINLY_INSTRUCTION_CODE
-    );
-  const methodDefinition = resolveMedicationInstructionAction(clause.method?.text ?? baseVerb);
-  const directSiteObject = Boolean(
-    !explicitDosePart && medicationInstructionActionLocaleRealizerConfig(
-      methodDefinition?.realizerConfig,
-      "en"
-    )?.directSiteObject
-  );
-  const dosePart = explicitDosePart ?? (
-    integratedThinLayer ? "a thin layer" :
-    !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
-  );
-  const sitePart = formatSite(clause, grammar, directSiteObject);
-  const roundTrip = options?.realizationMode === "roundtrip";
-  let routePart = shouldSuppressRoutePhrase(clause, grammar, baseVerb)
-    ? undefined
-    : buildRoutePhrase(clause, grammar, Boolean(sitePart));
-  if (roundTrip && clause.route?.code) {
-    routePart = explicitRoundTripRoutePhrase(clause.route.code) ?? routePart;
-  }
-  const standaloneOccurrenceCount = describeStandaloneOccurrenceCount(schedule);
-  const alternateEventCadence = options?.realizationMode !== "roundtrip"
-    ? describeAlternateEventCadenceEnglish(schedule)
-    : undefined;
-  const frequencyPart =
-    alternateEventCadence ??
-    describeFrequency(schedule) ??
-    standaloneOccurrenceCount ??
-    describeFrequencyCount(inferDailyOccurrenceCount(schedule, options));
-  const eventParts = alternateEventCadence ? [] : collectWhenPhrases(schedule, options);
-  if (schedule.timeOfDay?.length) {
-    const timeStrings: string[] = [];
-    for (const time of schedule.timeOfDay) {
-      const parts = time.split(":");
-      const hours = Number(parts[0]);
-      const minutes = Number(parts[1]);
-      if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
-        continue;
-      }
-      const isAm = hours < 12;
-      const displayHours = hours % 12 || 12;
-      const displayMinutes = minutes < 10 ? `0${minutes}` : `${minutes}`;
-      timeStrings.push(`${displayHours}:${displayMinutes}${isAm ? " am" : " pm"}`);
-    }
-    if (timeStrings.length) {
-      eventParts.push(`at ${timeStrings.join(", ")}`);
-    }
-  }
-  const timing = combineFrequencyAndEvents(schedule, frequencyPart, eventParts, options);
-  const dayPart = describeDayOfWeek(schedule);
-  const monthDayPart = describeDayOfMonth(schedule);
-  const calendarEventPart = describeCalendarEventsEnglish(schedule);
-  const calendarBoundsPart = describeCalendarBoundsEnglish(schedule);
-  const countPart = schedule.countMax !== undefined && !standaloneOccurrenceCount
-    ? `for up to ${stripTrailingZero(schedule.countMax)} doses`
-    : schedule.count !== undefined && !standaloneOccurrenceCount
-      ? schedule.count === 1
-        ? "once only"
-        : `for ${stripTrailingZero(schedule.count)} doses`
-      : undefined;
-  const administrationDurationPart = describeAdministrationDuration(schedule);
-  const durationPart = describeDuration(schedule);
-  const occurrenceCapPart = describeOccurrenceCapEnglish(schedule);
-  const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, "en");
-  const triggerReason = clause.prn?.reasons?.find((candidate) => candidate.triggerPhase === "onset") ??
-    (clause.prn?.reason?.triggerPhase === "onset" ? clause.prn.reason : undefined);
-  const onsetReason = triggerReason
-    ? getLocalizedCanonicalPrnReasonText(triggerReason, undefined, "en")
-    : undefined;
-  const asNeededPart = clause.prn?.enabled
-    ? onsetReason ? `at onset of ${onsetReason}`
-      : reason ? `as needed for ${reason}` : "as needed"
-    : undefined;
-
-  const segments: string[] = [];
-  if (dosePart) {
-    segments.push(dosePart);
-  }
-  if (directSiteObject && sitePart) {
-    segments.push(sitePart);
-  }
-  if (routePart) {
-    segments.push(routePart);
-  }
-  if (timing.frequency) {
-    segments.push(timing.frequency);
-  }
-  if (timing.event) {
-    segments.push(timing.event);
-  }
-  for (const activityTiming of formatActivityTimingEnglish(schedule)) {
-    segments.push(activityTiming);
-  }
-  if (calendarEventPart) {
-    segments.push(calendarEventPart);
-  }
-  if (dayPart) {
-    segments.push(dayPart);
-  }
-  if (monthDayPart) {
-    segments.push(monthDayPart);
-  }
-  if (calendarBoundsPart) {
-    segments.push(calendarBoundsPart);
-  }
-  if (countPart) {
-    segments.push(countPart);
-  }
-  if (administrationDurationPart) {
-    segments.push(administrationDurationPart);
-  }
-  if (durationPart) {
-    segments.push(durationPart);
-  }
-  if (occurrenceCapPart) {
-    segments.push(occurrenceCapPart);
-  }
-  if (roundTrip && sitePart && asNeededPart) {
-    segments.push(sitePart);
-  }
-  if (asNeededPart) {
-    segments.push(asNeededPart);
-  }
-  if (sitePart && !directSiteObject && !(roundTrip && asNeededPart)) {
-    segments.push(sitePart);
-  }
-  const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
-  const richPrimaryGraphAction = options?.realizationMode !== "roundtrip"
-    ? instructionGraphRichPrimaryAction(clause)
-    : undefined;
-  const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeInstructionAction(richPrimaryGraphAction, "en")
-    : undefined;
-  const richPrimaryHasSite = Boolean(
-    richPrimaryGraphAction?.args.some((arg) => arg.role === AdviceArgumentRole.Site)
-  );
-  const richPrimaryCoversSingleEvent = Boolean(
-    richPrimaryGraphAction &&
-    instructionGraphActionCoversSingleScheduledEvent(richPrimaryGraphAction, clause)
-  );
-  const graphRegimenTail: string[] = [];
-  if (richPrimaryGraphText) {
-    if (routePart) graphRegimenTail.push(routePart);
-    if (timing.frequency) graphRegimenTail.push(timing.frequency);
-    if (timing.event && !richPrimaryCoversSingleEvent) graphRegimenTail.push(timing.event);
-    graphRegimenTail.push(...formatActivityTimingEnglish(schedule));
-    if (calendarEventPart) graphRegimenTail.push(calendarEventPart);
-    if (dayPart) graphRegimenTail.push(dayPart);
-    if (monthDayPart) graphRegimenTail.push(monthDayPart);
-    if (calendarBoundsPart) graphRegimenTail.push(calendarBoundsPart);
-    if (countPart) graphRegimenTail.push(countPart);
-    if (administrationDurationPart) graphRegimenTail.push(administrationDurationPart);
-    if (durationPart) graphRegimenTail.push(durationPart);
-    if (occurrenceCapPart) graphRegimenTail.push(occurrenceCapPart);
-    if (asNeededPart) graphRegimenTail.push(asNeededPart);
-    if (sitePart && !richPrimaryHasSite) graphRegimenTail.push(sitePart);
-  }
-  const richGraphAdministrationSentence = richPrimaryGraphText
-    ? formatPatientInstructionSentence(
-        [richPrimaryGraphText, ...graphRegimenTail].filter(Boolean).join(" ")
-      )
-    : undefined;
-  const primaryGraphAction = roundTrip
-    ? instructionGraphRoundTripPrimaryAction(clause)
-    : undefined;
-  const instructionPhrases: string[] = [];
-  const codedWarningSources: string[] = [];
-  // Keep one source lookup per instruction for this render. All three
-  // consumers below use the same graph and coding, not separate matches.
-  const codedWarningSourcesByInstruction: string[][] = [];
-  for (const instruction of clause.additionalInstructions ?? []) {
-    const sources = composedCodedWarningActionSources(
-      clause.instructionGraph?.actions ?? [], instruction.coding
-    );
-    codedWarningSourcesByInstruction.push(sources);
-    codedWarningSources.push(...sources);
-  }
-  const hasCodedAdditionalInstruction = Boolean(
-    clause.additionalInstructions?.some((instruction, index) =>
-      instruction.coding?.code && (
-        codedWarningSourcesByInstruction[index].length > 0 ||
-        !clause.instructionGraph ||
-        !instructionGraphEntailsAdviceCoding(clause.instructionGraph, instruction.coding)
-      ))
-  );
-  const normalizeInstruction = (value: string) => value.toLowerCase().replace(/[\s,;:.()]+/g, " ").trim();
-  const graphWarnings = clause.instructionGraph?.actions.filter((action) =>
-    action.polarity === AdvicePolarity.Negate
-  ) ?? [];
-  const positionedGraph = Boolean(clause.instructionGraph?.primaryAdministrationSpan);
-  const graphOwnedAdditional = (clause.additionalInstructions ?? []).filter((instruction, index) => {
-    if (!instruction.text || !clause.instructionGraph) return false;
-    if (instructionGraphFullyOwnsAdvice(clause.instructionGraph, instruction)) return true;
-    if (instruction.coding?.code) {
-      return !codedWarningSourcesByInstruction[index].length &&
-        instructionGraphEntailsAdviceCoding(clause.instructionGraph, instruction.coding);
-    }
-    const normalized = normalizeInstruction(instruction.text);
-    // An uncoded shorthand advice fragment may end before a contiguous
-    // unparsed nominal tail that the typed instruction graph still retains.
-    // Prefer the graph's complete action+opaque source span, not the shorter
-    // additionalInstruction label ("hold on fasting" vs "... fasting days").
-    // This is source ownership only; no FHIR or clinical interpretation.
-    const graphOwnsLongerSource = !instruction.coding?.code &&
-      !(instruction.frames?.length) &&
-      clause.instructionGraph.actions.some((action) => {
-        const actionText = normalizeInstruction(action.sourceText);
-        return Boolean(actionText && normalized.includes(actionText) &&
-          clause.instructionGraph?.opaqueSpans?.some((opaque) =>
-            opaque.start >= action.span.end && opaque.text.trim() &&
-            !clause.instructionGraph?.sourceText
-              .slice(action.span.end, opaque.start).trim()
-          ));
-      });
-    if (graphOwnsLongerSource) return true;
-    const representedByWarning = graphWarnings.some((action) => {
-      const source = normalizeInstruction(action.sourceText);
-      return source === normalized || source.includes(normalized) || normalized.includes(source);
-    });
-    return instructionGraphCoversTypedWarnings(clause.instructionGraph, instruction.frames) ||
-      instructionGraphRealizesWarningText(clause.instructionGraph, instruction.text) ||
-      // Raw source coverage can include unresolved relation/opaque text; it
-      // does not by itself license replacing the complete editable advice.
-      instructionGraphRepresentsText(clause.instructionGraph, instruction.text) && (
-      representedByWarning ||
-      (positionedGraph &&
-        instructionGraphSingleActionRepresentsText(clause.instructionGraph, instruction.text) &&
-        instructionGraphTextParticipatesInRelation(clause.instructionGraph, instruction.text)) ||
-      (!canonicalClauseHasAdministrationSemantics(clause) &&
-        instructionGraphSingleActionRepresentsText(clause.instructionGraph, instruction.text))
-    );
-  });
-  const additionalForDirectRendering = (clause.additionalInstructions ?? []).filter((instruction) =>
-    graphOwnedAdditional.indexOf(instruction) === -1 && instruction !== integratedThinLayer
-  );
-  const additionalTexts = additionalForDirectRendering
-    .map((instruction) => instruction.text?.trim())
-    .filter((text): text is string => Boolean(text));
-  const additionalSemanticSourceTexts = additionalTexts.slice();
-  for (const instruction of additionalForDirectRendering) {
-    for (const frame of instruction.frames ?? []) {
-      const source = frame.sourceText?.trim();
-      if (source && additionalSemanticSourceTexts.indexOf(source) === -1) {
-        additionalSemanticSourceTexts.push(source);
-      }
-    }
-  }
-  for (const source of codedWarningSources) {
-    if (additionalSemanticSourceTexts.indexOf(source) === -1) {
-      additionalSemanticSourceTexts.push(source);
-    }
-  }
-  if (clause.instructionGraph) {
-    for (const instruction of additionalForDirectRendering) {
-      for (const ownedSource of instructionGraphSourceOwnedByAdvice(clause.instructionGraph, instruction)) {
-        if (additionalSemanticSourceTexts.indexOf(ownedSource) === -1) {
-          additionalSemanticSourceTexts.push(ownedSource);
-        }
-      }
-    }
-  }
-  const allAdditionalRepresentedByGraphWarnings = Boolean(
-    graphWarnings.length &&
-    additionalTexts.every((text) => {
-      const normalized = normalizeInstruction(text);
-      return Boolean(clause.instructionGraph &&
-        instructionGraphRealizesWarningText(clause.instructionGraph, text));
-    })
-  );
-  const positionedRoundTrip = Boolean(roundTrip && positionedGraph);
-  const graphWholeInstruction = clause.instructionGraph &&
-    !positionedGraph &&
-    !hasCodedAdditionalInstruction &&
-    allAdditionalRepresentedByGraphWarnings
-      ? realizeInstructionGraph(clause.instructionGraph, "en", {
-          includeWarnings: true,
-          omitCanonicalAdministration: clause,
-          preferSourceText: roundTrip,
-          roundtripSafe: roundTrip,
-          omitSourceTexts: richPrimaryGraphAction
-            ? [...additionalSemanticSourceTexts, richPrimaryGraphAction.sourceText]
-            : additionalSemanticSourceTexts
-        })
-      : undefined;
-  if (!graphWholeInstruction) {
-    const directInstruction = formatAdditionalInstructions({
-      ...clause,
-      additionalInstructions: additionalForDirectRendering
-    });
-    if (directInstruction) instructionPhrases.push(directInstruction);
-    const graphWarning = clause.instructionGraph && !positionedGraph
-      ? realizeInstructionGraph(clause.instructionGraph, "en", {
-          onlyWarnings: true,
-          omitCanonicalAdministration: clause,
-          preferSourceText: roundTrip,
-          roundtripSafe: roundTrip,
-          omitSourceTexts: additionalSemanticSourceTexts
-        })
-      : undefined;
-    const graphWarningText = graphWarning ? formatPatientInstructionSentence(graphWarning) : undefined;
-    if (graphWarningText && !instructionPhrases.some((value) =>
-      normalizeInstruction(value).includes(normalizeInstruction(graphWarningText)) ||
-      normalizeInstruction(graphWarningText).includes(normalizeInstruction(value))
-    )) {
-      instructionPhrases.push(graphWarningText);
-    }
-  }
-  const representedInstructionTexts = additionalForDirectRendering
-    .map((instruction) => instruction.text)
-    .filter((text): text is string => Boolean(text));
-  const preGraphInstruction = positionedGraph && clause.instructionGraph
-    ? realizeInstructionGraph(clause.instructionGraph, "en", {
-        includeWarnings: true,
-        omitCanonicalAdministration: clause,
-        preferSourceText: roundTrip,
-        roundtripSafe: roundTrip,
-        omitSourceTexts: additionalSemanticSourceTexts,
-        position: "pre"
-      })
-    : undefined;
-  const graphPrimaryForOmission = primaryGraphAction ?? richPrimaryGraphAction;
-  const postGraphOmissions = graphPrimaryForOmission
-    ? [...additionalSemanticSourceTexts, graphPrimaryForOmission.sourceText]
-    : additionalSemanticSourceTexts;
-  const postGraphInstruction = positionedGraph && clause.instructionGraph
-    ? realizeInstructionGraph(clause.instructionGraph, "en", {
-        includeWarnings: true,
-        omitCanonicalAdministration: clause,
-        preferSourceText: roundTrip,
-        roundtripSafe: roundTrip,
-        omitSourceTexts: postGraphOmissions,
-        position: "post"
-      })
-    : undefined;
-  const graphInstruction = graphWholeInstruction ?? postGraphInstruction ?? (
-    !positionedGraph && clause.instructionGraph &&
-    instructionGraphHasNovelNonWarningContent(clause.instructionGraph, representedInstructionTexts)
-      ? realizeInstructionGraph(clause.instructionGraph, "en", {
-          includeWarnings: false,
-          omitCanonicalAdministration: clause,
-          preferSourceText: roundTrip,
-          roundtripSafe: roundTrip,
-          omitSourceTexts: postGraphOmissions
-        })
-      : undefined
-  );
-  const primarySpanForFlow = clause.instructionGraph?.primaryAdministrationSpan;
-  const graphActionsForFlow = clause.instructionGraph?.actions ?? [];
-  const lastPreActionForFlow = primarySpanForFlow
-    ? graphActionsForFlow.filter((action) => action.span.end <= primarySpanForFlow.start)
-        .sort((a, b) => b.span.end - a.span.end)[0]
-    : undefined;
-  const firstPostActionForFlow = primarySpanForFlow
-    ? graphActionsForFlow.filter((action) => action.span.start >= primarySpanForFlow.end)
-        .sort((a, b) => a.span.start - b.span.start)[0]
-    : undefined;
-  const graphFlowSource = clause.instructionGraph?.sourceText ?? clause.rawText;
-  const noStrongBoundaryForFlow = (start: number, end: number): boolean =>
-    !/[.!?;]/u.test(graphFlowSource.slice(start, end));
-  const preFlowsIntoAdministration = Boolean(
-    !roundTrip && preGraphInstruction && primarySpanForFlow && lastPreActionForFlow &&
-    lastPreActionForFlow.polarity !== AdvicePolarity.Negate &&
-    noStrongBoundaryForFlow(lastPreActionForFlow.span.end, primarySpanForFlow.start)
-  );
-  const postFlowsFromAdministration = Boolean(
-    !roundTrip && postGraphInstruction && primarySpanForFlow && firstPostActionForFlow &&
-    firstPostActionForFlow.polarity !== AdvicePolarity.Negate &&
-    // The post-action's source-backed contrast already joins it to the
-    // administration; prefixing a generic temporal THEN reverses the
-    // connector's meaning ("but hold" is not "then but hold").
-    !instructionGraphPostAdministrationDiscourseConnector(clause.instructionGraph!) &&
-    noStrongBoundaryForFlow(primarySpanForFlow.end, firstPostActionForFlow.span.start)
-  );
-
-  const graphOwnsPatientInstruction = Boolean(
-    clause.patientInstruction && clause.instructionGraph && (
-      richPrimaryGraphAction &&
-      instructionGraphSingleActionRepresentsText(clause.instructionGraph, clause.patientInstruction) ||
-      !canonicalClauseHasAdministrationSemantics(clause) &&
-      instructionGraphFullyOwnsAdvice(clause.instructionGraph, {
-        text: clause.patientInstruction, frames: []
-      })
-    )
-  );
-  const patientInstruction = postFlowsFromAdministration
-    ? undefined
-    : formatPatientInstructionSentence(
-        graphInstruction ?? (positionedGraph || graphOwnsPatientInstruction ? undefined : clause.patientInstruction)
-      );
-  if (patientInstruction) instructionPhrases.push(patientInstruction);
-  const trailingInstructionText = instructionPhrases.join(" ").trim() || undefined;
-  const hasExplicitMethod = Boolean(clause.method?.text?.trim() || clause.method?.coding?.code);
-  const graphSourceIsEnglish = !clause.instructionGraph?.sourceLocale ||
-    baseLanguageTag(clause.instructionGraph.sourceLocale) === "en";
-  if (
-    roundTrip && !hasExplicitMethod && graphSourceIsEnglish &&
-    clause.instructionGraph?.sourceText.trim()
-  ) {
-    return clause.instructionGraph.sourceText.trim();
-  }
-  if (!canonicalClauseHasAdministrationSemantics(clause)) {
-    const wholeGraph = clause.instructionGraph
-      ? realizeInstructionGraph(clause.instructionGraph, "en", {
-          includeWarnings: true,
-          preferSourceText: roundTrip,
-          roundtripSafe: roundTrip
-        })
-      : undefined;
-    const wholeGraphText = formatPatientInstructionSentence(wholeGraph);
-    const parts: string[] = [];
-    for (const value of [wholeGraphText, ...instructionPhrases]) {
-      if (!value) continue;
-      const normalized = normalizeInstruction(value);
-      if (parts.some((existing) => {
-        const candidate = normalizeInstruction(existing);
-        return candidate === normalized || candidate.includes(normalized) || normalized.includes(candidate);
-      })) continue;
-      parts.push(value);
-    }
-    return parts.join(" ").trim() || `${verb}.`;
-  }
-  const leadingInstructionText = preFlowsIntoAdministration
-    ? undefined
-    : preGraphInstruction
-      ? formatPatientInstructionSentence(preGraphInstruction)
-      : undefined;
-  const graphRepresentsDose = !clause.dose || Boolean(clause.instructionGraph?.actions.some((action) =>
-    action.args.some((arg) =>
-      arg.role === AdviceArgumentRole.Amount &&
-      arg.quantity?.value === clause.dose?.value &&
-      arg.quantity?.range?.low === clause.dose?.range?.low &&
-      arg.quantity?.range?.high === clause.dose?.range?.high &&
-      arg.quantity?.unit === clause.dose?.unit
-    )
+  const actionIndex = action && clause.instructionGraph ? clause.instructionGraph.actions.indexOf(action) : -1;
+  return actionIndex >= 0 && Boolean(clause.instructionGraph?.relations?.some((relation) =>
+    relationHasSemanticClass(relation.kind, "sequence") && relation.fromActionIndex === actionIndex
   ));
+}
+
+export function hasExplicitAdministrationMethod(clause: CanonicalSigClause): boolean {
+  return Boolean(clause.method?.text?.trim() || clause.method?.coding?.code);
+}
+
+export function instructionGraphCanStandAlone(
+  clause: CanonicalSigClause,
+  timingText: string | undefined,
+  graphRepresentsDose: boolean,
+  richPrimaryAction: AdviceFrame | undefined,
+  graphText: string | undefined,
+  primaryConditions: InstructionGraphPrimaryCondition[] | undefined
+): boolean {
+  const schedule = scheduleOf(clause);
   const hasAdministrationTiming = Boolean(
-    schedule.frequency !== undefined || schedule.frequencyMax !== undefined ||
+    timingText || schedule.frequency !== undefined || schedule.frequencyMax !== undefined ||
     schedule.period !== undefined || schedule.periodMax !== undefined ||
-    schedule.when?.length || schedule.dayOfWeek?.length || schedule.dayOfMonth?.length ||
-    schedule.timeOfDay?.length ||
+    schedule.when?.length || schedule.eventWindow || schedule.clockWindow || schedule.dayOfWeek?.length || schedule.dayOfMonth?.length ||
+    schedule.timeOfDay?.length || schedule.calendarEvents?.length ||
+    schedule.boundsStart !== undefined || schedule.boundsEnd !== undefined ||
     schedule.count !== undefined || schedule.countMax !== undefined || schedule.timingCode ||
     schedule.duration !== undefined || schedule.durationMax !== undefined ||
-    schedule.durationUnit !== undefined || schedule.offset !== undefined ||
+    schedule.durationUnit !== undefined || schedule.administrationDuration !== undefined ||
+    schedule.administrationDurationMax !== undefined || schedule.administrationDurationUnit !== undefined ||
+    schedule.administrationDurationRange !== undefined || schedule.offset !== undefined ||
     schedule.offsetMin !== undefined || schedule.offsetMax !== undefined ||
     Boolean(schedule.activityTiming?.length) || schedule.occurrenceCap !== undefined
   );
-  const graphCanStandAlone = Boolean(
-    !richPrimaryGraphAction && !hasExplicitMethod && trailingInstructionText &&
-    clause.instructionGraph?.actions.length &&
-    !clause.route && !clause.site && !hasAdministrationTiming && graphRepresentsDose
+  return Boolean(
+    !richPrimaryAction && !hasExplicitAdministrationMethod(clause) && graphText &&
+    clause.instructionGraph?.actions.length && !clause.prn?.enabled && !clause.route && !clause.site &&
+    !hasAdministrationTiming && !clause.clinicalAdjuncts?.excludedDates?.length &&
+    !clause.clinicalAdjuncts?.excludedWeekdays?.length && graphRepresentsDose && !primaryConditions?.length
   );
-  if (graphCanStandAlone) return trailingInstructionText as string;
-  const primarySourceSentence = primaryGraphAction
-    ? formatPatientInstructionSentence(primaryGraphAction.sourceText)
-    : undefined;
-  const primaryActionIndex = primaryGraphAction
-    ? clause.instructionGraph?.actions.indexOf(primaryGraphAction)
-    : undefined;
-  const entersPrimaryWithThen = primaryActionIndex !== undefined && primaryActionIndex >= 0
-    ? clause.instructionGraph?.relations?.some((relation) =>
-        relationHasSemanticClass(relation.kind, "sequence") && relation.toActionIndex === primaryActionIndex &&
-        relation.fromActionIndex !== undefined
-      )
-    : false;
-  const richPrimaryActionIndex = richPrimaryGraphAction && clause.instructionGraph
-    ? clause.instructionGraph.actions.indexOf(richPrimaryGraphAction)
-    : -1;
-  const graphContinuesWithThen = richPrimaryActionIndex >= 0 && Boolean(
-    clause.instructionGraph?.relations?.some((relation) =>
-      relationHasSemanticClass(relation.kind, "sequence") && relation.fromActionIndex === richPrimaryActionIndex
-    )
-  );
-  const sequenceRelation = getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation");
-  if (!sequenceRelation) throw new Error("Missing declarative default sequence relation");
-  const sequenceSurface = localizeAdviceRelation(sequenceRelation, "en") ?? sequenceRelation;
-  const compose = (base: string): string => {
-    let effectiveBase = richGraphAdministrationSentence ?? primarySourceSentence ?? base;
-    if (preFlowsIntoAdministration && preGraphInstruction) {
-      const rawPre = preGraphInstruction.replace(/[.!?]+$/, "");
-      const pre = rawPre ? rawPre.charAt(0).toUpperCase() + rawPre.slice(1) : rawPre;
-      effectiveBase = `${pre}; ${sequenceSurface} ${effectiveBase.charAt(0).toLowerCase()}${effectiveBase.slice(1)}`;
-    }
-    if (postFlowsFromAdministration && postGraphInstruction) {
-      const post = postGraphInstruction.charAt(0).toLowerCase() + postGraphInstruction.slice(1);
-      effectiveBase = `${effectiveBase.replace(/[.!?]+$/, "")}; ${sequenceSurface} ${post}`;
-      if (!/[.!?]$/.test(effectiveBase)) effectiveBase += ".";
-    }
-    if (leadingInstructionText && effectiveBase && entersPrimaryWithThen) {
-      const leading = leadingInstructionText.replace(/[.!?]+$/, "");
-      return [
-        `${leading}; ${sequenceSurface} ${effectiveBase.charAt(0).toLowerCase()}${effectiveBase.slice(1)}`,
-        trailingInstructionText
-      ].filter(Boolean).join(" ").trim();
-    }
-    const effectiveTrailing = trailingInstructionText && graphContinuesWithThen
-      ? `${sequenceSurface.charAt(0).toUpperCase()}${sequenceSurface.slice(1)} ${trailingInstructionText.charAt(0).toLowerCase()}${trailingInstructionText.slice(1)}`
-      : trailingInstructionText;
-    return [leadingInstructionText, effectiveBase, effectiveTrailing].filter(Boolean).join(" ").trim();
-  };
-  if (!body) {
-    if (!trailingInstructionText && !leadingInstructionText) return `${verb}.`;
-    return hasExplicitMethod ? compose(`${verb}.`) : compose("");
-  }
-  return compose(`${verb} ${body}.`);
 }
 
-function formatAdditionalInstructions(clause: CanonicalSigClause): string | undefined {
-  const instructions = clause.additionalInstructions ?? [];
-  if (!instructions.length) {
-    return undefined;
+/** Calendar qualifiers use locale-owned labels and stay on their medication
+ * primary before independent instructions are composed. */
+export function appendClinicalCalendarText(
+  text: string, dates: readonly string[] | undefined,
+  weekdays: readonly FhirDayOfWeek[] | undefined, words: CourseLanguage
+): string {
+  if (dates?.length) {
+    const trimmed = text.trim().replace(/[.!?]+$/u, "");
+    text = (trimmed ? trimmed + " " : "") + words.exceptDates + " " + dates.join(words.allSeparator) + ".";
   }
-  const phrases: string[] = [];
-  const grammar = resolveRouteGrammar(clause);
-  const verb = resolveMethodVerb(clause, grammar);
-  for (const instruction of instructions) {
-    if (instruction.coding?.code === SLOWLY_QUALIFIER_CODE) {
-      const contextual = verb ? `${verb} slowly` : "Slowly";
-      phrases.push(contextual);
-      continue;
+  if (weekdays?.length) {
+    const seen = new Set<FhirDayOfWeek>(), labels: string[] = [];
+    for (const day of weekdays) if (!seen.has(day)) {
+      seen.add(day);
+      labels.push(words.weekdayName(day));
     }
-    if (
-      instruction.coding?.code === EMPTY_STOMACH_QUALIFIER_CODE ||
-      instruction.frames?.some(
-        (frame) =>
-          relationHasGrammarFeature(frame.relation, "mealStateComplement") &&
-          frame.args.some(
-            (arg) =>
-              arg.role === AdviceArgumentRole.MealState &&
-              arg.conceptId === "empty_stomach"
-          )
-      )
-    ) {
-      phrases.push("On an empty stomach");
-      continue;
-    }
-    const text = instruction.text ?? instruction.coding?.display;
-    if (!text) {
-      continue;
-    }
-    const trimmed = text.trim();
-    if (trimmed) {
-      phrases.push(trimmed);
-    }
+    const trimmed = text.trim().replace(/[.!?]+$/u, "");
+    text = (trimmed ? trimmed + " " : "") + words.exceptWeekdays + words.joinList(labels) + ".";
   }
-  if (!phrases.length) {
-    return undefined;
+  return text;
+}
+
+function qualifyNativePrimaryDirections(
+  text: string, condition: MedicationCondition | undefined, words: CourseLanguage,
+  calendar?: CanonicalSigClause["clinicalAdjuncts"]
+): string {
+  if (condition) text = appendClinicalConditionText(text, condition, words);
+  return appendClinicalCalendarText(text, calendar?.excludedDates, calendar?.excludedWeekdays, words);
+}
+
+/** A source-only primary and its recognized cadence describe one medication.
+ * Qualify that complete primary before independent advice is composed. */
+export function composeNativePrimaryDirections(
+  rendered: string, authored: string | undefined,
+  condition: MedicationCondition | undefined, words: CourseLanguage,
+  deferredDirections?: { text?: string; current?: string },
+  clause?: CanonicalSigClause
+): string {
+  const calendar = clause?.clinicalAdjuncts;
+  const qualified = condition || calendar?.excludedDates?.length || calendar?.excludedWeekdays?.length;
+  if (deferredDirections?.current) {
+    // Rich native amounts belong to the same primary administration. Compose
+    // them before its qualifiers and before the locale adds independent advice.
+    const primary = rendered.trim().replace(/[.!?]+$/u, "");
+    const current = (primary ? primary + "; " : "") + deferredDirections.current;
+    if (authored) deferredDirections.text = qualified
+      ? qualifyNativePrimaryDirections(authored, condition, words, calendar) : authored;
+    return qualified ? qualifyNativePrimaryDirections(current, condition, words, calendar) : current;
   }
-  return phrases.map((phrase) => {
-    const sentence = phrase.charAt(0).toUpperCase() + phrase.slice(1);
-    return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
-  }).join(" ").trim();
+  if (!authored) return qualified ? qualifyNativePrimaryDirections(rendered, condition, words, calendar) : rendered;
+  const current = rendered.trim().replace(/[.!?]+$/u, "");
+  const source = authored.trim().replace(/[.!?]+$/u, "");
+  if (!current) return qualified ? qualifyNativePrimaryDirections(authored, condition, words, calendar)
+    : /[.!?]$/u.test(authored.trim()) ? authored.trim() : authored.trim() + ".";
+  if (qualified) {
+    // The typed caller selected the authored primary. Qualify that dose
+    // before suppressing duplicate wording or composing independent advice.
+    const directions = qualifyNativePrimaryDirections(authored, condition, words, calendar);
+    const qualifiedCurrent = qualifyNativePrimaryDirections(rendered, condition, words, calendar);
+    if (qualifiedCurrent.trim().replace(/[.!?]+$/u, "") === directions.trim().replace(/[.!?]+$/u, ""))
+      return directions;
+    // A current administration carries the same live qualifier as its authored
+    // dose. A standalone maximum remains a constraint, not a replacement dose.
+    const currentDirections = clause && canonicalClauseHasAdministrationSemantics(clause, false)
+      ? qualifiedCurrent : rendered;
+    if (deferredDirections) {
+      deferredDirections.text = directions;
+      return currentDirections;
+    }
+    return words.withAuthoredDirections(currentDirections.trim().replace(/[.!?]+$/u, ""), directions);
+  }
+  if (current === source) return rendered;
+  return words.withAuthoredDirections(current, source) + ".";
+}
+
+export function isEmptyStomachInstruction(instruction: CanonicalAdditionalInstructionExpr): boolean {
+  const emptyStomach = instruction.coding?.code === EMPTY_STOMACH_QUALIFIER_CODE &&
+    codingSystemWithSnomedDefault(instruction.coding) === SNOMED_SYSTEM || Boolean(instruction.frames?.some((frame) =>
+    frame.polarity !== AdvicePolarity.Negate &&
+    relationHasGrammarFeature(frame.relation, "mealStateComplement") && frame.args.some((arg) =>
+      arg.role === AdviceArgumentRole.MealState && arg.conceptId === "empty_stomach"
+    )
+  ));
+  if (!emptyStomach) return false;
+  const definition = findAdditionalInstructionDefinitionByCoding("http://snomed.info/sct", EMPTY_STOMACH_QUALIFIER_CODE);
+  return !!definition && isStockAdditionalInstructionWording(instruction.text, definition);
 }
 
 function firstCanonicalClause(internal: ParserState): CanonicalSigClause {
@@ -1811,95 +708,119 @@ function firstCanonicalClause(internal: ParserState): CanonicalSigClause {
   };
 }
 
-export function formatCanonicalClause(
+function resolvedSitePlacement(options: TimingSummaryOptions | undefined): "natural" | "trailing" {
+  return options?.sitePlacement ?? (options?.realizationMode === "roundtrip" ? "trailing" : "natural");
+}
+
+/** One locale-owned allowance label for a selected shared administration group. */
+export function formatSharedAdministration(
+  body: string,
+  shared: Pick<NonNullable<CanonicalScheduleExpr["sharedCount"]>, "count" | "countMax">,
+  localization?: SigLocalization
+): string {
+  const words = resolveCourseLanguage(localization?.locale, undefined, localization);
+  const count = shared.count === undefined
+    ? shared.countMax === undefined ? undefined : words.upTo(String(shared.countMax))
+    : shared.countMax !== undefined && shared.countMax !== shared.count
+      ? `${shared.count}-${shared.countMax}` : String(shared.count);
+  return resolveNativeClauseRendering(localization).timing.sharedAdministration(
+    body, count === undefined ? undefined : words.administrations(count));
+}
+
+export function formatNativeCanonicalClause(
   clause: CanonicalSigClause,
   style: "short" | "long",
   localization?: SigLocalization,
-  options?: TimingSummaryOptions
+  options?: TimingSummaryOptions,
+  authoredPrimary?: string,
+  deferredDirections?: { text?: string; current?: string },
+  sharedCountAlreadyDisplayed = false,
+  administrationTimingNote?: string
 ): string {
+  // Per-call vocabulary can declare method identities beyond the built-in
+  // compiler dictionary. Resolve that head for every locale's display view
+  // without replacing source method text or adding work to ordinary clauses.
+  let resolvedMethod: SigLongContext["resolvedMethod"];
+  if (options?.instructionActionMap && clause.method) {
+    resolvedMethod = resolveMedicationInstructionActionForMethod(clause.method, options);
+    if (resolvedMethod && resolvedMethod.display !== clause.method.text)
+      clause = { ...clause, method: { ...clause.method, text: resolvedMethod.display } };
+  }
+  const shared = clause.schedule?.sharedCount;
+  if (shared) {
+    const rendered = formatNativeCanonicalClause({ ...clause,
+      schedule: { ...clause.schedule, sharedCount: undefined }
+    }, style, localization, options, authoredPrimary, deferredDirections,
+        sharedCountAlreadyDisplayed, administrationTimingNote);
+    return sharedCountAlreadyDisplayed ? rendered : formatSharedAdministration(rendered, shared, localization);
+  }
+  const native = resolveNativeClauseRendering(localization);
   const cycle = clause.schedule?.cycleDayConstraint;
   if (cycle) {
-    const sourceQualifier = cycle.sourceText.trim();
+    const retainedQualifier = cycle.sourceText.trim();
+    const sourceQualifier = clause.sourceProjectionVerified === false ? "" : retainedQualifier;
     const alreadyRealized = style === "long" && sourceQualifier &&
       clause.additionalInstructions?.some(instruction => instruction.text?.trim() === sourceQualifier);
     if (!alreadyRealized) {
-      // The known modifier is the authority after a textless FHIR import.
-      // Realize its retained qualifier without interpreting or executing it.
-      const rendered = formatCanonicalClause({ ...clause,
+      // Current typed cycle fields own display after a source disagreement.
+      // Keep their old wording in source, including a duplicate advice entry,
+      // but do not replay that entry alongside the edited cycle.
+      const rendered = formatNativeCanonicalClause({ ...clause,
+        additionalInstructions: clause.sourceProjectionVerified === false && retainedQualifier
+          ? clause.additionalInstructions?.filter(instruction => instruction.text?.trim() !== retainedQualifier)
+          : clause.additionalInstructions,
         schedule: { ...clause.schedule, cycleDayConstraint: undefined }
-      }, style, localization, options);
-      const thai = localization?.locale.startsWith("th");
-      const details = [
-        ...(cycle.days.length ? [thai ? `วันที่ในรอบ ${cycle.days.join(", ")}` : `cycle days ${cycle.days.join(", ")}`] : []),
-        ...(cycle.periodDays !== undefined ? [thai ? `รอบละ ${cycle.periodDays} วัน` : `${cycle.periodDays}-day cycle`] : []),
-        ...(cycle.cycles !== undefined ? [thai ? `${cycle.cycles} รอบ` : `${cycle.cycles} cycles`] : []),
-        ...(cycle.anchor ? [thai ? `วันเริ่มรอบ ${cycle.anchor}` : `cycle anchor ${cycle.anchor}`] : [])
-      ];
-      const qualifier = sourceQualifier ||
-        (thai ? "ยังระบุเวลาในรอบไม่ได้" : "Unresolved cycle timing") +
-        (details.length ? ` (${details.join("; ")})` : "");
+      }, style, localization, options, authoredPrimary, deferredDirections,
+        sharedCountAlreadyDisplayed, administrationTimingNote);
+      let qualifier = sourceQualifier;
+      if (!qualifier) {
+        let days = "";
+        for (let index = 0; index < cycle.days.length;) {
+          const first = cycle.days[index++];
+          let last = first;
+          while (index < cycle.days.length && cycle.days[index] === last + 1)
+            last = cycle.days[index++];
+          days += (days ? ", " : "") + first + (last === first ? "" : "-" + last);
+        }
+        qualifier = (resolveCourseLanguage(localization?.locale, undefined, localization)).unresolvedCycleTiming(
+          days, cycle.periodDays, cycle.cycles, cycle.anchor
+        );
+      }
       return `${rendered.replace(/[.。]$/u, "")}; ${qualifier.replace(/[.。]$/u, "")}.`;
     }
-  }
-  const clockWindow = clause.schedule?.clockWindow;
-  if (clockWindow) {
-    const schedule = { ...clause.schedule, clockWindow: undefined };
-    const rendered = formatCanonicalClause({ ...clause, schedule }, style, localization, options);
-    const start = clockWindow.start.slice(0, 5);
-    const end = clockWindow.end.slice(0, 5);
-    const thai = localization?.locale.startsWith("th");
-    const range = thai ? `เฉพาะช่วงเวลา ${start}–${end} ทุกวัน` :
-      `only between ${start} and ${end} each day`;
-    const boundary = clockWindow.endInclusive ? "" : thai ? " (ไม่รวมเวลาสิ้นสุด)" : " (end excluded)";
-    return `${rendered.replace(/[.。]$/u, "")} ${range}${boundary}.`;
   }
   const offset = clause.schedule?.administrationOffsetMinutes;
   if (offset !== undefined && Number.isFinite(offset)) {
     const schedule = { ...clause.schedule, administrationOffsetMinutes: undefined };
-    const clocks = schedule.timeOfDay?.map(clock => {
-      const parts = clock.split(":").map(Number);
-      const seconds = parts[0] * 3600 + parts[1] * 60 + (parts[2] ?? 0) + offset * 60;
-      const day = Math.floor(seconds / 86400);
-      const normalized = ((seconds % 86400) + 86400) % 86400;
-      const hour = Math.floor(normalized / 3600);
-      const minute = Math.floor(normalized % 3600 / 60);
-      const second = normalized % 60;
-      return { day, clock: `${hour < 10 ? "0" : ""}${hour}:${minute < 10 ? "0" : ""}${minute}` +
-        (second ? `:${second < 10 ? "0" : ""}${second}` : "") };
-    });
-    const thai = localization?.locale.startsWith("th");
-    const minutes = Math.abs(offset);
-    const offsetNote = offset < 0
-      ? thai ? "เร็วกว่าเวลาเดิมแต่ละครั้ง " + minutes + " นาที"
-        : minutes + " minutes earlier each time"
-      : thai ? "ช้ากว่าเวลาเดิมแต่ละครั้ง " + minutes + " นาที"
-        : minutes + " minutes later each time";
-    if (clocks?.length && !schedule.when?.length && clocks.every(value => Number.isFinite(value.day))) {
-      const sameDayShift = clocks.every(value => value.day === clocks[0].day) ? clocks[0].day : undefined;
-      if (sameDayShift === undefined) {
-        // Mixed-day clocks cannot safely be displayed as an unqualified
-        // same-day list. Retain their original times and state the actual
-        // elapsed offset once, without fabricating an event chronology.
-        const original = formatCanonicalClause({ ...clause, schedule }, style, localization, options);
-        return original.replace(/[.。]$/u, "") + " (" + offsetNote + ").";
-      }
-      schedule.timeOfDay = clocks.map(value => value.clock);
-      const rendered = formatCanonicalClause({ ...clause, schedule }, style, localization, options);
-      if (sameDayShift === 0) return rendered;
-      const note = sameDayShift === 1
-        ? thai ? "ในวันถัดไป" : "the following day"
-        : sameDayShift === -1
-          ? thai ? "ในวันก่อนหน้า" : "the previous day"
-          : sameDayShift < 0
-            ? thai ? "ก่อนรอบต้นทาง " + Math.abs(sameDayShift) + " วัน"
-              : Math.abs(sameDayShift) + " days earlier"
-            : thai ? "หลังรอบต้นทาง " + sameDayShift + " วัน"
-              : sameDayShift + " days later";
-      return rendered.replace(/[.。]$/u, "") + " (" + note + ").";
-    }
-    const rendered = formatCanonicalClause({ ...clause, schedule }, style, localization, options);
-    return rendered.replace(/[.。]$/u, "") + " (" + offsetNote + ").";
+    // Elapsed displacement is relative to each resolved instant. A preview
+    // has no execution date or zone with which to substitute a wall clock.
+    const note = offset === 0 ? administrationTimingNote : administrationTimingNote
+      ? administrationTimingNote + "; " + native.timing.offset(offset) : native.timing.offset(offset);
+    return formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options,
+      authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, note);
   }
+  const words = resolveCourseLanguage(localization?.locale, undefined, localization);
+  const longOptions = options?.realizationMode === "roundtrip" && options.sitePlacement === undefined
+    ? { ...options, sitePlacement: resolvedSitePlacement(options) } : options;
+  const rendered = style === "short"
+    ? native.short(clause, words, resolvedMethod, localization?.locale, administrationTimingNote)
+    : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale, administrationTimingNote);
+  const schedule = clause.schedule;
+  const authoredTiming = !schedule?.timingTextIsLiteral &&
+    authoredCountTimingText(schedule?.timingText ?? schedule?.timingCode, schedule);
+  return authoredTiming
+    ? words.withAuthoredDirections(rendered.replace(/\.\s*$/u, ""), authoredTiming) + "." : rendered;
+}
+
+export function formatCanonicalClause(
+  clause: CanonicalSigClause,
+  style: "short" | "long",
+  localization?: SigLocalization,
+  options?: TimingSummaryOptions,
+  nativeDefault?: (target: "short" | "long") => string
+): string {
+  const resolvedMethod = options?.instructionActionMap && clause.method
+    ? resolveMedicationInstructionActionForMethod(clause.method, options) : undefined;
   let shortDefault: string | undefined;
   let longDefault: string | undefined;
 
@@ -1907,18 +828,18 @@ export function formatCanonicalClause(
     switch (target) {
       case "short":
         if (shortDefault === undefined) {
-          shortDefault = formatShort(clause);
+          shortDefault = nativeDefault ? nativeDefault("short") : formatNativeCanonicalClause(clause, "short", localization, options);
         }
         return shortDefault;
       case "long":
         if (longDefault === undefined) {
-          longDefault = formatLong(clause, options);
+          longDefault = nativeDefault ? nativeDefault("long") : formatNativeCanonicalClause(clause, "long", localization, options);
         }
         return longDefault;
     }
   };
 
-  if (!localization) {
+  if (!localization || !hasClauseFormatOverride(localization, style)) {
     return formatDefault(style);
   }
 
@@ -1927,12 +848,14 @@ export function formatCanonicalClause(
       style: "short",
       clause,
       defaultText: formatDefault("short"),
+      course: localization.course,
       groupMealTimingsByRelation: Boolean(options?.groupMealTimingsByRelation),
       includeTimesPerDaySummary: Boolean(options?.includeTimesPerDaySummary),
       realizationMode: options?.realizationMode ?? "normalized",
-      sitePlacement: options?.sitePlacement ??
-        (options?.realizationMode === "roundtrip" ? "trailing" : "natural"),
-      formatDefault
+      sitePlacement: resolvedSitePlacement(options),
+      formatDefault,
+      instructionActionMap: options?.instructionActionMap,
+      resolvedMethod
     };
     return localization.formatShort(context);
   }
@@ -1942,12 +865,14 @@ export function formatCanonicalClause(
       style: "long",
       clause,
       defaultText: formatDefault("long"),
+      course: localization.course,
       groupMealTimingsByRelation: Boolean(options?.groupMealTimingsByRelation),
       includeTimesPerDaySummary: Boolean(options?.includeTimesPerDaySummary),
       realizationMode: options?.realizationMode ?? "normalized",
-      sitePlacement: options?.sitePlacement ??
-        (options?.realizationMode === "roundtrip" ? "trailing" : "natural"),
-      formatDefault
+      sitePlacement: resolvedSitePlacement(options),
+      formatDefault,
+      instructionActionMap: options?.instructionActionMap,
+      resolvedMethod
     };
     return localization.formatLong(context);
   }
@@ -1964,10 +889,12 @@ export function formatInternal(
   return formatCanonicalClause(firstCanonicalClause(internal), style, localization, options);
 }
 
-function stripTrailingZero(value: number): string {
+export function stripTrailingZero(value: number): string {
   const text = value.toString();
   if (text.includes(".")) {
     return text.replace(/\.0+$/, "").replace(/0+$/, "");
   }
   return text;
 }
+
+export { DAY_NAMES, formatDoseEnglish, joinWithAnd } from "./locales/clause/en";

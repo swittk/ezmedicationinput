@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseMedicationGuard } from "../src/hpsg/constructions";
-import { parseSig as parsePublicSig, getDosageCondition, toFhirR5Dosages, evaluateMedicationCondition } from "../src/index";
+import { parseSig as parsePublicSig, getDosageCondition, toFhirR5Dosages, evaluateMedicationCondition,
+  importCanonicalCourse, calculateTotalUnits } from "../src/index";
 import * as structuredValues from "../src/stable-structure";
 import { parseHpsgChart } from "../src/hpsg/chart";
 import { connectorLexicalRule, productLexicalRule } from "../src/hpsg/rules/core-rules";
@@ -343,12 +344,50 @@ describe("HPSG structural equality hygiene", () => {
     expect(state!.primaryClause.schedule?.frequency).toBe(4);
   });
 
+  it("visits each live chart pair once and adds neighbors discovered later", () => {
+    const tokens = tokenize("1 tab daily");
+    const makeSign = (rule: string, start: number, end: number, value: number, score = 1) =>
+      lexicalSign({ type: "dose-sign", rule, tokens: tokens.slice(start, end), score,
+        synsem: { head: { dose: { value, unit: "tab" } }, valence: {}, cont: {} } });
+    const provisional = makeSign("test.provisional", 0, 2, 1);
+    const first = makeSign("test.first", 0, 1, 1);
+    const second = makeSign("test.second", 1, 2, 2);
+    const third = makeSign("test.third", 2, 3, 3);
+    const packed = makeSign("test.packed", 0, 2, 1, 4);
+    const later = makeSign("test.later", 1, 3, 4);
+    const complete = makeSign("test.complete", 0, 3, 5);
+    const visited: string[] = [];
+    const result = parseHpsgChart({ tokens }, {
+      lexicalRules: [{ id: "test.words", type: "dose-sign", match: (_context, start) =>
+        start === 0 ? [provisional, first] : start === 1 ? [second] : [third] }],
+      phraseRules: [{ id: "test.join", combine: (_context, left, right) => {
+        visited.push(left.evidence[0].rule + "+" + right.evidence[0].rule);
+        if (left === first && right === second) return packed;
+        if (left === second && right === third) return later;
+        if (left === first && right === later) return complete;
+        return undefined;
+      } }]
+    });
+    expect(visited).toEqual([
+      "test.provisional+test.third",
+      "test.first+test.second",
+      "test.second+test.third",
+      "test.packed+test.third",
+      "test.first+test.later"
+    ]);
+    expect(result.signs[0]).toBe(packed);
+    expect(result.signs).toContain(later);
+    expect(result.best).toBe(complete);
+  });
+
   it("keeps distinct doses on a hash collision while packing equivalent derivations", () => {
     const tokens = tokenize("1 tab");
     const one = lexicalSign({ type: "dose-sign", rule: "test.dose.one", tokens,
       synsem: { head: { dose: { value: 1, unit: "tab" } }, valence: {}, cont: {} } });
-    const two = lexicalSign({ type: "dose-sign", rule: "test.dose.two", tokens,
-      synsem: { head: { dose: { value: 2, unit: "tab" } }, valence: {}, cont: {} } });
+    const alternatives = [2, 3, 4].map(value => lexicalSign({
+      type: "dose-sign", rule: "test.dose.alternative", tokens,
+      synsem: { head: { dose: { value, unit: "tab" } }, valence: {}, cont: {} }
+    }));
     const equivalent = lexicalSign({ type: "dose-sign", rule: "test.dose.reordered", tokens, score: 10,
       synsem: { cont: {}, valence: {}, head: { dose: { unit: "tab", value: 1 } } } });
     const hash = vi.spyOn(structuredValues, "hashStructuredValue").mockReturnValue(7);
@@ -356,16 +395,14 @@ describe("HPSG structural equality hygiene", () => {
     try {
       result = parseHpsgChart({ tokens }, {
         lexicalRules: [{ id: "test.doses", type: "dose-sign", match: (_context, start) =>
-          start === 0 ? [one, two, equivalent] : [] }],
+          start === 0 ? [one, ...alternatives, equivalent] : [] }],
         phraseRules: []
       });
     } finally {
       hash.mockRestore();
     }
-    expect(result!.signs).toHaveLength(2);
-    expect(result!.signs.map(sign => sign.synsem.head.dose?.value).sort()).toEqual([1, 2]);
-    expect(result!.signs).toContain(equivalent);
-    expect(result!.signs).not.toContain(one);
+    expect(result!.signs).toEqual([equivalent, ...alternatives]);
+    expect(result!.best).toBe(equivalent);
   });
 });
 
@@ -463,5 +500,74 @@ describe("conditional predicate negation is a typed HPSG constituent", () => {
     expect(guard.condition).toMatchObject({ kind: "measurement", name: "sbp", operation: "ge", value: 100 });
     expect(evaluateMedicationCondition(guard.condition, { sbp: 100 })).toBe(true);
     expect(evaluateMedicationCondition(guard.condition, { sbp: 99 })).toBe(false);
+  });
+});
+
+describe("review691 repeated exception guards and Thai weekday exclusions", () => {
+  it.each([
+    { join: "and", kind: "all", measurements: { sbp: 90, hr: 70 }, allowed: false },
+    { join: "or", kind: "any", measurements: { sbp: 90, hr: 70 }, allowed: true }
+  ] as const)("scopes each explicitly repeated UNLESS before $join coordination", ({ join, kind, measurements, allowed }) => {
+    const source = "Unless SBP < 100 " + join + " unless HR < 60, take 1 tablet";
+    const guard = parseMedicationGuard(source)!;
+    expect(guard.condition).toMatchObject({ kind, conditions: [
+      { kind: "not", condition: { kind: "measurement", name: "sbp", operation: "lt", value: 100 } },
+      { kind: "not", condition: { kind: "measurement", name: "hr", operation: "lt", value: 60 } }
+    ] });
+    expect(evaluateMedicationCondition(guard.condition, measurements)).toBe(allowed);
+    expect(evaluateMedicationCondition(guard.condition, { sbp: 90, hr: 50 })).toBe(false);
+    expect(evaluateMedicationCondition(guard.condition, { sbp: 110, hr: 70 })).toBe(true);
+    expect(validateFeatureStructure(guard.sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+    const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(course.stages[0].administrations[0].predicate).toEqual(guard.condition);
+      expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(course.instruction).toBe(source);
+    }
+    expect(parsed.meta.canonical.clauses[0].rawText).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(before);
+  });
+
+  it("keeps ordinary predicate coordination inside its single exception head", () => {
+    const single = parseMedicationGuard("Unless SBP < 100 and HR < 60, take 1 tablet")!;
+    expect(single.condition).toMatchObject({ kind: "not", condition: { kind: "all", conditions: [
+      { kind: "measurement", name: "sbp" }, { kind: "measurement", name: "hr" }
+    ] } });
+    expect(evaluateMedicationCondition(single.condition, { sbp: 90, hr: 70 })).toBe(true);
+    const repeated = parseMedicationGuard("Unless SBP < 100 and HR < 60 and unless pulse > 120, take 1 tablet")!;
+    expect(repeated.condition).toMatchObject({ kind: "all", conditions: [
+      { kind: "not", condition: { kind: "all", conditions: [
+        { kind: "measurement", name: "sbp" }, { kind: "measurement", name: "hr" }
+      ] } },
+      { kind: "not", condition: { kind: "measurement", name: "pulse", operation: "gt", value: 120 } }
+    ] });
+    expect(evaluateMedicationCondition(repeated.condition, { sbp: 90, hr: 70, pulse: 130 })).toBe(false);
+    expect(evaluateMedicationCondition(repeated.condition, { sbp: 90, hr: 70, pulse: 100 })).toBe(true);
+    expect(validateFeatureStructure(repeated.sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+  });
+
+  it.each([
+    { source: "รับประทาน 1 เม็ด ทุกวัน เว้นวันจ. และ พ.", days: ["mon", "wed"] },
+    { source: "รับประทาน 1 เม็ด ทุกวัน เว้นวันจันทร์ และ วันพุธ", days: ["mon", "wed"] },
+    { source: "รับประทาน 1 เม็ด ทุกวัน เว้นวันพฤหัสบดี", days: ["thu"] }
+  ])("retains the complete declarative exclusion without confusing Thursday: $source", ({ source, days }) => {
+    const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.excludedWeekdays).toEqual(days);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-01-05T00:00:00Z",
+        from: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 7 - days.length, unit: "tab" });
+      expect(course.instruction).toBe(source);
+    }
+    expect(parsed.meta.canonical.clauses[0].rawText).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(before);
   });
 });

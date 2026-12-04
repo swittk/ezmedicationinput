@@ -1,5 +1,6 @@
+import { parseSig as parseDispensingRegressionSig } from "../src/index";
 import { describe, expect, it } from "vitest";
-import { fromFhirDosage } from "../src/index";
+import { fromFhirDosage, formatSig, importCanonicalCourse } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
 import {
   DEFAULT_ROUTE_SYNONYMS,
@@ -97,7 +98,15 @@ describe("SNOMED route coverage", () => {
       expect(coding?.system).toBe(SNOMED_SYSTEM);
       expect(coding?.code).toBe(synonym.code);
       expect(coding?.display).toBe(ROUTE_SNOMED[synonym.code].display);
-      expect(fhir.route?.text).toBe(ROUTE_TEXT[synonym.code]);
+      if (phrase === "iv drip") {
+        // This existing multiword reading realizes the technique as its method.
+        expect(fhir.method?.coding).toContainEqual(expect.objectContaining({
+          system: SNOMED_SYSTEM, code: "764794000"
+        }));
+        expect(fhir.route?.text).toBe("intravenous");
+      } else {
+        expect(fhir.route?.text).toBe(synonym.text);
+      }
 
       const timing = fhir.timing;
       expect(timing?.code?.coding).toBeUndefined();
@@ -241,5 +250,61 @@ describe("dosage form normalization coverage", () => {
       const routeCode = KNOWN_TMT_DOSAGE_FORM_TO_SNOMED_ROUTE[rawForm];
       expect(routeCode, `missing SNOMED route for ${rawForm}`).toBeDefined();
     }
+  });
+});
+
+
+describe("registered route aliases retain lexical ownership", () => {
+  it.each([
+    { name: "conventional ophthalmic label", source: "1 drop for ophthalmic use q12h",
+      phrase: "for ophthalmic use", route: RouteCode["Ophthalmic route"], unit: "drop", prn: false },
+    { name: "separate dry-eye indication", source: "1 drop for ophthalmic use q12h as needed for dry eyes",
+      phrase: "for ophthalmic use", route: RouteCode["Ophthalmic route"], unit: "drop", prn: true, reason: "dry eyes" },
+    { name: "independent pain indication", source: "1 tab po q12h for pain",
+      phrase: "po", route: RouteCode["Oral route"], unit: "tab", prn: true, reason: "pain" },
+  ])("preserves $name through native and fresh wire forms", fixture => {
+    const result = parseSig(fixture.source);
+    const native = result.meta.canonical?.course;
+    expect(native).toBeDefined();
+    expect(native?.instruction).toBe(fixture.source);
+    const clause = result.meta.canonical?.clauses[0];
+    expect(clause?.rawText).toBe(fixture.source);
+    if (fixture.prn) expect(result.fhir.asNeededFor?.map(reason => reason.text).join(" ").toLowerCase())
+      .toBe(fixture.reason);
+    expect.soft(clause?.evidence.some(item => item.rule === "hpsg.lex.route" &&
+      item.spans.some(span => span.text === fixture.phrase))).toBe(true);
+    const forms = [native!, JSON.parse(JSON.stringify([result.fhir])), JSON.parse(JSON.stringify(result.fhirNext))];
+    for (const input of forms) {
+      const before = JSON.stringify(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect.soft(member.route?.coding?.[0].code).toBe(fixture.route);
+      expect.soft(Boolean(member.asNeeded)).toBe(fixture.prn);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: fixture.unit });
+      expect(member.schedule?.recurrence).toMatchObject({ period: 12, periodUnit: "h" });
+      if (fixture.route === RouteCode["Ophthalmic route"]) {
+        const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect.soft(preview).toMatch(/^หยอด/u);
+        expect.soft(preview).toContain("ที่ดวงตา");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+describe("review490 dispensing text and rectal route", () => {
+  it.each(["Supply 30 tablets", "Take 1 tablet daily for a 30-day supply"])(
+    "does not derive a rectal route from %s", source => {
+      const batch = parseDispensingRegressionSig(source);
+      for (const row of batch.fhir) expect(row.route?.coding?.some(coding => coding.code === "37161004")).not.toBe(true);
+      for (const step of batch.fhirNext.step ?? []) for (const component of step.component ?? [])
+        expect(component.route?.coding?.some(coding => coding.code === "37161004")).not.toBe(true);
+    }
+  );
+
+  it.each(["rectally", "PR", "supp"])("retains the established rectal form %s", route => {
+    const batch = parseDispensingRegressionSig("Insert 1 suppository " + route + " daily");
+    expect(batch.fhir[0].route?.coding?.[0].code).toBe("37161004");
+    expect(batch.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
+    expect(batch.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
   });
 });

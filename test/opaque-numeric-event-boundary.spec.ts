@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { AdviceArgumentRole, formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src";
+
+describe("independent event codes after an opaque numeric nominal", () => {
+  it.each([["HS", "HS"], ["AC", "AC"], ["PC", "PC"], ["ACM", "ACM"]])(
+    "retains the independently authored %s event", (surface, event) => {
+    const source = "Take 1 tablet store in refrigerator 2-8 C " + surface + " for 7 days";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.timing?.repeat?.when).toEqual([event]);
+      expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: 7, code: "d" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("Store in refrigerator 2-8 C");
+    }
+  });
+
+  it("retains a temperature suffix and a caller-selected non-Time nominal", () => {
+    for (const parsed of [
+      parseSig("Take 1 tablet store in refrigerator 2-8 C for 7 days"),
+      parseSig("Take 1 tablet store in refrigerator 2-8 C HS for 7 days", {
+        instructionConceptMap: { hs: { code: "room-label", display: "HS", role: AdviceArgumentRole.Material } },
+      }),
+    ]) {
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+        expect(row.timing?.repeat?.when).toBeUndefined();
+        expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      }
+    }
+  });
+});

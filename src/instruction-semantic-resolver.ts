@@ -1,16 +1,18 @@
 import { cloneStructuredValue } from "./stable-structure";
 import { resolveBodySitePhrase } from "./body-site-grammar";
 import { baseLanguageTag } from "./localization";
-import { inferMedicationLocale } from "./locale-detection";
+import { withMedicationSourceI18n } from "./locale-detection";
 import { lexInput } from "./lexer/lex";
 import { ACTION_COORDINATION_CONNECTORS, ACTION_SEQUENCE_MARKERS } from "./hpsg/lexical-classes";
 import {
+  cloneMedicationInstructionActionRealizerConfig,
   medicationInstructionActionCodings,
   medicationInstructionActionContextualCodings,
   medicationInstructionActionSemanticComponentsForArgs,
   resolveMedicationInstructionAction
 } from "./instruction-action-terminology";
 import {
+  cloneMedicationInstructionConceptComponents,
   medicationInstructionConceptCodings,
   resolveMedicationInstructionConcept
 } from "./instruction-concept-terminology";
@@ -118,14 +120,12 @@ function buildBodySiteArgument(
     conceptId: resolved.canonical,
     coding: resolved.coding,
     codings: resolved.coding ? [resolved.coding] : undefined,
-    i18n: {
+    ...(resolved.definition?.administrationTargetCount !== undefined
+      ? { administrationTargetCount: resolved.definition.administrationTargetCount } : {}),
+    i18n: withMedicationSourceI18n(sourceText, {
       en: resolved.englishObjectText,
-      ...(resolved.definition?.i18n ?? {}),
-      ...(() => {
-        const sourceLocale = inferMedicationLocale(sourceText, "en");
-        return sourceLocale === "en" ? {} : { [sourceLocale]: sourceText };
-      })()
-    },
+      ...(resolved.definition?.i18n ?? {})
+    }),
     span: absolute
   };
 }
@@ -146,7 +146,7 @@ function buildConceptArgument(
     text: sourceText,
     normalized: definition.display,
     conceptId: definition.code,
-    ...(definition.components?.length ? { components: definition.components } : {}),
+    ...(definition.components?.length ? { components: cloneMedicationInstructionConceptComponents(definition.components) } : {}),
     coding: preferred,
     codings,
     i18n: { en: definition.display, ...(definition.i18n ?? {}) },
@@ -201,7 +201,7 @@ function validateActionProposal(
   options?: ParseOptions
 ): AdviceFrame | undefined {
   if (!validRelativeRange(proposal.range, opaque.text.length)) return undefined;
-  const definition = resolveMedicationInstructionAction(proposal.action, options);
+  const definition = resolveMedicationInstructionAction(proposal.action, options, true);
   if (!definition?.procedural) return undefined;
   if (
     proposal.confidence !== undefined &&
@@ -222,13 +222,15 @@ function validateActionProposal(
   return {
     force: proposal.polarity === AdvicePolarity.Negate
       ? AdviceForce.Warning
-      : AdviceForce.Sequence,
+      : definition.defaultForce ?? AdviceForce.Sequence,
     polarity: proposal.polarity,
     predicate: {
       lemma: definition.code,
       semanticClass: definition.semanticClass,
       display: definition.display,
       i18n: definition.i18n ? { ...definition.i18n } : undefined,
+      realizer: definition.realizer,
+      realizerConfig: cloneMedicationInstructionActionRealizerConfig(definition.realizerConfig),
       codings: [
         ...medicationInstructionActionCodings(definition),
         ...medicationInstructionActionContextualCodings(definition, args)
@@ -312,15 +314,19 @@ function applyValidatedActions(
   if (!actions.length) return;
   graph.actions.push(...actions);
   const remaining: CanonicalSourceSpan[] = [];
+  let retainedOpaque: CanonicalSourceSpan[] | undefined;
   for (const existing of graph.opaqueSpans ?? []) {
     if (existing.start === opaque.start && existing.end === opaque.end) {
       remaining.push(...subtractResolvedActionsFromOpaque(graph.sourceText, existing, actions));
     } else {
       remaining.push(existing);
+      (retainedOpaque ??= []).push(existing);
     }
   }
   graph.opaqueSpans = remaining.length ? remaining : undefined;
-  refreshInstructionGraphDerivedState(graph);
+  // Resolving one source span does not reinterpret another retained opaque
+  // selection. Newly uncovered residuals still use ordinary relation recovery.
+  refreshInstructionGraphDerivedState(graph, retainedOpaque);
 }
 
 function requestForOpaque(

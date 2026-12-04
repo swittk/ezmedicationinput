@@ -1,4 +1,8 @@
 import { equalStructuredValues, cloneStructuredValue } from '../stable-structure';
+import { bilateralBodySiteTargets, bodySiteSelectionIncludes } from '../body-site-target';
+import { convertQuantityValue, sameConvertedQuantityValue } from '../utils/units';
+import { getDoseUnitKind } from '../unit-lexicon';
+import { withMedicationSourceI18n } from '../locale-detection';
 import {
   selectHpsgCoordinationScopeConstruction,
   selectHpsgCalendarClockEllipsisConstruction,
@@ -6,9 +10,12 @@ import {
 } from '../hpsg/constructions';
 import { grammaticalTrailingInstructionScope, hasAdministrationAdjunct } from './grammar';
 import { findUnparsedTokenGroups } from '../parser';
+import { buildInstructionCoverage, instructionSourceRange } from '../instruction-graph';
+import { relationHasGrammarFeature } from '../relation-terminology';
 import { ParserState } from '../parser-state';
+import { hasRecurringSchedule, administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
 import { AdviceArgumentRole, AdvicePolarity, FhirDayOfWeek, FhirPeriodUnit } from '../types';
-import { MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
+import { clockHourInRange, MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
 import { resolveEventTimingExpression } from '../event-timing-expression';
 import { EVENT_TIMING_TOKENS } from '../maps';
 import { ordinalWeekStageHeaderAt } from '../hpsg/rules/timing-rules';
@@ -17,6 +24,7 @@ import type {
   AdviceFrame,
   CanonicalAdditionalInstructionExpr,
   CanonicalEvidence,
+  CanonicalInstructionGraph,
   CanonicalLexicalCategory,
   CanonicalMethodExpr,
   CanonicalPrnExpr,
@@ -127,6 +135,8 @@ export interface CoordinationScopeApplication {
   from: number;
   to: number;
   fields: string[];
+  /** Original BoundaryPlan members selected by the fronted-condition owner. */
+  frontedCondition?: { origin: number; member: number };
 }
 
 function hasEvidence(clause: CanonicalSigClause, category: CanonicalLexicalCategory): boolean {
@@ -158,14 +168,14 @@ type ScheduleFeatureGroup = keyof typeof SCHEDULE_FEATURE_GROUPS;
  */
 const SCHEDULE_FEATURE_GROUPS = {
   recurrence: [
-    'timingCode', 'count', 'countMax', 'frequency', 'frequencyMax',
+    'timingCode', 'timingText', 'count', 'countMax', 'sharedCount', 'frequency', 'frequencyWithinDay', 'frequencyMax',
     'period', 'periodMax', 'periodUnit', 'dayOfWeek', 'dayOfMonth', 'timeOfDay',
-    'occurrenceCap', 'maxDosePerPeriod', 'eventWindow', 'clockWindow', 'weekdayOrdinal'
+    'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration', 'eventWindow', 'clockWindow', 'weekdayOrdinal'
   ],
   eventAnchor: ['when', 'offset', 'offsetMin', 'offsetMax', 'activityTiming'],
-  courseBounds: ['duration', 'durationMax', 'durationUnit', 'boundsStart', 'boundsEnd'],
+  courseBounds: ['duration', 'durationMax', 'durationIsRange', 'durationUnit', 'durationMaxUnit', 'durationUnitLabel', 'durationMaxUnitLabel', 'durationComparator', 'durationMaxComparator', 'boundsStart', 'boundsEnd'],
   administrationDuration: [
-    'administrationDuration', 'administrationDurationMax', 'administrationDurationUnit'
+    'administrationDuration', 'administrationDurationMax', 'administrationDurationUnit', 'administrationDurationComparator', 'administrationDurationRange'
   ],
   calendarEvents: ['calendarEvents', 'cycleDayConstraint'],
   // A derived per-administration dependency is not a lexical trailing cadence.
@@ -173,12 +183,21 @@ const SCHEDULE_FEATURE_GROUPS = {
   // A source anaphor is a typed request to the regimen donor, not an
   // executable inherited recurrence. Resolve before lowering to FHIR.
   sourceTimingReference: ['timingReference'],
-  sourcePhaseStart: ['treatmentStartOffsetDays'],
+  sourcePhaseStart: ['treatmentStartOffsetDays', 'phaseStartReference'],
   regimenCycle: ['repeatCycle', 'repeatCount']
 } as const satisfies Record<string, readonly ScheduleSemanticField[]>;
 
 // The feature inventory is static; don't allocate its keys for every scope probe.
 const SCHEDULE_GROUP_NAMES = Object.keys(SCHEDULE_FEATURE_GROUPS) as ScheduleFeatureGroup[];
+// An event partition owns its local position even when that position and a
+// neighbor's anchor occupy different schedule feature groups.
+const PARTITION_ANCHOR_FIELDS: readonly ScheduleSemanticField[] = [
+  'timingCode', 'timingText', 'timeOfDay', 'clockWindow', 'eventWindow',
+  'when', 'offset', 'offsetMin', 'offsetMax', 'activityTiming'
+];
+const ADMINISTRATION_ALLOWANCE_FIELDS: readonly ScheduleSemanticField[] = [
+  'count', 'countMax', 'sharedCount', 'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration'
+];
 
 type GroupedScheduleField = (typeof SCHEDULE_FEATURE_GROUPS)[ScheduleFeatureGroup][number];
 const scheduleFeatureCoverage: Exclude<ScheduleSemanticField, GroupedScheduleField> extends never
@@ -187,15 +206,15 @@ void scheduleFeatureCoverage;
 
 const COORDINATED_ANCHOR_FIELDS = ['when', 'timeOfDay'] as const;
 const COORDINATED_ANCHOR_CONTEXT_FIELDS = [
-  'duration', 'durationMax', 'durationUnit', 'boundsStart', 'boundsEnd',
-  'administrationDuration', 'administrationDurationMax', 'administrationDurationUnit',
+  'duration', 'durationMax', 'durationIsRange', 'durationUnit', 'durationMaxUnit', 'durationUnitLabel', 'durationMaxUnitLabel', 'durationComparator', 'durationMaxComparator', 'boundsStart', 'boundsEnd',
+  'administrationDuration', 'administrationDurationMax', 'administrationDurationUnit', 'administrationDurationComparator', 'administrationDurationRange',
   'dayOfWeek', 'dayOfMonth', 'weekdayOrdinal', 'calendarEvents', 'cycleDayConstraint'
 ] as const satisfies readonly ScheduleSemanticField[];
 const NON_ANCHOR_SCHEDULE_FIELDS = [
-  'timingCode', 'count', 'countMax', 'frequency', 'frequencyMax',
+  'timingCode', 'timingText', 'count', 'countMax', 'sharedCount', 'frequency', 'frequencyWithinDay', 'frequencyMax',
   'period', 'periodMax', 'periodUnit', 'offset', 'offsetMin', 'offsetMax',
-  'activityTiming', 'eventWindow', 'clockWindow', 'occurrenceCap', 'maxDosePerPeriod', 'administrationOffsetMinutes',
-  'timingReference', 'treatmentStartOffsetDays', 'repeatCycle', 'repeatCount'
+  'activityTiming', 'eventWindow', 'clockWindow', 'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration', 'administrationOffsetMinutes',
+  'timingReference', 'treatmentStartOffsetDays', 'phaseStartReference', 'repeatCycle', 'repeatCount'
 ] as const satisfies readonly ScheduleSemanticField[];
 type CoordinatedScheduleField =
   | (typeof COORDINATED_ANCHOR_FIELDS)[number]
@@ -226,6 +245,7 @@ function cloneScheduleField(
   if (field === 'calendarEvents') {
     return schedule.calendarEvents?.map(item => ({ ...item }));
   }
+  if (field === 'maxDosePerAdministration') return value;
   if (field === 'maxDosePerPeriod') {
     return schedule.maxDosePerPeriod?.map(item => ({ ...item }));
   }
@@ -260,7 +280,8 @@ interface ScheduleMergeResult {
 function mergeScheduleFeatureGroups(
   recipient: CanonicalScheduleExpr | undefined,
   donor: CanonicalScheduleExpr | undefined,
-  eligibleGroups: readonly ScheduleFeatureGroup[] = SCHEDULE_GROUP_NAMES
+  eligibleGroups: readonly ScheduleFeatureGroup[] = SCHEDULE_GROUP_NAMES,
+  excludedFields?: readonly ScheduleSemanticField[]
 ): ScheduleMergeResult {
   if (!scheduleHasSemantics(donor)) {
     return { schedule: recipient, fields: [], groups: new Set() };
@@ -273,7 +294,7 @@ function mergeScheduleFeatureGroups(
   for (const group of eligibleGroups) {
     const groupFields = SCHEDULE_FEATURE_GROUPS[group];
     const donorFields = groupFields.filter(field =>
-      hasSemanticValue(scheduleFieldValue(donor, field))
+      (!excludedFields || excludedFields.indexOf(field) < 0) && hasSemanticValue(scheduleFieldValue(donor, field))
     );
     if (!donorFields.length) continue;
     const recipientFields = groupFields.filter(field =>
@@ -384,16 +405,17 @@ function sourceScheduleEvidence(
 
 function evidenceBounds(
   clause: CanonicalSigClause,
-  category: CanonicalLexicalCategory | 'schedule'
+  category: CanonicalLexicalCategory | 'schedule' | 'condition'
 ): { start: number; end: number } | undefined {
   let start = Infinity;
   let end = -Infinity;
-  for (const evidence of clause.evidence) {
-    const contributes = category === 'schedule'
-      ? Boolean(evidence.scheduleFields?.length)
+  for (const evidence of category === 'condition' ? clause.clinicalAdjuncts?.evidence ?? [] : clause.evidence) {
+    const contributes = category === 'condition' ? evidence.clinicalKind === 'condition'
+      : category === 'schedule' ? Boolean(evidence.scheduleFields?.length)
       : evidence.lexicalCategory === category;
     if (!contributes) continue;
-    for (const span of evidence.spans) {
+    // The typed condition's first span is its antecedent, independently of OTHERWISE source ownership.
+    for (const span of category === 'condition' ? evidence.spans.slice(0, 1) : evidence.spans) {
       if (span.start < start) start = span.start;
       if (span.end > end) end = span.end;
     }
@@ -401,16 +423,17 @@ function evidenceBounds(
   return start === Infinity ? undefined : { start, end };
 }
 
-function isFrontedEvidence(clause: CanonicalSigClause, category: 'schedule' | 'prn'): boolean {
+function isFrontedEvidence(clause: CanonicalSigClause, category: 'schedule' | 'prn' | 'condition'): boolean {
   const adjunct = evidenceBounds(clause, category);
   const head = evidenceBounds(clause, 'method') ??
     evidenceBounds(clause, 'dose');
   return Boolean(adjunct && head && adjunct.end <= head.start);
 }
 
-function isTrailingEvidence(clause: CanonicalSigClause, category: 'schedule' | 'prn'): boolean {
+function isTrailingEvidence(clause: CanonicalSigClause, category: 'schedule' | 'prn' | 'condition'): boolean {
   const adjunct = evidenceBounds(clause, category);
-  const dose = evidenceBounds(clause, 'dose');
+  const dose = evidenceBounds(clause, 'dose') ??
+    (category === 'condition' ? evidenceBounds(clause, 'schedule') : undefined);
   return Boolean(adjunct && dose && adjunct.start >= dose.end);
 }
 
@@ -506,15 +529,19 @@ function instructionDurationUnit(unit: string | undefined): FhirPeriodUnit | und
  * contribution before coordination selection so the ordinary course-bound
  * construction can distribute it; no instruction wording is reparsed here.
  */
-function materializeTypedContinueCourseDuration(clause: CanonicalSigClause): void {
+export function materializeTypedContinueCourseDuration(clause: CanonicalSigClause): void {
   if (hasCourseDuration(clause.schedule)) return;
   const actions = clause.instructionGraph?.actions;
   if (!actions?.length) return;
   const dose = evidenceBounds(clause, 'dose');
-  for (const action of actions) {
+  for (let index = 0; index < actions.length; index++) {
+    const action = actions[index];
     if (action.predicate.lemma !== 'continue-treatment' ||
         action.predicate.semanticClass !== 'course' ||
-        action.polarity === AdvicePolarity.Negate ||
+        action.polarity === AdvicePolarity.Negate || action.modality !== undefined ||
+        action.relation && relationHasGrammarFeature(action.relation, 'conditionScope') ||
+        clause.instructionGraph?.relations?.some(relation => relation.toActionIndex === index &&
+          relationHasGrammarFeature(relation.kind, 'conditionScope')) ||
         dose && action.span.start < dose.end) continue;
     const duration = action.args.find(argument =>
       argument.role === AdviceArgumentRole.Duration && argument.span
@@ -599,8 +626,11 @@ function factsFor(
   return {
     relation,
     adjacent: relation.to === relation.from + 1,
-    leftComplete: findUnparsedTokenGroups(left.state).length === 0,
-    rightComplete: findUnparsedTokenGroups(right.state).length === 0,
+    // Source retention alone cannot establish the scope of a shared adjunct.
+    leftComplete: !leftClause.instructionGraph?.opaqueSpans?.length &&
+      findUnparsedTokenGroups(left.state).length === 0,
+    rightComplete: !rightClause.instructionGraph?.opaqueSpans?.length &&
+      findUnparsedTokenGroups(right.state).length === 0,
     leftExplicitDose: Boolean(leftClause.dose && hasEvidence(leftClause, 'dose')),
     rightExplicitDose: Boolean(rightClause.dose && hasEvidence(rightClause, 'dose')),
     leftExplicitHead: hasEvidence(leftClause, 'method'),
@@ -741,6 +771,72 @@ function cloneInstruction(
   };
 }
 
+function sameSourceAction(left: AdviceFrame, right: AdviceFrame, offset = 0): boolean {
+  return left.predicate.lemma === right.predicate.lemma && left.polarity === right.polarity &&
+    left.span.start + offset === right.span.start && left.span.end + offset === right.span.end;
+}
+
+/** Keep the selected action's existing scope when its instruction is inherited. */
+function inheritInstructionRelations(
+  target: CanonicalSigClause,
+  donor: NonNullable<CanonicalSigClause["instructionGraph"]>,
+  inherited: readonly CanonicalAdditionalInstructionExpr[],
+  offset: number,
+  sourceText: string
+): void {
+  const selected = new Map<number, AdviceFrame>();
+  for (const instruction of inherited) {
+    for (const frame of instruction.frames ?? []) {
+      const index = donor.actions.findIndex(action => sameSourceAction(action, frame, offset));
+      if (index >= 0) selected.set(index, frame);
+    }
+  }
+  // Inherited actions retain their source scope even without a temporal
+  // edge. Plain coordination does not acquire an invented THEN relation.
+  if (!selected.size) return;
+  const relations = (donor.relations ?? []).filter(relation =>
+    selected.has(relation.toActionIndex) &&
+    (relation.fromActionIndex === undefined || selected.has(relation.fromActionIndex))
+  );
+  const graph = target.instructionGraph ?? (target.instructionGraph = {
+    actions: [], sourceText, sourceLocale: donor.sourceLocale, primaryOwnership: {}
+  });
+  // The inherited spans share the recipient's source origin, but may extend
+  // beyond its local dosage segment. Keep the complete authored source view.
+  graph.sourceText = sourceText;
+  // This source also contains the donor's administration, not just the
+  // recipient's current dose/timing. Retain it without granting whole replay.
+  target.sourceProjectionVerified = false;
+  graph.sourceProjectionVerified = false;
+  const indices = new Map<number, number>();
+  for (const [donorIndex, frame] of selected) {
+    let index = graph.actions.findIndex(action => sameSourceAction(action, frame));
+    if (index < 0) {
+      index = graph.actions.length;
+      const action = cloneAdviceFrame(donor.actions[donorIndex], offset);
+      action.sequenceIndex = index;
+      graph.actions.push(action);
+    }
+    indices.set(donorIndex, index);
+  }
+  // An optional relation field is established only by selected relations.
+  const targetRelations = graph.relations ?? [];
+  if (relations.length) graph.relations = targetRelations;
+  for (const relation of relations) {
+    targetRelations.push({
+      ...relation,
+      toActionIndex: indices.get(relation.toActionIndex)!,
+      ...(relation.fromActionIndex !== undefined
+        ? { fromActionIndex: indices.get(relation.fromActionIndex)! } : {}),
+      ...(relation.span ? { span: shiftedRange(relation.span, offset) } : {})
+    });
+  }
+  graph.coverage = {
+    ...graph.coverage,
+    ...buildInstructionCoverage(graph.actions, targetRelations, graph.opaqueSpans ?? [])
+  };
+}
+
 function terminalSemicolon(clause: CanonicalSigClause): CanonicalSourceSpan | undefined {
   let selected: CanonicalSourceSpan | undefined;
   for (const evidence of clause.evidence) {
@@ -795,7 +891,7 @@ function sameDose(
 ): boolean {
   if (!left || !right) return left === right;
   return left.value === right.value && left.unit === right.unit &&
-    equalStructuredValues(left.range, right.range);
+    left.comparator === right.comparator && equalStructuredValues(left.range, right.range);
 }
 
 function sameSite(
@@ -942,41 +1038,6 @@ export interface TimingAnchorCompositionResult {
 }
 
 /**
- * A sequential phase may inherit predecessor anchors only while its local
- * recurrence leaves them compatible. If a successor explicitly changes the
- * daily frequency, a differently sized predecessor clock list is no longer
- * a valid ellipsis. The predecessor retains its clocks and source evidence;
- * only the derived recipient copy is withdrawn.
- */
-function removeConflictingInheritedClockLists(states: readonly ParserState[]): void {
-  for (const state of states) {
-    const clause = state.primaryClause;
-    const schedule = clause.schedule;
-    if (!schedule?.timeOfDay?.length || schedule.frequency === undefined ||
-        schedule.frequency === schedule.timeOfDay.length) continue;
-    const inheritedBySequence = schedule.evidence?.some(item =>
-      item.rule === 'regimen.sequence.whole-predecessor-phase'
-    );
-    if (!inheritedBySequence) continue;
-    const localClockEvidence = schedule.evidence?.some(item =>
-      item.scheduleFields?.indexOf('timeOfDay') !== -1 &&
-      item.spans.some(span => span.start >= 0 && span.end <= state.input.length)
-    );
-    if (localClockEvidence) continue;
-    delete schedule.timeOfDay;
-    schedule.evidence = schedule.evidence?.filter(item =>
-      !(item.scheduleFields?.indexOf('timeOfDay') !== -1 &&
-        item.spans.every(span => span.end <= 0 || span.start >= state.input.length))
-    );
-    appendEvidence(schedule.evidence ?? (schedule.evidence = []), {
-      rule: 'hpsg.cx.regimen.explicit-frequency-resets-inherited-clocks',
-      spans: [],
-      note: 'The successor explicit frequency conflicts with the predecessor clock count, so the derived clock-list ellipsis is not licensed.'
-    });
-  }
-}
-
-/**
  * Compose equivalent typed administration daughters before FHIR lowering.
  * Only clock/event anchors may differ; every other schedule and administration
  * feature must already unify, so independent routes, sites and phases survive.
@@ -987,7 +1048,6 @@ export function composeCoordinatedTimingAnchors(
   segments: readonly HpsgSigSegment[],
   source: string
 ): TimingAnchorCompositionResult {
-  removeConflictingInheritedClockLists(states);
   const absorbed = new Set<number>();
   const applications: TimingAnchorCompositionApplication[] = [];
   let recipientIndex = 0;
@@ -1166,6 +1226,60 @@ function relationPathsTo(
   return paths;
 }
 
+/** A time-only reference is local to its dose track. Explicit anatomical,
+ * dose or collective targets can still select their named administrations. */
+function conditionTargetAcceptsPath(
+  target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
+  path: BoundaryRelation[] | undefined
+): boolean {
+  return Boolean(path && (target.site || target.dose || target.quantifier ||
+    target.members?.some(member => member.site || member.dose || member.quantifier) ||
+    path.every((relation, index) => relation.kind !== 'independent' ||
+      // Only the withholding constituent's own boundary licenses reaching back
+      // to its named dose; an earlier independent track still blocks the path.
+      index === path.length - 1 && relation.semanticLicense === 'withholding-target')));
+}
+
+function composeMedicationCondition(
+  clinical: NonNullable<CanonicalSigClause["clinicalAdjuncts"]>,
+  condition: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["condition"]>,
+  dayConstant: boolean
+): void {
+  const prior = clinical.condition;
+  const alreadyBound = prior && equalStructuredValues(prior, condition);
+  const retainsDayDomain = dayConstant && (!prior || alreadyBound ||
+    equalStructuredValues(clinical.calendarDayCondition, prior));
+  clinical.condition = prior && !alreadyBound ? { kind: 'all', conditions: [prior, condition] } : condition;
+  if (retainsDayDomain) clinical.calendarDayCondition = clinical.condition;
+  else delete clinical.calendarDayCondition;
+}
+
+function hasExplicitConditionTarget(
+  target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
+): boolean {
+  return Boolean(target.dose || target.site || target.when?.length || target.timeOfDay?.length ||
+    target.clockRanges?.length || target.quantifier || target.members?.some(hasExplicitConditionTarget));
+}
+
+/** An unqualified nominal amount names the standing dose without replacing
+ * its authored operator. Explicit target operators and sites still constrain it. */
+function matchesConditionTarget(
+  clause: CanonicalSigClause,
+  target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
+): boolean {
+  const dose = target.dose && target.dose.comparator === undefined && clause.dose?.comparator !== undefined
+    ? { ...clause.dose, comparator: undefined } : clause.dose;
+  const matchingDose = !target.dose || sameDose(dose, target.dose) ||
+    dose?.value !== undefined && target.dose.value !== undefined && !dose.range && !target.dose.range &&
+      dose.comparator === target.dose.comparator &&
+      sameConvertedQuantityValue(convertQuantityValue(dose.value, dose, target.dose),
+        target.dose.value, dose, target.dose);
+  return matchingDose && (!target.site || sameSite(clause.site, target.site) ||
+    !!clause.site && equalStructuredValues(clause.site.spatialRelation, target.site.spatialRelation) &&
+      bodySiteSelectionIncludes(target.site, clause.site)) &&
+    (!target.members?.length || target.members.some(member => matchesConditionTarget(clause, member)));
+}
+
 /**
  * Scope a semicolon-terminal negative instruction over compatible dosage
  * daughters before FHIR lowering. The HPSG action licenses the adjunct, and
@@ -1186,34 +1300,40 @@ export function scopeTrailingSharedNegativeInstructions(
   const tail = trimmedTailSpan(donor, separator.end);
   if (!tail) return;
   const negativeActions = (donorClause.instructionGraph?.actions ?? []).filter(action =>
-    action.polarity === AdvicePolarity.Negate && action.span.start >= separator.end
+    action.polarity === AdvicePolarity.Negate && tail.start <= action.span.start && action.span.end <= tail.end
   );
   if (!negativeActions.length) return;
-  const tailText = normalizedInstructionText(tail.text);
-  const shared = (donorClause.additionalInstructions ?? []).filter(instruction => {
-    const text = normalizedInstructionText(instruction.text);
-    return Boolean(text && tailText.includes(text) && instruction.frames?.some(frame =>
-      frame.polarity === AdvicePolarity.Negate && frame.span.start >= separator.end
-    ));
-  });
+  const shared = (donorClause.additionalInstructions ?? []).filter(instruction =>
+    instruction.frames?.some(frame => negativeActions.some(action => sameSourceAction(action, frame)))
+  );
   if (!shared.length) return;
   // Share the predicate only when it is source-owned by this same untargeted
   // prohibition. A selected clock/daypart is handled by nominal target scope,
   // never widened merely because its readable instruction is also retained.
   const donorClinical = donorClause.clinicalAdjuncts;
   const target = donorClinical?.conditionTarget;
-  const selectedTarget = target && (target.when?.length || target.timeOfDay?.length ||
-    target.clockRange || target.quantifier);
+  const selectedTarget = target && hasExplicitConditionTarget(target);
   const sharedGuard = donorClinical?.condition?.kind === 'not' &&
     !selectedTarget && donorClinical.localRanges?.length &&
     donorClinical.localRanges.every(range => tail.start <= range.start && range.end <= tail.end)
     ? donorClinical : undefined;
+  const sharedGuardSpans: CanonicalSourceSpan[] = [];
+  for (const evidence of sharedGuard?.evidence ?? []) {
+    if (evidence.clinicalKind === 'condition') sharedGuardSpans.push(...evidence.spans);
+  }
 
-  const localEvidence: CanonicalEvidence = {
-    rule: 'hpsg.cx.instruction.semicolon-trailing-negative-adjunct',
-    spans: [{ ...tail }]
-  };
   for (const instruction of shared) {
+    // Each shared instruction owns its matched actions and attached typed
+    // guard. Separately retained text keeps its own existing evidence.
+    const localEvidence: CanonicalEvidence = {
+      rule: 'hpsg.cx.instruction.semicolon-trailing-negative-adjunct',
+      spans: [
+        ...negativeActions.filter(action =>
+          instruction.frames?.some(frame => sameSourceAction(action, frame))
+        ).map(action => action.span),
+        ...sharedGuardSpans
+      ].map(range => ({ ...range, text: donor.input.slice(range.start, range.end) }))
+    };
     instruction.evidence = [...(instruction.evidence ?? [])];
     appendEvidence(instruction.evidence, cloneEvidence(localEvidence));
   }
@@ -1236,13 +1356,13 @@ export function scopeTrailingSharedNegativeInstructions(
     });
     if (!selected) continue;
 
+    const donorOffset = segments[donorIndex].start - segments[recipientIndex].start;
     const additions = shared.filter(instruction =>
-      !targetClause.additionalInstructions?.some(existing =>
-        normalizedInstructionText(existing.text) === normalizedInstructionText(instruction.text)
-      )
+      !targetClause.additionalInstructions?.some(existing => instruction.frames!.every(frame =>
+        existing.frames?.some(retained => sameSourceAction(frame, retained, donorOffset))
+      ))
     );
     if (!additions.length && !sharedGuard) continue;
-    const donorOffset = segments[donorIndex].start - segments[recipientIndex].start;
     const scopeEvidence: CanonicalEvidence = {
       rule: selected.construction.id,
       spans: [
@@ -1261,10 +1381,7 @@ export function scopeTrailingSharedNegativeInstructions(
     };
     const inherited = additions.map(instruction => {
       const clone = cloneInstruction(instruction, donorOffset);
-      if (donorClause.instructionGraph?.sourceLocale?.toLowerCase().startsWith('th') &&
-          clone.text && /[\u0E00-\u0E7F]/u.test(clone.text)) {
-        clone.i18n = { ...(clone.i18n ?? {}), th: clone.text };
-      }
+      if (clone.text) clone.i18n = withMedicationSourceI18n(clone.text, clone.i18n);
       clone.evidence = [...(clone.evidence ?? [])];
       appendEvidence(clone.evidence, cloneEvidence(scopeEvidence));
       return clone;
@@ -1273,18 +1390,12 @@ export function scopeTrailingSharedNegativeInstructions(
       ...(targetClause.additionalInstructions ?? []),
       ...inherited
     ];
+    inheritInstructionRelations(targetClause, donorClause.instructionGraph!, inherited,
+      donorOffset, source.slice(segments[recipientIndex].start));
     if (sharedGuard?.condition) {
       const clinical = targetClause.clinicalAdjuncts ?? (targetClause.clinicalAdjuncts = {});
-      const prior = clinical.condition;
-      const alreadyShared = prior && equalStructuredValues(prior, sharedGuard.condition);
-      const dayConstant = sharedGuard.calendarDayCondition &&
-        equalStructuredValues(sharedGuard.calendarDayCondition, sharedGuard.condition) &&
-        (!prior || alreadyShared || equalStructuredValues(clinical.calendarDayCondition, prior));
-      clinical.condition = !prior || alreadyShared
-        ? cloneStructuredValue(sharedGuard.condition)
-        : { kind: 'all', conditions: [prior, cloneStructuredValue(sharedGuard.condition)] };
-      if (dayConstant) clinical.calendarDayCondition = cloneStructuredValue(clinical.condition);
-      else delete clinical.calendarDayCondition;
+      composeMedicationCondition(clinical, sharedGuard.condition!, Boolean(sharedGuard.calendarDayCondition &&
+        equalStructuredValues(sharedGuard.calendarDayCondition, sharedGuard.condition)));
       // These are inherited source spans, not local text in the recipient.
       const guardEvidence: CanonicalEvidence = {
         rule: selected.construction.id,
@@ -1315,22 +1426,35 @@ export function scopeTrailingSharedNegativeInstructions(
  * daughters; a universal/both quantifier scopes only over the connected regimen.
  */
 /** Match a typed nominal selector to already supplied administration anchors.
- * @param schedule Source-owned explicit times and events.
+ * @param clause Source-owned site, dose, explicit times and events.
  * @param target Typed nominal reference; no missing clock is fabricated.
  */
 function selectedConditionAnchors(
-  schedule: CanonicalScheduleExpr | undefined,
+  clause: CanonicalSigClause,
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
 ): { times: string[]; events: NonNullable<CanonicalScheduleExpr["when"]> } {
+  if (!matchesConditionTarget(clause, target)) return { times: [], events: [] };
+  const schedule = clause.schedule;
+  if (target.members?.length) {
+    const times: string[] = [], events: NonNullable<CanonicalScheduleExpr["when"]> = [];
+    for (const member of target.members) {
+      const selected = selectedConditionAnchors(clause, member);
+      for (const time of selected.times) if (times.indexOf(time) < 0) times.push(time);
+      for (const event of selected.events) if (events.indexOf(event) < 0) events.push(event);
+    }
+    return { times, events };
+  }
   const times = (schedule?.timeOfDay ?? []).filter(clock => (target.timeOfDay?.indexOf(clock) ?? -1) >= 0);
-  if (!times.length && target.clockRange && !target.timeOfDay?.length) {
-    const range = target.clockRange;
+  // A clock within one dose nominal narrows its event/daypart qualifier;
+  // that qualifier cannot independently select another occurrence.
+  if (target.timeOfDay?.length) return { times, events: [] };
+  if (target.clockRanges) for (const range of target.clockRanges) {
     const within = (schedule?.timeOfDay ?? []).filter(clock => {
       const hour = Number(clock.slice(0, 2));
-      return hour >= range.startHour && hour < range.endHour;
+      return clockHourInRange(hour, range);
     });
     // A singular daypart dose must have a unique existing clock antecedent.
-    if (within.length === 1) times.push(within[0]);
+    if (within.length === 1 && times.indexOf(within[0]) < 0) times.push(within[0]);
   }
   const events = (schedule?.when ?? []).filter(event => (target.when?.indexOf(event) ?? -1) >= 0);
   return { times, events };
@@ -1343,32 +1467,211 @@ function selectedConditionAnchors(
  * @param target Existing dose-nominal selection supplied by the HPSG frame.
  * @param donorIndex Source state carrying the selective instruction.
  */
+function cloneConditionTargetState(state: ParserState): ParserState {
+  const selected = new ParserState(state.input, state.tokens, state.customSiteHints);
+  Object.assign(selected.primaryClause, cloneStructuredValue(state.primaryClause));
+  selected.consumed = new Set(state.consumed);
+  selected.siteLookups = cloneStructuredValue(state.siteLookups);
+  selected.prnReasonLookups = cloneStructuredValue(state.prnReasonLookups);
+  selected.methodVerb = state.methodVerb;
+  selected.productFormKey = state.productFormKey;
+  selected.relativeAdministrationInterval = state.relativeAdministrationInterval;
+  selected.warnings = [...state.warnings];
+  return selected;
+}
+
+function clearPartitionedConditionTarget(
+  state: ParserState,
+  target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
+): void {
+  const clinical = state.primaryClause.clinicalAdjuncts;
+  if (!clinical) return;
+  if (!target.condition && !target.excludedWeekdays?.length && !target.excludedDates?.length) {
+    delete clinical.condition;
+    delete clinical.calendarDayCondition;
+  }
+  delete clinical.conditionTarget;
+}
+
+/** The anchored daughter owns the single source tail beginning at its
+ * selected conditional withholding. Keep the standing dose's primary and
+ * preceding preparation, including any typed graph ownership they need. */
+function retainDirectionsBeforeWithholding(clause: CanonicalSigClause): void {
+  const graph = clause.instructionGraph;
+  const clinical = clause.clinicalAdjuncts;
+  if (!graph?.primaryAdministrationSpan || !graph.relations || !clinical?.localRanges?.length ||
+      clinical.condition?.kind !== 'not' || clinical.conditionTarget?.condition) return;
+  let end: number | undefined, withholdingAction: AdviceFrame | undefined;
+  for (const relation of graph.relations) {
+    const span = relation.span;
+    if (!span || !relationHasGrammarFeature(relation.kind, 'conditionScope') ||
+        !clinical.localRanges.some(range => range.start <= span.start && span.end <= range.end)) continue;
+    const action = graph.actions[relation.toActionIndex];
+    if (action?.predicate.semanticClass !== 'withhold-administration') continue;
+    // Separate selected actions can have different target daughters.
+    if (withholdingAction && withholdingAction !== action) return;
+    withholdingAction = action;
+    const start = Math.min(span.start, action.span.start);
+    end = end === undefined ? start : Math.min(end, start);
+  }
+  if (end === undefined || end < graph.primaryAdministrationSpan.end) return;
+  const boundary = end;
+  const firstTail = graph.actions.findIndex(action => action.span.end > boundary);
+  if (firstTail < 0 || graph.actions[firstTail].span.start < boundary) return;
+  const primary = graph.primaryOwnership;
+  if (primary?.administrationActionIndex !== undefined && primary.administrationActionIndex >= firstTail ||
+      primary?.dose && primary.dose.actionIndex >= firstTail) return;
+
+  // The full authored tail still lives in the anchored daughter. Only the
+  // corresponding patient fragments and typed rows stay on this prefix.
+  clause.patientInstruction = directionsBeforeSourceBoundary(graph, clause.patientInstruction, boundary);
+  const instructions = clause.additionalInstructions?.filter(row => row.unresolvedMaximum ||
+    (row.frames?.length ? row.frames.every(frame => frame.span.end <= boundary)
+      : row.evidence?.some(item => item.lexicalCategory === 'instruction' && item.spans.length &&
+        item.spans.every(span => span.end <= boundary)) ||
+        (instructionSourceRange(graph, row.text)?.end ?? Infinity) <= boundary));
+  clause.additionalInstructions = instructions?.length ? instructions : undefined;
+
+  const actions = graph.actions.slice(0, firstTail);
+  const relations = graph.relations.filter(relation => relation.toActionIndex < firstTail &&
+    (relation.fromActionIndex === undefined || relation.fromActionIndex < firstTail) &&
+    (!relation.span || relation.span.end <= boundary));
+  const opaqueSpans = graph.opaqueSpans?.filter(span => span.end <= boundary);
+  if (!actions.length && !opaqueSpans?.length) {
+    delete clause.instructionGraph;
+    return;
+  }
+  graph.actions = actions;
+  graph.relations = relations.length ? relations : undefined;
+  graph.opaqueSpans = opaqueSpans?.length ? opaqueSpans : undefined;
+  graph.connectorSpans = graph.connectorSpans?.filter(span => span.end <= boundary);
+  graph.coverage = buildInstructionCoverage(actions, relations, opaqueSpans ?? []);
+  graph.sourceProjectionVerified = false;
+}
+
+function directionsBeforeSourceBoundary(
+  graph: CanonicalInstructionGraph, text: string | undefined, end: number
+): string | undefined {
+  const exact = instructionSourceRange(graph, text);
+  if (exact && exact.end <= end) return text;
+  if (exact && exact.start < end) return graph.sourceText.slice(exact.start, end).replace(/[\s,;.!?]+$/u, '') || undefined;
+  if (exact || !text) return undefined;
+  // Consecutive selected patient excerpts may have been joined by HPSG.
+  const retained: string[] = [];
+  for (const fragment of text.split('; ')) {
+    const source = instructionSourceRange(graph, fragment);
+    if (source && source.end <= end) retained.push(fragment);
+  }
+  return retained.length ? retained.join('; ') : undefined;
+}
+
+function hasAdministrationAllowance(schedule: CanonicalScheduleExpr): boolean {
+  return ADMINISTRATION_ALLOWANCE_FIELDS.some(field => hasSemanticValue(schedule[field]));
+}
+
+/** Timing daughters retain one original administration's finite allowance and
+ * ceilings. Anatomical administrations still own separate allowance identities. */
+function sharePartitionedAdministrationAllowance(
+  owner: CanonicalScheduleExpr, daughter: CanonicalScheduleExpr,
+  sourceId: string, targetIndex?: number
+): void {
+  if (!hasAdministrationAllowance(owner)) return;
+  let shared = owner.sharedCount ?? {
+    groupId: targetIndex === undefined ? sourceId : `${sourceId}:target:${targetIndex}`,
+    count: owner.count, countMax: owner.countMax
+  };
+  if (!shared.sameAdministration) shared = { ...shared, sameAdministration: true };
+  owner.sharedCount = daughter.sharedCount = shared;
+  delete owner.count; delete owner.countMax;
+  delete daughter.count; delete daughter.countMax;
+}
+
 function partitionConditionTargetStates(
   states: ParserState[], segments: HpsgSigSegment[], plan: BoundaryPlan,
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
-  donorIndex: number
+  donorIndex: number,
+  owner = target
 ): number {
-  if (!target.when?.length && !target.timeOfDay?.length && !target.clockRange) return donorIndex;
+  if (target.members?.some(member => member.site)) {
+    for (const member of target.members)
+      donorIndex = partitionConditionTargetStates(states, segments, plan, member, donorIndex, owner);
+    return donorIndex;
+  }
+  const targetsAnchors = Boolean(target.when?.length || target.timeOfDay?.length || target.clockRanges?.length);
+  if (!target.site && !targetsAnchors) return donorIndex;
   const terminal = planSegmentIndex(plan, segments[donorIndex]);
   const paths = terminal === undefined ? undefined : relationPathsTo(plan, terminal);
   for (let index = 0; index <= donorIndex; index++) {
     if (index !== donorIndex) {
       const member = planSegmentIndex(plan, segments[index]);
-      if (member === undefined || !paths?.has(member)) continue;
+      if (member === undefined || !conditionTargetAcceptsPath(target, paths?.get(member))) continue;
     }
+    if (target.site) {
+      const state = states[index];
+      let sites = administrationTargetProjections(state.clauses);
+      const whole = state.primaryClause.site;
+      if (sites.length === 1 && whole && !matchesConditionTarget(state.primaryClause, target) &&
+          equalStructuredValues(whole.spatialRelation, target.site.spatialRelation) &&
+          bodySiteSelectionIncludes(whole, target.site)) {
+        const members = bilateralBodySiteTargets(whole);
+        if (members?.some(site => matchesConditionTarget({ ...state.primaryClause, site }, target))) {
+          const dose = state.primaryClause.dose;
+          const unitKind = getDoseUnitKind(dose?.unitIdentity ?? dose?.unit);
+          if (unitKind === "metric" || unitKind === "biologic_unit") {
+            // The paired site owns one measured total. A selected side has no
+            // authored share; keep the total and its typed unresolved selector.
+            const donorClinical = states[donorIndex].primaryClause.clinicalAdjuncts;
+            const sourceTarget = donorClinical?.conditionTarget ?? owner;
+            const clinical = state.primaryClause.clinicalAdjuncts ??
+              (state.primaryClause.clinicalAdjuncts = {});
+            clinical.conditionTarget = {
+              ...sourceTarget,
+              condition: sourceTarget.condition ?? donorClinical?.condition,
+              allocationUnresolved: true
+            };
+            continue;
+          }
+          state.primaryClause.administrationTargetGroup = {
+            coordination: "conjunction", sourceText: whole.text ?? state.input,
+            range: whole.range, targets: members
+          };
+          sites = members;
+        }
+      }
+      if (sites.length > 1 && sites.some(site =>
+        matchesConditionTarget({ ...state.primaryClause, site }, target))) {
+        const daughters: ParserState[] = [];
+        for (const site of sites) {
+          const daughter = cloneConditionTargetState(state);
+          Object.assign(daughter.primaryClause,
+            projectAdministrationTargetClauses(daughter.clauses, site)[0]);
+          daughter.primaryClause.sourceProjectionVerified = false;
+          if (index === donorIndex && daughters.length < sites.length - 1) {
+            clearPartitionedConditionTarget(daughter, owner);
+          }
+          daughters.push(daughter);
+        }
+        states.splice(index, 1, ...daughters);
+        segments.splice(index, 1, ...daughters.map(() => segments[index]));
+        donorIndex += daughters.length - 1;
+      }
+    }
+    if (!targetsAnchors) continue;
     const state = states[index], schedule = state.primaryClause.schedule;
-    if (!schedule) continue;
-    const selected = selectedConditionAnchors(schedule, target);
+    if (!schedule || !matchesConditionTarget(state.primaryClause, target)) continue;
+    const selected = selectedConditionAnchors(state.primaryClause, target);
     const total = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0);
     const count = selected.times.length + selected.events.length;
     if (!count || count === total) continue;
-    const selectedState = new ParserState(state.input, state.tokens, state.customSiteHints);
-    Object.assign(selectedState.primaryClause, cloneStructuredValue(state.primaryClause));
-    selectedState.consumed = new Set(state.consumed);
-    selectedState.methodVerb = state.methodVerb;
-    selectedState.productFormKey = state.productFormKey;
-    selectedState.warnings = [...state.warnings];
+    const selectedState = cloneConditionTargetState(state);
     const selectedSchedule = selectedState.primaryClause.schedule!;
+    // Retained source describes the unpartitioned anchor set. Neither daughter
+    // independently owns replay of that complete source as its current directions.
+    state.primaryClause.sourceProjectionVerified = false;
+    selectedState.primaryClause.sourceProjectionVerified = false;
+    sharePartitionedAdministrationAllowance(schedule, selectedSchedule,
+      `partition-count:${segments[index].start}:${segments[index].end}`,
+      selectedAdministrationTargetIndex(state.primaryClause));
     selectedSchedule.timeOfDay = selected.times.length ? selected.times : undefined;
     selectedSchedule.when = selected.events.length ? selected.events : undefined;
     const remainingTimes = (schedule.timeOfDay ?? []).filter(clock => selected.times.indexOf(clock) < 0);
@@ -1378,13 +1681,13 @@ function partitionConditionTargetStates(
     if (schedule.frequency === total && schedule.period === 1 && schedule.periodUnit === 'd') {
       schedule.frequency = total - count;
       selectedSchedule.frequency = count;
+      // The daughters own their selected cadence, not the complete source code.
+      delete schedule.timingCode;
+      delete selectedSchedule.timingCode;
     }
     if (index === donorIndex) {
-      const clinical = state.primaryClause.clinicalAdjuncts;
-      if (clinical) {
-        delete clinical.condition; delete clinical.conditionTarget;
-        delete clinical.excludedWeekdays; delete clinical.excludedDates;
-      }
+      retainDirectionsBeforeWithholding(state.primaryClause);
+      clearPartitionedConditionTarget(state, owner);
     }
     states.splice(index + 1, 0, selectedState);
     segments.splice(index + 1, 0, segments[index]);
@@ -1403,71 +1706,163 @@ export function scopeMedicationConditionTargets(
     let donor = states[donorIndex];
     let clinical = donor.primaryClause.clinicalAdjuncts;
     const target = clinical?.conditionTarget;
-    const predicate = clinical?.condition;
-    const excludedWeekdays = clinical?.excludedWeekdays;
-    const excludedDates = clinical?.excludedDates;
-    if (!target || !predicate && !excludedWeekdays?.length && !excludedDates?.length) continue;
-    donorIndex = partitionConditionTargetStates(states, segments, plan, target, donorIndex);
+    if (!target) continue;
+    // A frame's own anchors retain aggregate binding/cardinality; its members
+    // retain named-slot coverage. An outer action-frame group has no anchors.
+    const targets = target.members && !target.when?.length && !target.timeOfDay?.length && !target.clockRanges?.length
+      ? target.members : [target];
+    const calendarTarget = Boolean(target.excludedWeekdays?.length || target.excludedDates?.length) ||
+      targets.some(member => member.excludedWeekdays?.length || member.excludedDates?.length);
+    const predicate = calendarTarget ? undefined : target.condition ?? clinical?.condition;
+    // Target ownership does not consume a separate guard on the carrier.
+    const consumesClinicalCondition = target.condition === undefined;
+    const dayConstant = Boolean(predicate && clinical?.calendarDayCondition &&
+      equalStructuredValues(clinical.calendarDayCondition, predicate));
+    if (!predicate && !calendarTarget) continue;
+    for (const member of targets)
+      donorIndex = partitionConditionTargetStates(states, segments, plan, member, donorIndex);
     donor = states[donorIndex];
     clinical = donor.primaryClause.clinicalAdjuncts!;
-    const explicitTarget = Boolean(target.when?.length || target.timeOfDay?.length || target.clockRange || target.quantifier);
     const terminal = planSegmentIndex(plan, segments[donorIndex]);
-    const paths = explicitTarget && terminal !== undefined
-      ? relationPathsTo(plan, terminal) : undefined;
-    const selected: number[] = [];
-    for (let index = 0; index <= donorIndex; index += 1) {
-      if (!explicitTarget && index !== donorIndex) continue;
-      if (index !== donorIndex) {
-        const member = planSegmentIndex(plan, segments[index]);
-        if (member === undefined || !paths?.has(member)) continue;
+    let paths: ReturnType<typeof relationPathsTo> | undefined;
+    const bindings: Array<{ target: typeof target; selected: number[] }> = [];
+    let unresolved = false;
+    for (const member of targets) {
+      const explicitTarget = hasExplicitConditionTarget(member);
+      // A proven whole-medication calendar exclusion reaches the connected
+      // regimen through the same target paths. Earlier independent tracks
+      // still fail conditionTargetAcceptsPath for an unqualified target.
+      const connectedTarget = explicitTarget || calendarTarget;
+      if (connectedTarget && !paths && terminal !== undefined) paths = relationPathsTo(plan, terminal);
+      const selected: number[] = [];
+      let opportunities = 0, administrations = 0;
+      for (let index = 0; index <= donorIndex; index += 1) {
+        if (!connectedTarget && index !== donorIndex) continue;
+        if (index !== donorIndex) {
+          const source = planSegmentIndex(plan, segments[index]);
+          if (source === undefined || !conditionTargetAcceptsPath(member, paths?.get(source))) continue;
+        }
+        const clause = states[index].primaryClause;
+        if (!clause.dose && !clause.method && !clause.schedule) continue;
+        if (!matchesConditionTarget(clause, member)) continue;
+        if (member.when?.length || member.timeOfDay?.length || member.clockRanges?.length) {
+          const anchors = selectedConditionAnchors(clause, member);
+          const count = anchors.times.length + anchors.events.length;
+          if (!count) continue;
+          opportunities += count;
+        } else {
+          opportunities += Math.max(1, (clause.schedule?.timeOfDay?.length ?? 0) + (clause.schedule?.when?.length ?? 0));
+        }
+        administrations += unexpandedAdministrationTargets(states[index].clauses)?.length ?? 1;
+        selected.push(index);
       }
-      const clause = states[index].primaryClause;
-      if (!clause.dose && !clause.method && !clause.schedule) continue;
-      if (target.when?.length || target.timeOfDay?.length || target.clockRange) {
-        const anchors = selectedConditionAnchors(clause.schedule, target);
-        if (!anchors.times.length && !anchors.events.length) continue;
+      // Selection is complete across the related regimen. A missing dose or
+      // site target is unresolved just like a missing named clock.
+      // A pair of clocks and a pair of conjunctive sites are alternative
+      // antecedents of 'both', not a multiplied Cartesian administration count.
+      if (!selected.length) {
+        unresolved = true;
+        continue;
       }
-      selected.push(index);
+      if (member.quantifier === 'both' && opportunities !== 2 && administrations !== 2) {
+        unresolved = true;
+        // A source-named pair may retain its one unambiguous match while the
+        // other named slot is missing. Outer groups and excessive selections
+        // still require the ordinary pair cardinality.
+        const namedPair = member.members?.length === 2 && member.members.every(selector =>
+          !selector.members?.length && Boolean(selector.when?.length ||
+            selector.timeOfDay?.length || selector.clockRanges?.length));
+        if (!namedPair || opportunities !== 1 || administrations !== 1) continue;
+      }
+      // A partially matched nominal union keeps every valid binding while
+      // reporting any source-named slot without an eligible supplied anchor.
+      if (member.members?.some(selector => !selected.some(index => {
+        const anchors = selectedConditionAnchors(states[index].primaryClause, selector);
+        return anchors.times.length > 0 || anchors.events.length > 0;
+      }))) unresolved = true;
+      bindings.push({ target: member, selected });
     }
-    if (!selected.length || target.quantifier === 'both' && selected.length !== 2) {
+    if (!bindings.length && !unresolved) {
+      // Unmatched quantified prohibitions stay with their own actions.
+      // Independent administration exclusions are not owned by this target.
+      if (predicate && consumesClinicalCondition) {
+        delete clinical.condition;
+        delete clinical.calendarDayCondition;
+      }
+      if (!clinical.conditionTarget?.allocationUnresolved) delete clinical.conditionTarget;
+      continue;
+    }
+    if (unresolved) {
+      const note = 'Unresolved medication-condition target: confirm which administration the instruction refers to.';
+      if (donor.warnings.indexOf(note) < 0) donor.warnings.push(note);
+    }
+    if (!bindings.length) {
       // The nominal reference has no unique binding in the available regimen.
       // Keep the original instruction and target reference available for
       // editing, but do not claim an executable predicate on the wrong daughter.
-      clinical.condition = { kind: 'text', text: donor.input };
-      delete clinical.calendarDayCondition;
-      donor.primaryClause.patientInstruction = donor.primaryClause.patientInstruction ?? donor.input;
-      const note = 'Unresolved medication-condition target: confirm which administration the instruction refers to.';
-      if (donor.warnings.indexOf(note) < 0) donor.warnings.push(note);
-      continue;
-    }
-    delete clinical.condition;
-    delete clinical.conditionTarget;
-    delete clinical.excludedWeekdays;
-    delete clinical.excludedDates;
-    for (const index of selected) {
-      const recipient = states[index].primaryClause;
-      const adjunct = recipient.clinicalAdjuncts ?? (recipient.clinicalAdjuncts = {});
       if (predicate) {
-        const prior = adjunct.condition;
-        adjunct.condition = prior && !equalStructuredValues(prior, predicate)
-          ? { kind: 'all', conditions: [prior, cloneStructuredValue(predicate)] }
-          : cloneStructuredValue(predicate);
-      }
-      if (excludedWeekdays?.length) {
-        adjunct.excludedWeekdays = [...new Set([...(adjunct.excludedWeekdays ?? []), ...excludedWeekdays])];
-        if (recipient.schedule) {
-          const days = recipient.schedule.dayOfWeek ?? [FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday,
-            FhirDayOfWeek.Wednesday, FhirDayOfWeek.Thursday, FhirDayOfWeek.Friday, FhirDayOfWeek.Saturday, FhirDayOfWeek.Sunday];
-          recipient.schedule.dayOfWeek = days.filter(day => adjunct.excludedWeekdays!.indexOf(day) < 0);
+        target.condition = predicate;
+        if (consumesClinicalCondition) {
+          delete clinical.condition;
+          delete clinical.calendarDayCondition;
         }
       }
-      if (excludedDates?.length) adjunct.excludedDates = [...new Set([...(adjunct.excludedDates ?? []), ...excludedDates])];
-      if (index === donorIndex) continue;
-      const evidence = (clinical.evidence ?? []).map(item =>
-        shiftEvidenceToRecipient(item, segments[donorIndex].start, segments[index].start)
-      );
-      adjunct.evidence = [...(adjunct.evidence ?? [])];
-      for (const item of evidence) appendEvidence(adjunct.evidence, item);
+      const graph = donor.primaryClause.instructionGraph;
+      if (!graph?.coverage?.complete) {
+        donor.primaryClause.patientInstruction = donor.primaryClause.patientInstruction ?? donor.input;
+      } else if (predicate && donor.primaryClause.patientInstruction === undefined) {
+        // Complete action coverage does not resolve its clinical qualifier.
+        // A condition span that owns the action retains that whole instruction,
+        // without copying the separate standing administration into it.
+        const instructions: string[] = [];
+        for (const item of clinical.evidence ?? []) {
+          if (item.clinicalKind !== 'condition') continue;
+          for (const span of item.spans) {
+            if (span.text && graph.actions.some(action =>
+              span.start <= action.span.start && action.span.end <= span.end) &&
+              instructions.indexOf(span.text) < 0) instructions.push(span.text);
+          }
+        }
+        if (instructions.length) donor.primaryClause.patientInstruction = instructions.join('; ');
+      }
+      continue;
+    }
+    if (predicate && consumesClinicalCondition) {
+      delete clinical.condition;
+      delete clinical.calendarDayCondition;
+    }
+    if (!clinical.conditionTarget?.allocationUnresolved) delete clinical.conditionTarget;
+    for (const binding of bindings) {
+      const excludedWeekdays = binding.target.excludedWeekdays;
+      const excludedDates = binding.target.excludedDates;
+      const sharedWeekdays = binding.target === target ? undefined : target.excludedWeekdays;
+      const sharedDates = binding.target === target ? undefined : target.excludedDates;
+      for (const index of binding.selected) {
+        const recipient = states[index].primaryClause;
+        const adjunct = recipient.clinicalAdjuncts ?? (recipient.clinicalAdjuncts = {});
+        if (predicate) {
+          composeMedicationCondition(adjunct, predicate, dayConstant);
+        }
+        if (excludedWeekdays?.length || sharedWeekdays?.length) {
+          adjunct.excludedWeekdays = [...new Set([...(adjunct.excludedWeekdays ?? []),
+            ...(excludedWeekdays ?? []), ...(sharedWeekdays ?? [])])];
+          if (recipient.schedule) {
+            const days = recipient.schedule.dayOfWeek ?? [FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday,
+              FhirDayOfWeek.Wednesday, FhirDayOfWeek.Thursday, FhirDayOfWeek.Friday, FhirDayOfWeek.Saturday, FhirDayOfWeek.Sunday];
+            const remaining = days.filter(day => adjunct.excludedWeekdays!.indexOf(day) < 0);
+            recipient.schedule.dayOfWeek = remaining.length ? remaining : days;
+          }
+        }
+        if (excludedDates?.length || sharedDates?.length) adjunct.excludedDates = [...new Set([
+          ...(adjunct.excludedDates ?? []), ...(excludedDates ?? []), ...(sharedDates ?? [])
+        ])];
+        if (index === donorIndex) continue;
+        const evidence = (clinical.evidence ?? []).map(item =>
+          shiftEvidenceToRecipient(item, segments[donorIndex].start, segments[index].start)
+        );
+        adjunct.evidence = [...(adjunct.evidence ?? [])];
+        for (const item of evidence) appendEvidence(adjunct.evidence, item);
+      }
     }
   }
 }
@@ -1563,16 +1958,13 @@ function resolveWeekdayComplements(
     const days = domain.filter(day => !antecedent.has(day));
     // Empty complements do not license a default-every-day recurrence.
     if (!days.length) continue;
+    // A weekday complement selects days without supplying an independent cadence.
     recipient.dayOfWeek = days;
-    if (recipient.period === undefined) {
-      recipient.period = 1;
-      recipient.periodUnit = FhirPeriodUnit.Week;
-    }
     delete recipient.timingReference;
     right.additionalInstructions = right.additionalInstructions?.filter(instruction =>
       !instruction.evidence?.some(item =>
         (item.scheduleFields?.indexOf('timingReference') ?? -1) >= 0));
-    const fields: ScheduleSemanticField[] = ['dayOfWeek', 'period', 'periodUnit', 'timingReference'];
+    const fields: ScheduleSemanticField[] = ['dayOfWeek', 'timingReference'];
     const rule = 'hpsg.cx.coordination.weekday-set-complement';
     const evidence: CanonicalEvidence = { rule, spans: [], scheduleFields: fields,
       note: 'The explicitly named remaining weekdays are the calendar-domain complement of the adjacent source weekday set.' };
@@ -1684,6 +2076,39 @@ function inheritCalendarClockEllipses(
   }
 }
 
+/** Share the already typed fronted predicate through a selected coordination.
+ * Its original source stays distinct from a recipient's additional local guard. */
+function scopeFrontedMedicationCondition(
+  origin: CoordinatedClauseState, right: CoordinatedClauseState,
+  relation: BoundaryRelation, source: string, rule: string
+): boolean {
+  const donor = origin.state.primaryClause, recipient = right.state.primaryClause;
+  const clinical = donor.clinicalAdjuncts;
+  if (!clinical?.condition || clinical.conditionTarget ||
+      relation.kind !== 'coordination' ||
+      relation.semanticLicense !== 'dose-continuation' && relation.semanticLicense !== 'target-transition' &&
+      relation.semanticLicense !== 'event-timing-ellipsis' && relation.semanticLicense !== 'additive-timing' ||
+      hasEvidence(recipient, 'method') && relation.semanticLicense !== 'additive-timing' ||
+      !isFrontedEvidence(donor, 'condition')) return false;
+  const target = recipient.clinicalAdjuncts ?? (recipient.clinicalAdjuncts = {});
+  composeMedicationCondition(target, clinical.condition, Boolean(clinical.calendarDayCondition &&
+    equalStructuredValues(clinical.calendarDayCondition, clinical.condition)));
+  target.evidence ??= [];
+  for (const item of clinical.evidence ?? []) {
+    if (item.clinicalKind !== 'condition') continue;
+    const inherited = shiftEvidenceToRecipient(item, origin.start, right.start);
+    appendEvidence(target.evidence, inherited);
+    appendEvidence(recipient.evidence, inherited);
+  }
+  appendEvidence(recipient.evidence, {
+    rule,
+    spans: [{ start: relation.range.start - right.start, end: relation.range.end - right.start,
+      text: source.slice(relation.range.start, relation.range.end) }],
+    note: 'The source-fronted predicate scopes this coordinated administration consequent.'
+  });
+  return true;
+}
+
 export function applyCoordinatedCadenceScopes(
   states: readonly CoordinatedClauseState[],
   plan: BoundaryPlan,
@@ -1696,6 +2121,11 @@ export function applyCoordinatedCadenceScopes(
   for (const item of states) {
     materializeTypedContinueCourseDuration(item.state.primaryClause);
   }
+  // Allocate only when a shared fronted predicate actually traverses a relation.
+  let frontedConditionOrigins: Map<number, { state: CoordinatedClauseState; member: number }> | undefined;
+  // An OTHERWISE predicate belongs to its licensed consequent, independently
+  // of any daughter-local predicate or whether a daughter repeats the method.
+  let alternateConditionOrigins: Map<number, BoundaryRelation> | undefined;
   const inheritedAdministrationSegments = new Set<number>();
   for (const relation of plan.relations) {
     if (relation.semanticLicense === 'dose-continuation' || relation.semanticLicense === 'event-timing-ellipsis') {
@@ -1718,13 +2148,53 @@ export function applyCoordinatedCadenceScopes(
     const left = exactClauseState(states, leftSegment.start, leftSegment.end);
     const right = exactClauseState(states, rightSegment.start, rightSegment.end);
     if (!left || !right) continue;
+    if (pass.direction === 'leading' && relation.complementCondition) {
+      const clause = right.state.primaryClause;
+      composeMedicationCondition(clause.clinicalAdjuncts ?? (clause.clinicalAdjuncts = {}),
+        relation.complementCondition, Boolean(relation.complementDayConstant));
+      (alternateConditionOrigins ?? (alternateConditionOrigins = new Map())).set(relation.to, relation);
+    }
+    // Ordinary OR can share a trailing adjunct. An explicit conditional
+    // alternative instead begins a separately scoped administration branch.
+    if (pass.direction === 'trailing' && relation.complementCondition) continue;
 
     const selected = selectHpsgCoordinationScopeConstruction(factsFor(
-      relation,
-      left,
-      right,
-      inheritedAdministrationSegments.has(relation.from)
+      relation, left, right, inheritedAdministrationSegments.has(relation.from)
     ));
+    let frontedConditionShared = false;
+    if (selected && pass.direction === 'leading') {
+      const selectedOrigin = frontedConditionOrigins?.get(relation.from);
+      const origin = selectedOrigin?.state ?? left;
+      if (scopeFrontedMedicationCondition(origin, right, relation, source, selected.semantic.construction.id)) {
+        frontedConditionShared = true;
+        const ownership = selectedOrigin ?? { state: origin, member: relation.from };
+        (frontedConditionOrigins ?? (frontedConditionOrigins = new Map())).set(relation.to, ownership);
+        applications.push({ rule: selected.semantic.construction.id,
+          from: states.indexOf(origin), to: states.indexOf(right), fields: ['condition'],
+          frontedCondition: { origin: ownership.member, member: relation.to } });
+      }
+    }
+    // The selected relation owns membership of this consequent: conjunction
+    // keeps its administrations together, disjunction retains its choices.
+    // Independent instructions, phase sequences and new conditional branches stop it.
+    if (pass.direction === 'leading' && !relation.complementCondition &&
+        relation.to === relation.from + 1 &&
+        (relation.kind === 'coordination' && relation.connectorKind === 'conjunction' ||
+         relation.kind === 'alternative' && relation.connectorKind === 'disjunction')) {
+      const origin = alternateConditionOrigins?.get(relation.from);
+      if (origin?.complementCondition) {
+        // A shared fronted predicate already contains this branch condition.
+        // Otherwise carry only the branch predicate, not the left local guard.
+        if (!frontedConditionShared) {
+          const clause = right.state.primaryClause;
+          composeMedicationCondition(clause.clinicalAdjuncts ?? (clause.clinicalAdjuncts = {}),
+            origin.complementCondition, Boolean(origin.complementDayConstant));
+          applications.push({ rule: relation.rule, from: states.indexOf(left),
+            to: states.indexOf(right), fields: ['condition'] });
+        }
+        alternateConditionOrigins!.set(relation.to, origin);
+      }
+    }
     if (!selected) continue;
     const eventAndCourseEllipsis = selected.semantic.construction.operation ===
       'inherit-event-timing-and-share-trailing-course-duration';
@@ -1735,6 +2205,29 @@ export function applyCoordinatedCadenceScopes(
     const headEllipsis = selected.semantic.construction.operation === 'inherit-administration-head' ||
       headAndCourseEllipsis;
     if (eventEllipsis || headEllipsis) {
+      const additive = relation.semanticLicense === 'additive-timing';
+      if (eventEllipsis && !additive && relation.kind === 'coordination') {
+        const owner = pass.direction === 'trailing' ? right : left;
+        const daughter = pass.direction === 'trailing' ? left : right;
+        const ownerSchedule = owner.state.primaryClause.schedule;
+        const daughterSchedule = daughter.state.primaryClause.schedule;
+        // A licensed omitted event head partitions one administration. Two
+        // independently authored allowances remain local, even when equal.
+        if (ownerSchedule && daughterSchedule && hasAdministrationAllowance(ownerSchedule) &&
+            !hasAdministrationAllowance(daughterSchedule)) {
+          for (const field of ['occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration'] as const) {
+            const value = ownerSchedule[field];
+            if (value) Object.assign(daughterSchedule, { [field]: cloneScheduleField(ownerSchedule, field) });
+          }
+          sharePartitionedAdministrationAllowance(ownerSchedule, daughterSchedule,
+            `partition-count:${left.start}:${right.end}`,
+            selectedAdministrationTargetIndex(left.state.primaryClause));
+          owner.state.primaryClause.sourceProjectionVerified = false;
+          daughter.state.primaryClause.sourceProjectionVerified = false;
+          applications.push({ rule: selected.semantic.construction.id,
+            from: states.indexOf(owner), to: states.indexOf(daughter), fields: ['sharedCount'] });
+        }
+      }
       // Heads flow left-to-right; a shared right-edge course flows right-to-left.
       // Keep these independent so an N-way dose list inherits its final bound
       // through every licensed daughter, not only the last adjacent pair.
@@ -1743,19 +2236,29 @@ export function applyCoordinatedCadenceScopes(
         const recipient = right.state.primaryClause;
         // Only a licensed EVENT ellipsis inherits an omitted event relation.
         // A right daughter with its own dose inherits the administration head,
-        // never the left daughter's event, offset, dose, or clinical condition.
-        const scopedEventFields = eventEllipsis
+        // never the left daughter's event, offset, dose, or local predicate.
+        // A fronted predicate is independently scoped over the selected mother above.
+        const scopedEventFields = eventEllipsis && !additive
           ? inheritEllipticEventAnchor(
               donor.schedule, recipient.schedule, left.state.tokens, right.state.tokens
             )
           : [];
+        const repeatedSchedule = recipient.schedule;
+        if (additive && repeatedSchedule && !recipient.prn?.enabled &&
+            !hasRecurringSchedule(repeatedSchedule, false) && !repeatedSchedule.timingCode &&
+            !hasCourseDuration(repeatedSchedule) && repeatedSchedule.count === undefined &&
+            repeatedSchedule.countMax === undefined && !hasAdministrationAllowance(repeatedSchedule)) {
+          // The repeat contributes one use without supplying an activity time.
+          repeatedSchedule.count = 1;
+          scopedEventFields.push('count');
+        }
         const copiedFields: string[] = [...scopedEventFields];
         if (donor.method && !hasEvidence(recipient, 'method') &&
             !equalStructuredValues(recipient.method, donor.method)) {
           recipient.method = cloneMethodForRecipient(donor.method, left.start, right.start);
           copiedFields.push('method');
         }
-        if (eventEllipsis && donor.dose && !hasEvidence(recipient, 'dose') &&
+        if (eventEllipsis && donor.dose && (!additive || !recipient.dose) && !hasEvidence(recipient, 'dose') &&
             !equalStructuredValues(recipient.dose, donor.dose)) {
           recipient.dose = cloneStructuredValue(donor.dose);
           copiedFields.push('dose');
@@ -1771,9 +2274,13 @@ export function applyCoordinatedCadenceScopes(
               end: relation.range.end - right.start,
               text: source.slice(relation.range.start, relation.range.end) }],
             scheduleFields: scopedEventFields.length ? scopedEventFields : undefined,
-            note: scopedEventFields.length
+            note: additive
+              ? 'The repeated administration owns its relative timing and can inherit an omitted dose.'
+              : scopedEventFields.length
               ? 'Bare event inherits omitted relative-event relation and offset; explicit right timing remains authoritative.'
-              : 'Omitted administration inherits its typed left head; explicit dose, event timing, and conditions remain right-local.'
+              : frontedConditionOrigins?.has(relation.to)
+                ? 'Omitted administration inherits its typed left head; explicit dose, event timing, and daughter-local predicates remain local.'
+                : 'Omitted administration inherits its typed left head; explicit dose, event timing, and conditions remain right-local.'
           };
           appendEvidence(recipient.evidence, scopeEvidence);
           if (scopedEventFields.length && recipient.schedule) {
@@ -1823,12 +2330,15 @@ export function applyCoordinatedCadenceScopes(
           });
         }
       }
-      continue;
+      // A timing partition still shares the original administration's trailing
+      // calendar and clinical adjuncts. Continue through their existing owner;
+      // local event anchors remain protected by the typed group merge below.
+      if (pass.direction !== 'trailing' || !eventEllipsis || additive) continue;
     }
     const alternative = selected.semantic.construction.operation ===
       'preserve-disjunctive-dosages';
     const leading = selected.semantic.construction.operation === 'share-leading-adjuncts';
-    const trailing = alternative ||
+    const trailing = alternative || eventEllipsis ||
       selected.semantic.construction.operation === 'share-trailing-cadence' ||
       selected.semantic.construction.operation === 'share-trailing-adjuncts' ||
       selected.semantic.construction.operation === 'share-trailing-course-duration';
@@ -1841,19 +2351,34 @@ export function applyCoordinatedCadenceScopes(
     const targetClause = recipient.state.primaryClause;
     const courseDurationOnly = selected.semantic.construction.operation ===
       'share-trailing-course-duration';
-    const copySchedule = courseDurationOnly
+    const copySchedule = eventEllipsis || (courseDurationOnly
       ? hasTrailingCourseDurationEvidence(donorClause)
       : leading
       ? isFrontedEvidence(donorClause, 'schedule')
-      : isTrailingEvidence(donorClause, 'schedule');
+      : isTrailingEvidence(donorClause, 'schedule'));
+    const localAllowances = eventEllipsis && targetClause.schedule && donorClause.schedule &&
+      hasAdministrationAllowance(targetClause.schedule) && hasAdministrationAllowance(donorClause.schedule)
+      ? ADMINISTRATION_ALLOWANCE_FIELDS : undefined;
+    const excludedScheduleFields = eventEllipsis
+      ? localAllowances ? [...PARTITION_ANCHOR_FIELDS, ...localAllowances] : PARTITION_ANCHOR_FIELDS
+      : localAllowances;
     const scheduleMerge = copySchedule
       ? mergeScheduleFeatureGroups(
           targetClause.schedule,
           donorClause.schedule,
-          courseDurationOnly ? ['courseBounds'] : SCHEDULE_GROUP_NAMES
+          courseDurationOnly ? ['courseBounds'] : SCHEDULE_GROUP_NAMES, excludedScheduleFields
         )
       : { schedule: targetClause.schedule, fields: [], groups: new Set<ScheduleFeatureGroup>() };
-    const inheritedEvidence = sourceScheduleEvidence(donorClause, scheduleMerge.groups).map(item =>
+    let scheduleEvidence = sourceScheduleEvidence(donorClause, scheduleMerge.groups);
+    if (excludedScheduleFields) {
+      const eligibleEvidence: CanonicalEvidence[] = [];
+      for (const item of scheduleEvidence) {
+        const scheduleFields = item.scheduleFields?.filter(field => excludedScheduleFields.indexOf(field) < 0);
+        if (scheduleFields?.length) eligibleEvidence.push({ ...item, scheduleFields });
+      }
+      scheduleEvidence = eligibleEvidence;
+    }
+    const inheritedEvidence = scheduleEvidence.map(item =>
       shiftEvidenceToRecipient(item, donor.start, recipient.start)
     );
     const copyPrn = donorClause.prn?.enabled === true && (leading
@@ -1899,16 +2424,16 @@ export function applyCoordinatedCadenceScopes(
     const positiveGuard = donorClinical?.condition &&
       !donorClinical.conditionTarget && donorClinical.condition.kind !== 'not';
     const clinicalSharing = !leading &&
-      (selected.semantic.construction.operation === 'share-trailing-adjuncts' ||
+      (eventEllipsis || selected.semantic.construction.operation === 'share-trailing-adjuncts' ||
        scheduleMerge.fields.length > 0 || copyPrn);
     const copyCondition = Boolean(clinicalSharing && positiveGuard &&
-      !targetClinical?.condition);
+      isTrailingEvidence(donorClause, 'condition') && !targetClinical?.condition);
     const copyExcludedWeekdays = Boolean(clinicalSharing &&
       donorClinical?.excludedWeekdays?.length &&
       scheduleMerge.fields.indexOf('dayOfWeek') >= 0);
     const copyExcludedDates = Boolean(clinicalSharing &&
       donorClinical?.excludedDates?.length &&
-      (scheduleMerge.fields.length > 0 || copyPrn));
+      (eventEllipsis || scheduleMerge.fields.length > 0 || copyPrn));
     const clinicalFields: string[] = [];
     if (copyCondition || copyExcludedDates || copyExcludedWeekdays) {
       const scopedClinical = targetClinical ?? {};
@@ -1982,6 +2507,7 @@ export function scopeTrailingSharedDuration(
       ...(current.schedule ?? {}),
       duration: duration.duration,
       durationMax: duration.durationMax,
+      ...(duration.durationMaxUnit && { durationMaxUnit: duration.durationMaxUnit }),
       durationUnit: duration.durationUnit
     };
     const donorStart = segments[index + 1].start - segments[index].start;

@@ -1,4 +1,5 @@
 import { AnnotatedLexToken } from "./lexer/meaning";
+import type { CanonicalBoundary } from "./canonical/course";
 import { cloneBodySiteSpatialRelation } from "./body-site-spatial";
 import { cloneExtensions, cloneI18nRecord, clonePrimitiveElement } from "./fhir-translations";
 import {
@@ -12,6 +13,7 @@ import {
   FhirCoding,
   FhirDayOfWeek,
   FhirPrimitiveElement,
+  FhirR6PrimitiveElement,
   FhirPeriodUnit,
   PrnReasonLookupRequest,
   PrnReasonSuggestion,
@@ -48,6 +50,10 @@ export class ParserState {
   prnReasonLookups: PrnReasonLookupDetail[];
   methodVerb?: string;
   productFormKey?: string;
+  /** Internal selected interval; phase composition uses its authored civil unit. */
+  relativeAdministrationInterval?: { value: number; unit: FhirPeriodUnit };
+  /** Selected civil onset, lowered into the existing native boundary owner. */
+  relativePhaseStart?: CanonicalBoundary;
   clauses: CanonicalSigClause[];
   private clause: CanonicalSigClause;
 
@@ -140,7 +146,7 @@ export class ParserState {
     this.ensureMethod().text = value;
   }
 
-  get methodTextElement(): FhirPrimitiveElement | undefined {
+  get methodTextElement(): FhirR6PrimitiveElement | undefined {
     return this.clause.method?._text;
   }
 
@@ -328,6 +334,14 @@ export class ParserState {
 
   set maxDosePerPeriod(value) {
     this.ensureSchedule().maxDosePerPeriod = value;
+  }
+
+  get maxDosePerAdministration() {
+    return this.clause.schedule?.maxDosePerAdministration;
+  }
+
+  set maxDosePerAdministration(value) {
+    this.ensureSchedule().maxDosePerAdministration = value;
   }
 
   get timingCode(): string | undefined {

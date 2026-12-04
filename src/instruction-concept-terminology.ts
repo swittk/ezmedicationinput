@@ -1,6 +1,11 @@
+import { getPrimitiveTranslation } from "./fhir-translations";
 import source from "./instruction-concept-terminology.json";
+import { cloneLocaleAliases, flattenLocaleAliases, localizedValue } from "./localization";
+import { cloneStructuredValue } from "./stable-structure";
 import {
+  AdviceArgument,
   AdviceArgumentRole,
+  AdviceRelation,
   FhirCoding,
   MedicationInstructionConceptDefinition,
   MedicationInstructionConceptInput,
@@ -8,6 +13,22 @@ import {
 } from "./types";
 
 export const MEDICATION_INSTRUCTION_CONCEPT_SYSTEM = source.system;
+
+export function isAuthoredMeasuredTime(argument: AdviceArgument): boolean {
+  return argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.After &&
+    argument.quantity !== undefined && argument.conceptId === undefined &&
+    argument.normalized === undefined && argument.text.length > 0;
+}
+
+/** Both resolved and unresolved relative instruction times remain review-only. */
+export function isFirstAdministrationReference(argument: AdviceArgument): boolean {
+  return argument.role === AdviceArgumentRole.Time &&
+    (argument.conceptId === "after-first-administration" || isAuthoredMeasuredTime(argument));
+}
+
+export function isMedicationDosageFormConcept(conceptId: string | undefined): boolean {
+  return conceptId === "medication-tablet" || conceptId === "medication-capsule";
+}
 
 export interface MedicationInstructionConceptCodeSystem {
   resourceType: "CodeSystem";
@@ -28,10 +49,12 @@ export interface MedicationInstructionConceptCodeSystem {
 interface ConceptSource {
   code: string;
   role: AdviceArgumentRole;
+  administrationSiteReference?: true;
   impliedArgument?: MedicationInstructionConceptDefinition["impliedArgument"];
   display: string;
   i18n?: Record<string, string>;
   aliases?: string[];
+  verbalAliases?: MedicationInstructionConceptDefinition["verbalAliases"];
   localeAliases?: Record<string, string[]>;
   coding?: FhirCoding;
   externalCodings?: FhirCoding[];
@@ -42,6 +65,8 @@ const DEFAULT_CONCEPTS = (source.concepts as ConceptSource[]).map(normalizeDefin
 const DEFAULT_BY_CODE = new Map<string, MedicationInstructionConceptDefinition>();
 const DEFAULT_BY_CODING = new Map<string, MedicationInstructionConceptDefinition>();
 const DEFAULT_BY_ALIAS = new Map<string, MedicationInstructionConceptDefinition>();
+const DEFAULT_SPAN_BY_LEAD = new Map<string, number>();
+const DEFAULT_SPAN_BY_END = new Map<string, number>();
 
 for (const definition of DEFAULT_CONCEPTS) {
   DEFAULT_BY_CODE.set(definition.code, definition);
@@ -55,84 +80,97 @@ for (const definition of DEFAULT_CONCEPTS) {
     ...flattenLocaleAliases(definition.localeAliases)
   ]) {
     const normalized = normalizeConceptSurface(alias);
-    if (normalized && !DEFAULT_BY_ALIAS.has(normalized)) DEFAULT_BY_ALIAS.set(normalized, definition);
+    if (normalized && !DEFAULT_BY_ALIAS.has(normalized)) {
+      DEFAULT_BY_ALIAS.set(normalized, definition);
+      const words = normalized.split(" ");
+      DEFAULT_SPAN_BY_LEAD.set(words[0], Math.max(DEFAULT_SPAN_BY_LEAD.get(words[0]) ?? 1, words.length));
+      const last = words[words.length - 1];
+      DEFAULT_SPAN_BY_END.set(last, Math.max(DEFAULT_SPAN_BY_END.get(last) ?? 1, words.length));
+    }
   }
-}
-
-function cloneLocaleAliases(
-  aliases: Record<string, string[]> | undefined
-): Record<string, string[]> | undefined {
-  if (!aliases) return undefined;
-  const cloned: Record<string, string[]> = {};
-  for (const locale of Object.keys(aliases)) {
-    const values = aliases[locale];
-    if (values?.length) cloned[locale] = [...values];
-  }
-  return Object.keys(cloned).length ? cloned : undefined;
-}
-
-function flattenLocaleAliases(aliases: Record<string, string[]> | undefined): string[] {
-  const values: string[] = [];
-  for (const locale of Object.keys(aliases ?? {})) values.push(...(aliases?.[locale] ?? []));
-  return values;
 }
 
 export function normalizeConceptSurface(value: string): string {
   return value.trim().toLowerCase().replace(/[{}]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function cloneCoding(coding: FhirCoding | undefined): FhirCoding | undefined {
-  return coding
-    ? {
-      system: coding.system,
-      version: coding.version,
-      code: coding.code,
-      display: coding.display,
-      extension: coding.extension?.map((extension) => ({ ...extension })),
-      _display: coding._display ? { ...coding._display } : undefined,
-      i18n: coding.i18n ? { ...coding.i18n } : undefined
+/** Bound complete nominal arbitration by the same registered surfaces as exact lookup. */
+export function medicationInstructionConceptSpanLimit(
+  anchor: string, options?: ParseOptions, edge: "start" | "end" = "start"
+): number {
+  let limit = (edge === "start" ? DEFAULT_SPAN_BY_LEAD : DEFAULT_SPAN_BY_END).get(anchor) ?? 1;
+  const map = options?.instructionConceptMap;
+  if (!map) return limit;
+  for (const surface of Object.keys(map)) {
+    const input = map[surface];
+    for (const alias of [surface, input.code ?? "", ...(input.aliases ?? []),
+      ...flattenLocaleAliases(input.localeAliases)]) {
+      const words = normalizeConceptSurface(alias).split(" ");
+      if (words[edge === "start" ? 0 : words.length - 1] === anchor) limit = Math.max(limit, words.length);
     }
-    : undefined;
+  }
+  return limit;
 }
 
-function cloneComponents(
+function cloneCoding(coding: FhirCoding | undefined): FhirCoding | undefined {
+  if (!coding) return undefined;
+  const copy = Object.assign({}, coding);
+  copy.extension = cloneStructuredValue(coding.extension);
+  copy._code = cloneStructuredValue(coding._code);
+  copy._userSelected = cloneStructuredValue(coding._userSelected);
+  copy._display = cloneStructuredValue(coding._display);
+  copy.i18n = coding.i18n ? { ...coding.i18n } : undefined;
+  return copy;
+}
+
+// The bundled catalog has a closed Coding schema. Copy its known fields
+// directly; caller-supplied codings retain all metadata through cloneCoding.
+function cloneCatalogCoding(coding: FhirCoding | undefined): FhirCoding | undefined {
+  return coding ? {
+    system: coding.system,
+    version: coding.version,
+    code: coding.code,
+    display: coding.display,
+    extension: coding.extension?.map(extension => ({ ...extension })),
+    _display: coding._display ? { ...coding._display } : undefined,
+    i18n: coding.i18n ? { ...coding.i18n } : undefined
+  } : undefined;
+}
+
+function cloneCatalogComponents(
   components: MedicationInstructionConceptDefinition["components"]
 ): MedicationInstructionConceptDefinition["components"] {
   return components?.map(component => ({
     role: component.role, text: component.text,
-    ...(component.coding ? { coding: cloneCoding(component.coding) } : {})
+    ...(component.coding ? { coding: cloneCatalogCoding(component.coding) } : {})
   }));
 }
 
-function cloneDefinition(
-  definition: MedicationInstructionConceptDefinition
-): MedicationInstructionConceptDefinition {
-  return {
-    code: definition.code,
-    role: definition.role,
-    impliedArgument: definition.impliedArgument ? { ...definition.impliedArgument } : undefined,
-    display: definition.display,
-    i18n: definition.i18n ? { ...definition.i18n } : undefined,
-    aliases: definition.aliases ? [...definition.aliases] : undefined,
-    localeAliases: cloneLocaleAliases(definition.localeAliases),
-    coding: cloneCoding(definition.coding),
-    components: cloneComponents(definition.components),
-    externalCodings: definition.externalCodings?.map((coding) => cloneCoding(coding)!)
-  };
+export function cloneMedicationInstructionConceptComponents(
+  components: MedicationInstructionConceptDefinition["components"]
+): MedicationInstructionConceptDefinition["components"] {
+  return components?.map(component => ({
+    role: component.role, text: component.text,
+    ...(component.coding ? { coding: cloneCoding(component.coding) } : {}),
+    ...(component.sourceId !== undefined ? { sourceId: component.sourceId } : {}),
+    ...(component.sourceExtensions ? { sourceExtensions: component.sourceExtensions } : {})
+  }));
 }
 
 function normalizeDefinition(sourceDefinition: ConceptSource): MedicationInstructionConceptDefinition {
   return {
     code: sourceDefinition.code,
     role: sourceDefinition.role,
+    administrationSiteReference: sourceDefinition.administrationSiteReference,
     impliedArgument: sourceDefinition.impliedArgument ? { ...sourceDefinition.impliedArgument } : undefined,
     display: sourceDefinition.display,
     i18n: sourceDefinition.i18n ? { ...sourceDefinition.i18n } : undefined,
     aliases: sourceDefinition.aliases ? [...sourceDefinition.aliases] : undefined,
+    verbalAliases: sourceDefinition.verbalAliases?.map(normalizeConceptSurface),
     localeAliases: cloneLocaleAliases(sourceDefinition.localeAliases),
-    coding: cloneCoding(sourceDefinition.coding),
-    components: cloneComponents(sourceDefinition.components),
-    externalCodings: sourceDefinition.externalCodings?.map((coding) => cloneCoding(coding)!)
+    coding: cloneCatalogCoding(sourceDefinition.coding),
+    components: cloneCatalogComponents(sourceDefinition.components),
+    externalCodings: sourceDefinition.externalCodings?.map((coding) => cloneCatalogCoding(coding)!)
   };
 }
 
@@ -144,13 +182,15 @@ function normalizeCustomDefinition(
   return {
     code: input.code?.trim() || normalizedSurface.replace(/\s+/g, "-"),
     role: input.role ?? AdviceArgumentRole.Free,
+    administrationSiteReference: input.administrationSiteReference,
     impliedArgument: input.impliedArgument ? { ...input.impliedArgument } : undefined,
     display: input.display?.trim() || surface.trim() || normalizedSurface,
     i18n: input.i18n ? { ...input.i18n } : undefined,
     aliases: Array.from(new Set([surface, ...(input.aliases ?? [])])),
+    verbalAliases: input.verbalAliases?.map(normalizeConceptSurface),
     localeAliases: cloneLocaleAliases(input.localeAliases),
     coding: cloneCoding(input.coding),
-    components: cloneComponents(input.components),
+    components: cloneMedicationInstructionConceptComponents(input.components),
     externalCodings: input.externalCodings?.map((coding) => cloneCoding(coding)!)
   };
 }
@@ -175,6 +215,9 @@ function customDefinitionForSurface(
   return undefined;
 }
 
+/** Dictionary definitions are immutable by caller contract. Repeated
+ * lexical resolution must not recursively clone the same vocabulary tree.
+ * Explicit frame construction still copies only the fields it later edits. */
 export function resolveMedicationInstructionConcept(
   surface: string,
   options?: ParseOptions
@@ -182,7 +225,7 @@ export function resolveMedicationInstructionConcept(
   const custom = customDefinitionForSurface(surface, options);
   if (custom) return custom;
   const definition = DEFAULT_BY_ALIAS.get(normalizeConceptSurface(surface));
-  return definition ? cloneDefinition(definition) : undefined;
+  return definition;
 }
 
 export function getMedicationInstructionConcept(
@@ -191,14 +234,32 @@ export function getMedicationInstructionConcept(
   const definition = !system || system === MEDICATION_INSTRUCTION_CONCEPT_SYSTEM
     ? DEFAULT_BY_CODE.get(code)
     : DEFAULT_BY_CODING.get(system + "|" + code);
-  return definition ? cloneDefinition(definition) : undefined;
+  return definition;
 }
 
 export function listMedicationInstructionConcepts(): MedicationInstructionConceptDefinition[] {
-  return DEFAULT_CONCEPTS.map(cloneDefinition);
+  return DEFAULT_CONCEPTS;
 }
 
+/** The public CodeSystem is freshly returned, but its published concepts
+ * require only one source-definition walk and one designation walk each.
+ * This avoids filter->map and map->filter intermediary arrays per call. */
 export function buildMedicationInstructionConceptCodeSystem(): MedicationInstructionConceptCodeSystem {
+  const concepts: MedicationInstructionConceptCodeSystem["concept"] = [];
+  for (const definition of DEFAULT_CONCEPTS) {
+    // An explicit local whole-phrase code remains part of this CodeSystem
+    // even when its standard-coded constituents are also available.
+    if (definition.coding?.system !== MEDICATION_INSTRUCTION_CONCEPT_SYSTEM &&
+        (definition.coding || definition.externalCodings?.length || definition.components?.length)) continue;
+    const designations: NonNullable<MedicationInstructionConceptCodeSystem["concept"]>[number]["designation"] = [];
+    const translations = definition.i18n;
+    if (translations) for (const language in translations) {
+      if (!Object.prototype.hasOwnProperty.call(translations, language)) continue;
+      const value = translations[language];
+      if (value) designations.push({ language, value });
+    }
+    concepts.push({ code: definition.code, display: definition.display, designation: designations });
+  }
   return {
     resourceType: "CodeSystem",
     url: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM,
@@ -208,19 +269,7 @@ export function buildMedicationInstructionConceptCodeSystem(): MedicationInstruc
     experimental: false,
     caseSensitive: true,
     content: "complete",
-    concept: DEFAULT_CONCEPTS.filter((definition) =>
-      // An explicit local whole-phrase code remains part of this CodeSystem
-      // even when its standard-coded constituents are also available.
-      definition.coding?.system === MEDICATION_INSTRUCTION_CONCEPT_SYSTEM ||
-      (!definition.coding && !definition.externalCodings?.length && !definition.components?.length)
-    ).map((definition) => ({
-      code: definition.code,
-      display: definition.display,
-      designation: Object.keys(definition.i18n ?? {}).map((language) => ({
-        language,
-        value: definition.i18n?.[language] ?? ""
-      })).filter((designation) => designation.value.length > 0)
-    }))
+    concept: concepts
   };
 }
 
@@ -241,4 +290,25 @@ export function medicationInstructionConceptCodings(
     display: definition.display,
     i18n: definition.i18n ? { ...definition.i18n } : undefined
   }];
+}
+
+/** Keep a selected qualifier while translating only registered whole-concept labels. */
+export function localizedInstructionConceptText(
+  value: { text?: string; coding?: FhirCoding; i18n?: Record<string, string> },
+  locale: string
+): string | undefined {
+  const translated = localizedValue(value.i18n, locale);
+  if (translated !== undefined) return translated;
+  const text = value.text?.trim();
+  if (!text || value.coding?.display !== undefined &&
+      normalizeConceptSurface(text) === normalizeConceptSurface(value.coding.display)) {
+    const codingTranslation = localizedValue(value.coding?.i18n, locale) ??
+      getPrimitiveTranslation(value.coding?._display, locale);
+    if (codingTranslation !== undefined) return codingTranslation;
+  }
+  const authored = text ? resolveMedicationInstructionConcept(text) : undefined;
+  const definition = value.coding?.code
+    ? getMedicationInstructionConcept(value.coding.code, value.coding.system) : authored;
+  if (text && authored?.code !== definition?.code) return text;
+  return localizedValue(definition?.i18n, locale) ?? definition?.display ?? text;
 }

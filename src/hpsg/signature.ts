@@ -1,5 +1,5 @@
 import type { HpsgSigSegment } from "./segmenter";
-import type { CanonicalSigClause, ParseOptions } from "../types";
+import type { CanonicalEvidence, CanonicalSigClause, CanonicalScheduleExpr, ParseOptions } from "../types";
 import type { MedicationDateListMatch } from "../date-interpretation";
 import {
   AdviceFrame,
@@ -30,7 +30,7 @@ import {
   SiteCodeLookupRequest,
   TextRange
 } from "../types";
-import { Token } from "../parser-state";
+import { Token, type ParserState } from "../parser-state";
 import { signFeatureStructure } from "./feature-structure";
 import type { HpsgFeatureNode } from "./type-system";
 
@@ -78,7 +78,7 @@ export interface HpsgEvidence {
   lexicalCategory?: CanonicalLexicalCategory;
   tokenIndices: number[];
   /** Lexical evidence that a schedule field is an inferred, construction-local default. */
-  scheduleDefault?: "daily-frequency";
+  scheduleDefault?: "daily-frequency" | "weekday-recurrence";
   /** Exact typed schedule fields contributed by this lexical evidence. */
   scheduleFields?: CanonicalScheduleSemanticField[];
 }
@@ -187,6 +187,8 @@ export interface HpsgConditionFeature {
   sourceEnd: number;
   targetStart: number;
   targetEnd: number;
+  /** Independently selected targets of one coordinated withholding program. */
+  targetRanges?: TextRange[];
   safety: boolean;
   frames: AdviceFrame[];
 }
@@ -227,7 +229,8 @@ export interface HpsgClinicalAdjunctFeature {
   /** Lexical provenance and typed clinical role are distinct. */
   evidence: Array<{
     rule: string;
-    kind: "condition" | "calendar-exclusion" | "treatment-pause" | "unresolved";
+    kind: NonNullable<CanonicalEvidence["clinicalKind"]>;
+    /** First range owns the selected clinical extent; subsequent ranges retain ancillary source. */
     ranges: TextRange[];
   }>;
 }
@@ -246,6 +249,7 @@ export interface HpsgDoseFeature {
   value?: number;
   range?: CanonicalDoseRange;
   unit?: string;
+  comparator?: FhirQuantity["comparator"] | "~";
   /**
    * Dimensionally typed clinical quantity contributed by the grammar.  This
    * remains distinct from `value`/`unit`: an infusion rate must never be
@@ -254,6 +258,8 @@ export interface HpsgDoseFeature {
   clinicalQuantity?: HpsgClinicalQuantityFeature;
   /** Number of administrations dividing a stated period-total quantity. */
   divisionCount?: number;
+  /** Authored complement retained when no compatible period total selects its count. */
+  divisionInstruction?: HpsgInstructionFeature;
 }
 
 export type HpsgClinicalQuantityDimension =
@@ -268,6 +274,8 @@ export type HpsgClinicalQuantityDimension =
 export interface HpsgCodedQuantityTerm {
   value: number;
   unit: string;
+  /** Qualifier on this amount only; active drug and carrier can differ. */
+  comparator?: FhirQuantity["comparator"] | "~";
   system?: string;
   code?: string;
 }
@@ -279,18 +287,24 @@ export interface HpsgDimensionalQuantityTerm extends HpsgCodedQuantityTerm {
 export interface HpsgClinicalQuantityFeature {
   representation: "dose" | "rate-quantity" | "dose-with-rate-ratio";
   status: "resolved" | "incomplete" | "unsupported";
-  numerator: HpsgDimensionalQuantityTerm;
+  numerator: HpsgDimensionalQuantityTerm | (Omit<HpsgDimensionalQuantityTerm, "value"> & {
+    range: CanonicalDoseRange;
+  });
   denominators: HpsgDimensionalQuantityTerm[];
   /** Per-administration value after an explicit daily total is divided. */
   projectedDose?: HpsgCodedQuantityTerm;
   /** Carrier amount used for an administration rate when it differs from the active drug dose. */
   rateNumerator?: HpsgCodedQuantityTerm;
+  /** Authored vehicle volume when no point runtime denominator is supplied. */
+  carrierVolume?: HpsgCodedQuantityTerm;
   /** Source-backed vehicle NP scoped to the carrier volume, not the active drug.
    * It is descriptive and uncoded unless terminology separately confirms it. */
   carrierMaterial?: { text: string; range?: TextRange };
+  /** Positive license for explicit period-total division; the legacy name is not limited to days. */
   dailyTotal?: boolean;
   dividedDoseCount?: number;
-  administrationDuration?: { value: number; unit: FhirPeriodUnit };
+  administrationDuration?: { value: number; unit: FhirPeriodUnit;
+    comparator?: FhirQuantity["comparator"] | "~" };
   requiresPatientWeight?: true;
   reviewReason?:
     | "incomplete-weight-based-dose"
@@ -307,6 +321,10 @@ declare module "../types" {
   interface CanonicalSigClause {
     clinicalQuantity?: HpsgClinicalQuantityFeature;
   }
+  interface CanonicalScheduleExpr {
+    /** Grammar-owned continuing onset, distinct from one dated occurrence. */
+    openEndedStart?: true;
+  }
 }
 
 export interface HpsgScheduleFeature {
@@ -320,8 +338,10 @@ export interface HpsgScheduleFeature {
   /** Weekday occurrence in each month; -1 denotes the last occurrence. */
   weekdayOrdinal?: -1 | 1 | 2 | 3 | 4 | 5;
   timingReference?: "previous" | "previous-weekday-complement";
-  /** Source-relative phase onset, in elapsed days from treatment start. */
+  /** Source-relative phase onset; the reference distinguishes civil days. */
   treatmentStartOffsetDays?: number;
+  /** Local civil-day origin or completion of the preceding phase. */
+  phaseStartReference?: "treatment-day-start" | "previous-phase-next-day" | "previous-phase-end";
   attachmentClass?: "administration" | "procedure";
   /** Exact source owned by this schedule construction, retained for generic attachment arbitration. */
   sourceRanges?: TextRange[];
@@ -331,11 +351,24 @@ export interface HpsgScheduleFeature {
   duration?: number;
   durationMax?: number;
   durationUnit?: FhirPeriodUnit;
+  durationMaxUnit?: FhirPeriodUnit;
+  /** Runtime selected by an explicit local method, independent of course bounds. */
+  administrationDuration?: number;
+  administrationDurationMax?: number;
+  administrationDurationComparator?: CanonicalScheduleExpr["administrationDurationComparator"];
+  administrationDurationRange?: CanonicalScheduleExpr["administrationDurationRange"];
+  administrationDurationUnit?: FhirPeriodUnit;
   /** Elapsed delay before one administration, not a course duration. */
   administrationOffsetMinutes?: number;
+  /** Selected lexical interval retained until the regimen construction owns its scope. */
+  relativeAdministrationInterval?: { value: number; unit: FhirPeriodUnit };
   boundsStart?: string;
+  /** The selected start construction explicitly continues beyond its date. */
+  openEndedStart?: true;
   boundsEnd?: string;
   frequency?: number;
+  /** All divided administrations occur on the first day of each whole civil-day interval. */
+  frequencyWithinDay?: true;
   frequencyMax?: number;
   period?: number;
   periodMax?: number;
@@ -353,6 +386,7 @@ export interface HpsgScheduleFeature {
   eventWindow?: { start: EventTiming; end: EventTiming };
   occurrenceCap?: CanonicalOccurrenceCapExpr;
   maxDosePerPeriod?: CanonicalDosePeriodMaximumExpr[];
+  maxDosePerAdministration?: CanonicalScheduleExpr["maxDosePerAdministration"];
 }
 
 export interface HpsgSynsem {
@@ -443,14 +477,19 @@ export function lexicalSign(args: {
   scheduleDefault?: HpsgEvidence["scheduleDefault"];
   scheduleFields?: CanonicalScheduleSemanticField[];
 }): HpsgSign {
-  const tokenIndices = args.tokens
-    .map((token) => token.index)
-    .filter((index) => Number.isFinite(index));
+  const tokenIndices: number[] = [];
+  let start = Infinity;
+  let last = -Infinity;
+  for (const token of args.tokens) {
+    const index = token.index;
+    if (!Number.isFinite(index)) continue;
+    tokenIndices.push(index);
+    if (index < start) start = index;
+    if (index > last) last = index;
+  }
   if (!tokenIndices.length) {
     throw new Error(`Cannot build lexical sign for ${args.rule} without token indices.`);
   }
-  const start = Math.min(...tokenIndices);
-  const end = Math.max(...tokenIndices) + 1;
   const evidence: HpsgEvidence = {
     rule: args.rule,
     tokenIndices,
@@ -471,7 +510,8 @@ export function lexicalSign(args: {
   } else if (schedule) {
     const fields: CanonicalScheduleSemanticField[] = [];
     for (const key of Object.keys(schedule)) {
-      if (key === "attachmentClass" || key === "sourceRanges") continue;
+      if (key === "attachmentClass" || key === "sourceRanges" || key === "openEndedStart" ||
+          key === "relativeAdministrationInterval") continue;
       const field = key as keyof HpsgScheduleFeature;
       // Optional undefined values contribute no feature to the lexical sign.
       if (schedule[field] !== undefined) fields.push(key as CanonicalScheduleSemanticField);
@@ -480,7 +520,7 @@ export function lexicalSign(args: {
   }
   return {
     type: args.type,
-    span: { start, end },
+    span: { start, end: last + 1 },
     tokens: args.tokens,
     synsem: args.synsem,
     fs: signFeatureStructure(args.type, args.synsem),
@@ -511,6 +551,12 @@ export interface BoundarySite extends Range {
   lastTokenIndex: number;
   rightIndex: number;
   kind: BoundaryKind;
+  /** Selected lexical relation; surface remains the authored source. */
+  connectorKind?: CoordinationConnectorKind;
+  /** Typed antecedent complement selected by an explicit alternative marker. */
+  complementCondition?: MedicationCondition;
+  /** The selected antecedent is invariant within its calendar day. */
+  complementDayConstant?: boolean;
   surface: string;
 }
 export interface Evidence {
@@ -526,7 +572,7 @@ export interface Proposal {
   /** Typed boundary license to inherit a following sibling's course duration. */
   inheritFollowingDuration?: boolean;
   /** Typed construction license, never inferred from its display rule id. */
-  semanticLicense?: "dose-continuation" | "target-transition" | "delayed-target" | "event-timing-ellipsis" | "interval-origin";
+  semanticLicense?: "dose-continuation" | "target-transition" | "delayed-target" | "event-timing-ellipsis" | "additive-timing" | "interval-origin" | "withholding-target";
   evidence: Evidence[];
 }
 export interface BoundaryDecision {
@@ -556,6 +602,7 @@ export interface ProbeSummary extends Range {
     coordination: 'conjunction' | 'disjunction' | 'mixed';
   }>;
   clause: CanonicalSigClause;
+  relativeAdministrationInterval?: ParserState["relativeAdministrationInterval"];
 }
 export interface PlannerMetrics {
   lexicalPasses: number;
@@ -596,6 +643,9 @@ export interface BoundaryRelation {
   connectorKind: CoordinationConnectorKind;
   rule: string;
   semanticLicense?: Proposal["semanticLicense"];
+  complementCondition?: MedicationCondition;
+  /** The selected antecedent is invariant within its calendar day. */
+  complementDayConstant?: boolean;
   range: Range;
 }
 

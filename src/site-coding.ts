@@ -10,7 +10,9 @@ import {
   SiteCodeSuggestionsResult
 } from "./types";
 import { objectEntries } from "./utils/object";
-import { BODY_SITE_ATTRIBUTIVE_MODIFIERS, BODY_SITE_BARE_NOMINAL_PREFIXES } from "./hpsg/lexical-classes";
+import { lexInput } from "./lexer/lex";
+import { composeBodySiteNominalModifiers, resolveBodySitePhrase } from "./body-site-grammar";
+import { bodySiteTextWithInheritedLaterality } from "./body-site-target";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
@@ -256,34 +258,42 @@ function pickSiteSelection(
   return undefined;
 }
 
-function preserveInheritedSiteText(internal: ParserState): boolean {
-  const request = internal.siteLookupRequest;
-  const text = normalizeBodySiteKey(request?.text ?? "");
-  const canonical = normalizeBodySiteKey(request?.canonical ?? "");
-  if (!text || !canonical || text === canonical || !text.endsWith(` ${canonical}`)) return false;
-  const prefix = text.slice(0, text.length - canonical.length).trim();
-  const words = prefix.split(/\s+/u).filter(Boolean);
-  return words.length > 0 && words.every((word) =>
-    BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word) || BODY_SITE_BARE_NOMINAL_PREFIXES.has(word)
-  );
-}
-
 function applySiteDefinition(internal: ParserState, definition: BodySiteDefinition): void {
+  const priorSiteText = internal.siteText;
   const coding = definition.coding;
+  const selectedI18n = mergeI18nRecords(definition.i18n, coding?.i18n);
   internal.siteCoding = coding?.code
     ? {
         code: coding.code,
         display: coding.display,
         system: coding.system ?? SNOMED_SYSTEM,
-        i18n: mergeI18nRecords(definition.i18n, coding.i18n)
+        i18n: selectedI18n
       }
     : undefined;
-  if (preserveInheritedSiteText(internal) && internal.siteLookupRequest?.text) {
-    internal.siteText = internal.siteLookupRequest.text;
-  } else if (definition.text) {
-    internal.siteText = definition.text;
+  const selectedText = bodySiteTextWithInheritedLaterality(definition, internal.siteLookupRequest?.canonical);
+  const modifiers = internal.siteLookupRequest?.nominalModifiers;
+  const selectedWords = modifiers?.length && selectedText
+    ? new Set(lexInput(selectedText).map(token => token.canonical ?? token.lower)) : undefined;
+  if (modifiers?.length && internal.siteLookupRequest?.text &&
+      !modifiers.every(modifier => selectedWords?.has(modifier))) {
+    const focusedText = selectedText && composeBodySiteNominalModifiers(
+      selectedText, modifiers.filter(modifier => !selectedWords?.has(modifier))
+    );
+    internal.siteText = focusedText
+      ? resolveBodySitePhrase(focusedText)?.displayText ?? focusedText
+      : internal.siteLookupRequest.text;
+  } else if (selectedText) {
+    internal.siteText = selectedText;
   } else if (internal.siteLookupRequest?.text) {
     internal.siteText = internal.siteLookupRequest.text;
+  }
+  // A selected anatomy replaces the source-derived wording for that nominal.
+  // Its authored modifiers and spatial relation remain with their own owners.
+  if (selectedI18n ||
+      normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
+    // Coded selections carry their wording with the coding; uncoded selections
+    // retain the same complete supplied wording on the site itself.
+    internal.siteI18n = internal.siteCoding ? undefined : selectedI18n;
   }
   if (definition.administrationTargetCount !== undefined) {
     internal.siteAdministrationTargetCount = definition.administrationTargetCount;

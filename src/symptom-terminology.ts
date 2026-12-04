@@ -1,6 +1,7 @@
 import source from "./symptom-terminology.json";
-import { FhirCoding, SymptomDefinition } from "./types";
+import { FhirCoding, SymptomDefinition, PrnReasonLookupRequest, PrnReasonSelection } from "./types";
 import { normalizeLoosePhraseKey } from "./utils/text";
+import { arrayIncludes } from "./utils/array";
 
 interface SymptomSource {
   names: string[];
@@ -130,4 +131,82 @@ export function findSymptomDefinitionByCoding(
 
 export function listSymptomDefinitions(): SymptomDefinition[] {
   return DEFAULT_SYMPTOM_SOURCE.map((symptom) => cloneDefinition(symptom.definition));
+}
+
+/** Shared exact selection keys for grammar ownership and later coding. */
+export function buildCombinedPrnReasonCanonical(
+  request: PrnReasonLookupRequest
+): string | undefined {
+  if (!request.locativeSiteCanonical || !request.headCanonical) {
+    return undefined;
+  }
+  return normalizeSymptomKey(`${request.locativeSiteCanonical} ${request.headCanonical}`);
+}
+
+export function collectPrnReasonLookupCanonicals(request: PrnReasonLookupRequest): string[] {
+  const canonicals: string[] = [];
+  const seen = new Set<string>();
+  const pushCanonical = (value: string | undefined) => {
+    const normalized = normalizeSymptomKey(value ?? "");
+    if (!normalized || seen.has(normalized)) {
+      return;
+    }
+    seen.add(normalized);
+    canonicals.push(normalized);
+  };
+
+  pushCanonical(request.canonical);
+  pushCanonical(buildCombinedPrnReasonCanonical(request));
+  pushCanonical(request.headCanonical);
+
+  return canonicals;
+}
+
+export function matchPrnReasonSelection(
+  selections: PrnReasonSelection | PrnReasonSelection[] | undefined,
+  request: PrnReasonLookupRequest
+): PrnReasonSelection | undefined {
+  if (!selections) {
+    return undefined;
+  }
+  const canonicals = collectPrnReasonLookupCanonicals(request);
+  const normalizedText = normalizeSymptomKey(request.text);
+  const requestRange = request.range;
+  for (const selection of Array.isArray(selections) ? selections : [selections]) {
+    if (!selection) {
+      continue;
+    }
+    let matched = false;
+    if (selection.range) {
+      if (!requestRange) {
+        continue;
+      }
+      if (
+        selection.range.start !== requestRange.start ||
+        selection.range.end !== requestRange.end
+      ) {
+        continue;
+      }
+      matched = true;
+    }
+    if (selection.canonical) {
+      if (!arrayIncludes(canonicals, normalizeSymptomKey(selection.canonical))) {
+        continue;
+      }
+      matched = true;
+    } else if (selection.text) {
+      const normalizedSelection = normalizeSymptomKey(selection.text);
+      if (!arrayIncludes(canonicals, normalizedSelection) && normalizedSelection !== normalizedText) {
+        continue;
+      }
+      matched = true;
+    }
+    if (!selection.range && !selection.canonical && !selection.text) {
+      continue;
+    }
+    if (matched) {
+      return selection;
+    }
+  }
+  return undefined;
 }

@@ -84,7 +84,7 @@
       "role": "manner",
       "display": "thinly",
       "i18n": { "th": "บางๆ" },
-      "aliases": ["thinly", "บางๆ", "บาง ๆ"]
+      "aliases": ["thinly", "thin layer", "a thin layer", "thin film", "a thin film", "thin coat", "a thin coat", "บางๆ", "บาง ๆ"]
     },
     {
       "code": "first-use",
@@ -93,6 +93,13 @@
       "display": "first use",
       "i18n": { "th": "การใช้ครั้งแรก" },
       "aliases": ["first use", "ใช้ครั้งแรก", "การใช้ครั้งแรก"]
+    },
+    {
+      "code": "driving-activity",
+      "role": "activity",
+      "display": "driving",
+      "i18n": { "th": "การขับรถ" },
+      "aliases": ["driving", "การขับรถ"]
     },
     {
       "code": "drinking-activity",
@@ -278,6 +285,7 @@
     },
     {
       "code": "administration-site",
+      "administrationSiteReference": true,
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "administration-site", "display": "sites", "i18n": {"th": "ตำแหน่ง"}},
       "externalCodings": [{"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C77676", "display": "Application Site"}],
       "role": "object",
@@ -447,6 +455,7 @@
     {
       "code": "area",
       "role": "site",
+      "administrationSiteReference": true,
       "display": "the area",
       "i18n": {
         "th": "บริเวณ"
@@ -550,6 +559,7 @@
         "washing",
         "wash"
       ],
+      "verbalAliases": ["wash", "ล้าง"],
       "localeAliases": {
         "th": [
           "การล้าง",
@@ -607,7 +617,10 @@
       "aliases": [
         "swimming",
         "swim"
-      ]
+      ],
+      "localeAliases": {
+        "th": ["ว่ายน้ำ", "การว่ายน้ำ"]
+      }
     },
     {
       "code": "sweating",
@@ -654,7 +667,8 @@
       "aliases": [
         "use",
         "ใช้"
-      ]
+      ],
+      "verbalAliases": ["use", "ใช้"]
     },
     {
       "code": "morning",
@@ -937,6 +951,7 @@
       "i18n": {
         "th": "การทา"
       },
+      "verbalAliases": ["apply", "ทา"],
       "aliases": [
         "application",
         "applying",
