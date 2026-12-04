@@ -31,7 +31,7 @@ import { LexKind, LexToken } from "../token-types";
 import { registerIntlMedicationSurfaceSegmenter } from "../surface-segmenter";
 import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
   ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
-  RANGE_CONNECTORS } from "../../hpsg/lexical-classes";
+  RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
 
 registerIntlMedicationSurfaceSegmenter("th", /[\u0E00-\u0E7F]/u);
 
@@ -1004,7 +1004,7 @@ function foldThaiPostunitFraction(
       !/^\s*$/u.test(input.slice(unit.sourceEnd, fraction.sourceStart))) return false;
   if (following) {
     const next = following.canonical ?? following.lower;
-    if (isClinicalNumericUnit(next)) return false;
+    if (isClinicalNumericUnit(next) || INSTRUCTION_DURATION_UNITS.has(next)) return false;
     if (fraction.sourceEnd === following.sourceStart && following.kind !== LexKind.Separator &&
         !FREQUENCY_ADVERB_UNITS_DATA.has(next) && !TIMING_ABBREVIATIONS[next] && !EVENT_TIMING_TOKENS[next] &&
         !EVERY_INTERVAL_TOKENS_DATA.has(next) && !RANGE_CONNECTORS.has(next) && !ACTION_SEQUENCE_MARKERS.has(next)) {

@@ -123,6 +123,7 @@ import {
   primaryInstructionOwnership,
   sourceTextCoversFrameMeaning
 } from "./instruction-graph-ownership";
+import { resolveCourseLanguage } from "./i18n";
 export { actionMatchAt, parseQuantityArgument, actionFrameHasEmbeddedModal, parseInstructionActions } from "./instruction-action-parser";
 export {
   frameActionDefinition,
@@ -2006,7 +2007,7 @@ function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = 
   // Directional governors keep their relation while the locale owns the weekday label.
   if (arg.role === AdviceArgumentRole.Time && arg.normalized && timeRelation &&
       !relationHasGrammarFeature(timeRelation, "directTimeRealization")) {
-    const weekday = localizedWeekdayArgument(arg.normalized, locale);
+    const weekday = localizedWeekdayArgument(arg.normalized, locale, resolveCourseLanguage(locale).weekdayName);
     if (weekday) return weekday;
   }
   if (arg.role === AdviceArgumentRole.Activity && arg.normalized) {

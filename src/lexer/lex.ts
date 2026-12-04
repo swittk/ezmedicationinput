@@ -623,15 +623,21 @@ function tryNumericSlashToken(
       const token = buildToken(part, [left], input, start, start + part.length, true);
       // Provider output is local to this operand. Read its clock facts only;
       // emitted tokens retain their exact positions in the original source.
-      const quantity = token.kind === LexKind.Number && operand === parts.length - 1 &&
-        hasAdjacentDoseUnit(surfaces, index + 1, input, locale, options);
+      const amountTokens: LexToken[] = [];
+      if (operand === parts.length - 1) pushTextToken(amountTokens, {
+        ...left, original: part, lower: part.toLowerCase(), start, end: start + part.length
+      }, input);
+      const amount = amountTokens[0];
+      const quantity = (amount?.kind === LexKind.Number || amount?.kind === LexKind.NumberRange) &&
+        (Boolean(directDoseUnitAfter({ tokens: amountTokens, options }, 1)) ||
+          hasAdjacentDoseUnit(surfaces, index + 1, input, locale, options));
       const rawClock = quantity ? undefined : parseClockToken(token);
       const clockToken = quantity ? undefined : rawClock ? token : boundedLocaleToken(token, input, locale);
       const clock = rawClock ?? parseClockToken(clockToken);
       if (!quantity && !clock) return undefined;
       if (clock && clockToken?.kind === LexKind.TimeLike) explicitClockCount++;
       else onlyExplicitClocks = false;
-      tokens.push(quantity ? token : { ...token, kind: LexKind.TimeLike });
+      tokens.push(...(quantity ? amountTokens : [{ ...token, kind: LexKind.TimeLike }]));
       start += part.length;
       if (operand < parts.length - 1) {
         tokens.push(buildToken("/", [left], input, start, start + 1, true));

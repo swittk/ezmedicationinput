@@ -52,7 +52,7 @@ export function registerSuggestLocaleAdapter(adapter: SuggestLocaleAdapter): voi
   const stock = adapter.completePrn && [EN_ADAPTER, TH_ADAPTER].find(
     candidate => candidate.completePrn === adapter.completePrn);
   if (stock && (adapter.directPrnCompletion !== stock.directPrnCompletion ||
-      adapter.prnReasonLocale !== stock.prnReasonLocale))
+      adapter.prnReasonLocale !== stock.prnReasonLocale) && !(locale === "th" && stock === TH_ADAPTER))
     adapter = { ...adapter, completePrn: undefined };
   ADAPTERS.set(locale, locale === "en" ? resolveEnglishSuggestAdapter(adapter) : adapter);
 }
@@ -81,6 +81,14 @@ export function completeLocalePrnSuggestions(
   // selected vocabulary. Registered providers own even a declining hook.
   if (!ADAPTERS.has(locale)) adapter = ADAPTERS.get("en")!;
   if (adapter.completePrn) {
+    // The Thai provider owns its mixed-language fallback. A copied stock hook
+    // still honors the caller's legacy vocabulary/recognizer exactly once.
+    if (adapter.completePrn === TH_ADAPTER.completePrn &&
+        (adapter.directPrnCompletion !== TH_ADAPTER.directPrnCompletion ||
+          adapter.prnReasonLocale !== TH_ADAPTER.prnReasonLocale)) {
+      const legacy = adapter.directPrnCompletion(input, reasons(adapter.prnReasonLocale?.(input)), limit);
+      return legacy?.length ? legacy : adapter.completePrn(input, reasons, limit);
+    }
     const result = adapter.completePrn(input, reasons, limit);
     if (result?.length) return result;
     const stock = adapter.completePrn === EN_ADAPTER.completePrn ? EN_ADAPTER

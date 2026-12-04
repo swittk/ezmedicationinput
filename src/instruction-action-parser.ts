@@ -1240,16 +1240,6 @@ function durationArgumentAt(
   input: string,
   offset: number
 ): AdviceArgument | undefined {
-  const compactToken = parts[start];
-  const compact = compactToken ? compactDurationParts(key(compactToken)) : undefined;
-  const compactUnit = compact ? durationUnitFromKey(compact.unitSurface) : undefined;
-  if (compact && compactToken && compactUnit) return {
-    role: AdviceArgumentRole.Duration,
-    text: sourceFor(parts, start, start + 1, input),
-    normalized: `${compact.value} ${compactUnit}`,
-    quantity: { value: compact.value, unit: compactUnit },
-    span: { start: offset + compactToken.sourceStart, end: offset + compactToken.sourceEnd }
-  };
   const following = followingCourseDurationHeaderAt(parts, start);
   if (following && following.tokenEnd > endExclusive) return undefined;
   if (following?.implicitSingle) {
@@ -1271,24 +1261,41 @@ function durationArgumentAt(
   if (durationLead && ACTION_DURATION_LEAD_TOKENS.has(key(durationLead))) {
     cursor += 1;
   }
-  const lead = parts[cursor];
-  if (lead && INSTRUCTION_DURATION_APPROXIMATION_LEADS.has(key(lead))) {
-    cursor += 1;
+  // The shared duration owner retains qualifiers and complete repeated-unit
+  // ranges before any legacy scalar fallback can claim their first endpoint.
+  const measured = clinicalDurationAt({ tokens: parts, limit: endExclusive }, cursor, true);
+  if (measured) {
+    const range = measured.range;
+    const mixedUnits = range && range.low?.unit !== range.high?.unit;
+    const quantity: AdviceArgument["quantity"] = mixedUnits ? undefined : range
+      ? { range: { low: range.low?.value, high: range.high?.value }, unit: measured.unit }
+      : { value: measured.value, unit: measured.unit,
+          ...(measured.comparator ? { comparator: measured.comparator } : {}) };
+    // This advice quantity has one unit. A mixed-unit duration stays complete
+    // source-backed text rather than rewriting either authored endpoint.
+    return {
+      role: AdviceArgumentRole.Duration,
+      text: sourceFor(parts, start, measured.end, input),
+      ...(quantity ? { quantity, normalized: range
+        ? `${range.low?.value}-${range.high?.value} ${measured.unit}`
+        : `${measured.comparator ?? ""}${measured.value} ${measured.unit}` } : {}),
+      span: { start: offset + parts[start].sourceStart, end: offset + parts[measured.end - 1].sourceEnd }
+    };
   }
+  const compactToken = parts[start];
+  const compact = compactToken ? compactDurationParts(key(compactToken)) : undefined;
+  const compactUnit = compact ? durationUnitFromKey(compact.unitSurface) : undefined;
+  if (compact && compactToken && compactUnit) return {
+    role: AdviceArgumentRole.Duration,
+    text: sourceFor(parts, start, start + 1, input),
+    normalized: `${compact.value} ${compactUnit}`,
+    quantity: { value: compact.value, unit: compactUnit },
+    span: { start: offset + compactToken.sourceStart, end: offset + compactToken.sourceEnd }
+  };
+  const lead = parts[cursor];
+  if (lead && INSTRUCTION_DURATION_APPROXIMATION_LEADS.has(key(lead))) cursor += 1;
   const valueToken = parts[cursor];
   if (!valueToken) return undefined;
-  // Qualified durations use the same complete clinical quantity as other
-  // elapsed bounds, so the qualifier stays adjacent to its Time anchor.
-  const valueKey = key(valueToken);
-  const qualified = DOSE_COMPARATOR_PREFIXES.has(valueKey) || /^[~≈<>≥≤]/u.test(valueKey)
-    ? clinicalDurationAt({ tokens: parts, limit: endExclusive }, cursor, true) : undefined;
-  if (qualified?.comparator) return {
-    role: AdviceArgumentRole.Duration,
-    text: sourceFor(parts, start, qualified.end, input),
-    normalized: `${qualified.comparator}${qualified.value} ${qualified.unit}`,
-    quantity: { value: qualified.value, unit: qualified.unit, comparator: qualified.comparator },
-    span: { start: offset + parts[start].sourceStart, end: offset + parts[qualified.end - 1].sourceEnd }
-  };
   const rangeConnector = parts[cursor + 1];
   const rangeHigh = parts[cursor + 2];
   const rangeUnitToken = parts[cursor + 3];
@@ -2737,9 +2744,12 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const durationTailStart = duration?.span
     ? partIndexAfterAbsoluteSourceEnd(c.parts, duration.span.end, c.offset)
     : undefined;
+  const relationInDuration = c.relIndex >= 0 && duration?.span &&
+    duration.span.start < c.offset + c.parts[c.relIndex].sourceStart &&
+    c.offset + c.parts[c.relIndex].sourceEnd < duration.span.end;
   const activityStart = relationHasGrammarFeature(c.relation, "includeDuration") && duration
     ? undefined
-    : c.relIndex >= 0
+    : c.relIndex >= 0 && !relationInDuration
       ? c.relIndex + 1
       : durationTailStart ?? c.argumentStart;
   let activity = activityStart !== undefined && activityStart < c.segmentEnd
@@ -2776,7 +2786,8 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (activity) activity.role = configured?.implicitMatchedRole ?? AdviceArgumentRole.Activity;
     }
   }
-  return { args: parsedArgs(duration, localTime, activity) };
+  const args = parsedArgs(duration, localTime, activity);
+  return relationInDuration ? { args, ownsFrameRelation: true } : { args };
 };
 const PREPOSED_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const action = c.parts[c.actionIndex];

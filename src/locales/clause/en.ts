@@ -29,6 +29,7 @@ import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
 import { scheduleOf, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
+import { injectionSiteConveysRoute } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
   [RouteCode["Oral route"]]: "PO",
@@ -126,19 +127,6 @@ interface RouteGrammar {
 
 const DEFAULT_ROUTE_GRAMMAR: RouteGrammar = { verb: "Use" };
 
-/** A named region is not an injection depth. Only a rendered anatomical
- * compartment under an injection's INTO attachment can convey that route. */
-function injectionSiteConveysRoute(clause: CanonicalSigClause, compartmentCode: string): boolean {
-  const site = clause.site;
-  const text = site?.text ?? site?.coding?.display;
-  if (!text || site?.spatialRelation) return false;
-  const resolved = resolveBodySitePhrase(text);
-  if (resolved?.spatialRelation || resolved?.features.kind !== "nominal" ||
-      resolved.coding?.code !== compartmentCode) return false;
-  const relation = instructionGraphPrimarySiteRelation(clause);
-  if (relation && relation !== AdviceRelation.Into) return false;
-  return !clause.method || resolveMedicationInstructionActionForMethod(clause.method)?.code === "inject";
-}
 
 const ROUTE_GRAMMAR: Partial<Record<RouteCode, RouteGrammar>> = {
   [RouteCode["Oral route"]]: { verb: "Take", routePhrase: "orally" },

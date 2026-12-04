@@ -106,6 +106,7 @@ import {
   type MealTimingGroup,
   type TimingSummaryOptions
 } from "./timing-summary";
+import { injectionSiteConveysRoute } from "./instruction-graph-ownership";
 
 function medicationConditionBody(condition: MedicationCondition, words: CourseLanguage): string {
   switch (condition.kind) {
@@ -815,17 +816,19 @@ const THAI_ROUTE_GRAMMAR: Partial<Record<RouteCode, ThaiRouteGrammar>> = {
   },
   [RouteCode["Subcutaneous route"]]: {
     verb: "ฉีด",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "เข้าใต้ผิวหนัง"),
+    routePhrase: "เข้าใต้ผิวหนัง",
     sitePreposition: "ที่"
   },
   [RouteCode["Intramuscular route"]]: {
     verb: "ฉีด",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "เข้ากล้ามเนื้อ"),
+    routePhrase: ({ hasSite, clause }) => hasSite && injectionSiteConveysRoute(clause, "362876008")
+      ? undefined : "เข้ากล้ามเนื้อ",
     sitePreposition: "ที่"
   },
   [RouteCode["Intravenous route"]]: {
     verb: "ฉีด",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "เข้าหลอดเลือดดำ"),
+    routePhrase: ({ hasSite, clause }) => hasSite && injectionSiteConveysRoute(clause, "181367001")
+      ? undefined : "เข้าหลอดเลือดดำ",
     sitePreposition: "ที่"
   },
   [RouteCode["Per rectum"]]: {

@@ -43,6 +43,7 @@ import {
   TextRange
 } from "./types";
 import { type ActionDefinition, SNOMED_SYSTEM, codingFromSite } from "./instruction-action-parser";
+import { resolveBodySitePhrase } from "./body-site-grammar";
 
 export function frameActionDefinition(
   frame: AdviceFrame,
@@ -403,13 +404,12 @@ function argumentCoveredByCanonicalText(
   }
   const argument = normalizeActionSurface(arg.normalized ?? arg.text);
   if (!argument) return true;
-  const representedTexts = [
-    clause.method?.text ?? "",
-    ...(clause.additionalInstructions ?? []).map((instruction) => instruction.text ?? "")
-  ].map(normalizeActionSurface).filter(Boolean);
-  return representedTexts.some((text) =>
-    text === argument || text.includes(` ${argument}`) || text.startsWith(`${argument} `) || text.endsWith(` ${argument}`)
-  );
+  // A separate instruction can mention the same object without representing
+  // this administration's use of it. Its own method text is the text proof;
+  // selected typed/source-span coverage is handled by the adjacent owners.
+  const text = normalizeActionSurface(clause.method?.text ?? "");
+  return text === argument || text.includes(` ${argument}`) ||
+    text.startsWith(`${argument} `) || text.endsWith(` ${argument}`);
 }
 
 export function argumentEventTiming(arg: AdviceArgument): EventTiming | undefined {
@@ -947,4 +947,18 @@ export function sourceTextCoversFrameMeaning(frame: AdviceFrame): boolean {
     if (!surface) return true;
     return source.includes(surface) || surface.includes(source);
   });
+}
+
+/** A named region is not an injection depth. Only a rendered anatomical
+ * compartment under an injection's INTO attachment can convey that route. */
+export function injectionSiteConveysRoute(clause: CanonicalSigClause, compartmentCode: string): boolean {
+  const site = clause.site;
+  const text = site?.text ?? site?.coding?.display;
+  if (!text || site?.spatialRelation) return false;
+  const resolved = resolveBodySitePhrase(text);
+  if (resolved?.spatialRelation || resolved?.features.kind !== "nominal" ||
+      resolved.coding?.code !== compartmentCode) return false;
+  const relation = instructionGraphPrimarySiteRelation(clause);
+  if (relation && relation !== AdviceRelation.Into) return false;
+  return !clause.method || resolveMedicationInstructionActionForMethod(clause.method)?.code === "inject";
 }

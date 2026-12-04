@@ -1023,6 +1023,7 @@ export function prnEndsBeforeMaximum(context: HpsgClauseContext, start: number, 
     const requests = sign.synsem.valence.prn?.lookupRequests;
     return Boolean(requests?.length && requests.every(request =>
       isKnownPrnReasonText(context, request.text) ||
+      request.canonical && isKnownPrnReasonText(context, request.canonical) ||
       request.headCanonical && request.locativeSiteCoding?.code && isKnownPrnReasonText(context, request.headCanonical)) &&
       sign.tokens[sign.tokens.length - 1].sourceEnd <= maximumStart);
   });

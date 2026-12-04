@@ -547,23 +547,26 @@ function mixArgumentContent(c: InstructionActionRealizationInput) {
     coextensiveAmount, primaryAmount, substanceAmount };
 }
 
-const WEEKDAY_ARGUMENTS = new Map<string, Record<string, string>>();
+const WEEKDAY_ARGUMENTS = new Map<string, { day: string; labels: Record<string, string> }>();
 const RECURRING_ENGLISH_WEEKDAYS = new Set<string>();
 for (const entry of lexicalClasses.calendarWeekdayLexemes) {
-  const labels = { en: ENGLISH_DAY_NAMES[entry.day], th: THAI_DAY_NAMES[entry.day] };
-  for (const form of entry.en) WEEKDAY_ARGUMENTS.set(form, labels);
+  const weekday = { day: entry.day, labels: { en: ENGLISH_DAY_NAMES[entry.day], th: THAI_DAY_NAMES[entry.day] } };
+  for (const form of entry.en) WEEKDAY_ARGUMENTS.set(form, weekday);
   for (const form of entry.recurringEn) RECURRING_ENGLISH_WEEKDAYS.add(form);
   // Contextual short Thai aliases remain the calendar parser's responsibility.
   for (const form of entry.th) {
-    WEEKDAY_ARGUMENTS.set(form, labels);
-    WEEKDAY_ARGUMENTS.set(lexicalClasses.calendarWeekdayPrefix + form, labels);
+    WEEKDAY_ARGUMENTS.set(form, weekday);
+    WEEKDAY_ARGUMENTS.set(lexicalClasses.calendarWeekdayPrefix + form, weekday);
   }
 }
 
 /** Realize an already selected weekday Time through the existing locale labels. */
-export function localizedWeekdayArgument(value: string, locale: string | undefined): string | undefined {
-  const labels = WEEKDAY_ARGUMENTS.get(value.trim().toLowerCase());
-  return localizedValue(labels, locale) ?? localizedValue(labels, "en");
+export function localizedWeekdayArgument(
+  value: string, locale: string | undefined, weekdayName?: (day: string) => string
+): string | undefined {
+  const weekday = WEEKDAY_ARGUMENTS.get(value.trim().toLowerCase());
+  if (!weekday) return undefined;
+  return weekdayName?.(weekday.day) ?? localizedValue(weekday.labels, locale) ?? localizedValue(weekday.labels, "en");
 }
 
 /** Existing stock concept and clock meanings supplement each stock adapter's wording. */
