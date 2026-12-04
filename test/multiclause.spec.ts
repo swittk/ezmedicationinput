@@ -4829,7 +4829,8 @@ describe("round34 typed recurrence and locale previews", () => {
   it.each([
     [{ period: 8, periodUnit: FhirPeriodUnit.Hour }, false, "8 hours"],
     [{ period: 6, periodUnit: FhirPeriodUnit.Hour }, true, "6 hours"],
-    [{ period: 6, periodMax: 8, periodUnit: FhirPeriodUnit.Hour }, false, "6–8 hours"],
+    // The compatible authored code remains visible beside the complete range and offset.
+    [{ period: 6, periodMax: 8, periodUnit: FhirPeriodUnit.Hour }, true, "6–8 hours"],
     [{ period: 6, periodUnit: FhirPeriodUnit.Day }, false, "6 days"],
     [{ frequency: 1, period: 6, periodUnit: FhirPeriodUnit.Hour }, false, "6 hours"]
   ] as const)("checks a timing code against its original offset period (%j)", (repeat, keepCode, period) => {

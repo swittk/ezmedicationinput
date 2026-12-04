@@ -7527,7 +7527,9 @@ describe("review89 shared weight denominator classification", () => {
       const amount = (ranged ? family.low + "-" + family.high : String(family.low)) + " " + family.unit;
       return { ...family, ranged, source: head === "infuse" ? "Infuse " + amount : head === "at"
         ? "at " + amount : head === "iv" ? amount + " IV" : amount,
-        rate: family.periodUnit !== "d" || head !== "bare", periodTotal: head === "bare" };
+        // IV supplies a route; a daily weight denominator remains a total unless an explicit rate head owns it.
+        rate: family.periodUnit !== "d" || head === "infuse" || head === "at",
+        periodTotal: head === "bare" || family.periodUnit === "d" && head === "iv" };
     })
   ));
   it.each(cases)("keeps scalar and range denominator ownership for $source", fixture => {
