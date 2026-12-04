@@ -2293,6 +2293,7 @@
     "you"
   ],
   "actionDirectivePrefixes": [
+    {"parts":["อาจ"],"modality":"may","force":"warning","requiresDirectiveBoundary":true},
     {"parts":["no"],"polarity":"negate","complement":"activity","requiresDirectiveBoundary":true},
     { "parts": ["not"], "polarity": "negate", "requiresCoordination": true },
     { "parts": ["ไม่"], "polarity": "negate", "requiresCoordination": true },

@@ -374,7 +374,7 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
  * A supplied elapsed prefix retains the valence's existing For wording;
  * other explicit governors always use their registered duration wording. */
 export function realizeDurationArgument(
-  input: Pick<InstructionActionRealizationInput, "frame" | "locale" | "duration">,
+  input: Pick<InstructionActionRealizationInput, "frame" | "locale" | "duration" | "realizerConfig">,
   elapsedPrefix?: string
 ): string | undefined {
   if (!input.duration) return undefined;
@@ -383,6 +383,8 @@ export function realizeDurationArgument(
     return joinLocalizedTokens(input.locale, [
       localizeAdviceRelation(relation, input.locale, "duration") ?? relation, input.duration
     ]);
+  if (elapsedPrefix === undefined && input.realizerConfig)
+    elapsedPrefix = medicationInstructionActionLocaleRealizerConfig(input.realizerConfig, input.locale)?.proceduralDurationPrefix;
   if (elapsedPrefix === undefined) {
     const profile = localeRealizationProfile(input.locale);
     elapsedPrefix = profile.durationPrefix ? profile.durationPrefix + profile.tokenSeparator : "";

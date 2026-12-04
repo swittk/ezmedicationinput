@@ -911,10 +911,32 @@ function coordinatedTypedArgumentFromParts(
     }
   }
   if (members.length < 2) return undefined;
+  // A final homogeneous coordinator licenses the preceding list of complete
+  // registered substances. Preserve a known multiword noun as one daughter.
+  const finalConnector = coordinationConnectorKind(members[members.length - 1].connector);
+  if ((finalConnector === "conjunction" || finalConnector === "disjunction") &&
+      members.every((member, index) => index === 0 || member.connector === "," ||
+        coordinationConnectorKind(member.connector) === finalConnector)) {
+    for (let index = 0; index < members.length; index++) {
+      const member = members[index];
+      if (member.end - member.start < 2 || member.end - member.start > 8 ||
+          resolveMedicationInstructionConcept(parts.slice(member.start, member.end).map(key).join(" "), options)) continue;
+      const nouns = parts.slice(member.start, member.end);
+      if (!nouns.every((noun, offset) =>
+          resolveMedicationInstructionConcept(key(noun), options)?.role === AdviceArgumentRole.Substance &&
+          (!offset || nouns[offset - 1].sourceEnd === noun.sourceStart ||
+            /^\s+$/u.test(input.slice(nouns[offset - 1].sourceEnd, noun.sourceStart))))) continue;
+      const daughters = nouns.map((_, offset) => ({ start: member.start + offset,
+        end: member.start + offset + 1, connector: offset ? "," : member.connector }));
+      members.splice(index, 1, ...daughters);
+      index += daughters.length - 1;
+    }
+  }
   const daughters = members.map((member) => {
     const text = trimSemanticText(sourceFor(parts, member.start, member.end, input));
     const canonical = parts.slice(member.start, member.end).map(key).join(" ");
-    return internalArgument(canonical, text, options) ?? codingFromSite(text, options);
+    return internalArgument(canonical, text, options) ?? codingFromSite(text, options) ??
+      resolveAdviceNominalArgument(canonical, text);
   });
   const first = daughters[0];
   if (!first?.role || [
@@ -941,11 +963,22 @@ function coordinatedTypedArgumentFromParts(
     }
   );
   const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
+  const codedNominals = first.role === AdviceArgumentRole.Object &&
+    daughters.every(daughter => daughter?.coding?.code && daughter.conceptId === daughter.coding.code) ||
+    first.role === AdviceArgumentRole.Substance &&
+    daughters.every(daughter => daughter?.coding?.code && daughter.coding.system === SNOMED_SYSTEM);
+  const components: AdviceArgument["components"] = codedNominals ? [] : undefined;
+  if (components) for (let index = 0; index < daughters.length; index++) {
+    if (index) components.push({ role: "qualifier", text: members[index].connector });
+    const daughter = daughters[index]!;
+    components.push({ role: "head", text: daughter.normalized ?? daughter.text, coding: daughter.coding });
+  }
   return {
     role: first.role,
     text,
     normalized: i18n?.en ?? text.toLowerCase(),
-    i18n
+    i18n,
+    ...(components ? { components } : {})
   };
 }
 
@@ -1885,7 +1918,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const fallbackRole = relationHasGrammarFeature(relation, "activityFallback")
       ? AdviceArgumentRole.Activity : undefined;
     const complement = relationDuration ??
-      (fallbackRole === AdviceArgumentRole.Activity
+      (relationHasSemanticClass(relation, "temporal")
         ? knownTemporalActivity(parts, relIndex + 1, relationTargetEnd, input, options) : undefined) ??
       argumentFromParts(parts, relIndex + 1, relationTargetEnd, input, fallbackRole, options);
     // Complete registered sites retain priority. Only an unresolved locative
@@ -2087,7 +2120,14 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
 };
 const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relIndex, duration } = c;
-  const durationIndex = duration?.span ? partIndexForAbsoluteSourceStart(parts, duration.span.start, offset) : undefined;
+  let durationIndex = duration?.span ? partIndexForAbsoluteSourceStart(parts, duration.span.start, offset) : undefined;
+  if (duration?.span && durationIndex !== undefined && durationIndex > argumentStart &&
+      (c.definition.argumentParserConfig?.durationArgumentIntroducers?.indexOf(key(parts[durationIndex - 1])) ?? -1) >= 0) {
+    durationIndex--;
+    duration.text = sourceFor(parts, durationIndex,
+      partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) ?? segmentEnd, input);
+    duration.span = { ...duration.span, start: offset + parts[durationIndex].sourceStart };
+  }
   let objectEnd = durationIndex !== undefined ? durationIndex : segmentEnd;
   if (relIndex >= argumentStart && relIndex < objectEnd) objectEnd = relIndex;
   // Temporal relation daughters belong to the same action. When an opaque
@@ -2412,7 +2452,10 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (times) for (const time of times) pushArgument(args, time);
       else {
         const nominal = argumentFromParts(parts, relIndex + 1, materialEnd, input, undefined, options);
-        const role = nominal?.conceptId ? nominal.role : AdviceArgumentRole.Material;
+        // This valence selects a medium. New substance coding enriches that
+        // Material without replacing its role; registered instruments stay typed.
+        const role = nominal?.conceptId && nominal.role !== AdviceArgumentRole.Substance
+          ? nominal.role : AdviceArgumentRole.Material;
         const companion = quantifiedEntityArgument(
           parts, relIndex + 1, materialEnd, input, offset, role, options);
         if (companion) companion.relation = c.relation;
@@ -3570,7 +3613,15 @@ function actionCandidateBelongsToCurrentFrame(
         }
       }
     }
-    if (relationOwnsComplement && previousNominal === nominal.role) return true;
+    // A candidate selecting its own registered object is an action, not the
+    // bare noun member licensed above (e.g. a drink versus drink alcohol).
+    const followingObject = candidateDefinition?.acceptsAmount
+      ? resolveMedicationInstructionConcept(next, options) : undefined;
+    const hasObject = followingObject && [
+      AdviceArgumentRole.Object, AdviceArgumentRole.Substance, AdviceArgumentRole.Material,
+      AdviceArgumentRole.Theme, AdviceArgumentRole.Site, AdviceArgumentRole.Container
+    ].indexOf(followingObject.role) >= 0;
+    if (relationOwnsComplement && previousNominal === nominal.role && !hasObject) return true;
   }
 
   for (const license of current.continuationLicenses ?? []) {

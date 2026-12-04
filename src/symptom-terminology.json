@@ -2384,6 +2384,28 @@
           "th": "มีเลือดออกทางช่องคลอด"
         }
       }
+    },
+    {
+      "names": [
+        "black feces",
+        "black stools",
+        "black stool"
+      ],
+      "definition": {
+        "coding": {
+          "system": "http://snomed.info/sct",
+          "code": "267055007",
+          "display": "Black feces"
+        },
+        "text": "Black stools",
+        "aliases": [
+          "อุจจาระดำ",
+          "อุจจาระสีดำ"
+        ],
+        "i18n": {
+          "th": "อุจจาระดำ"
+        }
+      }
     }
   ]
 }

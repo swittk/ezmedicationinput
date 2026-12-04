@@ -1473,6 +1473,222 @@
         "condoms",
         "ถุงยางอนามัย"
       ]
+    },
+    {
+      "code": "tampon",
+      "role": "object",
+      "display": "tampon",
+      "i18n": {
+        "th": "ผ้าอนามัยแบบสอด"
+      },
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "79287008",
+        "display": "Tampon, device (physical object)"
+      },
+      "aliases": [
+        "tampon",
+        "tampons",
+        "ผ้าอนามัยแบบสอด",
+        "ผ้าอนามัยชนิดสอด"
+      ]
+    },
+    {
+      "code": "drug-course-completed",
+      "role": "activity",
+      "display": "completing the course of medication",
+      "i18n": {
+        "th": "ใช้ยาครบ"
+      },
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "182834008",
+        "display": "Drug course completed"
+      },
+      "aliases": [
+        "completing the course of medication",
+        "completing the medication course",
+        "the medication course is completed",
+        "the drug course is completed",
+        "completion of the medication course",
+        "ใช้ยาครบ",
+        "ใช้ยาครบคอร์ส",
+        "รับประทานยาครบ",
+        "กินยาครบ",
+        "เหน็บยาครบ"
+      ]
+    },
+    {
+      "code": "treatment-completed",
+      "role": "activity",
+      "display": "completing treatment",
+      "i18n": {
+        "th": "รักษาครบ"
+      },
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "182992009",
+        "display": "Treatment completed"
+      },
+      "aliases": [
+        "completing treatment",
+        "completion of treatment",
+        "treatment is completed",
+        "รักษาครบ",
+        "รักษาครบแล้ว"
+      ]
+    },
+    {
+      "code": "treatment-course-activity",
+      "role": "activity",
+      "display": "treatment",
+      "i18n": {
+        "th": "การรักษา"
+      },
+      "aliases": [
+        "treatment",
+        "the treatment",
+        "การรักษา"
+      ]
+    },
+    {
+      "code": "milk",
+      "role": "substance",
+      "display": "milk",
+      "i18n": {
+        "th": "นม"
+      },
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "70813002",
+        "display": "Milk"
+      },
+      "aliases": [
+        "milk",
+        "นม"
+      ]
+    },
+    {
+      "code": "tea",
+      "role": "substance",
+      "display": "tea",
+      "i18n": {
+        "th": "ชา"
+      },
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "16313001",
+        "display": "Tea"
+      },
+      "aliases": [
+        "tea",
+        "ชา"
+      ]
+    },
+    {
+      "code": "coffee",
+      "role": "substance",
+      "display": "coffee",
+      "i18n": {
+        "th": "กาแฟ"
+      },
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "29263009",
+        "display": "Coffee"
+      },
+      "aliases": [
+        "coffee",
+        "กาแฟ"
+      ]
+    },
+    {
+      "code": "calcium-supplement",
+      "role": "substance",
+      "display": "calcium supplements",
+      "i18n": {
+        "th": "ยาแคลเซียม"
+      },
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "438581000124107",
+        "display": "Calcium supplement"
+      },
+      "aliases": [
+        "calcium supplement",
+        "calcium supplements",
+        "ยาแคลเซียม",
+        "แคลเซียมเสริม"
+      ]
+    },
+    {
+      "code": "stomach-irritation",
+      "role": "condition",
+      "display": "stomach irritation",
+      "i18n": {
+        "th": "ระคายเคืองกระเพาะอาหาร"
+      },
+      "aliases": [
+        "stomach irritation",
+        "gastric irritation",
+        "ระคายเคืองกระเพาะอาหาร",
+        "ระคายเคืองกระเพาะ"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "irritation",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "257553007",
+            "display": "Irritation"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "stomach",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "69695003",
+            "display": "Stomach structure"
+          }
+        }
+      ]
+    },
+    {
+      "code": "perineal-wound-site",
+      "role": "site",
+      "display": "perineal wound",
+      "i18n": {
+        "en": "the perineal wound",
+        "th": "แผลฝีเย็บ"
+      },
+      "aliases": [
+        "perineal wound",
+        "wound of perineum",
+        "แผลฝีเย็บ",
+        "บริเวณแผลฝีเย็บ"
+      ],
+      "components": [
+        {
+          "role": "head",
+          "text": "wound",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "416462003",
+            "display": "Wound (disorder)"
+          }
+        },
+        {
+          "role": "qualifier",
+          "text": "perineum",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "243990009",
+            "display": "Entire perineum"
+          }
+        }
+      ]
     }
   ]
 }

@@ -1553,6 +1553,8 @@ export interface MedicationInstructionActionLocaleRealizerConfig {
   routePhrases?: Record<string, string>;
   /** Prefix for the duration of each administration occurrence. */
   administrationDurationPrefix?: string;
+  /** Locale wording for a selected procedural duration. */
+  proceduralDurationPrefix?: string;
 }
 
 export interface MedicationInstructionActionRealizerConfig {
@@ -1600,6 +1602,8 @@ export interface MedicationInstructionActionDefinition {
      * The selected-dose form requires an explicit medication object or a typed dose-slot target;
      * it never treats a bare avoidance verb, food object, or negation as withholding. */
     medicationConditionEffect?: "withhold" | "withhold-selected-dose";
+    /** Registered lexical governors of a local procedural duration. */
+    durationArgumentIntroducers?: string[];
     primaryConcepts?: string[];
     secondaryConcepts?: string[];
     implicitMatchedConcept?: string;
@@ -1665,6 +1669,8 @@ export interface MedicationInstructionConceptDefinition {
   localInstructionObject?: true;
   code: string;
   role: AdviceArgumentRole;
+  /** A registered object refers to an administration already selected by the instruction. */
+  localAdministrationReference?: true;
   /** The registered activity can itself close an instruction predicate. */
   conditionEvent?: true;
   /** A complete unqualified nominal refers to the administration's selected site. */

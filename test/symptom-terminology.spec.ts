@@ -37,14 +37,14 @@ const EXPANDED_SYMPTOMS = [
 ] as const;
 
 describe("shared symptom terminology", () => {
-  it("publishes 100 unique coded default symptoms", () => {
+  it("publishes 101 unique coded default symptoms", () => {
     const definitions = listSymptomDefinitions();
     const codes = definitions
       .map((definition) => definition.coding?.code)
       .filter((code): code is string => Boolean(code));
-    expect(definitions).toHaveLength(100);
-    expect(codes).toHaveLength(100);
-    expect(new Set(codes).size).toBe(100);
+    expect(definitions).toHaveLength(101);
+    expect(codes).toHaveLength(101);
+    expect(new Set(codes).size).toBe(101);
   });
 
   it("has no normalized surface collisions across different symptom concepts", () => {
