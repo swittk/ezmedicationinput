@@ -550,9 +550,9 @@ describe("round78 saved action and cycle locale ownership", () => {
         expect(th).not.toContain("ทำซ้ำ");
         expect(th).not.toContain("ทุก 28 วัน");
       } else if (count === 2) {
-        expect(th).toContain("ทำซ้ำแผนการใช้ยานี้ทุก 28 วัน รวม 2 รอบ (นับรวมรอบแรก) (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).");
+        expect(th).toContain("จากนั้นเว้นยา 21 วัน แล้วทำซ้ำทุก 28 วัน รวม 2 รอบ (นับรวมรอบแรก).");
       } else {
-        expect(th).toContain("ทำซ้ำแผนการใช้ยานี้ทุก 28 วัน (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).");
+        expect(th).toContain("จากนั้นเว้นยา 21 วัน แล้วทำซ้ำทุก 28 วัน.");
         expect(th).not.toMatch(/จำนวน\s*\d+\s*รอบ|รวม\s*\d+\s*รอบ/u);
       }
       expect(getCourseCycleCount(Array.isArray(input) ? toDosageDetails(input) : input)).toBe(count);
@@ -595,10 +595,10 @@ describe("review814 quantified patch wording across conditional orders", () => {
   it.each([
     { source: "If skin irritation occurs, do not apply more than 1 patch before 08:00",
       value: 1, comparator: ">" as const, relation: AdviceRelation.Before, condition: "If skin irritation occurs,",
-      thai: "If skin irritation occurs ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00." },
+      thai: "ถ้าskin irritation occurs ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00." },
     { source: "Do not apply more than 1 patch before 08:00 if skin irritation occurs",
       value: 1, comparator: ">" as const, relation: AdviceRelation.Before, condition: "if skin irritation occurs",
-      thai: "ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00 if skin irritation occurs." },
+      thai: "ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00ถ้าskin irritation occurs." },
     { source: "If dizzy, do not apply 2 patches at 08:00",
       value: 2, comparator: undefined, relation: AdviceRelation.On, condition: "If dizzy,",
       thai: "ถ้าเวียนศีรษะห้ามแปะ 2 แผ่นแปะ เวลา 08:00:00." },

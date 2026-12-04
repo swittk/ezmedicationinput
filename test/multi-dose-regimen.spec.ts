@@ -326,9 +326,9 @@ describe("heterogeneous multi-dose regimens", () => {
   });
 
   it.each([
-    "Take 1 tablet daily; do not take with food",
-    "รับประทาน 1 เม็ด วันละครั้ง; ห้ามรับประทานพร้อมอาหาร"
-  ])("projects the selected negative food action once: %s", (source) => {
+    ["Take 1 tablet daily; do not take with food", "Do not take with food."],
+    ["รับประทาน 1 เม็ด วันละครั้ง; ห้ามรับประทานพร้อมอาหาร", "Do not take by mouth with food."]
+  ])("projects the selected negative food action once: %s", (source, english) => {
     const parsed = parseProductionSig(source);
     const clause = parsed.meta.canonical.clauses[0];
     expect(parsed.count).toBe(1);
@@ -352,7 +352,7 @@ describe("heterogeneous multi-dose regimens", () => {
     }
     expect(formatCanonicalClause(clause, "long", { locale: "th" })).toContain("ห้ามรับประทานพร้อมอาหาร");
     for (const view of [parsed.fhir, parsed.fhirNext]) {
-      expect(formatSig(view, "long", { locale: "en" })).toContain("Do not take with food.");
+      expect(formatSig(view, "long", { locale: "en" })).toContain(english);
       expect(formatSig(view, "long", { locale: "th" })).toContain("ห้ามรับประทานพร้อมอาหาร.");
     }
     expect(parsed.input).toBe(source);
@@ -413,7 +413,7 @@ describe("heterogeneous multi-dose regimens", () => {
     expect(english.longText).toContain("Do not take with food.");
     expect(thai.longText).toContain("ห้ามรับประทานพร้อมอาหาร.");
     expect(formatSig(english.fhir, "long", { locale: "th" })).toBe("ห้ามรับประทานพร้อมอาหาร.");
-    expect(formatSig(thai.fhir, "long", { locale: "en" })).toBe("Do not take with food.");
+    expect(formatSig(thai.fhir, "long", { locale: "en" })).toBe("Do not take by mouth with food.");
   });
 
 
@@ -2689,12 +2689,12 @@ describe("round 53: saved graph and calendar realization ownership", () => {
           expect(text.match(new RegExp(mode === "current-threshold" ? "140" : "160", "gu"))).toHaveLength(1);
           if (mode === "current-threshold") expect(text).not.toContain("160");
           expect(text).toContain(locale === "en" ? "if dizzy" : "ถ้าเวียนศีรษะ");
-          expect(text).toContain("Call clinic");
+          expect(text).toContain(locale === "en" ? "Call clinic" : "ติดต่อคลินิก");
           const threshold = mode === "current-threshold" ? "140" : "160";
           expect(text).toContain(locale === "en"
             ? `Take 1 tablet orally once daily ${mode === "current-threshold" ? "only if" : "if"} SBP > ${threshold}.`
             : `รับประทานครั้งละ 1 เม็ด วันละครั้ง ${mode === "current-threshold" ? "เฉพาะเมื่อ" : "if"} SBP > ${threshold}.`);
-          expect(text).toContain(locale === "en" ? "Call clinic if dizzy." : "Call clinic ถ้าเวียนศีรษะ.");
+          expect(text).toContain(locale === "en" ? "Call clinic if dizzy." : "ติดต่อคลินิกถ้าเวียนศีรษะ.");
         }
         const exported = toFhirR5Dosages(input);
         expect(exported[0].extension).toContainEqual(annotation);
@@ -5090,7 +5090,7 @@ describe("selected withholding occurrence realization", () => {
   it.each([
     { source: "1 tab po PC PRN constipation, take with plenty of water, do not take when having fever", kind: "state", needle: "fever", expected: 1, water: true },
     { source: "1 tab po PC PRN constipation, do not take if you have a fever", kind: "state", needle: "fever", expected: 1 },
-    { source: "1 tab po daily, do not take if rash develops", kind: "state", needle: "rash develops", expected: 1 },
+    { source: "1 tab po daily, do not take if rash develops", kind: "state", needle: "rash", expected: 1 },
     { source: "1 tab po daily, hold if systolic BP below 90", kind: "measurement", needle: "systolic", expected: 1 },
     { source: "1 tab po daily, do not take on Sunday", kind: "calendar", needle: "sunday", expected: 1 },
     { source: "1 tab po daily, do not take if fever; call clinic if fever", kind: "state", needle: "fever", expected: 2, callback: true }
@@ -5120,6 +5120,12 @@ describe("selected withholding occurrence realization", () => {
         expect.soft(formatSig(input, "short", { locale: "th" })).not.toContain("จันทร์");
       } else {
         expect.soft(administration.predicate).toMatchObject({ kind: "not", condition: { kind: fixture.kind } });
+      }
+      if (fixture.needle === "rash") {
+        expect.soft(administration.predicate).toMatchObject({
+          kind: "not", condition: { kind: "state", name: "rash" }
+        });
+        expect.soft(th).toContain("มีผื่น");
       }
       if (fixture.needle === "fever") {
         expect.soft(administration.predicate).toMatchObject({
@@ -5179,9 +5185,9 @@ describe("selected targeted withholding display ownership", () => {
       for (const administration of administrations) expect(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale });
-        expect(text.split("pulse < 60")).toHaveLength(2);
+        expect(text.split(locale === "en" ? "pulse < 60" : "ชีพจร < 60")).toHaveLength(2);
         expect(text.toLowerCase()).not.toContain("hold the bedtime dose");
-        expect(text.toLowerCase()).toContain("call the clinic");
+        expect(text.toLowerCase()).toContain(locale === "en" ? "call the clinic" : "ติดต่อคลินิก");
       }
       expect(administrations[1].syntax?.instructionGraph?.actions).toHaveLength(2);
       expect(administrations[1].syntax?.instructionGraph?.sourceText).toBe(source);

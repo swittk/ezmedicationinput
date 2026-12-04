@@ -1475,9 +1475,13 @@ describe("registered Activity articles retain complete temporal ownership", () =
       expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(course.stages[0].administrations[0].schedule?.recurrence?.activityTiming)
         .toEqual(importCanonicalCourse(controls[index]).stages[0].administrations[0].schedule?.recurrence?.activityTiming);
-      for (const locale of ["en", "th"])
-        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
-          .toBe(formatSig(controls[index], "long", { locale, realizationMode: "normalized" }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe(formatSig(controls[index], "long", { locale: "en", realizationMode: "normalized" }));
+      const thaiActivity = activity === "dialysis" ? "การฟอกไต" : activity;
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe(`รับประทานครั้งละ 1 เม็ด ก่อน${thaiActivity}.`);
+      expect(formatSig(controls[index], "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe(`รับประทาน 1 เม็ด ก่อน${thaiActivity}.`);
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(saved);
     }

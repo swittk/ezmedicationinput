@@ -160,7 +160,7 @@ describe("OPD clinician dogfood grammar", () => {
     const chew = parsed.meta.canonical.clauses[0].instructionGraph?.actions
       .find(action => action.predicate.lemma === "chew");
     expect(chew?.relation).toBeUndefined();
-    expect(parsed.longText).toMatch(/Chew 1 tablet.*Swallow 2 tablets/);
+    expect(parsed.longText).toMatch(/Chew 1 tablet.*Then swallow 2 tablets/);
   });
 
   it.each([

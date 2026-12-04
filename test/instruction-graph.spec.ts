@@ -3839,7 +3839,7 @@ it("round32: later-stage saved R5 rows retain their own source clock ownership",
     expect(whole).toMatch(/(?:^|[^0-9:])0?8:00(?::00)?(?![0-9:])/u);
     expect(whole).not.toMatch(/(?:^|[^0-9:])0?9:00(?::00)?(?![0-9:])/u);
     expect(whole).toContain(locale === "en" ? "3 tablets" : "3 เม็ด");
-    const stages = whole.split(locale === "en" ? ". then " : ". จากนั้น ");
+    const stages = whole.split(locale === "en" ? ". Then: " : ". จากนั้น");
     expect(stages).toHaveLength(2);
     const [firstStage, secondStage] = stages;
     expect(firstStage).toMatch(locale === "en" ? /1 tablet[^.]*8:00 am/u : /1 เม็ด[^.]*08:00/u);

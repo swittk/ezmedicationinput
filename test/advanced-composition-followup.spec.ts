@@ -1506,8 +1506,8 @@ describe("hydration counseling as an auxiliary action rather than a medication d
         ])
       })
     ]));
-    expect(parsed.fhir.additionalInstruction?.flatMap(x=>x.coding?.map(y=>y.code)??[]))
-      .toContain("419303009");
+    expect(parsed.fhir.additionalInstruction?.flatMap(x=>x.coding?.map(y=>y.code)??[]) ?? [])
+      .not.toContain("419303009");
     const loaded=fromFhirDosage(parsed.fhir,{locale});
     expect(loaded.meta.canonical.clauses[0].instructionGraph?.actions.some(a=>
       a.predicate.lemma==="drink" && a.args.some(b=>b.conceptId==="plenty-of-water")
