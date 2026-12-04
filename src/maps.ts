@@ -312,11 +312,13 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     },
     {
       names: ["both eyes", "bilateral eyes", "each eye", "ตาทั้งสองข้าง", "ตาสองข้าง", "สองตา",
-        "ตา 2 ข้าง", "ตา2ข้าง", "ตา สอง ข้าง", "ตา ๒ ข้าง", "ตา๒ข้าง"],
+        "ตา 2 ข้าง", "ตา2ข้าง", "ตา สอง ข้าง", "ตา ๒ ข้าง", "ตา๒ข้าง", "ตาข้างละ"],
       definition: {
         coding: { code: "40638003", display: "Structure of both eyes" },
         text: "both eyes",
         administrationTargetCount: 2,
+        perTargetText: "each eye",
+        perTargetI18n: { th: "ตาข้างละ" },
         i18n: { th: "ตาทั้งสองข้าง" },
         routeHint: RouteCode["Ophthalmic route"]
       }
@@ -337,12 +339,15 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         "each ear",
         "inside ears",
         "หูทั้งสองข้าง",
-        "หูสองข้าง"
+        "หูสองข้าง",
+        "หูข้างละ"
       ],
       definition: {
         coding: { code: "34338003", display: "Both ears" },
         text: "both ears",
         administrationTargetCount: 2,
+        perTargetText: "each ear",
+        perTargetI18n: { th: "หูข้างละ" },
         routeHint: RouteCode["Otic route"]
       }
     },
@@ -621,7 +626,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "368149001", display: "Right elbow" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both elbows", "bilateral elbows", "ข้อศอกทั้งสองข้าง"],
+      names: ["both elbows", "bilateral elbows", "each of the elbows", "each of elbows", "ข้อศอกทั้งสองข้าง", "ข้อศอกข้างละ"],
       definition: {
         coding: {
           system: SNOMED_SYSTEM,
@@ -631,6 +636,8 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
           display: "Both elbows"
         },
         text: "both elbows",
+        perTargetText: "each of the elbows",
+        perTargetI18n: { th: "ข้อศอกข้างละ" },
         i18n: { th: "ข้อศอกทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
       }
@@ -739,8 +746,14 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "6757004", display: "Right knee" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both knees", "bilateral knees"],
-      definition: { coding: { code: "36701003", display: "Both knees" }, routeHint: RouteCode["Topical route"] }
+      names: ["both knees", "bilateral knees", "each of the knees", "each of knees", "เข่าข้างละ"],
+      definition: {
+        coding: { code: "36701003", display: "Both knees" },
+        text: "both knees",
+        perTargetText: "each of the knees",
+        perTargetI18n: { th: "เข่าข้างละ" },
+        routeHint: RouteCode["Topical route"]
+      }
     },
     {
       names: ["wrist"],
@@ -767,8 +780,14 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "6685009", display: "Structure of right ankle" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both ankles", "bilateral ankles"],
-      definition: { coding: { code: "69948000", display: "Both ankles" }, routeHint: RouteCode["Topical route"] }
+      names: ["both ankles", "bilateral ankles", "each of the ankles", "each of ankles", "ข้อเท้าข้างละ"],
+      definition: {
+        coding: { code: "69948000", display: "Both ankles" },
+        text: "both ankles",
+        perTargetText: "each of the ankles",
+        perTargetI18n: { th: "ข้อเท้าข้างละ" },
+        routeHint: RouteCode["Topical route"]
+      }
     },
     {
       names: ["hip"],
@@ -1276,8 +1295,14 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "73056007", display: "Right breast" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both breasts", "bilateral breasts"],
-      definition: { coding: { code: "63762007", display: "Both breasts" }, routeHint: RouteCode["Topical route"] }
+      names: ["both breasts", "bilateral breasts", "each of the breasts", "each of breasts", "เต้านมข้างละ"],
+      definition: {
+        coding: { code: "63762007", display: "Both breasts" },
+        text: "both breasts",
+        perTargetText: "each of the breasts",
+        perTargetI18n: { th: "เต้านมข้างละ" },
+        routeHint: RouteCode["Topical route"]
+      }
     },
     {
       names: ["axilla", "axillae", "armpit", "armpits", "รักแร้"],
@@ -1938,6 +1963,7 @@ const STATIC_UNIT_SYNONYMS: UnitSynonymMap = {
   drops: "drop",
   pump: "pump",
   pumps: "pump",
+  "ปั๊ม": "pump",
   squeeze: "squeeze",
   squeezes: "squeeze",
   applicatorful: "applicatorful",

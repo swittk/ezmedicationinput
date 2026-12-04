@@ -1256,8 +1256,8 @@ describe("annotated missing body-site terminology system", () => {
       for (const input of [structuredClone(row), structuredClone(toDosageDetails([row])), importCanonicalCourse(row)]) {
         const before = structuredClone(input), course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-        if (annotated) expect(en).not.toContain("both eyes");
-        else expect(en).toContain("both eyes");
+        if (annotated) expect(en).not.toMatch(/both eyes|each eye/);
+        else expect(en).toContain("each eye");
         if (text) expect(en).toContain(text);
         expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
           timeZone: "UTC", durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(annotated ? 2 : 4);

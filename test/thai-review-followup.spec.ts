@@ -47,9 +47,9 @@ describe("Thai formatter human-review follow-up", () => {
 
   it("uses natural Thai eye-site placement by default and exposes legacy trailing placement", () => {
     const parsed = parseSig("หยอดตาทั้งสองข้าง 1 หยด วันละ 2 ครั้ง เช้าเย็น", { locale: "th" });
-    expect(parsed.longText).toBe("หยอดตาทั้งสองข้าง ครั้งละ 1 หยด วันละ 2 ครั้ง ตอนเช้า และ ตอนเย็น.");
+    expect(parsed.longText).toBe("หยอดตาข้างละ 1 หยด วันละ 2 ครั้ง ตอนเช้า และ ตอนเย็น.");
     expect(formatSig(parsed.fhir, "long", { locale: "th", sitePlacement: "trailing" }))
-      .toBe("หยอดครั้งละ 1 หยด วันละ 2 ครั้ง ตอนเช้า และ ตอนเย็น ที่ตาทั้งสองข้าง.");
+      .toBe("หยอด 1 หยด วันละ 2 ครั้ง ตอนเช้า และ ตอนเย็น ที่ตาข้างละ.");
   });
 
   it("preserves sequence across canonical eye administration and accepts an optional close-eye duration", () => {

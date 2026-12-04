@@ -1059,8 +1059,8 @@ describe("real-world Thai clinical meaning stays independent across source, cano
         expect(repeat(rows[0])?.count).toBeUndefined();
       }
       const strict = toFhirR5Dosages(parsed.fhirNext);
-      expect(formatSig(strict, "long")).toContain("both eyes");
-      expect(formatSig(strict, "long", { locale: "th" })).toContain("ตาทั้งสองข้าง");
+      expect(formatSig(strict, "long")).toContain("each eye");
+      expect(formatSig(strict, "long", { locale: "th" })).toContain("ตาข้างละ");
     }
   );
 

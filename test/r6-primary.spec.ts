@@ -4784,8 +4784,8 @@ describe("round57 retained range and standalone carrier previews", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       if (kind === "drops") {
-        expect(en).toContain("1 to 2 drops (per administration target)");
-        expect(th).toContain("แต่ละจุด 1 ถึง 2 หยด");
+        expect(en).toContain("1 to 2 drops (each eye)");
+        expect(th).toContain("ตาข้างละ 1 ถึง 2 หยด");
       } else {
         expect(en).toContain(kind === "upper" ? "up to 2 mL" : "at least 2 mL");
         expect(th).toContain(kind === "upper" ? "ไม่เกิน 2 มิลลิลิตร" : "อย่างน้อย 2 มิลลิลิตร");
@@ -4896,8 +4896,12 @@ describe("round58 partial facts and independent timing text", () => {
       for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
         const rendered = formatSig(value, style, { locale, realizationMode: "normalized" });
         expect(rendered).toContain("<2 drop");
-        const scope = locale === "en" ? "per administration target" : "แต่ละจุด";
-        if (mixed) { expect(rendered).toContain("1 mL"); expect(rendered).not.toContain(scope); }
+        const scope = locale === "en" ? "each eye" : "ตาข้างละ";
+        if (mixed) {
+          expect(rendered).toContain("1 mL");
+          expect(rendered).not.toContain(scope);
+          expect(rendered).not.toContain(locale === "en" ? "per administration target" : "แต่ละจุด");
+        }
         else expect(rendered).toContain(scope);
       }
     expect(reopened.step![0].component[0].doseAndRate?.[0].doseRange).toEqual(range);

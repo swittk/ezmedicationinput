@@ -302,8 +302,8 @@ describe("parseSig core scenarios", () => {
       periodUnit: "min",
       count: 8
     });
-    expect(result.shortText).toBe("1 drop OPH in both eyes Q15MIN x8");
-    expect(result.longText).toBe("Instill 1 drop every 15 minutes for 8 doses in both eyes.");
+    expect(result.shortText).toBe("1 drop OPH in each eye Q15MIN x8");
+    expect(result.longText).toBe("Instill 1 drop every 15 minutes for 8 doses in each eye.");
   });
 
   it("parses finite duration windows introduced by for", () => {
@@ -1140,7 +1140,7 @@ describe("parseSig core scenarios", () => {
 
   it("formats once-daily bedtime instructions without a string-level conjunction hack", () => {
     const result = parseSig("1 drop ou qd hs");
-    expect(result.longText).toBe("Instill 1 drop once daily at bedtime in both eyes.");
+    expect(result.longText).toBe("Instill 1 drop once daily at bedtime in each eye.");
   });
 
   it("normalizes spelled metric dose units", () => {
@@ -4224,8 +4224,8 @@ describe("internationalization", () => {
 
     it("formats once-daily bedtime ocular dosing in Thai without splitting the timing", () => {
       const result = parseSig("1 drop ou qd hs", { locale: "th" });
-      expect(result.longText).toBe("หยอดตาทั้งสองข้าง ครั้งละ 1 หยด วันละครั้ง ก่อนนอน.");
-      expect(result.fhir.text).toBe("หยอดตาทั้งสองข้าง ครั้งละ 1 หยด วันละครั้ง ก่อนนอน.");
+      expect(result.longText).toBe("หยอดตาข้างละ 1 หยด วันละครั้ง ก่อนนอน.");
+      expect(result.fhir.text).toBe("หยอดตาข้างละ 1 หยด วันละครั้ง ก่อนนอน.");
     });
 
     it("uses inhaler phrasing in Thai without สูดดม", () => {
@@ -4351,9 +4351,9 @@ describe("internationalization", () => {
 
     it("includes minute interval wording together with count information in Thai", () => {
       const result = parseSig("1 drop ou q15min x 8 doses", { locale: "th" });
-      expect(result.shortText).toBe("1 หยด OPH ที่ตาทั้งสองข้าง ทุก 15 นาที x8");
-      expect(result.longText).toBe("หยอดตาทั้งสองข้าง ครั้งละ 1 หยด ทุก 15 นาที จำนวน 8 ครั้ง.");
-      expect(result.fhir.text).toBe("หยอดตาทั้งสองข้าง ครั้งละ 1 หยด ทุก 15 นาที จำนวน 8 ครั้ง.");
+      expect(result.shortText).toBe("1 หยด OPH ที่ตาข้างละ ทุก 15 นาที x8");
+      expect(result.longText).toBe("หยอดตาข้างละ 1 หยด ทุก 15 นาที จำนวน 8 ครั้ง.");
+      expect(result.fhir.text).toBe("หยอดตาข้างละ 1 หยด ทุก 15 นาที จำนวน 8 ครั้ง.");
     });
 
     it("describes day-of-week schedules in Thai", () => {
@@ -4487,7 +4487,7 @@ describe("ocular and injection scenarios", () => {
     expect(result.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "drop" });
     expect(result.fhir.timing?.code?.coding?.[0]?.code).toBe("Q1H");
     expect(result.fhir.site?.text).toBe("both eyes");
-    expect(result.longText).toBe("Instill 1 drop every 1 hour in both eyes.");
+    expect(result.longText).toBe("Instill 1 drop every 1 hour in each eye.");
   });
 
   it("normalizes each-eye phrasing to the bilateral ocular site", () => {
@@ -4522,7 +4522,7 @@ describe("ocular and injection scenarios", () => {
   it("formats combined qid and bedtime ocular dosing", () => {
     const result = parseSig("1 drop OU QID hs");
     expect(result.longText).toBe(
-      "Instill 1 drop four times daily and at bedtime in both eyes."
+      "Instill 1 drop four times daily and at bedtime in each eye."
     );
   });
 

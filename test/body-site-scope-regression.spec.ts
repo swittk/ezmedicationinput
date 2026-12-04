@@ -422,10 +422,9 @@ describe("EC O10 explicit dose allocation", () => {
         expect(oneDay(input, from)).toBe(expectedCount * (perTarget ? 2 : 1));
       }
       const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      // Preserve the established normalized both-eyes wording; the authored
-      // each-eye instruction stays in source and the allocation fact owns math.
-      expect(text).toContain("ตาทั้งสองข้าง");
-      expect(text).not.toContain("ข้างละ");
+      // The same allocation fact controls the preview and unchanged supply.
+      expect(text).toContain(perTarget ? "ตาข้างละ" : "ตาทั้งสองข้าง");
+      expect(text.includes("ข้างละ")).toBe(perTarget);
       expect(JSON.stringify(input)).toBe(before);
     }
   });

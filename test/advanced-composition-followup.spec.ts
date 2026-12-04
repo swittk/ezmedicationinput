@@ -5209,12 +5209,13 @@ describe("round39 metric totals and live event identity", () => {
     }] }] };
     for (const input of [raw, JSON.parse(JSON.stringify(toFhirR5Dosages(raw)))]) {
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(text).toMatch(/Ordered dose: 1 to 2 drops \(per administration target\)/u);
+      expect(text).toMatch(/Ordered dose: 1 to 2 drops \(each eye\)/u);
       expect(text).toContain("Dose: 1 mL");
       expect(text).not.toMatch(/1 mL \(per administration target\)/u);
+      expect(text).not.toContain("1 mL (each eye)");
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(thai.split(/;\s*/u).filter(fragment => fragment.startsWith("ขนาดยา"))).toEqual([
-        "ขนาดยาที่สั่ง: แต่ละจุด 1 ถึง 2 หยด",
+        "ขนาดยาที่สั่ง: ตาข้างละ 1 ถึง 2 หยด",
         "ขนาดยาต่อครั้ง: ครั้งละ 1 มิลลิลิตร"
       ]);
     }
@@ -5236,11 +5237,12 @@ describe("round39 metric totals and live event identity", () => {
       JSON.parse(JSON.stringify(courseToR6(course)))]) {
       const before = cloneStructuredValue(input);
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(english).toContain("Ordered dose: 1 to 2 drops (per administration target)");
+      expect(english).toContain("Ordered dose: 1 to 2 drops (each eye)");
       expect(english).toContain("Dose: 1 mL. Otherwise hold.");
       expect(english).not.toContain("1 mL (per administration target)");
+      expect(english).not.toContain("1 mL (each eye)");
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(thai).toContain("ขนาดยาที่สั่ง: แต่ละจุด 1 ถึง 2 หยด");
+      expect(thai).toContain("ขนาดยาที่สั่ง: ตาข้างละ 1 ถึง 2 หยด");
       expect(thai).toContain("ขนาดยาต่อครั้ง: ครั้งละ 1 มิลลิลิตร. Otherwise hold.");
       expect(input).toEqual(before);
     }
