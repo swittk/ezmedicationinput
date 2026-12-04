@@ -4098,9 +4098,10 @@ function realizeInstructionGraphInternal(
               relation.toActionIndex === ownerIndex) : undefined;
         // A plain conjunction can carry the default sequence edge without
         // authoring an order between warnings or repeated action conditions.
-        const selectedRelationCoordination = explicitRelation?.span
+        const canCoordinate = !node.understood || previous.warning && node.warning;
+        const selectedRelationCoordination = canCoordinate && explicitRelation?.span
           ? selectedCoordinationBetween(graph, explicitRelation.span.start, explicitRelation.span.end) : undefined;
-        const coordinated = (!node.understood || previous.warning && node.warning) &&
+        const coordinated = canCoordinate &&
           (selectedRelationCoordination === "conjunction" ||
             selectedRelationCoordination === undefined && explicitRelation?.text &&
             coordinationConnectorKind(normalizedInstructionSurface(explicitRelation.text)) === "conjunction" &&
