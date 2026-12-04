@@ -9147,7 +9147,7 @@ describe("round72 reviewed interchange source families", () => {
       polarity: AdvicePolarity.Negate, relation: AdviceRelation.If,
       args: [
         { role: AdviceArgumentRole.Object, text: "or operate machinery", normalized: "or operate machinery" },
-        { role: AdviceArgumentRole.Free, text: "affected", normalized: "affected" },
+        { role: AdviceArgumentRole.Condition, text: "affected", normalized: "affected" },
       ]
     });
     for (const scheduled of [false, true]) {
@@ -9211,7 +9211,7 @@ describe("round72 reviewed interchange source families", () => {
       polarity: AdvicePolarity.Negate, relation: AdviceRelation.If,
       args: [
         { role: AdviceArgumentRole.Object, text: "or operate machinery", normalized: "or operate machinery" },
-        { role: AdviceArgumentRole.Free, text: "affected", normalized: "affected" },
+        { role: AdviceArgumentRole.Condition, text: "affected", normalized: "affected" },
       ],
     });
     expect(frames.find(frame => frame.predicate.lemma === "avoid")?.args)

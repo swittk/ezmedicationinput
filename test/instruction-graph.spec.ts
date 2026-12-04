@@ -7649,7 +7649,7 @@ describe("conditional driving qualifier evidence", () => {
       polarity: AdvicePolarity.Negate, relation: AdviceRelation.If,
       args: [
         expect.objectContaining({ role: AdviceArgumentRole.Object, text: "or operate machinery" }),
-        expect.objectContaining({ role: AdviceArgumentRole.Free, text: "affected" }),
+        expect.objectContaining({ role: AdviceArgumentRole.Condition, text: "affected" }),
       ] }));
     expect(matchComposedAdviceCodings(explicit!).map(definition => definition.coding?.code))
       .toContain("418954008");

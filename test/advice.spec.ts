@@ -553,7 +553,7 @@ describe("alcohol advice action and polarity proof", () => {
       expect(frames[1]).toMatchObject({ polarity: AdvicePolarity.Negate, relation: AdviceRelation.If,
         args: expect.arrayContaining([
           expect.objectContaining({ role: AdviceArgumentRole.Object, text: "or operate machinery" }),
-          expect.objectContaining({ role: AdviceArgumentRole.Free, text: "affected" })
+          expect.objectContaining({ role: AdviceArgumentRole.Condition, text: "affected" })
         ]) });
     }
     expect(matchComposedAdviceCodings(frames).map(definition => definition.coding?.code)).toContain(code);
