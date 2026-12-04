@@ -451,9 +451,12 @@ const CONDITION_MEASUREMENT_CODES: Record<string, { code: string; display: strin
   spo2: { code: "59408-5", display: "Oxygen saturation in Arterial blood by Pulse oximetry" }
 };
 const CONDITION_MEASUREMENT_NAMES = new Map<string, string>();
+const CONDITION_MEASUREMENT_LABELS = new Set<string>();
 for (const name of Object.keys(CONDITION_MEASUREMENT_CODES)) {
-  const code = CONDITION_MEASUREMENT_CODES[name].code;
-  if (!CONDITION_MEASUREMENT_NAMES.has(code)) CONDITION_MEASUREMENT_NAMES.set(code, name);
+  const definition = CONDITION_MEASUREMENT_CODES[name];
+  CONDITION_MEASUREMENT_LABELS.add(name);
+  CONDITION_MEASUREMENT_LABELS.add(definition.display.toLowerCase());
+  if (!CONDITION_MEASUREMENT_NAMES.has(definition.code)) CONDITION_MEASUREMENT_NAMES.set(definition.code, name);
 }
 
 function replacementExtensions(
@@ -841,7 +844,13 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
     if (problem !== undefined) break;
   }
   problem ??= value.code?.text;
-  const label = value.code?.text ?? value.code?.coding?.find(coding => coding.display)?.display ?? problem;
+  // Exact measurement names/displays and an authored observation coding label
+  // identify the observation before details such as posture. A generic or
+  // unknown condition label still permits the established details fallback.
+  const suppliedMeasurement = value.code?.text;
+  const observation = suppliedMeasurement && CONDITION_MEASUREMENT_LABELS.has(suppliedMeasurement.toLowerCase())
+    ? suppliedMeasurement : value.code?.coding?.find(coding => coding.display)?.display;
+  const label = observation ?? problem;
   let name: string | undefined;
   for (const coding of value.code?.coding ?? []) {
     if (coding.system !== "http://loinc.org" || !coding.code) continue;
@@ -850,11 +859,6 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
       ? suppliedName : CONDITION_MEASUREMENT_NAMES.get(coding.code);
     if (name !== undefined) break;
   }
-  // A registered measurement label remains an identity even without its LOINC
-  // coding. Details can instead describe posture or other observation context.
-  const suppliedMeasurement = value.code?.text;
-  if (!name && suppliedMeasurement && CONDITION_MEASUREMENT_CODES[suppliedMeasurement.toLowerCase()])
-    name = suppliedMeasurement;
   name ??= label;
   if (problem && value.valueBoolean !== undefined &&
       (value.operation === undefined && value._operation === undefined ||
