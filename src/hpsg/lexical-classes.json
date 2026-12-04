@@ -1144,7 +1144,8 @@
   },
   "courseContinuationModifiers": [
     "next",
-    "following"
+    "following",
+    "another"
   ],
   "ordinalWeekStageHeaders": {
     "unitTokens": [

@@ -3347,3 +3347,42 @@ describe("review16 prospective repeated-unit course ranges", () => {
     }));
   });
 });
+
+describe("review16 full prospective boundaries", () => {
+  it.each([
+    ["for the next 2 days", " maximum 4 doses per day", 2, "d", 4],
+    ["for the next 2 days", ", maximum 4 doses per day", 2, "d", 4],
+    ["for another week", "", 1, "wk", undefined],
+    ["for the next week", "", 1, "wk", undefined],
+    ["for another 3 weeks", "", 3, "wk", undefined],
+    ["for the next 3 weeks", "", 3, "wk", undefined]
+  ] as const)("keeps %s%s separate from the measurement", (course, tail, length, unit, cap) => {
+    const guard = "if temperature is over 38 C";
+    const source = "Give 5 mL every 6 hours " + guard + " " + course + tail;
+    const parsed = parsePublicSig(source), saved = structuredClone(parsed);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members, recurrence = member.schedule?.recurrence;
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect.soft(member.asNeeded).toBeFalsy();
+      expect.soft(member.predicate).toMatchObject({ kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C" });
+      expect.soft(recurrence).toMatchObject({ period: 6, periodUnit: "h", courseLength: { value: length } });
+      expect.soft(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe(unit);
+      expect.soft(recurrence?.anchors).toBeUndefined();
+      if (cap !== undefined) expect.soft(recurrence?.occurrenceCap).toMatchObject({ max: cap, period: 1, periodUnit: "d" });
+      else expect.soft(recurrence?.occurrenceCap).toBeUndefined();
+      expect.soft(input).toEqual(before);
+    }
+    const clause = parsed.meta.canonical.clauses[0];
+    expect.soft(clause.evidence).toContainEqual(expect.objectContaining({
+      spans: [{ start: source.indexOf(guard), end: source.indexOf(guard) + guard.length, text: guard }]
+    }));
+    expect.soft(clause.schedule?.evidence).toContainEqual(expect.objectContaining({
+      spans: [{ start: source.indexOf(course), end: source.indexOf(course) + course.length, text: course }]
+    }));
+    expect.soft(parsed.meta.canonical.course!.instruction).toBe(source);
+    expect.soft(parsed).toEqual(saved);
+  });
+});

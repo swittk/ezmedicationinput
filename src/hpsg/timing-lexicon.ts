@@ -238,6 +238,7 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   if (hasArticle || article && EVENT_ARTICLE_TOKENS.has(article)) cursor++;
   const modifier = tokens[cursor] && normalizeTokenLower(tokens[cursor]);
   const followingCourse = Boolean(modifier && COURSE_CONTINUATION_MODIFIERS.has(modifier));
+  const prospectiveCourse = followingCourse || Boolean(article && hasArticle && COURSE_CONTINUATION_MODIFIERS.has(article));
   const hasFollowingModifier = followingCourse || Boolean(modifier && OCCURRENCE_COUNT_MODIFIERS.has(modifier));
   if (hasFollowingModifier) cursor++;
   const hasModifier = articleModifiesCount || hasFollowingModifier;
@@ -247,7 +248,7 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   if (hasModifier && (hasArticle || followingCourse) && value &&
       (mapIntervalUnit(normalizeTokenLower(value)) ?? INSTRUCTION_DURATION_UNITS.get(normalizeTokenLower(value)))) {
     return { valueIndex, tokenEnd: valueIndex + 1, implicitSingle: true,
-      ...(followingCourse && courseDurationUnit(normalizeTokenLower(value)) ? { prospective: true } : {}) };
+      ...(prospectiveCourse && courseDurationUnit(normalizeTokenLower(value)) ? { prospective: true } : {}) };
   }
   if (!value || !(value.kind === LexKind.Number || value.kind === LexKind.NumberRange ||
       FREQUENCY_NUMBER_WORDS[normalizeTokenLower(value)] !== undefined)) return undefined;
@@ -261,7 +262,7 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   if (!unit || !(mapIntervalUnit(normalizeTokenLower(unit)) ?? INSTRUCTION_DURATION_UNITS.get(normalizeTokenLower(unit)))) return undefined;
   const count = range?.range.low ?? (value.kind === LexKind.Number ? value.value : FREQUENCY_NUMBER_WORDS[normalizeTokenLower(value)]);
   return { valueIndex, tokenEnd: unitIndex + 1,
-    ...(followingCourse && count !== undefined && Number.isFinite(count) && count > 0 &&
+    ...(prospectiveCourse && count !== undefined && Number.isFinite(count) && count > 0 &&
       courseDurationUnit(normalizeTokenLower(unit)) ? { prospective: true } : {}),
     ...(range ? { range: range.range } : {}) };
 }

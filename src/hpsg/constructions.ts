@@ -1529,10 +1529,13 @@ function parseMedicationGuardAt(
       }
       const header = followingCourseDurationHeaderAt(tokens, index);
       // The header supplies the prospective license; the shared duration
-      // daughter owns a repeated-unit range beyond its first unit.
-      const prospectiveCourse = (header?.prospective && (header.tokenEnd === lexicalContext.limit ||
-        clinicalDurationAt(lexicalContext, header.valueIndex, true, courseDurationUnit)?.end === lexicalContext.limit)) ||
-        courseContinuationDurationAt(tokens, index, lexicalContext.limit)?.end === lexicalContext.limit;
+      // daughter owns a repeated-unit range beyond its first unit. A complete
+      // course keeps its own end when an independent cap follows it.
+      const prospectiveCourseEnd = header?.prospective
+        ? header.tokenEnd === lexicalContext.limit ? header.tokenEnd
+          : clinicalDurationAt(lexicalContext, header.valueIndex, true, courseDurationUnit)?.end ?? header.tokenEnd
+        : courseContinuationDurationAt(tokens, index, lexicalContext.limit)?.end;
+      const prospectiveCourse = prospectiveCourseEnd !== undefined && prospectiveCourseEnd <= lexicalContext.limit;
       const maximumHead = prospectiveCourse ? undefined : maximumCountLeadAt(lexicalContext, index);
       const maximum = maximumHead && (maximumDosePerPeriodAt(lexicalContext, index, maximumHead) ??
         maximumOccurrenceAt(lexicalContext, index, maximumHead));
