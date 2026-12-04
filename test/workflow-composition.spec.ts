@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, formatSig,
   parseSig as parsePublicSig, importCanonicalCourse, nextDueDoses, calculateTotalUnits } from "../src/index";
 import { canonicalToFhir } from "../src/fhir";
+import { getProceduralActionProgram } from "../src/hpsg/procedural-context";
+import { parseInstructionActionProgram } from "../src/instruction-action-parser";
+import { parseClauseState } from "../src/parser";
+import { createBoundaryPlan, takeBoundaryParsedState } from "../src/regimen/planner";
 import { parseSig } from "./helpers/r5-parser";
 
 function clause(input: string) {
@@ -553,4 +557,60 @@ describe("oral procedure amount and elapsed duration across cadence", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
   });
+});
+
+describe("planner reuse of selected oral procedure evidence", () => {
+  it("retains an independently authored PRN after the interleaved elapsed action", () => {
+    const source = "Gargle 10 mL BID for 30 seconds as needed for sore throat";
+    const options = { locale: "en" };
+    const plan = createBoundaryPlan(source, options);
+    expect(plan.metrics).toMatchObject({ actionScans: 1, clauseProbes: 0 });
+    const state = takeBoundaryParsedState(plan, 0, source.length, source)!;
+    const program = getProceduralActionProgram({ state, options });
+    const [frame] = program.frames;
+    expect(frame.sourceText).toBe("Gargle 10 mL BID for 30 seconds");
+    const start = source.indexOf("BID");
+    expect(program.interleavedCadences?.get(frame)).toEqual({ start, end: start + 3 });
+
+    const parsed = parsePublicSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.asNeeded).toBeTruthy();
+      const wording = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(wording).toContain("for 30 seconds");
+      expect(wording).toContain("as needed for sore throat");
+    }
+  });
+
+  it("keeps the planner's raw consequent while the clause attaches its fronted condition", () => {
+    const lead = "If dizzy, ";
+    const consequent = "do not start the clinic exercise until bedtime";
+    const source = lead + consequent;
+    const options = { locale: "en" };
+    const raw = parseInstructionActionProgram(source, 0, options);
+    const state = parseClauseState(source, options, undefined, raw);
+    const scoped = getProceduralActionProgram({ state, options });
+    const span = { start: 0, end: source.length, text: source };
+    expect(scoped.opaqueSpans).toEqual([span]);
+    expect(scoped.frontedConditionSpans).toEqual([span]);
+    expect(raw.opaqueSpans).toEqual([{ start: lead.length, end: source.length, text: consequent }]);
+  });
+
+  it.each([undefined, { locale: "" }])("takes full-source Thai tokens with locale options %o", options => {
+    const source = "หยอดตาขวาครั้งละ 1 หยด ทุก 6 ชั่วโมง";
+    const plan = createBoundaryPlan(source, options);
+    expect(plan.metrics.clauseProbes).toBe(0);
+    const rewritten = source.replace("6", "8");
+    expect(takeBoundaryParsedState(plan, 0, source.length, rewritten)).toBeUndefined();
+
+    const state = takeBoundaryParsedState(plan, 0, source.length, source);
+    expect(state?.primaryClause).toMatchObject({
+      dose: { value: 1, unit: "drop" },
+      route: { code: "54485002" },
+      schedule: { period: 6, periodUnit: "h" }
+    });
+  });
+
 });

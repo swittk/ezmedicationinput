@@ -1,6 +1,7 @@
 import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
 import { getProceduralActionProgram, selectedPreparationAmount } from "./hpsg/procedural-context";
+import type { InstructionActionProgram } from "./instruction-action-parser";
 import { quantityCoveredByDose } from "./instruction-graph-ownership";
 import { findMedicationDateListSpans } from "./date-interpretation";
 import { applyHpsgDefaultConstraints } from "./hpsg/defaults";
@@ -573,11 +574,13 @@ export function parseClauseSign(input: string, options?: ParseOptions) {
 export function parseClauseState(
   input: string,
   options?: ParseOptions,
-  customSiteHints = buildCustomSiteHints(options?.siteCodeMap)
+  customSiteHints = buildCustomSiteHints(options?.siteCodeMap),
+  plannedProgram?: InstructionActionProgram,
+  rawTokens = lexInput(input, options)
 ): ParserState {
-  const rawTokens = lexInput(input, options);
   const tokens = annotateLexTokens(rawTokens);
   const state = new ParserState(input, tokens, customSiteHints);
+  if (plannedProgram) getProceduralActionProgram({ state, options }, plannedProgram);
 
   const sign = parseTypedClauseSign(state, rawTokens, options, true);
 

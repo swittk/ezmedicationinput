@@ -13,7 +13,7 @@ import {
   hasSiteMeaningCandidate,
   hasTimingAbbreviationMeaning
 } from '../lexer/meaning';
-import { LexKind } from '../lexer/token-types';
+import { LexKind, type LexToken } from '../lexer/token-types';
 import { EVENT_TIMING_TOKENS } from '../maps';
 import { maximumCountLeadAt, maximumDosePerPeriodAt, medicationAmountAt, parseClockToken } from '../hpsg/rule-context';
 import { explicitDoseLexicalEnd, phaseAdjustmentAt } from '../hpsg/rules/core-rules';
@@ -422,7 +422,8 @@ class EvidenceContext {
   private readonly parsedStates = new Map<string, ParserState>();
   private readonly actionCache = new Map<string, InstructionActionProgram>();
   private allActions?: InstructionActionProgram;
-  constructor(readonly input: string, readonly tokens: Token[], readonly options: ParseOptions | undefined,
+  constructor(readonly input: string, private readonly rawTokens: LexToken[],
+    readonly tokens: Token[], readonly options: ParseOptions | undefined,
     readonly metrics: PlannerMetrics, readonly cacheEnabled: boolean,
     private readonly customSiteHints?: Set<string>) {}
 
@@ -432,15 +433,16 @@ class EvidenceContext {
     const key = `${start}:${end}`;
     const cached = this.cacheEnabled ? this.cache.get(key) : undefined;
     if (cached) { this.metrics.probeCacheHits++; return cached; }
+    const probeSource = this.input.slice(start, end);
     const state = parseClauseState(
-      this.input.slice(start, end), this.options, this.customSiteHints
+      probeSource, this.options, this.customSiteHints, this.zeroBasedActionProgram(key, start, probeSource),
+      this.fullSourceTokens(start, end)
     );
     if (this.cacheEnabled) this.parsedStates.set(key, state);
     this.metrics.clauseProbes++; this.metrics.probedTokens += state.tokens.length;
     const c = state.primaryClause, s = c.schedule;
     const directTarget = c.site?.text?.trim().toLowerCase().replace(/\s+/gu, ' ') ||
       (c.site?.coding?.code ? 'code:' + c.site.coding.code : undefined);
-    const probeSource = this.input.slice(start, end);
     const leftoverGroups = findUnparsedTokenGroups(state);
     // The HPSG probe runs before the calendar-bound resolver. Valid date
     // ranges can appear as leftover lexical tokens at this point, even
@@ -511,9 +513,30 @@ class EvidenceContext {
   takeParsedState(start: number, end: number, text: string): ParserState | undefined {
     const key = start + ":" + end;
     const state = this.parsedStates.get(key);
-    if (!state || state.input !== text) return undefined;
-    this.parsedStates.delete(key);
-    return state;
+    if (state && state.input === text) {
+      this.parsedStates.delete(key);
+      return state;
+    }
+    const program = this.zeroBasedActionProgram(key, start, text);
+    const rawTokens = text === this.input ? this.fullSourceTokens(start, end) : undefined;
+    if (rawTokens || (program && text.length === end && this.input.startsWith(text))) {
+      if (program) this.actionCache.delete(key);
+      return parseClauseState(text, this.options, this.customSiteHints, program, rawTokens);
+    }
+    return undefined;
+  }
+
+  private fullSourceTokens(start: number, end: number): LexToken[] | undefined {
+    // Slicing can change both source offsets and lexical segmentation.
+    return this.cacheEnabled && start === 0 && end === this.input.length ? this.rawTokens : undefined;
+  }
+
+  private zeroBasedActionProgram(key: string, start: number, text: string): InstructionActionProgram | undefined {
+    // Planner frames are absolute. Clause frames are local, and the clause
+    // grammar can choose a locale when the caller supplies none.
+    if (start !== 0 || !this.options?.locale) return undefined;
+    const program = this.actionCache.get(key);
+    return program && text === text.trim() ? program : undefined;
   }
 
   actions(start: number, end: number): AdviceFrame[] {
@@ -526,8 +549,10 @@ class EvidenceContext {
     if (cached) return cached;
     this.metrics.actionScans++;
     const source = this.input.slice(start, end);
+    const trimmed = source.trim();
     const leadingWhitespace = /^\s*/u.exec(source)?.[0].length ?? 0;
-    const value = parseInstructionActionProgram(source.trim(), start + leadingWhitespace, this.options);
+    const value = parseInstructionActionProgram(trimmed, start + leadingWhitespace, this.options,
+      trimmed === source ? this.fullSourceTokens(start, end) : undefined);
     if (this.cacheEnabled) this.actionCache.set(key, value);
     return value;
   }
@@ -605,9 +630,8 @@ class EvidenceContext {
 
 const contexts = new WeakMap<BoundaryPlan, EvidenceContext>();
 
-/** Reuse exact completed HPSG probes, but never a partial probe. Carry-forward
- * is applied to the returned state by the same production consumer as a fresh
- * parse, so it does not invalidate an exact segment result. */
+/** Reuse an exact completed HPSG probe or its already selected lexical evidence.
+ * The production consumer applies carry-forward after taking the state. */
 export function takeBoundaryParsedState(
   plan: BoundaryPlan, start: number, end: number, text: string
 ) {
@@ -621,7 +645,8 @@ export function takeBoundaryParsedState(
  * @param experiment Optional diagnostic switches used by the comparison harness.
  */
 export function planBoundaries(input: string, options?: ParseOptions, experiment: PlannerOptions = {}): BoundaryPlan {
-  const tokens = annotateLexTokens(lexInput(input, options));
+  const rawTokens = lexInput(input, options);
+  const tokens = annotateLexTokens(rawTokens);
   const metrics = { lexicalPasses: 1, dateScans: 1, actionScans: 0, clauseProbes: 0,
     siteCoordinationProbes: 0, probeCacheHits: 0,
     probedTokens: 0, candidates: 0, claimedCandidates: 0 };
@@ -650,7 +675,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     : medicationGuardsWithMultipleDoseCandidates(sites, guardsForInput);
   const customSiteHints = buildCustomSiteHints(options?.siteCodeMap);
   const evidence = new EvidenceContext(
-    input, tokens, options, metrics, experiment.cache !== false, customSiteHints
+    input, rawTokens, tokens, options, metrics, experiment.cache !== false, customSiteHints
   );
   let withholdingBranches: Map<number, NonNullable<typeof clinicalGuards>[number]> | undefined;
   let withholdingAlternatives: Range[] | undefined;

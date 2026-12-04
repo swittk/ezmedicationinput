@@ -28,14 +28,16 @@ const PROCEDURAL_FRAME_CACHE = new WeakMap<object, ProceduralProgram>();
  * lexical admission. A previous action or sentence delimits the search. */
 function attachFrontedOpaqueConditions(
   context: Pick<HpsgClauseContext, "state" | "options">,
-  frames: readonly AdviceFrame[],
-  spans: OpaqueSpans
-): OpaqueSpans | undefined {
+  program: ProceduralProgram
+): void {
+  const { frames, opaqueSpans: spans } = program;
+  if (!spans?.length) return;
   const { input, tokens } = context.state;
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(input));
   let tokenIndex = 0, frameIndex = 0, floor = 0;
-  let selected: OpaqueSpans | undefined;
-  for (const span of spans) {
+  let expanded: OpaqueSpans | undefined;
+  for (let index = 0; index < spans.length; index++) {
+    const span = spans[index];
     while (frameIndex < frames.length && frames[frameIndex].span.end <= span.start) {
       floor = Math.max(floor, frames[frameIndex++].span.end);
     }
@@ -53,13 +55,13 @@ function attachFrontedOpaqueConditions(
           relationHasGrammarFeature(resolveActionRelationSurface(surface), "conditionalTail")) head = token;
     }
     if (head && hasFrontedInstructionCondition(input, tokens, head, span.start, lexicon)) {
-      span.start = head.sourceStart;
-      span.text = input.slice(span.start, span.end);
-      (selected ??= []).push(span);
+      const attached = { ...span, start: head.sourceStart, text: input.slice(head.sourceStart, span.end) };
+      (expanded ??= spans.slice())[index] = attached;
+      (program.frontedConditionSpans ??= []).push(attached);
     }
     floor = span.end;
   }
-  return selected;
+  if (expanded) program.opaqueSpans = expanded;
 }
 
 /**
@@ -68,17 +70,17 @@ function attachFrontedOpaqueConditions(
  * the HPSG context avoids independently parsing the same action program.
  */
 export function getProceduralActionProgram(
-  context: Pick<HpsgClauseContext, "state" | "options" | "rawTokens">
+  context: Pick<HpsgClauseContext, "state" | "options" | "rawTokens">,
+  plannedProgram?: InstructionActionProgram
 ): ProceduralProgram {
   const cached = PROCEDURAL_FRAME_CACHE.get(context.state);
   if (cached) return cached;
-  const program: ProceduralProgram = parseInstructionActionProgram(
+  // The clause owns its scope selections; frame identity still links each
+  // selected action to its interleaved cadence.
+  const program: ProceduralProgram = plannedProgram ? { ...plannedProgram } : parseInstructionActionProgram(
     context.state.input, 0, context.options, context.rawTokens
   );
-  if (program.opaqueSpans) {
-    const selected = attachFrontedOpaqueConditions(context, program.frames, program.opaqueSpans);
-    if (selected) program.frontedConditionSpans = selected;
-  }
+  attachFrontedOpaqueConditions(context, program);
   PROCEDURAL_FRAME_CACHE.set(context.state, program);
   return program;
 }
