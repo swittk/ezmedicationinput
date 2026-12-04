@@ -96,6 +96,21 @@ const hasPhaseBoundary = (clause: CanonicalSigClause) => Boolean(
   )
 );
 
+/** A repeated method can omit its amount when it starts a compatible cadence phase. */
+const hasSameAdministrationCadence = (facts: BoundaryFacts): boolean => {
+  const { left, right } = facts;
+  if (facts.site.kind !== 'sequence' || !left.hasDose || right.hasDose ||
+      !right.hasRecurringCadence || facts.rightAfterFirstAdministration ||
+      hasImplicitSingleCount(left.clause)) return false;
+  const leftMethod = left.clause.method?.coding, rightMethod = right.clause.method?.coding;
+  if (!leftMethod?.code || leftMethod.code !== rightMethod?.code ||
+      leftMethod.system !== rightMethod.system || leftMethod.version !== rightMethod.version) return false;
+  if (right.productFormKey && right.productFormKey !== left.productFormKey) return false;
+  const leftRoute = left.clause.route?.code, rightRoute = right.clause.route?.code;
+  if (rightRoute !== undefined && leftRoute !== undefined && rightRoute !== leftRoute) return false;
+  return !right.hasTargets || !targetSetsDiffer(left.targets, right.targets);
+};
+
 /** A source-unowned single count is an execution default, not a written
  * schedule or phase bound. Both boundary planning and cadence inheritance use
  * this same distinction before a later adjunct completes the administration. */
@@ -678,7 +693,8 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     ...scheduledRight,
     constraint('right.omitsHead-or-independent-phase', f => !f.right.hasHead || typedNextPoint(f) ||
       f.left.complete && f.left.method && f.left.hasSchedule && hasPhaseBoundary(f.left.clause) &&
-      f.right.method && Boolean(f.right.clause.dose?.unit || f.right.clause.clinicalQuantity)), usableLeft
+      f.right.method && (Boolean(f.right.clause.dose?.unit || f.right.clause.clinicalQuantity) ||
+        hasSameAdministrationCadence(f))), usableLeft
   ] },
   { id: 'regimen.target-phase-transition', priority: 770, relation: 'sequence',
     semanticLicense: 'target-transition', constraints: [

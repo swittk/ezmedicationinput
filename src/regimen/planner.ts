@@ -1522,7 +1522,18 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             // "inhale 2 puffs OR nebulize 2.5 mg" alternatives.
             return rightActions().some((frame) => {
               const definition = frameActionDefinition(frame, options);
-              return definition?.procedural === true && definition.definesDose !== true;
+              if (definition?.procedural !== true || definition.definesDose === true) return false;
+              const right = rightValue ??= evidence.probe(rightStart, end);
+              const primary = right.clause.instructionGraph?.primaryAdministrationSpan;
+              if (!right.method || !right.hasSchedule || !primary) return true;
+              // Selected conditional advice following the administration does
+              // not turn that scheduled daughter into a procedural instruction.
+              const frameStart = frame.span.start - right.start;
+              const frameEnd = frame.span.end - right.start;
+              return !right.clause.instructionScopes?.some(scope =>
+                (scope.kind === 'if' || scope.kind === 'unless') &&
+                scope.span.start >= primary.end && scope.target.start >= primary.end &&
+                scope.target.start <= frameStart && scope.target.end >= frameEnd);
             });
           },
           get rightAfterFirstAdministration() { return rightActions().some(a =>
