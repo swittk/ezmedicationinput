@@ -2246,6 +2246,31 @@ describe("registered nominal compounds own product-like words", () => {
     expect(parsed.meta.canonical.clauses[0]?.rawText).toBe(input);
   });
 
+  it("keeps the registered product route and independent imperative meanings in fresh public views", () => {
+    for (const [source, route, method] of [
+      ["Use nasal spray 1 puff twice daily", "46713006", "Use"],
+      ["Use inhaler 1 puff twice daily", "447694001", "Use"],
+      ["Spray 1 puff twice daily", "447694001", "Spray"]
+    ]) {
+      const parsed = parseProductionSig(source);
+      for (const input of [
+        parsed.meta.canonical.course!,
+        JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+        JSON.parse(JSON.stringify(parsed.fhirNext))
+      ]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        expect(course.stages[0].administrations).toHaveLength(1);
+        const row = projectCanonicalCourse(course).fhir[0];
+        expect(row.route?.coding?.[0]?.code).toBe(route);
+        expect(row.method?.text).toBe(method);
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "puff" });
+        expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  });
+
   it("retains actual product-route and alternating-day dosage interpretations", () => {
     const nasal = parseSig("Use nasal spray 1 puff twice daily");
     expect(nasal.fhir.route?.coding?.[0]?.code).toBe("46713006");

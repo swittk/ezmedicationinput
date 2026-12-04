@@ -4,7 +4,7 @@ import { parseSig as parsePublicSig, getDosageCondition, toFhirR5Dosages, evalua
   importCanonicalCourse, calculateTotalUnits } from "../src/index";
 import * as structuredValues from "../src/stable-structure";
 import { parseHpsgChart } from "../src/hpsg/chart";
-import { connectorLexicalRule, productLexicalRule } from "../src/hpsg/rules/core-rules";
+import { connectorLexicalRule, methodLexicalRule, productLexicalRule } from "../src/hpsg/rules/core-rules";
 import { parseSig } from "./helpers/r5-parser";
 import {
   HPSG_TYPE_SYSTEM,
@@ -60,6 +60,22 @@ function firstLexicalMatch(
   }
   return undefined;
 }
+
+describe("registered product method ownership", () => {
+  it("preserves bare and punctuated methods when no available product nominal owns them", () => {
+    const method = methodLexicalRule();
+    for (const source of ["Spray 1 puff twice daily", "nasal; Spray 1 puff twice daily"]) {
+      const context = clinicalRuleContext(source);
+      const spray = context.tokens.findIndex(token => token.lower === "spray");
+      expect(method.match(context, spray)[0]?.synsem.head.method?.verb).toBe("spray");
+    }
+    const product = clinicalRuleContext("nasal spray 1 puff twice daily");
+    expect(productLexicalRule().match(product, 0).some(sign => sign.synsem.head.route?.code === "46713006")).toBe(true);
+    expect(method.match(product, 1)).toEqual([]);
+    product.state.consumed.add(product.tokens[0].index);
+    expect(method.match(product, 1)[0]?.synsem.head.method?.verb).toBe("spray");
+  });
+});
 
 describe("bounded coordination tokens", () => {
   it("does not consume a following connector past the constituent boundary", () => {

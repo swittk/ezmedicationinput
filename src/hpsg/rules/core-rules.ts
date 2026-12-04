@@ -339,6 +339,10 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const methodDefinition = joined ?? resolveMedicationAdministrationMethod(verb, context.options);
     if (!methodDefinition || isInstructionConditionActivity(context.tokens, start, methodDefinition, verb)) return [];
+    // A complete available product nominal owns its internal method-like word.
+    // Punctuation or an already consumed daughter cannot establish that nominal.
+    const productNominal = !joined && start > 0 ? tokensAvailable(context, start - 1, 2) : undefined;
+    if (productNominal && productRouteHint(normalizeTokenLower(productNominal[0]) + " " + verb)) return [];
     const headClass = sourceRangeAttachmentClass(context, first.sourceStart, token.sourceEnd);
     const routeOverride = methodDefinition.methodRouteOverride;
     const verbRouteHint = methodDefinition.verbRouteHint;
