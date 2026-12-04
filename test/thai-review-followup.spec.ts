@@ -55,7 +55,7 @@ describe("Thai formatter human-review follow-up", () => {
 
   it("preserves sequence across canonical eye administration and accepts an optional close-eye duration", () => {
     const noDuration = parseSig("ล้างมือก่อนหยอดตา หยอดตาขวา 1 หยด แล้วหลับตา", { locale: "th" });
-    expect(noDuration.longText).toBe("ล้างมือก่อนหยอดตา จากนั้นหยอดตาขวา ครั้งละ 1 หยด จากนั้นหลับตา.");
+    expect(noDuration.longText).toBe("ล้างมือก่อนการหยอดตา จากนั้นหยอดตาขวา ครั้งละ 1 หยด จากนั้นหลับตา.");
     const timed = parseSig("หยอดตาขวา 1 หยด แล้วหลับตา 1 นาที", { locale: "th" });
     expect(timed.longText).toBe("หยอดตาขวา ครั้งละ 1 หยด จากนั้นหลับตา 1 นาที.");
     expect(timed.meta.canonical.clauses[0]?.instructionGraph?.actions[0]?.args)
