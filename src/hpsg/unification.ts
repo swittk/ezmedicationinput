@@ -730,6 +730,8 @@ function mergeSchedule(
     ? mergeCycleConstraints(left.cycleDayConstraint, right.cycleDayConstraint)
     : left.cycleDayConstraint ?? right.cycleDayConstraint;
   if (
+    (left.eventAlternatives && right.eventAlternatives &&
+      !equalStructuredValues(left.eventAlternatives, right.eventAlternatives)) ||
     (left.cycleDayConstraint && right.cycleDayConstraint && !cycleConstraint) ||
     !sameOptionalScalar(left.timingCode, right.timingCode) ||
     !sameOptionalScalar(left.timingReference, right.timingReference) ||
@@ -774,6 +776,7 @@ function mergeSchedule(
   }
   return {
     attachmentClass: mergedClass,
+    eventAlternatives: left.eventAlternatives ?? right.eventAlternatives,
     cycleDayConstraint: cycleConstraint,
     sourceRanges: appendUniqueStructured(left.sourceRanges, right.sourceRanges),
     timingCode: mergeOptionalScalar(left.timingCode, right.timingCode),

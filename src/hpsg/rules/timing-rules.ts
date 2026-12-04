@@ -1429,6 +1429,7 @@ interface QualifiedEventAdvice {
   end: number;
   frame?: AdviceFrame;
   alternative?: true;
+  measuredAlternative?: { left: EventTiming; right: EventTiming; quantity: EventOffsetQuantity };
   registeredInstruction?: CanonicalAdditionalInstructionExpr;
 }
 
@@ -1484,7 +1485,13 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
         // A measured alternative shares this event nominal with the left
         // relation. Preserve the complete choice without selecting either
         // offset as a definite administration schedule.
-        if (followingQuantity) return { start: index, end: end!, alternative: true };
+        if (followingQuantity) {
+          const left = relatedEventTimingExpression(expression.parts, relation)?.timing;
+          const right = event?.timing;
+          return { start: index, end: end!, alternative: true,
+            ...(left && right && (followingRelation === "before" || followingRelation === "after")
+              ? { measuredAlternative: { left, right, quantity: followingQuantity } } : {}) };
+        }
         const span = { start: last.sourceStart, end: tokens[tokens.length - 1].sourceEnd };
         const frame = getProceduralFrames(context).find(candidate =>
           candidate.span.start <= span.start && span.end <= candidate.span.end);
@@ -2196,6 +2203,13 @@ function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSig
   });
 }
 
+function eventOffsetSchedule(quantity: EventOffsetQuantity, when: EventTiming[]) {
+  const { minutes, bound } = quantity;
+  if (minutes === undefined) return undefined;
+  return bound === "minimum" ? { when, offsetMin: minutes }
+    : bound === "maximum" ? { when, offsetMax: minutes } : { when, offset: minutes };
+}
+
 function measuredEventOffsetSign(
   context: HpsgClauseContext, start: number, quantity: EventOffsetQuantity
 ): HpsgSign | undefined {
@@ -2206,8 +2220,19 @@ function measuredEventOffsetSign(
   if (relation !== "before" && relation !== "after") return undefined;
   const qualified = qualifiedEventAdviceAt(context, relationIndex);
   if (qualified?.alternative && qualified.start < relationIndex) return undefined;
-  if (qualified?.start === relationIndex) return authoredEventOffset(context,
-    context.tokens.slice(start, qualified.end), "hpsg.lex.instruction.eventOffset.qualifiedNominal");
+  if (qualified?.start === relationIndex) {
+    const tokens = context.tokens.slice(start, qualified.end);
+    const alternative = qualified.measuredAlternative;
+    const left = alternative && eventOffsetSchedule(quantity, [alternative.left]);
+    const right = alternative && eventOffsetSchedule(alternative.quantity, [alternative.right]);
+    if (left && right) return lexicalSign({
+      type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.alternative",
+      tokens, synsem: { head: { schedule: { eventAlternatives: [left, right],
+        sourceRanges: [{ start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd }] } },
+        valence: {}, cont: { clauseKind: "administration" } }, score: 52 + tokens.length
+    });
+    return authoredEventOffset(context, tokens, "hpsg.lex.instruction.eventOffset.qualifiedNominal");
+  }
 
   const events = relatedEventSpanAt(context, relationIndex + 1, relation, true);
   if (!events) return undefined;
@@ -2220,12 +2245,7 @@ function measuredEventOffsetSign(
   ];
   if (quantity.minutes === undefined) return authoredEventOffset(context, tokens,
     quantity.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison");
-  const { minutes, bound } = quantity;
-  const schedule = bound === "minimum"
-    ? { when: timings, offsetMin: minutes }
-    : bound === "maximum"
-      ? { when: timings, offsetMax: minutes }
-      : { when: timings, offset: minutes };
+  const schedule = eventOffsetSchedule(quantity, timings)!;
 
   return lexicalSign({
     type: "schedule-sign",

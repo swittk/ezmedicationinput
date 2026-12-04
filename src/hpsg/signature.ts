@@ -341,6 +341,7 @@ declare module "../types" {
 }
 
 export interface HpsgScheduleFeature {
+  eventAlternatives?: CanonicalScheduleExpr["eventAlternatives"];
   cycleDayConstraint?: CanonicalCycleDayConstraint;
   /** Typed whole-course interval for a recurring active/rest construction. */
   repeatCycle?: FhirQuantity;

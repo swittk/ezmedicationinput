@@ -154,6 +154,7 @@ function hasCadence(schedule: CanonicalScheduleExpr | undefined): boolean {
     schedule.periodMax !== undefined ||
     schedule.dayOfWeek?.length ||
     schedule.when?.length ||
+    schedule.eventAlternatives?.length ||
     schedule.timeOfDay?.length
   ));
 }
@@ -174,7 +175,7 @@ const SCHEDULE_FEATURE_GROUPS = {
     'period', 'periodMax', 'periodUnit', 'dayOfWeek', 'dayOfMonth', 'timeOfDay',
     'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration', 'eventWindow', 'clockWindow', 'weekdayOrdinal'
   ],
-  eventAnchor: ['when', 'offset', 'offsetMin', 'offsetMax', 'activityTiming'],
+  eventAnchor: ['when', 'offset', 'offsetMin', 'offsetMax', 'activityTiming', 'eventAlternatives'],
   courseBounds: ['duration', 'durationMax', 'durationIsRange', 'durationUnit', 'durationMaxUnit', 'durationUnitLabel', 'durationMaxUnitLabel', 'durationComparator', 'durationMaxComparator', 'boundsStart', 'boundsEnd'],
   administrationDuration: [
     'administrationDuration', 'administrationDurationMax', 'administrationDurationUnit', 'administrationDurationComparator', 'administrationDurationRange'
@@ -195,7 +196,7 @@ const SCHEDULE_GROUP_NAMES = Object.keys(SCHEDULE_FEATURE_GROUPS) as ScheduleFea
 // neighbor's anchor occupy different schedule feature groups.
 const PARTITION_ANCHOR_FIELDS: readonly ScheduleSemanticField[] = [
   'timingCode', 'timingText', 'timeOfDay', 'clockWindow', 'eventWindow',
-  'when', 'offset', 'offsetMin', 'offsetMax', 'activityTiming'
+  'when', 'offset', 'offsetMin', 'offsetMax', 'activityTiming', 'eventAlternatives'
 ];
 const ADMINISTRATION_ALLOWANCE_FIELDS: readonly ScheduleSemanticField[] = [
   'count', 'countMax', 'sharedCount', 'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration'
@@ -215,7 +216,7 @@ const COORDINATED_ANCHOR_CONTEXT_FIELDS = [
 const NON_ANCHOR_SCHEDULE_FIELDS = [
   'timingCode', 'timingText', 'count', 'countMax', 'sharedCount', 'frequency', 'frequencyWithinDay', 'frequencyMax',
   'period', 'periodMax', 'periodUnit', 'offset', 'offsetMin', 'offsetMax',
-  'activityTiming', 'eventWindow', 'clockWindow', 'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration', 'administrationOffsetMinutes',
+  'activityTiming', 'eventAlternatives', 'eventWindow', 'clockWindow', 'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration', 'administrationOffsetMinutes',
   'timingReference', 'treatmentStartOffsetDays', 'phaseStartReference', 'repeatCycle', 'repeatCount'
 ] as const satisfies readonly ScheduleSemanticField[];
 type CoordinatedScheduleField =

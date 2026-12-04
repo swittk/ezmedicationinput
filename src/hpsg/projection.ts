@@ -68,6 +68,10 @@ function applySchedule(
   schedule: HpsgScheduleFeature,
   deps: HpsgProjectionDeps
 ): void {
+  if (schedule.eventAlternatives) {
+    const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
+    target.eventAlternatives = schedule.eventAlternatives;
+  }
   if (schedule.cycleDayConstraint) {
     const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
     target.cycleDayConstraint = { ...schedule.cycleDayConstraint, days: [...schedule.cycleDayConstraint.days] };
@@ -299,7 +303,7 @@ export function hasRecurringSchedule(schedule: HpsgScheduleFeature | undefined, 
     schedule.period !== undefined ||
     schedule.periodMax !== undefined ||
     schedule.dayOfWeek?.length ||
-    positionsRepeat && (schedule.when?.length || schedule.timeOfDay?.length) ||
+    positionsRepeat && (schedule.when?.length || schedule.timeOfDay?.length || schedule.eventAlternatives?.length) ||
     schedule.dayOfMonth?.length ||
     schedule.calendarEvents?.length && (positionsRepeat || schedule.calendarEvents.length !== 1) ||
     schedule.weekdayOrdinal !== undefined ||

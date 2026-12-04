@@ -211,6 +211,7 @@ import {
   ParseOptions,
   ParseResult,
   CanonicalSigClause,
+  CanonicalScheduleExpr,
   CanonicalSiteExpr,
   TextRange
 } from "./types";
@@ -957,7 +958,7 @@ function finishParsedBatch(
 
   for (let index = 0; index < outputSegments.length; index += 1) {
     const projected = buildParseResults(outputStates[index], options, phaseSequences[index],
-      !hasParallel, alternativeChoices?.[index]);
+      !hasParallel, alternativeChoices?.[index], index);
     projectedBatches.push(projected);
     rawResults.push(...projected);
   }
@@ -1038,7 +1039,7 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
         range: shiftedRange
       };
     });
-    const projected = buildParseResults(state, options, phaseSequences[index], true, alternativeChoices?.[index]);
+    const projected = buildParseResults(state, options, phaseSequences[index], true, alternativeChoices?.[index], index);
     const shiftedSpans = new WeakSet<object>();
     for (const result of projected) {
       rebaseParseResult(result, input, segment.start, shiftedSpans);
@@ -1784,12 +1785,13 @@ function buildParseResult(
   projectedTarget?: CanonicalSiteExpr,
   sequence?: number,
   compileStandaloneAdministration = true,
-  choice?: CanonicalAdministration["choice"]
+  choice?: CanonicalAdministration["choice"],
+  eventAlternative?: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number]
 ): ParseResult {
-  const canonicalClauses = projectAdministrationTargetClauses(
-    state.clauses,
-    projectedTarget
-  );
+  const targets = projectAdministrationTargetClauses(state.clauses, projectedTarget);
+  const canonicalClauses = eventAlternative ? targets.map(clause => clause.schedule?.eventAlternatives
+    ? { ...clause, schedule: { ...clause.schedule, eventAlternatives: undefined, ...eventAlternative } }
+    : clause) : targets;
   const clause = getPrimaryClause(canonicalClauses, state.input);
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
   const graphUnderstoodSpans: TextRange[] = [];
@@ -1981,11 +1983,21 @@ function buildParseResults(
   options?: ParseOptions,
   sequence?: number,
   compileStandaloneAdministration = true,
-  choice?: CanonicalAdministration["choice"]
+  choice?: CanonicalAdministration["choice"],
+  sourceMember = 0
 ): ParseResult[] {
-  return administrationTargetProjections(state.clauses).map((target) =>
-    buildParseResult(state, options, target, sequence, compileStandaloneAdministration, choice)
-  );
+  const targets = administrationTargetProjections(state.clauses);
+  const alternatives = state.primaryClause.schedule?.eventAlternatives;
+  if (!alternatives?.length) return targets.map(target =>
+    buildParseResult(state, options, target, sequence, compileStandaloneAdministration, choice));
+  // The lexical daughters share dose and cadence, but remain mutually exclusive.
+  // Existing native choice membership owns selection and both wire codecs.
+  const results: ParseResult[] = [];
+  for (let index = 0; index < alternatives.length; index++) for (const target of targets)
+    results.push(buildParseResult(state, options, target, sequence, compileStandaloneAdministration,
+      { groupId: choice?.groupId ?? `event-choice-${sourceMember + 1}`,
+        branchId: `${choice?.branchId ?? "branch"}-${index + 1}` }, alternatives[index]));
+  return results;
 }
 
 function applyCarryForward(internal: ParserState, carry: SegmentCarry): void {

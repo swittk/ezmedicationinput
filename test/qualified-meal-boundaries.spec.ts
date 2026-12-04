@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, calculateTotalUnits, formatSig, importCanonicalCourse,
-  nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages, type ParseOptions
+  nextDueDoses, nextDueDosesDetailed, parseSig, projectCanonicalCourse, toFhirR5Dosages, type ParseOptions
 } from "../src";
 import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 
@@ -330,30 +330,47 @@ describe("qualified meal event alternatives", () => {
 });
 
 describe("measured disjunctive event ownership", () => {
-  it("preserves both offset alternatives without selecting one meal schedule", () => {
+  it("requires selection of a measured meal branch before scheduling", () => {
     const source = "1 tab po tid; take 1 hour before or 2 hours after meals";
     const parsed = parseSig(source), snapshot = JSON.stringify(parsed);
-    const phrase = "1 hour before or 2 hours after meals";
     for (const input of [parsed.meta.canonical.course!,
       JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const query = { ...timing, eventClock: { CM: "08:00", CD: "12:00", CV: "18:00" }, limit: 3 };
+      expect(() => nextDueDoses(input, query))
+        .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+      expect(() => nextDueDosesDetailed(input, query))
+        .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
       const members = course.stages.flatMap(stage => stage.administrations);
-      expect(members).toHaveLength(1);
-      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
-      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 3, period: 1, periodUnit: "d" });
-      expect(members[0].schedule?.recurrence?.anchors).toBeUndefined();
-      expect(members[0].schedule?.recurrence?.offset).toBeUndefined();
-      expect(members[0].schedule?.recurrence?.offsetMin).toBeUndefined();
-      expect(members[0].schedule?.recurrence?.offsetMax).toBeUndefined();
-      const row = projectCanonicalCourse(course).fhir[0];
-      expect(row.timing?.repeat?.when).toBeUndefined();
-      expect(row.timing?.repeat?.offset).toBeUndefined();
-      for (const locale of ["en", "th"] as const) {
-        const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
-        expect(text.split(phrase)).toHaveLength(2);
-        expect(text).not.toContain("1 hour 1 tablet");
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence)).toMatchObject([
+        { frequency: 3, period: 1, periodUnit: "d", anchors: ["AC"], offset: 60 },
+        { frequency: 3, period: 1, periodUnit: "d", anchors: ["PC"], offset: 120 }
+      ]);
+      expect(new Set(members.map(member => member.choice?.groupId)).size).toBe(1);
+      expect(new Set(members.map(member => member.choice?.branchId)).size).toBe(2);
+      for (const [index, member] of members.entries()) {
+        expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+        expect(member.route?.coding?.[0].code).toBe("26643006");
+        const choice = member.choice!;
+        const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const expected = (index === 0 ? ["07:00", "11:00", "17:00"] : ["10:00", "14:00", "20:00"])
+          .map(clock => `2027-01-01T${clock}:00+00:00`);
+        expect(nextDueDoses(input, selected)).toEqual(expected);
+        const detailed = nextDueDosesDetailed(input, selected);
+        expect(detailed.map(dose => dose.time)).toEqual(expected);
+        expect(detailed.map(dose => dose.administration.amounts?.[0]?.quantity?.value)).toEqual([1, 1, 1]);
+        expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 3, unit: "tab" });
       }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("before meals");
+      expect(en).toContain("after meals");
+      expect(en).not.toContain("1 hour 1 tablet");
+      expect(th).toContain("ก่อนอาหาร");
+      expect(th).toContain("หลังอาหาร");
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(saved);
     }

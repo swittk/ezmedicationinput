@@ -2103,6 +2103,8 @@ export interface CanonicalCycleDayConstraint {
 }
 
 export interface CanonicalScheduleExpr {
+  /** Exclusive event-offset daughters, lowered to ordinary native choice members. */
+  eventAlternatives?: Array<Pick<CanonicalScheduleExpr, "when" | "offset" | "offsetMin" | "offsetMax">>;
   /** Required cycle-day eligibility; do not execute the independent cadence until resolved. */
   cycleDayConstraint?: CanonicalCycleDayConstraint;
   /** Typed whole-course interval for a recurring active/rest construction. */
