@@ -1027,6 +1027,8 @@ export interface FormatOptions {
   includeTimesPerDaySummary?: boolean;
   /** Thai long-text site placement. `natural` uses route-sensitive Thai word order; `trailing` preserves the legacy trailing site phrase. */
   sitePlacement?: "natural" | "trailing";
+  /** In normalized long text, name both paired sites while retaining the per-target dose. Defaults to `each`. */
+  pairedSiteWording?: "each" | "both";
 }
 
 export interface FormatBatchOptions extends FormatOptions {
@@ -1109,6 +1111,8 @@ export interface BodySiteDefinition {
   perTargetText?: string;
   /** Locale-specific per-target surface, e.g. Thai `รูจมูกข้างละ`. */
   perTargetI18n?: Record<string, string>;
+  /** Localized qualifier in the explicit-pair form, e.g. `per eye` or `ทั้งสองข้าง`. */
+  pairedDoseScopeI18n?: Record<string, string>;
   /** Optional translations for different locales (e.g., { "th": "ตา" }) */
   i18n?: Record<string, string>;
   /**

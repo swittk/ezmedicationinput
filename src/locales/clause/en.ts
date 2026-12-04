@@ -24,7 +24,7 @@ import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../l
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { bodySiteTargetScope, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "../../body-site-target";
+import { bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
@@ -830,7 +830,7 @@ function formatSite(
   clause: CanonicalSigClause,
   grammar: RouteGrammar,
   directObject = false,
-  words: CourseLanguage = ENGLISH_COURSE, locale = "en"
+  words: CourseLanguage = ENGLISH_COURSE, locale = "en", explicitPair = false
 ): RenderedBodySite | undefined {
   let text = clause.site?.text?.trim();
   let resolvedSite = text ? resolveBodySitePhrase(text) : undefined;
@@ -882,8 +882,11 @@ function formatSite(
   }
   const perTargetDose = doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit, clause.dose?.allocation);
   const perTargetNoun = perTargetDose ? resolvedSite?.definition?.perTargetText : undefined;
-  let noun = perTargetNoun ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
-  if (perTargetNoun && resolvedSite?.nominalModifiers?.length) noun += " " + resolvedSite.nominalModifiers.join(" ");
+  const pairedScope = explicitPair && perTargetNoun
+    ? pairedSiteDoseScope(clause.site?.administrationTargetCount, resolvedSite, "en") : undefined;
+  const compactNoun = pairedScope ? undefined : perTargetNoun;
+  let noun = compactNoun ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;
+  if (compactNoun && resolvedSite?.nominalModifiers?.length) noun += " " + resolvedSite.nominalModifiers.join(" ");
   noun += bodySiteTargetScopeSuffix(clause, resolvedSite, Boolean(perTargetNoun), words);
   // A broader authored site and an independent spatial target both contribute
   // to the phrase. Already complete source wording owns the same target once.
@@ -895,6 +898,7 @@ function formatSite(
     renderedSpatialSite?.modifierText && lower.includes(renderedSpatialSite.modifierText.toLowerCase()) ||
     spatial?.relationText && targetText && lower.includes(`${spatial.relationText} ${targetText}`.toLowerCase()));
   if (spatialSite && !spatialIncluded) noun += ` ${renderedSpatialSite?.modifierText ?? spatialSite}`;
+  if (pairedScope) noun += ` (dose ${pairedScope})`;
   const wordingCoding = resolvedSite?.features.kind === "locative" ? undefined : resolvedSite?.coding;
   const spatialRelation = !spatialSite || spatialIncluded ? resolvedSite?.spatialRelation : undefined;
   if (resolvedSite?.features.kind === "locative" || directObject)
@@ -1262,7 +1266,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     integratedThinLayer ? "a thin layer" :
     !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
   );
-  const renderedSite = formatSite(clause, grammar, directSiteObject, words, locale);
+  const renderedSite = formatSite(clause, grammar, directSiteObject, words, locale,
+    Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options));
   const sitePart = renderedSite?.text;
   const roundTrip = options?.realizationMode === "roundtrip";
   let routePart = shouldSuppressRoutePhrase(clause, grammar, baseVerb)

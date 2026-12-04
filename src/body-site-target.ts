@@ -14,6 +14,7 @@ import {
   BodySiteSpatialRelation,
   CanonicalSiteExpr,
   CanonicalDoseExpr,
+  FormatOptions,
   FhirR6CodeableConcept,
   FhirCoding,
   FhirR6Coding,
@@ -147,6 +148,22 @@ export function doseAllocationForTargets(
   if (allocation !== undefined) return allocation;
   if (targetCount === undefined || targetCount <= 1) return undefined;
   return doseUnitUsesTargetScope(unit) ? "per-target" : "total";
+}
+
+export function usesExplicitPairedSiteWording(
+  options?: Pick<FormatOptions, "pairedSiteWording" | "realizationMode">
+): boolean {
+  return options?.pairedSiteWording === "both" && options.realizationMode !== "roundtrip";
+}
+
+/** Optional wording for a recognized paired site whose dose already uses per-target text. */
+export function pairedSiteDoseScope(
+  count: number | undefined, site: ResolvedBodySitePhrase | undefined, locale: string
+): string | undefined {
+  const wording = site?.definition?.pairedDoseScopeI18n?.[locale];
+  if (!wording || (count !== undefined && count !== 2)) return undefined;
+  const intrinsicCount = site?.definition?.administrationTargetCount ?? bodySiteCodingTargetCount(site?.coding);
+  return intrinsicCount === 2 ? wording : undefined;
 }
 
 /** Count qualifiers for the location actually selected by a renderer. The

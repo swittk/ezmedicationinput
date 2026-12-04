@@ -1,6 +1,6 @@
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish } from "./locales/clause/en";
-import { bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
+import { bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
@@ -157,6 +157,7 @@ export interface SigFormatContext {
   readonly includeTimesPerDaySummary: boolean;
   readonly realizationMode: "normalized" | "roundtrip";
   readonly sitePlacement: "natural" | "trailing";
+  readonly pairedSiteWording: NonNullable<TimingSummaryOptions["pairedSiteWording"]>;
   readonly instructionActionMap?: TimingSummaryOptions["instructionActionMap"];
   readonly resolvedMethod?: MedicationInstructionActionDefinition;
   formatDefault(style: "short" | "long"): string;
@@ -1564,11 +1565,15 @@ function appendSiteRestrictionsThai(
   return result;
 }
 
-type ThaiRenderedSiteMeaning = { coding?: FhirCoding; spatialRelation?: BodySiteSpatialRelation };
+type ThaiRenderedSiteMeaning = {
+  coding?: FhirCoding;
+  spatialRelation?: BodySiteSpatialRelation;
+  pairedDoseScope?: string;
+};
 
 function formatSiteThai(
   clause: CanonicalSigClause, grammar: ThaiRouteGrammar, words: CourseLanguage,
-  wording?: ThaiRenderedSiteMeaning
+  perTarget: string | undefined, wording?: ThaiRenderedSiteMeaning, explicitPair = false
 ): string | undefined {
   const text = clause.site?.text?.trim() || clause.site?.coding?.display?.trim();
   const lower = text?.toLowerCase();
@@ -1640,7 +1645,6 @@ function formatSiteThai(
         ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
         : translateSpatialSiteThai(undefined, clause.site?.spatialRelation))
       : undefined;
-  const perTarget = perTargetSiteThai(clause);
   let translated = perTarget ?? selectedTranslation ?? structuralTranslation ??
     resolvedSite?.siteI18n?.th ?? (text
       ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
@@ -1653,9 +1657,12 @@ function formatSiteThai(
   if (!translated) {
     return undefined;
   }
+  if (wording && explicitPair && perTarget) {
+    wording.pairedDoseScope = pairedSiteDoseScope(count, resolvedSite, "th");
+  }
   // A following site can share anatomy only when its actual localized words
   // express that identity. Selected coding cannot prove opaque provider text.
-  if (wording) {
+  if (wording && clause.prn?.enabled) {
     if (perTarget) wording.spatialRelation = undefined;
     else if (!text && structuralTranslation && clause.site?.spatialRelation)
       wording.spatialRelation = clause.site.spatialRelation;
@@ -2122,7 +2129,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   } else if (clause.route?.text) {
     parts.push(clause.route.text);
   }
-  const site = clause.site ? formatSiteThai(clause, resolveRouteGrammarThai(clause), words) : undefined;
+  const site = clause.site ? formatSiteThai(clause, resolveRouteGrammarThai(clause), words, perTargetSiteThai(clause)) : undefined;
   if (site) parts.push(site);
   const timing = describeFrequencyThai(schedule, words);
   const previewCode = schedule.timingCode && timingPreviewCadenceCode(schedule.timingCode, schedule);
@@ -2288,20 +2295,24 @@ function formatLongThai(
   const modalVerb = applyThaiAdministrationModality(baseVerb, clause);
   const qualifierSuffix = Array.from(integratedQualifiers.values()).join("");
   const verb = `${modalVerb}${qualifierSuffix}`;
-  const distributedPerTarget = options?.realizationMode !== "roundtrip" && Boolean(perTargetSiteThai(clause));
+  const perTargetSite = perTargetSiteThai(clause);
+  const distributedPerTarget = options?.realizationMode !== "roundtrip" && Boolean(perTargetSite);
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
   const explicitDosePart = preparationSuppliesDose ? undefined : distributedPerTarget || methodLocaleConfig?.directDose
     ? formatDoseThaiPerTarget(clause.dose)
     : formatDoseThaiLong(clause.dose);
+  const explicitPair = Boolean(explicitDosePart) && distributedPerTarget && usesExplicitPairedSiteWording(options);
   const siteWording: ThaiRenderedSiteMeaning | undefined =
-    clause.prn?.enabled && options?.realizationMode !== "roundtrip" ? {} : undefined;
-  const sitePart = formatSiteThai(clause, grammar, words, siteWording);
+    explicitPair || clause.prn?.enabled && options?.realizationMode !== "roundtrip" ? {} : undefined;
+  const sitePart = formatSiteThai(clause, grammar, words, perTargetSite, siteWording, explicitPair);
   const usesGenericMedicationObject = shouldUseGenericMedicationObjectThai(
     clause,
     baseVerb,
     explicitDosePart
   );
   const dosePart = usesGenericMedicationObject ? explicitDosePart ?? "ยา" : explicitDosePart;
+  const pairedDoseScope = siteWording?.pairedDoseScope;
+  const bothSites = pairedDoseScope ? `ให้ครบ${pairedDoseScope}` : undefined;
   const configuredRoutePhrase = clause.route?.code
     ? methodLocaleConfig?.routePhrases?.[clause.route.code]
     : undefined;
@@ -2392,10 +2403,14 @@ function formatLongThai(
   const placedSitePart = siteFirst && routePrefersEarlySite
     ? sitePart?.replace(/^ที่/u, "")
     : sitePart;
+  // Keep the registered each-site phrase immediately before its quantity.
+  // A count written as ครั้ง is a nasal dose in this construction.
+  const pairedSiteAndDose = bothSites && placedSitePart && dosePart
+    ? `${placedSitePart} ${dosePart} ${bothSites}` : undefined;
   if (siteFirst && placedSitePart) {
-    segments.push(placedSitePart);
+    segments.push(pairedSiteAndDose ?? placedSitePart);
   }
-  if (dosePart) {
+  if (dosePart && !pairedSiteAndDose) {
     segments.push(dosePart);
   }
   if (routePart) {
@@ -2429,7 +2444,7 @@ function formatLongThai(
     else segments.push(asNeeded);
   }
   if (!siteFirst && sitePart) {
-    segments.push(sitePart);
+    segments.push(pairedSiteAndDose ?? sitePart);
   }
   const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   const richPrimaryDefinition = richPrimaryGraphAction
@@ -2449,7 +2464,8 @@ function formatLongThai(
   const graphRegimenTail = richPrimaryGraphText && richPrimaryGraphAction
     ? richGraphAdministrationTail(clause, richPrimaryGraphAction, timingParts, {
         route: richRoutePart, frequencyWithoutEvent: frequencyPart,
-        independentTiming: timingText, clock: clockPart, asNeeded: asNeeded, site: sitePart,
+        independentTiming: timingText, clock: clockPart, asNeeded: asNeeded,
+        site: bothSites && sitePart ? `${sitePart} ${bothSites}` : sitePart,
         coversSingleEvent: richPrimaryCoversSingleEvent
       })
     : [];

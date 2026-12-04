@@ -334,6 +334,9 @@ Formatting options:
   wording, preserves source-faithful clinician text when the semantic graph has
   same-locale provenance, and realizes typed graph semantics across locales.
 - `i18n`: overrides or augments the registered localization callbacks.
+- `pairedSiteWording`: defaults to `"each"`. In normalized long text, use
+  `"both"` to name both sites and retain the per-site dose, for example
+  “Instill 1 drop in both eyes (dose per eye)” or “หยอดตาข้างละ 1 หยด ให้ครบทั้งสองข้าง”.
 - `groupMealTimingsByRelation`: compacts repeated meal relation phrases when all
   meal anchors share the same relation.
   Example EN: `after breakfast, lunch and dinner`

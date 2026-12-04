@@ -20,6 +20,7 @@ import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructi
 import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
+import { usesExplicitPairedSiteWording } from "./body-site-target";
 
 const EMPTY_STOMACH_QUALIFIER_CODE = "717154004";
 
@@ -863,6 +864,7 @@ export function formatCanonicalClause(
       includeTimesPerDaySummary: Boolean(options?.includeTimesPerDaySummary),
       realizationMode: options?.realizationMode ?? "normalized",
       sitePlacement: resolvedSitePlacement(options),
+      pairedSiteWording: usesExplicitPairedSiteWording(options) ? "both" : "each",
       formatDefault,
       instructionActionMap: options?.instructionActionMap,
       resolvedMethod
@@ -880,6 +882,7 @@ export function formatCanonicalClause(
       includeTimesPerDaySummary: Boolean(options?.includeTimesPerDaySummary),
       realizationMode: options?.realizationMode ?? "normalized",
       sitePlacement: resolvedSitePlacement(options),
+      pairedSiteWording: usesExplicitPairedSiteWording(options) ? "both" : "each",
       formatDefault,
       instructionActionMap: options?.instructionActionMap,
       resolvedMethod
