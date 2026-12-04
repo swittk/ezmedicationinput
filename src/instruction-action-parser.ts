@@ -1882,6 +1882,22 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       finalManner = qualified.manner;
     }
   }
+  if (!finalManner && object?.role === AdviceArgumentRole.Object && !object.conceptId &&
+      !object.coding?.code && c.definition.applicationVerb) {
+    // An unmeasured registered presentation can qualify a complete material
+    // nominal. Keep both typed daughters; do not infer a length or reuse another
+    // manner's clinical code. Exact whole provider nominals were selected above.
+    for (let index = argumentStart + 1; index < objectEnd - 1; index += 1) {
+      if (!DOSE_UNIT_CONNECTORS.has(key(parts[index]))) continue;
+      const manner = terminalMannerArgument(parts, argumentStart, index, input, offset, options);
+      if (manner?.start !== argumentStart || !manner.argument.conceptId) continue;
+      const material = argumentFromParts(parts, index + 1, objectEnd, input, undefined, options);
+      if (material?.role !== AdviceArgumentRole.Material || !material.conceptId) continue;
+      object = { ...material, span: rangeFor(parts, index + 1, objectEnd, offset) };
+      finalManner = manner.argument;
+      break;
+    }
+  }
   // Exact provider and typed nominals stay authoritative. The shared quantity
   // owner separates an otherwise opaque measured noun from its Amount once.
   if (c.definition.semanticClass === "ingest" && object?.role === AdviceArgumentRole.Object &&
@@ -1968,6 +1984,9 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       argument.span = trimActionRange(input, rangeFor(parts, relIndex + 1, relationTargetEnd, offset), offset);
     }
     if (argument?.role === AdviceArgumentRole.Object && relationHasSemanticClass(relation, "locative")) {
+      // The application valence licenses the complete locative as its Site,
+      // even when its anatomy has no registered code. Keep the authored noun.
+      if (c.definition.applicationVerb && unresolvedObjectArgument(argument)) argument.role = AdviceArgumentRole.Site;
       argument.relation = relation;
       argument.span = rangeFor(parts, relIndex + 1, relationTargetEnd, offset);
     }

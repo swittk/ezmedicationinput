@@ -145,6 +145,33 @@
       }
     },
     {
+      "code": "thin-ribbon-manner",
+      "role": "manner",
+      "display": "in a thin ribbon",
+      "i18n": {
+        "th": "เป็นแถบบางๆ"
+      },
+      "aliases": [
+        "thin ribbon",
+        "a thin ribbon"
+      ],
+      "coding": {
+        "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
+        "code": "thin-ribbon-manner",
+        "display": "Thin ribbon"
+      },
+      "components": [
+        {
+          "role": "head",
+          "text": "ribbon"
+        },
+        {
+          "role": "qualifier",
+          "text": "thin"
+        }
+      ]
+    },
+    {
       "code": "thin-application-manner",
       "coding": {"system": "http://snomed.info/sct", "code": "420162004", "display": "To be spread thinly"},
       "role": "manner",

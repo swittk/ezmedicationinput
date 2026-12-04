@@ -2453,7 +2453,7 @@ function formatLongThai(
     ? { singleScheduledEvent: false } : undefined;
   const amountOwner = richPrimaryGraphAction && clause.instructionGraph
     ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) ?? null : undefined;
-  const richPrimaryPreparations: string[] | undefined = options?.realizationMode === "roundtrip" ? undefined : [];
+  const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && options?.realizationMode !== "roundtrip" ? [] : undefined;
   const richPrimaryGraphText = richPrimaryGraphAction
     ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
     : undefined;

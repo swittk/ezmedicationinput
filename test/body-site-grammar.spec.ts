@@ -1214,12 +1214,27 @@ describe("complete unresolved anatomical nominal ownership", () => {
       }
       expect(rows[0].timing?.repeat?.when).toEqual(["HS"]);
       expect(rows[0].doseAndRate).toBeUndefined();
+      const action = course.stages[0].administrations[0].syntax?.instructionGraph?.actions
+        .find(frame => frame.predicate.lemma === "apply");
+      const manner = action?.args.find(argument => argument.role === "manner");
+      expect(manner).toMatchObject({
+        conceptId: "thin-ribbon-manner", coding: {
+          system: "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
+          code: "thin-ribbon-manner"
+        }
+      });
+      expect(manner?.quantity).toBeUndefined();
+      expect(action?.args.find(argument => argument.role === "site")?.text).toContain(phrase);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       for (const text of [en, th]) {
         expect(text.toLowerCase().split(phrase)).toHaveLength(2);
         expect(text).not.toContain("to the lower;");
       }
+      expect(en).toContain("Apply ointment in a thin ribbon");
+      expect(th).toContain("ทาขี้ผึ้งเป็นแถบบางๆ");
+      expect(en).not.toContain(". Thin ribbon.");
+      expect(th).not.toContain("Thin ribbon");
       outputs.push({ en, th });
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(saved);
