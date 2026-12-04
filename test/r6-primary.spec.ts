@@ -8104,7 +8104,7 @@ describe("review d41 current primary and event offset previews", () => {
         expect(text.split(warning)).toHaveLength(2);
         expect(text.indexOf(ordered)).toBeLessThan(text.indexOf(warning));
         if (count === 2) expect(text.indexOf(calculated)).toBeLessThan(text.indexOf(warning));
-        expect(text).toContain("4 tab / 1 d");
+        expect(text).toContain(locale === "en" ? "maximum: 4 tablets per 1 day" : "สูงสุด 4 เม็ดต่อ 1 วัน");
         expect(text).toContain(locale === "en" ? "1 administration per 1 week" : "ให้ยา 1 ครั้งต่อช่วง 1 สัปดาห์");
         expect(text).toContain(locale === "en" ? "No doses during the final 1 day" : "งดยาในช่วง 1 วันสุดท้าย");
       }

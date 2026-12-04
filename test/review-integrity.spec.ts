@@ -3592,14 +3592,17 @@ describe("complete native clause defaults", () => {
       for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
         for (const style of ["short", "long"] as const) {
           const text = formatSig(input, style, { locale, realizationMode: "normalized" });
+          const quantityText = locale === "en"
+            ? style === "short" ? "maximum: 4 tab / 1 day" : "maximum: 4 tablets per 1 day"
+            : style === "short" ? "สูงสุด 4 เม็ด / 1 วัน" : "สูงสุด 4 เม็ดต่อ 1 วัน";
           expect(text).toMatch(locale === "en" ? /^(?:Take |Use )?2 (?:tab|tablets)(?![A-Za-z])/u : /^(?:รับประทานครั้งละ )?2 เม็ด/u);
           expect(text.match(/SBP > 160/gu)).toHaveLength(1);
           if (kind === "occurrence") {
             expect(text).toContain(occurrenceText + " " + guardText);
-            expect(text).not.toContain("4 tab /");
+            expect(text).not.toContain(quantityText);
           } else {
             expect(text).toContain(guardText);
-            expect(text).toContain("4 tab / 1 d");
+            expect(text).toContain(quantityText);
             expect(text).not.toContain(occurrenceText);
           }
         }
@@ -8704,10 +8707,10 @@ describe("reviewd548 public FHIR retention and formatter contracts", () => {
       const options: FormatOptions = { locale: "en", i18n: { inherit: "en", formatLong: formatter } };
       const text = formatSig(input, "long", options);
       expect(text.startsWith(authored + "; ")).toBe(true);
-      expect(text).toContain("4 tab / 1 d");
+      expect(text).toContain("4 tablets per 1 day");
       expect(formatter).toHaveBeenCalledTimes(1);
       const generated = formatSig(input, "long", { locale: "en" });
-      expect(generated).toContain("4 tab / 1 d");
+      expect(generated).toContain("4 tablets per 1 day");
       expect(generated).not.toContain(".;");
       expect(generated).not.toContain(".; ");
     }

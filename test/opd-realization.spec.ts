@@ -3960,9 +3960,18 @@ describe("review cbb current preview ownership", () => {
   });
 
   it.each([
-    { code: "15054000", unit: undefined, expected: "tab" },
-    { code: "15054000", unit: "clinic tablets", expected: "clinic tablets" },
-    { code: "clinic-unit", unit: undefined, expected: "clinic-unit" }
+    { code: "15054000", unit: undefined, expected: {
+      en: { short: "2 tab / 1 day", long: "2 tablets per 1 day" },
+      th: { short: "2 เม็ด / 1 วัน", long: "2 เม็ดต่อ 1 วัน" }
+    } },
+    { code: "15054000", unit: "clinic tablets", expected: {
+      en: { short: "2 clinic tablets / 1 day", long: "2 clinic tablets per 1 day" },
+      th: { short: "2 clinic tablets / 1 วัน", long: "2 clinic tabletsต่อ 1 วัน" }
+    } },
+    { code: "clinic-unit", unit: undefined, expected: {
+      en: { short: "2 clinic-unit / 1 day", long: "2 clinic-unit per 1 day" },
+      th: { short: "2 clinic-unit / 1 วัน", long: "2 clinic-unitต่อ 1 วัน" }
+    } }
   ])("realizes the current limit unit $code without rewriting its supplied Quantity", ({ code, unit, expected }) => {
     const quantity = { value: 2, system: "http://standardterms.edqm.eu", code, ...(unit ? { unit } : {}), extension: [note] };
     const input: FhirR6DosageInstruction = { step: [{
@@ -3974,9 +3983,9 @@ describe("review cbb current preview ownership", () => {
     for (const view of views(input)) {
       const before = fresh(view), projected = projectCanonicalCourse(importCanonicalCourse(view));
       expect((projected.fhirNext.safety ?? projected.fhirNext.step[0].safety)?.doseLimit?.[0].valueQuantity).toEqual(quantity);
-      for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
+      for (const locale of ["en", "th"] as const) for (const style of ["short", "long"] as const) {
         const text = formatSig(view, style, { locale, realizationMode: "normalized" });
-        expect(text).toContain("2 " + expected + " / 1 d");
+        expect(text).toContain(expected[locale][style]);
         if (code === "15054000") expect(text).not.toContain("15054000");
       }
       expect(view).toEqual(before);

@@ -2530,7 +2530,7 @@ describe("condition and successor timing ownership", () => {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(preview).toContain("SBP > 160");
         expect(preview.toLowerCase()).toContain(condition);
-        expect(preview).toContain("2 tab / 1 d");
+        expect(preview).toContain(locale === "en" ? "maximum: 2 tablets per 1 day" : "สูงสุด 2 เม็ดต่อ 1 วัน");
       }
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);

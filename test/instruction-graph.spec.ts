@@ -5404,7 +5404,7 @@ describe("round68 preparation quantities beside independent clinical limits", ()
             expect(text.slice(0, drink)).not.toContain("160");
             expect(text.slice(drink).split(/[.;]/u)[0]).toMatch(/>\s*160/u);
           }
-          expect(text).toContain("4 tab / 1 d");
+          expect(text).toContain(locale === "en" ? "maximum: 4 tablets per 1 day" : "สูงสุด 4 เม็ดต่อ 1 วัน");
         }
       expect(JSON.stringify(input)).toBe(before);
     }

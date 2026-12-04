@@ -4008,7 +4008,7 @@ it("honors inserted and removed maxima on fresh R5 submissions", () => {
   for (const realizationMode of ["roundtrip", "normalized"] as const)
     for (const text of [formatSig(structuredClone(row), "long", { realizationMode }),
       fromFhirDosage(structuredClone(row), { realizationMode }).longText])
-      expect(text).toMatch(/(?<![\d.])4 (?:tablets per day|tab \/ 1 d)\b/u);
+      expect(text).toMatch(/(?<![\d.])4 tablets per 1 day\b/u);
   delete row.maxDosePerPeriod;
   for (const realizationMode of ["roundtrip", "normalized"] as const)
     for (const text of [formatSig(structuredClone(row), "long", { realizationMode }),
