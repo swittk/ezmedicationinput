@@ -890,10 +890,17 @@ export const DOSE_COMPARATOR_SYMBOLS =
 export function additiveDoseNumberAt(
   tokens: readonly LexToken[], start: number, limit: number, whole: number, allowMillion = true
 ): { value: number; numericIndex: number } | undefined {
-  const connector = start + 1 < limit ? tokens[start + 1] : undefined;
+  return additiveDoseContinuationAt(tokens, start + 1, limit, whole, allowMillion);
+}
+
+/** The connector and fractional part can also continue a compact range. */
+export function additiveDoseContinuationAt(
+  tokens: readonly LexToken[], start: number, limit: number, whole: number, allowMillion: boolean
+): { value: number; numericIndex: number } | undefined {
+  const connector = start < limit ? tokens[start] : undefined;
   if (!Number.isInteger(whole) || whole <= 0 || !connector ||
       !DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(connector.canonical ?? connector.lower)) return undefined;
-  let cursor = start + 2;
+  let cursor = start + 1;
   const article = cursor < limit ? tokens[cursor] : undefined;
   if (article && DOSE_FRACTION_ARTICLES.has(article.canonical ?? article.lower)) cursor++;
   const token = cursor < limit ? tokens[cursor] : undefined;

@@ -553,37 +553,23 @@ function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): Le
       for (const part of numericParts) appendThaiQuantityToken(result, part, input);
       continue;
     }
-    if (token.kind !== LexKind.Word || !token.lower.startsWith("ละ") || token.lower.length <= 2) {
+    const prefix = token.kind !== LexKind.Word ? undefined : token.lower.startsWith("ละ") ? "ละ" :
+      token.lower.startsWith("ครึ่ง") ? "ครึ่ง" : undefined;
+    if (!prefix || token.lower.length === prefix.length) {
       appendThaiQuantityToken(result, token, input);
       continue;
     }
-    const unitSurface = token.lower.slice(2);
-    const canonicalUnit = canonicalLocaleLexeme(unitSurface);
+    const unitSurface = token.lower.slice(prefix.length);
+    const canonicalUnit = canonicalLocaleLexeme(unitSurface) ?? normalizeUnit(unitSurface);
     if (!canonicalUnit || !DOSE_UNIT_CANONICALS.has(canonicalUnit.toLowerCase())) {
       appendThaiQuantityToken(result, token, input);
       continue;
     }
-    const splitAt = token.sourceStart + 2;
-    appendThaiQuantityToken(result, {
-      ...token,
-      surfaceIndices: [...token.surfaceIndices],
-      original: token.original.slice(0, 2),
-      lower: "ละ",
-      canonical: undefined,
-      sourceEnd: splitAt,
-      sourceText: token.original.slice(0, 2),
-      derived: true
-    }, input);
-    appendThaiQuantityToken(result, {
-      ...token,
-      surfaceIndices: [...token.surfaceIndices],
-      original: token.original.slice(2),
-      lower: unitSurface,
-      canonical: canonicalUnit,
-      sourceStart: splitAt,
-      sourceText: token.original.slice(2),
-      derived: true
-    }, input);
+    const splitAt = token.sourceStart + prefix.length;
+    appendThaiQuantityToken(result, fragmentToken(token, input, token.sourceStart, splitAt), input);
+    const unit = fragmentToken(token, input, splitAt, token.sourceEnd);
+    unit.canonical = canonicalUnit;
+    appendThaiQuantityToken(result, unit, input);
   }
   return result;
 }
