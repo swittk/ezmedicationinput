@@ -2184,6 +2184,24 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     ? argumentFromParts(parts, argumentStart, objectEnd, input,
       c.definition.argumentParser === "bare-duration" ? undefined : AdviceArgumentRole.Object, options)
     : undefined;
+  // A declared compound head may have consumed its own nominal. Recover it
+  // only from an already registered same-action prefix and registered nominal
+  // suffix; a bare head or an explicit complement never gains another target.
+  const implicitConcept = !object && c.definition.argumentParserConfig?.implicitMatchedConcept;
+  if (implicitConcept) {
+    const matched = sourceFor(parts, c.actionIndex, argumentStart, input);
+    for (const alias of c.definition.aliases ?? []) {
+      if (alias.length >= matched.length ||
+          matched.slice(0, alias.length).toLowerCase() !== alias.toLowerCase() ||
+          resolveMedicationInstructionAction(alias, options) !== c.definition) continue;
+      const text = matched.slice(alias.length).trim();
+      const nominal = internalArgument(text, text, options) ?? codingFromSite(text, options);
+      if (nominal?.conceptId !== implicitConcept) continue;
+      const end = rangeFor(parts, c.actionIndex, argumentStart, offset).end;
+      object = { ...nominal, span: { start: end - text.length, end } };
+      break;
+    }
+  }
   if (object && c.definition.argumentParserConfig?.medicationConditionEffect) {
     const measured = quantifiedEntityArgument(parts, argumentStart, objectEnd, input, offset,
       AdviceArgumentRole.Object, options, object);

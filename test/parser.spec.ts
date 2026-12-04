@@ -1,3 +1,4 @@
+import { resolveMedicationInstructionAction as resolveRC02Action } from "../src/index";
 import { evaluateMedicationCondition as evaluateInclusiveGuard, getDosageCondition as readInclusiveGuard } from "../src/index";
 import { tokenize } from "../src/parser";
 import { nextDayOnsetAt } from "../src/hpsg/rule-context";
@@ -6083,6 +6084,73 @@ describe("round76 typed action complements in normalized previews", () => {
   });
 });
 
+
+describe("RC02 registered eye-closing nominal ownership", () => {
+  const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  it("retains direct resolution of the original registered action aliases", () => {
+    for (const alias of ["close", "close eyes", "หลับ", "หลับตา"])
+      expect(resolveRC02Action(alias)?.code).toBe("close");
+  });
+  it.each(["Close eyes", "หลับตา", "Close eyes for 1 minute", "หลับตา 1 นาที"])(
+    "retains the eye complement in the existing action and public views: %s", source => {
+      const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+        const close = graph.actions.find(action => action.predicate.lemma === "close")!;
+        expect(close.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Site, conceptId: "eye", coding: expect.objectContaining({ code: "81745001" })
+        }));
+        expect(source.slice(close.span.start, close.span.end)).toBe(close.sourceText);
+        if (source.indexOf("1") >= 0) expect(close.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Duration, quantity: { value: 1, unit: "min" }
+        }));
+        const en = formatSig(input, "long", { locale: "en" });
+        const th = formatSig(input, "long", { locale: "th" });
+        expect(en.toLowerCase()).toMatch(/close (?:the )?eyes?/u);
+        expect(th).toContain("หลับตา"); expect(th).not.toContain("หลับตาตา");
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(original);
+    });
+
+  it("retains the actual Thai eye-care dose and distinct closing object", () => {
+    const source = "ล้างมือก่อนหยอดตา หยอดตาขวา 1 หยด เวลา 08:00 และ 20:00 แล้วหลับตา";
+    const parsed = parsePublicSig(source, { locale: "th" }), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(rows[0].site?.coding?.[0].code).toBe("1290032005");
+      expect(rows[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      const close = graph.actions.find(action => action.predicate.lemma === "close")!;
+      expect(close.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Site, conceptId: "eye", coding: expect.objectContaining({ code: "81745001" })
+      }));
+      expect(close.sourceText).toBe("หลับตา");
+      expect(source.slice(close.span.start, close.span.end)).toBe("หลับตา");
+      expect(graph.actions.some(action => action.predicate.lemma === "wash")).toBe(true);
+      const en = formatSig(input, "long", { locale: "en" });
+      const th = formatSig(input, "long", { locale: "th" });
+      expect(en.toLowerCase()).toMatch(/then close (?:the )?eyes?/u);
+      expect(en).toContain("right eye"); expect(en).toContain("1 drop");
+      expect(th).toContain("ตาขวา"); expect(th).toContain("1 หยด");
+      expect(th.split("หลับตา")).toHaveLength(2);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it.each(["Close", "หลับ"])("does not invent an eye target for a bare closing head: %s", source => {
+    const frame = parseInstructionActions(source)[0];
+    expect(frame.predicate.lemma).toBe("close");
+    expect(frame.args.some(argument => argument.role === AdviceArgumentRole.Site)).toBe(false);
+  });
+});
 
 describe("round77 procedure target beside duration and time", () => {
   const current = (value: string, locale: "en" | "th") => value

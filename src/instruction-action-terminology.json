@@ -1956,6 +1956,7 @@
       ],
       "procedural": true,
       "argumentParser": "bare-duration",
+      "argumentParserConfig": { "implicitMatchedConcept": "eye" },
       "realizer": "duration",
       "realizerConfig": {
         "locales": {
