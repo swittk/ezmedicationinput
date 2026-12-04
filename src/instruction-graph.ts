@@ -23,6 +23,7 @@ import { lexInput } from "./lexer/lex";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
+import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "./medication-condition";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import {
@@ -2851,8 +2852,18 @@ function realizeCodedCondition(condition: CanonicalInstructionCondition, locale:
   }
   const counted = condition.quantity && adapter.renderCountedAdviceSituation?.(condition);
   if (counted) return counted;
-  const base = translatedArgumentConcept(condition, locale);
-  const text = adapter.renderConditionBody(base, localizedValue(condition.i18n, locale), condition.aspect === "persists");
+  const selectedForm = localizedValue(condition.i18n, locale);
+  const definition = condition.coding && resolveSymptomDefinition(condition.normalized ?? condition.text);
+  const registeredForm = definition && codingEquivalent(definition.coding, condition.coding)
+    ? localizedValue(definition.conditionI18n, locale) : undefined;
+  // The selected finite condition form is not the nominal that an aspect
+  // modifies. Recover that registered noun only for the same coded finding
+  // and exact retained form; independently supplied wording stays selected.
+  const base = registeredForm !== undefined && selectedForm === registeredForm
+    ? localizedValue(definition!.i18n, locale) ?? definition!.text ?? translatedArgumentConcept(condition, locale)
+    : translatedArgumentConcept(condition, locale);
+  const text = adapter.renderConditionBody(base,
+    condition.aspect === "worsens" ? undefined : selectedForm ?? registeredForm, condition.aspect === "persists");
   return condition.aspect === "worsens" ? adapter.renderConditionWorsening?.(text) : text;
 }
 
@@ -2891,6 +2902,14 @@ function localizeConditionRelationText(
   }
   const rawBody = conditionRelationBody(text, relation.kind);
   if (!rawBody) return undefined;
+  if (targetAdapter.renderConditionMeasurement) {
+    const atom = medicationConditionAtomLexeme(rawBody, medicationConditionLexicalFeatures(sourceLocale)).expression;
+    if (atom?.kind === "predicate" && atom.value.kind === "measurement") {
+      const body = targetAdapter.renderConditionMeasurement(atom.value);
+      if (body) return targetAdapter.joinConditionLead(
+        localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, body);
+    }
+  }
   const sourceAdapter = getInstructionActionLocaleAdapter(sourceLocale);
   const parsed = sourceAdapter.parseConditionPersistence(rawBody);
   const definition = resolveSymptomDefinition(parsed.body);

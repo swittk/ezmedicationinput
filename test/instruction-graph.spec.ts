@@ -15872,7 +15872,11 @@ describe("original bilingual counseling integrated condition ownership", () => {
         });
         expect(source.slice(relation.conditionTiming!.span!.start, relation.conditionTiming!.span!.end))
           .toBe(relation.conditionTiming!.text);
-        expect(english).toContain("after completing the course of medication");
+        expect(english).toContain("if vaginal discharge persists or you have vaginal itching after completing the course of medication, return to see a doctor");
+        expect(english).not.toContain("you have vaginal discharge persists");
+        expect(english).not.toContain("vaginal itching persists");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain("หากยังมีตกขาวหรือคันช่องคลอดหลังใช้ยาครบให้กลับมาพบแพทย์");
         expect(english).toMatch(/do not use tampon during use/iu);
       } else expect(relation.conditionTiming).toBeUndefined();
       if (name === "iron") {

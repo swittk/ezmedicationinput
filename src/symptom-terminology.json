@@ -1274,6 +1274,9 @@
         ],
         "i18n": {
           "th": "ตกขาว"
+        },
+        "conditionI18n": {
+          "en": "you have vaginal discharge"
         }
       }
     },
@@ -1316,6 +1319,9 @@
         ],
         "i18n": {
           "th": "คันช่องคลอด"
+        },
+        "conditionI18n": {
+          "en": "you have vaginal itching"
         }
       }
     },
@@ -2448,6 +2454,9 @@
         ],
         "i18n": {
           "th": "เลือดออกผิดปกติทางช่องคลอด"
+        },
+        "conditionI18n": {
+          "en": "you have abnormal vaginal bleeding"
         }
       }
     }

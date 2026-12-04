@@ -107,6 +107,9 @@ describe("original English insertion phases with independent safety advice", () 
       const en = formatSig(course, "long", { locale: "en", realizationMode: "normalized" });
       expect(en).toMatch(/Insert 1 tablet vaginally twice weekly at night on Monday and Thursday/i);
       expect(en).not.toMatch(/except Monday|do not take on Monday|[ก-๙]/iu);
+      expect(en).toContain("if you have abnormal vaginal bleeding, consult a doctor");
+      expect(formatSig(course, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("หากมีเลือดออกผิดปกติทางช่องคลอดให้ปรึกษาแพทย์");
       const due = nextDueDoses(course, { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
         timeZone: "UTC", limit: 18 });
       expect(due.some(value => value.startsWith("2027-01-04"))).toBe(true);
