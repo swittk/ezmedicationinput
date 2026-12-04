@@ -93,6 +93,63 @@ describe("detailed scheduled opportunities", () => {
     ]]);
   });
 
+  it("retains coincident offset origins in a multi-day frequency distribution", () => {
+    const first = member(1, {
+      anchors: [EventTiming["After Breakfast"], EventTiming["Before Lunch"]], offset: 60,
+      frequency: 4, period: 2, periodUnit: "d",
+    });
+    const before = structuredClone(first);
+    const result = due(first, { ...utc, limit: 1, eventClock: {
+      [EventTiming.Breakfast]: "08:00", [EventTiming.Lunch]: "10:00",
+    } });
+    expect(result.map(dose => [dose.time, dose.origins])).toEqual([[
+      at("2026-01-05", "09:00"), [
+        { kind: "anchor", code: EventTiming["After Breakfast"], event: EventTiming.Breakfast },
+        { kind: "anchor", code: EventTiming["Before Lunch"], event: EventTiming.Lunch },
+      ],
+    ]]);
+    expect(first).toEqual(before);
+  });
+
+  it("excludes an exhausted source-period origin from an accepted coincident clock", () => {
+    const first = member(1, {
+      frequency: 1, period: 1, periodUnit: "wk",
+      dayOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+      clocks: ["00:30:00"], anchors: [EventTiming["After Dinner"]],
+    });
+    const before = structuredClone(first);
+    const result = due(first, { ...utc, limit: 2,
+      eventClock: { [EventTiming.Dinner]: "23:30" },
+      mealOffsets: { [EventTiming["After Dinner"]]: 60 },
+    });
+    expect(result.map(dose => [dose.time, dose.origins])).toEqual([
+      [at("2026-01-05", "00:30"), [{ kind: "clock", clock: "00:30:00" }]],
+      [at("2026-01-12", "00:30"), [{ kind: "clock", clock: "00:30:00" }]],
+    ]);
+    expect(first).toEqual(before);
+  });
+
+  it("coalesces a shifted meal and clock admitted to the same source-period occurrence", () => {
+    const first = member(1, {
+      frequency: 2, period: 1, periodUnit: "wk",
+      dayOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+      clocks: ["00:30:00"], anchors: [EventTiming["After Dinner"]],
+    });
+    const before = structuredClone(first);
+    const result = due(first, { ...utc, limit: 2,
+      eventClock: { [EventTiming.Dinner]: "23:30" },
+      mealOffsets: { [EventTiming["After Dinner"]]: 60 },
+    });
+    expect(result.map(dose => [dose.time, dose.origins])).toEqual([
+      [at("2026-01-05", "00:30"), [{ kind: "clock", clock: "00:30:00" }]],
+      [at("2026-01-06", "00:30"), [
+        { kind: "anchor", code: EventTiming["After Dinner"], event: EventTiming.Dinner },
+        { kind: "clock", clock: "00:30:00" },
+      ]],
+    ]);
+    expect(first).toEqual(before);
+  });
+
   it("supports matching authored or selected meal identities across medication schedules", () => {
     const eventClock = { [EventTiming.Breakfast]: "08:00", [EventTiming.Lunch]: "12:00" };
     const options = { ...utc, eventClock, mealOffsets: { [EventTiming["Before Meal"]]: -30 }, limit: 2 };

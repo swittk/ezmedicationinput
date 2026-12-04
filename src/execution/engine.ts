@@ -7559,6 +7559,7 @@ function generateFrequencyPerPeriodSeries<T extends Occurrence = string>(
   if (!advanceCycle) return [];
   const results: T[] = [];
   const seen = new Set<string>();
+  const selectedDetails = emit ? new Map<string, OccurrenceWithOrigin>() : undefined;
   let earliestDayShift = 0;
   let latestDayShift = 0;
   const firstShift = typeof clocks[0] === "object" ? clocks[0].dayShift : 0;
@@ -7719,9 +7720,20 @@ function generateFrequencyPerPeriodSeries<T extends Occurrence = string>(
       const iso = formatZonedIso(candidate, timeZone);
       if (!seen.has(iso)) {
         seen.add(iso);
-        const occurrence = emit ? emit(iso, origin, candidate.getTime() === baseTime.getTime()) : iso as T;
+        let occurrence = emit ? emit(iso, origin, candidate.getTime() === baseTime.getTime()) : iso as T;
+        if (selectedDetails) {
+          const selected: OccurrenceWithOrigin = typeof occurrence === "string" ? { time: occurrence } : occurrence;
+          // Coalescing belongs to this occurrence, not the reusable clock entry.
+          if (selected.origins) selected.origins = selected.origins.slice();
+          selectedDetails.set(iso, selected);
+          occurrence = selected as T;
+        }
         if (pending) pending.push({ at: candidate.getTime(), occurrence, serial: serial++ });
         else results.push(occurrence);
+      } else if (emit) {
+        const additional = emit(iso, origin, candidate.getTime() === baseTime.getTime());
+        if (typeof additional !== "string" && additional.origins?.length)
+          mergeDueOrigins(selectedDetails!.get(iso)!.origins ??= [], additional.origins);
       }
     }
     cycleStart = cycleEnd;
@@ -8024,23 +8036,49 @@ function visitClockOccurrences(
   // chronological merge before either the period allowance or result limit.
   const pending = firstShift !== expanded[expanded.length - 1].dayShift || elapsedRange?.differingOffsets
     ? new ChronologicalQueue<{ at: number; date: Date; serial: number; allowance?: Set<number>; origins?: DueDoseOrigin[] }>() : undefined;
-  // Coincident shifted selectors share provenance, while their existing
-  // source-period allowance and stable admission order remain independent.
-  const pendingOrigins = capture && pending ? new Map<number, DueDoseOrigin[]>() : undefined;
-  const admit = (date: Date, at: number, allowance?: Set<number>, origins?: DueDoseOrigin[]): boolean => {
+  const admit = (date: Date, at: number, allowance?: Set<number>, coalescing = false): boolean => {
     const quota = allowance && periodAllowances?.get(allowance);
     // Applicable actual use replaces inferred past opportunities for this
     // period. Reserving it here does not spend the phase's separate count.
     if (at < fromTime && (!inferPast || quota?.actualTimes?.size)) return false;
     if (allowance) {
-      if (allowance.has(at) || quota?.actualTimes?.has(at) ||
+      // Another selector of this already admitted source-period occurrence
+      // remains a valid origin without spending a second allowance.
+      if (allowance.has(at)) return coalescing && at >= fromTime;
+      if (quota?.actualTimes?.has(at) ||
           !deferredCalendarAllowances && allowance.size + (quota?.actualTimes?.size ?? 0) >= periodFrequency!) return false;
       if (calendarEligibility && !calendarEligibility(date)) return false;
-      if (deferredCalendarAllowances) deferredCalendarAllowances.events.set(at, quota!);
+      if (deferredCalendarAllowances && (!coalescing || at < fromTime))
+        deferredCalendarAllowances.events.set(at, quota!);
       allowance.add(at);
     }
-    return at >= fromTime && emit(date, origins);
+    return at >= fromTime;
   };
+  // Detail emission waits until every coincident queued selector has passed
+  // its own source-period admission. Timestamp-only walks keep their old path.
+  const emitCoalesced = capture && pending ? (): boolean => {
+    const first = pending.pop()!;
+    let next = first, accepted = false;
+    let origins: DueDoseOrigin[] | undefined;
+    let firstQuota: CalendarPeriodAllowance | undefined, lastQuota: CalendarPeriodAllowance | undefined;
+    while (true) {
+      if (admit(next.date, next.at, next.allowance, true)) {
+        accepted = true;
+        if (next.origins?.length) mergeDueOrigins(origins ??= [], next.origins);
+        const quota = deferredCalendarAllowances && next.allowance ? periodAllowances?.get(next.allowance) : undefined;
+        firstQuota ??= quota;
+        if (quota) lastQuota = quota;
+      }
+      if (pending.first()?.at !== first.at) break;
+      next = pending.pop()!;
+    }
+    // A result-limit stop retains the first accepted source period, just as
+    // the timestamp visitor does; a continuing walk visits the later selector.
+    if (firstQuota) deferredCalendarAllowances!.events.set(first.at, firstQuota);
+    const stop = accepted && emit(first.date, origins);
+    if (!stop && lastQuota) deferredCalendarAllowances!.events.set(first.at, lastQuota);
+    return stop;
+  } : undefined;
   let serial = 0;
   let iterations = 0;
   const scanEnd = courseEnd && elapsedRange
@@ -8109,13 +8147,8 @@ function visitClockOccurrences(
           // Pre-query opportunities still spend the same source-period allowance.
           if (!selectedTimes && at < fromTime) continue;
           const selected = { at, date: zoned, serial: serial++, allowance: selectedTimes };
-          if (pendingOrigins) {
-            let same = pendingOrigins.get(at);
-            if (!same) pendingOrigins.set(at, same = []);
-            mergeDueOrigins(same, origins);
-            pending.push({ ...selected, origins: same });
-          } else pending.push(selected);
-        } else if (admit(zoned, at, selectedTimes, origins)) return;
+          pending.push(capture ? { ...selected, origins } : selected);
+        } else if (admit(zoned, at, selectedTimes) && emit(zoned, origins)) return;
       }
     }
     currentDay = addLocalDays(currentDay, 1, timeZone);
@@ -8123,17 +8156,23 @@ function visitClockOccurrences(
       let before = (firstShift === 0 ? currentDay : addLocalDays(currentDay, firstShift, timeZone)).getTime();
       if (elapsedRange) before = Math.min(before, currentDay.getTime() + elapsedRange.low);
       while (pending.first() && pending.first()!.at < before) {
-        const next = pending.pop()!;
-        pendingOrigins?.delete(next.at);
-        if (admit(next.date, next.at, next.allowance, next.origins)) return;
+        if (emitCoalesced) {
+          if (emitCoalesced()) return;
+        } else {
+          const next = pending.pop()!;
+          if (admit(next.date, next.at, next.allowance) && emit(next.date, next.origins)) return;
+        }
       }
     }
     iterations += 1;
   }
   while (pending?.first()) {
-    const next = pending.pop()!;
-    pendingOrigins?.delete(next.at);
-    if (admit(next.date, next.at, next.allowance, next.origins)) return;
+    if (emitCoalesced) {
+      if (emitCoalesced()) return;
+    } else {
+      const next = pending.pop()!;
+      if (admit(next.date, next.at, next.allowance) && emit(next.date, next.origins)) return;
+    }
   }
 }
 
