@@ -821,10 +821,10 @@ describe("clinical SIG correctness and boundary promotion", () => {
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       const condition = members[0].predicate;
       expect(condition).toMatchObject(repeated ? { kind: "any", conditions: [
-        { kind: "not", condition: { kind: "measurement", name: "systolic bp", operation: "lt", value: 100 } },
+        { kind: "not", condition: { kind: "measurement", name: "sbp", operation: "lt", value: 100 } },
         { kind: "not", condition: { kind: "measurement", name: "pulse", operation: "lt", value: 60 } }
       ] } : { kind: "not", condition: { kind: "any", conditions: [
-        { kind: "measurement", name: "systolic bp", operation: "lt", value: 100 },
+        { kind: "measurement", name: "sbp", operation: "lt", value: 100 },
         { kind: "measurement", name: "pulse", operation: "lt", value: 60 }
       ] } });
       for (const row of cases)
@@ -5838,7 +5838,7 @@ describe("review47c shared lexical and guard owners", () => {
     expect(parsed.fhir.map(row => row.timing?.repeat?.when)).toEqual([[EventTiming.Morning], ["HS"]]);
     expect(getDosageCondition(parsed.fhir[0])).toBeUndefined();
     expect(getDosageCondition(parsed.fhir[1])).toMatchObject({
-      kind: "measurement", name: "systolic bp", operation: "gt", value: 140
+      kind: "measurement", name: "sbp", operation: "gt", value: 140
     });
     expect(parsed.fhir[1].doseAndRate).toBeUndefined();
   });

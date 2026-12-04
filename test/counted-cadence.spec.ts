@@ -62,8 +62,8 @@ describe("numerical guard and prospective course", () => {
       const [member] = importCanonicalCourse(input).stages[0].administrations;
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.predicate).toMatchObject({ kind: "all", conditions: [
-        { kind: "measurement", name: "systolic bp", operation: "gt", value: 100 },
-        { kind: "measurement", name: "systolic bp", operation: "lt", value: 150 }
+        { kind: "measurement", name: "sbp", operation: "gt", value: 100 },
+        { kind: "measurement", name: "sbp", operation: "lt", value: 150 }
       ] });
       const recurrence = member.schedule?.recurrence;
       expect(recurrence).toMatchObject({ period: 6, periodUnit: "h", courseLengthRange: { low: { value: 2 }, high: { value: 3 } } });
@@ -91,7 +91,7 @@ describe("numerical guard and prospective course", () => {
       expect(stages).toHaveLength(2);
       const [first, second] = stages.map(stage => stage.administrations[0]);
       expect(first.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(first.predicate).toMatchObject({ kind: "measurement", name: "systolic bp", operation: "gt", value: 100 });
+      expect(first.predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 100 });
       expect(first.schedule?.recurrence).toMatchObject({ period: 1, periodUnit: "d", courseLength: { value: 3 } });
       expect(second.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
       expect(second.predicate).toBeUndefined();
@@ -221,10 +221,12 @@ describe("counted cadence composition", () => {
 
 describe("cadence and guard after a dotted dose unit", () => {
   const english = {
-    locale: "en", dose: "Take 5 mL.", guard: "if systolic BP is over 100", measurement: "systolic bp"
+    locale: "en", dose: "Take 5 mL.", guard: "if systolic BP is over 100", measurement: "systolic bp",
+    predicateName: "sbp", measurementText: "SBP"
   } as const;
   const thai = {
-    locale: "th", dose: "รับประทาน 5 มล.", guard: "ถ้าความดันตัวบนมากกว่า 100", measurement: "ความดันตัวบน"
+    locale: "th", dose: "รับประทาน 5 มล.", guard: "ถ้าความดันตัวบนมากกว่า 100", measurement: "ความดันตัวบน",
+    predicateName: "ความดันตัวบน", measurementText: "ความดันตัวบน"
   } as const;
   const twiceDaily = { frequency: 2, period: 1, periodUnit: "d" };
   const everyEightHours = { period: 8, periodUnit: "h" };
@@ -251,10 +253,10 @@ describe("cadence and guard after a dotted dose unit", () => {
       const [member] = members;
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
       expect(member.schedule?.recurrence).toMatchObject(row.recurrence);
-      expect(member.predicate).toMatchObject({ kind: "measurement", name: row.measurement, operation: "gt", value: 100 });
+      expect(member.predicate).toMatchObject({ kind: "measurement", name: row.predicateName, operation: "gt", value: 100 });
       const normalized = formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" });
       expect(normalized).toContain(row.cadenceText);
-      expect(normalized).toContain(row.measurement);
+      expect(normalized).toContain(row.measurementText);
       expect(nextDueDoses(input, { ...query, limit: row.hours.length, evaluateCondition: atPressure(100) })).toEqual([]);
       expect(nextDueDoses(input, { ...query, limit: row.hours.length, evaluateCondition: atPressure(110) }))
         .toEqual(row.hours.map(hour => `2026-12-01T${hour}:00:00+00:00`));

@@ -476,8 +476,8 @@ describe("HPSG medication guard semantic authority", () => {
     const guard = parseMedicationGuard(source)!;
     expect(guard.condition).toMatchObject({ kind: "any", conditions: [
       { kind: "all", conditions: [
-        { kind: "measurement", name: "systolic bp", operation: "gt", value: 100, unit: "mmHg" },
-        { kind: "measurement", name: "systolic bp", operation: "lt", value: 140, unit: "mmHg" }
+        { kind: "measurement", name: "sbp", operation: "gt", value: 100, unit: "mmHg" },
+        { kind: "measurement", name: "sbp", operation: "lt", value: 140, unit: "mmHg" }
       ] },
       { kind: "measurement", name: "heart rate", operation: "lt", value: 60, unit: "bpm" }
     ] });
@@ -530,7 +530,7 @@ describe("conditional predicate negation is a typed HPSG constituent", () => {
     const guard = parseMedicationGuard(source)!;
     expect(guard.condition).toMatchObject({ kind: "all", conditions: [
       { kind: "not", condition: { kind: "state", name: "fasting" } },
-      { kind: "measurement", name: "systolic bp", operation: "gt", value: 100 }
+      { kind: "measurement", name: "sbp", operation: "gt", value: 100 }
     ] });
     expect(evaluateMedicationCondition(guard.condition, { fasting: false, "systolic bp": 110 })).toBe(true);
     expect(evaluateMedicationCondition(guard.condition, { fasting: true, "systolic bp": 110 })).toBe(false);

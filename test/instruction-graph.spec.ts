@@ -10609,7 +10609,7 @@ describe("independent guard alternatives", () => {
       expect(rows).toHaveLength(3);
       expect(rows.map(row => row.doseAndRate?.[0].doseQuantity?.value)).toEqual([1, 2, 1]);
       expect(rows.map(row => getDosageCondition(row))).toMatchObject([
-        { kind: "measurement", name: "systolic bp", operation: "gt", value: 100 },
+        { kind: "measurement", name: "sbp", operation: "gt", value: 100 },
         { kind: "measurement", name: "pulse", operation: "gt", value: 60 },
         { kind: "not", condition: { kind: "measurement", name: "pulse", operation: "gt", value: 60 } }
       ]);

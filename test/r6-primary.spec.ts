@@ -735,7 +735,7 @@ describe("Boolean guard follow-up clause boundaries", () => {
     const guard = parseMedicationGuard(input);
     expect(guard?.condition).toMatchObject({
       kind, conditions: [
-        { kind: "measurement", name: pressure, operation: "gt", value: 160 },
+        { kind: "measurement", name: pressure === "systolic bp" ? "sbp" : pressure, operation: "gt", value: 160 },
         { kind: "measurement", name: pulse, operation: "ge", value: 60 }
       ]
     });
@@ -6936,7 +6936,7 @@ describe("conditional warning ownership on fresh projections", () => {
         expect(th).toContain("1 เม็ด เวลา 08:00");
         expect(th).toContain("1 เม็ด เวลา 20:00");
         expect(th).toContain(condition === "If dizzy" ? "ถ้าเวียนศีรษะห้ามรับประทาน" :
-          "ถ้าsystolic bp < 90 ห้ามรับประทาน");
+          "ถ้าSBP < 90 ห้ามรับประทาน");
       }
       for (const clause of parsed.meta.canonical!.clauses!) {
         expect(canonicalToFhir(clause).additionalInstruction?.map(instruction => instruction.text))

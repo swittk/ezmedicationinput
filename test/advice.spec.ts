@@ -2173,7 +2173,7 @@ describe("review65 comparison and scoped warning fidelity", () => {
       for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
         const native = importCanonicalCourse(input);
         expect(native.stages[0].administrations[0].predicate).toMatchObject({
-          kind: "measurement", name: "systolic bp", operation, value: 100, unit: "mmHg"
+          kind: "measurement", name: "sbp", operation, value: 100, unit: "mmHg"
         });
         const projected = projectCanonicalCourse(native);
         expect(projected.fhirNext.step![0].component[0].condition).toContainEqual(expect.objectContaining({

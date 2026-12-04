@@ -85,6 +85,12 @@ const MEASUREMENT_NAME_ALIASES = new Map<string, string>(
   Object.keys(lexicalSource.measurementNameAliases).map(name =>
     [name, (lexicalSource.measurementNameAliases as Record<string, string>)[name]])
 );
+const MEASUREMENT_OBSERVATION_ALIASES = new Map<string, string[]>();
+MEASUREMENT_NAME_ALIASES.forEach((name, alias) => {
+  const aliases = MEASUREMENT_OBSERVATION_ALIASES.get(name);
+  if (aliases) aliases.push(alias);
+  else MEASUREMENT_OBSERVATION_ALIASES.set(name, [alias]);
+});
 
 function canonicalOperator(value: string, lexicon: MedicationConditionLexicalFeatures): "gt" | "ge" | "lt" | "le" | "eq" {
   const term = value.toLowerCase().replace(/\s+/gu, " ").trim();
@@ -260,7 +266,16 @@ export function evaluateMedicationCondition(
 ): boolean | undefined {
   switch (condition.kind) {
     case "measurement": {
-      const value = observed[condition.name];
+      let value = observed[condition.name];
+      // Keep exact caller values authoritative. Only an absent canonical key
+      // falls back to that measurement's registered source names.
+      if (value === undefined) {
+        const aliases = MEASUREMENT_OBSERVATION_ALIASES.get(condition.name);
+        if (aliases) for (const alias of aliases) {
+          value = observed[alias];
+          if (value !== undefined) break;
+        }
+      }
       if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
       switch (condition.operation) {
         case "gt": return value > condition.value;

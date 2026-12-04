@@ -2331,7 +2331,7 @@ describe("condition and successor timing ownership", () => {
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "systolic bp", operation: "gt", value: 140 });
+      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 140 });
       expect(members[0].predicate).toMatchObject({ text: "systolic BP is above 140" });
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -2390,7 +2390,7 @@ describe("condition and successor timing ownership", () => {
 
   it.each([
     { partial: "If systolic BP is below 90,", predicate: {
-      kind: "measurement", name: "systolic bp", operation: "lt", value: 90 } },
+      kind: "measurement", name: "sbp", operation: "lt", value: 90 } },
     { partial: "Only if SBP > 160 and heart rate < 90,", predicate: { kind: "all", conditions: [
       { kind: "measurement", name: "sbp", operation: "gt", value: 160 },
       { kind: "measurement", name: "heart rate", operation: "lt", value: 90 }
@@ -2554,7 +2554,7 @@ describe("condition and successor timing ownership", () => {
   it.each(["take 1 tablet and call the clinic.", "take 1 tablet daily for 2 days and call the clinic."])(
     "keeps the prefix blood-pressure guard on the dose before counseling: %s", directive => {
     const source = "If systolic BP is above 140, " + directive, parsed = parsePublicSig(source);
-    const predicate = { kind: "measurement", name: "systolic bp", operation: "gt", value: 140 };
+    const predicate = { kind: "measurement", name: "sbp", operation: "gt", value: 140 };
     const before = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
       const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
@@ -2582,7 +2582,7 @@ describe("condition and successor timing ownership", () => {
   it("keeps independent conditional counseling beside a prefix medication guard", () => {
     const source = "If systolic BP is above 140, take 1 tablet at 08:00 daily for 2 days; call the clinic if dizzy.";
     const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
-    const predicate = { kind: "measurement", name: "systolic bp", operation: "gt", value: 140 };
+    const predicate = { kind: "measurement", name: "sbp", operation: "gt", value: 140 };
     const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
     expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["call"]);
     expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0, text: "if dizzy" }));
@@ -2601,7 +2601,7 @@ describe("condition and successor timing ownership", () => {
         "2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00"
       ]);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toContain("only if systolic bp > 140. Call the clinic if dizzy.");
+        .toContain("only if SBP > 140. Call the clinic if dizzy.");
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
@@ -5735,9 +5735,9 @@ describe("converted scalar withholding target identity", () => {
       expect(amount?.text).toBe(fixture.target);
       expect(source.slice(amount!.span!.start, amount!.span!.end)).toBe(fixture.target);
       expect(graph?.relations?.[0]).toMatchObject({ kind: "if", toActionIndex: 0, text: "if systolic blood pressure is below 100" });
-      for (const sbp of [90, 120]) {
+      for (const sbp of [90, 120]) for (const key of ["systolic blood pressure", "sbp", "systolic bp"]) {
         const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
-          evaluateMedicationCondition(condition, { sbp: sbp }) };
+          evaluateMedicationCondition(condition, { [key]: sbp }) };
         const withheld = fixture.bound && sbp === 90;
         expect(nextDueDoses(input, options)).toEqual(withheld
           ? ["2026-03-02T20:00:00+00:00", "2026-03-03T20:00:00+00:00"]
@@ -5808,12 +5808,12 @@ describe("review 2cb complete observation before a later comma action", () => {
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "systolic bp",
+      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "sbp",
         operation: "lt", value: 90, text: "systolic BP < 90" });
       expect(members[0].asNeeded).not.toBe(true);
       expect(members[0].schedule?.recurrence?.anchors).toEqual(["C"]);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toContain("only if systolic bp < 90");
+        .toContain("only if SBP < 90");
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
     }
@@ -7126,29 +7126,46 @@ describe("strict comparative guard vocabulary", () => {
   const fixtures = [
     { words: "more than", operation: "gt", fronted: false }, { words: "more than", operation: "gt", fronted: true },
     { words: "greater than", operation: "gt", fronted: false }, { words: "no more than", operation: "le", fronted: false },
-    { words: "not more than", operation: "le", fronted: false }, { words: "at most", operation: "le", fronted: false }
-  ];
+    { words: "not more than", operation: "le", fronted: false }, { words: "at most", operation: "le", fronted: false },
+    { words: "more than", operation: "gt", fronted: false, measurement: "systolic BP" },
+    { words: "more than", operation: "gt", fronted: false, measurement: "diastolic BP",
+      name: "dbp", fullName: "diastolic blood pressure", abbreviated: "diastolic bp" }
+  ].map(fixture => ({ measurement: "systolic blood pressure", name: "sbp",
+    fullName: "systolic blood pressure", abbreviated: "systolic bp", ...fixture }));
   const query = { orderedAt: "2027-01-01T09:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
   const dues = ["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"];
   it.each(fixtures.flatMap(fixture => ["native", "r5", "r6"].map(form => ({ ...fixture, form }))))(
-    "preserves threshold equality for $words in $form / fronted=$fronted", ({ words, operation, fronted, form }) => {
-      const condition = `systolic blood pressure is ${words} 100 mmHg`, dose = "take 1 tablet daily for 2 days";
+    "preserves threshold equality for $words in $form / fronted=$fronted / $measurement", ({ words, operation, fronted, form, measurement, name, fullName, abbreviated }) => {
+      const condition = `${measurement} is ${words} 100 mmHg`, dose = "take 1 tablet daily for 2 days";
       const source = fronted ? `If ${condition}, ${dose}` : `${dose} only if ${condition}`;
       const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
       const input = form === "native" ? parsed.meta.canonical.course! : JSON.parse(JSON.stringify(form === "r5" ? parsed.fhir : parsed.fhirNext));
       const before = JSON.stringify(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       const member = members[0];
-      expect(member.predicate).toEqual({ kind: "measurement", name: "sbp", operation, value: 100, unit: "mmHg", text: condition });
+      expect(member.predicate).toEqual({ kind: "measurement", name, operation, value: 100, unit: "mmHg", text: condition });
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 2 } });
       expect(member.schedule?.recurrence?.courseLength?.code ?? member.schedule?.recurrence?.courseLength?.unit).toBe("d");
       for (const value of [99, 100, 101, undefined]) {
-        const observations = value === undefined ? {} : { sbp: value };
+        const supplied = value === undefined ? [{}] : [{ [name]: value }, { [fullName]: value }, { [abbreviated]: value }];
         const expected = value === undefined ? undefined : operation === "gt" ? value > 100 : value <= 100;
-        expect(evaluateMedicationCondition(member.predicate!, observations)).toBe(expected);
-        expect(nextDueDoses(input, { ...query, evaluateCondition: predicate => evaluateMedicationCondition(predicate, observations) })).toEqual(expected ? dues : []);
+        for (const observations of supplied) {
+          expect(evaluateMedicationCondition(member.predicate!, observations)).toBe(expected);
+          expect(nextDueDoses(input, { ...query, evaluateCondition: predicate => evaluateMedicationCondition(predicate, observations) })).toEqual(expected ? dues : []);
+        }
       }
+      if (words === "more than" && !fronted) {
+        for (const value of [99, 101]) {
+          const aliasValue = value === 99 ? 101 : 99;
+          const observations = { [fullName]: aliasValue, [abbreviated]: aliasValue, [name]: value };
+          expect(evaluateMedicationCondition(member.predicate!, observations)).toBe(value > 100);
+          expect(nextDueDoses(input, { ...query, evaluateCondition: predicate => evaluateMedicationCondition(predicate, observations) }))
+            .toEqual(value > 100 ? dues : []);
+        }
+      }
+      if (measurement.endsWith("BP")) expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain(`${name.toUpperCase()} > 100`);
       const guard = parseMedicationGuard(source)!;
       expect(source.slice(guard.start, guard.end).trim()).toBe(fronted ? `If ${condition}` : `only if ${condition}`);
       expect(parsed.input).toBe(source);
@@ -7388,8 +7405,8 @@ describe("review 4237 aggregate guard ownership", () => {
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(3);
       expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual([1, 2, 1]);
-      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "systolic bp", operation: "gt", value: 140 });
-      expect(members[1].predicate).toMatchObject({ kind: "measurement", name: "systolic bp", operation: "gt", value: 160 });
+      expect(members[0].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 140 });
+      expect(members[1].predicate).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 160 });
       expect(members[2].predicate).toEqual({ kind: "not", condition: members[1].predicate });
       expect(members.map(member => evaluateMedicationCondition(member.predicate!, { "systolic bp": 150 }))).toEqual([true, false, true]);
       expect(members[0].choice).toBeUndefined();

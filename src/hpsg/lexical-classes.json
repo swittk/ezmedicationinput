@@ -27,7 +27,9 @@
   ],
   "measurementNameAliases": {
     "systolic blood pressure": "sbp",
+    "systolic bp": "sbp",
     "diastolic blood pressure": "dbp",
+    "diastolic bp": "dbp",
     "น้ำตาล": "glucose",
     "ระดับน้ำตาล": "glucose",
     "น้ำตาลในเลือด": "glucose"
