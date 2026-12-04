@@ -1146,7 +1146,8 @@ describe("Thai complete paired duration bridge", () => {
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      const members = course.stages.flatMap(stage => stage.administrations);
+      const members: CanonicalCourse["stages"][number]["administrations"] = [];
+      for (const stage of course.stages) members.push(...stage.administrations);
       expect(members).toHaveLength(1);
       const [member] = members;
       const recurrence = member.schedule?.recurrence;
@@ -1177,7 +1178,8 @@ describe("Thai complete paired duration bridge", () => {
     const parsed = parsePublicSig(source, { locale: "th" });
     expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tab" });
     expect(parsed.meta.canonical.clauses[0].schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-    expect(parsed.meta.canonical.clauses[0].schedule?.durationRange).toBeUndefined();
+    expect(parsed.meta.canonical.course!.stages.some(stage =>
+      stage.administrations.some(member => member.schedule?.recurrence?.courseLengthRange !== undefined))).toBe(false);
     expect(parsed.longText).toContain("พร้อมอาหาร");
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
   });
@@ -1188,7 +1190,8 @@ describe("Thai complete paired duration bridge", () => {
     expect(tokens.find(token => token.original === "ระหว่าง")?.canonical).not.toBe("between");
     expect(tokens.find(token => token.original === "กับ")?.canonical).toBe("with");
     const parsed = parsePublicSig(source, { locale: "th" });
-    expect(parsed.meta.canonical.clauses.some(clause => clause.schedule?.durationRange?.high !== undefined)).toBe(false);
+    expect(parsed.meta.canonical.course!.stages.some(stage =>
+      stage.administrations.some(member => member.schedule?.recurrence?.courseLengthRange?.high !== undefined))).toBe(false);
     expect(parsed.input).toBe(source);
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
   });
