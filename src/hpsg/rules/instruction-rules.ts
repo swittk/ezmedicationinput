@@ -81,7 +81,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
-import { cadenceNominalEnd, finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule(true);
@@ -1149,6 +1149,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         (nextAction && !nextAction.procedural && isMedicationAdministrationMethod(nextLower, context.options)) ||
         FREE_TEXT_DIRECTIVE_STARTS.has(nextLower)
       ) {
+        consumed.push(sequenceLead);
         cursor += 1;
       }
     }
@@ -1352,6 +1353,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const styleNominalEnd = licensedBody ? administrationStyleNominalEnd(context, cursor) : undefined;
     const bodyTokens: Token[] = [];
     let unresolvedNumericNominal = false;
+    let opaqueDurationEnd = -1;
     let completeInstructions: CanonicalAdditionalInstructionExpr[] | undefined;
     for (; cursor < context.limit; cursor += 1) {
       const token = context.tokens[cursor];
@@ -1402,6 +1404,15 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const temporalBoundMember = boundedTemporalNominal &&
         (cursor < boundedTemporalNominal.next || Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
       const scheduleLead = !unresolvedCourseBody && !temporalBoundMember && isScheduleLead(context, cursor);
+      // A detached opaque nominal owns its complete FOR-duration daughter.
+      // Keep the authored boundary together without turning that local quantity
+      // into the preceding medication's course length.
+      if (unresolvedSeparatedBody && bodyTokens.length && scheduleLead &&
+          resolveActionRelationSurface(normalizeTokenLower(token), ["temporal"]) === AdviceRelation.For) {
+        const duration = durationNominalAt(context.tokens, cursor, context.limit);
+        if (duration) opaqueDurationEnd = cursor + duration.tokens.length;
+      }
+      const opaqueDurationComplement = cursor < opaqueDurationEnd;
       // A complete recurrence sign ends a joined opaque body; a bare event
       // spelling inside that body and an attached duration do not prove cadence.
       const joinedCadence = unresolvedSeparatedBody && scheduleLead &&
@@ -1434,7 +1445,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const opaqueNumericComplement = unresolvedSeparatedBody && unresolvedNumericNominal && !completeTimeNominal &&
         (Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]) || numericIntervalUnit !== undefined);
       if (!unresolvedCourseBody && !opaqueWordContinuation && !opaqueNumericComplement &&
-          !temporalBoundMember && scheduleLead) {
+          !opaqueDurationComplement && !temporalBoundMember && scheduleLead) {
         if (!bodyTokens.length) return [];
         break;
       }

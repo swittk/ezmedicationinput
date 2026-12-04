@@ -1004,6 +1004,54 @@ describe("ordinary typed active and rest cycle presentation", () => {
   });
 });
 
+describe("detached nominal duration preserves the active medication course", () => {
+  it.each([
+    ["1 tab po daily for 24 days, then no tablets for 4 days, then start the next pack", false],
+    ["1 tab po daily for 24 days, then stop for 4 days and repeat", true]
+  ] as const)("keeps the authored active duration and following boundary: %s", (source, repeats) => {
+    const parsed = parseProductionSig(source);
+    for (const view of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(view);
+      const course = importCanonicalCourse(view);
+      const administrations = course.stages.flatMap(stage => stage.administrations);
+      expect(administrations).toHaveLength(1);
+      const administration = administrations[0];
+      expect(administration.amounts?.[0]?.quantity).toMatchObject({ value: 1 });
+      expect(administration.route?.coding?.[0].code).toBe("26643006");
+      expect(administration.schedule?.recurrence).toMatchObject({
+        frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 24 }
+      });
+      expect(getQuantityDurationUnit(administration.schedule!.recurrence!.courseLength!)).toBe("d");
+      expect(course.instruction).toBe(source);
+      const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+      if (repeats) {
+        expect(course.cycleInterval).toMatchObject({ value: 28, unit: "d" });
+        expect(en).toBe("Take 1 tablet orally once daily for 24 days. Then stop for 4 days. Repeat this schedule every 28 days.");
+        expect(th).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 24 วัน. จากนั้นเว้นยา 4 วัน แล้วทำซ้ำทุก 28 วัน.");
+      } else {
+        expect(course.cycleInterval).toBeUndefined();
+        expect(administration.additionalInstructions).toContainEqual({ text: "no tablets for 4 days" });
+        expect(en).toContain("Take 1 tablet orally once daily for 24 days.");
+        expect(en.toLowerCase()).toContain("no tablets for 4 days");
+        expect(en.toLowerCase()).toContain("start a new pack");
+        expect(en).not.toContain("Then.");
+        expect(th).toContain("รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 24 วัน.");
+        expect(th).toContain("no tablets for 4 days");
+        expect(th).toContain("เริ่มแผงใหม่");
+      }
+      expect(JSON.stringify(view)).toBe(before);
+    }
+    if (!repeats) {
+      const clause = parsed.meta.canonical.clauses[0];
+      expect(clause.additionalInstructions).toContainEqual({ text: "no tablets for 4 days", frames: [] });
+      expect(clause.instructionGraph!.actions.map(action => action.predicate.lemma))
+        .toEqual(["start-new-medication-pack"]);
+    }
+  });
+});
+
 describe("ordinary cycle pause scope", () => {
   it("retains a finite cycle count and avoids subtracting calendar months as days", () => {
     const source = obgynOriginalCorpus.find(([name]) => name === "OCP 21/7")![1];
