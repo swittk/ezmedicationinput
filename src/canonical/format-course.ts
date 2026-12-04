@@ -236,7 +236,8 @@ function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage):
     member && !member.choice && !member.phaseStart && !member.phaseEnd &&
     !member.phaseOrigin?.value && !member.phasePredecessors?.length && !member.delayMinutes &&
     !administrationHasDatedStart(member) && !administrationHasDatedSelectedStart(member) &&
-    !recurrence?.calendarWindow && !recurrence?.courseLengthRange
+    !recurrence?.calendarWindow && !recurrence?.courseLengthRange &&
+    !recurrence?.startOffset && !recurrence?.endOffset
     ? formatCourseTimeQuantity({ value: cycleDays - activeDays, unit: "d" }, words) : undefined;
   const repetition = words.repeatCycle(formatCourseTimeQuantity(cycle, words),
     exact && !course.cycleCountUnresolved, course.cycleCount, pause);
@@ -342,7 +343,7 @@ function boundaryEventText(
   const selectedCoding = boundary.contextCode?.coding?.find(coding => coding.display?.trim()) ??
     boundary.contextCode?.coding?.find(coding => coding.code?.trim());
   let context = localizedInstructionConceptText({
-    text: boundary.contextCode?.text, coding: selectedCoding
+    text: boundary.contextCode?.text, coding: selectedCoding, i18n: boundary.contextCode?.i18n
   }, locale)?.trim();
   if (!context) for (const coding of boundary.contextCode?.coding ?? []) {
     const display = coding.display?.trim();

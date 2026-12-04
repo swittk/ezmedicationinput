@@ -170,7 +170,10 @@ export interface CanonicalBoundary {
    * them as treatment-relative dates. */
   anchor: "treatment-start" | "treatment-day-start" | "previous-phase-next-day" | "previous-phase-end" | "coded-event" | "resource-reference" |
     "definition" | "path" | "unresolved";
-  contextCode?: CanonicalConcept;
+  contextCode?: CanonicalConcept & {
+    /** Whole event-label translations selected by the originating provider. */
+    i18n?: Record<string, string>;
+  };
   contextReference?: CanonicalReference;
   contextDefinition?: string;
   contextPath?: string;

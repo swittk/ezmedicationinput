@@ -3244,6 +3244,28 @@ describe("round59 partial facts and complete authored directions", () => {
     expect(toFhirR5Dosages(input)[0].timing?.code).toEqual(code);
   });
 
+  it.each(["startOffset", "endOffset"] as const)("keeps the existing period window without inferring a cycle pause: %s", offset => {
+    const input = native({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: {
+      code: { text: "after dialysis" }, repeat: { frequency: 3, period: 1, periodUnit: FhirPeriodUnit.Week,
+        [offset]: { value: 1, unit: "d" } }
+    } });
+    const course = importCanonicalCourse(input);
+    course.cycleInterval = { value: 28, unit: "d" };
+    course.stages[0].administrations[0].schedule!.recurrence!.courseLength = { value: 21, unit: "d" };
+    const before = JSON.stringify(course);
+    for (const locale of ["en", "th"]) {
+      const text = formatSig(course, "long", { locale, realizationMode: "normalized" });
+      expect.soft(text).toContain("after dialysis");
+      expect.soft(text).toContain(locale === "en" ? "3 administrations per 1 week" : "ให้ยา 3 ครั้งต่อช่วง 1 สัปดาห์");
+      expect.soft(text).toContain(locale === "en" ? "Repeat this schedule every 28 days" : "ทำซ้ำแผนการใช้ยานี้ทุก 28 วัน");
+      expect.soft(text).toContain(offset === "startOffset"
+        ? locale === "en" ? "Dosing starts 1 day after the period begins" : "เริ่มให้ยาหลังเริ่มรอบ 1 วัน"
+        : locale === "en" ? "No doses during the final 1 day" : "งดยาในช่วง 1 วันสุดท้าย");
+      expect.soft(text).not.toContain(locale === "en" ? "Then stop for 7 days" : "จากนั้นเว้นยา 7 วัน");
+    }
+    expect(JSON.stringify(course)).toBe(before);
+  });
+
   it.each(["low missing", "high missing", "both days", "neither unit", "upper only"] as const)(
     "renders duration endpoints independently with %s", kind => {
       const range = {

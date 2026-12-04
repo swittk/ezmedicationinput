@@ -1,4 +1,5 @@
 import { getQuantityDurationUnit } from "../unit-lexicon";
+import { buildTranslationPrimitiveElement, clonePrimitiveElement, getPrimitiveTranslations } from "../fhir-translations";
 import { resolveCourseLanguage } from "../i18n";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationExtension,
@@ -480,12 +481,23 @@ export function boundaryFromR6(b: FhirR6RelativeTime | undefined): CanonicalBoun
     : b.contextCode
     ? "coded-event"
     : "unresolved";
+  let contextCode: CanonicalBoundary["contextCode"] = b.contextCode && !recognized ? b.contextCode : undefined;
+  if (contextCode) {
+    const i18n = getPrimitiveTranslations(b.contextCode?._text);
+    if (i18n) {
+      // The canonical label owns translations; keep unrelated primitive metadata
+      // without a stale translation mirror that could overwrite a later edit.
+      const { _text, ...concept } = b.contextCode!;
+      const metadata = buildTranslationPrimitiveElement(undefined, clonePrimitiveElement(_text));
+      contextCode = { ...concept, ...(metadata ? { _text: metadata } : {}), i18n };
+    }
+  }
   return {
     anchor,
     ...(b.contextReference ? { contextReference: b.contextReference } : {}),
     ...(b.contextDefinition ? { contextDefinition: b.contextDefinition } : {}),
     ...(b.contextPath ? { contextPath: b.contextPath } : {}),
-    ...(b.contextCode && !recognized ? { contextCode: b.contextCode } : {}),
+    ...(contextCode ? { contextCode } : {}),
     description: b.text,
     displacement: measureFromWire(b.offsetDuration),
     displacementRange: rangeFromFhir(b.offsetRange),
@@ -1170,7 +1182,13 @@ export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6Relative
     assign(output, "contextPath",
       b.anchor === "path" || b.anchor === "resource-reference" || b.anchor === "definition"
         ? b.contextPath : undefined);
-    assign(output, "contextCode", b.contextCode);
+    let contextCode: FhirR6RelativeTime["contextCode"] = b.contextCode;
+    if (b.contextCode && "i18n" in b.contextCode) {
+      const { i18n, ...concept } = b.contextCode;
+      contextCode = { ...concept,
+        _text: buildTranslationPrimitiveElement(i18n, clonePrimitiveElement(contextCode?._text)) };
+    }
+    assign(output, "contextCode", contextCode);
   }
   assign(output, "text", b.description);
   assign(output, "offsetDuration", quantityForR6(b.displacement));

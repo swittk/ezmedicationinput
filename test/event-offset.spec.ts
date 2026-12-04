@@ -2208,3 +2208,44 @@ describe("selected product on a measured repeat", () => {
   });
 
 });
+
+describe("selected Activity labels on course boundaries", () => {
+  it("retains configured care-review translations and foreign identity through native and fresh wire", () => {
+    const source = "Take 1 tablet BID starting on care review";
+    const coding = { system: "https://example.test/activity", code: "review" };
+    const i18n = { en: "the scheduled care review", th: "การทบทวนการดูแลตามนัด" };
+    const options: ParseOptions = { instructionConceptMap: {
+      "care review": { code: "care-review", display: "care review", role: AdviceArgumentRole.Activity, coding, i18n }
+    } };
+    const optionsBefore = JSON.stringify(options);
+    const parsed = parsePublicSig(source, options), parsedBefore = JSON.stringify(parsed);
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 };
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect.soft(course.stages).toHaveLength(1);
+      expect.soft(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      const boundary = member.phaseStart ?? course.stages[0].start;
+      expect.soft(boundary).toMatchObject({ anchor: "coded-event", description: "starting on care review",
+        contextCode: { text: "care review", coding: [coding], i18n } });
+      expect.soft(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect.soft(member.schedule?.recurrence?.calendarWindow).toBeUndefined();
+      expect.soft(member.onsetDays).toBeUndefined();
+      for (const locale of ["en", "th"] as const) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect.soft(preview.split(i18n[locale])).toHaveLength(2);
+        if (locale === "th") expect.soft(preview).not.toContain("care review");
+      }
+      expect.soft(() => nextDueDoses(input, query)).toThrow(/treatment-start offset|resolve|event/iu);
+      expect.soft(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toThrow(/treatment-start offset|resolve|event/iu);
+      expect.soft(course.instruction).toBe(source);
+      expect.soft(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(options)).toBe(optionsBefore);
+    expect(JSON.stringify(parsed)).toBe(parsedBefore);
+  });
+});
