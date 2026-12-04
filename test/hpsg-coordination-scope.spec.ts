@@ -2850,8 +2850,10 @@ describe("condition and successor timing ownership", () => {
         expect(condition).toEqual(predicate); rejected += 1; return false;
       } })).toEqual([]);
       expect(rejected).toBeGreaterThan(0);
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toContain("Hold the morning dose unless you are able to swallow; call the clinic.");
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toContain("only if you are able to swallow. Call the clinic.");
+      expect(preview.split("you are able to swallow")).toHaveLength(2);
+      expect(preview).not.toContain("Hold the morning dose");
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);

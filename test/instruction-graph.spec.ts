@@ -2216,7 +2216,7 @@ describe("selected optional action meaning", () => {
   it.each([
     ["Apply ointment then cover with occlusive dressing if instructed", "if instructed"],
     ["Take 1 tablet at 08:00 daily for 2 days; hold the morning dose unless you are able to swallow; call the clinic.",
-      "unless you are able to swallow"],
+      "only if you are able to swallow"],
     ["Remove contact lenses before instilling eye drops", "before instilling eye drops"]
   ])("retains uncovered conditional or temporal program meaning: %s", (source, qualifier) => {
     const parsed = parsePublicSig(source), before = JSON.stringify(parsed);

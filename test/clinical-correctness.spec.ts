@@ -9680,7 +9680,12 @@ describe("single-source withholding on partitioned timing", () => {
       }
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
-        expect(preview.split(holdPhrase)).toHaveLength(2);
+        expect(preview).not.toContain(holdPhrase);
+        expect(preview.split("pulse < 60")).toHaveLength(sharedCondition ? 3 : 2);
+        expect(preview).toContain(locale === "en"
+          ? "at bedtime on monday and wednesday unless pulse < 60"
+          : "ก่อนนอน ในวันจันทร์ และ วันพุธ เว้นแต่ pulse < 60");
+        if (sharedCondition) expect(preview).toContain("if pulse < 60, call the clinic");
         if (call) expect(preview.split("call the clinic")).toHaveLength(2);
         if (opaque) expect(preview.split("follow clinic protocol")).toHaveLength(2);
       }
